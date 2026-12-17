@@ -3704,6 +3704,7 @@ impl<'t> ParagraphStack<'t> {
         if self.explicit_pre.candidate {
             self.wikidot_dissolve_explicit_pre_candidate(false);
         }
+        self.wikidot_dissolve_explicit_pre_dissolving_pairs();
         if self.explicit_pre.dissolved_candidate {
             self.wikidot_dissolve_empty_list_pre_candidate();
         }
@@ -3724,6 +3725,7 @@ impl<'t> ParagraphStack<'t> {
         if self.explicit_pre.candidate {
             self.wikidot_dissolve_explicit_pre_candidate(false);
         }
+        self.wikidot_dissolve_explicit_pre_dissolving_pairs();
         if self.explicit_pre.dissolved_candidate {
             self.wikidot_dissolve_empty_list_pre_candidate();
         }

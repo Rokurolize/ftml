@@ -400,20 +400,22 @@ where
             residual_closer,
             parser: advanced,
         } = raw_labelled;
-        if !(label.is_empty() && ws_len < 2) {
-            parser.update(&advanced);
-            let element = Element::EmailDescribed {
-                email,
-                label: Cow::Owned(label),
-                claimed_placeholder: None,
-                newline_placeholders: placeholders,
-            };
-            return if residual_closer.is_empty() {
-                Some(Elements::Single(element))
-            } else {
-                Some(Elements::Multiple(vec![element, text!(residual_closer)]))
-            };
-        }
+        // The raw label always holds at least one placeholder marker, so
+        // it is never empty and the ordinary path's empty-label gate
+        // below cannot apply here.
+        debug_assert!(!label.is_empty());
+        parser.update(&advanced);
+        let element = Element::EmailDescribed {
+            email,
+            label: Cow::Owned(label),
+            claimed_placeholder: None,
+            newline_placeholders: placeholders,
+        };
+        return Some(if residual_closer.is_empty() {
+            Elements::Single(element)
+        } else {
+            Elements::Multiple(vec![element, text!(residual_closer)])
+        });
     }
 
     let WikidotDescribedEmailLabel {
@@ -941,12 +943,10 @@ fn php_raw_substituted(source: &str) -> (String, Vec<(usize, usize)>, Vec<usize>
     let mut segments: Vec<PhpRawSegment> = Vec::new();
     let mut cursor = 0usize;
     for (idx, &(start, end)) in angle_spans.iter().enumerate() {
-        if cursor < start {
-            segments.push(PhpRawSegment::Literal {
-                orig_start: cursor,
-                orig_end: start,
-            });
-        }
+        segments.extend((cursor < start).then_some(PhpRawSegment::Literal {
+            orig_start: cursor,
+            orig_end: start,
+        }));
         segments.push(PhpRawSegment::Placeholder {
             orig_start: start,
             id: idx + 1,
@@ -1044,10 +1044,10 @@ fn php_raw_substituted(source: &str) -> (String, Vec<(usize, usize)>, Vec<usize>
         }
         let mut cur = seg_start.max(emitted_until);
         while cur < seg_end {
-            if double_idx < double_spans.len() && double_spans[double_idx].1 <= cur {
-                double_idx += 1;
-                continue;
-            }
+            // The double-at spans are ordered and non-overlapping, and
+            // `cur` never passes an unprocessed span's end (literal
+            // emission stops at the next span's start), so the span under
+            // `double_idx` always ends after `cur` here.
             if double_idx < double_spans.len() && double_spans[double_idx].0 <= cur {
                 let (open, end) = double_spans[double_idx];
                 final_segments.push(PhpRawSegment::Placeholder {
@@ -1157,9 +1157,6 @@ where
     // Email rule runs), and the ordinary collector's owner scan reports a
     // closed angle raw as an owner.
     let source = parser.full_text().inner();
-    if !source.contains('@') {
-        return None;
-    }
     let (substituted, spans, orig_of) = php_raw_substituted(source);
     if spans.is_empty() {
         return None;
@@ -1223,9 +1220,6 @@ where
 
     let mut advanced = attempt.clone();
     while advanced.current().span.start < closer_orig {
-        if advanced.current().token == Token::InputEnd {
-            return None;
-        }
         advanced.step().ok()?;
     }
     if advanced.current().span.start != closer_orig
@@ -3519,6 +3513,64 @@ mod tests {
         let (sub, spans, _) = php_raw_substituted("@@@<a>@@@ @@ok@@ @<b>@");
         assert_eq!(sub, "\u{fffd}3\u{fffd} \u{fffd}4\u{fffd} \u{fffd}2\u{fffd}");
         assert_eq!(spans.len(), 3);
+    }
+
+    #[test]
+    fn php_raw_substitution_abandoned_angle_opener_allocates_nothing() {
+        use super::php_raw_substituted;
+
+        // A line feed abandons the angle opener; the rest is plain text.
+        let (sub, spans, _) = php_raw_substituted("a@<\n>@b");
+        assert_eq!(sub, "a@<\n>@b");
+        assert!(spans.is_empty());
+
+        // An unclosed double-at opener likewise allocates nothing.
+        let (sub, spans, _) = php_raw_substituted("@@abc");
+        assert_eq!(sub, "@@abc");
+        assert!(spans.is_empty());
+    }
+
+    #[test]
+    fn php_raw_substitution_at_run_after_closer_is_not_an_opener() {
+        use super::php_raw_substituted;
+
+        // The `@@` immediately after a closer is preceded by `@`, so the
+        // double-at pass skips it instead of opening a new span.
+        let (sub, spans, _) = php_raw_substituted("@@a@@@@b");
+        assert_eq!(sub, "\u{fffd}1\u{fffd}@@b");
+        assert_eq!(spans.len(), 1);
+    }
+
+    #[test]
+    fn raw_label_none_when_label_never_closes_or_closer_is_inside_a_token() {
+        use super::wikidot_described_email_raw_label;
+        use crate::data::PageInfo;
+        use crate::layout::Layout;
+        use crate::settings::{WikitextMode, WikitextSettings};
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for source in [
+            // No closing bracket anywhere after the raw span in the label.
+            "[a@b.co @@x@@",
+            // The first `]` in the substituted source sits inside the
+            // fused `$]]` token, so token stepping lands past it.
+            "[a@b.co @@x@@ $]][!--]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser =
+                crate::parsing::Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < 8 {
+                parser.step().expect("step to label start");
+            }
+            assert_eq!(parser.current().span.start, 8);
+            let attempt = parser.clone();
+            assert!(
+                wikidot_described_email_raw_label(&parser, &attempt).is_none(),
+                "source: {source}",
+            );
+        }
     }
 
     #[test]

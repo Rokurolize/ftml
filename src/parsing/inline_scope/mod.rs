@@ -7758,6 +7758,8 @@ fn lower_sequence<'t>(
         after_blockquote,
     } = flags;
     split_code_children_of_format_containers(elements);
+    strip_space_after_leading_vanished_units(elements);
+    strip_space_after_vanished_units_in_anchors(elements);
     let mut state = SequenceLoweringState::new(elements.len(), bare_root);
 
     let mut source = mem::take(elements).into_iter().peekable();
@@ -8781,9 +8783,39 @@ fn suppress_wikidot_colon_definition_empty_span_retains(elements: &mut Vec<Eleme
 }
 
 fn drop_empty_inline_scopes(elements: &mut Vec<Element>) {
-    hoist_closed_container_leading_spaces(elements);
+    drop_empty_inline_scopes_inner(elements, false);
+}
+
+fn element_is_inline_scope_boundary(element: &Element) -> bool {
+    match element {
+        Element::Container(container) => matches!(
+            container.ctype(),
+            ContainerType::Bold
+                | ContainerType::Italics
+                | ContainerType::Monospace
+                | ContainerType::Strikethrough
+                | ContainerType::Superscript
+                | ContainerType::Subscript
+                | ContainerType::Underline
+                | ContainerType::Span
+                | ContainerType::Size
+        ),
+        Element::Color { .. } | Element::Anchor { .. } => true,
+        _ => false,
+    }
+}
+
+fn drop_empty_inline_scopes_inner(
+    elements: &mut Vec<Element>,
+    inside_inline_scope: bool,
+) {
+    hoist_closed_container_leading_spaces(elements, !inside_inline_scope);
     for element in elements.iter_mut() {
-        visit_children_mut(element, &mut |children| drop_empty_inline_scopes(children));
+        let child_inside_inline_scope =
+            inside_inline_scope || element_is_inline_scope_boundary(element);
+        visit_children_mut(element, &mut |children| {
+            drop_empty_inline_scopes_inner(children, child_inside_inline_scope)
+        });
         strip_leading_run_for_block_parent(element);
         if let Element::DefinitionList(items) = element {
             for item in items {
@@ -8814,7 +8846,7 @@ fn drop_empty_inline_scopes(elements: &mut Vec<Element>) {
             }
         }
     }
-    hoist_closed_container_leading_spaces(elements);
+    hoist_closed_container_leading_spaces(elements, !inside_inline_scope);
     let mut index = 0;
     while index < elements.len() {
         if empty_inline_scope_vanishes(&elements[index])
@@ -8874,11 +8906,13 @@ fn is_separator_run(element: &Element) -> bool {
     matches!(element, Element::Text(text) if !text.is_empty() && text.chars().all(|c| c == ' ' || c == '\t'))
 }
 
-fn hoist_closed_container_leading_spaces(elements: &mut Vec<Element>) {
+fn hoist_closed_container_leading_spaces(
+    elements: &mut Vec<Element>,
+    skip_leading_owners: bool,
+) {
     let mut index = 0;
     while index < elements.len() {
-        let hoist = matches!(
-            &elements[index],
+        let separator_at = match &elements[index] {
             Element::Container(container)
                 if matches!(
                     container.ctype(),
@@ -8889,13 +8923,41 @@ fn hoist_closed_container_leading_spaces(elements: &mut Vec<Element>) {
                         | ContainerType::Superscript
                         | ContainerType::Subscript
                         | ContainerType::Underline
-                ) && container.elements().first().is_some_and(is_separator_run)
-        );
-        if hoist {
+                ) =>
+            {
+                if skip_leading_owners {
+                    // A vanished empty raw owner may precede the
+                    // separator run (the owner partial renders nothing);
+                    // the run after it still hoists (REFCORR351 k04).
+                    // Only at block level: inside another inline scope
+                    // the owner is a crossed-scope remnant and the run
+                    // is authored content (strikethrough crossed-space
+                    // fixtures).
+                    container
+                        .elements()
+                        .iter()
+                        .position(|element| {
+                            !matches!(
+                                element,
+                                Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                            )
+                        })
+                        .filter(|&position| {
+                            is_separator_run(&container.elements()[position])
+                        })
+                } else if container.elements().first().is_some_and(is_separator_run) {
+                    Some(0)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some(position) = separator_at {
             let Element::Container(container) = &mut elements[index] else {
                 unreachable!("hoist check requires a container");
             };
-            container.elements_mut().remove(0);
+            container.elements_mut().remove(position);
             elements.insert(index, Element::Text(Cow::Borrowed(" ")));
         }
         index += 1;
@@ -9013,6 +9075,211 @@ fn strip_trailing_run_before_newline_tail(elements: &mut Vec<Element>) {
             }
             _ => return,
         }
+    }
+}
+
+fn spaced_allocation_is_space_text(element: &Element<'_>) -> bool {
+    matches!(element, Element::Text(text) if !text.is_empty()
+        && text.bytes().all(|b| matches!(b, b' ' | b'\t')))
+}
+
+fn spaced_allocation_is_discarded(element: &Element<'_>) -> bool {
+    matches!(element, Element::Delayed(delayed) if delayed.is_discarded_control_boundary())
+}
+
+/// Scan a leading run of empty inline units in a pre-lowering sequence.
+/// A unit is an authored empty span/size pair (open/close partials, or an
+/// already-assembled empty span/size container), an empty raw owner
+/// partial, or an empty raw / angle-raw element. Returns the unit count,
+/// whether a space sat between two units, whether the last unit carried
+/// an internal space, the index just past the run, and the index of the
+/// separator space that trailed the run (a space-only text after the last
+/// unit, before any further content), if any.
+struct LeadingEmptyUnits {
+    units: usize,
+    saw_space_between: bool,
+    last_internal_ws: bool,
+    end: usize,
+    trailing_separator: Option<usize>,
+}
+
+fn scan_leading_empty_units(elements: &[Element<'_>]) -> LeadingEmptyUnits {
+    fn open_kind(element: &Element<'_>) -> Option<bool> {
+        // Returns Some(is_span) for span/size open partials.
+        match element {
+            Element::Partial(PartialElement::InlineSpanOpen(..)) => Some(true),
+            Element::Partial(PartialElement::InlineSizeOpen(..)) => Some(false),
+            _ => None,
+        }
+    }
+    fn close_matches(element: &Element<'_>, is_span: bool) -> bool {
+        match element {
+            Element::Partial(PartialElement::InlineSpanClose(_)) => is_span,
+            Element::Partial(PartialElement::InlineSizeClose(_)) => !is_span,
+            _ => false,
+        }
+    }
+    let mut units = 0usize;
+    let mut saw_space_between = false;
+    let mut last_internal_ws = false;
+    let mut pending_space = false;
+    let mut trailing_separator = None;
+    let mut idx = 0usize;
+    while idx < elements.len() {
+        let element = &elements[idx];
+        if spaced_allocation_is_discarded(element) {
+            idx += 1;
+            continue;
+        }
+        if spaced_allocation_is_space_text(element) {
+            if units > 0 {
+                pending_space = true;
+                trailing_separator = Some(idx);
+            }
+            idx += 1;
+            continue;
+        }
+        // A complete unit: raw owner / empty raw element / assembled
+        // empty span or size container / span-size partial pair.
+        let mut unit_end = None;
+        let mut internal_ws = false;
+        if matches!(
+            element,
+            Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+        ) || matches!(
+            element,
+            Element::Raw(text) | Element::AngleRaw(text) if text.is_empty()
+        ) || matches!(
+            element,
+            Element::Container(container)
+                if matches!(
+                    container.ctype(),
+                    ContainerType::Span | ContainerType::Size
+                ) && container
+                    .elements()
+                    .iter()
+                    .all(|child| spaced_allocation_is_space_text(child)
+                        || spaced_allocation_is_discarded(child))
+        ) {
+            unit_end = Some(idx + 1);
+        } else if let Some(is_span) = open_kind(element) {
+            internal_ws = matches!(
+                element,
+                Element::Partial(PartialElement::InlineSpanOpen(_, head, _))
+                    if head.ends_with([' ', '\t'])
+            );
+            let mut next = idx + 1;
+            while next < elements.len() && spaced_allocation_is_discarded(&elements[next])
+            {
+                next += 1;
+            }
+            if next < elements.len() && spaced_allocation_is_space_text(&elements[next]) {
+                internal_ws = true;
+                next += 1;
+                while next < elements.len()
+                    && spaced_allocation_is_discarded(&elements[next])
+                {
+                    next += 1;
+                }
+            }
+            if next < elements.len() && close_matches(&elements[next], is_span) {
+                unit_end = Some(next + 1);
+            }
+        }
+        let Some(next_idx) = unit_end else {
+            break;
+        };
+        if pending_space {
+            saw_space_between = true;
+        }
+        pending_space = false;
+        trailing_separator = None;
+        units += 1;
+        last_internal_ws = internal_ws;
+        idx = next_idx;
+    }
+    LeadingEmptyUnits {
+        units,
+        saw_space_between,
+        last_internal_ws,
+        end: idx,
+        trailing_separator: if pending_space {
+            trailing_separator
+        } else {
+            None
+        },
+    }
+}
+
+/// Whether a pre-lowering sequence is a spaced empty-inline allocation:
+/// two or more empty inline units with a space between them or inside
+/// the last one (REFCORR351). Mirrors the gather-level predicate in the
+/// paragraph stack for sequences lowered as child bodies.
+fn sequence_is_spaced_empty_inline_allocation(elements: &[Element<'_>]) -> bool {
+    let scan = scan_leading_empty_units(elements);
+    scan.end == elements.len()
+        && scan.units >= 2
+        && (scan.saw_space_between || scan.last_internal_ws)
+}
+
+/// Remove the separator space trailing a leading run of vanished empty
+/// inline units when real text content follows: live drops the space
+/// after a vanished empty owner at the start of a body (REFCORR351 k04,
+/// i05). The units themselves are consumed by the lowering; only their
+/// trailing separator is removed here.
+fn strip_space_after_leading_vanished_units(elements: &mut Vec<Element<'_>>) {
+    let scan = scan_leading_empty_units(elements);
+    if scan.units == 0 {
+        return;
+    }
+    let Some(separator) = scan.trailing_separator else {
+        return;
+    };
+    if scan.end >= elements.len() {
+        return;
+    }
+    if matches!(
+        &elements[scan.end],
+        Element::Text(text) if !text.trim().is_empty()
+    ) {
+        elements.remove(separator);
+    }
+}
+
+/// Anchor bodies are lowered as scopes in the enclosing stream rather
+/// than as child sequences, so the leading-vanish strip above cannot
+/// see inside them. Apply the same strip to an anchor whose body starts
+/// with vanished empty units followed by a separator and real text
+/// (REFCORR351 k04).
+fn strip_space_after_vanished_units_in_anchors(elements: &mut Vec<Element<'_>>) {
+    let mut idx = 0;
+    while idx < elements.len() {
+        let strip_at = if matches!(
+            elements[idx],
+            Element::Partial(PartialElement::InlineAnchorOpen(..))
+        ) {
+            let scan = scan_leading_empty_units(&elements[idx + 1..]);
+            let separator = scan.trailing_separator.filter(|_| scan.units > 0);
+            let content_idx = idx + 1 + scan.end;
+            match separator {
+                Some(separator)
+                    if content_idx < elements.len()
+                        && matches!(
+                            &elements[content_idx],
+                            Element::Text(text) if !text.trim().is_empty()
+                        ) =>
+                {
+                    Some(idx + 1 + separator)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(strip_at) = strip_at {
+            elements.remove(strip_at);
+        }
+        idx += 1;
     }
 }
 
@@ -11012,6 +11279,7 @@ fn lower_children<'t>(
         .iter_active_rev()
         .any(|scope| scope.kind == ScopeKind::Span && scope.scored);
     let mut retained_empty_children = Vec::new();
+    let mut allocation_children = Vec::new();
     let mut visit = |children: &mut Vec<Element<'t>>| {
         lowered = true;
         active.list_crossing.post_list_crossed_close = false;
@@ -11041,6 +11309,8 @@ fn lower_children<'t>(
         let barrier_pended_outer = active.heading.barrier_pended;
         active.heading.barrier_pended = false;
         let mut saw_empty_inline_owner = false;
+        let pre_lowering_allocation =
+            sequence_is_spaced_empty_inline_allocation(children);
         active.drop_empty_inline_owner_paragraph = next_drop_empty_inline_owner_paragraph;
         let outer_in_blockquote_children = active.in_blockquote_children;
         active.in_blockquote_children = is_blockquote_container;
@@ -11084,11 +11354,13 @@ fn lower_children<'t>(
                 && children.is_empty()
                 && !outer_drop_empty_inline_owner_paragraph
         } else {
-            saw_empty_inline_owner
+            (saw_empty_inline_owner
                 && !children.is_empty()
-                && all_whitespace_text(children)
+                && all_whitespace_text(children))
+                || (pre_lowering_allocation && all_whitespace_text(children))
         };
         retained_empty_children.push(retain);
+        allocation_children.push(pre_lowering_allocation);
         if is_blockquote_container
             && outer_in_blockquote_children
             && let Some(position) = active.anchor_position()
@@ -11294,6 +11566,34 @@ fn lower_children<'t>(
         container
             .attributes_mut()
             .insert(WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER, Cow::Borrowed(""));
+    } else if let Element::Container(container) = element
+        && container.ctype() == ContainerType::Div
+        && allocation_children.first().copied().unwrap_or(false)
+        && all_whitespace_text(container.elements())
+    {
+        // A div whose body was a spaced empty-inline allocation keeps
+        // nothing of it: live drops the separator remnant (REFCORR351
+        // i09).
+        container.elements_mut().clear();
+    } else if let Element::Container(container) = element
+        && allocation_children.first().copied().unwrap_or(false)
+        && matches!(
+            container.ctype(),
+            ContainerType::Bold
+                | ContainerType::Italics
+                | ContainerType::Underline
+                | ContainerType::Superscript
+                | ContainerType::Subscript
+                | ContainerType::Strikethrough
+                | ContainerType::Monospace
+        )
+    {
+        // A format container whose body was a spaced empty-inline
+        // allocation survives empty in live (REFCORR351 l11); mark it
+        // like a control-only format so the empty-scope drop keeps it.
+        container
+            .attributes_mut()
+            .insert("data-ftml-retain-control-format", Cow::Borrowed(""));
     } else if let Element::List { items, .. } = element {
         let mut flags = retained_empty_children.into_iter();
         mark_retained_empty_list_items(items, &mut flags);

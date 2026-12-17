@@ -649,3 +649,61 @@ fn no_operation_order_panics_the_paragraph_stack() {
         found.len()
     );
 }
+
+#[test]
+fn deflist_break_flushes_bare_run_and_trims_trailing_break() {
+    let mut stack = ParagraphStack::new_wikidot();
+    stack.mark_wikidot_bare_after_explicit_list();
+    stack.push_element(text!("tail"), true);
+    stack.push_element(Element::LineBreak, true);
+    stack.mark_wikidot_deflist_break(0);
+    assert_eq!(stack.wikidot_deflist_break_at(), Some(0));
+
+    stack.wikidot_break_post_list_run();
+
+    assert_eq!(stack.wikidot_deflist_break_at(), None);
+    assert_eq!(stack.into_elements(), vec![text!("tail")]);
+}
+
+#[test]
+fn deflist_break_decrements_a_trailing_break_run() {
+    let mut stack = ParagraphStack::new_wikidot();
+    stack.mark_wikidot_bare_after_explicit_list();
+    stack.push_element(text!("tail"), true);
+    stack.push_element(Element::LineBreaks(NonZeroU32::new(2).unwrap()), true);
+    stack.mark_wikidot_deflist_break(0);
+
+    stack.wikidot_break_post_list_run();
+
+    assert_eq!(
+        stack.into_elements(),
+        vec![
+            text!("tail"),
+            Element::LineBreaks(NonZeroU32::new(1).unwrap()),
+        ],
+    );
+}
+
+#[test]
+fn deflist_break_flushes_bare_run_without_trailing_break() {
+    let mut stack = ParagraphStack::new_wikidot();
+    stack.mark_wikidot_bare_after_explicit_list();
+    stack.push_element(text!("tail"), true);
+    stack.mark_wikidot_deflist_break(0);
+
+    stack.wikidot_break_post_list_run();
+
+    assert_eq!(stack.into_elements(), vec![text!("tail")]);
+}
+
+#[test]
+fn deflist_break_leaves_a_wrapped_run_alone() {
+    let mut stack = ParagraphStack::new_wikidot();
+    stack.push_element(text!("tail"), true);
+    stack.mark_wikidot_deflist_break(0);
+
+    stack.wikidot_break_post_list_run();
+
+    assert_eq!(stack.wikidot_deflist_break_at(), None);
+    assert_eq!(stack.into_elements(), vec![paragraph(vec![text!("tail")])],);
+}

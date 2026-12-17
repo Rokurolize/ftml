@@ -1249,4 +1249,110 @@ mod tests {
         );
         assert_eq!(table_span_skip_end(&[], &[], 0), None);
     }
+
+    #[test]
+    fn deflist_item_line_classification() {
+        let src = "[[li]]k\n: a : b[[/li]]";
+        let open_end = src.find("]]").unwrap() + 2;
+        let close = src.find("[[/li]]").unwrap();
+        assert!(deflist_item_line(src, open_end, close));
+        // Blockquote-prefixed deflist lines count too.
+        let src = "[[li]]k\n> : a : b[[/li]]";
+        let open_end = src.find("]]").unwrap() + 2;
+        let close = src.find("[[/li]]").unwrap();
+        assert!(deflist_item_line(src, open_end, close));
+        // A deflist line that is the item's first content line does not.
+        let src = "[[li]]\n: a : b[[/li]]";
+        let open_end = src.find("]]").unwrap() + 2;
+        let close = src.find("[[/li]]").unwrap();
+        assert!(!deflist_item_line(src, open_end, close));
+        // A plain line is not a deflist line.
+        let src = "[[li]]k\nzz[[/li]]";
+        let open_end = src.find("]]").unwrap() + 2;
+        let close = src.find("[[/li]]").unwrap();
+        assert!(!deflist_item_line(src, open_end, close));
+    }
+
+    #[test]
+    fn deflist_extent_consumption_and_landing() {
+        // Unscored: one feed after the list close is consumed; the
+        // landing is the feed ending the following line.
+        let src = "[[/li]]\n[[/ul]]\n[[/cell]]\n[[/row]]";
+        let from = src.find("[[/li]]").unwrap() + 7;
+        assert_eq!(
+            deflist_line_extent_end(src, from, false),
+            Some(src.find("[[/row]]").unwrap() - 1),
+        );
+        // No list close after the item close: no extent.
+        let src = "[[/li]] zz";
+        assert_eq!(deflist_line_extent_end(src, 7, false), None);
+        // A comment line between the item close and the list close is
+        // transparent.
+        let src = "[[/li]]\n[!--c--]\n[[/ul]]\nzz\n";
+        assert_eq!(deflist_line_extent_end(src, 7, false), Some(src.len() - 1),);
+        // Scored (the close keeps the unscored spelling, as in the
+        // live-backed corpus): a comment line after the first consumed
+        // feed is also transparent.
+        let src = "[[/li]]\n[[/ul]]\n[!--c--]\n[[/cell]]\n";
+        assert_eq!(deflist_line_extent_end(src, 7, true), Some(src.len() - 1),);
+        // A comment line in the landing scan is skipped.
+        let src = "[[/li]]\n[[/ul]]\n[!--c--]\nzz\n";
+        assert_eq!(deflist_line_extent_end(src, 7, false), Some(src.len() - 1),);
+        // No trailing feed: the extent lands at the end of input.
+        let src = "[[/li]]\n[[/ul]]zz";
+        assert_eq!(deflist_line_extent_end(src, 7, false), Some(src.len()),);
+        // CRLF feeds are consumed as units.
+        let src = "[[/li]]\r\n[[/ul]]\r\nzz\r\n";
+        assert_eq!(deflist_line_extent_end(src, 7, false), Some(src.len() - 1),);
+    }
+
+    #[test]
+    fn table_comment_line_end_shapes() {
+        // Mid-line positions are not comment lines.
+        assert_eq!(table_comment_line_end("x[!--c--]", 1), None);
+        // A line-start non-comment is not a comment line.
+        assert_eq!(table_comment_line_end("zz\n[!--c--]", 0), None);
+        // Comment plus one following feed.
+        assert_eq!(table_comment_line_end("[!--c--]\nzz", 0), Some(9));
+        assert_eq!(table_comment_line_end("[!--c--]\r\nzz", 0), Some(10));
+        // Comment at the end of input without a feed.
+        assert_eq!(table_comment_line_end("[!--c--]", 0), Some(8));
+        // An unterminated comment is not a comment line.
+        assert_eq!(table_comment_line_end("[!--c", 0), None);
+    }
+
+    #[test]
+    fn table_close_poisoned_by_deflist_landing() {
+        let src = "[[table]]\n[[row]][[cell]]\n[[ul]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]";
+        let close_start = src.find("[[/cell]]").unwrap();
+        let close_end = src.len();
+        assert!(table_close_poisoned(src, 0, close_start, close_end));
+        // A content line after the list close absorbs the extent.
+        let src = "[[table]]\n[[row]][[cell]]\n[[ul]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]]\nzz\n[[/cell]][[/row]]\n[[/table]]";
+        let close_start = src.find("[[/cell]]").unwrap();
+        assert!(!table_close_poisoned(src, 0, close_start, src.len()));
+        // No item close in the body: never poisoned.
+        assert!(!table_close_poisoned("[[table]]x[[/table]]", 0, 9, 19));
+    }
+
+    #[test]
+    fn deflist_landing_after_list_scan() {
+        let src = "[[ul]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]][[/cell]][[/row]]\n[[/table]]";
+        assert_eq!(
+            wikidot_deflist_landing_after_list(src, 0, src.find("[[/ul]]").unwrap() + 7),
+            Some(src.find("[[/table]]").unwrap() - 1),
+        );
+        // A list without a deflist line has no landing.
+        let src = "[[ul]]\n[[li]]k[[/li]]\n[[/ul]]\nzz";
+        assert_eq!(wikidot_deflist_landing_after_list(src, 0, src.len()), None,);
+        // A deflist line in a non-final item does not reach the close.
+        let src = "[[ul]]\n[[li]]k\n: a : b[[/li]]\n[[li]]x[[/li]]\n[[/ul]]\nzz";
+        assert_eq!(wikidot_deflist_landing_after_list(src, 0, src.len()), None,);
+        // A deflist line in the final item does.
+        let src = "[[ul]]\n[[li]]x[[/li]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]]\nzz\nww";
+        assert_eq!(
+            wikidot_deflist_landing_after_list(src, 0, src.len()),
+            Some(src.find("ww").unwrap() - 1),
+        );
+    }
 }

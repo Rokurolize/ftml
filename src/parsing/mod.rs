@@ -483,7 +483,10 @@ fn footnoteblock_head_end(tokens: &[ExtractedToken<'_>], index: usize) -> Option
 
 fn absorb_wikidot_deflist_following_items(elements: &mut Vec<Element<'_>>) {
     for element in elements.iter_mut() {
-        inline_scope::visit_children_mut(element, &mut absorb_wikidot_deflist_following_items);
+        inline_scope::visit_children_mut(
+            element,
+            &mut absorb_wikidot_deflist_following_items,
+        );
         if let Element::List {
             ltype,
             items,
@@ -578,7 +581,9 @@ fn wikidot_text_ends_with_midline_unscored_list(text: &str, run_len: usize) -> b
     if scored {
         return false;
     }
-    let line_start = text[..opener_start].rfind('\n').map_or(0, |index| index + 1);
+    let line_start = text[..opener_start]
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
     !text[line_start..opener_start].trim().is_empty()
 }
 
@@ -635,7 +640,8 @@ fn wikidot_item_tail_spans_deflist(
             .is_some_and(|style| style.starts_with("list-style: none"));
     }
     let mut tail = elements.len();
-    while tail > 0 && matches!(elements[tail - 1], Element::Text(_) | Element::LineBreak) {
+    while tail > 0 && matches!(elements[tail - 1], Element::Text(_) | Element::LineBreak)
+    {
         tail -= 1;
     }
     tail > 0
@@ -643,7 +649,11 @@ fn wikidot_item_tail_spans_deflist(
         && wikidot_list_tail_spans_deflist(&elements[tail - 1])
 }
 
-fn wikidot_deflist_span_reaches_text_end(text: &str, run_len: usize, bearer_offset: usize) -> bool {
+fn wikidot_deflist_span_reaches_text_end(
+    text: &str,
+    run_len: usize,
+    bearer_offset: usize,
+) -> bool {
     let bytes = text.as_bytes();
     let mut end = bytes.len();
     while end > 0 && bytes[end - 1].is_ascii_whitespace() {
@@ -666,11 +676,16 @@ fn wikidot_deflist_span_reaches_text_end(text: &str, run_len: usize, bearer_offs
     (0..run_len - 1).all(|index| {
         let gap = &text[segments[index].1..segments[index + 1].0];
         gap.chars().all(|c| c.is_whitespace())
-            && (index < bearer_offset || gap.matches('\n').count() < 2 || segments[index].2)
+            && (index < bearer_offset
+                || gap.matches('\n').count() < 2
+                || segments[index].2)
     })
 }
 
-fn wikidot_list_segment_ending_at(bytes: &[u8], end: usize) -> Option<(usize, usize, bool)> {
+fn wikidot_list_segment_ending_at(
+    bytes: &[u8],
+    end: usize,
+) -> Option<(usize, usize, bool)> {
     let (closer_start, inner) = wikidot_bracket_token_before(bytes, end)?;
     if closer_start + inner.len() + 4 != end || !wikidot_bracket_is_list_closer(inner) {
         return None;
@@ -691,7 +706,10 @@ fn wikidot_list_segment_ending_at(bytes: &[u8], end: usize) -> Option<(usize, us
     }
 }
 
-fn wikidot_bracket_token_before<'a>(bytes: &'a [u8], limit: usize) -> Option<(usize, &'a str)> {
+fn wikidot_bracket_token_before<'a>(
+    bytes: &'a [u8],
+    limit: usize,
+) -> Option<(usize, &'a str)> {
     if limit < 4 {
         return None;
     }

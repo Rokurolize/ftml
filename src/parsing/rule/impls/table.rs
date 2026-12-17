@@ -1431,9 +1431,6 @@ fn wikidot_leading_pipe_row_is_literal_in_unscored_item(parser: &Parser<'_, '_>)
     while end > 0 && bytes[end - 1] == b'\n' {
         end -= 1;
     }
-    if end == row_start {
-        return false;
-    }
     let before = &source[..end];
     if !before.ends_with("]]") {
         return false;
@@ -1445,13 +1442,12 @@ fn wikidot_leading_pipe_row_is_literal_in_unscored_item(parser: &Parser<'_, '_>)
     // The opener must run to `end` with no earlier `]]` inside it,
     // and the name must be exactly `li` (not `li_`), optionally
     // followed by attributes.
-    let Some(inner) = opener
+    opener
         .strip_prefix("[[li")
         .and_then(|rest| rest.strip_suffix("]]"))
-    else {
-        return false;
-    };
-    (inner.is_empty() || inner.starts_with([' ', '\t'])) && !inner.contains("]]")
+        .is_some_and(|inner| {
+            (inner.is_empty() || inner.starts_with([' ', '\t'])) && !inner.contains("]]")
+        })
 }
 
 pub(crate) fn push_wikidot_explicit_list_scored(parser: &Parser<'_, '_>, scored: bool) {

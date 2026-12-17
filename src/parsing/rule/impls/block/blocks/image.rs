@@ -76,7 +76,7 @@ fn parse_fn<'r, 't>(
         _ => return Err(parser.make_err(ParseErrorKind::RuleFailed)),
     };
 
-    let (mut source, source_prefix_is_url, mut arguments) =
+    let (source, source_prefix_is_url, mut arguments) =
         if parser.settings().layout.legacy() {
             let mut probe = parser.clone();
             match probe.get_head_field_map_wikidot(&BLOCK_IMAGE, in_head) {
@@ -113,42 +113,17 @@ fn parse_fn<'r, 't>(
             (source, source_prefix_is_url, arguments)
         };
     if parser.settings().layout.legacy() {
-        // A complete raw inline construct anywhere in the opener head makes
-        // live reject the image block, leaving the whole opener literal.
         let head_end = parser.current().span.start;
         let head_text = &parser.full_text().inner()[opener_start..head_end];
-        match scan_wikidot_crossline_raws(head_text) {
-            CrosslineRawScan::NonEmptyRaw => {
-                return Err(parser.make_err(ParseErrorKind::RuleFailed));
-            }
-            CrosslineRawScan::Flattened(flattened_head) => {
-                if !crate::wikidot_raw_escape::raw_escapes(&flattened_head).is_empty() {
-                    return Err(parser.make_err(ParseErrorKind::RuleFailed));
-                }
-            }
-            CrosslineRawScan::Unchanged => {
-                if parser
-                    .raw_escapes()
-                    .iter()
-                    .any(|escape| escape.start >= opener_start && escape.end <= head_end)
-                {
-                    return Err(parser.make_err(ParseErrorKind::RuleFailed));
-                }
-            }
+        let escaped_raw_in_head = parser
+            .raw_escapes()
+            .iter()
+            .any(|escape| escape.start >= opener_start && escape.end <= head_end);
+        if escaped_raw_in_head
+            || crate::parsing::rule::impls::raw::wikidot_has_raw_placeholder(head_text)
+        {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
-        match scan_wikidot_crossline_raws(&source) {
-            CrosslineRawScan::Unchanged => {}
-            CrosslineRawScan::Flattened(flattened) => {
-                source = Cow::Owned(flattened);
-            }
-            CrosslineRawScan::NonEmptyRaw => {
-                return Err(parser.make_err(ParseErrorKind::RuleFailed));
-            }
-        }
-        arguments.map_values(|value| match scan_wikidot_crossline_raws(value) {
-            CrosslineRawScan::Flattened(flattened) => Some(flattened),
-            CrosslineRawScan::Unchanged | CrosslineRawScan::NonEmptyRaw => None,
-        });
     }
     let (link, target) = if parser.settings().layout.legacy() {
         match arguments.get("link") {
@@ -238,65 +213,6 @@ fn parse_fn<'r, 't>(
     }));
 
     success_elements(element)
-}
-
-enum CrosslineRawScan {
-    Unchanged,
-    Flattened(String),
-    NonEmptyRaw,
-}
-
-fn scan_wikidot_crossline_raws(text: &str) -> CrosslineRawScan {
-    if !text.contains("@@") || !text.contains('\n') {
-        return CrosslineRawScan::Unchanged;
-    }
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    let mut changed = false;
-    while i < bytes.len() {
-        if bytes[i] != b'@' {
-            let next = text[i..].find('@').map_or(bytes.len(), |rel| i + rel);
-            out.push_str(&text[i..next]);
-            i = next;
-            continue;
-        }
-        let mut j = i;
-        while j < bytes.len() && bytes[j] == b'@' {
-            j += 1;
-        }
-        let run = j - i;
-        if (run == 2 || run == 3)
-            && let Some(rel_close) = text[j..].find("@@")
-        {
-            let close = j + rel_close;
-            let mut k = close;
-            while k < bytes.len() && bytes[k] == b'@' {
-                k += 1;
-            }
-            let close_run = k - close;
-            let body = &text[j..close];
-            if body.ends_with('\n') && body.bytes().filter(|&b| b == b'\n').count() == 1 {
-                if body == "\n" {
-                    out.push(' ');
-                    for _ in 2..close_run {
-                        out.push('@');
-                    }
-                    i = k;
-                    changed = true;
-                    continue;
-                }
-                return CrosslineRawScan::NonEmptyRaw;
-            }
-        }
-        out.push_str(&text[i..j]);
-        i = j;
-    }
-    if changed {
-        CrosslineRawScan::Flattened(out)
-    } else {
-        CrosslineRawScan::Unchanged
-    }
 }
 
 fn raw_image_head<'r, 't>(

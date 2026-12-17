@@ -840,9 +840,10 @@ fn wikidot_collapsible_preserves_paragraphs_around_and_inside_scored_list() {
         "[[collapsible]]\ngamma212\n[[ol_]]\n\n[[li]]\na\n\nb[[/li]]\n[[/ol]]\n[[/collapsible]]",
     );
     assert!(errors.is_empty(), "{errors:#?}");
+    // Superseded by REFCORR363 (dh01): scoped scored item blank runs collapse.
     assert!(
         html.contains(
-            "<div class=\"collapsible-block-content\"><p>gamma212</p><ol>\n<li>a\n<p>b</p>\n</li>\n</ol></div>"
+            "<div class=\"collapsible-block-content\"><p>gamma212</p><ol>\n<li>ab</li>\n</ol></div>"
         ),
         "{html}",
     );

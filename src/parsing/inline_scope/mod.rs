@@ -4950,6 +4950,62 @@ fn flush_root_pending<'t>(
         };
     }
     let group_flushed = paragraph_group.is_some();
+    fn pending_visible_content(element: &Element<'_>) -> bool {
+        match element {
+            Element::LineBreak | Element::LineBreaks(_) => false,
+            Element::Partial(
+                PartialElement::InlineSpanOpen(..)
+                | PartialElement::InlineSpanClose(_)
+                | PartialElement::InlineSizeOpen(..)
+                | PartialElement::InlineSizeClose(_),
+            ) => false,
+            Element::Text(text) => !text.trim().is_empty(),
+            Element::Container(container) => {
+                container.elements().iter().any(pending_visible_content)
+            }
+            _ => true,
+        }
+    }
+    let mut open_unscored_spans: Vec<usize> = Vec::new();
+    let mut open_span_indices: Vec<usize> = Vec::new();
+    for (index, element) in pending.iter().enumerate() {
+        match element {
+            Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) => {
+                open_span_indices.push(index);
+                if !attributes.get().contains_key("data-ftml-score-span") {
+                    open_unscored_spans.push(index);
+                }
+            }
+            Element::Partial(PartialElement::InlineSpanClose(_)) => {
+                open_span_indices.pop();
+                if let Some(&start) = open_unscored_spans.last() {
+                    let depth_from = open_span_indices.len();
+                    if depth_from < open_unscored_spans.len() {
+                        open_unscored_spans.pop();
+                    } else {
+                        let _ = start;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let pending_has_span_content = !open_unscored_spans.is_empty()
+        && open_unscored_spans.last().is_some_and(|&start| {
+            pending[start + 1..].iter().any(pending_visible_content)
+        })
+        || pending.iter().any(|element| {
+            matches!(
+                element,
+                Element::Container(container)
+                    if container.ctype() == ContainerType::Span
+                        && !container
+                            .attributes()
+                            .get()
+                            .contains_key("data-ftml-score-span")
+                        && element_has_visible_content(element)
+            )
+        });
     let pending_has_format = sequence_contains_format_container(pending)
         || pending.iter().any(|element| {
             matches!(
@@ -5232,8 +5288,9 @@ fn flush_root_pending<'t>(
             }
         ) && formed_chunk_wraps(next)
     });
+    let pending_has_span_format = pending_has_span_content && crossed_head_warrants;
     if at_explicit_list
-        && pending_has_format
+        && (pending_has_format || pending_has_span_format)
         && sequence_has_inline_content(&sequence)
         && sequence.iter().all(Element::paragraph_safe)
         && formed_chunk_wraps

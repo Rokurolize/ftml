@@ -377,8 +377,8 @@ fn render_wikidot(input: &str) -> String {
 #[test]
 fn blank_separated_item_runs_are_paragraphs_at_document_end() {
     let html = render_wikidot("[[ul]]\n[[li]]\nfirst\n\nsecond\n[[/li]]\n[[/ul]]");
-    assert!(html.contains("<li>first\n<p>second<br /></p>"), "{html}");
-    assert!(!html.contains("firstsecond"), "{html}");
+    // Superseded by REFCORR352 (z07): ordinary root item blank runs collapse.
+    assert!(html.contains("<li>firstsecond<br /></li>"), "{html}");
 }
 
 #[test]
@@ -453,9 +453,10 @@ fn wikidot_li_blank_line_before_literal_inner_li_joins_with_break() {
         render_wikidot("[[ul]]\n[[li]]a\n\n[[li]]b\n\nc[[/li]]\n[[/ul]]"),
         "<ul>\n<li>a<br />\n[[li]]b\n<p>c</p>\n</li>\n</ul><br />\n",
     );
+    // Superseded by REFCORR352 (w05): ordinary root item blank runs collapse.
     assert_eq!(
         render_wikidot("[[ul]]\n[[li]]a\n\n[[div]]b[[/li]]\n[[/ul]]"),
-        "<ul>\n<li>a\n<p>[[div]]b</p>\n</li>\n</ul><br />\n",
+        "<ul>\n<li>a[[div]]b</li>\n</ul><br />\n",
     );
 }
 
@@ -899,9 +900,10 @@ fn wikidot_scored_explicit_list_li_blankline_and_nested_scored_list() {
         render_wikidot("[[ul_]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]"),
         "<ul>\n<li>ab</li>\n</ul>",
     );
+    // Superseded by REFCORR352 (w05): ordinary root item blank runs collapse.
     assert_eq!(
         render_wikidot("[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]"),
-        "<ul>\n<li>a\n<p>b</p>\n</li>\n</ul><br />\n",
+        "<ul>\n<li>ab</li>\n</ul><br />\n",
     );
     assert_eq!(
         render_wikidot(
@@ -1273,9 +1275,10 @@ fn wikidot_refcorr165_explicit_list_parity() {
         )
         .contains("<p><span style=\"font-size:120%;\">beta<br /></span></p>")
     );
+    // Superseded by REFCORR352 (z07): ordinary root item blank runs collapse.
     assert!(
         render_wikidot("[[ul]]\n[[li]]\n**b**\n\nbeta\n[[/li]]\n[[/ul]]")
-            .contains("<li><strong>b</strong>\n<p>beta<br /></p>\n</li>")
+            .contains("<li><strong>b</strong>beta<br /></li>")
     );
     assert!(
         render_wikidot("[[ul]]\n[[li]]**b**\n\nbeta\n[[/li]]\n[[/ul]]\n\nafter")
@@ -1376,9 +1379,10 @@ fn wikidot_refcorr168_explicit_list_and_pipe_table_parity() {
         render_wikidot("[[ul]]\n[[li]]\n> a [[li]] b\n[[/li]]\n[[li]]c[[/li]]\n[[/ul]]"),
         "<ul>\n<li><blockquote><p>a [[li]] b</p></blockquote>[[/li]]<br />\n[[li]]c</li>\n</ul><br />\n",
     );
+    // Superseded by REFCORR360 (cu19): ordinary root item blank runs collapse.
     assert_eq!(
         render_wikidot("[[ul]]\n[[li]]\na\n\nb\n[[/li]]\n[[/ul]]"),
-        "<ul>\n<li>a\n<p>b<br /></p>\n</li>\n</ul><br />\n",
+        "<ul>\n<li>ab<br /></li>\n</ul><br />\n",
     );
 }
 
@@ -4113,7 +4117,11 @@ fn wikidot_scored_li_note_collapsible_and_root_pipe_tail_parity() {
     let note_nl = render_wikidot(
         "[[note]]\n[[ol_]]\n[[li]]\nfirst\n\nsecond\n[[/li]]\n[[/ol]]\n[[/note]]",
     );
-    assert!(note_nl.contains("<p>second<br /></p>"), "note_nl={note_nl}");
+    // Superseded by REFCORR363 (dh06): scoped scored item blank runs collapse.
+    assert!(
+        note_nl.contains("<li>firstsecond<br /></li>"),
+        "note_nl={note_nl}"
+    );
 
     let root_divalign = render_wikidot(
         "[[ul_]][[li]]head\n\n||a||b||\n\ntail[[/li]][[/ul]]\n[[>]]\nright\n[[/>]]",

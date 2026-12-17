@@ -531,6 +531,9 @@ fn wikidot_refcorr162_nested_scored_inner_anchor() {
 fn wikidot_refcorr158_list_heading_anchor_cross() {
     // Reconciled by REFCORR364 (dn01/dn02/dn05/dn06/dn10): keep both split-anchor
     // line breaks before the literal closing tags instead of stripping them.
+    // The trailing </div> pin was corrected by the refcorr362 change: the
+    // heading line carries the div closer, so the frame is flushed unclosed
+    // at end of input (refcorr158 capture and the PHP reference agree).
     let source = "[[div]]\n[[ul]]\n[[li]]\nx\n[[a href=\"http://example.org\"]]\n\n[[a href=\"http://example.org\"]]\n+ h[[/div]]\n[[/a]]\n[[/a]]\n[[/li]]\n[[/ul]]\n[[/div]]\n";
     assert_eq!(
         render(source),
@@ -545,7 +548,7 @@ fn wikidot_refcorr158_list_heading_anchor_cross() {
             "<br /></p>\n",
             "</li>\n",
             "</ul>\n",
-            "[[/div]]</div>",
+            "[[/div]]",
         ),
     );
 }

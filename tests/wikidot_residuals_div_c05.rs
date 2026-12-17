@@ -151,7 +151,7 @@ fn tier1_probe_divcross_list_div_heading_close_does_not_reopen_span() {
         (
             "divcross-non-list-keeps-span",
             "[[div]]\nalpha702\nbeta702\n+ [[/div]]\n\nL-cross-div-body-end",
-            "<div><p>alpha702<br />\nbeta702</p><h1 id=\"toc0\"></h1><p><span>L-cross-div-body-end</span></p></div>",
+            "<div><p>alpha702<br />\nbeta702</p><h1 id=\"toc0\"></h1><p><span>L-cross-div-body-end</span></p>",
         ),
     ] {
         assert_eq!(render_wikidot(source), expected, "{case_id}: {source:?}");

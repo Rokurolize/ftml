@@ -331,4 +331,71 @@ fn refcorr359_deflist_item_breaks_table_close_and_lead() {
         ),
         "<table>\n<tr>\n<td>\n<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\n</td>\n</tr>\n</table>",
     );
+    // Closers on their own lines: the landing falls after the cell
+    // close, so the tail split starts one line earlier.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
+        ),
+        "[[table]]<br />\n[[row]][[cell]]<br />\n<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\n[[/cell]][[/row]]<p>[[/table]]</p>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul_]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+        ),
+        "[[table]]<br />\n[[row]][[cell]]<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\n[[/cell]]<p>[[/row]]<br />\n[[/table]]</p>",
+    );
+    // A blank line after the cell close is absorbed the same way.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul_]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]]\n[[/cell]]\n\n[[/row]]\n[[/table]]",
+        ),
+        "[[table]]<br />\n[[row]][[cell]]<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\n[[/cell]]<p>[[/row]]<br />\n[[/table]]</p>",
+    );
+    // Comment lines are transparent to the extent: the comment line
+    // leaves no line boundary, for unscored and scored lists alike.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]]\n[!--x--]\n[[/cell]][[/row]]\n[[/table]]",
+        ),
+        "[[table]]<br />\n[[row]][[cell]]<br />\n<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\n[[/cell]][[/row]]<p>[[/table]]</p>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul_]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]]\n[!--x--]\n[[/cell]][[/row]]\n[[/table]]",
+        ),
+        "[[table]]<br />\n[[row]][[cell]]<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\n[[/cell]][[/row]]<p>[[/table]]</p>",
+    );
+    // A space after the list close leaves the closers on the list's
+    // line; the landing is the feed after them.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]] [[/cell]][[/row]]\n[[/table]]",
+        ),
+        "[[table]]<br />\n[[row]][[cell]]<br />\n<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\n[[/cell]][[/row]]<p>[[/table]]</p>",
+    );
+    // A blockquote deflist after item text keeps the lead wrapped but
+    // still breaks the table close.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul_]]\n[[li]]a\n> : key : val[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
+        ),
+        "<p>[[table]]<br />\n[[row]][[cell]]</p><ul>\n<li>a<blockquote><dl>\n<dt>key</dt>\n<dd>val</dd>\n</dl>\n</blockquote></li>\n</ul>\n[[/cell]][[/row]]<p>[[/table]]</p>",
+    );
+    // A deflist line that is the item's first content line never forms
+    // a deflist, so the table forms and the line stays literal.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ol]]\n[[li]]\n: a : b[[/li]]\n[[/ol]]\n[[/cell]][[/row]]\n[[/table]]",
+        ),
+        "<table>\n<tr>\n<td>\n<ol>\n<li>: a : b</li>\n</ol>\n</td>\n</tr>\n</table>",
+    );
+    // An item close on its own line keeps the deflist inside the item,
+    // so the table forms.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul]]\n[[li]]k\n: a : b\n[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
+        ),
+        "<table>\n<tr>\n<td>\n<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\n</td>\n</tr>\n</table>",
+    );
 }

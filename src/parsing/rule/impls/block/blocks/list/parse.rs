@@ -6559,8 +6559,53 @@ pub(super) fn wikidot_li_has_trailing_blank_line_content(
             }
             return true;
         }
+        if !in_scored_list && wikidot_close_follower_line_wraps(after_close) {
+            return true;
+        }
     }
     wikidot_trailing_blank_scan_across_list_tags(remainder, in_scored_list)
+}
+
+/// Whether the first content line directly after a list close (no blank
+/// line in between) still makes an unscored item's trailing segment
+/// loose: live wraps the segment when another block run follows the
+/// list (a native list item, a definition list line, a table row, a
+/// math block, or plain prose), while a horizontal rule, an explicit
+/// list tag, or the footnote close leaves the segment fused
+/// (refcorr360 cu07, cu09, cu15, cu17).
+pub(super) fn wikidot_close_follower_line_wraps(after_close: &str) -> bool {
+    let rest = after_close.trim_start_matches([' ', '\t']);
+    let rest = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'))
+        .unwrap_or(rest);
+    let line_end = rest.find('\n').unwrap_or(rest.len());
+    let line = rest[..line_end].trim_matches([' ', '\t', '\r']);
+    if line.is_empty() {
+        return false;
+    }
+    let lower = line.to_ascii_lowercase();
+    if lower
+        .get(..13)
+        .is_some_and(|p| p.eq_ignore_ascii_case("[[/footnote]]"))
+        || lower.starts_with("[[footnoteblock")
+    {
+        return false;
+    }
+    if line.len() >= 4 && line.bytes().all(|byte| byte == b'-') {
+        return false;
+    }
+    if lower.starts_with("[[") {
+        return lower.starts_with("[[math]]") || lower.starts_with("[[math ");
+    }
+    if line.starts_with("* ")
+        || line.starts_with("# ")
+        || line.starts_with(": ")
+        || line.starts_with("||")
+    {
+        return true;
+    }
+    !line.starts_with('>') && !line.starts_with('+')
 }
 
 pub(super) fn wikidot_first_blank_line_content(s: &str) -> Option<(usize, usize)> {
@@ -6714,7 +6759,7 @@ pub(super) fn wikidot_content_after_blank_wraps(
     }
 }
 
-fn wikidot_list_opener_offset(lower_line: &str) -> Option<usize> {
+pub(super) fn wikidot_list_opener_offset(lower_line: &str) -> Option<usize> {
     ["[[ul", "[[ol"]
         .iter()
         .filter_map(|name| {
@@ -6729,7 +6774,7 @@ fn wikidot_list_opener_offset(lower_line: &str) -> Option<usize> {
         .min()
 }
 
-fn wikidot_skip_explicit_list(s: &str, open_idx: usize) -> Option<usize> {
+pub(super) fn wikidot_skip_explicit_list(s: &str, open_idx: usize) -> Option<usize> {
     let lower = s.to_ascii_lowercase();
     let close = ["[[/ul]]", "[[/ol]]"]
         .iter()

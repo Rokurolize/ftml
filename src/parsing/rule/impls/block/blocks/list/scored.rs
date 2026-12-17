@@ -742,7 +742,9 @@ pub(super) fn wikidot_after_scored_close_has_trailing_prose_inner(after: &str) -
             rest = &candidate[7..];
             continue;
         }
-        return had_nl && !candidate.starts_with(['[', '<']);
+        return had_nl
+            && !candidate.starts_with(['[', '<'])
+            && !candidate.starts_with("----");
     }
 }
 
@@ -907,15 +909,69 @@ pub(super) fn wikidot_after_scored_close_has_footnote_blank_content(
     else {
         return false;
     };
+    let mut offset = 0usize;
     for line in rest.split('\n') {
         let trimmed = line.trim_matches([' ', '\t', '\r']);
         if !trimmed.is_empty() {
-            return !trimmed
+            if trimmed
                 .get(..13)
-                .is_some_and(|p| p.eq_ignore_ascii_case("[[/footnote]]"));
+                .is_some_and(|p| p.eq_ignore_ascii_case("[[/footnote]]"))
+            {
+                return false;
+            }
+            let from_line = &rest[offset..];
+            let lower = from_line.to_ascii_lowercase();
+            let line_end = lower.find('\n').unwrap_or(lower.len());
+            if let Some(open_rel) =
+                super::parse::wikidot_list_opener_offset(&lower[..line_end])
+            {
+                return match super::parse::wikidot_skip_explicit_list(from_line, open_rel)
+                {
+                    Some(end) => {
+                        wikidot_footnote_blank_content_after_list(&from_line[end..])
+                    }
+                    None => true,
+                };
+            }
+            return true;
         }
+        offset += line.len() + 1;
     }
     false
+}
+
+fn wikidot_footnote_blank_content_after_list(tail: &str) -> bool {
+    let mut rest = tail;
+    loop {
+        let line_end = rest.find('\n').unwrap_or(rest.len());
+        let line = &rest[..line_end];
+        let trimmed = line.trim_matches([' ', '\t', '\r']);
+        let exhausted = trimmed.is_empty() && line_end == rest.len();
+        if exhausted
+            || trimmed
+                .get(..13)
+                .is_some_and(|p| p.eq_ignore_ascii_case("[[/footnote]]"))
+        {
+            return false;
+        }
+        if trimmed.is_empty() {
+            rest = &rest[line_end + 1..];
+            continue;
+        }
+        let lower = rest.to_ascii_lowercase();
+        if let Some(open_rel) =
+            super::parse::wikidot_list_opener_offset(&lower[..line_end])
+        {
+            match super::parse::wikidot_skip_explicit_list(rest, open_rel) {
+                Some(end) => {
+                    rest = &rest[end..];
+                    continue;
+                }
+                None => return true,
+            }
+        }
+        return true;
+    }
 }
 
 pub(super) fn wikidot_after_scored_close_has_space_blank_content(

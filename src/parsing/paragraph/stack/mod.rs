@@ -497,9 +497,7 @@ impl<'t> ParagraphStack<'t> {
     }
 
     pub(crate) fn mark_wikidot_deflist_break(&mut self, at: usize) {
-        if self.wikidot {
-            self.wikidot_deflist_break_at = Some(at);
-        }
+        self.wikidot_deflist_break_at = self.wikidot.then_some(at);
     }
 
     pub(crate) fn wikidot_deflist_break_at(&self) -> Option<usize> {
@@ -535,9 +533,7 @@ impl<'t> ParagraphStack<'t> {
         }
         match self.current.last_mut() {
             Some(Element::LineBreaks(count)) if count.get() > 1 => {
-                if let Some(reduced) = std::num::NonZero::new(count.get() - 1) {
-                    *count = reduced;
-                }
+                *count = std::num::NonZero::new(count.get() - 1).unwrap_or(*count);
             }
             Some(Element::LineBreak | Element::LineBreaks(_)) => {
                 self.current.pop();

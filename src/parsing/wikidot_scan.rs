@@ -447,9 +447,10 @@ fn table_close_poisoned(
         if starts_with_ascii_ci(bytes, pos, b"[[li")
             && matches!(bytes.get(pos + 4), Some(b']' | b' ' | b'\t'))
         {
-            if let Some(rel) = src[pos + 4..close_start].find("]]") {
-                item_open_end = Some(pos + 4 + rel + 2);
-            }
+            item_open_end = src[pos + 4..close_start]
+                .find("]]")
+                .map(|rel| pos + 4 + rel + 2)
+                .or(item_open_end);
             scan = pos + 4;
             continue;
         }
@@ -617,9 +618,10 @@ pub(crate) fn wikidot_deflist_landing_after_list(
         if starts_with_ascii_ci(bytes, pos, b"[[li")
             && matches!(bytes.get(pos + 4), Some(b']' | b' ' | b'\t'))
         {
-            if let Some(rel) = src[pos + 4..list_end].find("]]") {
-                item_open_end = Some(pos + 4 + rel + 2);
-            }
+            item_open_end = src[pos + 4..list_end]
+                .find("]]")
+                .map(|rel| pos + 4 + rel + 2)
+                .or(item_open_end);
             scan = pos + 4;
             continue;
         }

@@ -481,6 +481,273 @@ fn footnoteblock_head_end(tokens: &[ExtractedToken<'_>], index: usize) -> Option
     None
 }
 
+fn absorb_wikidot_deflist_following_items(elements: &mut Vec<Element<'_>>) {
+    for element in elements.iter_mut() {
+        inline_scope::visit_children_mut(element, &mut absorb_wikidot_deflist_following_items);
+        if let Element::List {
+            ltype,
+            items,
+            wikidot_unclosed,
+            ..
+        } = element
+            && absorb_wikidot_deflist_items(items)
+            && *ltype == ListType::Bullet
+        {
+            *wikidot_unclosed = true;
+        }
+    }
+}
+
+fn absorb_wikidot_deflist_items(items: &mut Vec<ListItem<'_>>) -> bool {
+    let Some(bearer) = items.iter().position(|item| {
+        let ListItem::Elements {
+            attributes,
+            elements,
+        } = item
+        else {
+            return false;
+        };
+        matches!(elements.last(), Some(Element::DefinitionList(_)))
+            && attributes
+                .get()
+                .get("style")
+                .is_some_and(|style| style.starts_with("list-style: none"))
+    }) else {
+        return false;
+    };
+    if bearer + 1 >= items.len() {
+        return false;
+    }
+    let moved: Vec<ListItem<'_>> = items.drain(bearer + 1..).collect();
+    let ListItem::Elements { elements, .. } = &mut items[bearer] else {
+        return false;
+    };
+    let Some(Element::DefinitionList(deflist)) = elements.last_mut() else {
+        return false;
+    };
+    let Some(deflist_item) = deflist.last_mut() else {
+        return false;
+    };
+    deflist_item.value_elements.push(Element::List {
+        ltype: ListType::Bullet,
+        attributes: AttributeMap::default(),
+        items: moved,
+        wikidot_explicit_block: true,
+        wikidot_unclosed: false,
+        wikidot_marker_head_spawn: false,
+    });
+    true
+}
+
+fn add_wikidot_midline_list_trailing_break(elements: &mut Vec<Element<'_>>, text: &str) {
+    let Some(Element::List { ltype, .. }) = elements.last() else {
+        return;
+    };
+    if *ltype != ListType::Bullet || elements.len() < 2 {
+        return;
+    }
+    if !matches!(elements[elements.len() - 2], Element::Text(_)) {
+        return;
+    }
+    if !wikidot_text_ends_with_midline_unscored_list(text, 1) {
+        return;
+    }
+    elements.push(Element::LineBreak);
+}
+
+fn wikidot_text_ends_with_midline_unscored_list(text: &str, run_len: usize) -> bool {
+    let bytes = text.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    let mut segments: Vec<(usize, usize, bool)> = Vec::new();
+    for _ in 0..run_len {
+        let Some((opener_start, closer_end, scored)) =
+            wikidot_list_segment_ending_at(bytes, end)
+        else {
+            return false;
+        };
+        segments.push((opener_start, closer_end, scored));
+        end = opener_start;
+        while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+            end -= 1;
+        }
+    }
+    let (opener_start, _, scored) = segments[segments.len() - 1];
+    if scored {
+        return false;
+    }
+    let line_start = text[..opener_start].rfind('\n').map_or(0, |index| index + 1);
+    !text[line_start..opener_start].trim().is_empty()
+}
+
+fn drop_wikidot_deflist_span_trailing_break(elements: &mut Vec<Element<'_>>, text: &str) {
+    if !matches!(elements.last(), Some(Element::LineBreak)) {
+        return;
+    }
+    let mut run_start = elements.len() - 1;
+    while run_start > 0 && matches!(elements[run_start - 1], Element::List { .. }) {
+        run_start -= 1;
+    }
+    let run_len = elements.len() - 1 - run_start;
+    if run_len == 0 {
+        return;
+    }
+    let Some(bearer) = (run_start..elements.len() - 1)
+        .rev()
+        .find(|&index| wikidot_list_tail_spans_deflist(&elements[index]))
+    else {
+        return;
+    };
+    if !wikidot_deflist_span_reaches_text_end(text, run_len, bearer - run_start) {
+        return;
+    }
+    elements.pop();
+}
+
+fn wikidot_list_tail_spans_deflist(element: &Element<'_>) -> bool {
+    let Element::List { items, .. } = element else {
+        return false;
+    };
+    let Some(ListItem::Elements {
+        attributes,
+        elements,
+    }) = items.last()
+    else {
+        return false;
+    };
+    wikidot_item_tail_spans_deflist(elements, attributes)
+}
+
+fn wikidot_item_tail_spans_deflist(
+    elements: &[Element<'_>],
+    attributes: &AttributeMap<'_>,
+) -> bool {
+    let mut index = elements.len();
+    while index > 0 && matches!(elements[index - 1], Element::LineBreak) {
+        index -= 1;
+    }
+    if index > 0 && matches!(elements[index - 1], Element::DefinitionList(_)) {
+        return attributes
+            .get()
+            .get("style")
+            .is_some_and(|style| style.starts_with("list-style: none"));
+    }
+    let mut tail = elements.len();
+    while tail > 0 && matches!(elements[tail - 1], Element::Text(_) | Element::LineBreak) {
+        tail -= 1;
+    }
+    tail > 0
+        && matches!(elements[tail - 1], Element::List { .. })
+        && wikidot_list_tail_spans_deflist(&elements[tail - 1])
+}
+
+fn wikidot_deflist_span_reaches_text_end(text: &str, run_len: usize, bearer_offset: usize) -> bool {
+    let bytes = text.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    let mut segments: Vec<(usize, usize, bool)> = Vec::new();
+    for _ in 0..run_len {
+        let Some((opener_start, closer_end, scored)) =
+            wikidot_list_segment_ending_at(bytes, end)
+        else {
+            return false;
+        };
+        segments.push((opener_start, closer_end, scored));
+        end = opener_start;
+        while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+            end -= 1;
+        }
+    }
+    segments.reverse();
+    (0..run_len - 1).all(|index| {
+        let gap = &text[segments[index].1..segments[index + 1].0];
+        gap.chars().all(|c| c.is_whitespace())
+            && (index < bearer_offset || gap.matches('\n').count() < 2 || segments[index].2)
+    })
+}
+
+fn wikidot_list_segment_ending_at(bytes: &[u8], end: usize) -> Option<(usize, usize, bool)> {
+    let (closer_start, inner) = wikidot_bracket_token_before(bytes, end)?;
+    if closer_start + inner.len() + 4 != end || !wikidot_bracket_is_list_closer(inner) {
+        return None;
+    }
+    let mut depth = 1usize;
+    let mut cursor = closer_start;
+    loop {
+        let (start, inner) = wikidot_bracket_token_before(bytes, cursor)?;
+        if wikidot_bracket_is_list_closer(inner) {
+            depth += 1;
+        } else if let Some(scored) = wikidot_bracket_list_opener(inner) {
+            depth -= 1;
+            if depth == 0 {
+                return Some((start, end, scored));
+            }
+        }
+        cursor = start;
+    }
+}
+
+fn wikidot_bracket_token_before<'a>(bytes: &'a [u8], limit: usize) -> Option<(usize, &'a str)> {
+    if limit < 4 {
+        return None;
+    }
+    let mut start = limit - 2;
+    loop {
+        if bytes[start..start + 2] == *b"[[" {
+            let inner_start = start + 2;
+            let mut close = inner_start;
+            loop {
+                if close + 1 >= limit {
+                    return None;
+                }
+                if bytes[close] == b']' && bytes[close + 1] == b']' {
+                    break;
+                }
+                close += 1;
+            }
+            let inner = std::str::from_utf8(&bytes[inner_start..close]).ok()?;
+            return Some((start, inner));
+        }
+        if start == 0 {
+            return None;
+        }
+        start -= 1;
+    }
+}
+
+fn wikidot_bracket_is_list_closer(inner: &str) -> bool {
+    let inner = inner.trim();
+    let Some(name) = inner.strip_prefix('/') else {
+        return false;
+    };
+    let name = name.trim();
+    name.eq_ignore_ascii_case("ul") || name.eq_ignore_ascii_case("ol")
+}
+
+fn wikidot_bracket_list_opener(inner: &str) -> Option<bool> {
+    let inner = inner.trim_start();
+    if inner.starts_with('/') {
+        return None;
+    }
+    let name_len = inner
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .unwrap_or(inner.len());
+    let name = &inner[..name_len];
+    let (base, scored) = match name.strip_suffix('_') {
+        Some(base) => (base, true),
+        None => (name, false),
+    };
+    if base.eq_ignore_ascii_case("ul") || base.eq_ignore_ascii_case("ol") {
+        Some(scored)
+    } else {
+        None
+    }
+}
+
 fn parse_with_stripped_footnoteblock<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     span: std::ops::Range<usize>,
@@ -743,6 +1010,15 @@ where
                 mark_wikidot_quote_list_repairs(
                     &mut elements,
                     !has_footnote_block && !footnotes.is_empty(),
+                );
+                absorb_wikidot_deflist_following_items(&mut elements);
+                drop_wikidot_deflist_span_trailing_break(
+                    &mut elements,
+                    tokenization.full_text().inner(),
+                );
+                add_wikidot_midline_list_trailing_break(
+                    &mut elements,
+                    tokenization.full_text().inner(),
                 );
                 if has_footnote_block && !footnotes.is_empty() {
                     footnote::resolve_wikidot_footnote_trailing_spans(

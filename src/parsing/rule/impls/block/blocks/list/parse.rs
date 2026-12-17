@@ -6548,26 +6548,14 @@ pub(super) fn wikidot_li_has_trailing_blank_line_content(
     }) {
         let after_close = &probe[7..];
         if wikidot_has_blank_line_then_content(after_close) {
-            let rest = after_close.trim_start_matches([' ', '\t']);
-            if let Some(rest) = rest
-                .strip_prefix("\r\n")
-                .or_else(|| rest.strip_prefix('\n'))
+            if let Some((_, content_start)) =
+                wikidot_first_blank_line_content(after_close)
             {
-                for line in rest.split('\n') {
-                    let trimmed = line.trim_matches([' ', '\t', '\r']);
-                    if !trimmed.is_empty() {
-                        if trimmed
-                            .get(..13)
-                            .is_some_and(|p| p.eq_ignore_ascii_case("[[/footnote]]"))
-                        {
-                            return false;
-                        }
-                        if !in_scored_list && trimmed.starts_with("||") {
-                            return false;
-                        }
-                        return true;
-                    }
-                }
+                return wikidot_content_after_blank_wraps(
+                    &after_close[content_start..],
+                    in_scored_list,
+                    false,
+                );
             }
             return true;
         }
@@ -6675,22 +6663,83 @@ pub(super) fn wikidot_trailing_blank_scan_across_list_tags(
         }
     }
     if before_blank.contains("[[/ul]]") || before_blank.contains("[[/ol]]") {
-        let line_end = remainder[content_start..]
-            .find('\n')
-            .map(|offset| content_start + offset)
-            .unwrap_or(remainder.len());
-        let line = &remainder[content_start..line_end];
-        if !in_scored_list && line.starts_with("||") {
-            return false;
-        }
-        let lower_line = line.to_ascii_lowercase();
-        if lower_line.starts_with("[[/footnote]]")
-            || lower_line.starts_with("[[footnoteblock")
+        return wikidot_content_after_blank_wraps(
+            &remainder[content_start..],
+            in_scored_list,
+            true,
+        );
+    }
+    true
+}
+
+pub(super) fn wikidot_content_after_blank_wraps(
+    content: &str,
+    in_scored_list: bool,
+    footnoteblock_veto: bool,
+) -> bool {
+    let mut rest = content;
+    loop {
+        let line_end = rest.find('\n').unwrap_or(rest.len());
+        let line = &rest[..line_end];
+        let trimmed = line.trim_matches([' ', '\t', '\r']);
+        if trimmed
+            .get(..13)
+            .is_some_and(|p| p.eq_ignore_ascii_case("[[/footnote]]"))
+            || (footnoteblock_veto
+                && trimmed
+                    .get(..15)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("[[footnoteblock")))
         {
             return false;
         }
+        if !in_scored_list && trimmed.starts_with("||") {
+            return false;
+        }
+        let lower = rest.to_ascii_lowercase();
+        let Some(open_rel) = wikidot_list_opener_offset(&lower[..line_end]) else {
+            return true;
+        };
+        match wikidot_skip_explicit_list(rest, open_rel) {
+            Some(end) => {
+                let tail = &rest[end..];
+                match wikidot_first_blank_line_content(tail) {
+                    Some((_, content_start)) => {
+                        rest = &tail[content_start..];
+                    }
+                    None => return false,
+                }
+            }
+            None => return true,
+        }
     }
-    true
+}
+
+fn wikidot_list_opener_offset(lower_line: &str) -> Option<usize> {
+    ["[[ul", "[[ol"]
+        .iter()
+        .filter_map(|name| {
+            lower_line.find(name).filter(|&idx| {
+                let mut j = idx + 4;
+                if lower_line.as_bytes().get(j) == Some(&b'_') {
+                    j += 1;
+                }
+                matches!(lower_line.as_bytes().get(j), Some(b' ' | b'\t' | b']'))
+            })
+        })
+        .min()
+}
+
+fn wikidot_skip_explicit_list(s: &str, open_idx: usize) -> Option<usize> {
+    let lower = s.to_ascii_lowercase();
+    let close = ["[[/ul]]", "[[/ol]]"]
+        .iter()
+        .filter_map(|name| {
+            lower[open_idx + 4..]
+                .find(name)
+                .map(|rel| open_idx + 4 + rel)
+        })
+        .min()?;
+    Some(close + 7)
 }
 
 /// One source line that opens a block-level construct at page level:

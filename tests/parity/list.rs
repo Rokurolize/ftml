@@ -4333,3 +4333,56 @@ fn wikidot_scored_list_blank_line_deflist_stays_literal() {
         "<ul>\n<li>a</li>\n</ul>\n: term : def<p>tail</p>"
     );
 }
+
+#[test]
+fn wikidot_list_item_blank_segment_list_follower_scan() {
+    // refcorr360 (live captures): when the content after the blank line
+    // following a list close is another explicit list, the wrap verdict
+    // comes from whatever follows that list; a list running to the end
+    // of the document leaves the segment fused.
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "rc360_list_follower_runs_to_end_fuses",
+            "[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n\n[[ul]]\n[[li]]z[[/li]]\n[[/ul]]",
+            "<ul>\n<li>ab</li>\n</ul><br />\n<ul>\n<li>z</li>\n</ul><br />\n",
+        ),
+        (
+            "rc360_list_follower_then_para_wraps",
+            "[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n\n[[ul]]\n[[li]]z[[/li]]\n[[/ul]]\n\npara",
+            "<ul>\n<li>a\n<p>b</p>\n</li>\n</ul><br />\n<ul>\n<li>z</li>\n</ul><br />\npara",
+        ),
+        (
+            "rc360_unclosed_list_follower_wraps",
+            "[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n\n[[ul]]\n[[li]]z",
+            "<ul>\n<li>a\n<p>b</p>\n</li>\n</ul><br />\n[[ul]]<br />\n[[li]]z",
+        ),
+        (
+            "rc360_nested_list_follower_fuses",
+            "[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n\n[[ul]]\n[[li]]z[[ul]]\n[[li]]w[[/li]]\n[[/ul]][[/li]]\n[[/ul]]",
+            "<ul>\n<li>ab</li>\n</ul><br />\n<ul>\n<li>z\n<ul>\n<li>w</li>\n</ul>\n</li>\n</ul><br />\n",
+        ),
+        (
+            "rc360_scored_list_follower_fuses",
+            "[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n\n[[ol_]]\n[[li]]z[[/li]]\n[[/ol]]",
+            "<ul>\n<li>ab</li>\n</ul><br />\n<ol>\n<li>z</li>\n</ol>",
+        ),
+        (
+            "rc360_list_follower_extra_opener_fuses",
+            "[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n\n[[ul]]\n[[li]]z\n[[ul]]\n[[/ul]]",
+            "<ul>\n<li>ab</li>\n</ul><br />\n<ul>\n<li style=\"list-style: none\">[[li]]z<br />\n[[ul]]</li>\n</ul><br />\n",
+        ),
+        (
+            "rc360_list_follower_extra_opener_then_para_wraps",
+            "[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n\n[[ul]]\n[[li]]z\n[[ul]]\n[[/ul]]\n\npara",
+            "<ul>\n<li>a\n<p>b</p>\n</li>\n</ul><br />\n<ul>\n<li style=\"list-style: none\">[[li]]z<br />\n[[ul]]</li>\n</ul><br />\npara",
+        ),
+        (
+            "rc360_list_follower_then_table_fuses",
+            "[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n\n[[ul]]\n[[li]]z[[/li]]\n[[/ul]]\n\n|| t ||",
+            "<ul>\n<li>ab</li>\n</ul><br />\n<ul>\n<li>z</li>\n</ul><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>t</td>\n</tr>\n</table>",
+        ),
+    ];
+    for (id, source, expected) in cases {
+        assert_eq!(render_wikidot(source), *expected, "case {id}");
+    }
+}

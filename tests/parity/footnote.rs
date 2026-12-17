@@ -831,3 +831,25 @@ fn wikidot_footnote_list_item_wrap_ignores_outer_document() {
         assert_eq!(render(source), *expected, "case {id}");
     }
 }
+
+#[test]
+fn wikidot_footnote_list_follower_fuses_and_footnoteblock_wraps() {
+    // refcorr360 ct03 (live captures): inside a footnote body, a blank
+    // line between two explicit lists does not loosen the first list's
+    // item when the second list runs to the end of the body.
+    assert_eq!(
+        render(
+            "n[[footnote]][[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n\n[[ul]]\n[[li]]z[[/li]]\n[[/ul]][[/footnote]]"
+        ),
+        "<p>n<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.\n<ul>\n<li>ab</li>\n</ul><br />\n\n<ul>\n<li>z</li>\n</ul><br />\n</div></div>"
+    );
+    // refcorr360 cv24 (live captures): a [[footnoteblock]] after the
+    // list close and a blank line still wraps the item segment; the
+    // footnoteblock veto belongs only to the cross-tag scan.
+    assert_eq!(
+        render(
+            "[[ol]]\n[[li]]a\n\nb[[footnote]]fn[[/footnote]][[/li]]\n[[/ol]]\n\n[[footnoteblock]]"
+        ),
+        "<ol>\n<li>a\n<p>b<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p>\n</li>\n</ol><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. fn</div></div>"
+    );
+}

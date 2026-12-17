@@ -687,11 +687,26 @@ where
                 let mut close_probe = parser.clone();
                 close_probe.step()?;
                 let mut has_close = false;
+                let mut crossed_line_break = false;
                 loop {
                     match close_probe.current().token {
                         token if token == terminator => {
                             has_close = true;
                             break;
+                        }
+                        // A raw body may hold exactly one line feed when
+                        // the closer immediately follows it (the Raw
+                        // rule's own shape, and refcorr354 bh07's label);
+                        // the probe must cross that one feed or it
+                        // misreads the pair as unclosed.
+                        Token::LineBreak if !crossed_line_break => {
+                            let mut after_break = close_probe.clone();
+                            after_break.step()?;
+                            if after_break.current().token != terminator {
+                                break;
+                            }
+                            crossed_line_break = true;
+                            close_probe.step()?;
                         }
                         Token::RightLink
                         | Token::LineBreak

@@ -3381,10 +3381,11 @@ where
             }
             return ok!(false; output, errors);
         }
-        if attributes.get().is_empty()
-            && elements.iter().all(wikidot_element_has_no_visible_output)
+        if elements.iter().all(wikidot_element_has_no_visible_output)
             && wikidot_div_preserves_spaced_empty_inline_paragraph(raw_body)
         {
+            // REFCORR351 (live captures c08, b06): an attributed div keeps
+            // the empty paragraph too, not only a bare one.
             let mut p_attrs = AttributeMap::new();
             p_attrs.insert(
                 crate::tree::WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER,

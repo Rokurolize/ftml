@@ -68,11 +68,17 @@ where
     )))
 }
 
-fn wikidot_parse_standalone_empty_inline_at(line: &str, pos: usize) -> Option<usize> {
+fn wikidot_parse_standalone_empty_inline_at(
+    line: &str,
+    pos: usize,
+) -> Option<(usize, bool)> {
     let rest = line.get(pos..)?;
     let cursor = SourceCursor::new(line, pos)?;
     if cursor.starts_with_ci("@<>@") {
-        return Some(pos + 4);
+        return Some((pos + 4, false));
+    }
+    if cursor.starts_with_ci("@@@@") {
+        return Some((pos + 4, false));
     }
     let (tag, close_tag) = if cursor.starts_with_ci("[[span")
         && matches!(rest.as_bytes().get(6), Some(b']' | b' ' | b'\t' | b'_'))
@@ -95,7 +101,7 @@ fn wikidot_parse_standalone_empty_inline_at(line: &str, pos: usize) -> Option<us
     {
         return None;
     }
-    Some(pos + open_end + close_rel + close_tag.len())
+    Some((pos + open_end + close_rel + close_tag.len(), close_rel > 0))
 }
 
 fn wikidot_line_has_spaced_empty_inlines(line: &str) -> bool {
@@ -106,12 +112,15 @@ fn wikidot_line_has_spaced_empty_inlines(line: &str) -> bool {
     }
     let mut count = 0usize;
     let mut saw_space_between = false;
+    let mut last_had_internal_ws = false;
     while !cursor.is_eof() {
-        let Some(next) = wikidot_parse_standalone_empty_inline_at(line, cursor.pos())
+        let Some((next, internal_ws)) =
+            wikidot_parse_standalone_empty_inline_at(line, cursor.pos())
         else {
             return false;
         };
         count += 1;
+        last_had_internal_ws = internal_ws;
         let Some(mut next_cursor) = SourceCursor::new(line, next) else {
             return false;
         };
@@ -120,7 +129,10 @@ fn wikidot_line_has_spaced_empty_inlines(line: &str) -> bool {
         }
         cursor = next_cursor;
     }
-    count >= 2 && saw_space_between
+    // REFCORR351 (live captures h01): two or more empty inlines keep the
+    // paragraph when a space sits between them or inside the last one; a
+    // space inside an earlier unit alone does not (h01 segment 3).
+    count >= 2 && (saw_space_between || last_had_internal_ws)
 }
 
 pub(super) fn wikidot_div_preserves_spaced_empty_inline_paragraph(

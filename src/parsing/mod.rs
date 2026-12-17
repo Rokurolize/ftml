@@ -588,10 +588,18 @@ fn wikidot_text_ends_with_midline_unscored_list(text: &str, run_len: usize) -> b
     if scored {
         return false;
     }
+    if !text[opener_start..].starts_with("[[ul]]")
+        && !text[opener_start..].starts_with("[[ul ")
+    {
+        return false;
+    }
     let line_start = text[..opener_start]
         .rfind('\n')
         .map_or(0, |index| index + 1);
-    !text[line_start..opener_start].trim().is_empty()
+    let line_prefix = text[line_start..opener_start].trim();
+    !line_prefix.is_empty()
+        && !line_prefix.starts_with('>')
+        && !line_prefix.ends_with('>')
 }
 
 fn drop_wikidot_deflist_span_trailing_break(elements: &mut Vec<Element<'_>>, text: &str) {
@@ -2914,8 +2922,20 @@ mod deflist_span_tests {
             1
         ));
         assert!(!wikidot_text_ends_with_midline_unscored_list("no list", 1));
-        assert!(wikidot_text_ends_with_midline_unscored_list(
+        assert!(!wikidot_text_ends_with_midline_unscored_list(
             "x\ny [[ol]]a[[/ol]]",
+            1
+        ));
+        assert!(!wikidot_text_ends_with_midline_unscored_list(
+            "> [[ol]]\nx\n[[/ol]]",
+            1
+        ));
+        assert!(!wikidot_text_ends_with_midline_unscored_list(
+            "> [[ul]]\nx\n[[/ul]]",
+            1
+        ));
+        assert!(wikidot_text_ends_with_midline_unscored_list(
+            "x\ny [[ul]]a[[/ul]]",
             1
         ));
     }

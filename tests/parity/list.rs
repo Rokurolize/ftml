@@ -4027,6 +4027,49 @@ fn wikidot_wave156_list_parity_sweep() {
 }
 
 #[test]
+fn wikidot_list_item_blank_segment_fuses_before_block_follower() {
+    // refcorr361 (live captures): a blank-separated last segment of an
+    // explicit-list item fuses when a block follower stands between the
+    // list close and the later blank line, and wraps when another list
+    // follows instead (ct14/ct15 shapes).
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "rc361_cv10_ol_blank_item_div_follower",
+            "[[ol]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n[[div]]\nD\n[[/div]]\n\npara",
+            "<ol>\n<li>ab</li>\n</ol><br />\n<div><p>D</p></div><p>para</p>",
+        ),
+        (
+            "rc361_cw08_ul_blank_item_heading_follower",
+            "A\n[[ul]]\n[[li]]x\n\ny[[/li]]\n[[/ul]]\n+ H\n\npara",
+            "<p>A<br /></p><ul>\n<li>xy</li>\n</ul><br />\n<h1 id=\"toc0\"><span>H</span></h1><p>para</p>",
+        ),
+        (
+            "rc361_cw09_ul_blank_item_note_follower",
+            "[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n[[note]]\nn\n[[/note]]\n\npara",
+            "<ul>\n<li>ab</li>\n</ul><br />\n<div class=\"wiki-note\"><p>n</p></div><p>para</p>",
+        ),
+        (
+            "rc361_cu19_ul_blank_item_quote_follower",
+            "[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n> edge\n\npara",
+            "<ul>\n<li>ab</li>\n</ul><br />\n<blockquote><p>edge</p></blockquote><p>para</p>",
+        ),
+        (
+            "rc361_cu23_ul_blank_item_rule_follower",
+            "[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n----\n\npara",
+            "<ul>\n<li>ab</li>\n</ul><br />\n<hr><p>para</p>",
+        ),
+        (
+            "rc361_ct14_ul_blank_item_list_follower",
+            "[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n[[ul]]\n[[li]]z[[/li]]\n[[/ul]]\n\npara",
+            "<ul>\n<li>a\n<p>b</p>\n</li>\n</ul><ul>\n<li>z</li>\n</ul><br />\npara",
+        ),
+    ];
+    for (id, source, expected) in cases {
+        assert_eq!(render_wikidot(source), *expected, "case {id}");
+    }
+}
+
+#[test]
 fn wikidot_wave162_list_parity_sweep() {
     let cases: &[(&str, &str, &str)] = &[
         (

@@ -6629,6 +6629,23 @@ pub(super) fn wikidot_trailing_blank_scan_across_list_tags(
         return false;
     };
     let before_blank = remainder[..blank_start].to_ascii_lowercase();
+    // A block-level follower between the final list close and the blank
+    // line ends the run the item's trailing segment could join, so live
+    // fuses the segment instead of wrapping it (refcorr361 cv06/cv10
+    // div, cw08/cu21 heading, cw09/cw21 note, cu19/cu20 quote, cu23
+    // rule). Only the region after the last list close is inspected:
+    // blocks inside sibling items (refcorr284 case 05's table) and the
+    // list tags themselves stay transparent.
+    let last_close = ["[[/ul]]", "[[/ol]]"]
+        .iter()
+        .filter_map(|close| before_blank.rfind(close))
+        .max();
+    if let Some(close_idx) = last_close {
+        let region = &remainder[close_idx + 7..blank_start];
+        if region.lines().any(wikidot_line_is_block_follower) {
+            return false;
+        }
+    }
     if before_blank.contains("[[/ul]]") || before_blank.contains("[[/ol]]") {
         let line_end = remainder[content_start..]
             .find('\n')
@@ -6646,6 +6663,48 @@ pub(super) fn wikidot_trailing_blank_scan_across_list_tags(
         }
     }
     true
+}
+
+/// One source line that opens a block-level construct at page level:
+/// a quote line, a heading line, a horizontal rule, or a stage-1 block
+/// opener tag. Used to detect that a closed list is followed by a block
+/// before any blank line, which ends the trailing segment's run.
+fn wikidot_line_is_block_follower(line: &str) -> bool {
+    let stripped = line
+        .trim_start_matches([' ', '\t'])
+        .trim_end_matches([' ', '\t', '\r']);
+    if stripped.starts_with('>') {
+        return true;
+    }
+    let pluses = stripped.bytes().take_while(|byte| *byte == b'+').count();
+    if (1..=6).contains(&pluses) && stripped[pluses..].starts_with([' ', '\t']) {
+        return true;
+    }
+    if stripped.len() >= 4 && stripped.bytes().all(|byte| byte == b'-') {
+        return true;
+    }
+    if let Some(rest) = stripped.strip_prefix("[[") {
+        let name_end = rest
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        let name = rest[..name_end].to_ascii_lowercase();
+        return matches!(
+            name.as_str(),
+            "bibliography"
+                | "blockquote"
+                | "code"
+                | "collapsible"
+                | "div"
+                | "footnoteblock"
+                | "html"
+                | "math"
+                | "note"
+                | "table"
+                | "tabview"
+                | "toc"
+        );
+    }
+    false
 }
 
 pub(super) fn wikidot_li_source_has_leading_space_break(source: &str) -> bool {

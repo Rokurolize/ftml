@@ -607,3 +607,22 @@ fn wikidot_refcorr277_and_refcorr279_transliteration_and_leading_colon_default_p
         assert_eq!(render(source), expected, "{source:?}");
     }
 }
+
+/// Live-pinned by refcorr354 bh07 (saved page wpr-261215-yrbf-bh-07,
+/// source read-back verified): a complete raw pair whose body is a
+/// single line feed still counts as a raw span in a triple-link label,
+/// so the placeholder breaks the link on live and the whole construct
+/// stays literal, the pair rendering as a space.
+#[test]
+fn wikidot_triple_link_label_crossline_raw_pair_stays_literal() {
+    assert_eq!(
+        render("[[[muse-probe-r2link-free-exists|q@@\n@@r]]]"),
+        "<p>[[[muse-probe-r2link-free-exists|q r]]]</p>",
+    );
+    // A raw pair whose body crosses a line without being exactly one
+    // line feed is not a complete span; the link still forms.
+    assert_eq!(
+        render("[[[page|a@@x\ny@@b]]]"),
+        "<p><a href=\"/page\">a@@x y@@b</a></p>",
+    );
+}

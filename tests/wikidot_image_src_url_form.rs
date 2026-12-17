@@ -7,7 +7,12 @@ use std::borrow::Cow;
 const C3_LIVE_PIN: &str = "LIVE_PIN:wikidot-php-reference:conformance/refcorr87/captures.json:2190-image-link-leading-space";
 const C3_SOURCE: &str = "[[image a.jpg link=\" x\"]]";
 
-fn render(source: &str, layout: Layout, site: &str, page: &str) -> String {
+fn render_with_errors(
+    source: &str,
+    layout: Layout,
+    site: &str,
+    page: &str,
+) -> (String, Vec<ftml::parsing::ParseError>) {
     let page_info = PageInfo {
         page: Cow::Borrowed(page),
         category: None,
@@ -23,8 +28,14 @@ fn render(source: &str, layout: Layout, site: &str, page: &str) -> String {
     ftml::preprocess_for_layout(&mut source, settings.layout);
     let tokenization = ftml::tokenize(&source);
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+    let html = HtmlRender.render(&tree, &page_info, &settings).body;
+    (html, errors)
+}
+
+fn render(source: &str, layout: Layout, site: &str, page: &str) -> String {
+    let (html, errors) = render_with_errors(source, layout, site, page);
     assert!(errors.is_empty(), "{errors:#?}");
-    HtmlRender.render(&tree, &page_info, &settings).body
+    html
 }
 
 #[test]
@@ -122,54 +133,60 @@ fn wikijump_image_srcs_keep_absolute_wjfiles_urls() {
 }
 
 #[test]
-fn wikidot_image_crossline_empty_raw_matches_refcorr121() {
+fn wikidot_image_crossline_raw_rejects_refcorr354() {
     assert_eq!(
-        render(
+        render_with_errors(
             "[[image http://e/\n@@\n@@]]",
             Layout::Wikidot,
             "sandbox",
             ""
-        ),
-        r#"<img src="http://e/" alt=" " class="image">"#,
+        )
+        .0,
+        "<p>[[image <a href=\"http://e/\">http://e/</a><br />\n]]</p>",
     );
     assert_eq!(
-        render(
+        render_with_errors(
             "[[image http://e/\n@@\n@@ width=\"100\"]]",
             Layout::Wikidot,
             "sandbox",
             "",
-        ),
-        r#"<img src="http://e/" width="100" alt=" " class="image">"#,
+        )
+        .0,
+        "<p>[[image <a href=\"http://e/\">http://e/</a><br />\nwidth=&quot;100&quot;]]</p>",
     );
     assert_eq!(
-        render(
+        render_with_errors(
             "[[f<image http://e/\n@@\n@@]]",
             Layout::Wikidot,
             "sandbox",
             "",
-        ),
-        r#"<div class="image-container floatleft"><img src="http://e/" alt=" " class="image"></div>"#,
+        )
+        .0,
+        "<p>[[f&lt;image <a href=\"http://e/\">http://e/</a><br />\n]]</p>",
     );
     assert_eq!(
-        render(
+        render_with_errors(
             "[[image http://e/a@@\n@@b]]",
             Layout::Wikidot,
             "sandbox",
             "",
-        ),
-        r#"<img src="http://e/a%20b" alt="a b" class="image">"#,
+        )
+        .0,
+        "<p>[[image <a href=\"http://e/a\">http://e/a</a> b]]</p>",
     );
     assert_eq!(
-        render("[[image foo.png\n@@\n@@]]", Layout::Wikidot, "sandbox", "",),
-        r#"<a href="/local--files//foo.png%20"><img src="/local--resized-images//foo.png%20/medium.jpg" alt="foo.png " class="image"></a>"#,
+        render_with_errors("[[image foo.png\n@@\n@@]]", Layout::Wikidot, "sandbox", "",)
+            .0,
+        "<p>[[image foo.png<br />\n]]</p>",
     );
     assert_eq!(
-        render(
+        render_with_errors(
             "[[image http://e/a.png alt=\"x@@\n@@y\" link=\"http://e/x@@\n@@y\"]]",
             Layout::Wikidot,
             "sandbox",
             "",
-        ),
-        r#"<a href="http://e/x%20y"><img src="http://e/a.png" alt="x y" class="image"></a>"#,
+        )
+        .0,
+        "<p>[[image <a href=\"http://e/a.png\">http://e/a.png</a> alt=&quot;x y&quot; link=&quot;<a href=\"http://e/x\">http://e/x</a> y&quot;]]</p>",
     );
 }

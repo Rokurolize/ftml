@@ -21,6 +21,7 @@
 use super::RULE_COMMENT;
 use super::math::wikidot_date_block_opens;
 use super::prelude::*;
+use super::raw::{RULE_RAW, WikidotRawPassPart, wikidot_two_pass_raw_parts};
 use super::rawold::{backtick_starts_rawold, contains_wikidot_code_token};
 use crate::delayed::{DelayedElement, GeneratedKind};
 use crate::parsing::collect::{
@@ -307,14 +308,14 @@ where
         return success_elements(elements);
     }
 
-    if single_link_raw_forbids_link(parser)? {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-
     if target.is_none()
         && let Some(elements) = wikidot_described_email(parser)
     {
         return success_elements(elements);
+    }
+
+    if single_link_raw_forbids_link(parser)? {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
     if let Some(elements) = wikidot_unlabeled_interwiki(parser, target) {
@@ -423,6 +424,25 @@ where
 enum WikidotEmailPlaceholder {
     Newline(usize),
     MathInline(usize),
+    Raw,
+}
+
+fn push_wikidot_email_raw_text(
+    text: &str,
+    offset_base: usize,
+    buf: &mut String,
+    placeholders: &mut Vec<WikidotEmailPlaceholder>,
+) {
+    let mut segment_start = 0;
+    for (relative, ch) in text.char_indices() {
+        if ch == '\n' {
+            buf.push_str(&text[segment_start..relative]);
+            buf.push('\n');
+            placeholders.push(WikidotEmailPlaceholder::Newline(offset_base + relative));
+            segment_start = relative + 1;
+        }
+    }
+    buf.push_str(&text[segment_start..]);
 }
 
 struct WikidotDescribedEmailLabel<'t> {
@@ -437,7 +457,7 @@ fn collect_wikidot_described_email_label<'r, 't>(
 where
     'r: 't,
 {
-    if wikidot_label_has_complete_owner_with_math(parser, false) {
+    if wikidot_described_email_label_blocked(parser) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -454,6 +474,42 @@ where
                     && is_table_column_token(token) =>
             {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
+            Token::Raw | Token::LeftRaw => {
+                let raw_start = parser.current().span.start;
+                let mut raw_probe = parser.clone();
+                if RULE_RAW.try_consume(&mut raw_probe).is_ok()
+                    && raw_probe.current().span.start > raw_start
+                    && raw_probe.current().span.start <= source.len()
+                {
+                    let raw_end = raw_probe.current().span.start;
+                    let slice = &source[raw_start..raw_end];
+                    let buf =
+                        output.get_or_insert_with(|| String::with_capacity(slice.len()));
+                    if copied_until < raw_start {
+                        buf.push_str(&source[copied_until..raw_start]);
+                    }
+                    for part in wikidot_two_pass_raw_parts(slice) {
+                        match part {
+                            WikidotRawPassPart::Text { start, end } => {
+                                push_wikidot_email_raw_text(
+                                    &slice[start..end],
+                                    raw_start + start,
+                                    buf,
+                                    &mut placeholders,
+                                );
+                            }
+                            WikidotRawPassPart::Placeholder => {
+                                buf.push('\n');
+                                placeholders.push(WikidotEmailPlaceholder::Raw);
+                            }
+                        }
+                    }
+                    parser.update(&raw_probe);
+                    copied_until = parser.current().span.start;
+                } else {
+                    parser.step()?;
+                }
             }
             Token::RightBracket | Token::RightBlock | Token::RightLink => {
                 let end = parser.current().span.start;
@@ -685,6 +741,14 @@ fn wikidot_email_placeholder_indices(
             }
         }
 
+        if raw_state == 2
+            && matches!(
+                token.token,
+                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+            )
+        {
+            raw_state = 0;
+        }
         match raw_state {
             1 => match token.token {
                 Token::Raw => {
@@ -699,12 +763,19 @@ fn wikidot_email_placeholder_indices(
                     raw_state = 0;
                     if !on_simple_table_line && had_content_on_line {
                         newline_count += 1;
-                        while target_idx < placeholders.len()
-                            && placeholders[target_idx]
-                                == WikidotEmailPlaceholder::Newline(token.span.start)
-                        {
-                            ranks.push(PlaceholderRank::Newline(newline_count));
-                            target_idx += 1;
+                        while target_idx < placeholders.len() {
+                            match placeholders[target_idx] {
+                                WikidotEmailPlaceholder::Raw => {
+                                    target_idx += 1;
+                                }
+                                WikidotEmailPlaceholder::Newline(offset)
+                                    if offset == token.span.start =>
+                                {
+                                    ranks.push(PlaceholderRank::Newline(newline_count));
+                                    target_idx += 1;
+                                }
+                                _ => break,
+                            }
                         }
                     }
                     had_content_on_line = false;
@@ -785,12 +856,19 @@ fn wikidot_email_placeholder_indices(
                     }
                     if let Some(end_idx) = close_idx {
                         math_count += 1;
-                        while target_idx < placeholders.len()
-                            && placeholders[target_idx]
-                                == WikidotEmailPlaceholder::MathInline(token.span.start)
-                        {
-                            ranks.push(PlaceholderRank::MathInline(math_count));
-                            target_idx += 1;
+                        while target_idx < placeholders.len() {
+                            match placeholders[target_idx] {
+                                WikidotEmailPlaceholder::Raw => {
+                                    target_idx += 1;
+                                }
+                                WikidotEmailPlaceholder::MathInline(offset)
+                                    if offset == token.span.start =>
+                                {
+                                    ranks.push(PlaceholderRank::MathInline(math_count));
+                                    target_idx += 1;
+                                }
+                                _ => break,
+                            }
                         }
                         i = end_idx;
                     }
@@ -798,12 +876,19 @@ fn wikidot_email_placeholder_indices(
                 Token::LineBreak => {
                     if !on_simple_table_line && had_content_on_line {
                         newline_count += 1;
-                        while target_idx < placeholders.len()
-                            && placeholders[target_idx]
-                                == WikidotEmailPlaceholder::Newline(token.span.start)
-                        {
-                            ranks.push(PlaceholderRank::Newline(newline_count));
-                            target_idx += 1;
+                        while target_idx < placeholders.len() {
+                            match placeholders[target_idx] {
+                                WikidotEmailPlaceholder::Raw => {
+                                    target_idx += 1;
+                                }
+                                WikidotEmailPlaceholder::Newline(offset)
+                                    if offset == token.span.start =>
+                                {
+                                    ranks.push(PlaceholderRank::Newline(newline_count));
+                                    target_idx += 1;
+                                }
+                                _ => break,
+                            }
                         }
                     }
                     had_content_on_line = false;
@@ -841,11 +926,19 @@ fn wikidot_email_placeholder_indices(
     }
 
     let math_base = raw_total + table_total + newline_count + 2 * paragraph_blocks;
-    ranks
-        .into_iter()
-        .map(|rank| match rank {
-            PlaceholderRank::Newline(r) => raw_total + table_total + r,
-            PlaceholderRank::MathInline(r) => math_base + r,
+    let mut rank_iter = ranks.into_iter();
+    let mut raw_ordinal = 0usize;
+    placeholders
+        .iter()
+        .filter_map(|placeholder| match placeholder {
+            WikidotEmailPlaceholder::Raw => {
+                raw_ordinal += 1;
+                Some(raw_total + raw_ordinal)
+            }
+            _ => rank_iter.next().map(|rank| match rank {
+                PlaceholderRank::Newline(r) => raw_total + table_total + r,
+                PlaceholderRank::MathInline(r) => math_base + r,
+            }),
         })
         .collect()
 }
@@ -856,8 +949,6 @@ fn wikidot_described_email_claim<'r, 't>(
 where
     'r: 't,
 {
-    use super::raw::RULE_RAW;
-
     if parser.current().token != Token::Email {
         return None;
     }
@@ -2315,9 +2406,27 @@ where
     wikidot_label_has_complete_owner_with_math(parser, true)
 }
 
+fn wikidot_described_email_label_blocked<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    wikidot_label_has_complete_owner_with_math_impl(parser, false, true)
+}
+
 fn wikidot_label_has_complete_owner_with_math<'r, 't>(
     parser: &Parser<'r, 't>,
     check_math: bool,
+) -> bool
+where
+    'r: 't,
+{
+    wikidot_label_has_complete_owner_with_math_impl(parser, check_math, false)
+}
+
+fn wikidot_label_has_complete_owner_with_math_impl<'r, 't>(
+    parser: &Parser<'r, 't>,
+    check_math: bool,
+    ignore_raw: bool,
 ) -> bool
 where
     'r: 't,
@@ -2326,7 +2435,7 @@ where
     let in_span = parser.in_wikidot_span_body();
     let in_size = parser.in_wikidot_size_body();
     let in_anchor = parser.in_wikidot_anchor_body();
-    let use_cache = check_math && !in_span && !in_size && !in_anchor;
+    let use_cache = check_math && !ignore_raw && !in_span && !in_size && !in_anchor;
     if use_cache && let Some(outcome) = parser.single_link_label_owner_scan_outcome(start)
     {
         return outcome;
@@ -2353,6 +2462,15 @@ where
     let mut size_open = false;
     let mut a_open = false;
     loop {
+        if ignore_raw && matches!(scan.current().token, Token::Raw | Token::LeftRaw) {
+            let mut raw_scan = scan.clone();
+            if RULE_RAW.try_consume(&mut raw_scan).is_ok() {
+                scan.update(&raw_scan);
+                continue;
+            }
+            let _ = scan.step();
+            continue;
+        }
         traversed.push(scan.current().span.start);
         match scan.current().token {
             Token::Raw if raw_open => {
@@ -2788,8 +2906,6 @@ pub(super) fn single_link_raw_forbids_link<'r, 't>(
 where
     'r: 't,
 {
-    use super::raw::RULE_RAW;
-
     if parser.raw_forbids_link_reaches_input_end(parser.current().span.start) {
         return Ok(false);
     }
@@ -3249,5 +3365,27 @@ mod tests {
             ),
             "{html}"
         );
+    }
+
+    #[test]
+    fn push_wikidot_email_raw_text_marks_newlines() {
+        use super::{WikidotEmailPlaceholder, push_wikidot_email_raw_text};
+
+        let mut buf = String::from("pre");
+        let mut placeholders = Vec::new();
+        push_wikidot_email_raw_text("a\nb\nc", 10, &mut buf, &mut placeholders);
+        assert_eq!(buf, "prea\nb\nc");
+        assert_eq!(
+            placeholders,
+            vec![
+                WikidotEmailPlaceholder::Newline(11),
+                WikidotEmailPlaceholder::Newline(13),
+            ],
+        );
+        let mut plain = String::new();
+        let mut none = Vec::new();
+        push_wikidot_email_raw_text("plain", 0, &mut plain, &mut none);
+        assert_eq!(plain, "plain");
+        assert!(none.is_empty());
     }
 }

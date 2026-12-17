@@ -767,3 +767,121 @@ fn wikidot_block_star_falls_back_to_new_tab_single_link() {
         assert_eq!(render(source), expected, "{source}");
     }
 }
+
+#[test]
+fn wikidot_refcorr354_email_label_two_pass_raw_parity() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let render = |source: &str| {
+        let mut source = source.to_owned();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    for (id, source, expected) in [
+        (
+            "refcorr354-be01",
+            "[reader@example.org @@x@@@@<<>>@@]",
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#|\u{fffd}4\u{fffd}|\u{fffd}3\u{fffd}</span></p>",
+        ),
+        (
+            "refcorr354-be02",
+            "[reader@example.org @@x@@@@<z>@]",
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}|\u{fffd}3\u{fffd}</span></p>",
+        ),
+        (
+            "refcorr354-be03",
+            "[reader@example.org @@foo @<x>@ bar@@]",
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}2\u{fffd}</span></p>",
+        ),
+        (
+            "refcorr354-be04",
+            "[reader@example.org @@hello@@ @<there>@ //other//]",
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#//rehto// \u{fffd}4\u{fffd} \u{fffd}3\u{fffd}</span></p>",
+        ),
+        (
+            "refcorr354-be06",
+            "[reader@example.org @@x@@@<q>@ @@y@@@<p>@]",
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}8\u{fffd}\u{fffd}7\u{fffd} \u{fffd}6\u{fffd}\u{fffd}5\u{fffd}</span></p>",
+        ),
+        (
+            "refcorr354-be07",
+            "[reader@example.org @@one @<nested>@ and @<inside>@ two@@ @@@@]",
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd} \u{fffd}3\u{fffd}</span></p>",
+        ),
+        (
+            "refcorr354-be08",
+            "[reader@example.org @@@<a>@@@ @@ok@@ @<b>@]",
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd} \u{fffd}5\u{fffd} \u{fffd}4\u{fffd}</span></p>",
+        ),
+        (
+            "refcorr354-bg27",
+            "[reader@example.org @@a\n@@ @<x>@]",
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}2\u{fffd} \u{fffd}1\u{fffd}</span></p>",
+        ),
+        (
+            "refcorr354-bg28",
+            "[reader@example.org @@\n@@ @@abc@@ @<end>@]",
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd} \u{fffd}3\u{fffd} \u{fffd}2\u{fffd}</span></p>",
+        ),
+        (
+            "refcorr354-bf14",
+            "[[module EchoBox]]\n\n@@a @<one>@ b@@\n\n[[/module]]\n\n[reader@example.org @@pre@@ @<post>@]\n\n[reader@example.org [[$m$]]]",
+            "<div class=\"error-block\">[[module <em>EchoBox</em>]] No such module, please <a href=\"https://www.wikidot.com/doc:modules\" target=\"_blank\">check available modules</a> and fix this page.</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd} \u{fffd}4\u{fffd}</span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}41\u{fffd}</span></p>",
+        ),
+        (
+            "refcorr354-bg07",
+            "@@@@@<@@@--<\n@@@@@@@<\n\n[reader@example.org [[$c$]]]",
+            "<p>@&lt;<span style=\"white-space: pre-wrap;\">@--&lt;</span> @@@@@&lt;</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}8\u{fffd}</span></p>",
+        ),
+        (
+            "refcorr354-bg19",
+            "a@<\n>@b\n\n[reader@example.org [[$c$]]]",
+            "<p>a@&lt;</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        ),
+        (
+            "refcorr354-bg20",
+            "a@<q\n>@b\n\n[reader@example.org [[$c$]]]",
+            "<p>a@&lt;q</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        ),
+        (
+            "angle-single",
+            "[reader@example.org @<x>@]",
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}2\u{fffd}</span></p>",
+        ),
+        (
+            "multi-raw",
+            "[reader@example.org @@a@@ b @@c@@]",
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd} b \u{fffd}3\u{fffd}</span></p>",
+        ),
+        (
+            "unclosed-double-at",
+            "[reader@example.org @@x]",
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#x||</span></p>",
+        ),
+        (
+            "unclosed-angle",
+            "[reader@example.org @<x]",
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#x&lt;|</span></p>",
+        ),
+        (
+            "unclosed-double-at-newline",
+            "[reader@example.org @@x\n]",
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}1\u{fffd}x||</span></p>",
+        ),
+        (
+            "raw-before-label-newline",
+            "[reader@example.org @@a@@ b\nc]",
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#c\u{fffd}2\u{fffd}b \u{fffd}2\u{fffd}</span></p>",
+        ),
+        (
+            "crossline-raw-before-math-email",
+            "@@\n@@\n[reader@example.org [[$c$]]]",
+            "<p><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        ),
+    ] {
+        assert_eq!(render(source), expected, "{id}: {source:?}");
+    }
+}

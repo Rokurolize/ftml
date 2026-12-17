@@ -157,6 +157,157 @@ fn angle_raw_element<'t>(parser: &Parser<'_, 't>, raw: Cow<'t, str>) -> Element<
     Element::AngleRaw(Cow::Owned(normalized))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WikidotRawPassPart {
+    Text { start: usize, end: usize },
+    Placeholder,
+}
+
+fn find_wikidot_raw_at_lt(units: &[(u8, usize)], from: usize) -> Option<usize> {
+    let mut index = from;
+    while index + 1 < units.len() {
+        if units[index].0 == b'@' && units[index + 1].0 == b'<' {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+fn find_wikidot_raw_angle_terminator(
+    units: &[(u8, usize)],
+    from: usize,
+) -> Option<(usize, bool)> {
+    let mut index = from;
+    while index + 1 < units.len() {
+        if units[index].0 == b'\n' {
+            return Some((index, true));
+        }
+        if units[index].0 == b'>' && units[index + 1].0 == b'@' {
+            return Some((index, false));
+        }
+        index += 1;
+    }
+    None
+}
+
+fn find_wikidot_raw_double_at(units: &[(u8, usize)], from: usize) -> Option<usize> {
+    let mut index = from;
+    while index + 1 < units.len() {
+        if units[index].0 == b'@'
+            && units[index + 1].0 == b'@'
+            && (index == 0 || units[index - 1].0 != b'@')
+        {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+fn find_wikidot_raw_double_terminator(
+    units: &[(u8, usize)],
+    from: usize,
+) -> Option<(usize, bool)> {
+    let mut index = from;
+    while index < units.len() {
+        if units[index].0 == b'\n' {
+            return Some((index, true));
+        }
+        if index + 1 < units.len() && units[index].0 == b'@' && units[index + 1].0 == b'@'
+        {
+            return Some((index, false));
+        }
+        index += 1;
+    }
+    None
+}
+
+fn wikidot_raw_double_at_at(units: &[(u8, usize)], index: usize) -> bool {
+    index + 1 < units.len() && units[index].0 == b'@' && units[index + 1].0 == b'@'
+}
+
+pub(crate) fn wikidot_two_pass_raw_parts(source: &str) -> Vec<WikidotRawPassPart> {
+    let original: Vec<(u8, usize)> = source
+        .bytes()
+        .enumerate()
+        .map(|(index, byte)| (byte, index))
+        .collect();
+    let mut angle = Vec::with_capacity(original.len());
+    let mut start = 0usize;
+    let mut pos = 0usize;
+    while let Some(open) = find_wikidot_raw_at_lt(&original, pos) {
+        let Some((close, cross_line)) =
+            find_wikidot_raw_angle_terminator(&original, open + 2)
+        else {
+            break;
+        };
+        if cross_line {
+            pos = close + 1;
+            continue;
+        }
+        angle.extend_from_slice(&original[start..open]);
+        angle.push((0xff, open));
+        pos = close + 2;
+        start = pos;
+    }
+    angle.extend_from_slice(&original[start..]);
+
+    let mut double_at = Vec::with_capacity(angle.len());
+    start = 0;
+    pos = 0;
+    while let Some(open) = find_wikidot_raw_double_at(&angle, pos) {
+        let Some((close, cross_line)) =
+            find_wikidot_raw_double_terminator(&angle, open + 2)
+        else {
+            break;
+        };
+        if cross_line && !wikidot_raw_double_at_at(&angle, close + 1) {
+            pos = close + 1;
+            continue;
+        }
+        let end = close + if cross_line { 3 } else { 2 };
+        double_at.extend_from_slice(&angle[start..open]);
+        double_at.push((0xff, open));
+        pos = end;
+        start = end;
+    }
+    double_at.extend_from_slice(&angle[start..]);
+
+    let mut parts = Vec::new();
+    let mut text_start: Option<usize> = None;
+    let mut text_last = 0usize;
+    for &(byte, offset) in &double_at {
+        if byte == 0xff {
+            if let Some(begin) = text_start.take() {
+                parts.push(WikidotRawPassPart::Text {
+                    start: begin,
+                    end: text_last,
+                });
+            }
+            parts.push(WikidotRawPassPart::Placeholder);
+        } else if text_start.is_some() {
+            text_last = offset + 1;
+        } else {
+            text_start = Some(offset);
+            text_last = offset + 1;
+        }
+    }
+    if let Some(begin) = text_start {
+        parts.push(WikidotRawPassPart::Text {
+            start: begin,
+            end: text_last,
+        });
+    }
+    parts
+}
+
+pub(crate) fn wikidot_has_raw_placeholder(source: &str) -> bool {
+    wikidot_two_pass_raw_parts(source)
+        .iter()
+        .any(|part| matches!(part, WikidotRawPassPart::Placeholder))
+}
+
 fn find_wikidot_double_at_close(
     bytes: &[u8],
     from: usize,
@@ -2296,5 +2447,59 @@ line2@@ @<span style="white-space: pre-wrap;">span&gt;x&lt;/span</span>@</p>"#,
         ] {
             assert_eq!(render(source), expected, "{id}: {source:?}");
         }
+    }
+
+    #[test]
+    fn wikidot_two_pass_raw_parts_cover_angle_and_double_at_forms() {
+        use WikidotRawPassPart::{Placeholder, Text};
+        assert_eq!(wikidot_two_pass_raw_parts(""), vec![]);
+        assert_eq!(
+            wikidot_two_pass_raw_parts("plain"),
+            vec![Text { start: 0, end: 5 }]
+        );
+        assert_eq!(wikidot_two_pass_raw_parts("@@@@"), vec![Placeholder],);
+        assert_eq!(
+            wikidot_two_pass_raw_parts("a@@b@@c"),
+            vec![
+                Text { start: 0, end: 1 },
+                Placeholder,
+                Text { start: 6, end: 7 }
+            ],
+        );
+        assert_eq!(
+            wikidot_two_pass_raw_parts("@<x>@ tail"),
+            vec![Placeholder, Text { start: 5, end: 10 }],
+        );
+        assert_eq!(
+            wikidot_two_pass_raw_parts("@<x\n>@ tail"),
+            vec![Text { start: 0, end: 11 }],
+        );
+        assert_eq!(
+            wikidot_two_pass_raw_parts("a@@x\n@@b"),
+            vec![
+                Text { start: 0, end: 1 },
+                Placeholder,
+                Text { start: 7, end: 8 }
+            ],
+        );
+        assert_eq!(
+            wikidot_two_pass_raw_parts("a@@x\nno"),
+            vec![Text { start: 0, end: 7 }],
+        );
+        assert_eq!(
+            wikidot_two_pass_raw_parts("@@x"),
+            vec![Text { start: 0, end: 3 }],
+        );
+        assert_eq!(
+            wikidot_two_pass_raw_parts("@<x"),
+            vec![Text { start: 0, end: 3 }],
+        );
+        assert_eq!(
+            wikidot_two_pass_raw_parts("@@x@@@@"),
+            vec![Placeholder, Text { start: 5, end: 7 }],
+        );
+        assert!(wikidot_has_raw_placeholder("@<x>@"));
+        assert!(wikidot_has_raw_placeholder("@@x@@"));
+        assert!(!wikidot_has_raw_placeholder("plain"));
     }
 }

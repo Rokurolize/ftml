@@ -18,7 +18,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use ftml::data::{PageInfo, ScoreValue};
+use ftml::data::{PageInfo, PageRef, ScoreValue};
+use ftml::includes::{FetchedPage, IncludeRef, Includer};
 use ftml::layout::Layout;
 use ftml::parsing::ParseError;
 use ftml::render::html::HtmlRender;
@@ -27,6 +28,7 @@ use ftml::render::{PageExistenceResolver, Render};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufWriter, Write};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -58,13 +60,52 @@ struct SyntaxCase {
     page_context: Option<PageContext>,
     layout: Option<InputLayout>,
     existing_pages: Option<Vec<String>>,
+    page_titles: Option<HashMap<String, String>>,
+    include_pages: Option<HashMap<String, String>>,
 }
 
-struct ExistingPages(std::collections::HashSet<String>);
+struct PageFixtureResolver {
+    pages: HashSet<String>,
+    titles: HashMap<String, String>,
+}
 
-impl PageExistenceResolver for ExistingPages {
+impl PageExistenceResolver for PageFixtureResolver {
     fn page_exists(&self, _site: &str, page: &str) -> bool {
-        self.0.contains(page)
+        self.pages.contains(page) || self.titles.contains_key(page)
+    }
+
+    fn page_title(&self, _site: &str, page: &str) -> Option<String> {
+        self.titles.get(page).cloned()
+    }
+}
+
+struct MapIncluder<'a>(&'a HashMap<String, String>);
+
+impl<'t, 'a> Includer<'t> for MapIncluder<'a> {
+    type Error = ();
+
+    fn include_pages(
+        &mut self,
+        includes: &[IncludeRef<'t>],
+    ) -> Result<Vec<FetchedPage<'t>>, Self::Error> {
+        Ok(includes
+            .iter()
+            .map(|inc| {
+                let page_ref = inc.page_ref().clone();
+                let content = self
+                    .0
+                    .get(page_ref.page())
+                    .map(|body| Cow::Owned(body.clone()));
+                FetchedPage { page_ref, content }
+            })
+            .collect())
+    }
+
+    fn no_such_include(
+        &mut self,
+        page_ref: &PageRef,
+    ) -> Result<Cow<'t, str>, Self::Error> {
+        Ok(Cow::Owned(format!("[[include {}]]", page_ref.page())))
     }
 }
 
@@ -156,18 +197,31 @@ fn render_case(case: SyntaxCase, html_only: bool) -> RenderResult {
     let layout = case.layout.unwrap_or(InputLayout::Wikidot).layout();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
     let page_info = page_info(case.title, case.page_context);
-    let mut source = case.source;
+    let mut source = match &case.include_pages {
+        Some(pages) if !pages.is_empty() => {
+            ftml::include(&case.source, &settings, MapIncluder(pages), || ())
+                .map(|(expanded, _)| expanded)
+                .unwrap_or(case.source)
+        }
+        _ => case.source,
+    };
     ftml::preprocess_for_layout(&mut source, settings.layout);
     let tokenization = ftml::tokenize(&source);
     let (tree, parse_errors) = ftml::parse(&tokenization, &page_info, &settings).into();
-    let html = match &case.existing_pages {
-        Some(pages) => {
-            let resolver = ExistingPages(pages.iter().cloned().collect());
-            HtmlRender
-                .render_with_page_existence(&tree, &page_info, &settings, &resolver)
-                .body
-        }
-        None => HtmlRender.render(&tree, &page_info, &settings).body,
+    let html = if case.existing_pages.is_some() || case.page_titles.is_some() {
+        let resolver = PageFixtureResolver {
+            pages: case
+                .existing_pages
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+            titles: case.page_titles.unwrap_or_default(),
+        };
+        HtmlRender
+            .render_with_page_existence(&tree, &page_info, &settings, &resolver)
+            .body
+    } else {
+        HtmlRender.render(&tree, &page_info, &settings).body
     };
     let text = (!html_only).then(|| TextRender.render(&tree, &page_info, &settings));
 
@@ -471,6 +525,32 @@ mod tests {
         assert!(results[1]["error"].is_string());
         assert!(results[1].get("html").is_none());
         assert!(results[1].get("status").is_none());
+    }
+
+    #[test]
+    fn page_titles_resolve_empty_pipe_links_and_include_pages_expand() {
+        let input = concat!(
+            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"titles","source":"[[[muse-probe-r2link-free-exists|]]] [[[muse-probe-agy-hunt-title-target|]]]","title":"T","layout":"wikidot","page_titles":{"muse-probe-r2link-free-exists":"probe exists","muse-probe-agy-hunt-title-target":"Hunt's \"Title\" & <Test>"}}"#,
+            "\n",
+            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"inc","source":"[[include muse-probe-r2link-free-exists]]\n\n[[[muse-probe-r2link-free-exists|]]]","title":"T","layout":"wikidot","page_titles":{"muse-probe-r2link-free-exists":"probe exists"},"include_pages":{"muse-probe-r2link-free-exists":"FREELINK TARGET ONE"}}"#,
+            "\n",
+        );
+        let mut out = Vec::new();
+        process_lines(Cursor::new(input), &mut out).unwrap();
+        let rows: Vec<serde_json::Value> = std::str::from_utf8(&out)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows[0]["html"],
+            r#"<p><a href="/muse-probe-r2link-free-exists">probe exists</a> <a href="/muse-probe-agy-hunt-title-target">Hunt's &quot;Title&quot; &amp; &lt;Test&gt;</a></p>"#
+        );
+        assert_eq!(
+            rows[1]["html"],
+            r#"<p>FREELINK TARGET ONE</p><p><a href="/muse-probe-r2link-free-exists">probe exists</a></p>"#
+        );
     }
 
     #[test]

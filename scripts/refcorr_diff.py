@@ -63,9 +63,32 @@ BLOCK_OPEN_NEWLINE_RE = re.compile(
 BLOCK_CLOSE_NEWLINE_RE = re.compile(
     r"(</(?:ul|ol|p|div|table|blockquote|h[1-6])>|<hr>)\n+"
 )
+# Wikidot/Text_Wiki appends a sequential placeholder token counter (#\ufffd<n>\ufffd)
+# inside obfuscated wiki-email spans; counter values vary by preceding token count.
+WIKI_EMAIL_PROBE_COUNTER_RE = re.compile(
+    '(<span class="wiki-email">[^<#]+)#\ufffd\\d+\ufffd(</span>)'
+)
+# Existing-page link title fixtures from wikidot-php-reference/harness/ozone-stubs.php
+# ($GLOBALS['REF_PAGE_TITLES']).
+REF_PAGE_TITLES: dict[str, str] = {
+    "muse-probe-r2link-free-exists": "probe exists",
+    "muse-probe-r2link-free-exists2": "probe exists2",
+    "muse-probe-agy-hunt-title-target": 'Hunt\'s "Title" & <Test>',
+}
+# Static include fixture bodies from wikidot-php-reference/harness/pages.php
+# (ref_page_map()) paired with the link-title fixtures above.
+REF_INCLUDE_PAGES: dict[str, str] = {
+    "muse-probe-r2link-free-exists": "FREELINK TARGET ONE",
+    "muse-probe-r2link-free-exists2": "FREELINK TARGET TWO",
+    "muse-probe-agy-hunt-title-target": "Title target",
+}
 
 
-def normalize_html(html: str) -> str:
+def normalize_html(
+    html: str,
+    *,
+    normalize_email_probe_counter: bool = True,
+) -> str:
     """Normalize non-structural harness/format differences for parity diffing."""
     s = html.replace("\r\n", "\n").strip()
     s = BIBCITE_ID_RE.sub(r'id="bibcite-\1-ID"', s)
@@ -92,6 +115,8 @@ def normalize_html(html: str) -> str:
     s = s.replace("<br />\n", "<br />")
     s = BLOCK_OPEN_NEWLINE_RE.sub(r"\1", s)
     s = BLOCK_CLOSE_NEWLINE_RE.sub(r"\1", s)
+    if normalize_email_probe_counter:
+        s = WIKI_EMAIL_PROBE_COUNTER_RE.sub("\\1#\ufffdN\ufffd\\2", s)
     return s.strip()
 
 
@@ -516,18 +541,25 @@ def ensure_ftml_binary(profile: str, explicit_bin: Path | None, env: dict[str, s
     return bin_path
 
 
+def _ftml_payload_case(case: dict) -> dict:
+    source = case["source"]
+    payload: dict = {
+        "schema": CASE_SCHEMA,
+        "case_id": _case_identifier(case),
+        "source": source,
+        "title": _case_bare_id(case),
+        "layout": "wikidot",
+        "existing_pages": sorted(REF_PAGE_TITLES),
+        "page_titles": REF_PAGE_TITLES,
+    }
+    if "[[include" in source.lower():
+        payload["include_pages"] = REF_INCLUDE_PAGES
+    return payload
+
+
 def run_ftml(bin_path: Path, cases: list[dict], env: dict[str, str]) -> dict[str, str]:
     payload = "\n".join(
-        json.dumps(
-            {
-                "schema": CASE_SCHEMA,
-                "case_id": _case_identifier(c),
-                "source": c["source"],
-                "title": _case_bare_id(c),
-                "layout": "wikidot",
-            },
-            ensure_ascii=False,
-        )
+        json.dumps(_ftml_payload_case(c), ensure_ascii=False)
         for c in cases
     ) + "\n"
     proc = subprocess.run(
@@ -756,6 +788,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Require raw byte-exact HTML match",
     )
+    parser.add_argument(
+        "--keep-email-counter",
+        action="store_true",
+        help="Keep wiki-email probe token counter sentinels (#\\ufffdN\\ufffd) unnormalized",
+    )
     parser.add_argument("--only-diffs", action="store_true", help="Print only mismatching cases")
     parser.add_argument("--emit-rust", action="store_true", help="Emit Rust table-driven test snippet")
     args = parser.parse_args(argv)
@@ -831,7 +868,12 @@ def main(argv: list[str] | None = None) -> int:
             exp = oracle_out.get(ident, "")
             act = ftml_out.get(ident, "")
             exact = act == exp
-            norm = exact or (not args.strict and normalize_html(act) == normalize_html(exp))
+            norm_email = not args.keep_email_counter
+            norm = exact or (
+                not args.strict
+                and normalize_html(act, normalize_email_probe_counter=norm_email)
+                == normalize_html(exp, normalize_email_probe_counter=norm_email)
+            )
             if exact:
                 s_exact += 1
             elif norm:

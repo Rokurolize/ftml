@@ -612,6 +612,8 @@ fn wikidot_email_placeholder_indices(
     let tokenization = crate::tokenize(source);
     let tokens = tokenization.tokens();
 
+    let span_size_total = wikidot_span_size_token_total(tokens, source);
+
     let mut raw_total = 0usize;
     let mut table_total = 0usize;
     let mut in_simple_table = false;
@@ -840,14 +842,181 @@ fn wikidot_email_placeholder_indices(
         i += 1;
     }
 
-    let math_base = raw_total + table_total + newline_count + 2 * paragraph_blocks;
+    let math_base =
+        raw_total + table_total + span_size_total + newline_count + 2 * paragraph_blocks;
     ranks
         .into_iter()
         .map(|rank| match rank {
-            PlaceholderRank::Newline(r) => raw_total + table_total + r,
+            PlaceholderRank::Newline(r) => raw_total + table_total + span_size_total + r,
             PlaceholderRank::MathInline(r) => math_base + r,
         })
         .collect()
+}
+
+/// Live's Text_Wiki rule order runs the Span and Size passes over the whole
+/// document before the Newline, Paragraph, Mathinline, Url, and Email passes
+/// allocate their tokens, so every span/size pair those passes tokenize
+/// contributes its start and end tokens to the global counter that a
+/// described email's label placeholders report (refcorr351 n05 and o11:
+/// FTML said 5 where live says 11, the difference being one span pair and
+/// two size pairs). A pair counts only when the rule would tokenize it: a
+/// size pair needs a live-valid size argument, and the Span rule skips an
+/// opener whose whole attribute text is a single whitespace character.
+/// Delimiters inside raw blocks or comments are shielded by earlier passes
+/// and allocate nothing.
+fn wikidot_span_size_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> usize {
+    let mut total = 0usize;
+    let mut span_pending = 0usize;
+    let mut size_pending = 0usize;
+    let mut raw_state = 0u8;
+    let mut skip_until = 0usize;
+
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let token = &tokens[i];
+        i += 1;
+        if token.span.start < skip_until {
+            continue;
+        }
+        match raw_state {
+            1 => {
+                if token.token == Token::Raw {
+                    raw_state = 0;
+                }
+            }
+            2 => {
+                if token.token == Token::RightRaw {
+                    raw_state = 0;
+                }
+            }
+            _ => match token.token {
+                Token::Raw => raw_state = 1,
+                Token::LeftRaw => raw_state = 2,
+                Token::LeftComment => {
+                    skip_until = source[token.span.end..]
+                        .find("--]")
+                        .map_or(skip_until, |rel| token.span.end + rel + "--]".len());
+                }
+                Token::LeftBlock => {
+                    if let Some((name, attr)) =
+                        wikidot_block_delimiter(tokens, i - 1, source)
+                    {
+                        if name == "span" {
+                            if wikidot_span_opener_tokenized(attr) {
+                                span_pending += 1;
+                            }
+                        } else if name == "size" && wikidot_size_argument_valid(attr) {
+                            size_pending += 1;
+                        }
+                    }
+                }
+                Token::LeftBlockEnd => {
+                    if let Some((name, _)) =
+                        wikidot_block_delimiter(tokens, i - 1, source)
+                    {
+                        if name == "span" && span_pending > 0 {
+                            span_pending -= 1;
+                            total += 2;
+                        } else if name == "size" && size_pending > 0 {
+                            size_pending -= 1;
+                            total += 2;
+                        }
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+    total
+}
+
+/// Reads the block delimiter starting at `tokens[index]` (a `[[` or `[[/`
+/// opener): the block name (lowercased, one trailing underscore stripped,
+/// as in `block_name_at`) and the raw source text between the name and the
+/// closing `]]`. Returns `None` when the delimiter is malformed.
+fn wikidot_block_delimiter<'t>(
+    tokens: &[ExtractedToken<'t>],
+    index: usize,
+    source: &'t str,
+) -> Option<(String, &'t str)> {
+    let mut name = String::new();
+    let mut name_end = None;
+    let mut pos = index + 1;
+    while let Some(tok) = tokens.get(pos) {
+        if matches!(tok.token, Token::Identifier | Token::Underscore) {
+            name.push_str(tok.slice);
+            name_end = Some(tok.span.end);
+            pos += 1;
+        } else {
+            break;
+        }
+    }
+    let name_end = name_end?;
+    let mut end = pos;
+    let right = loop {
+        let tok = tokens.get(end)?;
+        match tok.token {
+            Token::RightBlock => break tok,
+            Token::LineBreak
+            | Token::ParagraphBreak
+            | Token::InputEnd
+            | Token::LeftBlock
+            | Token::LeftBlockEnd => return None,
+            _ => end += 1,
+        }
+    };
+    let attr = &source[name_end..right.span.start];
+    let name = name.strip_suffix('_').unwrap_or(&name).to_ascii_lowercase();
+    Some((name, attr))
+}
+
+fn wikidot_span_opener_tokenized(attr: &str) -> bool {
+    // The Span rule's opener pattern requires the attribute text to be
+    // absent or to start with whitespace, and it skips an opener whose
+    // whole attribute text is one whitespace character, so `[[span ]]`
+    // stays literal on live.
+    if attr.len() == 1 && matches!(attr, " " | "\t" | "\r" | "\n") {
+        return false;
+    }
+    attr.is_empty()
+        || matches!(
+            attr.as_bytes().first(),
+            Some(b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c)
+        )
+}
+
+fn wikidot_size_argument_valid(attr: &str) -> bool {
+    // Mirrors `wikidot_size_value` in the size block: the Size rule returns
+    // an invalid size construct unchanged, allocating no tokens for it.
+    let size = attr.trim_matches(|c: char| {
+        matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{000b}' | '\u{000c}')
+    });
+    if matches!(
+        size,
+        "xx-small"
+            | "x-small"
+            | "small"
+            | "medium"
+            | "large"
+            | "x-large"
+            | "xx-large"
+            | "smaller"
+            | "larger"
+    ) {
+        return true;
+    }
+    for suffix in ["%", "px", "em"] {
+        if let Some(number) = size.strip_suffix(suffix)
+            && !number.is_empty()
+            && number.len() <= 5
+            && number
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn wikidot_described_email_claim<'r, 't>(
@@ -3248,6 +3417,93 @@ mod tests {
                 "archived:heritage-collection[[/iftags]]&quot; style=&quot;max-width: none;&quot;]]"
             ),
             "{html}"
+        );
+    }
+
+    #[test]
+    fn wikidot_email_placeholder_counter_counts_span_size_tokens() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // refcorr351 n05 (live capture): one span pair and two size pairs
+        // precede the claim, so the math placeholder is token 11, not 5.
+        assert_eq!(
+            render(
+                "a[[span]][[size 107%]][[/size]] [[size 107%]][[/size]][[/span]]b\n\n[reader@example.org [[$w$]]]"
+            ),
+            "<p>a<span></span>b</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span></p>",
+        );
+        // refcorr351 o11 (live capture): three nested size pairs.
+        assert_eq!(
+            render(
+                "A[[size 107%]][[size 107%]] [[/size]][[size 107%]] [[/size]][[/size]]B\n\n[reader@example.org [[$p$]]]"
+            ),
+            "<p>A <span style=\"font-size:107%;\"></span>B</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span></p>",
+        );
+        // No span/size pairs: the counter keeps its previous value.
+        assert_eq!(
+            render("x\n\n[reader@example.org [[$w$]]]"),
+            "<p>x</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        // A scored span pair allocates its start and end tokens too.
+        assert_eq!(
+            render("x[[span_]]y[[/span]]\n\n[reader@example.org [[$w$]]]"),
+            "<p>x<span>y</span><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // An invalid size argument tokenizes nothing on live.
+        assert_eq!(
+            render("x[[size 999zz]][[/size]]\n\n[reader@example.org [[$w$]]]"),
+            "<p>x[[size 999zz]][[/size]]</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        // Span delimiters shielded inside a raw block allocate nothing;
+        // the raw block itself is the only extra token.
+        assert_eq!(
+            render("@@[[span]][[/span]]@@ x\n\n[reader@example.org [[$w$]]]"),
+            "<p><span style=\"white-space: pre-wrap;\">[[span]][[/span]]</span> x</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // A span pair with attributes counts, as does a keyword size pair.
+        assert_eq!(
+            render("x[[span class=\"c\"]]y[[/span]]\n\n[reader@example.org [[$w$]]]"),
+            "<p>x<span class=\"c\">y</span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        assert_eq!(
+            render("x[[size large]]y[[/size]]\n\n[reader@example.org [[$w$]]]"),
+            "<p>x<span style=\"font-size:large;\">y</span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // An opener whose whole attribute text is one space is skipped by
+        // the Span rule and stays literal, allocating nothing.
+        assert_eq!(
+            render("x[[span ]]y[[/span]]\n\n[reader@example.org [[$w$]]]"),
+            "<p>x[[span ]]y[[/span]]</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        // Delimiters inside an angle raw or a comment allocate nothing;
+        // both sources render the same counter as their pair-free twins.
+        assert_eq!(
+            render("@<[[span]][[/span]]>@ x\n\n[reader@example.org [[$w$]]]"),
+            "<p><span style=\"white-space: pre-wrap;\">[[span]][[/span]]</span> x</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        assert_eq!(
+            render("[!-- [[span]][[/span]] --] x\n\n[reader@example.org [[$w$]]]"),
+            "<p>x</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        // Other blocks' delimiters and malformed delimiters allocate
+        // nothing.
+        assert_eq!(
+            render("[[div]]x[[/div]]\n\n[reader@example.org [[$w$]]]"),
+            "<p>[[div]]x[[/div]]</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        assert_eq!(
+            render("a[[span [[/span]] b\n\n[reader@example.org [[$w$]]]"),
+            "<p>a[[span [[/span]] b</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        assert_eq!(
+            render("a[[/span\n\n[reader@example.org [[$w$]]]"),
+            "<p>a[[/span</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
         );
     }
 }

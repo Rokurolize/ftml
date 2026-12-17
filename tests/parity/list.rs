@@ -3985,6 +3985,16 @@ fn wikidot_wave156_list_parity_sweep() {
             "<ul>\n<li>p1p2</li>\n<li>p3</li>\n</ul><br />\n",
         ),
         (
+            "rc284_01_unscored_ul_nonfinal_li_blank_trailing_para",
+            "[[ul]][[li]]p1\n\np2[[/li]][[li]]p3[[/li]][[/ul]]\n\npara",
+            "<ul>\n<li>p1\n<p>p2</p>\n</li>\n<li>p3</li>\n</ul><br />\npara",
+        ),
+        (
+            "rc284_03_unscored_ul_two_li_both_blank",
+            "[[ul]][[li]]p1\n\np2[[/li]][[li]]p3\n\np4[[/li]][[/ul]]",
+            "<ul>\n<li>p1\n<p>p2</p>\n</li>\n<li>p3p4</li>\n</ul><br />\n",
+        ),
+        (
             "rc284_06_unscored_ul_nonfinal_li_blank_trailing_pipe",
             "[[ul]][[li]]p1\n\np2[[/li]][[li]]p3[[/li]][[/ul]]\n\n|| a || b ||",
             "<ul>\n<li>p1p2</li>\n<li>p3</li>\n</ul><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>",

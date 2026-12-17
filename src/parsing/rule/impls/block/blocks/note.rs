@@ -358,7 +358,31 @@ fn parse_note_block<'r, 't>(
                 .is_ok_and(|end| end.eq_ignore_ascii_case(list_name))
             {
                 parser.update(&list_probe);
-                if list_name == "ol" {
+                if list_name != "ol" {
+                    let stepped_break = parser.current().token == Token::LineBreak;
+                    if stepped_break {
+                        let _ = parser.step();
+                    }
+                    if stepped_break
+                        && !scored
+                        && parser.current().token != Token::InputEnd
+                    {
+                        output.push(text!(" "));
+                    }
+                    let mut progressed = true;
+                    while progressed
+                        && !matches!(
+                            parser.current().token,
+                            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                        )
+                    {
+                        let before = parser.current().span.start;
+                        let consumed = crate::parsing::consume::consume(parser)?;
+                        errors.extend(consumed.errors);
+                        output.extend(consumed.item);
+                        progressed = parser.current().span.start != before;
+                    }
+                } else {
                     // gtr3-ol (REFCORR352 ae05/af11; REFCORR149 i272): a
                     // vanished `[[/ol]]` in this crossed tail leaves the
                     // whole remainder in a fresh degraded bullet list,
@@ -370,10 +394,14 @@ fn parse_note_block<'r, 't>(
                         let _ = parser.step();
                     }
                     let mut remainder: Vec<Element<'t>> = Vec::new();
-                    while !matches!(
-                        parser.current().token,
-                        Token::ParagraphBreak | Token::InputEnd
-                    ) {
+                    let mut ended_at_block_start = false;
+                    let mut progressed = true;
+                    while progressed
+                        && !matches!(
+                            parser.current().token,
+                            Token::ParagraphBreak | Token::InputEnd
+                        )
+                    {
                         if parser.current().token == Token::LineBreak {
                             remainder.push(Element::LineBreak);
                             let _ = parser.step();
@@ -384,6 +412,7 @@ fn parse_note_block<'r, 't>(
                                 parser.current().token,
                                 Token::LeftBlock
                                     | Token::Equals
+                                    | Token::Heading
                                     | Token::BulletItem
                                     | Token::NumberedItem
                                     | Token::Quote
@@ -394,53 +423,39 @@ fn parse_note_block<'r, 't>(
                                     | Token::TableColumnTitle
                             )
                         {
+                            ended_at_block_start = true;
                             break;
                         }
                         let before = parser.current().span.start;
                         let consumed = crate::parsing::consume::consume(parser)?;
                         errors.extend(consumed.errors);
                         remainder.extend(consumed.item);
-                        if parser.current().span.start == before {
-                            break;
+                        progressed = parser.current().span.start != before;
+                    }
+                    if ended_at_block_start {
+                        // A break directly before a following block line is
+                        // the boundary, not item content (heading-after and
+                        // list-after probes keep the item break-free).
+                        while matches!(remainder.last(), Some(Element::LineBreak)) {
+                            remainder.pop();
                         }
                     }
-                    if remainder.is_empty() {
-                        if parser.current().token == Token::InputEnd {
-                            output.push(Element::List {
-                                ltype: ListType::Bullet,
-                                items: Vec::new(),
-                                attributes: AttributeMap::new(),
-                                wikidot_explicit_block: false,
-                                wikidot_marker_head_spawn: false,
-                                wikidot_unclosed: true,
-                            });
-                        }
-                    } else {
-                        let unclosed = parser.current().token == Token::InputEnd;
+                    let at_eof = parser.current().token == Token::InputEnd;
+                    if remainder.is_empty() && at_eof {
+                        output.push(Element::List {
+                            ltype: ListType::Bullet,
+                            items: Vec::new(),
+                            attributes: AttributeMap::new(),
+                            wikidot_explicit_block: false,
+                            wikidot_marker_head_spawn: false,
+                            wikidot_unclosed: true,
+                        });
+                    } else if !remainder.is_empty() {
                         output.push(
                             crate::parsing::consume::wikidot_crossed_ol_tail_shell(
-                                remainder, unclosed,
+                                remainder, at_eof,
                             ),
                         );
-                    }
-                } else {
-                    if parser.current().token == Token::LineBreak {
-                        let _ = parser.step();
-                        if !scored && parser.current().token != Token::InputEnd {
-                            output.push(text!(" "));
-                        }
-                    }
-                    while !matches!(
-                        parser.current().token,
-                        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-                    ) {
-                        let before = parser.current().span.start;
-                        let consumed = crate::parsing::consume::consume(parser)?;
-                        errors.extend(consumed.errors);
-                        output.extend(consumed.item);
-                        if parser.current().span.start == before {
-                            break;
-                        }
                     }
                 }
             }
@@ -1027,6 +1042,68 @@ mod tests {
         assert_eq!(
             html,
             "<div class=\"wiki-note\"><ul>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ul></div><br />\n[[/li]] [[/note]]",
+        );
+    }
+
+    #[test]
+    fn wikidot_note_crossed_scored_ol_tail_shell_boundaries() {
+        // Frozen-PHP probes of the crossed scored-ol tail: the shelled
+        // remainder closes before a following paragraph, heading, or real
+        // list, and keeps single line breaks as item content.
+        let (html, _) = render(
+            "[[note]]\n[[ol_]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ol]]\n[[/note]]\n\npara",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ol></div><br />\n[[/li]]<ul>\n<li style=\"list-style: none\">[[/note]]</li>\n</ul><p>para</p>",
+        );
+
+        let (html, _) = render(
+            "[[note]]\n[[ol_]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ol]]\n[[/note]]\n+ Heading",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ol></div><br />\n[[/li]]<ul>\n<li style=\"list-style: none\">[[/note]]</li>\n</ul>\n<h1 id=\"toc0\"><span>Heading</span></h1>",
+        );
+
+        let (html, _) = render(
+            "[[note]]\n[[ol_]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ol]]\n[[/note]]\n* item",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ol></div><br />\n[[/li]]<ul>\n<li style=\"list-style: none\">[[/note]]</li>\n</ul>\n<ul>\n<li>item</li>\n</ul>",
+        );
+
+        // Same-line tails: no break follows the vanished list closer, so
+        // the ul path steps nothing and the ol remainder starts at once.
+        let (html, _) = render(
+            "[[note]]\n[[ul_]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ul]]tail",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ul>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ul></div><br />\n[[/li]]tail",
+        );
+
+        let (html, _) = render(
+            "[[note]]\n[[ol_]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ol]]tail",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ol></div><br />\n[[/li]]<ul>\n<li style=\"list-style: none\">tail\n",
+        );
+
+        let (html, _) = render(
+            "[[note]]\n[[ol_]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ol]]\n[[/note]]\nmore text",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ol></div><br />\n[[/li]]<ul>\n<li style=\"list-style: none\">[[/note]]<br />\nmore text\n",
         );
     }
 

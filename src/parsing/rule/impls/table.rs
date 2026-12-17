@@ -1418,14 +1418,10 @@ fn take_wikidot_scored_list_literal_pipe_byte(
 /// body line, puts an LF inside the body and the row forms a table,
 /// as it does after a scored `[[li_]]` opener.
 fn wikidot_leading_pipe_row_is_literal_in_unscored_item(parser: &Parser<'_, '_>) -> bool {
-    let in_explicit_list = !parser
-        .shared
-        .store
-        .cursor
-        .borrow()
-        .wikidot_explicit_list_scored_stack
-        .is_empty();
-    if !in_explicit_list {
+    // Item bodies are gathered under the ListItem partial context on
+    // every explicit-list route; at page root the same opener text is
+    // literal and the row must still form a table.
+    if parser.accepts_partial() != crate::tree::AcceptsPartial::ListItem {
         return false;
     }
     let source = parser.full_text().inner();

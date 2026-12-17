@@ -218,3 +218,7 @@ corpus-test/tabview/blockquote-unprefixed-closes/input.ftml	TabView@2..53 descen
 corpus-test/tabview/blockquote-unprefixed-closes/input.ftml	Tab@16..39 descent-only
 corpus-test/align/crossed-ol-justify-justify/input.ftml	AlignJustify@0..40 scan-only
 corpus-test/align/crossed-ol-justify-justify/input.ftml	AlignJustify@0..65 descent-only
+corpus-test/note/refcorr149-crossed-note-scored-ol-li/input.ftml	Note@0..43 scan-only
+corpus-test/note/refcorr149-crossed-note-scored-ol-li/input.ftml	Note@0..70 descent-only
+corpus-test/note/refcorr149-crossed-note-scored-ol-eof/input.ftml	Note@0..43 scan-only
+corpus-test/note/refcorr149-crossed-note-scored-ol-eof/input.ftml	Note@0..60 descent-only

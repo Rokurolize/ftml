@@ -3431,7 +3431,7 @@ fn try_consume_wikidot_li_cross_implicit_list<'r, 't>(
 /// remainder parses into a fresh bullet list holding one
 /// `list-style: none` item. An empty remainder still shells with a single
 /// break (ol-eof, ol-then-block probes).
-fn wikidot_crossed_ol_tail_shell<'t>(
+pub(crate) fn wikidot_crossed_ol_tail_shell<'t>(
     item_elements: Vec<Element<'t>>,
     unclosed: bool,
 ) -> Element<'t> {

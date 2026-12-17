@@ -23,7 +23,16 @@ CASE_SCHEMA = "wikijump_syntax_differential.syntax_case.v1"
 DEFAULT_MIN_MODERN_SUITE = 124
 REFCORR_DIR_RE = re.compile(r"^conformance/(refcorr(\d+))$")
 BIBCITE_ID_RE = re.compile(r'id="bibcite-(\d+)-(?:[0-9a-f-]+|SEED)"')
-SEED_REF_ID_RE = re.compile(r'\b(footnoteref|footnote|bibitem)-SEED-(\d+)\b')
+# Live Wikidot captures embed a random per-page numeric seed in bibcite IDs
+# (id="bibcite-<seed>-<item>-<hash>"); the reference emits the unseeded form
+# (id="bibcite-<item>-<hash>"), which BIBCITE_ID_RE then collapses.
+BIBCITE_SEED_ID_RE = re.compile(r'id="bibcite-\d+-(\d+)-[0-9a-f]+"')
+# Footnote, footnoteref, bibitem, and equation IDs likewise carry the seed in
+# live captures (<name>-<seed>-<item>), while the reference and FTML emit
+# either <name>-SEED-<item> or the unseeded <name>-<item>.
+SEED_REF_ID_RE = re.compile(
+    r'\b(footnoteref|footnote|bibitem|equation)-(?:SEED|\d+)-(\d+)\b'
+)
 HTML_IFRAME_SLUG_RE = re.compile(r'src="/syntax-differential/html/')
 HTML_IFRAME_HASH_RAND_RE = re.compile(
     r'src="(?:/[^"/]+)?/html/([0-9a-f]{40})-\d+"'
@@ -91,6 +100,7 @@ def normalize_html(
 ) -> str:
     """Normalize non-structural harness/format differences for parity diffing."""
     s = html.replace("\r\n", "\n").strip()
+    s = BIBCITE_SEED_ID_RE.sub(r'id="bibcite-\1-ID"', s)
     s = BIBCITE_ID_RE.sub(r'id="bibcite-\1-ID"', s)
     s = SEED_REF_ID_RE.sub(r'\1-\2', s)
     s = HTML_IFRAME_SLUG_RE.sub('src="/html/', s)

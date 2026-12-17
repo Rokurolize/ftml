@@ -26,6 +26,48 @@ class RefcorrDiffTest(unittest.TestCase):
             normalize_html("<td>lead<ul><li>a</li></ul></td>"),
         )
 
+    def test_normalize_html_live_capture_seed_ids(self):
+        # Live Wikidot captures carry a random per-page numeric seed in
+        # footnote, footnoteref, bibitem, equation, and bibcite IDs; the
+        # reference emits the SEED placeholder or the unseeded form.
+        seeded = (
+            '<a id="footnoteref-288729-1">1</a>'
+            '<div id="footnote-288729-1"></div>'
+            '<div id="bibitem-84821-1"></div>'
+            '<div id="equation-58096-1"></div>'
+            '<a id="bibcite-876121-1-63699a">1</a>'
+        )
+        unseeded = (
+            '<a id="footnoteref-1">1</a>'
+            '<div id="footnote-1"></div>'
+            '<div id="bibitem-1"></div>'
+            '<div id="equation-1"></div>'
+            '<a id="bibcite-1-83621a">1</a>'
+        )
+        placeholder = (
+            '<a id="footnoteref-SEED-1">1</a>'
+            '<div id="footnote-SEED-1"></div>'
+            '<div id="bibitem-SEED-1"></div>'
+            '<div id="equation-1"></div>'
+            '<a id="bibcite-1-SEED">1</a>'
+        )
+        self.assertEqual(normalize_html(seeded), normalize_html(unseeded))
+        self.assertEqual(normalize_html(seeded), normalize_html(placeholder))
+
+    def test_normalize_html_seed_ids_preserve_item_numbers(self):
+        self.assertNotEqual(
+            normalize_html('<div id="footnote-123456-1"></div>'),
+            normalize_html('<div id="footnote-123456-2"></div>'),
+        )
+        self.assertNotEqual(
+            normalize_html('<div id="equation-999873-1"></div>'),
+            normalize_html('<div id="equation-999873-2"></div>'),
+        )
+        self.assertNotEqual(
+            normalize_html('<a id="bibcite-876121-1-63699a">1</a>'),
+            normalize_html('<a id="bibcite-2-83621a">1</a>'),
+        )
+
     def test_emit_rust_test_formats_compact_table(self):
         snippet = emit_rust_test(
             "refcorr214",

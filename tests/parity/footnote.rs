@@ -794,3 +794,40 @@ fn wikidot_underscore_break_before_empty_footnoteblock_keeps_paragraph() {
         "<p>a<br />\n<br />\ntext</p>"
     );
 }
+
+#[test]
+fn wikidot_footnote_list_item_wrap_ignores_outer_document() {
+    // refcorr360 (live captures): an explicit-list item inside a footnote
+    // body is loose or tight against the footnote body alone; content in
+    // the outer document after [[/footnote]] never flips the wrap.
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "rc360_cr03_ul_item_fuses_with_outer_tail",
+            "Intro[[footnote]][[ul]]\n[[li]]b\n\nc[[/li]]\n[[/ul]][[/footnote]]\n\ntail",
+            "<p>Intro<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p>tail</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.\n<ul>\n<li>bc</li>\n</ul><br />\n</div></div>",
+        ),
+        (
+            "rc360_cr08_ul_item_fuses_with_lead_and_outer_tail",
+            "Intro[[footnote]]a\n[[ul]]\n[[li]]b\n\nc[[/li]]\n[[/ul]][[/footnote]]\n\ntail",
+            "<p>Intro<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p>tail</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. a<br />\n\n<ul>\n<li>bc</li>\n</ul><br />\n</div></div>",
+        ),
+        (
+            "rc360_cr04_ul_item_wraps_middle_segment_only",
+            "Intro[[footnote]][[ul]]\n[[li]]b\n\nc\n\nd[[/li]]\n[[/ul]][[/footnote]]\n\ntail",
+            "<p>Intro<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p>tail</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.\n<ul>\n<li>b\n<p>c</p>\nd</li>\n</ul><br />\n</div></div>",
+        ),
+        (
+            "rc360_ct18_ol_item_fuses_with_outer_tail",
+            "n[[footnote]]note\n\n[[ol]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n[[/footnote]]\n\ntail",
+            "<p>n<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p>tail</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. note\n<ol>\n<li>ab</li>\n</ol><br />\n</div></div>",
+        ),
+        (
+            "rc360_cr13_ul_item_fuses_at_document_end",
+            "Intro[[footnote]]a\n\n[[ul]]\n[[li]]b\n\nc[[/li]]\n[[/ul]][[/footnote]]",
+            "<p>Intro<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. a\n<ul>\n<li>bc</li>\n</ul><br />\n</div></div>",
+        ),
+    ];
+    for (id, source, expected) in cases {
+        assert_eq!(render(source), *expected, "case {id}");
+    }
+}

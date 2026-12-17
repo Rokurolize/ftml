@@ -1811,8 +1811,14 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
     let never_close = ctx.never_close;
 
     let partial_trailing_blank_wraps = if wikidot && !flag_score {
+        let full = parser.full_text().inner();
+        let full = if parser.in_footnote() {
+            wikidot_truncate_at_footnote_close(full, list_end)
+        } else {
+            full
+        };
         wikidot_partial_item_trailing_blank_wraps(
-            parser.full_text().inner(),
+            full,
             ctx.opener_start,
             list_end,
             partial_item_indices.len(),
@@ -4946,7 +4952,10 @@ pub(super) fn parse_list_item<'r, 't>(
             && parser.take_wikidot_li_shadowed_div_region_at(body_start, source_end);
         // BRIEF-TB74 (ledger item 74(e)): the trailing plain run after a
         // blank line merges bare into the item flow when it sits in the
-        let remainder = &parser.full_text().inner()[source_end..];
+        let remainder = wikidot_footnote_bounded_remainder(
+            &parser.full_text().inner()[source_end..],
+            parser.in_footnote(),
+        );
         let in_scored_list = wikidot_current_explicit_list_is_scored(parser);
         let flat_pair_open = parser.wikidot_flat_pair_open_at(body_start);
         let doc_final_follower =
@@ -6501,6 +6510,25 @@ pub(super) fn wikidot_after_close_has_inline_prose(after: &str) -> bool {
     }
 }
 
+pub(super) fn wikidot_truncate_at_footnote_close(text: &str, start: usize) -> &str {
+    let tail = text.get(start..).unwrap_or_default();
+    let lower = tail.to_ascii_lowercase();
+    match lower.find("[[/footnote]]") {
+        Some(idx) => &text[..start + idx + "[[/footnote]]".len()],
+        None => text,
+    }
+}
+
+pub(super) fn wikidot_footnote_bounded_remainder(
+    remainder: &str,
+    in_footnote: bool,
+) -> &str {
+    if !in_footnote {
+        return remainder;
+    }
+    wikidot_truncate_at_footnote_close(remainder, 0)
+}
+
 pub(super) fn wikidot_li_has_trailing_blank_line_content(
     remainder: &str,
     in_scored_list: bool,
@@ -7593,7 +7621,10 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
         let shadowed_div_region =
             parser.take_wikidot_li_shadowed_div_region_at(body_start, source_end);
         // BRIEF-TB74 (ledger item 74(e)): see the explicit-item call site.
-        let remainder = &parser.full_text().inner()[source_end..];
+        let remainder = wikidot_footnote_bounded_remainder(
+            &parser.full_text().inner()[source_end..],
+            parser.in_footnote(),
+        );
         let in_scored_list = wikidot_current_explicit_list_is_scored(parser);
         let chunk_is_doc_final = !enclosing_block
             && wikidot_li_last_run_is_doc_final(remainder, in_scored_list);

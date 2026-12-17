@@ -139,6 +139,32 @@ class NormalizeHtmlHarnessNoiseTest(unittest.TestCase):
             normalize_html('<p><span class="wiki-email">gro.elpmaxe|rehto#\ufffd5\ufffd</span></p>'),
         )
 
+    def test_live_capture_seed_ids(self):
+        # Live captures seed footnote/footnoteref/bibitem/equation IDs with a
+        # random per-page number and bibcite IDs with seed + hash; both must
+        # collapse to the reference's unseeded form without merging items.
+        live = (
+            '<a id="footnoteref-621479-1" '
+            'onclick="WIKIDOT.page.utils.scrollToReference(\'footnote-621479-1\')">1</a>'
+            '<div id="footnote-621479-1"></div>'
+            '<div id="bibitem-876121-1"></div>'
+            '<div class="math-equation" id="equation-650241-1"></div>'
+            '<a id="bibcite-876121-1-63699a">1</a>'
+        )
+        reference = (
+            '<a id="footnoteref-SEED-1" '
+            'onclick="WIKIDOT.page.utils.scrollToReference(\'footnote-SEED-1\')">1</a>'
+            '<div id="footnote-SEED-1"></div>'
+            '<div id="bibitem-1"></div>'
+            '<div class="math-equation" id="equation-1"></div>'
+            '<a id="bibcite-1-83621a">1</a>'
+        )
+        self.assertEqual(normalize_html(live), normalize_html(reference))
+        self.assertNotEqual(
+            normalize_html('<div id="footnote-621479-1"></div>'),
+            normalize_html('<div id="footnote-621479-2"></div>'),
+        )
+
     def test_refcorr356_fixture_titles_and_includes_in_payload(self):
         self.assertEqual(REF_PAGE_TITLES["muse-probe-r2link-free-exists"], "probe exists")
         self.assertEqual(REF_PAGE_TITLES["muse-probe-r2link-free-exists2"], "probe exists2")

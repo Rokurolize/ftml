@@ -296,21 +296,44 @@ pub(super) fn wrap_wikidot_malformed_scored_items(
 pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
     items: &mut [ListItem<'t>],
     list_source: &str,
+    after_close: &str,
 ) {
-    let has_blank_before_deflist = {
-        let mut prev_blank = false;
-        let mut found_blank_before_dl = false;
-        for line in list_source.lines() {
-            let trimmed = line.trim();
-            if trimmed.starts_with(':') && trimmed.contains(" : ") && prev_blank {
-                found_blank_before_dl = true;
+    let after_is_padding = after_close
+        .bytes()
+        .all(|byte| matches!(byte, b'\n' | b'\r'));
+    let subsequent_li = {
+        let mut line_start = 0usize;
+        let mut last_defline_end = None;
+        for line in list_source.split_inclusive('\n') {
+            let body = line.strip_suffix('\n').unwrap_or(line);
+            let trimmed = body.trim_start_matches([' ', '\t']);
+            if trimmed.starts_with(':') && trimmed.contains(" : ") {
+                last_defline_end = Some(line_start + line.len());
+            }
+            line_start += line.len();
+        }
+        let Some(rest_start) = last_defline_end else {
+            return;
+        };
+        let rest = &list_source[rest_start..];
+        let lower = rest.to_ascii_lowercase();
+        let mut found = false;
+        let mut from = 0usize;
+        while let Some(rel) = lower[from..].find("[[li") {
+            let start = from + rel + 4;
+            if matches!(
+                lower.as_bytes().get(start),
+                Some(b']' | b' ' | b'\t' | b'_')
+            ) {
+                found = true;
                 break;
             }
-            prev_blank = trimmed.is_empty();
+            from = start;
         }
-        found_blank_before_dl
+        found
     };
-    if has_blank_before_deflist {
+    let should_neutralize = after_is_padding || subsequent_li;
+    if !should_neutralize {
         return;
     }
     for item in items.iter_mut() {
@@ -321,32 +344,36 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
         else {
             continue;
         };
-        if !attributes
+        let loose_none_item = attributes
             .get()
             .get("style")
-            .is_some_and(|style| style == "list-style: none")
-        {
+            .is_some_and(|style| style.starts_with("list-style: none"));
+        let trailing_idx = elements.iter().rposition(|el| !el.is_whitespace());
+        let Some(dl_idx) = trailing_idx else {
+            continue;
+        };
+        if !matches!(elements[dl_idx], Element::DefinitionList(_)) {
             continue;
         }
-        let has_target = elements.windows(2).any(|w| {
-            matches!(
-                (&w[0], &w[1]),
-                (
-                    Element::Container(c),
-                    Element::DefinitionList(_)
-                ) if c.ctype() == ContainerType::Blockquote
-            ) || matches!(
-                (&w[0], &w[1]),
-                (Element::List { .. }, Element::DefinitionList(_))
-            )
-        });
-        if !has_target {
+        let preceded_by_block = elements[..dl_idx]
+            .iter()
+            .rev()
+            .find(|el| !el.is_whitespace())
+            .is_some_and(|el| {
+                matches!(&el, Element::List { .. })
+                    || matches!(
+                        &el,
+                        Element::Container(c) if c.ctype() == ContainerType::Blockquote
+                    )
+            });
+        if !loose_none_item && !preceded_by_block {
             continue;
         }
         let mut out = Vec::with_capacity(elements.len() + 4);
-        let mut prev_was_block = false;
-        for el in elements.drain(..) {
-            if prev_was_block && let Element::DefinitionList(dl_items) = el {
+        for (idx, el) in elements.drain(..).enumerate() {
+            if idx == dl_idx
+                && let Element::DefinitionList(dl_items) = el
+            {
                 for (i, dl_item) in dl_items.into_iter().enumerate() {
                     if i > 0 {
                         out.push(Element::LineBreak);
@@ -356,14 +383,8 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
                     out.push(text!(" : "));
                     out.extend(dl_item.value_elements);
                 }
-                prev_was_block = false;
                 continue;
             }
-            prev_was_block = matches!(&el, Element::List { .. })
-                || matches!(
-                    &el,
-                    Element::Container(c) if c.ctype() == ContainerType::Blockquote
-                );
             out.push(el);
         }
         *elements = out;
@@ -1015,7 +1036,7 @@ pub(super) fn apply_wikidot_scored_trailing_unwrap(
     nested: bool,
     items: &mut Vec<ListItem<'_>>,
     partial_item_indices: &[usize],
-    top_li_leading_nl_flags: &[bool],
+    _top_li_leading_nl_flags: &[bool],
 ) {
     let scored_trailing_prose = wikidot
         && flag_score
@@ -1046,20 +1067,30 @@ pub(super) fn apply_wikidot_scored_trailing_unwrap(
         && wikidot_after_scored_close_has_blank_line_prose(
             parser.full_text().inner().get(list_end..).unwrap_or(""),
         );
-    let in_note_or_collapsible = parser.body_end_boundary_accepts("note")
-        || parser.body_end_boundary_accepts("collapsible");
+    let scored_trailing_inline_prose = wikidot
+        && flag_score
+        && super::parse::wikidot_after_close_has_inline_prose(
+            parser.full_text().inner().get(list_end..).unwrap_or(""),
+        );
     if wikidot
         && flag_score
         && !scored_trailing_space_blank
         && !scored_trailing_prose
         && !scored_trailing_pipe_blank
         && !scored_trailing_footnote_blank
+        && !scored_trailing_inline_prose
         && !preserved_math_tail_paragraph
         && !loose_tail_merged
         && !parser.in_wikidot_advanced_table_cell_body()
         && !parser.in_wikidot_span_body()
         && !parser.in_wikidot_scored_span_body()
         && !parser.in_wikidot_size_body()
+        && !super::parse::wikidot_in_alignment_body(parser)
+        && !super::parse::wikidot_crossed_alignment_context(
+            parser.full_text().inner(),
+            list_end,
+            list_end,
+        )
         && !(never_close_unclosed && items.len() > 1)
         && !(nested && {
             let after_list = parser.full_text().inner().get(list_end..).unwrap_or("");
@@ -1073,12 +1104,7 @@ pub(super) fn apply_wikidot_scored_trailing_unwrap(
             && (scored_trailing_blank_prose
                 || wikidot_after_scored_close_is_divalign_or_blank_list(after_list));
         let item_count = items.len();
-        for (pos, &idx) in partial_item_indices.iter().enumerate() {
-            if in_note_or_collapsible
-                && top_li_leading_nl_flags.get(pos).copied().unwrap_or(false)
-            {
-                continue;
-            }
+        for &idx in partial_item_indices {
             if scored_trailing_blank_prose && idx + 1 < item_count {
                 continue;
             }

@@ -133,6 +133,7 @@ pub struct ParagraphStack<'t> {
     wikidot_advanced_table_cell: bool,
     wikidot_reopen_for_footnote: bool,
     wikidot_bare_after_explicit_list: bool,
+    wikidot_scored_post_list_break: bool,
     wikidot_scored_list_lead: (u32, u32),
     wikidot_stash_br: StashBrState,
     wikidot_anchor_capture: Option<WikidotAnchorCapture<'t>>,
@@ -368,6 +369,12 @@ impl<'t> ParagraphStack<'t> {
     pub(crate) fn mark_wikidot_bare_after_explicit_list(&mut self) {
         if self.wikidot {
             self.wikidot_bare_after_explicit_list = true;
+        }
+    }
+
+    pub(crate) fn mark_wikidot_scored_post_list_break(&mut self) {
+        if self.wikidot {
+            self.wikidot_scored_post_list_break = true;
         }
     }
 
@@ -662,6 +669,7 @@ impl<'t> ParagraphStack<'t> {
     pub(crate) fn clear_wikidot_paired_close_break_marks(&mut self) {
         if self.wikidot {
             self.wikidot_bare_after_explicit_list = false;
+            self.wikidot_scored_post_list_break = false;
             self.current_run.unwrapped = false;
             self.current_run.trim_unwrapped_trailing_line_break = false;
         }
@@ -1195,12 +1203,16 @@ impl<'t> ParagraphStack<'t> {
                 is_scored_div && Self::wikidot_container_ends_with_native_list(element);
         }
         if !self.wikidot
-            || (!self.wikidot_bare_after_explicit_list && !self.explicit_pre.candidate)
+            || (!self.wikidot_bare_after_explicit_list
+                && !self.explicit_pre.candidate
+                && !self.wikidot_scored_post_list_break)
         {
             return;
         }
         if self.wikidot_poppable_post_list_break()
-            && (attached && Self::wikidot_post_list_break_absorber(element)
+            && (attached
+                && (self.wikidot_scored_post_list_break
+                    || Self::wikidot_post_list_break_absorber(element))
                 || !attached && Self::wikidot_post_list_blank_swallower(element))
         {
             self.wikidot_pop_post_list_break();
@@ -2560,6 +2572,8 @@ impl<'t> ParagraphStack<'t> {
                 self.wikidot_scored_list_lead = (0, 0);
             }
             self.wikidot_keep_chunk_trailing_space = false;
+            let keep_scored_post_list_break =
+                self.wikidot_scored_post_list_break && element == Element::LineBreak;
             if !invisible_block_line {
                 if element.paragraph_safe() {
                     self.wikidot_absorb_post_list_break_for_prose(
@@ -2571,6 +2585,9 @@ impl<'t> ParagraphStack<'t> {
                         !paragraph_break_separated,
                     );
                 }
+            }
+            if keep_scored_post_list_break {
+                self.wikidot_scored_post_list_break = true;
             }
             if self.literal_div_run.take_pending() {
                 let run_start = self.finished.len();

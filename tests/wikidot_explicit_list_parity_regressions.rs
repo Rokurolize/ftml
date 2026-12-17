@@ -149,3 +149,121 @@ fn issue_2720_6_crossed_blockquote_ul_trailing_break() {
         "<blockquote><ul>\n<li>a<br /></li>\n<li>b</li>\n</ul></blockquote><br />\n",
     );
 }
+
+#[test]
+fn wikidot_refcorr352_deflist_scored_list_and_blank_item_parity() {
+    assert_eq!(
+        render_wikidot(
+            "[[ul_]]\nx\n> q\n: a : b\n[[/ul]]\n\n[[ul_]]\nx\n> q\n: a : b\n[[li]]end[[/li]]\n[[/ul]]",
+        ),
+        "<ul>\n<li style=\"list-style: none\">x<blockquote><p>q</p></blockquote><dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul><ul>\n<li style=\"list-style: none\">x<blockquote><p>q</p></blockquote>: a : b</li>\n<li>end</li>\n</ul>",
+    );
+    assert_eq!(
+        render_wikidot("[[ul_]]\nx\n> q\n: term : desc\n[[/ul]]\n\nafter"),
+        "<ul>\n<li style=\"list-style: none\">x<blockquote><p>q</p></blockquote><dl>\n<dt>term</dt>\n<dd>desc</dd>\n</dl>\n</li>\n</ul>\nafter",
+    );
+    assert_eq!(
+        render_wikidot("[[ul]]\n[[li]]\nA\n\nB\n[[/li]]\n[[/ul]]"),
+        "<ul>\n<li>AB<br /></li>\n</ul><br />\n",
+    );
+    assert_eq!(
+        render_wikidot("[[ul]]\n[[li]]\nfirst\n\nsecond line\n[[/li]]\n[[/ul]]",),
+        "<ul>\n<li>firstsecond line<br /></li>\n</ul><br />\n",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]\ntext1\n\ntext2\n[[/li]]\n[[li]]\nplain\n[[/li]]\n[[/ul]]",
+        ),
+        "<ul>\n<li>text1text2<br /></li>\n<li>plain<br /></li>\n</ul><br />\n",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]\ntext1\n\ntext2\n[[/li]]\n[[li]]\ntext3\n\ntext4\n[[/li]]\n[[/ul]]",
+        ),
+        "<ul>\n<li>text1\n<p>text2<br /></p>\n</li>\n<li>text3text4<br /></li>\n</ul><br />\n",
+    );
+    assert_eq!(
+        render_wikidot("[[ul]]\n[[li]]\ntext1\n\ntext2\n\n[[/li]]\n[[/ul]]"),
+        "<ul>\n<li>text1\n<p>text2</p>\n</li>\n</ul><br />\n",
+    );
+    assert_eq!(
+        render_wikidot("[[span]]A1\n[[ul]]\nX\n[[/span]]\n[[/ul]]\n"),
+        "<span>A1<br /></span><ul>\n<li style=\"list-style: none\"><span>X<br /></span></li>\n</ul><br />\n",
+    );
+}
+
+#[test]
+fn wikidot_refcorr360_361_footnote_and_unscored_list_followers_parity() {
+    assert_eq!(
+        render_wikidot("[[ol_]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n> edge"),
+        "<ol>\n<li>ab</li>\n</ol><blockquote><p>edge</p></blockquote>",
+    );
+    assert_eq!(
+        render_wikidot("[[ol]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n[[div]]\nD\n[[/div]]"),
+        "<ol>\n<li>ab</li>\n</ol><br />\n<div><p>D</p></div>",
+    );
+    assert_eq!(
+        render_wikidot("[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n+ An H"),
+        "<ul>\n<li>ab</li>\n</ul><br />\n<h1 id=\"toc0\"><span>An H</span></h1>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "n[[footnote]]note\n\n[[ol]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n\n[[/footnote]]",
+        ),
+        "<p>n<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. note\n<ol>\n<li>ab</li>\n</ol><br />\n</div></div>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "Intro[[footnote]][[ul]]\n[[li]]b\n\nc[[/li]]\n[[/ul]][[/footnote]]",
+        ),
+        "<p>Intro<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.\n<ul>\n<li>bc</li>\n</ul><br />\n</div></div>",
+    );
+}
+
+#[test]
+fn wikidot_refcorr363_364_span_pre_list_and_scored_container_parity() {
+    assert_eq!(
+        render_wikidot(
+            "[[span]]left\n[[ul_]]\n[[li]]a\n> : t : v[[/li]]\n[[/ul]]\n[[/span]]",
+        ),
+        "<p><span>left</span></p><ul>\n<li><span>a<br />\n<br /></span><blockquote><dl>\n<dt><span>t</span></dt>\n<dd><span>v</span></dd>\n</dl>\n</blockquote></li>\n</ul>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[collapsible]]\ngamma212\n[[ol_]]\n\n[[li]]\na\n\nb[[/li]]\n[[/ol]]\n[[/collapsible]]",
+        ),
+        "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;show&nbsp;block</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">–&nbsp;hide&nbsp;block</a></div><div class=\"collapsible-block-content\"><p>gamma212</p><ol>\n<li>ab</li>\n</ol></div></div></div>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[note]]\ngamma212\n[[ol_]]\n\n[[li]]\na\n\nb[[/li]]\n[[/ol]]\n[[/note]]",
+        ),
+        "<div class=\"wiki-note\"><p>gamma212</p><ol>\n<li>ab</li>\n</ol></div>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[div]]\none\n[[ol_]]\n\n[[li]]\na\n\nb[[/li]]\n[[/ol]]\n\nafter\n[[/div]]",
+        ),
+        "<div><p>one</p><ol>\n<li>a\n<p>b</p>\n</li>\n</ol>\nafter</div>",
+    );
+    assert_eq!(
+        render_wikidot("[[ul_]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\ntail"),
+        "<ul>\n<li>a\n<p>b</p>\n</li>\n</ul>\ntail",
+    );
+}
+
+#[test]
+fn wikidot_crossed_alignment_and_alignment_container_list_paragraph_parity() {
+    assert_eq!(
+        render_wikidot(
+            "[[note]]\n\n[[<]]\n[[ol_]]\n\n[[li]]\na\n\nb[[/li]]\n[[/ol]][[/<]][[/note]]",
+        ),
+        "<div class=\"wiki-note\"><p>[[&lt;]]</p><ol>\n<li>a\n<p>b</p>\n</li>\n</ol>\n[[/&lt;]]</div>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[=]]\n[[ol]][[li]]a\n\n[[=]]inner[[/=]]\n\nb[[/li]][[/ol]]\n[[/=]]\n\npara",
+        ),
+        "<div style=\"text-align: center;\"><ol>\n<li>a\n<p>[[=]]inner</p>\n</li>\n</ol></div><p>b [[/=]]</p><p>para</p>",
+    );
+}

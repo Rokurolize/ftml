@@ -12750,8 +12750,12 @@ impl<'t> WikidotFrameAssembly<'t> {
             if self.config.at_root && frame.outer_close_eof {
                 fix_outer_close_eof_breaks(&mut frame.children, false);
             }
-            let omit_close = (self.config.at_root && !frame.outer_close_eof)
-                || self.omit_close_heads.contains(&frame.head);
+            // REFCORR362: a frame whose pair closer was consumed on a
+            // heading line is flushed unclosed at end of input, exactly
+            // like any other unclosed root frame: live emits no close
+            // tag for it (refcorr362 cy02-cy11, dc21-dc28 captures).
+            let omit_close =
+                self.config.at_root || self.omit_close_heads.contains(&frame.head);
             Self::wrap_note_frame_children(&frame.attributes, &mut frame.children);
             let suffix = self.take_row_suffix(&mut frame);
             if frame.link.is_none() && !frame.scored_div {

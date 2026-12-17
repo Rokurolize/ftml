@@ -651,6 +651,15 @@ fn try_consume_fn<'r, 't>(
                         after_angle,
                         last_end,
                     )?;
+                    if elements.is_empty() {
+                        // A bare empty angle raw (@<>@) is an empty-inline
+                        // unit in live's token stream: it renders nothing,
+                        // but it still counts as an allocation unit for the
+                        // spaced empty-inline rules (refcorr351 l02).
+                        return ok!(Element::Partial(
+                            PartialElement::WikidotEmptyInlineOwner,
+                        ));
+                    }
                     return ok!(Elements::Multiple(elements));
                 }
             }
@@ -1070,7 +1079,13 @@ fn try_consume_fn<'r, 't>(
                     && ending_token == Token::RightRaw
                     && slice.is_empty()
                 {
-                    return ok!(Elements::None);
+                    // A bare empty angle raw (@<>@) is an empty-inline
+                    // unit in live's token stream: it renders nothing,
+                    // but it still counts as an allocation unit for the
+                    // spaced empty-inline rules (refcorr351 l02).
+                    return ok!(Element::Partial(
+                        PartialElement::WikidotEmptyInlineOwner,
+                    ));
                 }
 
                 if !generated.is_empty() {
@@ -1595,9 +1610,19 @@ mod tests {
     }
 
     #[test]
-    fn wikidot_discards_empty_angle_raw() {
+    fn wikidot_empty_angle_raw_is_an_empty_inline_owner() {
+        // REFCORR351 l02: live counts a bare empty angle raw as an
+        // empty-inline unit (it renders nothing, but a spaced pair of
+        // units retains an enclosing span), so the rule surfaces the
+        // owner partial instead of discarding it. This supersedes the
+        // earlier pin that expected the raw to vanish outright.
         with_raw_elements("@<>@", |result| {
-            assert_eq!(result.unwrap(), Elements::None);
+            assert_eq!(
+                result.unwrap(),
+                Elements::Single(Element::Partial(
+                    PartialElement::WikidotEmptyInlineOwner,
+                )),
+            );
         });
     }
 

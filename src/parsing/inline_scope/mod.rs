@@ -185,6 +185,45 @@ struct ScopeContentState {
     empty_first_child: bool,
 }
 
+/// Tracks whether a scope body forms a spaced empty-inline allocation
+/// (refcorr351): a sequence of empty-inline units (empty raw pairs, empty
+/// span/size scopes) with a whitespace separator between two units. Live
+/// Wikidot keeps the outer span/size container for such a body even though
+/// it renders empty, so a scope that reaches `Qualified` has its container
+/// materialised with `RETAIN_EMPTY_SPAN` instead of being dropped.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+enum SpacedAllocState {
+    #[default]
+    Start,
+    Unit,
+    UnitSeparator,
+    Qualified,
+}
+
+impl SpacedAllocState {
+    fn note_unit(&mut self) {
+        *self = match self {
+            Self::Start => Self::Unit,
+            Self::UnitSeparator => Self::Qualified,
+            Self::Unit | Self::Qualified => *self,
+        };
+    }
+
+    fn note_separator(&mut self) {
+        if *self == Self::Unit {
+            *self = Self::UnitSeparator;
+        }
+    }
+
+    fn qualified(self) -> bool {
+        self == Self::Qualified
+    }
+}
+
+fn spaced_alloc_separator(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c == ' ' || c == '\t')
+}
+
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 enum ScopeWrapSuppression {
     #[default]
@@ -234,6 +273,7 @@ struct ActiveScope<'t> {
     definition_term_nested: bool,
     empty_raw_remaining_units: Option<usize>,
     content: ScopeContentState,
+    spaced_alloc: SpacedAllocState,
     lifecycle: ScopeLifecycle,
     loose: LooseScopeState,
     block_balance0: usize,
@@ -362,6 +402,7 @@ impl<'t> ActiveScopes<'t> {
             definition_term_nested: false,
             empty_raw_remaining_units: None,
             content: ScopeContentState::default(),
+            spaced_alloc: SpacedAllocState::default(),
             lifecycle: ScopeLifecycle::default(),
             loose: LooseScopeState {
                 lead: loose_lead,
@@ -808,6 +849,34 @@ impl<'t> ActiveScopes<'t> {
             self.scopes[current].lifecycle.state = ScopeMaterialization::Materialized;
             self.scopes[current].lifecycle.ever_materialized = true;
             position = self.scopes[current].previous_active;
+        }
+    }
+
+    fn note_spaced_alloc_unit(&mut self) {
+        if let Some(tail) = self.active_tail {
+            self.scopes[tail].spaced_alloc.note_unit();
+        }
+    }
+
+    fn note_spaced_alloc_separator(&mut self) {
+        if let Some(tail) = self.active_tail {
+            self.scopes[tail].spaced_alloc.note_separator();
+        }
+    }
+
+    /// Record an empty span/size scope that just closed as an empty-inline
+    /// unit of its parent scope. If that completes a spaced empty-inline
+    /// allocation for the parent, protect the parent's already-materialised
+    /// container in `output` with `RETAIN_EMPTY_SPAN` before the closing
+    /// handler's trailing-space trims can pop it.
+    fn note_closed_empty_unit(&mut self, closed: usize, output: &mut [Element<'t>]) {
+        let Some(parent) = self.scopes[closed].previous_active else {
+            return;
+        };
+        self.scopes[parent].spaced_alloc.note_unit();
+        if self.scopes[parent].spaced_alloc.qualified() {
+            let wrapper = self.scopes[parent].wrapper.clone();
+            retain_tail_scope_container(output, &wrapper);
         }
     }
 
@@ -5961,6 +6030,7 @@ fn lower_inline_size_open<'t>(
             matches!(source.peek(), Some(Element::Text(text)) if text == " ");
         if leading_space {
             source.next();
+            active.note_spaced_alloc_separator();
             hoist_span_leading_space(
                 at_start,
                 &mut state.output,
@@ -6003,6 +6073,24 @@ fn lower_inline_size_close<'t, I>(
     let resolved = active.resolve_close(*ordinal, InlineTag::Span);
     let empty = !resolved.is_some_and(|position| active.scope_has_content(position))
         && state.run.is_empty();
+    let self_qualified = resolved.is_some_and(|position| {
+        matches!(
+            active.scopes[position].kind,
+            ScopeKind::Span | ScopeKind::Size
+        ) && active.scopes[position].spaced_alloc.qualified()
+    });
+    if empty
+        && !self_qualified
+        && let Some(position) = resolved
+        && matches!(
+            active.scopes[position].kind,
+            ScopeKind::Span | ScopeKind::Size
+        )
+    {
+        active.note_closed_empty_unit(position, &mut state.output);
+    }
+    let qualified_empty_body = self_qualified
+        && !resolved.is_some_and(|position| active.scope_has_content(position));
     let trailing_space =
         matches!(state.run.last(), Some(Element::Text(text)) if text == " ");
     let trailing_break = matches!(state.run.last(), Some(Element::LineBreak));
@@ -6034,6 +6122,12 @@ fn lower_inline_size_close<'t, I>(
             &mut state.last_run_outer_scope,
             &mut state.run_has_content,
         );
+        let mut self_container_retained = false;
+        if self_qualified && let Some(position) = resolved {
+            let wrapper = active.scopes[position].wrapper.clone();
+            self_container_retained =
+                retain_tail_scope_container(&mut state.output, &wrapper);
+        }
         let hoisted_trailing_space =
             matches!(state.output.last(), Some(Element::Text(text)) if text == " ");
         let (last_is_space, rest_ends_with_space, rest_has_content) =
@@ -6074,6 +6168,7 @@ fn lower_inline_size_close<'t, I>(
             && !next_starts_with_space
             && !next_is_break
             && !empty
+            && !qualified_empty_body
         {
             if source.peek().is_some() {
                 state.run.push(text!(" "));
@@ -6088,10 +6183,28 @@ fn lower_inline_size_close<'t, I>(
             && !next_starts_with_space
             && !next_is_break
             && !empty
+            && !qualified_empty_body
             && source.peek().is_some()
             && (!state.saw_block || state.saw_table_block)
         {
             state.output.push(text!(" "));
+        }
+        if self_qualified
+            && !self_container_retained
+            && !resolved.is_some_and(|position| active.scope_has_content(position))
+            && let Some(position) = resolved
+            && let ScopeWrapper::Container { ctype, attributes } =
+                &active.scopes[position].wrapper
+        {
+            let mut container = Container::new(*ctype, Vec::new(), attributes.clone());
+            container.set_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN);
+            state.run.push(Element::Container(container));
+            flush_run(
+                &mut state.output,
+                &mut state.run,
+                active,
+                &mut state.last_run_outer_scope,
+            );
         }
     } else {
         if !close_source.trim().is_empty() {
@@ -6165,6 +6278,7 @@ fn lower_inline_span_open<'t>(
             matches!(source.peek(), Some(Element::Text(text)) if text == " ");
         if leading_space {
             source.next();
+            active.note_spaced_alloc_separator();
             if !scored {
                 hoist_span_leading_space(
                     at_start,
@@ -6265,6 +6379,25 @@ fn lower_inline_span_close<'t, I>(
     } else {
         None
     };
+    let self_qualified = resolved.is_some_and(|position| {
+        matches!(
+            active.scopes[position].kind,
+            ScopeKind::Span | ScopeKind::Size
+        ) && active.scopes[position].spaced_alloc.qualified()
+    });
+    let qualified_empty_body = self_qualified
+        && !resolved.is_some_and(|position| active.scope_has_content(position));
+    if empty
+        && !self_qualified
+        && empty_id_attributes.is_none()
+        && let Some(position) = resolved
+        && matches!(
+            active.scopes[position].kind,
+            ScopeKind::Span | ScopeKind::Size
+        )
+    {
+        active.note_closed_empty_unit(position, &mut state.output);
+    }
     let trailing_space =
         !scored && matches!(state.run.last(), Some(Element::Text(text)) if text == " ");
     let trailing_break = !scored && matches!(state.run.last(), Some(Element::LineBreak));
@@ -6293,6 +6426,12 @@ fn lower_inline_span_close<'t, I>(
         &mut state.last_run_outer_scope,
         &mut state.run_has_content,
     );
+    let mut self_container_retained = false;
+    if self_qualified && let Some(position) = resolved {
+        let wrapper = active.scopes[position].wrapper.clone();
+        self_container_retained =
+            retain_tail_scope_container(&mut state.output, &wrapper);
+    }
     let preserve_empty_owner_space = empty
         && !scored
         && matches!(source.peek(), Some(Element::Footnote(_)))
@@ -6353,6 +6492,7 @@ fn lower_inline_span_close<'t, I>(
         )
         && !empty
         && !scored
+        && !qualified_empty_body
     {
         if source.peek().is_some() {
             state.output.push(text!(" "));
@@ -6368,6 +6508,7 @@ fn lower_inline_span_close<'t, I>(
         )
         && !empty
         && !scored
+        && !qualified_empty_body
         && source.peek().is_some()
         && (!state.saw_block || state.saw_table_block)
     {
@@ -6386,6 +6527,23 @@ fn lower_inline_span_close<'t, I>(
     state.preserve_space_before_footnote |= preserve_empty_owner_space;
     if let Some(attributes) = empty_id_attributes {
         let mut container = Container::new(ContainerType::Span, Vec::new(), attributes);
+        container.set_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN);
+        state.run.push(Element::Container(container));
+        flush_run(
+            &mut state.output,
+            &mut state.run,
+            active,
+            &mut state.last_run_outer_scope,
+        );
+    }
+    if self_qualified
+        && !self_container_retained
+        && !resolved.is_some_and(|position| active.scope_has_content(position))
+        && let Some(position) = resolved
+        && let ScopeWrapper::Container { ctype, attributes } =
+            &active.scopes[position].wrapper
+    {
+        let mut container = Container::new(*ctype, Vec::new(), attributes.clone());
         container.set_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN);
         state.run.push(Element::Container(container));
         flush_run(
@@ -7687,6 +7845,7 @@ fn lower_sequence<'t>(
             element,
             Element::Partial(PartialElement::WikidotEmptyInlineOwner)
         ) {
+            active.note_spaced_alloc_unit();
             state.effects.saw_empty_inline_owner = true;
             state.preserve_space_before_footnote =
                 matches!(source.peek(), Some(Element::Footnote(_)))
@@ -7696,6 +7855,9 @@ fn lower_sequence<'t>(
                     )
                     && sequence_ends_with_space(&state.output, &state.run);
             continue;
+        }
+        if matches!(&element, Element::Text(text) if spaced_alloc_separator(text)) {
+            active.note_spaced_alloc_separator();
         }
         if let Element::Partial(PartialElement::InlineSizeOpen(
             style,
@@ -8532,10 +8694,13 @@ fn empty_inline_scope_vanishes(element: &Element<'_>) -> bool {
         Element::Container(container) => {
             is_inline_scope_ctype(container.ctype())
                 && elements_render_empty(container.elements())
-                && !(container.ctype() == ContainerType::Span
-                    && (container.attributes().get().contains_key("id")
-                        || container
-                            .has_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN)))
+                && !((container.ctype() == ContainerType::Span
+                    && container.attributes().get().contains_key("id"))
+                    || (matches!(
+                        container.ctype(),
+                        ContainerType::Span | ContainerType::Size
+                    ) && container
+                        .has_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN)))
                 && !container
                     .attributes()
                     .get()
@@ -9694,6 +9859,40 @@ fn deep_scope_merge<'t>(
     }
 }
 
+/// Find the materialised container for `wrapper` along the tail chain of
+/// `elements` (the last element, descending into last children) and mark it
+/// `RETAIN_EMPTY_SPAN`, so trailing-space trims and the empty-inline drop
+/// pass keep it. Returns whether such a container was found.
+fn retain_tail_scope_container(
+    elements: &mut [Element<'_>],
+    wrapper: &ScopeWrapper<'_>,
+) -> bool {
+    let ScopeWrapper::Container { ctype, attributes } = wrapper else {
+        return false;
+    };
+    let Some(last) = elements.last_mut() else {
+        return false;
+    };
+    match last {
+        Element::Container(container) => {
+            // The deepest match on the tail chain wins, so an identical
+            // inner wrapper is marked rather than its parent.
+            retain_tail_scope_container(container.elements_mut(), wrapper)
+                || (container.ctype() == *ctype
+                    && container.attributes() == attributes
+                    && {
+                        container
+                            .set_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN);
+                        true
+                    })
+        }
+        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            retain_tail_scope_container(elements, wrapper)
+        }
+        _ => false,
+    }
+}
+
 fn flush_run<'t>(
     output: &mut Vec<Element<'t>>,
     run: &mut Vec<Element<'t>>,
@@ -9835,10 +10034,13 @@ fn trim_trailing_space(elements: &mut Vec<Element<'_>>) {
                 .contains_key(WIKIDOT_WS_MONO_VANISH_MARKER);
         trim_trailing_space(container.elements_mut());
         if container.elements().is_empty()
-            && !(container.ctype() == ContainerType::Span
-                && (container.attributes().get().contains_key("id")
-                    || container
-                        .has_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN)))
+            && !((container.ctype() == ContainerType::Span
+                && container.attributes().get().contains_key("id"))
+                || (matches!(
+                    container.ctype(),
+                    ContainerType::Span | ContainerType::Size
+                ) && container
+                    .has_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN)))
         {
             elements.pop();
             if was_empty_mono && let Some(previous) = elements.last_mut() {

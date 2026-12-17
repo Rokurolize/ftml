@@ -1,0 +1,13 @@
+x[[span]]@@@@ @@@@[[/span]]y
+
+----
+
+x[[span]]@<>@ @@@@[[/span]]y
+
+----
+
+x[[size 107%]]@@@@ [[span class="blue"]][[/span]][[/size]]y
+
+----
+
+[[$ q $]]

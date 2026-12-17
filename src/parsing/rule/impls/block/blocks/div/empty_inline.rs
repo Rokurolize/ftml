@@ -20,7 +20,6 @@
 
 use super::{BLOCK_DIV, wikidot_div_body_end_ahead, wikidot_div_head_attributes};
 use crate::parsing::rule::impls::block::Arguments;
-use crate::parsing::wikidot_block_shapes::find_ascii_case_insensitive;
 use crate::parsing::wikidot_scan::SourceCursor;
 use crate::parsing::wikidot_visibility::wikidot_element_has_no_visible_output;
 use crate::parsing::{Parser, Token};
@@ -80,28 +79,37 @@ fn wikidot_parse_standalone_empty_inline_at(
     if cursor.starts_with_ci("@@@@") {
         return Some((pos + 4, false));
     }
-    let (tag, close_tag) = if cursor.starts_with_ci("[[span")
+    let close_tag = if cursor.starts_with_ci("[[span")
         && matches!(rest.as_bytes().get(6), Some(b']' | b' ' | b'\t' | b'_'))
     {
-        ("span", "[[/span]]")
+        "[[/span]]"
     } else if cursor.starts_with_ci("[[size")
         && matches!(rest.as_bytes().get(6), Some(b']' | b' ' | b'\t'))
     {
-        ("size", "[[/size]]")
+        "[[/size]]"
     } else {
         return None;
     };
-    let _ = tag;
     let open_end = rest.find("]]")? + 2;
-    let after_open = rest.get(open_end..)?;
-    let close_rel = find_ascii_case_insensitive(after_open, close_tag)?;
-    if !after_open[..close_rel]
-        .bytes()
-        .all(|b| matches!(b, b' ' | b'\t'))
-    {
-        return None;
+    // The body may hold nested empty-inline units (refcorr351 h07): scan
+    // units and spaces until the matching close tag.
+    let mut next = pos + open_end;
+    let mut internal_ws = false;
+    loop {
+        let inner = SourceCursor::new(line, next)?;
+        if inner.starts_with_ci(close_tag) {
+            return Some((next + close_tag.len(), internal_ws));
+        }
+        let mut ws_cursor = SourceCursor::new(line, next)?;
+        if ws_cursor.skip_inline_ws() > 0 {
+            internal_ws = true;
+            next = ws_cursor.pos();
+            continue;
+        }
+        let (unit_end, unit_ws) = wikidot_parse_standalone_empty_inline_at(line, next)?;
+        internal_ws |= unit_ws;
+        next = unit_end;
     }
-    Some((pos + open_end + close_rel + close_tag.len(), close_rel > 0))
 }
 
 fn wikidot_line_has_spaced_empty_inlines(line: &str) -> bool {

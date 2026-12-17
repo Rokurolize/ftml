@@ -113,6 +113,42 @@ fn wikidot_skip_discarded_delayed(elements: &[Element<'_>], next: &mut usize) {
     }
 }
 
+/// Consumes one empty-inline unit starting at `idx`: an owner partial, an
+/// empty raw, or a span/size scope whose body is itself only empty-inline
+/// units and spaces. Nested pairs count as one unit (refcorr351 h07).
+/// Returns the index just past the unit and whether a space sits inside it.
+fn wikidot_empty_inline_unit(
+    elements: &[Element<'_>],
+    idx: usize,
+) -> Option<(usize, bool)> {
+    match &elements[idx] {
+        Element::Partial(PartialElement::WikidotEmptyInlineOwner) => {
+            Some((idx + 1, false))
+        }
+        Element::Raw(text) | Element::AngleRaw(text) if text.trim().is_empty() => {
+            Some((idx + 1, false))
+        }
+        element => {
+            let (kind, mut internal_ws) = wikidot_empty_inline_open(element)?;
+            let mut next = idx + 1;
+            loop {
+                wikidot_skip_discarded_delayed(elements, &mut next);
+                let inner = elements.get(next)?;
+                if wikidot_is_space_text(inner) {
+                    internal_ws = true;
+                    next += 1;
+                    continue;
+                }
+                if wikidot_empty_inline_close(inner) == Some(kind) {
+                    return Some((next + 1, internal_ws));
+                }
+                let (after, _) = wikidot_empty_inline_unit(elements, next)?;
+                next = after;
+            }
+        }
+    }
+}
+
 fn wikidot_spaced_empty_inline_paragraph(elements: &[Element<'_>]) -> bool {
     let mut units = 0usize;
     let mut saw_space_between = false;
@@ -131,48 +167,18 @@ fn wikidot_spaced_empty_inline_paragraph(elements: &[Element<'_>]) -> bool {
                 }
                 idx += 1;
             }
-            Element::Partial(PartialElement::WikidotEmptyInlineOwner) => {
-                if pending_space {
-                    saw_space_between = true;
-                }
-                pending_space = false;
-                units += 1;
-                last_unit_internal_ws = false;
-                idx += 1;
-            }
-            Element::Raw(text) | Element::AngleRaw(text) if text.trim().is_empty() => {
-                if pending_space {
-                    saw_space_between = true;
-                }
-                pending_space = false;
-                units += 1;
-                last_unit_internal_ws = false;
-                idx += 1;
-            }
-            element => {
-                let Some((kind, mut internal_ws)) = wikidot_empty_inline_open(element)
+            _ => {
+                let Some((next, internal_ws)) = wikidot_empty_inline_unit(elements, idx)
                 else {
                     return false;
                 };
-                let mut next = idx + 1;
-                wikidot_skip_discarded_delayed(elements, &mut next);
-                if next < elements.len() && wikidot_is_space_text(&elements[next]) {
-                    internal_ws = true;
-                    next += 1;
-                    wikidot_skip_discarded_delayed(elements, &mut next);
-                }
-                if next >= elements.len()
-                    || wikidot_empty_inline_close(&elements[next]) != Some(kind)
-                {
-                    return false;
-                }
                 if pending_space {
                     saw_space_between = true;
                 }
                 pending_space = false;
                 units += 1;
                 last_unit_internal_ws = internal_ws;
-                idx = next + 1;
+                idx = next;
             }
         }
     }

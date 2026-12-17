@@ -1828,12 +1828,18 @@ fn wikidot_deflist_backslash_unwraps_plain_div() {
 }
 
 #[test]
-fn wikidot_unattributed_div_prunes_empty_raw_pair_paragraph() {
-    assert_eq!(render_wikidot("[[div]]\n@@@@ @@@@\n[[/div]]"), "");
+fn wikidot_unattributed_div_keeps_empty_raw_pair_paragraph() {
+    // REFCORR351 (live captures i01, i02, p04): a bare div whose body is a
+    // spaced empty raw pair keeps its empty paragraph; the REFCORR84/341
+    // bare-div expectations this test previously pinned are superseded.
+    assert_eq!(
+        render_wikidot("[[div]]\n@@@@ @@@@\n[[/div]]"),
+        "<div><p></p></div>"
+    );
     assert_eq!(render_wikidot("[[div_]]\n@@@@ @@@@\n[[/div]]"), "");
     assert_eq!(
         render_wikidot("[[div]]\n[[div]]\n@@@@ @@@@\n[[/div]]\n[[/div]]"),
-        ""
+        "<div><div><p></p></div></div>"
     );
     assert_eq!(
         render_wikidot("[[div class=\"x\"]]\n@@@@ @@@@\n[[/div]]"),
@@ -1843,4 +1849,53 @@ fn wikidot_unattributed_div_prunes_empty_raw_pair_paragraph() {
         render_wikidot("[[div]]\n@@@@\n@@@@\n[[/div]]"),
         "<div><p><br /></p></div>"
     );
+}
+
+#[test]
+fn wikidot_div_spaced_empty_inlines_keep_paragraph_attributed_and_adjacent() {
+    // REFCORR351 (live captures c08, b06, h01, h03, m07): an attributed div
+    // keeps the empty paragraph for a spaced empty inline pair just like a
+    // bare one, an empty raw counts as an empty inline unit, and for two
+    // adjacent wrappers the paragraph survives when a space sits between
+    // them or inside the last one, not inside the first one alone.
+    let cases = [
+        (
+            "attr-span-size",
+            "[[div class=\"x\"]]\n[[span]][[/span]] [[size 110%]][[/size]]\n[[/div]]",
+            "<div class=\"x\"><p></p></div>",
+        ),
+        (
+            "attr-size-span",
+            "[[div class=\"x\"]]\n[[size 90%]][[/size]] [[span]][[/span]]\n[[/div]]",
+            "<div class=\"x\"><p></p></div>",
+        ),
+        (
+            "bare-span-raw",
+            "[[div]]\n[[span]][[/span]] @@@@\n[[/div]]",
+            "<div><p></p></div>",
+        ),
+        (
+            "bare-raw-span",
+            "[[div]]\n@@@@ [[span]][[/span]]\n[[/div]]",
+            "<div><p></p></div>",
+        ),
+        (
+            "adjacent-plain-then-ws-span",
+            "[[div]]\n[[span]][[/span]][[span]] [[/span]]\n[[/div]]",
+            "<div><p></p></div>",
+        ),
+        (
+            "adjacent-ws-span-then-plain",
+            "[[div]]\n[[span]] [[/span]][[span]][[/span]]\n[[/div]]",
+            "",
+        ),
+        (
+            "adjacent-two-ws-spans",
+            "[[div]]\n[[span]] [[/span]][[span]] [[/span]]\n[[/div]]",
+            "<div><p></p></div>",
+        ),
+    ];
+    for (id, input, expected) in cases {
+        assert_eq!(render_wikidot(input), expected, "case {id}");
+    }
 }

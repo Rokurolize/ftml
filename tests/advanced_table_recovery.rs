@@ -368,11 +368,13 @@ fn advanced_table_duplicate_plain_openers_leave_every_leading_opener_literal() {
 
 #[test]
 fn advanced_table_non_plain_inner_opener_in_duplicate_run_stays_literal() {
+    // REFCORR358 (cc05): bare `[[table]]` stays literal while the inner
+    // attributed table forms, matching live Wikidot parity.
     assert_eq!(
         render(
             "[[table]] [[table class=\"i\"]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]"
         ),
-        "<p>[[table]] [[table class=&quot;i&quot;]][[row]][[cell]]A[[/cell]][[/row]][[/table]][[/table]]</p>",
+        "<p>[[table]]</p><table class=\"i\">\n<tr>\n<td>A</td>\n</tr>\n</table><p>[[/table]]</p>",
     );
 
     assert_eq!(

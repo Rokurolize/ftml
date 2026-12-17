@@ -474,14 +474,18 @@ fn has_complete_code_or_html_block(
     candidates: &BTreeMap<usize, WikidotCodeCandidate>,
 ) -> bool {
     let raw_ranges = simple_inline_raw_ranges(source, start, end);
-    let code_ranges = crate::preproc::merge_sorted_ranges(
-        crate::wikidot_code::active_ranges_from_candidates(source, candidates),
-    );
     let form_ranges =
-        crate::parsing::rule::impls::block::blocks::form::wikidot_form_ranges(
-            source,
-            &code_ranges,
-        );
+        if find_case_insensitive(source, "[[form", start).is_some_and(|pos| pos < end) {
+            let code_ranges = crate::preproc::merge_sorted_ranges(
+                crate::wikidot_code::active_ranges_from_candidates(source, candidates),
+            );
+            crate::parsing::rule::impls::block::blocks::form::wikidot_form_ranges(
+                source,
+                &code_ranges,
+            )
+        } else {
+            Vec::new()
+        };
     let in_raw_or_form = |offset| {
         raw_ranges.iter().any(|range| range.contains(&offset))
             || form_ranges.iter().any(|range| range.contains(&offset))

@@ -3274,6 +3274,39 @@ impl<'a, 't> Scanner<'a, 't> {
                 group_start = group_end;
             }
         }
+        // A block that opens inside a single `[[cell]]` and closes in the
+        // trailing inter-cell / post-cell gap of the same row (without crossing
+        // any other block or entering a later cell) is closed at `[[/cell]]`
+        // during cell parsing rather than rendered as a flat-crossed shell.
+        for (i, pair) in self.output.pairs.iter().enumerate() {
+            if !flat_flags[i] || !pair.kind.emits_flat() {
+                continue;
+            }
+            let (a_start, a_end) = ranges[i];
+            let mut crossed_cell_head_only = false;
+            let mut crossed_other = false;
+            for (j, other) in self.output.pairs.iter().enumerate() {
+                let (b_start, b_end) = ranges[j];
+                let crosses = (b_start < a_start && a_start < b_end && b_end < a_end)
+                    || (a_start < b_start && b_start < a_end && a_end < b_end);
+                if !crosses {
+                    continue;
+                }
+                if other.kind == WikidotBlockKind::Cell
+                    && b_start < a_start
+                    && a_start < b_end
+                    && b_end < a_end
+                {
+                    crossed_cell_head_only = true;
+                } else {
+                    crossed_other = true;
+                    break;
+                }
+            }
+            if crossed_cell_head_only && !crossed_other {
+                flat_flags[i] = false;
+            }
+        }
         let line_runs = self
             .output
             .pairs

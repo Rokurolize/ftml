@@ -327,16 +327,26 @@ type ExtractedTableCells<'t> = (Vec<TableCell<'t>>, Vec<Cow<'t, str>>, Vec<Eleme
 
 fn wikidot_gap_ends_with_cell_row_close(gap: &str) -> bool {
     let trimmed = gap.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
-    if trimmed.len() < 8 || !trimmed[trimmed.len() - 8..].eq_ignore_ascii_case("[[/row]]")
+    let Some(row_start) = trimmed.len().checked_sub("[[/row]]".len()) else {
+        return false;
+    };
+    if !trimmed
+        .get(row_start..)
+        .is_some_and(|suffix| suffix.eq_ignore_ascii_case("[[/row]]"))
     {
         return false;
     }
-    let before_row =
-        trimmed[..trimmed.len() - 8].trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
-    (before_row.len() >= 9
-        && before_row[before_row.len() - 9..].eq_ignore_ascii_case("[[/cell]]"))
-        || (before_row.len() >= 10
-            && before_row[before_row.len() - 10..].eq_ignore_ascii_case("[[/hcell]]"))
+    let before_row = trimmed
+        .get(..row_start)
+        .unwrap_or("")
+        .trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let ends_ci = |text: &str, needle: &str| {
+        text.len()
+            .checked_sub(needle.len())
+            .and_then(|start| text.get(start..))
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(needle))
+    };
+    ends_ci(before_row, "[[/cell]]") || ends_ci(before_row, "[[/hcell]]")
 }
 
 fn extract_table_rows<'r, 't>(
@@ -373,8 +383,11 @@ fn extract_table_rows<'r, 't>(
                     if !legacy || rows.is_empty() {
                         return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
                     }
-                    let unclosed_wrappers =
-                        straddle_nested_row_wrappers(&straddle_tail).unwrap_or(0);
+                    let Some(unclosed_wrappers) =
+                        straddle_nested_row_wrappers(&straddle_tail)
+                    else {
+                        return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
+                    };
                     pending_nested_row_closes = unclosed_wrappers;
                     trim_inter_row_gap(&mut straddle_tail);
                     if !straddle_tail.is_empty() {
@@ -1757,6 +1770,7 @@ fn parse_table_inner<'r, 't>(
                     if parser
                         .wikidot_block_pair_at_closer_byte(close_pos)
                         .is_none()
+                        && !parser.wikidot_list_line_table_closer_is_item_text(close_pos)
                     {
                         found_unpaired = true;
                         break;
@@ -2436,6 +2450,8 @@ fn parse_row<'r, 't>(
                         if parser
                             .wikidot_block_pair_at_closer_byte(close_pos)
                             .is_none()
+                            && !parser
+                                .wikidot_list_line_table_closer_is_item_text(close_pos)
                         {
                             found_unpaired = true;
                             break;

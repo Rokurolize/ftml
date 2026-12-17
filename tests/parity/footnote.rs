@@ -879,3 +879,82 @@ fn wikidot_footnote_adjacent_lists_with_real_items_stay_separate() {
         "<p>n<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.\n<ul>\n<li>a</li>\n</ul>\n<ul>\n<li style=\"list-style: none; display: inline\">\n<ul>\n<li>y</li>\n</ul>\n</li>\n</ul><br />\n</div></div>"
     );
 }
+
+#[test]
+fn wikidot_footnote_scored_list_followers_fuse_last_segment() {
+    // refcorr360 ct06/ct07 (live captures): a scored list inside a
+    // footnote whose item segment is followed by a blank line and a
+    // second scored list stays fused; the footnote blank scan skips
+    // the following list before deciding.
+    assert_eq!(
+        render(
+            "n[[footnote]][[ol_]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n\n[[ol_]]\n[[li]]z[[/li]]\n[[/ol]][[/footnote]]\n\ntail"
+        ),
+        "<p>n<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p>tail</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.\n<ol>\n<li>ab</li>\n</ol>\n<ol>\n<li>z</li>\n</ol></div></div>"
+    );
+    assert_eq!(
+        render(
+            "n[[footnote]][[ol_]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n\n\n[[ol_]]\n[[li]]z[[/li]]\n[[/ol]][[/footnote]]\n\ntail"
+        ),
+        "<p>n<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p>tail</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.\n<ol>\n<li>ab</li>\n</ol>\n<ol>\n<li>z</li>\n</ol></div></div>"
+    );
+    // refcorr360 cu06 (live captures): a horizontal rule right after
+    // the scored list close is not trailing prose, so the segment
+    // stays fused.
+    assert_eq!(
+        render(
+            "Text[[footnote]]n\n\n[[ol_]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n----[[/footnote]]\n\ntail"
+        ),
+        "<p>Text<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p>tail</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. n\n<ol>\n<li>ab</li>\n</ol><hr></div></div>"
+    );
+    // A blank line and then the footnote close: no content follows,
+    // so the segment stays fused.
+    assert_eq!(
+        render(
+            "n[[footnote]][[ol_]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n\n[[/footnote]]\n\ntail"
+        ),
+        "<p>n<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p>tail</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.\n<ol>\n<li>ab</li>\n</ol></div></div>"
+    );
+    // An unclosed following list counts as content: the segment wraps.
+    assert_eq!(
+        render(
+            "n[[footnote]][[ol_]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n\n[[ol_]]\n[[li]]z[[/footnote]]"
+        ),
+        "<p>n<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.\n<ol>\n<li>a\n<p>b</p>\n</li>\n</ol>\n[[ol_]]<br />\n[[li]]z</div></div>"
+    );
+    // Two following lists that both close before the footnote close
+    // still leave the segment fused.
+    assert_eq!(
+        render(
+            "n[[footnote]][[ol_]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n\n[[ol_]]\n[[li]]z[[/li]]\n[[/ol]]\n[[ol_]]\n[[li]]w[[/li]]\n[[/ol]][[/footnote]]"
+        ),
+        "<p>n<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.\n<ol>\n<li>ab</li>\n</ol>\n<ol>\n<li>z</li>\n</ol>\n<ol>\n<li>w</li>\n</ol></div></div>"
+    );
+    // A closed list followed by an unclosed one counts as content.
+    assert_eq!(
+        render(
+            "n[[footnote]][[ol_]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n\n[[ol_]]\n[[li]]z[[/li]]\n[[/ol]]\n[[ol_]]\n[[li]]w[[/footnote]]"
+        ),
+        "<p>n<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>.\n<ol>\n<li>a\n<p>b</p>\n</li>\n</ol>\n<ol>\n<li>z</li>\n</ol>\n[[ol_]]<br />\n[[li]]w</div></div>"
+    );
+}
+
+#[test]
+fn wikidot_footnote_list_block_followers_wrap_last_segment() {
+    // refcorr360 cu07 (live captures): a native list line right after
+    // the list close makes the unscored item's trailing segment loose.
+    assert_eq!(
+        render(
+            "Text[[footnote]]n\n\n[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n* item[[/footnote]]\n\ntail"
+        ),
+        "<p>Text<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p>tail</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. n\n<ul>\n<li>a\n<p>b</p>\n</li>\n</ul>\n<ul>\n<li>item</li>\n</ul></div></div>"
+    );
+    // refcorr360 cu17 (live captures): a math block right after the
+    // list close also makes the trailing segment loose.
+    assert_eq!(
+        render(
+            "Text[[footnote]]n\n\n[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n[[math]]\nx\n[[/math]][[/footnote]]\n\ntail"
+        ),
+        "<p>Text<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p>tail</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. n\n<ul>\n<li>a\n<p>b</p>\n</li>\n</ul>\n[[math]]<br />\nx<br />\n[[/math]]</div></div>"
+    );
+}

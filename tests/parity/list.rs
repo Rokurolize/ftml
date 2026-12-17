@@ -4386,3 +4386,19 @@ fn wikidot_list_item_blank_segment_list_follower_scan() {
         assert_eq!(render_wikidot(source), *expected, "case {id}");
     }
 }
+
+#[test]
+fn wikidot_list_close_block_followers_decide_last_segment() {
+    // refcorr360 cu06 shape at page level (live captures): a scored
+    // list followed by a horizontal rule keeps its last segment fused.
+    assert_eq!(
+        render_wikidot("[[ol_]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n----"),
+        "<ol>\n<li>ab</li>\n</ol><hr>"
+    );
+    // refcorr360 cu07 shape at page level (live captures): a native
+    // list right after the close makes the last segment loose.
+    assert_eq!(
+        render_wikidot("[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n* item"),
+        "<ul>\n<li>a\n<p>b</p>\n</li>\n</ul><ul>\n<li>item</li>\n</ul>"
+    );
+}

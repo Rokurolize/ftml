@@ -435,7 +435,7 @@ fn table_close_poisoned(
                 && let Some(&scored) = list_scored.last()
                 && deflist_item_line(src, open_end, pos)
                 && let Some(landing) = deflist_line_extent_end(src, pos + 7, scored)
-                && close_start < landing
+                && close_start <= landing
                 && landing < close_end
             {
                 return true;
@@ -929,16 +929,22 @@ pub(crate) fn scan_table_rows(
                 } else {
                     close_end
                 };
-                found = Some(PairedRowMatch {
-                    start: row_start,
-                    head_end,
-                    inner_start,
-                    inner_end: after_ws,
-                    close_start: after_ws,
-                    close_end,
-                    match_end,
-                });
-                break;
+                // REFCORR359: a deflist line inside the row whose extent
+                // lands between this cell close and the row close breaks
+                // the pair the same way it breaks a table close; the row
+                // walk continues to a later cell/row close pair.
+                if !table_close_poisoned(src, row_start, after_cell_close, close_end) {
+                    found = Some(PairedRowMatch {
+                        start: row_start,
+                        head_end,
+                        inner_start,
+                        inner_end: after_ws,
+                        close_start: after_ws,
+                        close_end,
+                        match_end,
+                    });
+                    break;
+                }
             }
             scan = cand + 3;
         }

@@ -1741,6 +1741,57 @@ fn apply_post_item_list_passes<'r, 't>(
     (b5_escaped, escape_tail, false)
 }
 
+fn wikidot_partial_item_trailing_blank_wraps(
+    full: &str,
+    opener_start: usize,
+    list_end: usize,
+    partial_count: usize,
+) -> Option<Vec<bool>> {
+    let slice = full.get(opener_start..list_end)?;
+    let lower = slice.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut wraps = Vec::new();
+    let mut depth = 0usize;
+    let mut pos = 0usize;
+    while let Some(rel) = lower[pos..].find("[[") {
+        let open = pos + rel;
+        let mut cursor = open + 2;
+        let is_close = bytes.get(cursor) == Some(&b'/');
+        if is_close {
+            cursor += 1;
+        }
+        let name_start = cursor;
+        while bytes
+            .get(cursor)
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+        {
+            cursor += 1;
+        }
+        let raw_name = &lower[name_start..cursor];
+        let base = raw_name.strip_suffix('_').unwrap_or(raw_name);
+        let close_rel = lower[cursor..].find("]]")?;
+        let tag_end = cursor + close_rel + 2;
+        if base == "ul" || base == "ol" {
+            if is_close {
+                depth = depth.saturating_sub(1);
+            } else {
+                depth += 1;
+            }
+        } else if base == "li" && is_close && depth == 1 {
+            wraps.push(wikidot_li_has_trailing_blank_line_content(
+                &full[opener_start + tag_end..],
+                false,
+            ));
+        }
+        pos = tag_end;
+    }
+    if wraps.len() == partial_count {
+        Some(wraps)
+    } else {
+        None
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_post_empty_list_item_rewrites<'r, 't>(
     parser: &mut ParserWrap<'_, 'r, 't>,
@@ -1759,6 +1810,16 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
     let nested = ctx.nested;
     let never_close = ctx.never_close;
 
+    let partial_trailing_blank_wraps = if wikidot && !flag_score {
+        wikidot_partial_item_trailing_blank_wraps(
+            parser.full_text().inner(),
+            ctx.opener_start,
+            list_end,
+            partial_item_indices.len(),
+        )
+    } else {
+        None
+    };
     apply_wikidot_scored_trailing_unwrap(
         parser,
         list_end,
@@ -1822,7 +1883,12 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
             });
         let only_last_item = partial_item_indices.last().copied();
         for &idx in partial_item_indices {
-            if Some(idx) != only_last_item || last_item_trailing_blank {
+            if Some(idx) != only_last_item
+                || last_item_trailing_blank
+                || partial_trailing_blank_wraps
+                    .as_ref()
+                    .is_some_and(|wraps| wraps[partial_item_indices.len() - 1])
+            {
                 continue;
             }
             if let Some(ListItem::Elements { elements, .. }) = items.get_mut(idx)
@@ -1875,6 +1941,12 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
                     .is_some_and(|line| line.starts_with("||")));
         if allow_unwrap {
             for pos in 0..partial_item_indices.len() {
+                if partial_trailing_blank_wraps
+                    .as_ref()
+                    .is_some_and(|wraps| wraps[pos])
+                {
+                    continue;
+                }
                 let later_has_para = partial_item_indices[pos + 1..].iter().any(|&later_idx| {
                     matches!(
                         items.get(later_idx),
@@ -4980,6 +5052,8 @@ pub(super) fn parse_list_item<'r, 't>(
                 followed_by_plain_item: wikidot_remainder_followed_by_plain_item(
                     remainder,
                 ),
+                trailing_blank_after_close:
+                    wikidot_li_has_trailing_blank_line_content(remainder, in_scored_list),
                 wrap_last_strict: parser.body_end_boundary_accepts("div")
                     || parser.wikidot_flat_pair_open_at(body_start)
                     || parser.body_end_boundary_accepts("note")
@@ -6197,6 +6271,7 @@ pub(super) struct LiSegmentFlags {
     pub(super) in_upper_list: bool,
     pub(super) in_alignment: bool,
     pub(super) followed_by_plain_item: bool,
+    pub(super) trailing_blank_after_close: bool,
     pub(super) preserve_trailing_space_before_loose_line: bool,
     pub(super) has_preceding_content: bool,
 }
@@ -6444,33 +6519,133 @@ pub(super) fn wikidot_li_has_trailing_blank_line_content(
         prefix.eq_ignore_ascii_case("[[/ul]]") || prefix.eq_ignore_ascii_case("[[/ol]]")
     }) {
         let after_close = &probe[7..];
-        if !wikidot_has_blank_line_then_content(after_close) {
-            return false;
-        }
-        let rest = after_close.trim_start_matches([' ', '\t']);
-        if let Some(rest) = rest
-            .strip_prefix("\r\n")
-            .or_else(|| rest.strip_prefix('\n'))
-        {
-            for line in rest.split('\n') {
-                let trimmed = line.trim_matches([' ', '\t', '\r']);
-                if !trimmed.is_empty() {
-                    if trimmed
-                        .get(..13)
-                        .is_some_and(|p| p.eq_ignore_ascii_case("[[/footnote]]"))
-                    {
-                        return false;
+        if wikidot_has_blank_line_then_content(after_close) {
+            let rest = after_close.trim_start_matches([' ', '\t']);
+            if let Some(rest) = rest
+                .strip_prefix("\r\n")
+                .or_else(|| rest.strip_prefix('\n'))
+            {
+                for line in rest.split('\n') {
+                    let trimmed = line.trim_matches([' ', '\t', '\r']);
+                    if !trimmed.is_empty() {
+                        if trimmed
+                            .get(..13)
+                            .is_some_and(|p| p.eq_ignore_ascii_case("[[/footnote]]"))
+                        {
+                            return false;
+                        }
+                        if !in_scored_list && trimmed.starts_with("||") {
+                            return false;
+                        }
+                        return true;
                     }
-                    if !in_scored_list && trimmed.starts_with("||") {
-                        return false;
-                    }
-                    return true;
                 }
             }
+            return true;
         }
-        return true;
     }
-    false
+    wikidot_trailing_blank_scan_across_list_tags(remainder, in_scored_list)
+}
+
+pub(super) fn wikidot_first_blank_line_content(s: &str) -> Option<(usize, usize)> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let nl_len = if bytes[i] == b'\n' {
+            1
+        } else if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+            2
+        } else {
+            i += 1;
+            continue;
+        };
+        let mut j = i + nl_len;
+        let mut blank = false;
+        loop {
+            while matches!(bytes.get(j), Some(b' ' | b'\t')) {
+                j += 1;
+            }
+            if bytes.get(j) == Some(&b'\n') {
+                blank = true;
+                j += 1;
+            } else if bytes.get(j) == Some(&b'\r') && bytes.get(j + 1) == Some(&b'\n') {
+                blank = true;
+                j += 2;
+            } else {
+                break;
+            }
+        }
+        if blank && j < bytes.len() && !matches!(bytes[j], b' ' | b'\t' | b'\r' | b'\n') {
+            return Some((i, j));
+        }
+        i += nl_len;
+    }
+    None
+}
+
+pub(super) fn wikidot_trailing_blank_scan_across_list_tags(
+    remainder: &str,
+    in_scored_list: bool,
+) -> bool {
+    let bytes = remainder.as_bytes();
+    let mut i = 0;
+    while matches!(bytes.get(i), Some(b' ' | b'\t')) {
+        i += 1;
+    }
+    if remainder[i..].starts_with("\r\n") {
+        i += 2;
+    } else if bytes.get(i) == Some(&b'\n') {
+        i += 1;
+    }
+    let tag = &remainder[i..];
+    let closer_prefix = tag.get(..7).is_some_and(|prefix| {
+        prefix.eq_ignore_ascii_case("[[/ul]]")
+            || prefix.eq_ignore_ascii_case("[[/ol]]")
+            || prefix.eq_ignore_ascii_case("[[/li]]")
+    });
+    let li_open = tag
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[li"))
+        && tag
+            .as_bytes()
+            .get(4)
+            .is_none_or(|&b| b != b'_' && !b.is_ascii_alphanumeric());
+    let list_open = ["[[ul", "[[ol"].iter().any(|name| {
+        tag.get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
+            && {
+                let mut j = 4;
+                if tag.as_bytes().get(j) == Some(&b'_') {
+                    j += 1;
+                }
+                matches!(tag.as_bytes().get(j), Some(b' ' | b'\t' | b']'))
+            }
+    });
+    if !closer_prefix && !li_open && !list_open {
+        return false;
+    }
+    let Some((blank_start, content_start)) = wikidot_first_blank_line_content(remainder)
+    else {
+        return false;
+    };
+    let before_blank = remainder[..blank_start].to_ascii_lowercase();
+    if before_blank.contains("[[/ul]]") || before_blank.contains("[[/ol]]") {
+        let line_end = remainder[content_start..]
+            .find('\n')
+            .map(|offset| content_start + offset)
+            .unwrap_or(remainder.len());
+        let line = &remainder[content_start..line_end];
+        if !in_scored_list && line.starts_with("||") {
+            return false;
+        }
+        let lower_line = line.to_ascii_lowercase();
+        if lower_line.starts_with("[[/footnote]]")
+            || lower_line.starts_with("[[footnoteblock")
+        {
+            return false;
+        }
+    }
+    true
 }
 
 pub(super) fn wikidot_li_source_has_leading_space_break(source: &str) -> bool {
@@ -6704,6 +6879,7 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
                 && !flags.in_size
                 && !flags.in_cell
                 && !trailing_blank_before_close
+                && !flags.trailing_blank_after_close
                 && (doc_final.literal
                     || (flags.followed_by_plain_item && !flags.in_scored_list))
                 && (flags.in_scored_list || !flags.in_flow_container)
@@ -7431,6 +7607,8 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
                 followed_by_plain_item: wikidot_remainder_followed_by_plain_item(
                     remainder,
                 ),
+                trailing_blank_after_close:
+                    wikidot_li_has_trailing_blank_line_content(remainder, in_scored_list),
                 wrap_last_strict: parser.body_end_boundary_accepts("div")
                     || parser.wikidot_flat_pair_open_at(body_start)
                     || parser.body_end_boundary_accepts("note")

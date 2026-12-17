@@ -3383,6 +3383,8 @@ where
         }
         if elements.iter().all(wikidot_element_has_no_visible_output)
             && wikidot_div_preserves_spaced_empty_inline_paragraph(raw_body)
+            && !(elements.len() > 1
+                && elements.iter().all(wikidot_is_control_only_empty_paragraph))
         {
             // REFCORR351 (live captures c08, b06): an attributed div keeps
             // the empty paragraph too, not only a bare one.

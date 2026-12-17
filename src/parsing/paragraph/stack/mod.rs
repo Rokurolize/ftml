@@ -64,6 +64,123 @@ fn wikidot_no_visible_content(elements: &[Element<'_>]) -> bool {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EmptyInlineUnitKind {
+    Span,
+    Size,
+}
+
+fn wikidot_empty_inline_open(
+    element: &Element<'_>,
+) -> Option<(EmptyInlineUnitKind, bool)> {
+    match element {
+        // A span open tag absorbs one following space into its head text,
+        // so a trailing space or tab there is the unit's internal space.
+        Element::Partial(PartialElement::InlineSpanOpen(_, head, _)) => {
+            Some((EmptyInlineUnitKind::Span, head.ends_with([' ', '\t'])))
+        }
+        Element::Partial(PartialElement::InlineSizeOpen(..)) => {
+            Some((EmptyInlineUnitKind::Size, false))
+        }
+        _ => None,
+    }
+}
+
+fn wikidot_empty_inline_close(element: &Element<'_>) -> Option<EmptyInlineUnitKind> {
+    match element {
+        Element::Partial(PartialElement::InlineSpanClose(..)) => {
+            Some(EmptyInlineUnitKind::Span)
+        }
+        Element::Partial(PartialElement::InlineSizeClose(..)) => {
+            Some(EmptyInlineUnitKind::Size)
+        }
+        _ => None,
+    }
+}
+
+fn wikidot_is_space_text(element: &Element<'_>) -> bool {
+    matches!(element, Element::Text(text) if text
+        .bytes()
+        .all(|b| matches!(b, b' ' | b'\t')))
+}
+
+fn wikidot_skip_discarded_delayed(elements: &[Element<'_>], next: &mut usize) {
+    while *next < elements.len()
+        && matches!(&elements[*next], Element::Delayed(delayed)
+            if delayed.is_discarded_control_boundary())
+    {
+        *next += 1;
+    }
+}
+
+fn wikidot_spaced_empty_inline_paragraph(elements: &[Element<'_>]) -> bool {
+    let mut units = 0usize;
+    let mut saw_space_between = false;
+    let mut last_unit_internal_ws = false;
+    let mut pending_space = false;
+    let mut idx = 0usize;
+    while idx < elements.len() {
+        let element = &elements[idx];
+        match element {
+            Element::Delayed(delayed) if delayed.is_discarded_control_boundary() => {
+                idx += 1;
+            }
+            Element::Text(_) if wikidot_is_space_text(element) => {
+                if units > 0 {
+                    pending_space = true;
+                }
+                idx += 1;
+            }
+            Element::Partial(PartialElement::WikidotEmptyInlineOwner) => {
+                if pending_space {
+                    saw_space_between = true;
+                }
+                pending_space = false;
+                units += 1;
+                last_unit_internal_ws = false;
+                idx += 1;
+            }
+            Element::Raw(text) | Element::AngleRaw(text) if text.trim().is_empty() => {
+                if pending_space {
+                    saw_space_between = true;
+                }
+                pending_space = false;
+                units += 1;
+                last_unit_internal_ws = false;
+                idx += 1;
+            }
+            element => {
+                let Some((kind, mut internal_ws)) = wikidot_empty_inline_open(element)
+                else {
+                    return false;
+                };
+                let mut next = idx + 1;
+                wikidot_skip_discarded_delayed(elements, &mut next);
+                if next < elements.len() && wikidot_is_space_text(&elements[next]) {
+                    internal_ws = true;
+                    next += 1;
+                    wikidot_skip_discarded_delayed(elements, &mut next);
+                }
+                if next >= elements.len()
+                    || wikidot_empty_inline_close(&elements[next]) != Some(kind)
+                {
+                    return false;
+                }
+                if pending_space {
+                    saw_space_between = true;
+                }
+                pending_space = false;
+                units += 1;
+                last_unit_internal_ws = internal_ws;
+                idx = next + 1;
+            }
+        }
+    }
+    // REFCORR351: live allocates a paragraph for two or more empty inlines
+    // when a space sits between them or inside the last one (c11, h01).
+    units >= 2 && (saw_space_between || last_unit_internal_ws)
+}
+
 pub(crate) fn collapsible_has_direct_literal_nested_opener(
     element: &Element<'_>,
 ) -> bool {
@@ -3145,9 +3262,12 @@ impl<'t> ParagraphStack<'t> {
         });
         let empty_raw_pair_paragraph =
             std::mem::take(&mut self.wikidot_empty_raw_pair_paragraph);
+        let spaced_empty_inline_paragraph =
+            self.wikidot && wikidot_spaced_empty_inline_paragraph(&self.current);
         let control_only_paragraph = self.wikidot
             && ((!has_visible_content && self.current_run.has_empty_line_control)
-                || empty_raw_pair_paragraph);
+                || empty_raw_pair_paragraph
+                || spaced_empty_inline_paragraph);
         if !has_visible_content && !control_only_paragraph {
             return None;
         }

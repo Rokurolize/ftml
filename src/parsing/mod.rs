@@ -2805,6 +2805,38 @@ mod deflist_span_tests {
         }
     }
 
+    fn numbered_list_element(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Numbered,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    fn list_shape(element: &Element<'_>) -> (usize, bool) {
+        match element {
+            Element::List {
+                items,
+                wikidot_unclosed,
+                ..
+            } => (items.len(), *wikidot_unclosed),
+            _ => (0, false),
+        }
+    }
+
+    fn deflist_value_len(item: &ListItem<'_>) -> usize {
+        match item {
+            ListItem::Elements { elements, .. } => match elements.last() {
+                Some(Element::DefinitionList(deflist)) => deflist[0].value_elements.len(),
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
+
     fn spanning_list() -> Element<'static> {
         list_element(vec![elements_item(
             vec![Element::Text(Cow::Borrowed("x")), deflist_element()],
@@ -2901,6 +2933,11 @@ mod deflist_span_tests {
             2,
             1
         ));
+        assert!(wikidot_deflist_span_reaches_text_end(
+            "[[ul]]a[[/ul]]\n",
+            1,
+            0
+        ));
     }
 
     #[test]
@@ -2993,13 +3030,20 @@ mod deflist_span_tests {
         ];
         assert!(absorb_wikidot_deflist_items(&mut items));
         assert_eq!(items.len(), 1);
-        let ListItem::Elements { elements, .. } = &items[0] else {
-            panic!("bearer item must stay an elements item");
-        };
-        let Some(Element::DefinitionList(deflist)) = elements.last() else {
-            panic!("bearer item must end with the definition list");
-        };
-        assert_eq!(deflist[0].value_elements.len(), 2);
+        assert_eq!(deflist_value_len(&items[0]), 2);
+        assert_eq!(
+            deflist_value_len(&elements_item(
+                vec![Element::Text(Cow::Borrowed("t"))],
+                false
+            )),
+            0
+        );
+        assert_eq!(
+            deflist_value_len(&ListItem::SubList {
+                element: Box::new(list_element(vec![])),
+            }),
+            0
+        );
         let mut second_bearer = vec![
             elements_item(vec![Element::Text(Cow::Borrowed("a"))], false),
             elements_item(vec![deflist_element()], true),
@@ -3037,35 +3081,15 @@ mod deflist_span_tests {
             elements_item(vec![Element::Text(Cow::Borrowed("fin"))], false),
         ])];
         absorb_wikidot_deflist_following_items(&mut elements);
-        let Element::List {
-            items,
-            wikidot_unclosed,
-            ..
-        } = &elements[0]
-        else {
-            panic!("element must stay a list");
-        };
-        assert_eq!(items.len(), 1);
-        assert!(*wikidot_unclosed);
-        let mut numbered = list_element(vec![
+        assert_eq!(list_shape(&elements[0]), (1, true));
+        let numbered = numbered_list_element(vec![
             elements_item(vec![deflist_element()], true),
             elements_item(vec![Element::Text(Cow::Borrowed("fin"))], false),
         ]);
-        if let Element::List { ltype, .. } = &mut numbered {
-            *ltype = ListType::Numbered;
-        }
         let mut elements = vec![numbered];
         absorb_wikidot_deflist_following_items(&mut elements);
-        let Element::List {
-            items,
-            wikidot_unclosed,
-            ..
-        } = &elements[0]
-        else {
-            panic!("element must stay a list");
-        };
-        assert_eq!(items.len(), 1);
-        assert!(!*wikidot_unclosed);
+        assert_eq!(list_shape(&elements[0]), (1, false));
+        assert_eq!(list_shape(&Element::Text(Cow::Borrowed("x"))), (0, false));
         let mut plain = vec![Element::Text(Cow::Borrowed("x"))];
         absorb_wikidot_deflist_following_items(&mut plain);
         assert_eq!(plain.len(), 1);
@@ -3098,10 +3122,7 @@ mod deflist_span_tests {
         let mut text_only = vec![Element::Text(Cow::Borrowed("x"))];
         add_wikidot_midline_list_trailing_break(&mut text_only, "x");
         assert_eq!(text_only.len(), 1);
-        let mut numbered = list_element(vec![]);
-        if let Element::List { ltype, .. } = &mut numbered {
-            *ltype = ListType::Numbered;
-        }
+        let numbered = numbered_list_element(vec![]);
         let mut numbered_tail = vec![Element::Text(Cow::Borrowed("before")), numbered];
         add_wikidot_midline_list_trailing_break(
             &mut numbered_tail,

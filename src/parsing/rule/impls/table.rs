@@ -1409,6 +1409,47 @@ fn take_wikidot_scored_list_literal_pipe_byte(
     }
 }
 
+/// REFCORR365 (dt30): a pipe row that is the first content line of an
+/// unscored explicit list item stays literal. The reference Table
+/// expression only starts at an LF inside the text being parsed; in
+/// an unscored `[[li]]` body whose first line is the row, the LF after
+/// the opener is the item boundary rather than body text, so the row
+/// never matches. A space or tab on the opener line, or any earlier
+/// body line, puts an LF inside the body and the row forms a table,
+/// as it does after a scored `[[li_]]` opener.
+fn wikidot_leading_pipe_row_is_literal_in_unscored_item(parser: &Parser<'_, '_>) -> bool {
+    // Item bodies are gathered under the ListItem partial context on
+    // every explicit-list route; at page root the same opener text is
+    // literal and the row must still form a table.
+    if parser.accepts_partial() != crate::tree::AcceptsPartial::ListItem {
+        return false;
+    }
+    let source = parser.full_text().inner();
+    let row_start = parser.current().span.start;
+    let bytes = source.as_bytes();
+    let mut end = row_start;
+    while end > 0 && bytes[end - 1] == b'\n' {
+        end -= 1;
+    }
+    let before = &source[..end];
+    if !before.ends_with("]]") {
+        return false;
+    }
+    let Some(open_rel) = before.rfind("[[li") else {
+        return false;
+    };
+    let opener = &before[open_rel..];
+    // The opener must run to `end` with no earlier `]]` inside it,
+    // and the name must be exactly `li` (not `li_`), optionally
+    // followed by attributes.
+    opener
+        .strip_prefix("[[li")
+        .and_then(|rest| rest.strip_suffix("]]"))
+        .is_some_and(|inner| {
+            (inner.is_empty() || inner.starts_with([' ', '\t'])) && !inner.contains("]]")
+        })
+}
+
 pub(crate) fn push_wikidot_explicit_list_scored(parser: &Parser<'_, '_>, scored: bool) {
     parser
         .shared
@@ -3028,6 +3069,11 @@ fn try_consume_fn<'r, 't>(
             parser.full_text().inner().len(),
             parser.current().span.start,
         )
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    if parser.settings().layout.legacy()
+        && wikidot_leading_pipe_row_is_literal_in_unscored_item(parser)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

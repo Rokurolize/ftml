@@ -358,22 +358,89 @@ fn parse_note_block<'r, 't>(
                 .is_ok_and(|end| end.eq_ignore_ascii_case(list_name))
             {
                 parser.update(&list_probe);
-                if parser.current().token == Token::LineBreak {
-                    let _ = parser.step();
-                    if !scored && parser.current().token != Token::InputEnd {
-                        output.push(text!(" "));
+                if list_name == "ol" {
+                    // gtr3-ol (REFCORR352 ae05/af11; REFCORR149 i272): a
+                    // vanished `[[/ol]]` in this crossed tail leaves the
+                    // whole remainder in a fresh degraded bullet list,
+                    // unclosed when the remainder runs to EOF; a vanished
+                    // `[[/ul]]` leaves the remainder bare (the path below).
+                    // An empty remainder at EOF still opens the shell as
+                    // an item-less unclosed list.
+                    if parser.current().token == Token::LineBreak {
+                        let _ = parser.step();
                     }
-                }
-                while !matches!(
-                    parser.current().token,
-                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-                ) {
-                    let before = parser.current().span.start;
-                    let consumed = crate::parsing::consume::consume(parser)?;
-                    errors.extend(consumed.errors);
-                    output.extend(consumed.item);
-                    if parser.current().span.start == before {
-                        break;
+                    let mut remainder: Vec<Element<'t>> = Vec::new();
+                    while !matches!(
+                        parser.current().token,
+                        Token::ParagraphBreak | Token::InputEnd
+                    ) {
+                        if parser.current().token == Token::LineBreak {
+                            remainder.push(Element::LineBreak);
+                            let _ = parser.step();
+                            continue;
+                        }
+                        if parser.start_of_line()
+                            && matches!(
+                                parser.current().token,
+                                Token::LeftBlock
+                                    | Token::Equals
+                                    | Token::BulletItem
+                                    | Token::NumberedItem
+                                    | Token::Quote
+                                    | Token::TripleDash
+                                    | Token::TableColumn
+                                    | Token::TableColumnRight
+                                    | Token::TableColumnCenter
+                                    | Token::TableColumnTitle
+                            )
+                        {
+                            break;
+                        }
+                        let before = parser.current().span.start;
+                        let consumed = crate::parsing::consume::consume(parser)?;
+                        errors.extend(consumed.errors);
+                        remainder.extend(consumed.item);
+                        if parser.current().span.start == before {
+                            break;
+                        }
+                    }
+                    if remainder.is_empty() {
+                        if parser.current().token == Token::InputEnd {
+                            output.push(Element::List {
+                                ltype: ListType::Bullet,
+                                items: Vec::new(),
+                                attributes: AttributeMap::new(),
+                                wikidot_explicit_block: false,
+                                wikidot_marker_head_spawn: false,
+                                wikidot_unclosed: true,
+                            });
+                        }
+                    } else {
+                        let unclosed = parser.current().token == Token::InputEnd;
+                        output.push(
+                            crate::parsing::consume::wikidot_crossed_ol_tail_shell(
+                                remainder, unclosed,
+                            ),
+                        );
+                    }
+                } else {
+                    if parser.current().token == Token::LineBreak {
+                        let _ = parser.step();
+                        if !scored && parser.current().token != Token::InputEnd {
+                            output.push(text!(" "));
+                        }
+                    }
+                    while !matches!(
+                        parser.current().token,
+                        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                    ) {
+                        let before = parser.current().span.start;
+                        let consumed = crate::parsing::consume::consume(parser)?;
+                        errors.extend(consumed.errors);
+                        output.extend(consumed.item);
+                        if parser.current().span.start == before {
+                            break;
+                        }
                     }
                 }
             }
@@ -941,7 +1008,7 @@ mod tests {
         );
         assert_eq!(
             html,
-            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ol></div><br />\n[[/li]][[/note]]",
+            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ol></div><br />\n[[/li]]<ul>\n<li style=\"list-style: none\">[[/note]]\n",
         );
 
         let (html, _) = render(

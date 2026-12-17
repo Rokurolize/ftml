@@ -142,6 +142,13 @@ pub(super) fn wikidot_classify_scored_anchor_block_body(
     if !trimmed_end.contains('\n') && is_wikidot_void_block_line(trimmed_end) {
         return Some(WikidotScoredAnchorBlockKind::VoidBlockOnly);
     }
+    if super::lookahead::wikidot_newlines_after_anchor_close(source, opener_start)
+        .is_some_and(|n| n >= 2)
+        && crate::wikidot_code::candidate_at(trimmed_end, 0)
+            .is_some_and(|code| code.owner_end == trimmed_end.len())
+    {
+        return Some(WikidotScoredAnchorBlockKind::VoidBlockOnly);
+    }
     if is_wikidot_single_note_block_body(trimmed_end) {
         return Some(WikidotScoredAnchorBlockKind::VoidBlockOnly);
     }

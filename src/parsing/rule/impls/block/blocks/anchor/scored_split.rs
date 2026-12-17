@@ -260,6 +260,8 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
     has_tail: bool,
     trailing_blank_before_scored: bool,
 ) -> ParseResult<'r, 't, Elements<'t>> {
+    let body_start = parser.current().span.start;
+    let source = parser.full_text().inner();
     loop {
         if parser.current().token == Token::Whitespace
             && parser.look_ahead(0).is_some_and(|token| {
@@ -397,6 +399,24 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
     for ci in 0..openers.len() {
         let close_start = closers[ci + 1].0;
         let mut part = Vec::new();
+        if ci == 0
+            && matches!(
+                parser.current().token,
+                Token::LineBreak | Token::ParagraphBreak
+            )
+        {
+            parser.step()?;
+            if matches!(
+                parser.current().token,
+                Token::BulletItem
+                    | Token::NumberedItem
+                    | Token::TableColumn
+                    | Token::LeftBlock
+            ) {
+                parser.mark_wikidot_scored_join_head(parser.current().span.start);
+                parser.clear_start_of_line();
+            }
+        }
         while parser.current().token != Token::InputEnd
             && parser.current().span.start < close_start
         {
@@ -579,15 +599,28 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
         return ok!(false; Elements::Multiple(out), errors);
     }
     if has_tail {
-        out.extend(tail_elements);
-        if !trailing_blank_before_scored {
+        let raw_tail = &source[closers[0].1..closers[openers.len()].0];
+        let before_alignment =
+            wikidot_after_nl_starts_divalign(&source[parser.current().span.start..]);
+        let block_tail = tail_elements.first().is_some_and(|e| {
+            matches!(e, Element::Container(_) | Element::Collapsible(_))
+                && wikidot_span_contains_block_opener(raw_tail)
+        });
+        if matches!(tail_elements.first(), Some(Element::List { .. }))
+            && matches!(tail_elements.get(1), Some(Element::LineBreak))
+        {
+            tail_elements.remove(1);
+        }
+        if !raw_tail.trim().is_empty() {
+            out.extend(tail_elements);
+        }
+        if !trailing_blank_before_scored
+            && (raw_tail.ends_with('\n') || before_alignment)
+            && !parser.in_wikidot_single_line_content()
+        {
             out.push(Element::LineBreak);
             out.push(Element::Text(Cow::Borrowed("")));
-            if parser.current().token == Token::LineBreak
-                && wikidot_after_nl_starts_divalign(
-                    &parser.full_text().inner()[parser.current().span.start..],
-                )
-            {
+            if parser.current().token == Token::LineBreak && before_alignment {
                 let para = Element::Container(Container::new(
                     ContainerType::Paragraph,
                     out,
@@ -595,6 +628,24 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
                 ));
                 return ok!(false; Elements::Single(para), errors);
             }
+        }
+        if matches!(
+            out.last(),
+            Some(Element::Partial(
+                crate::tree::PartialElement::InlineSpanClose(_)
+            ))
+        ) {
+            out.push(text!(""));
+        }
+        if block_tail
+            || parser.current().token == Token::LineBreak
+                && source[parser.current().span.end..].starts_with("> ")
+                && source[..body_start]
+                    .rsplit_once('\n')
+                    .and_then(|(before, _)| before.lines().next_back())
+                    .is_some_and(|l| l.starts_with("> "))
+        {
+            return ok!(false; Elements::Multiple(out), errors);
         }
     }
     if !trailing_blank_before_scored && parser.current().token == Token::LineBreak {
@@ -1530,9 +1581,10 @@ pub(super) fn wikidot_classify_scored_anchor_inline_bq_nested_anchor(
     {
         return None;
     }
-    if !source[outer_close_start + 6..]
-        .trim_matches([' ', '\t', '\r', '\n'])
-        .is_empty()
+    if !source[outer_close_start + 6..].starts_with("\n\n")
+        && !source[outer_close_start + 6..]
+            .trim_matches([' ', '\t', '\r', '\n'])
+            .is_empty()
     {
         return None;
     }
@@ -2020,7 +2072,7 @@ pub(super) fn wikidot_classify_scored_anchor_nested_unscored_native_list_split(
         }
         pos += 1;
     }
-    if tags.len() < 3 || !(tags[0].2 && !tags[0].3 && !tags[1].2 && !tags[2].2) {
+    if tags.len() < 3 || !(tags[0].2 && !tags[0].3 && !tags[1].2 && !tags[2].3) {
         return None;
     }
     let lead = &source[body_start..tags[0].0];
@@ -2032,7 +2084,12 @@ pub(super) fn wikidot_classify_scored_anchor_nested_unscored_native_list_split(
     {
         return None;
     }
-    let tail = &source[tags[1].1..tags[2].0];
+    let outer_close_start = if tags[2].2 {
+        super::lookahead::wikidot_matching_anchor_close_start(source, tags[1].1)?
+    } else {
+        tags[2].0
+    };
+    let tail = &source[tags[1].1..outer_close_start];
     let (nl_len, after_nl) = if let Some(rest) = tail.strip_prefix("\n\n") {
         (2usize, rest)
     } else {
@@ -2041,11 +2098,13 @@ pub(super) fn wikidot_classify_scored_anchor_nested_unscored_native_list_split(
     if after_nl.starts_with('\n') {
         return None;
     }
-    if !(after_nl.starts_with("* ") || after_nl.starts_with("# ")) {
+    let second_rel = if tags[2].2 {
+        after_nl.find("\n\n")? + 2
+    } else if after_nl.starts_with("* ") || after_nl.starts_with("# ") {
+        after_nl.find('\n')? + 1
+    } else {
         return None;
-    }
-    let first_item_nl = after_nl.find('\n')?;
-    let second_rel = first_item_nl + 1;
+    };
     let rest_items = &after_nl[second_rel..];
     if rest_items.is_empty()
         || rest_items.ends_with('\n')
@@ -2060,7 +2119,7 @@ pub(super) fn wikidot_classify_scored_anchor_nested_unscored_native_list_split(
         inner_open: tags[0].0,
         inner_close: tags[1].0,
         second_item_start: tags[1].1 + nl_len + second_rel,
-        outer_close_start: tags[2].0,
+        outer_close_start,
     })
 }
 
@@ -2081,12 +2140,17 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_native_list_split<'r, 
         errors.extend(errs);
         outer_elems.extend(e);
     }
+    let space = matches!(outer_elems.last(), Some(Element::Text(t)) if t.ends_with(' '));
+    super::trim_trailing_separator(&mut outer_elems);
     para_elems.push(Element::Anchor {
         elements: outer_elems,
         attributes: outer_attributes,
         target: outer_target,
     });
 
+    if space {
+        para_elems.push(text!(" "));
+    }
     let h1 = parser.get_block_name(false)?;
     let a1 = parser.get_head_map_wikidot(&BLOCK_ANCHOR, h1.in_head)?;
     let attrs1 = a1.to_wikidot_anchor_attribute_map(parser.settings());
@@ -2112,7 +2176,9 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_native_list_split<'r, 
         parser.step()?;
         parser.clear_start_of_line();
     }
-    let first_line_end = spec.second_item_start - 1;
+    let first_line_end = parser.full_text().inner()[..spec.second_item_start]
+        .trim_end_matches('\n')
+        .len();
     while parser.current().token != Token::InputEnd
         && parser.current().span.start < first_line_end
     {
@@ -2126,7 +2192,10 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_native_list_split<'r, 
     ) {
         para_elems.pop();
     }
-    if parser.current().token == Token::LineBreak {
+    if matches!(
+        parser.current().token,
+        Token::LineBreak | Token::ParagraphBreak
+    ) {
         parser.step()?;
     }
 

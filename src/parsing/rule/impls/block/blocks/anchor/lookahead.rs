@@ -333,11 +333,34 @@ pub(super) fn wikidot_classify_scored_anchor_nested_unscored_split(
     }
     let mut has_tail = false;
     let mut trailing_blank_before_scored = false;
-    let mut inline_tail_before_align = false;
+    let mut deferred_tail = false;
     for ci in 0..openers.len() {
         let tail_start = closers[ci].1;
         let tail_end = closers[ci + 1].0;
         let tail = &source[tail_start..tail_end];
+        let after = &source[closers[ci + 1].1..];
+        let before_list = after.starts_with("\n* ") || after.starts_with("\n# ");
+        let joined_tail = tail.trim_start_matches('\n');
+        if openers.len() == 1
+            && !(tail == "\n" && after.trim().is_empty())
+            && (before_list
+                || tail.starts_with('\n')
+                || tail.trim().is_empty() && tail.ends_with('\n'))
+        {
+            if lead.trim() == ">"
+                || joined_tail.split_once('\n').is_some_and(|(line, rest)| {
+                    [line, rest]
+                        .iter()
+                        .all(|s| s.starts_with("* ") || s.starts_with("# "))
+                })
+            {
+                return None;
+            }
+            has_tail = !joined_tail.is_empty();
+            trailing_blank_before_scored = has_tail && tail.ends_with("\n\n");
+            deferred_tail = true;
+            continue;
+        }
         if wikidot_span_contains_block_opener_except_early(tail) {
             return None;
         }
@@ -350,7 +373,7 @@ pub(super) fn wikidot_classify_scored_anchor_nested_unscored_split(
                 let outer_close_end = closers.last()?.1;
                 let after_outer = &source[outer_close_end..];
                 if has_tail && wikidot_after_nl_starts_divalign(after_outer) {
-                    inline_tail_before_align = true;
+                    deferred_tail = true;
                 } else {
                     return None;
                 }
@@ -376,7 +399,7 @@ pub(super) fn wikidot_classify_scored_anchor_nested_unscored_split(
     if trailing_blank_before_scored && !next_is_scored_anchor {
         return None;
     }
-    if !has_tail && !next_is_scored_anchor && !inline_tail_before_align {
+    if !has_tail && !next_is_scored_anchor && !deferred_tail {
         return None;
     }
     Some(WikidotScoredAnchorBlockKind::NestedUnscoredSplit {

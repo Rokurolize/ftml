@@ -1953,8 +1953,15 @@ where
         &source[opener_start..head_end],
     ))
     .into_owned();
-    // Live keeps same-line spaces after the head but drops a gap that
-    // spans a line break.
+    if block.name == BLOCK_ANCHOR.name
+        && let Some((name, spaces)) = literal
+            .strip_suffix("]]")
+            .and_then(|head| head.split_once(' '))
+        && !spaces.is_empty()
+        && spaces.trim().is_empty()
+    {
+        literal = format!("{name} ]]");
+    }
     if !gap.contains(['\r', '\n']) {
         literal.push_str(gap);
     }

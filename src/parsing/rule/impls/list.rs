@@ -2931,8 +2931,14 @@ where
         if extra.is_empty() {
             break;
         }
+        let deferred_close = matches!(extra.first(), Some(Element::Anchor { .. }))
+            && extra
+                .iter()
+                .skip(1)
+                .any(|e| matches!(e, Element::Anchor { .. }));
         elements.extend(extra);
-        ends_run = matches!(last.token, Token::ParagraphBreak | Token::InputEnd);
+        ends_run = deferred_close
+            || matches!(last.token, Token::ParagraphBreak | Token::InputEnd);
         ends_at_break = matches!(last.token, Token::LineBreak | Token::ParagraphBreak);
         if !ends_at_break {
             break;

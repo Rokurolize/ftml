@@ -154,7 +154,7 @@ pub(super) fn wikidot_div_preserves_spaced_empty_inline_paragraph(
         }
         saw_any_non_blank = true;
         if !wikidot_line_has_spaced_empty_inlines(line) {
-            return false;
+            return wikidot_body_is_only_empty_raw_spans(raw_body);
         }
     }
     saw_any_non_blank
@@ -203,4 +203,147 @@ pub(super) fn wikidot_div_swallowed_inline_closer_prefix(raw_body: &str) -> Opti
         return None;
     }
     Some(raw_body[..open_rel].trim_end_matches([' ', '\t']))
+}
+
+/// Whether a div body consists only of whitespace and complete raw spans
+/// (`@@...@@` or `@<...>@`, following the PHP Text_Wiki Raw rule's two
+/// passes) whose bodies are themselves whitespace-only. Live keeps the
+/// paragraph such a body forms: the raw placeholders are paragraph
+/// content, and Tidy strips their whitespace rendering, leaving an empty
+/// paragraph inside the div (refcorr354 br19).
+fn wikidot_body_is_only_empty_raw_spans(raw_body: &str) -> bool {
+    fn is_ws(byte: u8) -> bool {
+        matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
+    }
+    let bytes = raw_body.as_bytes();
+    let mut consumed = vec![false; bytes.len()];
+    let mut spans = 0usize;
+    let mut kept_content = false;
+    // Angle pass first, as in Raw.php: an opener is abandoned at a line
+    // feed, so an unclosed `@<` stays literal text and fails the check.
+    let mut substituted = bytes.to_vec();
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'@' && bytes[i + 1] == b'<' {
+            let mut j = i + 2;
+            let mut close = None;
+            while j < bytes.len() {
+                if bytes[j] == b'\n' {
+                    break;
+                }
+                if bytes[j] == b'>' && bytes.get(j + 1) == Some(&b'@') {
+                    close = Some(j);
+                    break;
+                }
+                j += 1;
+            }
+            if let Some(close) = close {
+                if !bytes[i + 2..close].iter().all(|&b| is_ws(b)) {
+                    return false;
+                }
+                if close > i + 2 {
+                    kept_content = true;
+                }
+                for slot in substituted.iter_mut().take(close + 2).skip(i) {
+                    *slot = 0x01;
+                }
+                for slot in consumed.iter_mut().take(close + 2).skip(i) {
+                    *slot = true;
+                }
+                spans += 1;
+                i = close + 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    // Double-at pass over the angle-substituted text: an opener is `@@`
+    // not preceded by `@`; the body may hold exactly one line feed, and
+    // only when the closer immediately follows it.
+    let mut i = 0usize;
+    while i < substituted.len() {
+        if substituted[i] == b'@'
+            && substituted.get(i + 1) == Some(&b'@')
+            && (i == 0 || substituted[i - 1] != b'@')
+        {
+            let mut j = i + 2;
+            let mut close = None;
+            while j < substituted.len() {
+                if substituted[j] == b'\n' {
+                    if substituted.get(j + 1) == Some(&b'@')
+                        && substituted.get(j + 2) == Some(&b'@')
+                    {
+                        close = Some(j + 1);
+                    }
+                    break;
+                }
+                if substituted[j] == b'@' && substituted.get(j + 1) == Some(&b'@') {
+                    close = Some(j);
+                    break;
+                }
+                j += 1;
+            }
+            let Some(close) = close else {
+                return false;
+            };
+            if !substituted[i + 2..close]
+                .iter()
+                .all(|&b| is_ws(b) || b == 0x01)
+            {
+                return false;
+            }
+            if close > i + 2 {
+                kept_content = true;
+            }
+            for slot in consumed.iter_mut().take(close + 2).skip(i) {
+                *slot = true;
+            }
+            spans += 1;
+            i = close + 2;
+            continue;
+        }
+        i += 1;
+    }
+    // The paragraph the spans form survives only when its rendered
+    // content is not completely empty: a line-feed body renders a break,
+    // a non-empty whitespace body renders a space, and two spans with a
+    // space between them render that space. A lone same-line empty span
+    // renders nothing at all, and its paragraph vanishes with it
+    // (fixtures div/standalone-empty-raw-vanishes and
+    // div/attributed-standalone-empty-raw).
+    let outside_has_space = bytes
+        .iter()
+        .zip(consumed.iter())
+        .any(|(&b, &used)| !used && matches!(b, b' ' | b'\t'));
+    spans > 0
+        && bytes
+            .iter()
+            .zip(consumed.iter())
+            .all(|(&b, &used)| used || is_ws(b))
+        && (kept_content || (spans >= 2 && outside_has_space))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wikidot_body_is_only_empty_raw_spans;
+
+    #[test]
+    fn body_of_empty_raw_spans_is_recognized() {
+        assert!(wikidot_body_is_only_empty_raw_spans("\n@@\n@@ @@\n@@\n"));
+        assert!(!wikidot_body_is_only_empty_raw_spans("@@@@"));
+        assert!(wikidot_body_is_only_empty_raw_spans("@@@@ @@@@"));
+        assert!(wikidot_body_is_only_empty_raw_spans("@< >@ @@\n@@"));
+        assert!(wikidot_body_is_only_empty_raw_spans("@@@< >@@@"));
+    }
+
+    #[test]
+    fn body_with_content_is_rejected() {
+        assert!(!wikidot_body_is_only_empty_raw_spans("@@x@@"));
+        assert!(!wikidot_body_is_only_empty_raw_spans("x @@@@"));
+        assert!(!wikidot_body_is_only_empty_raw_spans("@@\n@@ tail"));
+        assert!(!wikidot_body_is_only_empty_raw_spans("@@unclosed"));
+        assert!(!wikidot_body_is_only_empty_raw_spans("@<\n>@ @@@@"));
+        assert!(!wikidot_body_is_only_empty_raw_spans("plain text"));
+        assert!(!wikidot_body_is_only_empty_raw_spans(""));
+    }
 }

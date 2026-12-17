@@ -97,6 +97,21 @@ fn wikidot_div_keeps_trailing_raw_pair_with_adjacent_close() {
     );
 }
 
+/// Live-pinned by refcorr354 br19 (saved page wpr-261215-yrbf-br-19): a
+/// div whose whole body is whitespace-only raw spans keeps the empty
+/// paragraph those placeholders form on live.
+#[test]
+fn wikidot_div_keeps_empty_paragraph_from_raw_only_body() {
+    assert_eq!(
+        render("[[div]]\n@@\n@@ @@\n@@\n[[/div]]", Layout::Wikidot,),
+        "<div><p></p></div>",
+    );
+    assert_eq!(
+        render("[[div]]\n@@x@@\n[[/div]]", Layout::Wikidot),
+        "<div><p><span style=\"white-space: pre-wrap;\">x</span></p></div>",
+    );
+}
+
 #[test]
 fn wikidot_scored_div_keeps_trailing_raw_pair_break_with_adjacent_close() {
     assert_eq!(

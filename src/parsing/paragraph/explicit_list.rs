@@ -199,6 +199,116 @@ pub(super) fn wikidot_unscored_explicit_list_lead_stays_wrapped(
         && !explicit_list_starts_with_block(list)
 }
 
+/// REFCORR359: a definition list inside an explicit list item keeps the
+/// pre-list lead bare on live Wikidot (the PHP Paragraph rule never wraps
+/// a run holding a deflist), unless the deflist is shielded inside a
+/// blockquote that follows item text. An item whose first element is a
+/// blockquote holding the deflist also dissolves the lead.
+pub(super) fn explicit_list_deflist_dissolves_lead(elements: &Elements<'_>) -> bool {
+    let list = match elements {
+        Elements::Single(element) => Some(element),
+        Elements::Multiple(elements) => elements.iter().rev().find(|element| {
+            matches!(
+                element,
+                Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                }
+            )
+        }),
+        Elements::None => None,
+    };
+    list.is_some_and(explicit_list_element_deflist_dissolves_lead)
+}
+
+pub(super) fn explicit_list_element_deflist_dissolves_lead(
+    element: &Element<'_>,
+) -> bool {
+    let Element::List { items, .. } = element else {
+        return false;
+    };
+    items.iter().any(explicit_list_item_deflist_dissolves)
+}
+
+fn explicit_list_item_deflist_dissolves(item: &ListItem<'_>) -> bool {
+    match item {
+        ListItem::Elements { elements, .. } => {
+            if elements
+                .iter()
+                .any(|e| explicit_list_element_holds_unshielded_deflist(e, false))
+            {
+                return true;
+            }
+            let first = elements
+                .iter()
+                .find(|e| !matches!(e, Element::LineBreak | Element::LineBreaks(_)));
+            match first {
+                Some(Element::Container(container))
+                    if container.ctype() == ContainerType::Blockquote =>
+                {
+                    container
+                        .elements()
+                        .iter()
+                        .any(explicit_list_element_holds_deflist)
+                }
+                _ => false,
+            }
+        }
+        ListItem::SubList { element } => {
+            explicit_list_element_holds_unshielded_deflist(element, false)
+        }
+    }
+}
+
+fn explicit_list_element_holds_deflist(element: &Element<'_>) -> bool {
+    match element {
+        Element::DefinitionList(_) => true,
+        Element::Container(container) => container
+            .elements()
+            .iter()
+            .any(explicit_list_element_holds_deflist),
+        Element::List { items, .. } => items.iter().any(|item| match item {
+            ListItem::Elements { elements, .. } => {
+                elements.iter().any(explicit_list_element_holds_deflist)
+            }
+            ListItem::SubList { element } => explicit_list_element_holds_deflist(element),
+        }),
+        Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+            elements.iter().any(explicit_list_element_holds_deflist)
+        }
+        _ => false,
+    }
+}
+
+fn explicit_list_element_holds_unshielded_deflist(
+    element: &Element<'_>,
+    in_blockquote: bool,
+) -> bool {
+    match element {
+        Element::DefinitionList(_) => !in_blockquote,
+        Element::Container(container) => {
+            let in_blockquote =
+                in_blockquote || container.ctype() == ContainerType::Blockquote;
+            container
+                .elements()
+                .iter()
+                .any(|e| explicit_list_element_holds_unshielded_deflist(e, in_blockquote))
+        }
+        Element::List { items, .. } => items.iter().any(|item| match item {
+            ListItem::Elements { elements, .. } => elements.iter().any(|e| {
+                explicit_list_element_holds_unshielded_deflist(e, in_blockquote)
+            }),
+            ListItem::SubList { element } => {
+                explicit_list_element_holds_unshielded_deflist(element, in_blockquote)
+            }
+        }),
+        Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements
+            .iter()
+            .any(|e| explicit_list_element_holds_unshielded_deflist(e, in_blockquote)),
+        _ => false,
+    }
+}
+
 fn explicit_list_holds_loose_table_tabview(element: &Element<'_>) -> bool {
     let Element::List {
         wikidot_explicit_block: true,
@@ -805,5 +915,115 @@ mod tests {
             elements: vec![div_container()],
         };
         assert!(explicit_list_element_starts_with_block(&anchor));
+    }
+
+    fn deflist_element() -> Element<'static> {
+        Element::DefinitionList(vec![crate::tree::DefinitionListItem {
+            key_string: std::borrow::Cow::Borrowed("a"),
+            key_elements: vec![Element::Text(std::borrow::Cow::Borrowed("a"))],
+            value_elements: vec![Element::Text(std::borrow::Cow::Borrowed("b"))],
+        }])
+    }
+
+    fn explicit_list_element(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    fn item_element(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements,
+        }
+    }
+
+    fn blockquote_element(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Blockquote,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    #[test]
+    fn deflist_dissolves_lead_predicates() {
+        // No elements and non-list elements never dissolve.
+        assert!(!explicit_list_deflist_dissolves_lead(&Elements::None));
+        assert!(!explicit_list_deflist_dissolves_lead(&Elements::Single(
+            Element::LineBreak
+        )));
+        assert!(!explicit_list_element_deflist_dissolves_lead(
+            &Element::LineBreak
+        ));
+        // A plain deflist in an item dissolves.
+        let plain = explicit_list_element(vec![item_element(vec![
+            Element::Text(std::borrow::Cow::Borrowed("k")),
+            Element::LineBreak,
+            deflist_element(),
+        ])]);
+        assert!(explicit_list_deflist_dissolves_lead(&Elements::Single(
+            plain
+        )));
+        // A deflist shielded inside a blockquote after item text does not.
+        let shielded = explicit_list_element(vec![item_element(vec![
+            Element::Text(std::borrow::Cow::Borrowed("k")),
+            blockquote_element(vec![deflist_element()]),
+        ])]);
+        assert!(!explicit_list_element_deflist_dissolves_lead(&shielded));
+        // An item whose first element is a blockquote holding the deflist
+        // dissolves, however the deflist is nested inside the blockquote.
+        let first_bq = explicit_list_element(vec![item_element(vec![
+            blockquote_element(vec![deflist_element()]),
+        ])]);
+        assert!(explicit_list_element_deflist_dissolves_lead(&first_bq));
+        let first_bq_color = explicit_list_element(vec![item_element(vec![
+            blockquote_element(vec![Element::Color {
+                color: std::borrow::Cow::Borrowed("red"),
+                background: false,
+                elements: vec![deflist_element()],
+                attributes: AttributeMap::new(),
+            }]),
+        ])]);
+        assert!(explicit_list_element_deflist_dissolves_lead(
+            &first_bq_color
+        ));
+        let first_bq_list =
+            explicit_list_element(vec![item_element(vec![blockquote_element(vec![
+                explicit_list_element(vec![item_element(vec![deflist_element()])]),
+            ])])]);
+        assert!(explicit_list_element_deflist_dissolves_lead(&first_bq_list));
+        let first_bq_sub = explicit_list_element(vec![item_element(vec![
+            blockquote_element(vec![explicit_list_element(vec![ListItem::SubList {
+                element: Box::new(deflist_element()),
+            }])]),
+        ])]);
+        assert!(explicit_list_element_deflist_dissolves_lead(&first_bq_sub));
+        // Unshielded deflists are also seen through sublists, colors,
+        // anchors, and nested lists inside the item.
+        let sub = explicit_list_element(vec![ListItem::SubList {
+            element: Box::new(explicit_list_element(vec![item_element(vec![
+                deflist_element(),
+            ])])),
+        }]);
+        assert!(explicit_list_element_deflist_dissolves_lead(&sub));
+        let colored = explicit_list_element(vec![item_element(vec![Element::Color {
+            color: std::borrow::Cow::Borrowed("red"),
+            background: false,
+            elements: vec![deflist_element()],
+            attributes: AttributeMap::new(),
+        }])]);
+        assert!(explicit_list_element_deflist_dissolves_lead(&colored));
+        let anchored = explicit_list_element(vec![item_element(vec![Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: vec![deflist_element()],
+        }])]);
+        assert!(explicit_list_element_deflist_dissolves_lead(&anchored));
     }
 }

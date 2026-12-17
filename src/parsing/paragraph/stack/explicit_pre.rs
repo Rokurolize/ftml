@@ -433,22 +433,89 @@ impl<'t> ParagraphStack<'t> {
     pub(super) fn wikidot_element_holds_dissolving_content(
         element: &Element<'_>,
     ) -> bool {
+        Self::wikidot_element_holds_dissolving_content_scoped(element, false)
+    }
+
+    fn wikidot_element_holds_dissolving_content_scoped(
+        element: &Element<'_>,
+        in_blockquote: bool,
+    ) -> bool {
         match element {
             Element::List {
                 wikidot_explicit_block: true,
                 ..
             } => false,
             Element::List { .. } | Element::Table(_) | Element::TabView(_) => true,
-            Element::Container(container) => container
-                .elements()
-                .iter()
-                .any(Self::wikidot_element_holds_dissolving_content),
+            Element::DefinitionList(_) => !in_blockquote,
+            Element::Container(container) => {
+                let in_blockquote =
+                    in_blockquote || container.ctype() == ContainerType::Blockquote;
+                container.elements().iter().any(|e| {
+                    Self::wikidot_element_holds_dissolving_content_scoped(
+                        e,
+                        in_blockquote,
+                    )
+                })
+            }
             Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
-                elements
-                    .iter()
-                    .any(Self::wikidot_element_holds_dissolving_content)
+                elements.iter().any(|e| {
+                    Self::wikidot_element_holds_dissolving_content_scoped(
+                        e,
+                        in_blockquote,
+                    )
+                })
             }
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn container(
+        ctype: ContainerType,
+        elements: Vec<Element<'static>>,
+    ) -> Element<'static> {
+        Element::Container(Container::new(ctype, elements, AttributeMap::new()))
+    }
+
+    #[test]
+    fn dissolving_content_deflist_scoping() {
+        let deflist = Element::DefinitionList(Vec::new());
+        // A bare deflist dissolves.
+        assert!(ParagraphStack::wikidot_element_holds_dissolving_content(
+            &deflist
+        ));
+        // A deflist inside a blockquote is shielded, however deep.
+        assert!(!ParagraphStack::wikidot_element_holds_dissolving_content(
+            &container(ContainerType::Blockquote, vec![deflist.clone()],),
+        ));
+        assert!(!ParagraphStack::wikidot_element_holds_dissolving_content(
+            &container(
+                ContainerType::Blockquote,
+                vec![container(ContainerType::Div, vec![deflist.clone()])],
+            ),
+        ));
+        // Other containers, colors, and anchors pass the scope through.
+        assert!(ParagraphStack::wikidot_element_holds_dissolving_content(
+            &container(ContainerType::Div, vec![deflist.clone()]),
+        ));
+        assert!(ParagraphStack::wikidot_element_holds_dissolving_content(
+            &Element::Color {
+                color: std::borrow::Cow::Borrowed("red"),
+                background: false,
+                elements: vec![deflist.clone()],
+                attributes: AttributeMap::new(),
+            },
+        ));
+        assert!(ParagraphStack::wikidot_element_holds_dissolving_content(
+            &Element::Anchor {
+                target: None,
+                attributes: AttributeMap::new(),
+                elements: vec![deflist],
+            },
+        ));
     }
 }

@@ -256,6 +256,7 @@ pub struct ParagraphStack<'t> {
     wikidot_advanced_table_cell: bool,
     wikidot_reopen_for_footnote: bool,
     wikidot_bare_after_explicit_list: bool,
+    wikidot_deflist_break_at: Option<usize>,
     wikidot_scored_post_list_break: bool,
     wikidot_scored_list_lead: (u32, u32),
     wikidot_stash_br: StashBrState,
@@ -493,6 +494,53 @@ impl<'t> ParagraphStack<'t> {
         if self.wikidot {
             self.wikidot_bare_after_explicit_list = true;
         }
+    }
+
+    pub(crate) fn mark_wikidot_deflist_break(&mut self, at: usize) {
+        self.wikidot_deflist_break_at = self.wikidot.then_some(at);
+    }
+
+    pub(crate) fn wikidot_deflist_break_at(&self) -> Option<usize> {
+        self.wikidot_deflist_break_at
+    }
+
+    pub(crate) fn wikidot_break_post_list_run(&mut self) {
+        self.wikidot_deflist_break_at = None;
+        // The blank line the deflist landing manufactures can already sit
+        // in `finished` as the list's post-list break element; live
+        // consumes it as the run boundary, so it leaves no `<br />`.
+        if self.finished.len() >= 2
+            && matches!(
+                self.finished.last(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            )
+            && matches!(
+                self.finished.get(self.finished.len() - 2),
+                Some(Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                })
+            )
+        {
+            self.finished.pop();
+        }
+        if self.current.is_empty() {
+            self.wikidot_bare_after_explicit_list = false;
+            return;
+        }
+        if !self.wikidot_bare_after_explicit_list && !self.current_run.unwrapped {
+            return;
+        }
+        match self.current.last_mut() {
+            Some(Element::LineBreaks(count)) if count.get() > 1 => {
+                *count = std::num::NonZero::new(count.get() - 1).unwrap_or(*count);
+            }
+            Some(Element::LineBreak | Element::LineBreaks(_)) => {
+                self.current.pop();
+            }
+            _ => {}
+        }
+        self.end_paragraph();
     }
 
     pub(crate) fn mark_wikidot_scored_post_list_break(&mut self) {
@@ -1023,11 +1071,18 @@ impl<'t> ParagraphStack<'t> {
         }
         self.wikidot_scored_list_lead = (0, 0);
         let (start, end) = (start as usize, end as usize);
+        // REFCORR359: a list whose items hold a definition list keeps
+        // its lead dissolved on live Wikidot (the PHP Paragraph rule
+        // never wraps a run holding a deflist), so the rewrap does not
+        // apply when the list after the lead dissolves it.
         if !paragraph_break_separated
             && Self::wikidot_starts_with_literal_block_open(element)
             && start < end
             && end <= self.finished.len()
             && Self::wikidot_slice_has_literal_table_opener(&self.finished[start..end])
+            && !self.finished.get(end).is_some_and(
+                super::explicit_list::explicit_list_element_deflist_dissolves_lead,
+            )
         {
             let elements: Vec<Element<'t>> = self.finished.drain(start..end).collect();
             self.finished.insert(

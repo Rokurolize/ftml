@@ -388,33 +388,39 @@ fn parse_note_block<'r, 't>(
                     }
                     let mut remainder: Vec<Element<'t>> = Vec::new();
                     let mut ended_at_block_start = false;
+                    let mut absorbed_paragraph = false;
                     let mut progressed = true;
-                    while progressed
-                        && !matches!(
-                            parser.current().token,
-                            Token::ParagraphBreak | Token::InputEnd
-                        )
-                    {
+                    while progressed && parser.current().token != Token::InputEnd {
+                        if parser.current().token == Token::ParagraphBreak {
+                            // Empty remainder, then a blank line: live
+                            // Wikidot still shells the first following
+                            // paragraph, so step over exactly one leading
+                            // paragraph break and collect that paragraph
+                            // (a later break closes the shell). When a
+                            // block-led line follows the break instead, no
+                            // shell opens: leave the break unconsumed.
+                            if remainder.is_empty() && !absorbed_paragraph {
+                                let mut probe = parser.clone();
+                                let _ = probe.step();
+                                if probe.current().token != Token::InputEnd
+                                    && probe.start_of_line()
+                                    && wikidot_crossed_tail_line_starts_block(&probe)
+                                {
+                                    break;
+                                }
+                                let _ = parser.step();
+                                absorbed_paragraph = true;
+                                continue;
+                            }
+                            break;
+                        }
                         if parser.current().token == Token::LineBreak {
                             remainder.push(Element::LineBreak);
                             let _ = parser.step();
                             continue;
                         }
                         if parser.start_of_line()
-                            && matches!(
-                                parser.current().token,
-                                Token::LeftBlock
-                                    | Token::Equals
-                                    | Token::Heading
-                                    | Token::BulletItem
-                                    | Token::NumberedItem
-                                    | Token::Quote
-                                    | Token::TripleDash
-                                    | Token::TableColumn
-                                    | Token::TableColumnRight
-                                    | Token::TableColumnCenter
-                                    | Token::TableColumnTitle
-                            )
+                            && wikidot_crossed_tail_line_starts_block(parser)
                         {
                             ended_at_block_start = true;
                             break;
@@ -500,6 +506,42 @@ fn parse_note_block<'r, 't>(
         output.extend(ejected);
         output.extend(row_suffix);
         ok!(false; output, errors)
+    }
+}
+
+/// Whether the token at the parser's current position (a line start)
+/// opens a block-level construct that ends a crossed scored-ol tail
+/// remainder. A `[[...]]` head counts only when the block it opens
+/// actually forms: a head whose block never closes degrades to literal
+/// text in live Wikidot (an unclosed `[[div]]` line stays inside the
+/// shelled item), and inline blocks ([[span]] and kin) stay item
+/// content, so a head is probed with a speculative `consume` and counts
+/// only when what it consumes is not paragraph-safe.
+pub(super) fn wikidot_crossed_tail_line_starts_block<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> bool
+where
+    'r: 't,
+{
+    match parser.current().token {
+        Token::Equals
+        | Token::Heading
+        | Token::BulletItem
+        | Token::NumberedItem
+        | Token::Quote
+        | Token::TripleDash
+        | Token::TableColumn
+        | Token::TableColumnRight
+        | Token::TableColumnCenter
+        | Token::TableColumnTitle => true,
+        Token::LeftBlock => {
+            let mut probe = parser.clone();
+            match crate::parsing::consume::consume(&mut probe) {
+                Ok(consumed) => !consumed.paragraph_safe,
+                Err(_) => true,
+            }
+        }
+        _ => false,
     }
 }
 
@@ -1097,6 +1139,47 @@ mod tests {
         assert_eq!(
             html,
             "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ol></div><br />\n[[/li]]<ul>\n<li style=\"list-style: none\">[[/note]]<br />\nmore text\n",
+        );
+    }
+
+    #[test]
+    fn wikidot_note_crossed_scored_ol_tail_extrapolated_boundaries() {
+        // Frozen-PHP probes of the extrapolated crossed-tail shapes: a blank
+        // line before a heading leaves the tail unshelled, an absorbed
+        // paragraph keeps a following orphan closer as item text, and a
+        // line-start span renders inside the item while a formed div block
+        // closes the shell before it.
+        let (html, _) = render(
+            "[[note]]\n[[ol_]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ol]]\n\n+ HEAD\n",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ol></div><br />\n[[/li]]<h1 id=\"toc0\"><span>HEAD</span></h1>",
+        );
+        let (html, _) = render(
+            "[[note]]\n[[ol_]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ol]]\n\nAAA\n[[/note]]\n",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ol></div><br />\n[[/li]]<ul>\n<li style=\"list-style: none\">AAA<br />\n[[/note]]\n",
+        );
+        let (html, _) = render(
+            "[[note]]\n[[ol_]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ol]]\n[[/note]]\n[[span]]y[[/span]]\n",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ol></div><br />\n[[/li]]<ul>\n<li style=\"list-style: none\">[[/note]]<br />\n<span>y</span>\n",
+        );
+        let (html, _) = render(
+            "[[note]]\n[[ol_]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ol]]\n[[/note]]\n[[div]]\nINNER\n[[/div]]\n",
+            Layout::Wikidot,
+        );
+        assert_eq!(
+            html,
+            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ol></div><br />\n[[/li]]<ul>\n<li style=\"list-style: none\">[[/note]]</li>\n</ul>\n<div><p>INNER</p></div>",
         );
     }
 

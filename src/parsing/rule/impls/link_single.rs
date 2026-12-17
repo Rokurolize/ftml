@@ -307,14 +307,17 @@ where
         return success_elements(elements);
     }
 
-    if single_link_raw_forbids_link(parser)? {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
-
+    // PHP's Email rule runs on the raw-substituted source, so a described
+    // email whose label holds raw spans is still an email; the raw-forbids
+    // check below only governs the link forms proper.
     if target.is_none()
         && let Some(elements) = wikidot_described_email(parser)
     {
         return success_elements(elements);
+    }
+
+    if single_link_raw_forbids_link(parser)? {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
     if let Some(elements) = wikidot_unlabeled_interwiki(parser, target) {
@@ -389,6 +392,31 @@ where
     }
     let ws_len = attempt.current().slice.len();
     attempt.step().ok()?;
+
+    if let Some(raw_labelled) = wikidot_described_email_raw_label(parser, &attempt) {
+        let WikidotRawLabelledEmail {
+            text: label,
+            placeholders,
+            residual_closer,
+            parser: advanced,
+        } = raw_labelled;
+        // The raw label always holds at least one placeholder marker, so
+        // it is never empty and the ordinary path's empty-label gate
+        // below cannot apply here.
+        debug_assert!(!label.is_empty());
+        parser.update(&advanced);
+        let element = Element::EmailDescribed {
+            email,
+            label: Cow::Owned(label),
+            claimed_placeholder: None,
+            newline_placeholders: placeholders,
+        };
+        return Some(if residual_closer.is_empty() {
+            Elements::Single(element)
+        } else {
+            Elements::Multiple(vec![element, text!(residual_closer)])
+        });
+    }
 
     let WikidotDescribedEmailLabel {
         text: label,
@@ -853,6 +881,367 @@ fn wikidot_email_placeholder_indices(
         .collect()
 }
 
+struct WikidotRawLabelledEmail<'r, 't> {
+    text: String,
+    placeholders: Vec<usize>,
+    residual_closer: &'t str,
+    parser: Parser<'r, 't>,
+}
+
+/// One segment of the PHP raw-substituted source: either a literal run of
+/// the original source or a raw token placeholder.
+#[derive(Clone, Copy)]
+enum PhpRawSegment {
+    Literal { orig_start: usize, orig_end: usize },
+    Placeholder { orig_start: usize, id: usize },
+}
+
+fn php_raw_placeholder(id: usize) -> String {
+    format!("\u{fffd}{id}\u{fffd}")
+}
+
+/// Rebuild the source the way PHP's Raw parse leaves it (REFCORR354):
+/// every angle raw `@< ... >@` allocates a token first, in source order,
+/// then every double-at raw `@@ ... @@` allocates in source order over the
+/// angle-substituted text. Returns the substituted text, the byte range of
+/// each placeholder within it, and for every byte offset in the substituted
+/// text the corresponding offset in the original source.
+fn php_raw_substituted(source: &str) -> (String, Vec<(usize, usize)>, Vec<usize>) {
+    let bytes = source.as_bytes();
+
+    // Angle pass over the original source. An opener scans to the first
+    // `>@` or line feed; a line feed abandons that opener.
+    let mut angle_spans: Vec<(usize, usize)> = Vec::new();
+    let mut pos = 0usize;
+    while pos + 1 < bytes.len() {
+        let Some(rel) = find_bytes(&bytes[pos..], b"@<") else {
+            break;
+        };
+        let open = pos + rel;
+        let mut close = None;
+        let mut i = open + 2;
+        while i < bytes.len() {
+            if bytes[i] == b'\n' {
+                break;
+            }
+            if bytes[i] == b'>' && i + 1 < bytes.len() && bytes[i + 1] == b'@' {
+                close = Some(i);
+                break;
+            }
+            i += 1;
+        }
+        match close {
+            Some(at) => {
+                angle_spans.push((open, at + 2));
+                pos = at + 2;
+            }
+            None => {
+                // Advance past the line feed (or to the end) and keep going.
+                pos = if i < bytes.len() { i + 1 } else { bytes.len() };
+            }
+        }
+    }
+
+    // Segments after the angle pass.
+    let mut segments: Vec<PhpRawSegment> = Vec::new();
+    let mut cursor = 0usize;
+    for (idx, &(start, end)) in angle_spans.iter().enumerate() {
+        segments.extend((cursor < start).then_some(PhpRawSegment::Literal {
+            orig_start: cursor,
+            orig_end: start,
+        }));
+        segments.push(PhpRawSegment::Placeholder {
+            orig_start: start,
+            id: idx + 1,
+        });
+        cursor = end;
+    }
+    if cursor < source.len() {
+        segments.push(PhpRawSegment::Literal {
+            orig_start: cursor,
+            orig_end: source.len(),
+        });
+    }
+
+    let (stage, stage_orig_of) = build_substituted(source, &segments);
+
+    // Double-at pass over the angle-substituted text.
+    let stage_bytes = stage.as_bytes();
+    let mut double_spans: Vec<(usize, usize)> = Vec::new();
+    let mut pos = 0usize;
+    while pos + 1 < stage_bytes.len() {
+        let Some(rel) = find_bytes(&stage_bytes[pos..], b"@@") else {
+            break;
+        };
+        let open = pos + rel;
+        if open > 0 && stage_bytes[open - 1] == b'@' {
+            pos = open + 1;
+            continue;
+        }
+        let mut consumed = None;
+        let mut i = open + 2;
+        while i < stage_bytes.len() {
+            if stage_bytes[i] == b'\n' {
+                if stage_bytes[i + 1..].starts_with(b"@@") {
+                    consumed = Some(i + 3);
+                }
+                break;
+            }
+            if stage_bytes[i] == b'@'
+                && i + 1 < stage_bytes.len()
+                && stage_bytes[i + 1] == b'@'
+            {
+                consumed = Some(i + 2);
+                break;
+            }
+            i += 1;
+        }
+        match consumed {
+            Some(end) => {
+                double_spans.push((open, end));
+                pos = end;
+            }
+            None => {
+                pos = if i < stage_bytes.len() {
+                    i + 1
+                } else {
+                    stage_bytes.len()
+                };
+            }
+        }
+    }
+
+    if double_spans.is_empty() {
+        let spans = placeholder_ranges(source, &segments);
+        let (_, orig_of) = build_substituted(source, &segments);
+        return (stage, spans, orig_of);
+    }
+
+    // Replace each double-at span with its own placeholder segment. A span
+    // may cover whole angle placeholders and parts of literal runs, but it
+    // never cuts through an angle placeholder (placeholder bytes contain
+    // neither `@` nor a line feed, so span boundaries align with them).
+    let angle_total = angle_spans.len();
+    let mut stage_ranges: Vec<(usize, usize, PhpRawSegment)> = Vec::new();
+    {
+        let mut at = 0usize;
+        for seg in &segments {
+            let len = match seg {
+                PhpRawSegment::Literal {
+                    orig_start,
+                    orig_end,
+                } => orig_end - orig_start,
+                PhpRawSegment::Placeholder { id, .. } => php_raw_placeholder(*id).len(),
+            };
+            stage_ranges.push((at, at + len, *seg));
+            at += len;
+        }
+    }
+    let mut final_segments: Vec<PhpRawSegment> = Vec::new();
+    let mut double_idx = 0usize;
+    let mut emitted_until = 0usize;
+    for (seg_start, seg_end, seg) in stage_ranges {
+        if seg_end <= emitted_until {
+            // Already covered by a double-at placeholder emitted earlier.
+            continue;
+        }
+        let mut cur = seg_start.max(emitted_until);
+        while cur < seg_end {
+            // The double-at spans are ordered and non-overlapping, and
+            // `cur` never passes an unprocessed span's end (literal
+            // emission stops at the next span's start), so the span under
+            // `double_idx` always ends after `cur` here.
+            if double_idx < double_spans.len() && double_spans[double_idx].0 <= cur {
+                let (open, end) = double_spans[double_idx];
+                final_segments.push(PhpRawSegment::Placeholder {
+                    orig_start: stage_orig_of[open],
+                    id: angle_total + double_idx + 1,
+                });
+                cur = end;
+                double_idx += 1;
+                continue;
+            }
+            let next = if double_idx < double_spans.len()
+                && double_spans[double_idx].0 < seg_end
+            {
+                double_spans[double_idx].0
+            } else {
+                seg_end
+            };
+            match seg {
+                PhpRawSegment::Literal { .. } => {
+                    final_segments.push(PhpRawSegment::Literal {
+                        orig_start: stage_orig_of[cur],
+                        orig_end: stage_orig_of[next],
+                    });
+                }
+                PhpRawSegment::Placeholder { .. } => final_segments.push(seg),
+            }
+            cur = next;
+        }
+        emitted_until = emitted_until.max(cur);
+    }
+
+    let spans = placeholder_ranges(source, &final_segments);
+    let (text, orig_of) = build_substituted(source, &final_segments);
+    (text, spans, orig_of)
+}
+
+fn placeholder_ranges(source: &str, segments: &[PhpRawSegment]) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut at = 0usize;
+    for seg in segments {
+        let len = match seg {
+            PhpRawSegment::Literal {
+                orig_start,
+                orig_end,
+            } => {
+                let _ = source;
+                orig_end - orig_start
+            }
+            PhpRawSegment::Placeholder { id, .. } => php_raw_placeholder(*id).len(),
+        };
+        if matches!(seg, PhpRawSegment::Placeholder { .. }) {
+            ranges.push((at, at + len));
+        }
+        at += len;
+    }
+    ranges
+}
+
+fn build_substituted(source: &str, segments: &[PhpRawSegment]) -> (String, Vec<usize>) {
+    let mut text = String::new();
+    let mut orig_of = Vec::new();
+    for seg in segments {
+        match seg {
+            PhpRawSegment::Literal {
+                orig_start,
+                orig_end,
+            } => {
+                text.push_str(&source[*orig_start..*orig_end]);
+                for offset in *orig_start..*orig_end {
+                    orig_of.push(offset);
+                }
+            }
+            PhpRawSegment::Placeholder { orig_start, id, .. } => {
+                let placeholder = php_raw_placeholder(*id);
+                text.push_str(&placeholder);
+                for _ in 0..placeholder.len() {
+                    orig_of.push(*orig_start);
+                }
+            }
+        }
+    }
+    orig_of.push(source.len());
+    (text, orig_of)
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+/// Described-email labels whose text holds raw spans. In PHP the Raw rule
+/// has already replaced those spans with token placeholders when the Email
+/// rule captures its label, so the label is read from the raw-substituted
+/// source: placeholders stand in for the spans, and the closing bracket is
+/// the first `]` outside a placeholder. Returns None when the label holds
+/// no raw span, leaving the ordinary label collection in charge.
+fn wikidot_described_email_raw_label<'r, 't>(
+    parser: &Parser<'r, 't>,
+    attempt: &Parser<'r, 't>,
+) -> Option<WikidotRawLabelledEmail<'r, 't>>
+where
+    'r: 't,
+{
+    // No complete-owner gate here: a complete raw span inside the label is
+    // exactly what this path exists for (PHP tokenizes it away before the
+    // Email rule runs), and the ordinary collector's owner scan reports a
+    // closed angle raw as an owner.
+    let source = parser.full_text().inner();
+    let (substituted, spans, orig_of) = php_raw_substituted(source);
+    if spans.is_empty() {
+        return None;
+    }
+
+    // Convert the label start (original offsets) into substituted offsets.
+    // The label starts at the first substituted offset whose original
+    // offset is the label start and which is not inside a placeholder.
+    let label_orig_start = attempt.current().span.start;
+    let label_sub_start = (0..substituted.len()).find(|&i| {
+        orig_of[i] == label_orig_start && !spans.iter().any(|&(s, e)| s < i && i < e)
+    })?;
+
+    let sub_bytes = substituted.as_bytes();
+    let mut i = label_sub_start;
+    let mut found_raw = false;
+    let label_sub_end = loop {
+        if i >= sub_bytes.len() {
+            return None;
+        }
+        if let Some(&(_, e)) = spans.iter().find(|&&(s, _)| s == i) {
+            found_raw = true;
+            i = e;
+            continue;
+        }
+        match sub_bytes[i] {
+            b']' => break i,
+            // The PHP described-email pattern cannot cross a line feed
+            // outside a raw span.
+            b'\n' => return None,
+            _ => i += 1,
+        }
+    };
+    if !found_raw {
+        return None;
+    }
+    // Represent each placeholder as a line feed in the label text and
+    // record its token id in order; the email renderer substitutes the
+    // placeholder back at each such boundary, exactly as it does for the
+    // math and line-break placeholders of the ordinary label collection.
+    let mut label = String::with_capacity(label_sub_end - label_sub_start);
+    let mut placeholders = Vec::new();
+    {
+        let mut i = label_sub_start;
+        while i < label_sub_end {
+            if let Some(&(s, e)) = spans.iter().find(|&&(s, _)| s == i) {
+                let text = &substituted[s..e];
+                let digits: String =
+                    text.chars().filter(|ch| ch.is_ascii_digit()).collect();
+                placeholders.push(digits.parse::<usize>().ok()?);
+                label.push('\n');
+                i = e;
+            } else {
+                let ch_len = substituted[i..].chars().next()?.len_utf8();
+                label.push_str(&substituted[i..i + ch_len]);
+                i += ch_len;
+            }
+        }
+    }
+    let closer_orig = orig_of[label_sub_end];
+
+    let mut advanced = attempt.clone();
+    while advanced.current().span.start < closer_orig {
+        advanced.step().ok()?;
+    }
+    if advanced.current().span.start != closer_orig
+        || !matches!(
+            advanced.current().token,
+            Token::RightBracket | Token::RightBlock | Token::RightLink
+        )
+    {
+        return None;
+    }
+    let residual_closer = &advanced.current().slice[1..];
+    advanced.step().ok()?;
+    Some(WikidotRawLabelledEmail {
+        text: label,
+        placeholders,
+        residual_closer,
+        parser: advanced,
+    })
+}
 /// Live's Text_Wiki rule order runs the Span and Size passes over the whole
 /// document before the Newline, Paragraph, Mathinline, Url, and Email passes
 /// allocate their tokens, so every span/size pair those passes tokenize
@@ -3272,6 +3661,100 @@ fn url_valid(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn php_raw_substitution_allocates_angle_raws_first() {
+        use super::php_raw_substituted;
+
+        // The double-at span appears first in the source, but the angle
+        // raw still takes token id 1 (REFCORR354 be02 shape).
+        let (sub, spans, _) = php_raw_substituted("@@x@@@@<z>@");
+        assert_eq!(sub, "\u{fffd}2\u{fffd}@\u{fffd}1\u{fffd}");
+        assert_eq!(spans.len(), 2);
+    }
+
+    #[test]
+    fn php_raw_substitution_suppresses_angle_body_in_double_at() {
+        use super::php_raw_substituted;
+
+        // The double-at span swallows the angle placeholder; both tokens
+        // still allocate (REFCORR354 be08 shape).
+        let (sub, spans, _) = php_raw_substituted("@@@<a>@@@ @@ok@@ @<b>@");
+        assert_eq!(sub, "\u{fffd}3\u{fffd} \u{fffd}4\u{fffd} \u{fffd}2\u{fffd}");
+        assert_eq!(spans.len(), 3);
+    }
+
+    #[test]
+    fn php_raw_substitution_abandoned_angle_opener_allocates_nothing() {
+        use super::php_raw_substituted;
+
+        // A line feed abandons the angle opener; the rest is plain text.
+        let (sub, spans, _) = php_raw_substituted("a@<\n>@b");
+        assert_eq!(sub, "a@<\n>@b");
+        assert!(spans.is_empty());
+
+        // An unclosed double-at opener likewise allocates nothing.
+        let (sub, spans, _) = php_raw_substituted("@@abc");
+        assert_eq!(sub, "@@abc");
+        assert!(spans.is_empty());
+    }
+
+    #[test]
+    fn php_raw_substitution_at_run_after_closer_is_not_an_opener() {
+        use super::php_raw_substituted;
+
+        // The `@@` immediately after a closer is preceded by `@`, so the
+        // double-at pass skips it instead of opening a new span.
+        let (sub, spans, _) = php_raw_substituted("@@a@@@@b");
+        assert_eq!(sub, "\u{fffd}1\u{fffd}@@b");
+        assert_eq!(spans.len(), 1);
+    }
+
+    #[test]
+    fn raw_label_none_when_label_never_closes_or_closer_is_inside_a_token() {
+        use super::wikidot_described_email_raw_label;
+        use crate::data::PageInfo;
+        use crate::layout::Layout;
+        use crate::settings::{WikitextMode, WikitextSettings};
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for source in [
+            // No closing bracket anywhere after the raw span in the label.
+            "[a@b.co @@x@@",
+            // The first `]` in the substituted source sits inside the
+            // fused `$]]` token, so token stepping lands past it.
+            "[a@b.co @@x@@ $]][!--]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser =
+                crate::parsing::Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < 8 {
+                parser.step().expect("step to label start");
+            }
+            assert_eq!(parser.current().span.start, 8);
+            let attempt = parser.clone();
+            assert!(
+                wikidot_described_email_raw_label(&parser, &attempt).is_none(),
+                "source: {source}",
+            );
+        }
+    }
+
+    #[test]
+    fn php_raw_substitution_double_at_body_may_hold_one_line_feed() {
+        use super::php_raw_substituted;
+
+        let (sub, spans, _) = php_raw_substituted("@@a\n@@ @<x>@");
+        assert_eq!(sub, "\u{fffd}2\u{fffd} \u{fffd}1\u{fffd}");
+        assert_eq!(spans.len(), 2);
+
+        // A line feed not followed by the closer abandons the opener.
+        let (sub, spans, _) = php_raw_substituted("@@a\nx@@");
+        assert_eq!(sub, "@@a\nx@@");
+        assert!(spans.is_empty());
+    }
+
     use super::{WikidotLinkDisposition, valid_bounded_scheme, wikidot_link_disposition};
     use crate::data::PageInfo;
     use crate::layout::Layout;

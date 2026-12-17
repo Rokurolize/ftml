@@ -68,7 +68,7 @@ use self::block_frame::{BlockFrame, render_block_frame};
 use self::button::render_standalone_button;
 use self::clear_float::render_clear_float;
 use self::collapsible::{Collapsible, render_collapsible, render_wikidot_frame_link};
-use self::container::{render_color, render_container, wikidot_empty_heading_suppressed};
+use self::container::{render_color, render_container};
 use self::date::render_date;
 use self::definition_list::render_definition_list;
 use self::embed::render_embed;
@@ -262,22 +262,6 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                     .and_then(|i| elements.get(i))
                     .is_some_and(|e| matches!(e, Element::Table(_)));
                 ctx.set_wikidot_prev_sibling_is_table(prev_is_table);
-                if ctx.layout().legacy()
-                    && let Element::Container(container) = element
-                    && wikidot_empty_heading_suppressed(
-                        container,
-                        index
-                            .checked_sub(1)
-                            .and_then(|previous| elements.get(previous)),
-                        elements.get(index + 1),
-                        elements.len() == 1,
-                    )
-                {
-                    ctx.set_wikidot_prev_sibling_is_table(false);
-                    ctx.next_table_of_contents_index();
-                    index += 1;
-                    continue;
-                }
                 render_element(ctx, element);
                 index += 1;
                 if ctx.layout().legacy()

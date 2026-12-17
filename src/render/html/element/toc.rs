@@ -556,7 +556,7 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<h1><span>Unnumbered</span></h1>"), "{html}");
-        assert!(!html.contains("<h1 id=\"toc1\">"), "{html}");
+        assert!(html.contains("<h1 id=\"toc1\"></h1>"), "{html}");
         assert!(
             html.contains("<h2 id=\"toc2\"><span>H2</span></h2>"),
             "{html}"
@@ -574,13 +574,13 @@ mod tests {
             ),
             "{h2_shift}"
         );
-        assert!(!h2_shift.contains("<h2 id=\"toc0\">"), "{h2_shift}");
+        assert!(h2_shift.contains("<h2 id=\"toc0\"></h2>"), "{h2_shift}");
         assert!(
             h2_shift.contains("<h3 id=\"toc1\"><span>H3</span></h3>"),
             "{h2_shift}"
         );
 
-        assert_eq!(render_wikidot("++ "), "");
+        assert_eq!(render_wikidot("++ "), "<h2 id=\"toc0\"></h2>");
 
         assert_eq!(
             render_wikidot("+ A\n+ \n+ B"),

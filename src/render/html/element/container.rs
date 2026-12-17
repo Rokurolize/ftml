@@ -159,37 +159,6 @@ fn render_plain_div_chain(ctx: &mut HtmlContext, container: &Container) -> bool 
     true
 }
 
-pub(super) fn wikidot_empty_heading_suppressed(
-    container: &Container,
-    prev: Option<&Element<'_>>,
-    next: Option<&Element<'_>>,
-    sole: bool,
-) -> bool {
-    let ContainerType::Header(heading) = container.ctype() else {
-        return false;
-    };
-    if !heading.has_toc
-        || !container.elements().is_empty()
-        || !container.attributes().get().is_empty()
-    {
-        return false;
-    }
-    if sole {
-        return heading.level.value() >= 2;
-    }
-    if prev.is_none() {
-        return false;
-    }
-    let Some(Element::Container(next_container)) = next else {
-        return false;
-    };
-    let ContainerType::Header(next_heading) = next_container.ctype() else {
-        return false;
-    };
-    !next_container.elements().is_empty()
-        && next_heading.level.value() > heading.level.value()
-}
-
 pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
     let layout = ctx.layout();
     if layout.legacy()

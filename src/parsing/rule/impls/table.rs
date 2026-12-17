@@ -1446,14 +1446,16 @@ fn wikidot_leading_pipe_row_is_literal_in_unscored_item(parser: &Parser<'_, '_>)
         return false;
     };
     let opener = &before[open_rel..];
-    let Some(after_name) = opener.as_bytes().get(4).copied() else {
+    // The opener must run to `end` with no earlier `]]` inside it,
+    // and the name must be exactly `li` (not `li_`), optionally
+    // followed by attributes.
+    let Some(inner) = opener
+        .strip_prefix("[[li")
+        .and_then(|rest| rest.strip_suffix("]]"))
+    else {
         return false;
     };
-    if !matches!(after_name, b']' | b' ' | b'\t') {
-        return false;
-    }
-    // The opener must run to `end` with no earlier `]]` inside it.
-    !opener[4..opener.len() - 2].contains("]]")
+    (inner.is_empty() || inner.starts_with([' ', '\t'])) && !inner.contains("]]")
 }
 
 pub(crate) fn push_wikidot_explicit_list_scored(parser: &Parser<'_, '_>, scored: bool) {

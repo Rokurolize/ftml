@@ -4,6 +4,9 @@ from unittest import mock
 
 from scripts.refcorr_diff import (
     DEFAULT_MIN_MODERN_SUITE,
+    REF_INCLUDE_PAGES,
+    REF_PAGE_TITLES,
+    _ftml_payload_case,
     discover_modern_suites,
     normalize_html,
 )
@@ -114,6 +117,42 @@ class NormalizeHtmlHarnessNoiseTest(unittest.TestCase):
             normalize_html('<div class="inner"><p>hello</p><hr></div>'),
             normalize_html('<div class="inner">hello\n<hr /></div>'),
         )
+
+
+    def test_wiki_email_probe_counter_normalization_and_opt_out(self):
+        ftml = '<p>x</p><p><span class="wiki-email">gro.elpmaxe|redaer#\ufffd5\ufffd</span></p>'
+        php = '<p>x</p>\n<p><span class="wiki-email">gro.elpmaxe|redaer#\ufffd31\ufffd</span></p>'
+        self.assertEqual(normalize_html(ftml), normalize_html(php))
+        self.assertNotEqual(
+            normalize_html(ftml, normalize_email_probe_counter=False),
+            normalize_html(php, normalize_email_probe_counter=False),
+        )
+
+    def test_wiki_email_preserves_structural_diffs(self):
+        # Multi-token or malformed email payloads must remain distinct.
+        self.assertNotEqual(
+            normalize_html('<p><span class="wiki-email">gro.elpmaxe|redaer#|\ufffd1\ufffd|\ufffd2\ufffd</span></p>'),
+            normalize_html('<p><span class="wiki-email">gro.elpmaxe|redaer#\ufffd1\ufffd</span></p>'),
+        )
+        self.assertNotEqual(
+            normalize_html('<p><span class="wiki-email">gro.elpmaxe|redaer#\ufffd5\ufffd</span></p>'),
+            normalize_html('<p><span class="wiki-email">gro.elpmaxe|rehto#\ufffd5\ufffd</span></p>'),
+        )
+
+    def test_refcorr356_fixture_titles_and_includes_in_payload(self):
+        self.assertEqual(REF_PAGE_TITLES["muse-probe-r2link-free-exists"], "probe exists")
+        self.assertEqual(REF_PAGE_TITLES["muse-probe-r2link-free-exists2"], "probe exists2")
+        self.assertEqual(
+            REF_PAGE_TITLES["muse-probe-agy-hunt-title-target"],
+            'Hunt\'s "Title" & <Test>',
+        )
+        plain = _ftml_payload_case({"id": "c1", "source": "[[[muse-probe-r2link-free-exists|]]]"})
+        self.assertEqual(plain["page_titles"], REF_PAGE_TITLES)
+        self.assertNotIn("include_pages", plain)
+        with_inc = _ftml_payload_case(
+            {"id": "c2", "source": "[[include muse-probe-r2link-free-exists]]"}
+        )
+        self.assertEqual(with_inc["include_pages"], REF_INCLUDE_PAGES)
 
 
 if __name__ == "__main__":

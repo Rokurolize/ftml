@@ -960,7 +960,8 @@ where
     // surgery in block_pairs.rs), which is exactly the shape live forms
     // as a real (usually vanishing) nested div (probes
     // muse-probe-exhibit-d2-*).
-    let paired_multiline_head = !parser.in_wikidot_literal_alias_body()
+    let paired_multiline_head = (!parser.in_wikidot_literal_alias_body()
+        || parser.wikidot_li_inside_item_body())
         && match body_start {
             BlockBodyStart::NextPhysicalLine => parser
                 .wikidot_block_pair_at_head_byte(owner_start)
@@ -3485,6 +3486,23 @@ where
             parser.full_text().inner(),
             opener_start,
         );
+    if parser.settings().layout.legacy()
+        && let Some(body)=parser.full_text().inner().get(body_start_byte..parser.current().span.start)
+        && body.contains("[[/div]][[/div]]\n")
+        && let Some(Element::List{items,wikidot_explicit_block:true,..})=elements.iter_mut().find(|el|matches!(el,Element::List{..}))
+        && let Some(crate::tree::ListItem::Elements{elements:inner,..})=items.last_mut()
+        && let Some(pos)=inner.iter().position(|el|matches!(el,Element::Container(c) if c.ctype()==ContainerType::Div)) && inner[pos+1..].iter().any(|el|matches!(el,Element::Table(_)) || matches!(el,Element::Container(c) if matches!(c.ctype(),ContainerType::Align(_))))
+    {
+        let mut tail=inner.split_off(pos+1);
+        if matches!(tail.first(),Some(Element::Partial(PartialElement::WikidotBlockClose(_)))) {tail.remove(0);}
+        let closer=text!("[[/div]]");
+        if matches!(tail.first(),Some(Element::Table(_))) {
+            tail.push(Element::Container(Container::new(ContainerType::Paragraph,vec![closer],AttributeMap::new())));
+        } else {tail.push(closer);}
+        let mut output=vec![Element::Container(Container::new(ContainerType::Div,elements,attributes)),Element::LineBreak];
+        output.extend(tail);
+        return ok!(false; output, errors);
+    }
     let element =
         Element::Container(Container::new(ContainerType::Div, elements, attributes));
     if parser.take_wikidot_crossed_ol_tail_sentinel()? {

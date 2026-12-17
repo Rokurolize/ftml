@@ -313,6 +313,17 @@ pub(super) fn strip_control_only_list_item_markers(items: &mut [ListItem<'_>]) {
     }
 }
 
+pub(crate) fn strip_wikidot_scored_list_markers<'t>(elements: &mut Vec<Element<'t>>) {
+    for element in elements.iter_mut() {
+        if let Element::List { attributes, .. } = element {
+            attributes.remove(
+                crate::parsing::inline_format::WIKIDOT_LIST_SCORED_NO_BLANK_MARKER,
+            );
+        }
+        visit_children_mut(element, &mut strip_wikidot_scored_list_markers);
+    }
+}
+
 pub(crate) fn strip_wikidot_list_markers<'t>(elements: &mut Vec<Element<'t>>) {
     for element in elements.iter_mut() {
         if let Element::List {

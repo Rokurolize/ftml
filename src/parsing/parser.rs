@@ -2548,7 +2548,19 @@ impl<'r, 't> Parser<'r, 't> {
             (pair.closer_byte, pair.head_byte)
         };
         let index = boundaries.partition_point(|pos| *pos <= lo);
-        boundaries.get(index).is_some_and(|pos| *pos < hi)
+        if pair.kind != block_pairs::WikidotBlockKind::Note {
+            return boundaries.get(index).is_some_and(|pos| *pos < hi);
+        }
+        boundaries[index..]
+            .iter()
+            .take_while(|pos| **pos < hi)
+            .any(|&pos| {
+                let paired = self
+                    .wikidot_li_close_record(pos)
+                    .and_then(|record| record.paired)
+                    .or_else(|| self.wikidot_li_body_end_by_head(pos));
+                paired.is_some_and(|other| other <= lo || other >= hi)
+            })
     }
 
     pub(crate) fn wikidot_li_close_record(

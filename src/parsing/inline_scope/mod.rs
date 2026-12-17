@@ -39,6 +39,7 @@ use self::anchor_scope::*;
 pub(crate) use self::format_scope::literalises_around_explicit_list;
 use self::format_scope::*;
 use self::foster::*;
+pub(crate) use self::markers::strip_wikidot_scored_list_markers;
 use self::markers::*;
 pub(crate) use self::markers::{
     SpanListCloseTail, TREE_FEAT_ANCHOR_OPEN, TREE_FEAT_BLOCKQUOTE,
@@ -314,6 +315,7 @@ struct ActiveScopes<'t> {
     scored_anchor_after_list_position: Option<usize>,
     pending_loose_lead: Option<LooseLeadKind>,
     enclosing_block_depth: usize,
+    scored_list_has_trailing_content: bool,
 }
 
 struct ActiveScopeRevIter<'a, 't> {
@@ -1696,7 +1698,33 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     if features & TREE_FEAT_BLOCKQUOTE != 0 {
         repair_wikidot_blockquote_crossed_malformed_block(elements, false);
     }
+    restore_nested_list_leads(elements);
     lowered
+}
+
+fn restore_nested_list_leads(elements: &mut Vec<Element<'_>>) {
+    for index in (1..elements.len()).rev() {
+        let Element::List {
+            wikidot_explicit_block: true,
+            items,
+            ..
+        } = &elements[index]
+        else {
+            continue;
+        };
+        let Some(ListItem::Elements { elements: body, .. }) = items.first() else {
+            continue;
+        };
+        let native_sublist = body.iter().any(|el| matches!(el,Element::List {wikidot_explicit_block:true, items,..}
+            if matches!(items.first(),Some(ListItem::Elements{elements,..}) if elements.iter().any(|el| matches!(el, Element::List{wikidot_explicit_block:false,..})))));
+        if native_sublist
+            && let Element::Container(c) = &mut elements[index - 1]
+            && c.ctype() == ContainerType::Paragraph
+        {
+            let lead = std::mem::take(c.elements_mut());
+            elements.splice(index - 1..index, lead);
+        }
+    }
 }
 
 pub(crate) fn lower_wikidot_inline_size_scopes_inline<'t>(
@@ -2856,6 +2884,7 @@ fn pre_list_flow_block(element: &Element<'_>) -> Option<PreListFlowBlock> {
     match element {
         Element::Table(_) | Element::TabView(_) => Some(PreListFlowBlock::Table),
         Element::Math { .. } => Some(PreListFlowBlock::Math),
+        Element::HorizontalRule => Some(PreListFlowBlock::Other),
         Element::WikidotBlockFrame { .. } => Some(PreListFlowBlock::Other),
         Element::Collapsible { .. } => Some(PreListFlowBlock::Other),
         Element::List {
@@ -4275,6 +4304,21 @@ fn lower_root_sequence<'t>(
             flushed: pending_flush.flushed,
         };
         apply_second_list_sptail_gates(&mut state, active, &element, &ev);
+        if pending_flush.flushed
+            && pending_had_content
+            && state.list_close_tail == Some(SpanListCloseTail::Lead)
+            && matches!(
+                &element,
+                Element::Container(container)
+                    if container.ctype() == ContainerType::Paragraph
+            )
+        {
+            state.list_close_tail = None;
+            state.label_list_close_tail = None;
+            state.understrike_list_close_tail = None;
+            state.stopped_tail_blank = false;
+            state.span_blank_armed = false;
+        }
         if let Element::Container(container) = &mut element
             && container.ctype() == ContainerType::Paragraph
         {
@@ -4291,6 +4335,12 @@ fn lower_root_sequence<'t>(
             );
             continue;
         }
+        let scored_list_has_trailing_content = iter
+            .clone()
+            .any(|remaining| element_has_visible_size_content(&remaining));
+        let previous_scored_list_has_trailing_content =
+            active.scored_list_has_trailing_content;
+        active.scored_list_has_trailing_content = scored_list_has_trailing_content;
         lower_root_block_element(
             &mut state,
             element,
@@ -4301,6 +4351,8 @@ fn lower_root_sequence<'t>(
             trim_next_break,
             bib,
         );
+        active.scored_list_has_trailing_content =
+            previous_scored_list_has_trailing_content;
     }
 
     flush_root_pending(
@@ -7052,6 +7104,13 @@ fn lower_block_or_container_in_sequence<'t, I>(
         state.saw_table_block = true;
     }
     state.saw_block = true;
+    let scored_list = matches!(
+        &element,
+        Element::List { attributes, .. }
+            if attributes
+                .get()
+                .contains_key(crate::parsing::inline_format::WIKIDOT_LIST_SCORED_NO_BLANK_MARKER)
+    );
     let list_scope_wrappers = if root_structural_boundary
         && active.has_active_scope()
         && matches!(
@@ -7539,7 +7598,7 @@ fn lower_block_or_container_in_sequence<'t, I>(
     }
     if let Some(scopes) = list_scope_wrappers {
         let active_after = active.label_scope_count();
-        if active_after == scopes.len() {
+        if active_after == scopes.len() && !scored_list {
             let wrapped = wrap_scope_elements(&scopes, vec![Element::LineBreak]);
             state.output.push(Element::Container(Container::new(
                 ContainerType::Paragraph,
@@ -8914,7 +8973,11 @@ fn vanished_block(element: &Element) -> bool {
             items,
             wikidot_unclosed,
             ..
-        } => items.is_empty() && !wikidot_unclosed,
+        } => {
+            items.is_empty()
+                && !wikidot_unclosed
+                && !matches!(element,Element::List{ltype:crate::tree::ListType::Numbered,attributes,..} if !attributes.get().is_empty())
+        }
         _ => false,
     }
 }
@@ -10809,6 +10872,7 @@ fn lower_children<'t>(
     let has_scored_span_scope = active
         .iter_active_rev()
         .any(|scope| scope.kind == ScopeKind::Span && scope.scored);
+    let scored_list_has_trailing_content = active.scored_list_has_trailing_content;
     let mut retained_empty_children = Vec::new();
     let mut visit = |children: &mut Vec<Element<'t>>| {
         lowered = true;
@@ -11068,7 +11132,12 @@ fn lower_children<'t>(
         ..
     } = element
     {
-        split_scored_span_blank_line_list_items(items, has_scored_span_scope, false);
+        split_scored_span_blank_line_list_items(
+            items,
+            has_scored_span_scope,
+            false,
+            scored_list_has_trailing_content,
+        );
     }
     visit_children_mut(element, &mut visit);
     if had_span_or_size_scope
@@ -11114,6 +11183,29 @@ fn lower_children<'t>(
         && frame.outer_close_eof
     {
         fix_outer_close_eof_breaks(&mut frame.children, frame_post_list_close);
+        if let [Element::List { wikidot_explicit_block: true, items, .. }, Element::Text(open), Element::Text(name), Element::Text(end), rest @ ..] = frame.children.as_mut_slice()
+            && open == "[[/" && name == "div" && end == "]]"
+            && let Some(ListItem::Elements{elements,..})=items.last_mut()
+            && let Some(pos)=elements.iter().position(|el| matches!(el,Element::Container(c) if matches!(c.ctype(),ContainerType::Header(_))))
+            && (elements[..pos].iter().filter(|el| matches!(el,Element::Anchor{..}) || matches!(el,Element::Container(c) if matches!(c.elements(),[Element::Anchor{..}]))).count()>1 || matches!(rest.first(), Some(Element::Text(space)) if space == " "))
+        {
+            if let [..,Element::Container(lead)] = &mut elements[..pos] {
+                if lead.ctype()==ContainerType::Span && matches!(lead.elements(),[Element::LineBreak, Element::LineBreak, Element::Container(_), ..]) {
+                    lead.elements_mut().truncate(2);
+                } else if lead.ctype()==ContainerType::Paragraph && let [Element::Container(size)] = lead.elements_mut().as_mut_slice() && size.ctype()==ContainerType::Size {
+                    *lead=size.clone();
+                    *lead.elements_mut()=vec![Element::LineBreak,Element::LineBreak];
+                }
+            }
+            if let Element::Container(heading)=&mut elements[pos]
+                && let [Element::Container(outer)]=heading.elements_mut().as_mut_slice()
+                && let [Element::Container(inner)]=outer.elements()
+                && inner.ctype()==outer.ctype() && inner.attributes()==outer.attributes() {
+                *outer=inner.clone();
+            }
+            frame.omit_close = true;
+            if matches!(rest.first(), Some(Element::Text(space)) if space == " ") { frame.children.remove(4); }
+        }
     }
     lowered
 }
@@ -11361,6 +11453,7 @@ fn split_scored_span_blank_line_list_items<'t>(
     items: &mut [ListItem<'t>],
     outer_scored_span: bool,
     nested: bool,
+    has_trailing_content: bool,
 ) {
     for item in items.iter_mut() {
         match item {
@@ -11519,7 +11612,12 @@ fn split_scored_span_blank_line_list_items<'t>(
                                         elements.extend(seg);
                                     }
                                 }
-                            } else if !is_scored || nested || has_loose_tail {
+                            } else if !is_scored
+                                || nested
+                                || has_loose_tail
+                                || already_double_break
+                                || outer_scored_span && has_trailing_content
+                            {
                                 let tail = elements.split_off(tail_start);
                                 if !already_double_break {
                                     elements.push(Element::LineBreak);
@@ -11575,6 +11673,7 @@ fn split_scored_span_blank_line_list_items<'t>(
                             items,
                             outer_scored_span,
                             true,
+                            has_trailing_content,
                         );
                     }
                 }
@@ -11585,6 +11684,7 @@ fn split_scored_span_blank_line_list_items<'t>(
                         items,
                         outer_scored_span,
                         true,
+                        has_trailing_content,
                     );
                 }
             }

@@ -102,6 +102,7 @@ pub fn render_list(
     list_items: &[ListItem],
     attributes: &AttributeMap,
     unclosed: bool,
+    marker_head_spawn: bool,
 ) {
     debug!(
         "Rendering list '{}' (items {})",
@@ -128,6 +129,11 @@ pub fn render_list(
                     let mut li = ctx.html().li();
                     li.attr(attr!(;; attributes));
                     if unclosed
+                        && (!marker_head_spawn
+                            || matches!(
+                                elements.last(),
+                                Some(Element::LineBreak | Element::LineBreaks(_))
+                            ))
                         && list_items
                             .iter()
                             .rfind(|item| matches!(item, ListItem::Elements { .. }))

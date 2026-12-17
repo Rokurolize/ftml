@@ -179,6 +179,30 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
             wikidot_footnote_body_source(parser.full_text().inner(), opener_start)
     {
         unwrap_wikidot_scored_inline_blank_paragraphs(&mut elements, body);
+        if body.contains("\n\n: ")
+            && matches!(
+                elements.as_slice(),
+                [Element::Text(_), Element::DefinitionList(items)]
+                    if items.iter().any(|item| !item.value_elements.is_empty())
+            )
+        {
+            elements.insert(1, text!("\n"));
+        }
+        if let [
+            ..,
+            Element::List {
+                wikidot_explicit_block: true,
+                ..
+            },
+            Element::Container(c),
+        ] = elements.as_mut_slice()
+            && c.ctype() == ContainerType::Paragraph
+            && c.elements().iter().all(Element::paragraph_safe)
+        {
+            let tail = std::mem::take(c.elements_mut());
+            elements.pop();
+            elements.extend(tail);
+        }
     }
 
     if preserve_leading_ff_paragraph {

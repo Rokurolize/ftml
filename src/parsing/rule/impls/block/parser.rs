@@ -3730,7 +3730,7 @@ where
 
         let mut scan = self.clone();
         let mut depth = 0usize;
-        let mut collapsible_depth = 0usize;
+        let mut container_depth = 0usize;
         let mut queue: VecDeque<usize> = VecDeque::new();
         let mut paired: BTreeSet<usize> = BTreeSet::new();
         let mut heads: Vec<WikidotLiHead> = Vec::new();
@@ -3754,10 +3754,13 @@ where
                             || name.eq_ignore_ascii_case("ol")
                         {
                             depth += 1;
-                        } else if !scored && name.eq_ignore_ascii_case("collapsible") {
-                            collapsible_depth += 1;
+                        } else if name.eq_ignore_ascii_case("div")
+                            || name.eq_ignore_ascii_case("note")
+                            || name.eq_ignore_ascii_case("collapsible")
+                        {
+                            container_depth += 1;
                         } else if name.eq_ignore_ascii_case("li")
-                            && !(scored && collapsible_depth > 0)
+                            && !(scored && container_depth > 0)
                         {
                             queue.push_back(start);
                             heads.push(WikidotLiHead { pos: start, depth });
@@ -3805,10 +3808,20 @@ where
                                     prev_paired: None,
                                 });
                                 scan.update(&probe);
-                            } else if !name.ends_with('_')
-                                && name.eq_ignore_ascii_case("collapsible")
+                            } else if name
+                                .strip_suffix('_')
+                                .unwrap_or(&name)
+                                .eq_ignore_ascii_case("div")
+                                || name
+                                    .strip_suffix('_')
+                                    .unwrap_or(&name)
+                                    .eq_ignore_ascii_case("note")
+                                || name
+                                    .strip_suffix('_')
+                                    .unwrap_or(&name)
+                                    .eq_ignore_ascii_case("collapsible")
                             {
-                                collapsible_depth = collapsible_depth.saturating_sub(1);
+                                container_depth = container_depth.saturating_sub(1);
                                 scan.update(&probe);
                             } else if scan.step().is_err() {
                                 break;
@@ -3900,11 +3913,23 @@ where
 
         let mut scan = self.clone();
         let scan_start = scan.current().span.start;
+        let root_scored = {
+            let lowered = self.full_text_lowered();
+            let prefix = &lowered[..scan_start.min(lowered.len())];
+            let ol = prefix.rfind("[[ol").map(|index| (index, 4_usize));
+            let ul = prefix.rfind("[[ul").map(|index| (index, 4_usize));
+            let latest = ol.into_iter().chain(ul).max_by_key(|&(index, _)| index);
+            latest.is_some_and(|(index, tag_len)| {
+                lowered
+                    .get(index + tag_len..)
+                    .is_some_and(|rest| rest.starts_with('_'))
+            })
+        };
         let mut stack: Vec<(CrossFrame, usize, bool)> =
-            vec![(CrossFrame::List, scan_start, false)];
+            vec![(CrossFrame::List, scan_start, root_scored)];
         let mut li_events: BTreeSet<usize> = BTreeSet::new();
         let mut depth = 0usize;
-        let mut sat: VecDeque<CrossFrame> = VecDeque::new();
+        let mut sat: VecDeque<(CrossFrame, bool)> = VecDeque::new();
         let mut pairs: BTreeMap<usize, (WikidotLiCrossKind, bool)> = BTreeMap::new();
         let mut redundant: BTreeSet<usize> = BTreeSet::new();
         let mut implicit: BTreeSet<usize> = BTreeSet::new();
@@ -3924,14 +3949,14 @@ where
         let mut tail_terminator: Option<usize> = None;
         let mut tail_region_end: Option<usize> = None;
         let mut tail_has_content = false;
+        let mut tail_breach_gap = false;
+        let mut tail_list_scored = false;
 
         macro_rules! pop_through {
             ($index:expr) => {{
                 while stack.len() > $index + 1 {
-                    let (kind, _, seen) = stack.pop().expect("len checked");
-                    if !seen {
-                        sat.push_back(kind);
-                    }
+                    let (kind, _, flag) = stack.pop().expect("len checked");
+                    sat.push_back((kind, flag));
                 }
                 stack.pop();
             }};
@@ -4052,6 +4077,9 @@ where
                     // the closer search continues and the blank renders as
                     // its own break).
                     Token::ParagraphBreak => {
+                        if tail_li_close.is_none() && tail_list_close.is_none() {
+                            tail_breach_gap = true;
+                        }
                         if tail_pending_list && tail_list_close.is_some() {
                             tail_br_blanks.push(pos);
                         }
@@ -4127,14 +4155,42 @@ where
                         if name.eq_ignore_ascii_case("ul")
                             || name.eq_ignore_ascii_case("ol")
                         {
-                            depth += 1;
-                            if !opaque {
-                                li_events.insert(start);
-                                stack.push((CrossFrame::List, start, false));
+                            let source = self.full_text().inner();
+                            let source_lower = self.full_text_lowered();
+                            let head_end = source[start..]
+                                .find("]]")
+                                .map_or(start, |rel| start + rel + 2);
+                            let from = head_end.min(source.len());
+                            let remaining =
+                                source_lower[from..].matches("[[/ul]]").count()
+                                    + source_lower[from..].matches("[[/ol]]").count();
+                            let unabsorbed = stack
+                                .iter()
+                                .filter(|(kind, _, _)| *kind == CrossFrame::List)
+                                .count();
+                            let uppercase =
+                                name.chars().any(|ch| ch.is_ascii_uppercase());
+                            let skip = remaining == 0
+                                || (!uppercase
+                                    && unabsorbed > 0
+                                    && remaining <= unabsorbed);
+                            if !skip {
+                                depth += 1;
+                                if !opaque {
+                                    li_events.insert(start);
+                                    stack.push((CrossFrame::List, start, scored_open));
+                                }
                             }
                         } else if name.eq_ignore_ascii_case("li")
                             && !(scored_open
-                                && stack.iter().any(|(k, _, _)| *k == CrossFrame::Coll))
+                                && stack.iter().any(|(kind, _, _)| {
+                                    matches!(
+                                        kind,
+                                        CrossFrame::Div
+                                            | CrossFrame::Coll
+                                            | CrossFrame::Note
+                                    )
+                                }))
                         {
                             if !opaque {
                                 li_events.insert(start);
@@ -4220,7 +4276,9 @@ where
                             || name.eq_ignore_ascii_case("ol"))
                     {
                         if depth == 0 {
-                            if !opaque && sat.front() == Some(&CrossFrame::List) {
+                            if !opaque
+                                && matches!(sat.front(), Some((CrossFrame::List, _)))
+                            {
                                 sat.pop_front();
                                 redundant.insert(close_pos);
                             }
@@ -4234,7 +4292,7 @@ where
                                 .rposition(|(kind, _, _)| *kind == CrossFrame::List)
                             {
                                 pop_through!(index);
-                            } else if sat.front() == Some(&CrossFrame::List) {
+                            } else if matches!(sat.front(), Some((CrossFrame::List, _))) {
                                 sat.pop_front();
                                 redundant.insert(close_pos);
                             }
@@ -4257,7 +4315,10 @@ where
                                 == Some(CrossFrame::Li)
                             {
                                 stack.pop();
-                            } else if sat.front() == Some(&CrossFrame::Li) {
+                            } else if sat
+                                .front()
+                                .is_some_and(|(kind, _)| *kind == CrossFrame::Li)
+                            {
                                 sat.pop_front();
                                 redundant.insert(close_pos);
                             } else if let Some(index) = stack
@@ -4324,15 +4385,24 @@ where
                                 pop_through!(index);
                                 pairs.insert(close_pos, (kind, crossed));
                                 if crossed && tail_breach.is_none() {
-                                    tail_pending_li =
-                                        sat.iter().any(|kind| *kind == CrossFrame::Li);
-                                    tail_pending_list =
-                                        sat.iter().any(|kind| *kind == CrossFrame::List);
+                                    tail_pending_li = sat
+                                        .iter()
+                                        .any(|(kind, _)| *kind == CrossFrame::Li);
+                                    tail_pending_list = sat
+                                        .iter()
+                                        .any(|(kind, _)| *kind == CrossFrame::List);
+                                    tail_list_scored = sat
+                                        .iter()
+                                        .find_map(|(kind, scored)| {
+                                            (*kind == CrossFrame::List).then_some(*scored)
+                                        })
+                                        .unwrap_or(false);
                                     if tail_pending_li || tail_pending_list {
                                         tail_breach = Some(close_pos);
                                     }
                                 }
-                            } else if sat.front().is_some_and(|k| frame_matches(*k)) {
+                            } else if sat.front().is_some_and(|(k, _)| frame_matches(*k))
+                            {
                                 sat.pop_front();
                             }
                             // The frame is nowhere in stack or sat-front:
@@ -4343,22 +4413,28 @@ where
                             // and must not stop the item or eat the break
                             // before them (note/align precedent; l1/divpair/
                             // dint orphan probes, BRIEF-F7R83 (d)).
-                            else if sat.iter().any(|k| frame_matches(*k))
+                            else if sat.iter().any(|(k, _)| frame_matches(*k))
                                 || self
                                     .wikidot_block_pair_at_closer_byte(close_pos)
                                     .is_some()
                             {
-                                while let Some((stack_kind, _, seen)) = stack.pop() {
-                                    if !seen {
-                                        sat.push_back(stack_kind);
-                                    }
+                                while let Some((stack_kind, _start, flag)) = stack.pop() {
+                                    sat.push_back((stack_kind, flag));
                                 }
                                 pairs.insert(close_pos, (kind, true));
                                 if tail_breach.is_none() {
-                                    tail_pending_li =
-                                        sat.iter().any(|kind| *kind == CrossFrame::Li);
-                                    tail_pending_list =
-                                        sat.iter().any(|kind| *kind == CrossFrame::List);
+                                    tail_pending_li = sat
+                                        .iter()
+                                        .any(|(kind, _)| *kind == CrossFrame::Li);
+                                    tail_pending_list = sat
+                                        .iter()
+                                        .any(|(kind, _)| *kind == CrossFrame::List);
+                                    tail_list_scored = sat
+                                        .iter()
+                                        .find_map(|(kind, scored)| {
+                                            (*kind == CrossFrame::List).then_some(*scored)
+                                        })
+                                        .unwrap_or(false);
                                     if tail_pending_li || tail_pending_list {
                                         tail_breach = Some(close_pos);
                                     }
@@ -4417,6 +4493,8 @@ where
                     tail_br_blanks,
                     tail_terminator,
                     tail_has_content,
+                    tail_breach_gap,
+                    tail_list_scored,
                 });
             return;
         }
@@ -4435,6 +4513,8 @@ where
                 tail_br_blanks: Vec::new(),
                 tail_terminator: None,
                 tail_has_content: false,
+                tail_breach_gap: false,
+                tail_list_scored: false,
             });
     }
 
@@ -4688,6 +4768,36 @@ where
             .wikidot_li_cross_scan
             .as_ref()
             .is_some_and(|scan| scan.tail_has_content)
+    }
+
+    pub(crate) fn wikidot_li_cross_tail_pre_li_gap(&self) -> bool {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_li_cross_scan
+            .as_ref()
+            .is_some_and(|scan| scan.tail_breach_gap && scan.tail_li_close.is_some())
+    }
+
+    pub(crate) fn wikidot_li_cross_tail_post_list_blank(&self) -> bool {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_li_cross_scan
+            .as_ref()
+            .is_some_and(|scan| !scan.tail_br_blanks.is_empty())
+    }
+
+    pub(crate) fn wikidot_li_cross_tail_list_scored(&self) -> bool {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_li_cross_scan
+            .as_ref()
+            .is_some_and(|scan| scan.tail_list_scored)
     }
 
     pub(crate) fn wikidot_li_cross_clear(&self) {

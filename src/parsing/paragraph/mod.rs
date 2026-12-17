@@ -791,6 +791,13 @@ where
                 // (t-blank-in-tail probe) instead of splitting it.
                 if parser.settings().layout.legacy()
                     && parser.wikidot_li_cross_tail_blank_at(parser.current().span.start)
+                    && !parser
+                        .full_text()
+                        .inner()
+                        .get(parser.current().span.end..)
+                        .unwrap_or("")
+                        .trim_start_matches([' ', '\t', '\r', '\n'])
+                        .starts_with("[[/")
                 {
                     push_element(&mut stack, Element::LineBreak, true, false);
                     parser.step()?;
@@ -835,6 +842,7 @@ where
                 }
 
                 parser.step()?;
+                stack.wikidot_note_split_list_paragraph_follower();
                 None
             }
 
@@ -1276,18 +1284,33 @@ where
                     && ends_with_explicit_list
                     && close_condition_fn.is_some()
                 {
-                    stack.mark_wikidot_scored_explicit_list_pending();
+                    if parser.full_text().inner()[rule_start..parser.current().span.start]
+                        .contains("\n\n[[li")
+                    {
+                        stack.suppress_wikidot_explicit_pre_dissolve();
+                    } else {
+                        stack.mark_wikidot_scored_explicit_list_pending();
+                    }
                 }
                 if scored_explicit_list_opener
                     && !paragraph_safe
-                    && ends_with_explicit_list
+                    && (ends_with_explicit_list || ends_with_explicit_list_break)
                     && close_condition_fn.is_none()
                 {
-                    if wikidot_scored_explicit_list_should_suppress_pre_dissolve(
-                        parser.full_text().inner(),
-                        rule_start,
-                        parser.current().span.start,
-                    ) {
+                    let source = &parser.full_text().inner()
+                        [rule_start..parser.current().span.start];
+                    let dbg_suppress =
+                        wikidot_scored_explicit_list_should_suppress_pre_dissolve(
+                            parser.full_text().inner(),
+                            rule_start,
+                            parser.current().span.start,
+                        );
+                    if source.contains("\n\n[[li")
+                        || source.contains("\n> ")
+                            && source.contains("\n: ")
+                            && !source.contains("[[li]]\n> ")
+                        || dbg_suppress
+                    {
                         stack.suppress_wikidot_explicit_pre_dissolve();
                     } else {
                         stack.mark_wikidot_scored_explicit_list_lead();
@@ -1318,18 +1341,40 @@ where
                             stack.pop_line_break();
                         }
                         stack.suppress_wikidot_explicit_pre_dissolve();
-                    } else if wikidot_unscored_explicit_list_bare_lead_at_boundary(
+                    } else if wikidot_unscored_explicit_list_lead_stays_wrapped(
                         full_text,
                         rule_start,
                         after_start,
-                    ) {
-                        stack.mark_current_unwrapped();
-                    } else if wikidot_unscored_explicit_list_has_internal_blank_at_eof(
-                        full_text,
-                        rule_start,
-                        after_start,
+                        &elements,
                     ) {
                         stack.suppress_wikidot_explicit_pre_dissolve();
+                    } else {
+                        let source = &full_text[rule_start..after_start];
+                        let quote = source.contains("\n> ");
+                        let blank =
+                            source.contains("\n\n") || source.contains("\r\n\r\n");
+                        let align = source.contains("[[=");
+                        if !quote
+                            && (full_text[after_start..].trim().is_empty()
+                                && !blank
+                                && !align
+                                || wikidot_unscored_explicit_list_bare_lead_at_boundary(
+                                    full_text,
+                                    rule_start,
+                                    after_start,
+                                ))
+                        {
+                            stack.mark_current_unwrapped();
+                        } else if wikidot_unscored_explicit_list_has_internal_blank_at_eof(
+                            full_text,
+                            rule_start,
+                            after_start,
+                        ) || blank
+                            || quote
+                            || align
+                        {
+                            stack.suppress_wikidot_explicit_pre_dissolve();
+                        }
                     }
                 }
                 if let Some(mut counts) = split_batch {
@@ -1513,7 +1558,7 @@ where
             // element and its existing mark path.
             if parser.settings().layout.legacy()
                 && close_condition_fn.is_none()
-                && ends_with_explicit_list
+                && (ends_with_explicit_list || ends_with_explicit_list_break)
                 && parser.wikidot_next_line_has_content()
                 && list_follower_wrap.is_none()
                 && !stack.wikidot_anchor_capture_armed()
@@ -1522,6 +1567,8 @@ where
             }
             if scored_explicit_list_opener
                 && (ends_with_explicit_list || ends_with_explicit_list_break)
+                && !parser.full_text().inner()[rule_start..parser.current().span.start]
+                    .contains("||[[/li]]")
                 && list_follower_wrap.is_none()
                 && !stack.wikidot_anchor_capture_armed()
             {
@@ -1681,6 +1728,7 @@ fn finish_gather_paragraphs<'r, 't>(
         lower_wikidot_cross_blockquote_anchors(&mut result.item);
         lower_wikidot_anchor_table_and_tail_fixes(&mut result.item);
         lower_wikidot_deflist_div_breaks(&mut result.item);
+        restore_list_line_boundaries(&mut result.item);
         lower_wikidot_table_scored_inline_swallow(&mut result.item, false);
         lower_wikidot_blockquote_scored_anchor_joins(&mut result.item, false);
     }
@@ -2645,6 +2693,24 @@ fn push_rule_elements<'r, 't>(
             parser.current().span.start,
             &mut elements,
         );
+    if parser.settings().layout.legacy()
+        && paragraph_safe
+        && parser.current().token == Token::InputEnd
+        && matches!(
+            &elements,
+            Elements::Multiple(items)
+                if matches!(items.last(), Some(Element::LineBreak))
+                    && items.iter().any(|element| matches!(
+                        element,
+                        Element::List {
+                            wikidot_explicit_block: true,
+                            ..
+                        }
+                    ))
+        )
+    {
+        stack.mark_next_unwrapped();
+    }
     push_elements(stack, elements, paragraph_safe, underscore_break_ahead);
     if unwrapped_deflist_div && !stack.wikidot_line_break_follows_block() {
         stack.mark_crossed_collapsible_tail();

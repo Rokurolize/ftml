@@ -192,10 +192,11 @@ fn merge_trailing_one_item_list<'t>(elements: &mut Vec<Element<'t>>) -> bool {
                 Element::List { items, ltype, .. },
                 Some(Element::List {
                     ltype: previous,
+                    items: preceding,
                     wikidot_explicit_block: true,
                     ..
                 })
-            ) if items.len() == 1 && ltype == previous
+            ) if items.len() == 1 && ltype == previous && preceding.iter().any(|item| matches!(item, ListItem::SubList { .. }))
         );
         if can_merge {
             let Element::List { items, .. } = element else {
@@ -214,6 +215,16 @@ fn merge_trailing_one_item_list<'t>(elements: &mut Vec<Element<'t>>) -> bool {
         elements.push(element);
     }
     changed
+}
+
+pub(crate) fn drop_empty_raw_separator(elements: &mut Vec<Element<'_>>) {
+    for index in (1..elements.len()).rev() {
+        if matches!(&elements[index], Element::Container(next) if next.attributes().get().contains_key(crate::tree::WIKIDOT_AFTER_EMPTY_RAW_MARKER))
+            && matches!(&elements[index-1],Element::Container(empty) if empty.ctype()==ContainerType::Paragraph && empty.elements().is_empty())
+        {
+            elements.remove(index - 1);
+        }
+    }
 }
 
 pub(crate) fn restore_wikidot_literal_div_line_breaks<'t>(
@@ -610,6 +621,29 @@ pub(crate) fn normalize_wikidot_blocks(
                 drop_post_list_break_before_empty_footnote_block(&mut output);
             } else if needs_footnote_block_hoist(&output) {
                 hoist_wikidot_footnote_blocks(&mut output);
+            }
+            if !footnotes_empty {
+                let mut i = 1;
+                while i + 1 < output.len() {
+                    if matches!(
+                        output[i - 1],
+                        Element::List {
+                            wikidot_explicit_block: true,
+                            ..
+                        }
+                    ) && matches!(output[i], Element::LineBreak)
+                        && matches!(
+                            output[i + 1],
+                            Element::FootnoteBlock {
+                                wikidot_inline_prefix: true,
+                                ..
+                            }
+                        )
+                    {
+                        output.remove(i);
+                    }
+                    i += 1;
+                }
             }
             *elements = output;
             break;

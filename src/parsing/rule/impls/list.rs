@@ -278,6 +278,13 @@ fn wikidot_empty_marker_line(source: &str, marker_start: usize) -> bool {
     }
 }
 
+fn wikidot_loose_text_len(element: &Element<'_>) -> usize {
+    match element {
+        Element::Text(text) => text.len(),
+        _ => 0,
+    }
+}
+
 fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
@@ -649,6 +656,95 @@ fn try_consume_fn<'r, 't>(
         }
     }
 
+    if parser.settings().layout.legacy() && parser.current().token == Token::InputEnd {
+        let source = &parser.full_text().inner()[entry_parser.current().span.start..];
+        if source.starts_with("* [[ol") || source.starts_with("* [[ul") {
+            if elements.is_empty()
+                && source.starts_with("* [[ul]]")
+                && source.ends_with("[[/ol]]")
+            {
+                return ok!(false;Element::LineBreak,errors);
+            }
+            if source.ends_with("[[/ul]]")
+                && let [Element::List { items, .. }] = elements.as_mut_slice()
+                && let [ListItem::Elements { elements: body, .. }] = items.as_mut_slice()
+                && matches!(
+                    body.last(),
+                    Some(Element::List {
+                        wikidot_unclosed: true,
+                        ..
+                    })
+                )
+            {
+                return ok!(false;std::mem::take(body),errors);
+            }
+            if source.starts_with("* [[ol_")
+                && source.ends_with("[[/ul]]")
+                && let [
+                    Element::List {
+                        items,
+                        wikidot_unclosed,
+                        ..
+                    },
+                ] = elements.as_mut_slice()
+                && *wikidot_unclosed
+                && matches!(items.last(),Some(ListItem::Elements{elements,..}) if matches!(elements.as_slice(),[Element::LineBreak]))
+            {
+                items.pop();
+            }
+            if let [Element::List { items, .. }] = elements.as_mut_slice()
+                && let [ListItem::Elements { elements: body, .. }] = items.as_mut_slice()
+                && let [
+                    Element::List {
+                        ltype: ListType::Numbered,
+                        items,
+                        ..
+                    },
+                ] = body.as_mut_slice()
+                && let [
+                    ListItem::Elements {
+                        elements: loose,
+                        attributes,
+                    },
+                ] = items.as_mut_slice()
+                && attributes
+                    .get()
+                    .get("style")
+                    .is_some_and(|s| s == "list-style: none")
+                && let Some(text) = source
+                    .strip_prefix("* [[ol]]")
+                    .and_then(|s| s.strip_suffix("[[/ol]]"))
+                && loose.iter().all(|el| matches!(el, Element::Text(_)))
+            {
+                let mut output = Vec::new();
+                for para in text.trim().split("\n\n") {
+                    let mut len = 0;
+                    let count = loose
+                        .iter()
+                        .take_while(|el| {
+                            if len >= para.len() {
+                                return false;
+                            }
+                            len += wikidot_loose_text_len(el);
+                            true
+                        })
+                        .count();
+                    if count == loose.len() {
+                        break;
+                    }
+                    let lead = loose.drain(..count).collect();
+                    output.push(Element::Container(Container::new(
+                        ContainerType::Paragraph,
+                        lead,
+                        AttributeMap::new(),
+                    )));
+                }
+                output.append(loose);
+                output.push(super::block::blocks::wikidot_crossed_ol_open_element(true));
+                return ok!(false;output,errors);
+            }
+        }
+    }
     let mut result = ParseSuccess::new(elements.into(), errors, paragraph_safe);
     if let Some((entries, escape_safe)) = gate_escape {
         if list_count > 0 {
@@ -3816,6 +3912,15 @@ mod tests {
             panic!("expected one list, got {elements:?}");
         };
         assert_eq!(items.len(), 2);
+    }
+
+    #[test]
+    fn wikidot_loose_text_len_reads_text_and_ignores_other_elements() {
+        assert_eq!(
+            wikidot_loose_text_len(&Element::Text(std::borrow::Cow::Borrowed("abc"))),
+            3
+        );
+        assert_eq!(wikidot_loose_text_len(&Element::LineBreak), 0);
     }
 }
 

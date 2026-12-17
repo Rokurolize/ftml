@@ -1668,6 +1668,46 @@ where
     })
 }
 
+fn list_definition_consumes_cell(source: &str) -> bool {
+    let Some((before, after)) = source.split_once("[[/row]]") else {
+        return false;
+    };
+    if after.contains("[[row") && !before.ends_with("[[/cell]]\n") {
+        return false;
+    }
+    let Some((body, tail)) = before
+        .split_once("[[/cell]]")
+        .or_else(|| before.split_once("[[/hcell]]"))
+    else {
+        return false;
+    };
+    if tail.contains("\n[[cell") || body.ends_with(" \n") {
+        return false;
+    }
+    let trimmed = body.trim_end();
+    let Some(item) = trimmed
+        .strip_suffix("[[/ul]]")
+        .or_else(|| trimmed.strip_suffix("[[/ol]]"))
+    else {
+        return false;
+    };
+    let scored = item
+        .rsplit_once("[[ul")
+        .or_else(|| item.rsplit_once("[[ol"))
+        .is_some_and(|(_, head)| head.starts_with('_'));
+    let line = item
+        .trim_end()
+        .trim_end_matches("[[/li]]")
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches(['>', ' ']);
+    !item.contains("[[li]]\n: ")
+        && (scored || body[trimmed.len()..].matches('\n').count() <= 1)
+        && line.starts_with(": ")
+        && line.contains(" : ")
+}
+
 fn parse_table_inner<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -1849,7 +1889,14 @@ fn parse_table_inner<'r, 't>(
     // line: the head no longer owns a line, so both table markers stay
     // literal text and the reference renders on its own. A body that opens
     // with a footnote reference therefore never forms a legacy table.
-    if legacy && table_body_opens_with_footnote(&parsed.elements) {
+    if legacy
+        && (table_body_opens_with_footnote(&parsed.elements)
+            || !parser.full_text().inner()[opener_start..source_end]
+                .contains("[[/row]]\n[[row")
+                && list_definition_consumes_cell(
+                    &parser.full_text().inner()[opener_start..source_end],
+                ))
+    {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     if legacy
@@ -1942,6 +1989,7 @@ fn parse_table_inner<'r, 't>(
             }
         }
     };
+    let mut foster = foster;
     if rows.is_empty()
         && parsed.has_arguments
         && parser.settings().layout.legacy()
@@ -1967,6 +2015,15 @@ fn parse_table_inner<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
     }
     if legacy {
+        let source = &parser.full_text().inner()[opener_start..source_end];
+        if rows.len() > 1
+            && source.contains("[[/row]]\n[[row]]")
+            && list_definition_consumes_cell(source)
+        {
+            let second = rows.remove(1);
+            rows[0].cells.extend(second.cells);
+            foster.extend([text!("[[/row]]"), Element::LineBreak, text!("[[row]]")]);
+        }
         clip_wikidot_table_anchor_scopes(&mut rows);
     }
 

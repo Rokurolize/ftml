@@ -560,11 +560,27 @@ fn hoist_wikidot_embed_error_blocks<'t>(elements: Elements<'t>) -> (Elements<'t>
     (Elements::from(out), true)
 }
 
+fn element_subtree_has_horizontal_rule(element: &Element<'_>) -> bool {
+    if matches!(element, Element::HorizontalRule) {
+        return true;
+    }
+    let mut found = false;
+    crate::parsing::inline_scope::visit_children(element, &mut |children| {
+        for child in children {
+            if !found && element_subtree_has_horizontal_rule(child) {
+                found = true;
+            }
+        }
+    });
+    found
+}
+
 pub(super) fn bold_body_crosses_flow_block(elements: &Elements<'_>) -> bool {
     let Elements::Single(Element::Container(container)) = elements else {
         return false;
     };
     container.elements().iter().any(|element| match element {
+        Element::List { .. } => element_subtree_has_horizontal_rule(element),
         Element::Container(inner) => {
             !is_wikidot_embed_error_block(inner)
                 && matches!(

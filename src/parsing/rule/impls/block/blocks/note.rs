@@ -360,21 +360,25 @@ fn parse_note_block<'r, 't>(
                 parser.update(&list_probe);
                 if parser.current().token == Token::LineBreak {
                     let _ = parser.step();
-                    if !scored && parser.current().token != Token::InputEnd {
-                        output.push(text!(" "));
+                    if scored
+                        && list_name == "ol"
+                        && parser.current().token == Token::LeftBlockEnd
+                    {
+                        output.push(super::wikidot_crossed_ol_open_element(false));
                     }
                 }
-                while !matches!(
-                    parser.current().token,
-                    Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-                ) {
+                let mut progressed = true;
+                while progressed
+                    && !matches!(
+                        parser.current().token,
+                        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                    )
+                {
                     let before = parser.current().span.start;
                     let consumed = crate::parsing::consume::consume(parser)?;
                     errors.extend(consumed.errors);
                     output.extend(consumed.item);
-                    if parser.current().span.start == before {
-                        break;
-                    }
+                    progressed = parser.current().span.start != before;
                 }
             }
         }
@@ -631,7 +635,8 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
     parser.wikidot_li_cross_clear();
 
     if starts_with_blank {
-        let mut output = Vec::with_capacity(paragraphs.len() + 1);
+        let closer = Element::Text(std::borrow::Cow::Borrowed(closer_text));
+        let mut output = Vec::with_capacity(paragraphs.len() + 2);
         for para in paragraphs {
             output.push(Element::Container(Container::new(
                 ContainerType::Paragraph,
@@ -639,11 +644,20 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
                 AttributeMap::new(),
             )));
         }
+        if matches!(current.last(), Some(Element::Table(_))) && tail_elements.is_empty() {
+            output.extend(current);
+            output.push(Element::Container(Container::new(
+                ContainerType::Paragraph,
+                vec![closer],
+                AttributeMap::new(),
+            )));
+            return Ok(Some((output, errors)));
+        }
         current.extend(tail_elements);
         if had_nl_before_outer_close {
             current.push(text!(" "));
         }
-        current.push(Element::Text(std::borrow::Cow::Borrowed(closer_text)));
+        current.push(closer);
         output.push(Element::Container(Container::new(
             ContainerType::Paragraph,
             current,
@@ -655,7 +669,39 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
         output.push(Element::LineBreak);
         output.extend(current);
         output.extend(tail_elements);
-        output.push(Element::Text(std::borrow::Cow::Borrowed(closer_text)));
+        let closer = Element::Text(std::borrow::Cow::Borrowed(closer_text));
+        if matches!(output.last(), Some(Element::Table(_))) {
+            output.push(Element::Container(Container::new(
+                ContainerType::Paragraph,
+                vec![closer],
+                AttributeMap::new(),
+            )));
+        } else if matches!(
+            body_elements.last(),
+            Some(Element::List {
+                ltype: ListType::Numbered,
+                ..
+            })
+        ) {
+            let mut attrs = AttributeMap::new();
+            attrs.insert_raw(
+                std::borrow::Cow::Borrowed("style"),
+                std::borrow::Cow::Borrowed("list-style: none"),
+            );
+            output.push(Element::List {
+                ltype: ListType::Bullet,
+                attributes: AttributeMap::new(),
+                items: vec![ListItem::Elements {
+                    attributes: attrs,
+                    elements: vec![closer],
+                }],
+                wikidot_explicit_block: false,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            });
+        } else {
+            output.push(closer);
+        }
         Ok(Some((output, errors)))
     }
 }
@@ -728,7 +774,10 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
 
     let blank_tail_without_siblings =
         items.is_empty() && probe.current().token == Token::ParagraphBreak;
-    if items.is_empty() && !blank_tail_without_siblings {
+    if items.is_empty()
+        && !blank_tail_without_siblings
+        && (block_name != "collapsible" || probe.current().token != Token::LeftBlockEnd)
+    {
         return Ok(None);
     }
 
@@ -783,7 +832,7 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
     };
     parser.update(&probe);
 
-    if blank_tail_without_siblings {
+    if items.is_empty() {
         if !closed_ol {
             tail_elements.push(text!(closer_text));
             return Ok(Some((tail_elements, errors)));
@@ -818,20 +867,28 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
         std::borrow::Cow::Borrowed("style"),
         std::borrow::Cow::Borrowed("list-style: none"),
     );
-    items.push(ListItem::Elements {
-        attributes: none_attrs,
-        elements: vec![text!(closer_text)],
-    });
+    if closed_ol {
+        items.push(ListItem::Elements {
+            attributes: none_attrs,
+            elements: vec![text!(closer_text)],
+        });
+    }
 
     Ok(Some((
-        vec![Element::List {
-            ltype: ListType::Bullet,
-            attributes: AttributeMap::new(),
-            items,
-            wikidot_explicit_block: true,
-            wikidot_marker_head_spawn: false,
-            wikidot_unclosed: false,
-        }],
+        {
+            let mut output = vec![Element::List {
+                ltype: ListType::Bullet,
+                attributes: AttributeMap::new(),
+                items,
+                wikidot_explicit_block: true,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            }];
+            if !closed_ol {
+                output.push(text!(closer_text));
+            }
+            output
+        },
         errors,
     )))
 }
@@ -941,7 +998,7 @@ mod tests {
         );
         assert_eq!(
             html,
-            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ol></div><br />\n[[/li]][[/note]]",
+            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ol></div><br />\n[[/li]]<ul>\n<li style=\"list-style: none\">\n\n[[/note]]",
         );
 
         let (html, _) = render(
@@ -959,7 +1016,7 @@ mod tests {
         );
         assert_eq!(
             html,
-            "<div class=\"wiki-note\"><ul>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ul></div><br />\n[[/li]] [[/note]]",
+            "<div class=\"wiki-note\"><ul>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ul></div><br />\n[[/li]][[/note]]",
         );
     }
 

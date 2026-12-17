@@ -209,9 +209,9 @@ fn ordered_block_list_accepts_nested_sublist() {
 }
 
 #[test]
-fn scored_list_keeps_nested_list_attached_after_literal_recovery() {
-    with_parse(
-        concat!(
+fn scored_list_literal_recovery_keeps_child_as_sibling_item() {
+    assert_eq!(
+        render_wikidot(concat!(
             "[[ul_]]\n",
             "[[li_]]\n",
             "Parent\n",
@@ -220,33 +220,8 @@ fn scored_list_keeps_nested_list_attached_after_literal_recovery() {
             "[[li]]Child[[/li]]\n",
             "[[/ul]]\n",
             "[[/ul_]]",
-        ),
-        |tree, errors| {
-            assert!(!errors.is_empty());
-            let [Element::List { items, .. }] = tree.as_slice() else {
-                panic!("expected one list, got {tree:?}");
-            };
-            let [ListItem::Elements { elements, .. }] = items.as_slice() else {
-                panic!("expected one synthetic parent item, got {items:?}");
-            };
-            assert!(!elements.iter().any(|element| {
-                matches!(
-                    element,
-                    Element::Container(container)
-                        if container.ctype() == ContainerType::Paragraph
-                )
-            }));
-            let Some(items) = elements.iter().find_map(|element| match element {
-                Element::List { items, .. } => Some(items),
-                _ => None,
-            }) else {
-                panic!("expected nested list attached to parent item, got {elements:?}");
-            };
-            let [ListItem::Elements { elements, .. }] = items.as_slice() else {
-                panic!("expected one nested list item, got {items:?}");
-            };
-            assert_eq!(element_text(elements), "Child");
-        },
+        )),
+        "<ul>\n<li style=\"list-style: none\">[[li_]]<br />\nParent<br />\n[[/li]]<br />\n[[ul]]</li>\n<li>Child</li>\n</ul>\n[[/ul_]]",
     );
 }
 
@@ -1361,7 +1336,7 @@ fn wikidot_refcorr168_explicit_list_and_pipe_table_parity() {
     );
     assert_eq!(
         render_wikidot("before [[ul]][[li]]a[[/li]][[/ul]]"),
-        "<p>before</p><ul>\n<li>a</li>\n</ul>",
+        "before<ul>\n<li>a</li>\n</ul><br />\n",
     );
 
     // refcorr168 #355: unmatched nested [[ol]] inside outer [[ul]][[li]] stays literal
@@ -1442,7 +1417,7 @@ fn wikidot_historical_explicit_list_and_crossed_collapsible_parity() {
     // refcorr94/refcorr95 live-verified controls:
     assert_eq!(
         render_wikidot("before [[ul]][[li]]a[[/li]][[/ul]]"),
-        "<p>before</p><ul>\n<li>a</li>\n</ul>",
+        "before<ul>\n<li>a</li>\n</ul><br />\n",
     );
     assert_eq!(
         render_wikidot(
@@ -1454,15 +1429,13 @@ fn wikidot_historical_explicit_list_and_crossed_collapsible_parity() {
 
 #[test]
 fn wikidot_refcorr170_explicit_list_parity() {
-    // refcorr170 #360: mid-line prose before scored [[ul_]] at EOF stays bare;
-    // unscored [[ul]] control wraps in <p>.
     assert_eq!(
         render_wikidot("pre [[ul_]]\n[[li]]a[[/li]]\n[[/ul]]"),
         "pre<ul>\n<li>a</li>\n</ul>",
     );
     assert_eq!(
         render_wikidot("before [[ul]][[li]]a[[/li]][[/ul]]"),
-        "<p>before</p><ul>\n<li>a</li>\n</ul>",
+        "before<ul>\n<li>a</li>\n</ul><br />\n",
     );
 
     // refcorr170 #361: blockquote pipe table inside scored [[ul_]] omits spurious <br />.
@@ -1902,7 +1875,7 @@ fn wikidot_refcorr100_to_110_explicit_list_parity() {
     // refcorr102::lead_then_code_block
     assert_eq!(
         render("**[[ul]]\n[[li]]\na\n\n[[code]]\nk\n[[/code]]\n[[/li]]\n[[/ul]]**"),
-        "**<ul>\n<li>a<div class=\"code\">\n<pre><code>k</code></pre></div><br /></li>\n</ul>\n**"
+        "<p>**</p><ul>\n<li>a<div class=\"code\">\n<pre><code>k</code></pre></div><br /></li>\n</ul>\n**"
     );
     // refcorr102::p04_explist_unified_normalizer_quirks
     assert_eq!(
@@ -4220,7 +4193,7 @@ fn wikidot_scored_div_loose_tail_heading_break_and_deflist_tail() {
         "[[ul]]\n[[li]] one\n> quoted\n: term : def\ncontinued\n[[/li]]\n[[/ul]]\n",
     );
     assert!(
-        deflist_tail.contains("<p>continued<br /></p>\n</li>"),
+        deflist_tail.contains("</dl>\ncontinued<br /></li>"),
         "deflist_tail={deflist_tail}"
     );
 }
@@ -4262,5 +4235,439 @@ fn wikidot_scored_list_blank_line_deflist_stays_literal() {
     assert_eq!(
         ul_with_para,
         "<ul>\n<li>a</li>\n</ul>\n: term : def<p>tail</p>"
+    );
+}
+
+#[test]
+fn list_definition_terminator_precedes_table_matching() {
+    for (tag, gap, table) in [
+        ("ul", "\n", false),
+        ("ul", "\n\n", true),
+        ("ol_", "\n\n", false),
+        ("ul_", " \n", true),
+    ] {
+        let close = tag.trim_end_matches('_');
+        let source = format!(
+            "[[table]]\n[[row]][[cell]]\n[[{tag}]]\n[[li]]値\n: term : definition[[/li]]\n[[/{close}]]{gap}[[/cell]][[/row]]\n[[/table]]"
+        );
+        let html = render_wikidot(&source);
+        assert_eq!(html.starts_with("<table>"), table, "{html}");
+        assert!(html.contains("<dd>definition</dd>"), "{html}");
+        if !table {
+            assert!(html.contains("[[/cell]][[/row]]"), "{html}");
+            assert!(html.ends_with("<p>[[/table]]</p>"), "{html}");
+        }
+    }
+    for (prefix, suffix, expected) in [
+        (
+            "[[table]]\n[[row]][[cell]]",
+            "[[/cell]]\n[[/row]]\n[[/table]]",
+            "<p>[[/row]]<br />",
+        ),
+        (
+            "[[table]]\n[[row]][[cell]]",
+            "[[/cell]]\n[[/row]]\n[[row]][[cell]]次[[/cell]][[/row]]\n[[/table]]",
+            "[[/row]]<br />",
+        ),
+        ("[[table]]", "[[/table]]", "<p>[[table]]<br /></p>"),
+        ("", "\n[[/cell]]\n\nend", "<p>[[/cell]]</p>"),
+    ] {
+        let html = render_wikidot(&format!(
+            "{prefix}\n[[ol]]\n[[li]]lead\n> : key : value[[/li]]\n[[/ol]]\n{suffix}"
+        ));
+        assert!(html.contains(expected), "{html}");
+    }
+}
+
+#[test]
+fn list_pipe_row_closes_only_on_an_authored_newline() {
+    for gap in ["\n", "\n\n"] {
+        let html = render_wikidot(&format!(
+            "[[ul]]\n[[li]]head\n[[ol_]]\n[[li]]row\n|| value ||{gap}[[/li]]\n[[/ol]]\n[[/li]]\n[[li]]sibling[[/li]]\n[[/ul]]"
+        ));
+        assert!(html.contains("<td>value</td>"), "{html}");
+        assert!(html.contains("<li>sibling</li>"), "{html}");
+    }
+    for (head, tail) in [("ul", "\njoined\n\nnext"), ("ul_", "\n\njoined")] {
+        let html = render_wikidot(&format!(
+            "[[{head}]][[li]]first[[/li]][[li]]second\n|| x ||[[/li]][[/ul]]{tail}"
+        ));
+        assert!(html.contains("<td>x</td>"), "{html}");
+        assert!(!html.contains("joined"), "{html}");
+        assert!(!html.contains("</ul>"), "{html}");
+    }
+    let html = render_wikidot(
+        "[[ol]][[li]]first[[/li]][[li_]]\n|| row ||\n[[/li]][[li]]last[[/li]][[/ol]]\n\ntail",
+    );
+    assert!(html.contains("<p>[[/li]]</p>"), "{html}");
+}
+
+#[test]
+fn list_crossing_container_closers() {
+    for block in ["div", "note", "collapsible"] {
+        let html = render_wikidot(&format!(
+            "[[{block}]]\n[[ul]][[li]][[{block}]]first[[/{block}]][[/li]][[li]]other[[/li]][[/ul]]\n[[/{block}]]\n\nlast"
+        ));
+        assert!(html.contains("<li>other</li>"), "{html}");
+        assert!(html.contains(&format!("</ul>\n[[/{block}]]")), "{html}");
+    }
+    for list in ["ul", "ol_"] {
+        let html = render_wikidot(&format!(
+            "[[div]]\n[[{list}]][[li]]a[[/div]]\n|| cell ||\n[[/li]][[/{}]]\n[[/div]]\n\nlast",
+            list.trim_end_matches('_')
+        ));
+        assert!(html.contains("<p>[[/div]]</p>"), "{html}");
+    }
+    let html = render_wikidot(
+        "[[div]]\n[[ol]][[li]]a\n[[/div]]\nremaining[[/li]]\n[[/ol]]\n[[/div]]\n\nend",
+    );
+    assert!(html.contains("remaining<ul>"), "{html}");
+}
+
+#[test]
+fn list_footnote_paragraph_ends() {
+    let html = render_wikidot(
+        "a[[footnote]]first\n\n[[ul]]\n[[li]]one\n\ntwo\n\nthree[[/li]]\n[[/ul]][[/footnote]]",
+    );
+    assert!(html.contains("<p>two</p>"), "{html}");
+    assert!(!html.contains("<p>three"), "{html}");
+    let html = render_wikidot(
+        "a[[footnote]][[ul]]\n[[li]]one[[/li]]\n[[/ul]]\n[[ul]]\n[[li]]two[[/li]]\n[[/ul]][[/footnote]]",
+    );
+    assert_eq!(html.matches("<ul>").count(), 2, "{html}");
+    let html = render_wikidot(
+        "a[[footnote]]lead\n\n[[ul]]\n[[li]]one\n\ntwo[[/li]]\n[[/ul]]\n: key : value[[/footnote]]",
+    );
+    assert!(!html.contains("<p>: key"), "{html}");
+    let html = render_wikidot(
+        "[[ol]]\n[[li]]head\n\ntail[[footnote]]n[[/footnote]][[/li]]\n[[/ol]][[footnoteblock]]",
+    );
+    assert!(!html.contains("</ol><br"), "{html}");
+}
+
+#[test]
+fn list_crossing_tail_blank_gates_and_scored_tail_blank() {
+    assert_eq!(
+        render_wikidot("[[div]]\n[[ol]][[li]]A\n[[/div]]\n\n[[/li]]\n[[/ol]]\n[[/div]]"),
+        "<div><ol>\n<li>A</li>\n</ol></div><p>[[/div]]</p>",
+    );
+    assert_eq!(
+        render_wikidot("[[div]]\n[[ol]][[li]]A\n[[/div]]\n[[/li]]\n[[/ol]]\n\n[[/div]]"),
+        "<div><ol>\n<li>A</li>\n</ol></div><br />\n\n<p>[[/div]]</p>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[div]]\n[[ol]][[li]]A\n[[/div]]\n[[/li]]\n[[/ol]]\n\nx\n[[/div]]"
+        ),
+        "<div><ol>\n<li>A</li>\n</ol></div><br />\n<ul>\n<li style=\"list-style: none\"><br />\nx<br />\n[[/div]]\n",
+    );
+    assert_eq!(
+        render_wikidot("[[div]]\n[[ol]][[li]]A\n[[/div]]\n\n[[/ol]]\n[[/div]]"),
+        "<div><ol>\n<li style=\"list-style: none\">[[li]]A</li>\n</ol></div><ul>\n<li style=\"list-style: none\">[[/div]]\n",
+    );
+    assert_eq!(
+        render_wikidot("[[div]]\n[[ol_]]\n[[li]]x[[/div]]\n[[/li]]\n[[/ol]]\n\nxtail"),
+        "<div><ol>\n<li>x</li>\n</ol></div><br />\n<ul>\n<li style=\"list-style: none\">xtail\n",
+    );
+    assert_eq!(
+        render_wikidot("[[div]]\n[[ol]]\n[[li]]x[[/div]]\n[[/li]]\n[[/ol]]\n\nxtail"),
+        "<div><ol>\n<li>x</li>\n</ol></div><br />\n<ul>\n<li style=\"list-style: none\"><br />\nxtail\n",
+    );
+}
+
+#[test]
+fn list_nested_literal_scored_li_collapses_blank() {
+    for (open, close, tail) in [("ul_", "ul", ""), ("ul", "ul", "<br />\n")] {
+        assert_eq!(
+            render_wikidot(&format!(
+                "[[{open}]]\n[[li]]a [[ol]][[li]]sub1[[/li]][[li_]]sub2\n\nafter[[/li]][[/ol]][[/li]]\n[[/{close}]]"
+            )),
+            format!(
+                "<ul>\n<li>a\n<ol>\n<li>sub1[[li_]]sub2after</li>\n</ol>\n[[/li]]</li>\n</ul>{tail}"
+            ),
+        );
+    }
+}
+
+#[test]
+fn list_scored_literal_li_pairing_inside_containers() {
+    for (block, rendered) in [
+        (
+            "div",
+            "<div><ol>\n<li style=\"list-style: none\">[[li_]]k[[/li_]]<br />\n[[/ol_]]</li>\n</ol></div>",
+        ),
+        (
+            "note",
+            "<div class=\"wiki-note\"><ol>\n<li style=\"list-style: none\">[[li_]]k[[/li_]]<br />\n[[/ol_]]</li>\n</ol></div>",
+        ),
+    ] {
+        let html = render_wikidot(&format!(
+            "[[ul]]\n[[li]]\n[[{block}]]\n[[ol_]]\n[[li_]]k[[/li_]]\n[[/ol_]]\n[[/{block}]]\n[[/li]]\n[[/ul]]\n[[ul]]\n[[li]]\ny\n[[/li]]\n[[/ul]]"
+        ));
+        assert_eq!(
+            html,
+            format!(
+                "<ul>\n<li>{rendered}<br /></li>\n<li style=\"list-style: none\">[[ul]]</li>\n<li>y<br /></li>\n</ul><br />\n"
+            ),
+            "{block}",
+        );
+    }
+}
+
+#[test]
+fn list_scored_div_empty_nested_div_and_adjacent_tables() {
+    let base = concat!(
+        "[[div_ class=\"colmod-block\"]]\n",
+        "[[ul]][[li class=\"folded\"]][[div class=\"colmod-link-top\"]]\n",
+        "[[/div]][[/div]]\n",
+    );
+    let table = concat!(
+        "||~ Anomaly Class ||\n",
+        "|| Astaroth ||\n",
+        "[[/li]][[/ul]]\n",
+        "[[/div]]",
+    );
+    let div_and_table = "<div class=\"colmod-block\"><ul>\n<li class=\"folded\"><div class=\"colmod-link-top\"></div></li>\n</ul></div>";
+    let table_html = "<table class=\"wiki-content-table\">\n<tr>\n<th>Anomaly Class</th>\n</tr>\n<tr>\n<td>Astaroth</td>\n</tr>\n</table><p>[[/div]]</p>";
+    assert_eq!(
+        render_wikidot(&format!("{base}{table}")),
+        format!("{div_and_table}<br />\n{table_html}"),
+    );
+    assert_eq!(
+        render_wikidot(&format!("{base}\n{table}")),
+        format!("{div_and_table}{table_html}"),
+    );
+}
+
+#[test]
+fn list_footnote_span_blockquote_table_peels_nested_break_spans() {
+    let html = render_wikidot(concat!(
+        "[[span]]\n[[note]]\nn[[footnote]]\n[[span]]\n[[ul]]\n[[li]]\n",
+        "> [[span]]\n> [[span]]\n> ||c||\n> [[/span]]\n> [[/span]]\n",
+        "[[/li]]\n[[/ul]]\n[[/span]]\n[[/footnote]]\n[[/note]]\n[[/span]]\n",
+        "[[footnoteblock]]",
+    ));
+    assert!(
+        html.contains(
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n</tr>\n</table><p><br />\n</p></blockquote>"
+        ),
+        "{html}",
+    );
+}
+
+#[test]
+fn list_flat_div_pair_inside_li_and_note_crossing_list() {
+    assert_eq!(
+        render_wikidot(concat!(
+            "[[div]]\n[[ul]]\n[[li]]\n[[table]]\n[[row]]\n",
+            "[[cell]]X[[/li]]\n[[/ul]]\n[[/cell]]\n[[/row]]\n[[/table]]\n[[/div]]",
+        )),
+        "<div><ul>\n<li><table>\n<tr>\n<td>X</td>\n</tr>\n</table></li>\n</ul></div>",
+    );
+    assert_eq!(
+        render_wikidot(concat!(
+            "[[ul]]\n[[li]]\n[[note]]\n[[ol_]]\n[[li]]k[[/li]]\n[[/ol_]]\n",
+            "[[/note]]\n[[/li]]\n[[/ul]]\n[[ul]]\n[[li]]\nq\n[[/li]]\n[[/ul]]",
+        )),
+        "<ul>\n<li><div class=\"wiki-note\"><ol>\n<li>k[[/ol_]]</li>\n</ol></div><br /></li>\n<li style=\"list-style: none\">[[ul]]</li>\n<li>q<br /></li>\n</ul><br />\n",
+    );
+}
+
+fn normalize_email_payload(html: &str) -> String {
+    const MARKER: &str = "<span class=\"wiki-email\">";
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find(MARKER) {
+        let payload_start = at + MARKER.len();
+        out.push_str(&rest[..payload_start]);
+        let Some(end) = rest[payload_start..].find("</span>") else {
+            rest = &rest[payload_start..];
+            break;
+        };
+        out.push_str("</span>");
+        rest = &rest[payload_start + end + "</span>".len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn list_lane_a_refcorr_parity_coverage_cases() {
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "refcorr360::refcorr360-cp19",
+            "Intro[[footnote]]a\n\n@@@@\n\nb[[/footnote]]\n\n[reader@example.org [[$fp$]]]",
+            "<p>Intro<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p><span class=\"wiki-email\"></span></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. a\n<p>b</p></div></div>",
+        ),
+        (
+            "refcorr363::refcorr363-dg28",
+            "[[span]]\n[[ul]][[li]]\n**[[ul]]\n[[li]]\n* i\n[[/li]]\n[[/ul]]**\n[[/li]][[/ul]]\n[[/span]]\n\n[reader@example.org [[$leadB$]]]",
+            "<span><br /></span><ul>\n<li><span>**</span>\n<ul>\n<li>\n<ul>\n<li><span>i</span></li>\n</ul>\n</li>\n</ul>\n<span>**<br /></span></li>\n</ul><p><span class=\"wiki-email\"></span></p>",
+        ),
+        (
+            "refcorr363::refcorr363-cq04",
+            "[[span]]left\n[[ol_]]\n[[li]]a\n----\nb[[/li]]\n[[/ol]]\n[[/span]]\n\n[reader@example.org [[$Lq$]]]",
+            "<p><span>left</span></p><ol>\n<li><span>a<br />\n<br /></span><hr>\n<p><span>b</span></p>\n</li>\n</ol><p><span class=\"wiki-email\"></span></p>",
+        ),
+        (
+            "refcorr363::refcorr363-di21",
+            "Top\n**[[ul]]\n[[li]]\n> i\n[[/li]]\n[[/ul]]**\nEnd\n\n[reader@example.org [[$nk$]]]",
+            "Top<br />\n**<ul>\n<li><blockquote><p>i</p></blockquote></li>\n</ul>\n**<br />\nEnd<p><span class=\"wiki-email\"></span></p>",
+        ),
+        (
+            "refcorr364::refcorr364-dn07",
+            "[[div]]\n[[ul]]\n[[li]]\nx\n[[span]]\n\n[[span]]\n+ h[[/div]]\n[[/span]]\n[[/span]]\n[[/li]]\n[[/ul]]\n[[/div]]\n\n[reader@example.org [[$cxm$]]]",
+            "<div><ul>\n<li>x<br />\n<span><br />\n<br /></span><h1 id=\"toc0\"><span><span>h</span></span></h1>\n<p><br />\n<br /></p>\n</li>\n</ul>\n[[/div]]<p><span class=\"wiki-email\"></span></p>",
+        ),
+        (
+            "refcorr364::refcorr364-dn09",
+            "[[div]]\n[[ul]]\n[[li]]\nx\n[[size 90%]]\n\n[[size 90%]]\n+ h[[/div]]\n[[/size]]\n[[/size]]\n[[/li]]\n[[/ul]]\n[[/div]]\n\n[reader@example.org [[$cxm$]]]",
+            "<div><ul>\n<li>x<br />\n<span style=\"font-size:90%;\"><br />\n<br /></span><h1 id=\"toc0\"><span style=\"font-size:90%;\"><span>h</span></span></h1>\n<p><br />\n<br /></p>\n</li>\n</ul>\n[[/div]]<p><span class=\"wiki-email\"></span></p>",
+        ),
+        (
+            "refcorr359::refcorr359-bw24",
+            "[[table]]\n[[ul_]]\n[[li]]a\n> : t : v[[/li]]\n[[/ul]]\n[[/table]]\n\n[reader@example.org [[$s$]]]",
+            "<p>[[table]]</p><ul>\n<li>a<blockquote><dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n</blockquote></li>\n</ul>\n[[/table]]<p><span class=\"wiki-email\"></span></p>",
+        ),
+        (
+            "refcorr352::refcorr352-aa08",
+            "[[ol]]\nloose\n: A : B\n[[li]]first[[/li]]\n[[li]]second[[/li]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+            "<ol>\n<li style=\"list-style: none\">loose<br />\n<dl>\n<dt>A</dt>\n<dd>B<ul>\n<li>first</li>\n<li>second</li>\n</ul></dd>\n</dl>\n</li>\n</ol><p><span class=\"wiki-email\"></span></p>",
+        ),
+        (
+            "refcorr359::refcorr359-bo30",
+            "[[table]]\n[[row]][[cell]]\n[[ul_]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]]\n[[/cell]]\n\n[[/row]]\n[[/table]]",
+            "[[table]]<br />\n[[row]][[cell]]<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\n[[/cell]]<p>[[/row]]<br />\n[[/table]]</p>",
+        ),
+        (
+            "refcorr352::refcorr352-w01",
+            "[[div]][[ul]][[li]]check[[/li]][[/div]][[/ul]]",
+            "[[div]]<ul>\n<li>check[[/div]]</li>\n</ul><br />\n",
+        ),
+        (
+            "refcorr352::refcorr352-ab08",
+            "[[div]][[ul]][[li]]a[[/li]][[/div]][[/ul]]\n\nNOTE_MARKER",
+            "<p>[[div]]</p><ul>\n<li>a[[/div]]</li>\n</ul><br />\nNOTE_MARKER",
+        ),
+        (
+            "refcorr364::refcorr364-dr01",
+            "[[div_ class=\"colmod-block\"]]\n[[ul]][[li class=\"folded\"]][[ul]]_[[/ul]][[div class=\"colmod-link-top\"]]\n[[/div]][[/div]]\n[[=]]\n||~ Anomaly Class ||\n|| Astaroth ||\n[[/=]]\n[[/li]][[/ul]]\n[[/div]]",
+            "<div class=\"colmod-block\"><ul>\n<li class=\"folded\">\n<ul>\n<li style=\"list-style: none\">_</li>\n</ul>\n<div class=\"colmod-link-top\"></div></li>\n</ul></div><br />\n<div style=\"text-align: center;\"><table class=\"wiki-content-table\">\n<tr>\n<th>Anomaly Class</th>\n</tr>\n<tr>\n<td>Astaroth</td>\n</tr>\n</table></div><br />\n[[/div]]",
+        ),
+        (
+            "refcorr365::refcorr365-dr03",
+            "[[div_ class=\"colmod-block\"]]\n[[ul]][[li class=\"folded\"]][[ul]]_[[/ul]][[div class=\"colmod-link-top\"]]\n[[/div]][[/div]]\n||~ Anomaly Class ||\n|| Astaroth ||\n[[/li]][[/ul]]\n[[/div]]",
+            "<div class=\"colmod-block\"><ul>\n<li class=\"folded\">\n<ul>\n<li style=\"list-style: none\">_</li>\n</ul>\n<div class=\"colmod-link-top\"></div></li>\n</ul></div><br />\n<table class=\"wiki-content-table\">\n<tr>\n<th>Anomaly Class</th>\n</tr>\n<tr>\n<td>Astaroth</td>\n</tr>\n</table><p>[[/div]]</p>",
+        ),
+        (
+            "refcorr365::refcorr365-dw17",
+            "[[ul_]]x\n|| x ||\n[[li]]y[[/li]][[/ul]]\n\n[reader@example.org [[$st$]]]",
+            "<ul>\n<li style=\"list-style: none\">x<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>x</td>\n</tr>\n</table>\n",
+        ),
+        (
+            "refcorr352::refcorr352-ab03",
+            "* [[ol]]\n\n[[/ul]]",
+            "<ul>\n<li style=\"list-style: none\"><br />\n\n",
+        ),
+        (
+            "refcorr352::refcorr352-ab01",
+            "* [[ol class=\"empty\"]]\n[[/ul]]",
+            "<ul>\n<li>\n<ol class=\"empty\">\n</ol>\n</li>\n</ul><ul>\n<li style=\"list-style: none\"><br />\n\n",
+        ),
+        (
+            "refcorr352::refcorr352-q03",
+            "[[ol]]\n[[li]]@@@@ @@@@[[/li]]\n[[li]][[size 107%]][[/size]] [[span]][[/span]][[/li]]\n[[/ol]]\n\n[reader@example.org [[$g$]]]",
+            "<ol>\n<li></li>\n<li></li>\n</ol><br />\n<span class=\"wiki-email\"></span>",
+        ),
+        (
+            "refcorr365::refcorr365-dt24",
+            "[[ul_]][[li]]0[[/li]][[li_]]text\n|| h ||[[/li]][[/ul]]\n|| second ||\n\n[reader@example.org [[$tli$]]]",
+            "<ul>\n<li>0[[li_]]text<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>h</td>\n<td>[[/li]]</td>\n<td>second</td>\n</tr>\n</table>\n<p><span class=\"wiki-email\"></span></p>",
+        ),
+        (
+            "refcorr365::refcorr365-dt13",
+            "[[ul]][[li]]0[[/li]][[li]]text\n|| h ||[[/li]][[/ul]]\n\n[reader@example.org [[$tli$]]]",
+            "<ul>\n<li>0</li>\n<li>text<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>h</td>\n</tr>\n</table>\n<p><span class=\"wiki-email\"></span></p>",
+        ),
+        (
+            "refcorr365::refcorr365-dt22",
+            "[[ul_]][[li]]0[[/li]][[li_]]text\n|| h ||[[/li]][[/ul]]\nthen\n\n[reader@example.org [[$tli$]]]",
+            "<ul>\n<li>0[[li_]]text<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>h</td>\n</tr>\n</table>\n<p><span class=\"wiki-email\"></span></p>",
+        ),
+        (
+            "refcorr352::refcorr352-r17",
+            "[[ul]]\nx\n> q\n: K : V\n[[li]]fin[[/li]]\n[[/ul]]",
+            "<ul>\n<li style=\"list-style: none\">x<blockquote><p>q</p></blockquote><dl>\n<dt>K</dt>\n<dd>V<ul>\n<li>fin</li>\n</ul></dd>\n</dl>\n\n",
+        ),
+        (
+            "refcorr352::refcorr352-w13",
+            "[[ul_]]\nintro\n> text\n: q : w\n[[li]]item\n\nmore[[/li]]\n[[/ul]]",
+            "<ul>\n<li style=\"list-style: none\">intro<blockquote><p>text</p></blockquote><dl>\n<dt>q</dt>\n<dd>w<ul>\n<li>item</li>\n</ul></dd>\n</dl>\nmore</li>\n</ul>",
+        ),
+        (
+            "refcorr352::refcorr352-r18",
+            "[[ul_]]\nx\n> q\n: K : V\n[[li]]fin[[/li]]\n[[/ul]]\nnext",
+            "<ul>\n<li style=\"list-style: none\">x<blockquote><p>q</p></blockquote><dl>\n<dt>K</dt>\n<dd>V<ul>\n<li>fin</li>\n</ul>\nnext</dd>\n</dl>\n\n",
+        ),
+        (
+            "refcorr352::refcorr352-s09",
+            "[[ol]]\nlead\n: K : V\n[[li]]fin[[/li]]\n[[/ol]]",
+            "<ol>\n<li style=\"list-style: none\">lead<br />\n<dl>\n<dt>K</dt>\n<dd>V<ul>\n<li>fin</li>\n</ul></dd>\n</dl>\n</li>\n</ol>",
+        ),
+        (
+            "refcorr352::refcorr352-d18",
+            "[[ol_]]\nx\n> quoted\n: word : def\n\n: term : again\n[[/ol]]",
+            "<ol>\n<li style=\"list-style: none\">x<blockquote><p>quoted</p></blockquote>\n<p>: word : def</p>\n: term : again</li>\n</ol>",
+        ),
+        (
+            "refcorr352::refcorr352-af14",
+            "**[[ul]]\n[[li]]\n||col\n----\nline||\n[[/li]]\n[[/ul]]**",
+            "<p>**</p><ul>\n<li>||col<hr>\n<p>line||<br /></p>\n</li>\n</ul>\n**",
+        ),
+        (
+            "refcorr352::refcorr352-ab02",
+            "* [[ul]]\n[[/ol]]",
+            "<br />\n",
+        ),
+        (
+            "refcorr352::refcorr352-ac20",
+            "* [[ol_]]\n[[li]]one[[/li]]\n[[/ul]]",
+            "<ul>\n<li>one</li>\n",
+        ),
+        (
+            "refcorr352::refcorr352-ad01",
+            "* [[ol]]\nloose\n[[/ol]]",
+            "loose<ul>\n<li style=\"list-style: none\"><br />\n\n",
+        ),
+        (
+            "refcorr352::refcorr352-ae11",
+            "* [[ol]]\nbegin\n\nloose end\n\n[[/ol]]",
+            "<p>begin</p>\nloose end<ul>\n<li style=\"list-style: none\"><br />\n\n",
+        ),
+        (
+            "refcorr352::refcorr352-ac03",
+            "start\n[[ul]][[li]]\n|| header ||\n|| data ||\n[[/li]][[/ul]]",
+            "start<br />\n<ul>\n<li>|| header ||<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>data</td>\n</tr>\n</table></li>\n</ul><br />\n",
+        ),
+        (
+            "refcorr365::refcorr365-dv25",
+            "|| bracket ||\n[[ul_]][[li]]text\n\n|| h ||\n\ntail[[/li]][[/ul]]\nend\n\n[reader@example.org [[$lo$]]]",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>bracket</td>\n</tr>\n</table><table class=\"wiki-content-table\">\n<tr>\n<td>h</td>\n</tr>\n</table><p>tail end</p><p><span class=\"wiki-email\"></span></p>",
+        ),
+    ];
+    for (name, source, expected) in cases {
+        assert_eq!(
+            &normalize_email_payload(&render_wikidot(source)),
+            expected,
+            "{name}",
+        );
+    }
+}
+
+#[test]
+fn list_lane_a_note_crossed_list_eof_follower_parity() {
+    assert_eq!(
+        render_wikidot("[[note]]\n[[ul]]\n[[/note]]\n[[/li]]\n[[/ul]]x"),
+        "<div class=\"wiki-note\"></div><br />\n[[/li]]x",
     );
 }

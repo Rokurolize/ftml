@@ -771,6 +771,7 @@ where
                     footnote::merge_wikidot_split_inline_marker_paragraphs(footnote);
                     footnote::repair_wikidot_literal_real_div_geometry(footnote);
                     footnote::repair_wikidot_blank_footnote_spans(footnote);
+                    footnote::drop_empty_raw_separator(footnote);
                 }
                 for footnote in &mut footnotes {
                     footnote::drop_empty_footnote_list_items_deep(footnote);
@@ -786,6 +787,15 @@ where
                 {
                     if !lowered_bibliographies.get(index).copied().unwrap_or(false) {
                         inline_scope::lower_wikidot_bibliography_scopes(bibliography);
+                    }
+                }
+                inline_scope::strip_wikidot_scored_list_markers(&mut elements);
+                for footnote in &mut footnotes {
+                    inline_scope::strip_wikidot_scored_list_markers(footnote);
+                }
+                for bibliography in bibliographies.slice_mut() {
+                    for (_, items) in bibliography.slice_mut() {
+                        inline_scope::strip_wikidot_scored_list_markers(items);
                     }
                 }
                 let features = inline_scope::scan_tree_features(&elements);

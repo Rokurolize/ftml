@@ -1486,12 +1486,11 @@ fn wikidot_mid_list_table_swallow_target(
         idx
     };
     let mut pos = skip_ws(start);
-    let mut had_nl_before_li_close = false;
+    let terminated = source[..start].ends_with('\n') || source[start..pos].contains('\n');
+    let has_item_close = source[pos..].starts_with("[[/li]]");
     if let Some((inner, after_li_close)) = bracket_inner(source, pos)
         && tag_word(inner).eq_ignore_ascii_case("/li")
     {
-        had_nl_before_li_close =
-            source[..start].ends_with('\n') || source[start..pos].contains('\n');
         pos = skip_ws(after_li_close);
     } else if !allow_missing_li_close {
         return None;
@@ -1510,19 +1509,17 @@ fn wikidot_mid_list_table_swallow_target(
     }
     let (inner, after_next_li) = bracket_inner(source, pos)?;
     let raw_next_word = tag_word(inner);
+    if terminated
+        && (enclosing_lists_closed > 0
+            || has_item_close && raw_next_word.eq_ignore_ascii_case("li")
+            || !has_item_close && raw_next_word.eq_ignore_ascii_case("li_"))
+    {
+        return None;
+    }
     let next_word = raw_next_word.trim_end_matches('_');
     if !next_word.eq_ignore_ascii_case("li") {
         return None;
     }
-    if !allow_missing_li_close
-        && had_nl_before_li_close
-        && enclosing_lists_closed == 0
-        && raw_next_word.eq_ignore_ascii_case("li")
-    {
-        return None;
-    }
-    // Scan balanced [[ul]]/[[ol]] ... [[/ul]]/[[/ol]] to find the closing
-    // tag of the list that owns this sibling [[li]].
     let mut depth = 1usize;
     let mut scan = after_next_li;
     while scan < bytes.len() {
@@ -1980,6 +1977,11 @@ pub(crate) fn wikidot_simple_table_markers_literal_on_line_after_explicit_li(
     if parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem
         && parser.wikidot_li_collect_head().is_none()
         && wikidot_current_explicit_list_is_scored(parser)
+        && text[..line_start]
+            .lines()
+            .rev()
+            .find(|line| !line.starts_with("||"))
+            .is_some_and(|line| line.starts_with("[[li_]]"))
         && wikidot_is_trailing_scored_loose_pipe_run(text, line_start)
     {
         return true;
@@ -2020,8 +2022,11 @@ pub(crate) fn wikidot_simple_table_markers_literal_on_line_after_explicit_li(
         {
             return true;
         }
+
         let explicit_marker = (!prev_has_trailing_ws
-            && is_wikidot_explicit_list_opener_line(&lower))
+            && (is_wikidot_explicit_list_opener_line(&lower)
+                || lower.ends_with("[[li]]")
+                    && (lower.contains("[[ul]]") || lower.contains("[[ol]]"))))
             || closes_scored_anchor;
         return explicit_marker
             && parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem;
@@ -2919,6 +2924,37 @@ fn finish_wikidot_swallow_li_blank_tail<'r, 't>(
     let has_trailing_after_list = source
         .get(close_end..)
         .is_some_and(|rest| !rest.trim().is_empty());
+    if saw_nested_table
+        && !has_remaining_lis
+        && !tail_elements.is_empty()
+        && source[close_end..]
+            .trim_start()
+            .starts_with(char::is_alphanumeric)
+        && parser.full_text().inner()[close_end..].starts_with('\n')
+        && !parser.full_text().inner()[close_end..].starts_with("\n\n")
+    {
+        while parser.current().token != Token::InputEnd
+            && parser.current().span.start < close_end
+        {
+            parser.step()?;
+        }
+        parser.step()?;
+        tail_elements.push(text!(" "));
+        while !matches!(
+            parser.current().token,
+            Token::InputEnd | Token::ParagraphBreak | Token::LineBreak
+        ) {
+            let consumed = crate::parsing::consume::consume(parser)?;
+            errors.extend(consumed.errors);
+            tail_elements.extend(consumed.item);
+        }
+        out.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            tail_elements,
+            AttributeMap::new(),
+        )));
+        return ok!(false; out, errors);
+    }
     if !tail_elements.is_empty() {
         if has_remaining_lis && has_trailing_after_list && !saw_nested_table {
             out.push(Element::Container(Container::new(

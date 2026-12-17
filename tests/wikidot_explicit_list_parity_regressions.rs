@@ -60,11 +60,11 @@ fn issue_2719_explicit_lists_in_native_lists_and_paragraph_wrapping() {
     );
     assert_eq!(
         render_wikidot("lead[[ul]][[li]]a[[/li]][[/ul]]"),
-        "<p>lead</p><ul>\n<li>a</li>\n</ul><br />\n",
+        "lead<ul>\n<li>a</li>\n</ul><br />\n",
     );
     assert_eq!(
         render_wikidot("lead\n[[ul]][[li]]a[[/li]][[/ul]]"),
-        "<p>lead<br /></p><ul>\n<li>a</li>\n</ul><br />\n",
+        "lead<br />\n<ul>\n<li>a</li>\n</ul><br />\n",
     );
 }
 

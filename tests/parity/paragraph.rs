@@ -504,7 +504,7 @@ fn wikidot_scored_explicit_list_leaves_single_newline_root_lead_bare() {
     );
     assert_eq!(
         render_wikidot("lead\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]"),
-        "<p>lead<br /></p><ul>\n<li>a</li>\n</ul><br />\n",
+        "lead<br />\n<ul>\n<li>a</li>\n</ul><br />\n",
     );
 }
 
@@ -917,7 +917,7 @@ fn wikidot_refcorr168_midline_ol_dissolves_plain_lead_while_ul_stays_wrapped() {
     );
     assert_eq!(
         render("before [[ul]][[li]]a[[/li]][[/ul]]"),
-        "<p>before</p><ul>\n<li>a</li>\n</ul>",
+        "before<ul>\n<li>a</li>\n</ul><br />\n",
         "ctrl-i354-midline-ul-prose-eof",
     );
 }

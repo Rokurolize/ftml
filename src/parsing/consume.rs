@@ -3457,16 +3457,23 @@ fn wikidot_crossed_ol_tail_shell<'t>(
 
 fn wikidot_crossed_ol_tail_remainder<'r, 't>(
     parser: &mut Parser<'r, 't>,
+    skip_leading_blank: bool,
 ) -> Result<(Vec<Element<'t>>, Vec<ParseError>), ParseError>
 where
     'r: 't,
 {
     let mut item: Vec<Element<'t>> = Vec::new();
     let mut errors: Vec<ParseError> = Vec::new();
+    let mut at_start = true;
     loop {
         match parser.current().token {
             Token::InputEnd => break,
             Token::ParagraphBreak => {
+                if skip_leading_blank && at_start {
+                    parser.step()?;
+                    continue;
+                }
+                at_start = false;
                 item.push(Element::LineBreak);
                 parser.step()?;
             }
@@ -3620,6 +3627,23 @@ where
     matches!((last_block_open, last_list_open), (Some(b), Some(l)) if b < l)
 }
 
+fn tail_ol_shell_suppressed<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+    if parser.wikidot_li_cross_tail_pre_li_gap() {
+        return true;
+    }
+    if parser.wikidot_li_cross_tail_post_list_blank() {
+        let rest = parser
+            .full_text()
+            .inner()
+            .get(parser.current().span.start..)
+            .unwrap_or("");
+        return rest
+            .trim_start_matches([' ', '\t', '\r', '\n'])
+            .starts_with("[[/");
+    }
+    false
+}
+
 fn try_consume_wikidot_li_cross_redundant_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Option<ParseResult<'r, 't, Elements<'t>>> {
@@ -3704,7 +3728,17 @@ fn try_consume_wikidot_li_cross_redundant_close<'r, 't>(
         )));
     }
     if is_tail_ol {
-        match wikidot_crossed_ol_tail_remainder(parser) {
+        if tail_ol_shell_suppressed(parser) {
+            return Some(Ok(crate::parsing::ParseSuccess::new(
+                Elements::None,
+                Vec::new(),
+                true,
+            )));
+        }
+        match wikidot_crossed_ol_tail_remainder(
+            parser,
+            parser.wikidot_li_cross_tail_list_scored(),
+        ) {
             Ok((item, errors)) => {
                 // g10res: a remainder running to EOF stays unclosed (live
                 // emits no `</li></ul>`); a block/paired-close-terminated

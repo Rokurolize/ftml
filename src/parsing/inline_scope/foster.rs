@@ -12,11 +12,38 @@ pub(super) fn splice_wikidot_foster<'t>(elements: &mut Vec<Element<'t>>) {
     let mut spliced = Vec::with_capacity(elements.len());
     for element in elements.drain(..) {
         match element {
-            Element::Partial(PartialElement::WikidotFoster(tail)) => spliced.extend(tail),
+            Element::Partial(PartialElement::WikidotFoster(mut tail)) => {
+                trim_fostered_list_item_spaces(&mut tail);
+                spliced.extend(tail);
+            }
             element => spliced.push(element),
         }
     }
     *elements = spliced;
+}
+
+fn trim_fostered_list_item_spaces(elements: &mut Vec<Element<'_>>) {
+    for element in elements.iter_mut() {
+        if let Element::List { items, .. } = element {
+            for item in items {
+                if let ListItem::Elements { elements, .. } = item {
+                    while let Some(Element::Text(text)) = elements.last_mut() {
+                        let trimmed = text.trim_end_matches([' ', '\t']);
+                        if trimmed.len() == text.len() {
+                            break;
+                        }
+                        if trimmed.is_empty() {
+                            elements.pop();
+                        } else {
+                            *text = Cow::Owned(trimmed.to_owned());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        visit_children_mut(element, &mut trim_fostered_list_item_spaces);
+    }
 }
 
 pub(super) fn format_fosters_into_explicit_list(ctype: ContainerType) -> bool {
@@ -244,4 +271,44 @@ pub(super) fn lower_foster<'t>(
     bib: &mut Option<BibliographyLowering<'_, 't>>,
 ) {
     lower_cell_like_inner(elements, valid, ordinal, active, bib, true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tree::{AttributeMap, ListItem, ListType};
+    use std::borrow::Cow;
+
+    #[test]
+    fn trim_fostered_list_item_spaces_trims_text_and_skips_nested_items() {
+        let mut elements = vec![Element::List {
+            ltype: ListType::Bullet,
+            items: vec![
+                ListItem::Elements {
+                    elements: vec![Element::Text(Cow::Owned("value  ".to_owned()))],
+                    attributes: AttributeMap::new(),
+                },
+                ListItem::SubList {
+                    element: Box::new(Element::LineBreak),
+                },
+            ],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }];
+        trim_fostered_list_item_spaces(&mut elements);
+        assert!(matches!(
+            &elements[0],
+            Element::List { items, .. }
+                if matches!(
+                    &items[0],
+                    ListItem::Elements { elements, .. }
+                        if matches!(
+                            elements.as_slice(),
+                            [Element::Text(text)] if text.as_ref() == "value"
+                        )
+                )
+        ));
+    }
 }

@@ -390,7 +390,7 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
             wikidot_prev_sibling_is_table,
         )
     {
-        tag.contents(elements);
+        tag.inner(|ctx| render_peeled_break_only_spans(ctx, elements));
     } else if id_span_wrapper_div
         && let Some(id_span) = wikidot_nested_empty_id_span(container.elements())
     {
@@ -473,6 +473,18 @@ fn wikidot_break_only_span_tree(element: &Element<'_>) -> bool {
             matches!(child, Element::LineBreak | Element::LineBreaks(_))
                 || wikidot_break_only_span_tree(child)
         })
+}
+
+fn render_peeled_break_only_spans(ctx: &mut HtmlContext, elements: &[Element]) {
+    for element in elements {
+        if let Element::Container(container) = element
+            && container.ctype() == ContainerType::Span
+        {
+            render_peeled_break_only_spans(ctx, container.elements());
+            continue;
+        }
+        render_elements(ctx, std::slice::from_ref(element));
+    }
 }
 
 fn wikidot_nested_empty_id_span<'a, 't>(

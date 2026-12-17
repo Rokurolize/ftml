@@ -1170,11 +1170,6 @@ fn normalize_sequence_children<'t>(elements: &mut Vec<Element<'t>>) {
         normalized.push(element);
         index += 1;
     }
-    for element in normalized.iter_mut() {
-        if let Element::List { attributes, .. } = element {
-            attributes.remove(WIKIDOT_LIST_SCORED_NO_BLANK_MARKER);
-        }
-    }
     *elements = normalized;
 }
 

@@ -322,6 +322,8 @@ pub(crate) struct WikidotLiCrossScan {
     /// Whether any literal content (non-whitespace, non-closer token) appeared
     /// between the crossed breach closer and the swallowed tail list closer.
     pub(crate) tail_has_content: bool,
+    pub(crate) tail_breach_gap: bool,
+    pub(crate) tail_list_scored: bool,
 }
 
 #[derive(Debug, Clone, Default)]

@@ -84,19 +84,6 @@ pub(super) fn wikidot_current_explicit_list_is_upper(parser: &Parser<'_, '_>) ->
         .unwrap_or(false)
 }
 
-pub(super) fn wikidot_any_enclosing_explicit_list_is_upper(
-    parser: &Parser<'_, '_>,
-) -> bool {
-    parser
-        .shared
-        .store
-        .cursor
-        .borrow()
-        .wikidot_explicit_list_upper_stack
-        .iter()
-        .any(|&upper| upper)
-}
-
 pub(super) fn wikidot_enclosing_explicit_list_is_upper(parser: &Parser<'_, '_>) -> bool {
     let cursor = parser.shared.store.cursor.borrow();
     let stack = &cursor.wikidot_explicit_list_upper_stack;
@@ -332,7 +319,8 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
         }
         found
     };
-    let should_neutralize = after_is_padding || subsequent_li;
+    let should_neutralize =
+        after_is_padding && (!subsequent_li || !list_source.contains("\n\n"));
     if !should_neutralize {
         return;
     }
@@ -374,14 +362,25 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
             if idx == dl_idx
                 && let Element::DefinitionList(dl_items) = el
             {
+                let count = dl_items.len();
                 for (i, dl_item) in dl_items.into_iter().enumerate() {
-                    if i > 0 {
+                    let separated = list_source.contains("\n\n: ");
+                    if i > 0 && !separated {
                         out.push(Element::LineBreak);
                     }
+                    let start = out.len();
                     out.push(text!(": "));
                     out.extend(dl_item.key_elements);
                     out.push(text!(" : "));
                     out.extend(dl_item.value_elements);
+                    if separated && i + 1 < count {
+                        let run = out.split_off(start);
+                        out.push(Element::Container(Container::new(
+                            ContainerType::Paragraph,
+                            run,
+                            AttributeMap::new(),
+                        )));
+                    }
                 }
                 continue;
             }
@@ -1109,6 +1108,7 @@ pub(super) fn apply_wikidot_scored_trailing_unwrap(
                 continue;
             }
             if let Some(ListItem::Elements { elements, .. }) = items.get_mut(idx) {
+                if elements.iter().any(|el| matches!(el, Element::DefinitionList(_))) || nested && elements.iter().any(|el| matches!(el,Element::Table(_))) || nested && elements.iter().filter(|el|matches!(el,Element::Container(c) if c.ctype()==ContainerType::Paragraph)).count()>1 { continue; }
                 if root_pipe_tail_keep_para
                     && wikidot_li_has_simple_table_before_last_para(elements)
                 {

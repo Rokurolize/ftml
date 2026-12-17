@@ -152,6 +152,204 @@ pub(super) fn wikidot_unscored_explicit_list_bare_lead_at_boundary(
     is_heading || is_horiz
 }
 
+/// The allocation-model counterpart to the boundary heuristic above:
+/// live keeps the prose lead before an unscored explicit list wrapped in
+/// its own paragraph when the list is not tight with the lead. That is
+/// the case when a blank line inside the list block splits its run, or
+/// when an item holds a block (div/note/blockquote/heading/align,
+/// collapsible, code, rule, separator) after item text: the same shapes
+/// the post-hoc dissolver refuses to dissolve (refcorr361 cv06/cw08/
+/// cw20/cw24). An item that *starts* with a block stays bare
+/// (inner-block pins), as does an item holding only a table/tabview.
+pub(super) fn wikidot_unscored_explicit_list_lead_stays_wrapped(
+    full_text: &str,
+    rule_start: usize,
+    after_start: usize,
+    elements: &Elements<'_>,
+) -> bool {
+    let consumed = full_text.get(rule_start..after_start).unwrap_or("");
+    if consumed.contains("\n\n") || consumed.contains("\r\n\r\n") {
+        return true;
+    }
+    let list = match elements {
+        Elements::Single(element) => Some(element),
+        Elements::Multiple(elements) => elements.iter().rev().find(|element| {
+            matches!(
+                element,
+                Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                }
+            )
+        }),
+        Elements::None => None,
+    };
+    let Some(list) = list else {
+        return false;
+    };
+    // A table/tabview sitting loose inside an item dissolves the lead
+    // in any item position (d446 p6/q2/q3); that gather-time rule wins
+    // over the wrapped-lead shapes below. A table shielded by a
+    // nondissolving container (e.g. the align wrapper of `[[=]]`) does
+    // not count: live keeps the lead wrapped there (refcorr352 ac04).
+    if explicit_list_holds_loose_table_tabview(list) {
+        return false;
+    }
+    explicit_list_holds_nondissolving_block(list)
+        && !explicit_list_starts_with_block(list)
+}
+
+fn explicit_list_holds_loose_table_tabview(element: &Element<'_>) -> bool {
+    let Element::List {
+        wikidot_explicit_block: true,
+        items,
+        ..
+    } = element
+    else {
+        return false;
+    };
+    items
+        .iter()
+        .any(explicit_list_item_holds_loose_table_tabview)
+}
+
+fn explicit_list_item_holds_loose_table_tabview(item: &ListItem<'_>) -> bool {
+    match item {
+        ListItem::Elements { elements, .. } => elements
+            .iter()
+            .any(explicit_list_element_holds_loose_table_tabview),
+        ListItem::SubList { element } => {
+            explicit_list_element_holds_loose_table_tabview(element)
+        }
+    }
+}
+
+fn explicit_list_element_holds_loose_table_tabview(element: &Element<'_>) -> bool {
+    match element {
+        Element::Table(_) | Element::TabView(_) => true,
+        Element::Container(container) => {
+            // A nondissolving container shields the table: the lead is
+            // kept by the container rule, not dissolved by the table.
+            !matches!(
+                container.ctype(),
+                ContainerType::Div
+                    | ContainerType::Note
+                    | ContainerType::Blockquote
+                    | ContainerType::Header(_)
+                    | ContainerType::Align(_)
+            ) && container
+                .elements()
+                .iter()
+                .any(explicit_list_element_holds_loose_table_tabview)
+        }
+        Element::Collapsible { .. } | Element::Code { .. } => false,
+        Element::List { items, .. } => items
+            .iter()
+            .any(explicit_list_item_holds_loose_table_tabview),
+        Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements
+            .iter()
+            .any(explicit_list_element_holds_loose_table_tabview),
+        _ => false,
+    }
+}
+
+fn explicit_list_holds_nondissolving_block(element: &Element<'_>) -> bool {
+    let Element::List {
+        wikidot_explicit_block: true,
+        items,
+        ..
+    } = element
+    else {
+        return false;
+    };
+    items
+        .iter()
+        .any(explicit_list_item_holds_nondissolving_block)
+}
+
+fn explicit_list_item_holds_nondissolving_block(item: &ListItem<'_>) -> bool {
+    match item {
+        ListItem::Elements { elements, .. } => elements
+            .iter()
+            .any(explicit_list_element_holds_nondissolving_block),
+        ListItem::SubList { element } => {
+            explicit_list_element_holds_nondissolving_block(element)
+        }
+    }
+}
+
+fn explicit_list_element_holds_nondissolving_block(element: &Element<'_>) -> bool {
+    match element {
+        Element::Container(container) => {
+            matches!(
+                container.ctype(),
+                ContainerType::Div
+                    | ContainerType::Note
+                    | ContainerType::Blockquote
+                    | ContainerType::Header(_)
+                    | ContainerType::Align(_)
+            ) || container
+                .elements()
+                .iter()
+                .any(explicit_list_element_holds_nondissolving_block)
+        }
+        Element::Collapsible { .. }
+        | Element::Code { .. }
+        | Element::HorizontalRule
+        | Element::ContentSeparator => true,
+        Element::List { items, .. } => items
+            .iter()
+            .any(explicit_list_item_holds_nondissolving_block),
+        Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements
+            .iter()
+            .any(explicit_list_element_holds_nondissolving_block),
+        _ => false,
+    }
+}
+
+fn explicit_list_starts_with_block(element: &Element<'_>) -> bool {
+    let Element::List {
+        wikidot_explicit_block: true,
+        items,
+        ..
+    } = element
+    else {
+        return false;
+    };
+    items.iter().any(explicit_list_item_starts_with_block)
+}
+
+fn explicit_list_item_starts_with_block(item: &ListItem<'_>) -> bool {
+    match item {
+        ListItem::Elements { elements, .. } => elements
+            .first()
+            .is_some_and(explicit_list_element_starts_with_block),
+        ListItem::SubList { element } => explicit_list_element_starts_with_block(element),
+    }
+}
+
+fn explicit_list_element_starts_with_block(element: &Element<'_>) -> bool {
+    match element {
+        Element::Container(container) => {
+            matches!(
+                container.ctype(),
+                ContainerType::Div | ContainerType::Note | ContainerType::Blockquote
+            ) || container
+                .elements()
+                .first()
+                .is_some_and(explicit_list_element_starts_with_block)
+        }
+        Element::List { items, .. } => {
+            items.iter().any(explicit_list_item_starts_with_block)
+        }
+        Element::Code(_) | Element::Collapsible { .. } => true,
+        Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements
+            .first()
+            .is_some_and(explicit_list_element_starts_with_block),
+        _ => false,
+    }
+}
+
 /// REFCORR204 (#473): when a root scored explicit list (`[[ul_]]`/`[[ol_]]`)
 /// has a non-pipe prose lead and is followed across 1-2 newlines by trailing
 /// prose (rather than EOF or a block rule such as `----`), live Wikidot keeps
@@ -554,4 +752,135 @@ where
             .then_some(scored)
         },
     )
+}
+
+fn list_boundary_paragraph(elements: Vec<Element<'_>>) -> Element<'_> {
+    Element::Container(Container::new(
+        ContainerType::Paragraph,
+        elements,
+        AttributeMap::new(),
+    ))
+}
+
+fn definition_tail(elements: &[Element<'_>]) -> bool {
+    matches!(elements.last(), Some(Element::DefinitionList(_)))
+        || matches!(elements.last(), Some(Element::Container(c)) if c.ctype() == ContainerType::Blockquote && matches!(c.elements().last(), Some(Element::DefinitionList(_))))
+}
+
+pub(super) fn restore_list_line_boundaries(elements: &mut Vec<Element<'_>>) {
+    for index in (0..elements.len()).rev() {
+        let Some(Element::List {
+            wikidot_explicit_block: true,
+            items,
+            ..
+        }) = elements.get(index)
+        else {
+            continue;
+        };
+        let Some(ListItem::Elements { elements: body, .. }) = items.last() else {
+            continue;
+        };
+        let definition = definition_tail(body);
+        let bare_lead = matches!(body.as_slice(), [..,Element::DefinitionList(_),Element::Container(c)] if c.ctype()==ContainerType::Paragraph)
+            || definition
+                && !matches!(body.last(),Some(Element::Container(_)) if body.len()>1);
+        if definition
+            && !bare_lead
+            && index >= 3
+            && matches!(&elements[index-3..index], [Element::Text(a), Element::Text(b), Element::Text(c)] if a=="[[" && b=="table" && c=="]]")
+        {
+            let lead = elements.drain(index - 3..index).collect();
+            elements.insert(index - 3, list_boundary_paragraph(lead));
+            continue;
+        }
+        if definition {
+            let start = index + 1;
+            if matches!(elements.get(start), Some(Element::LineBreak))
+                && cell_close(&elements[start + 1..])
+            {
+                let end = start + 3;
+                let line = elements.drain(start + 1..=end).collect();
+                elements[start] = list_boundary_paragraph(line);
+            } else if cell_close(&elements[start..]) {
+                let end = start
+                    + elements[start..]
+                        .iter()
+                        .take_while(|e| e.paragraph_safe())
+                        .count();
+                if let Some(offset) = elements[start..end]
+                    .iter()
+                    .position(|e| matches!(e, Element::LineBreak))
+                {
+                    let rest = elements.drain(start + offset + 1..end).collect();
+                    elements[start + offset] = list_boundary_paragraph(rest);
+                }
+            }
+        }
+        if bare_lead
+            && index > 0
+            && let Element::Container(c) = &mut elements[index - 1]
+            && c.ctype() == ContainerType::Paragraph
+        {
+            let lead = std::mem::take(c.elements_mut());
+            elements.splice(index - 1..index, lead);
+        }
+    }
+}
+
+fn cell_close(elements: &[Element<'_>]) -> bool {
+    matches!(elements, [Element::Text(open),Element::Text(name),Element::Text(close),..]
+        if open == "[[/" && matches!(name.as_ref(),"cell"|"hcell") && close == "]]")
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn div_container() -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Div,
+            Vec::new(),
+            AttributeMap::new(),
+        ))
+    }
+
+    #[test]
+    fn lead_stays_wrapped_predicates_reject_non_list_shapes() {
+        let text = "lead\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]";
+        // No gathered elements: there is no list to inspect.
+        assert!(!wikidot_unscored_explicit_list_lead_stays_wrapped(
+            text,
+            5,
+            34,
+            &Elements::None,
+        ));
+        // A lone non-list element is not a list either.
+        assert!(!wikidot_unscored_explicit_list_lead_stays_wrapped(
+            text,
+            5,
+            34,
+            &Elements::Single(Element::LineBreak),
+        ));
+        // The list predicates all reject a non-list element.
+        assert!(!explicit_list_holds_loose_table_tabview(
+            &Element::LineBreak
+        ));
+        assert!(!explicit_list_holds_nondissolving_block(
+            &Element::LineBreak
+        ));
+        assert!(!explicit_list_starts_with_block(&Element::LineBreak));
+    }
+
+    #[test]
+    fn starts_with_block_sees_through_sublist_and_anchor() {
+        let sub = ListItem::SubList {
+            element: Box::new(div_container()),
+        };
+        assert!(explicit_list_item_starts_with_block(&sub));
+        let anchor = Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: vec![div_container()],
+        };
+        assert!(explicit_list_element_starts_with_block(&anchor));
+    }
 }

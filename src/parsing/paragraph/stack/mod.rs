@@ -366,6 +366,28 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
+    pub(crate) fn wikidot_note_split_list_paragraph_follower(&mut self) {
+        if self.wikidot
+            && self.current.is_empty()
+            && self.finished.last().is_some_and(|element| {
+                matches!(
+                    element,
+                    Element::Container(container)
+                        if container.ctype() == ContainerType::Paragraph
+                            && container.elements().iter().any(|child| matches!(
+                                child,
+                                Element::List {
+                                    wikidot_explicit_block: true,
+                                    ..
+                                }
+                            ))
+                )
+            })
+        {
+            self.wikidot_bare_after_explicit_list = true;
+        }
+    }
+
     pub(crate) fn mark_wikidot_bare_after_explicit_list(&mut self) {
         if self.wikidot {
             self.wikidot_bare_after_explicit_list = true;
@@ -3634,8 +3656,6 @@ fn element_shields_leading_bold(element: &Element<'_>) -> bool {
         | Element::Table(_)
         | Element::Collapsible { .. }
         | Element::TabView(_)
-        | Element::Code(_)
-        | Element::Math { .. }
         | Element::DefinitionList(_) => true,
         Element::Container(container) => {
             matches!(

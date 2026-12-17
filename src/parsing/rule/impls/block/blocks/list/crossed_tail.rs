@@ -124,50 +124,22 @@ pub(super) fn wikidot_take_borrowed_list_closer(parser: &Parser<'_, '_>) -> bool
     false
 }
 
-pub(super) fn wikidot_in_borrowed_continuation(parser: &Parser<'_, '_>) -> bool {
-    parser
-        .shared
-        .store
-        .cursor
-        .borrow()
-        .wikidot_borrowed_list_closers
-        .iter()
-        .any(|&(_, in_continuation)| in_continuation)
-}
-
 pub(super) fn wikidot_remaining_list_closers_ahead<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> usize
 where
     'r: 't,
 {
-    let mut scan = parser.clone();
-    let mut closers = 0usize;
-    loop {
-        if scan.current().token == Token::InputEnd || scan.at_hard_body_end_boundary() {
-            break;
-        }
-        let before = scan.current().span.start;
-        if scan.current().token == Token::LeftBlockEnd {
-            let mut probe = scan.clone();
-            if let Ok(name) = probe.get_end_block() {
-                if !name.ends_with('_')
-                    && (name.eq_ignore_ascii_case("ul")
-                        || name.eq_ignore_ascii_case("ol"))
-                {
-                    closers += 1;
-                }
-                scan.update(&probe);
-                if scan.current().span.start != before {
-                    continue;
-                }
-            }
-        }
-        if scan.step().is_err() || scan.current().span.start == before {
-            break;
-        }
-    }
-    closers
+    let source = parser.full_text().inner();
+    let from = parser.current().span.start.min(source.len());
+    source[from..]
+        .to_ascii_lowercase()
+        .matches("[[/ul]]")
+        .count()
+        + source[from..]
+            .to_ascii_lowercase()
+            .matches("[[/ol]]")
+            .count()
 }
 
 pub(super) fn wikidot_stopped_at_enclosing_collapsible_close<'r, 't>(
@@ -832,13 +804,17 @@ pub(super) fn wikidot_explicit_list_ends_with_simple_table(
             Some(Element::Table(table)) if table.table_type == TableType::Simple
         ) || matches!(elements.last(), Some(Element::DefinitionList(_)));
     }
-    if items.len() == 1
-        && elements.len() == 1
-        && matches!(elements.first(), Some(Element::List { .. }))
-    {
-        return wikidot_explicit_list_ends_with_simple_table(&elements[0]);
+    if items.len() == 1 && matches!(elements.last(), Some(Element::List { .. })) {
+        return wikidot_explicit_list_ends_with_simple_table(
+            &elements[elements.len() - 1],
+        );
     }
     false
+}
+
+pub(super) fn wikidot_remainder_after_list_close_wraps(remainder: &str) -> bool {
+    let tail = wikidot_remainder_after_list_close(remainder).unwrap_or("");
+    !tail.trim().is_empty()
 }
 
 pub(super) fn wikidot_remainder_after_list_close(remainder: &str) -> Option<&str> {
@@ -1494,7 +1470,6 @@ pub(super) fn wrap_inline_line_after_list(
             Element::Table(ref table) if table.table_type == TableType::Simple
         );
         let after_deflist = !followed_by_loose_tail
-            && !in_cell
             && segment_is_last
             && !terminated_at_cross_close
             && matches!(segment[index], Element::DefinitionList(_));
@@ -1591,9 +1566,7 @@ pub(super) fn wrap_inline_line_after_list(
             index = start + 1;
             continue;
         }
-        let bare_run = if after_deflist {
-            false
-        } else if segment_has_block_marker(&run) {
+        let bare_run = if segment_has_block_marker(&run) {
             doc_final.literal && run_is_item_final
         } else {
             plain_run_gate
@@ -2023,6 +1996,19 @@ pub(super) fn apply_wikidot_crossed_tail_flags<'t>(
     } else {
         false
     };
+    if mid_list_table_unclosed
+        && flag_score
+        && parser.current().token == Token::ParagraphBreak
+        && matches!(items.first(),Some(ListItem::Elements{attributes,..}) if attributes.get().get("style").is_some_and(|s|s=="list-style: none"))
+    {
+        parser.step()?;
+        while !matches!(
+            parser.current().token,
+            Token::InputEnd | Token::LineBreak | Token::ParagraphBreak
+        ) {
+            parser.step()?;
+        }
+    }
     let crossed_explicit_table_unclosed = wikidot
         && !nested
         && !flag_score

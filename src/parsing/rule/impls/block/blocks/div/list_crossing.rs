@@ -175,7 +175,16 @@ where
                             let closer_end = trailing_close.current().span.start;
                             if let Some(raw_closer) = source.get(closer_start..closer_end)
                             {
-                                collected.push(Element::Text(Cow::Borrowed(raw_closer)));
+                                let close = Element::Text(Cow::Borrowed(raw_closer));
+                                if matches!(collected.last(), Some(Element::Table(_))) {
+                                    collected.push(Element::Container(Container::new(
+                                        ContainerType::Paragraph,
+                                        vec![close],
+                                        AttributeMap::new(),
+                                    )));
+                                } else {
+                                    collected.push(close);
+                                }
                                 scan.update(&trailing_close);
                             }
                         }
@@ -317,8 +326,7 @@ where
     while scan.current().token != Token::InputEnd
         && scan.current().span.start <= target_close
     {
-        if list_name == "ol"
-            && collected.is_empty()
+        if collected.is_empty()
             && scan.current().token == Token::LeftBlock
             && SourceCursor::new(source, scan.current().span.start)
                 .is_some_and(|cursor| cursor.starts_with_ci("[[li]]"))
@@ -443,6 +451,24 @@ where
                                     });
                                 }
                             } else {
+                                if !sibling_li_items.is_empty() {
+                                    collected.push(Element::List {
+                                        ltype: crate::tree::ListType::Bullet,
+                                        attributes: AttributeMap::new(),
+                                        items: sibling_li_items
+                                            .into_iter()
+                                            .map(|elements| {
+                                                crate::tree::ListItem::Elements {
+                                                    elements,
+                                                    attributes: AttributeMap::new(),
+                                                }
+                                            })
+                                            .collect(),
+                                        wikidot_explicit_block: true,
+                                        wikidot_marker_head_spawn: false,
+                                        wikidot_unclosed: false,
+                                    });
+                                }
                                 collected.push(Element::Text(Cow::Borrowed(raw_closer)));
                             }
                             scan.update(&trailing_close);

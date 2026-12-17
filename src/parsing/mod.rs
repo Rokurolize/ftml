@@ -522,7 +522,14 @@ fn absorb_wikidot_deflist_items(items: &mut Vec<ListItem<'_>>) -> bool {
         return false;
     }
     let moved: Vec<ListItem<'_>> = items.drain(bearer + 1..).collect();
-    let ListItem::Elements { elements, .. } = &mut items[bearer] else {
+    push_list_into_last_deflist(&mut items[bearer], moved)
+}
+
+fn push_list_into_last_deflist<'a>(
+    item: &mut ListItem<'a>,
+    moved: Vec<ListItem<'a>>,
+) -> bool {
+    let ListItem::Elements { elements, .. } = item else {
         return false;
     };
     let Some(Element::DefinitionList(deflist)) = elements.last_mut() else {
@@ -2743,5 +2750,361 @@ fn strip_typography_boundaries(elements: &mut Vec<crate::tree::Element<'_>>) {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod deflist_span_tests {
+    use super::*;
+    use crate::tree::DefinitionListItem;
+
+    fn markerless_attributes() -> AttributeMap<'static> {
+        let mut attributes = AttributeMap::new();
+        attributes.insert("style", Cow::Borrowed("list-style: none"));
+        attributes
+    }
+
+    fn deflist_element() -> Element<'static> {
+        Element::DefinitionList(vec![DefinitionListItem {
+            key_string: Cow::Borrowed("K"),
+            key_elements: vec![Element::Text(Cow::Borrowed("K"))],
+            value_elements: vec![Element::Text(Cow::Borrowed("V"))],
+        }])
+    }
+
+    fn elements_item(
+        elements: Vec<Element<'static>>,
+        markerless: bool,
+    ) -> ListItem<'static> {
+        ListItem::Elements {
+            attributes: if markerless {
+                markerless_attributes()
+            } else {
+                AttributeMap::new()
+            },
+            elements,
+        }
+    }
+
+    fn list_element(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    fn spanning_list() -> Element<'static> {
+        list_element(vec![elements_item(
+            vec![Element::Text(Cow::Borrowed("x")), deflist_element()],
+            true,
+        )])
+    }
+
+    #[test]
+    fn bracket_token_before_edges() {
+        assert_eq!(wikidot_bracket_token_before(b"[[ul]]", 3), None);
+        assert_eq!(wikidot_bracket_token_before(b"hello world", 11), None);
+        assert_eq!(wikidot_bracket_token_before(b"x[[ul", 5), None);
+        assert_eq!(wikidot_bracket_token_before(b"[[ul]]", 6), Some((0, "ul")));
+        assert_eq!(
+            wikidot_bracket_token_before(b"ab[[li]]cd", 10),
+            Some((2, "li"))
+        );
+        assert_eq!(wikidot_bracket_token_before(b"[[\xff]]", 5), None);
+    }
+
+    #[test]
+    fn bracket_classification() {
+        assert!(wikidot_bracket_is_list_closer("/ul"));
+        assert!(wikidot_bracket_is_list_closer("/OL"));
+        assert!(wikidot_bracket_is_list_closer(" /ol "));
+        assert!(!wikidot_bracket_is_list_closer("ul"));
+        assert!(!wikidot_bracket_is_list_closer("/div"));
+        assert!(!wikidot_bracket_is_list_closer("/"));
+        assert_eq!(wikidot_bracket_list_opener("ul"), Some(false));
+        assert_eq!(wikidot_bracket_list_opener("ul_"), Some(true));
+        assert_eq!(wikidot_bracket_list_opener("OL_"), Some(true));
+        assert_eq!(wikidot_bracket_list_opener("ul_ class=\"x\""), Some(true));
+        assert_eq!(wikidot_bracket_list_opener("/ul"), None);
+        assert_eq!(wikidot_bracket_list_opener("div"), None);
+        assert_eq!(wikidot_bracket_list_opener(""), None);
+    }
+
+    #[test]
+    fn list_segment_ending_at_shapes() {
+        assert_eq!(wikidot_list_segment_ending_at(b"abc", 3), None);
+        let text = b"[[ul]]x[[/ul]]";
+        assert_eq!(wikidot_list_segment_ending_at(text, 6), None);
+        assert_eq!(
+            wikidot_list_segment_ending_at(text, text.len()),
+            Some((0, text.len(), false))
+        );
+        let scored = b"[[ul_]]x[[/ul]]";
+        assert_eq!(
+            wikidot_list_segment_ending_at(scored, scored.len()),
+            Some((0, scored.len(), true))
+        );
+        let nested = b"[[ul]][[ul]]y[[/ul]][[/ul]]";
+        assert_eq!(
+            wikidot_list_segment_ending_at(nested, nested.len()),
+            Some((0, nested.len(), false))
+        );
+        let with_items = b"[[ul]][[li]]a[[/li]][[/ul]]";
+        assert_eq!(
+            wikidot_list_segment_ending_at(with_items, with_items.len()),
+            Some((0, with_items.len(), false))
+        );
+    }
+
+    #[test]
+    fn deflist_span_reaches_text_end_gaps() {
+        assert!(wikidot_deflist_span_reaches_text_end(
+            "[[ul]]a[[/ul]]",
+            1,
+            0
+        ));
+        assert!(!wikidot_deflist_span_reaches_text_end("hello", 1, 0));
+        assert!(wikidot_deflist_span_reaches_text_end(
+            "[[ul]]a[[/ul]]\n[[ul]]b[[/ul]]",
+            2,
+            0
+        ));
+        assert!(!wikidot_deflist_span_reaches_text_end(
+            "[[ul]]a[[/ul]]\n\n[[ul]]b[[/ul]]",
+            2,
+            0
+        ));
+        assert!(wikidot_deflist_span_reaches_text_end(
+            "[[ul_]]a[[/ul]]\n\n[[ul]]b[[/ul]]",
+            2,
+            0
+        ));
+        assert!(!wikidot_deflist_span_reaches_text_end(
+            "[[ul]]a[[/ul]] x [[ul]]b[[/ul]]",
+            2,
+            0
+        ));
+        assert!(wikidot_deflist_span_reaches_text_end(
+            "[[ul]]a[[/ul]]\n\n[[ul]]b[[/ul]]",
+            2,
+            1
+        ));
+    }
+
+    #[test]
+    fn midline_unscored_list_detection() {
+        assert!(wikidot_text_ends_with_midline_unscored_list(
+            "before [[ul]]a[[/ul]]",
+            1
+        ));
+        assert!(!wikidot_text_ends_with_midline_unscored_list(
+            "before [[ul_]]a[[/ul]]",
+            1
+        ));
+        assert!(!wikidot_text_ends_with_midline_unscored_list(
+            "[[ul]]a[[/ul]]",
+            1
+        ));
+        assert!(!wikidot_text_ends_with_midline_unscored_list(
+            "\n[[ul]]a[[/ul]]",
+            1
+        ));
+        assert!(!wikidot_text_ends_with_midline_unscored_list("no list", 1));
+        assert!(wikidot_text_ends_with_midline_unscored_list(
+            "x\ny [[ol]]a[[/ol]]",
+            1
+        ));
+    }
+
+    #[test]
+    fn list_tail_spans_deflist_shapes() {
+        assert!(!wikidot_list_tail_spans_deflist(&Element::Text(
+            Cow::Borrowed("x")
+        )));
+        assert!(!wikidot_list_tail_spans_deflist(&list_element(vec![])));
+        let sub_list = list_element(vec![ListItem::SubList {
+            element: Box::new(list_element(vec![])),
+        }]);
+        assert!(!wikidot_list_tail_spans_deflist(&sub_list));
+        assert!(wikidot_list_tail_spans_deflist(&spanning_list()));
+        let trailing_break = list_element(vec![elements_item(
+            vec![deflist_element(), Element::LineBreak],
+            true,
+        )]);
+        assert!(wikidot_list_tail_spans_deflist(&trailing_break));
+        let plain_item =
+            list_element(vec![elements_item(vec![deflist_element()], false)]);
+        assert!(!wikidot_list_tail_spans_deflist(&plain_item));
+        let text_only = list_element(vec![elements_item(
+            vec![Element::Text(Cow::Borrowed("x"))],
+            true,
+        )]);
+        assert!(!wikidot_list_tail_spans_deflist(&text_only));
+        let empty_item = list_element(vec![elements_item(vec![], true)]);
+        assert!(!wikidot_list_tail_spans_deflist(&empty_item));
+        let ancestor = list_element(vec![elements_item(
+            vec![spanning_list(), Element::Text(Cow::Borrowed("after"))],
+            false,
+        )]);
+        assert!(wikidot_list_tail_spans_deflist(&ancestor));
+        let ancestor_plain = list_element(vec![elements_item(
+            vec![list_element(vec![]), Element::Text(Cow::Borrowed("after"))],
+            false,
+        )]);
+        assert!(!wikidot_list_tail_spans_deflist(&ancestor_plain));
+    }
+
+    #[test]
+    fn absorb_deflist_items_shapes() {
+        assert!(!absorb_wikidot_deflist_items(&mut vec![]));
+        let mut sub_only = vec![ListItem::SubList {
+            element: Box::new(list_element(vec![])),
+        }];
+        assert!(!absorb_wikidot_deflist_items(&mut sub_only));
+        let mut bearer_alone = vec![elements_item(vec![deflist_element()], true)];
+        assert!(!absorb_wikidot_deflist_items(&mut bearer_alone));
+        let mut items = vec![
+            elements_item(vec![deflist_element()], true),
+            elements_item(vec![Element::Text(Cow::Borrowed("fin"))], false),
+        ];
+        assert!(absorb_wikidot_deflist_items(&mut items));
+        assert_eq!(items.len(), 1);
+        let ListItem::Elements { elements, .. } = &items[0] else {
+            panic!("bearer item must stay an elements item");
+        };
+        let Some(Element::DefinitionList(deflist)) = elements.last() else {
+            panic!("bearer item must end with the definition list");
+        };
+        assert_eq!(deflist[0].value_elements.len(), 2);
+        let mut second_bearer = vec![
+            elements_item(vec![Element::Text(Cow::Borrowed("a"))], false),
+            elements_item(vec![deflist_element()], true),
+            elements_item(vec![Element::Text(Cow::Borrowed("b"))], false),
+        ];
+        assert!(absorb_wikidot_deflist_items(&mut second_bearer));
+        assert_eq!(second_bearer.len(), 2);
+    }
+
+    #[test]
+    fn push_list_into_last_deflist_shapes() {
+        let mut sub = ListItem::SubList {
+            element: Box::new(list_element(vec![])),
+        };
+        assert!(!push_list_into_last_deflist(&mut sub, vec![]));
+        let mut text_tail = elements_item(vec![Element::Text(Cow::Borrowed("x"))], true);
+        assert!(!push_list_into_last_deflist(&mut text_tail, vec![]));
+        let mut empty_deflist =
+            elements_item(vec![Element::DefinitionList(vec![])], true);
+        assert!(!push_list_into_last_deflist(&mut empty_deflist, vec![]));
+        let mut happy = elements_item(vec![deflist_element()], true);
+        assert!(push_list_into_last_deflist(
+            &mut happy,
+            vec![elements_item(
+                vec![Element::Text(Cow::Borrowed("fin"))],
+                false
+            )]
+        ));
+    }
+
+    #[test]
+    fn absorb_following_items_marks_bullet_unclosed() {
+        let mut elements = vec![list_element(vec![
+            elements_item(vec![deflist_element()], true),
+            elements_item(vec![Element::Text(Cow::Borrowed("fin"))], false),
+        ])];
+        absorb_wikidot_deflist_following_items(&mut elements);
+        let Element::List {
+            items,
+            wikidot_unclosed,
+            ..
+        } = &elements[0]
+        else {
+            panic!("element must stay a list");
+        };
+        assert_eq!(items.len(), 1);
+        assert!(*wikidot_unclosed);
+        let mut numbered = list_element(vec![
+            elements_item(vec![deflist_element()], true),
+            elements_item(vec![Element::Text(Cow::Borrowed("fin"))], false),
+        ]);
+        if let Element::List { ltype, .. } = &mut numbered {
+            *ltype = ListType::Numbered;
+        }
+        let mut elements = vec![numbered];
+        absorb_wikidot_deflist_following_items(&mut elements);
+        let Element::List {
+            items,
+            wikidot_unclosed,
+            ..
+        } = &elements[0]
+        else {
+            panic!("element must stay a list");
+        };
+        assert_eq!(items.len(), 1);
+        assert!(!*wikidot_unclosed);
+        let mut plain = vec![Element::Text(Cow::Borrowed("x"))];
+        absorb_wikidot_deflist_following_items(&mut plain);
+        assert_eq!(plain.len(), 1);
+    }
+
+    #[test]
+    fn drop_deflist_span_trailing_break_shapes() {
+        let mut no_break = vec![Element::Text(Cow::Borrowed("x"))];
+        drop_wikidot_deflist_span_trailing_break(&mut no_break, "x");
+        assert_eq!(no_break.len(), 1);
+        let mut no_run = vec![Element::Text(Cow::Borrowed("x")), Element::LineBreak];
+        drop_wikidot_deflist_span_trailing_break(&mut no_run, "x");
+        assert_eq!(no_run.len(), 2);
+        let mut no_bearer = vec![list_element(vec![]), Element::LineBreak];
+        drop_wikidot_deflist_span_trailing_break(&mut no_bearer, "[[ul]]\n[[/ul]]");
+        assert_eq!(no_bearer.len(), 2);
+        let mut mismatched = vec![spanning_list(), Element::LineBreak];
+        drop_wikidot_deflist_span_trailing_break(&mut mismatched, "hello");
+        assert_eq!(mismatched.len(), 2);
+        let mut happy = vec![spanning_list(), Element::LineBreak];
+        drop_wikidot_deflist_span_trailing_break(
+            &mut happy,
+            "[[ul]]\nx\n: t : d\n[[/ul]]",
+        );
+        assert_eq!(happy.len(), 1);
+    }
+
+    #[test]
+    fn add_midline_list_trailing_break_shapes() {
+        let mut text_only = vec![Element::Text(Cow::Borrowed("x"))];
+        add_wikidot_midline_list_trailing_break(&mut text_only, "x");
+        assert_eq!(text_only.len(), 1);
+        let mut numbered = list_element(vec![]);
+        if let Element::List { ltype, .. } = &mut numbered {
+            *ltype = ListType::Numbered;
+        }
+        let mut numbered_tail = vec![Element::Text(Cow::Borrowed("before")), numbered];
+        add_wikidot_midline_list_trailing_break(
+            &mut numbered_tail,
+            "before [[ol]]a[[/ol]]",
+        );
+        assert_eq!(numbered_tail.len(), 2);
+        let mut lone_list = vec![list_element(vec![])];
+        add_wikidot_midline_list_trailing_break(&mut lone_list, "[[ul]]a[[/ul]]");
+        assert_eq!(lone_list.len(), 1);
+        let mut two_lists = vec![list_element(vec![]), list_element(vec![])];
+        add_wikidot_midline_list_trailing_break(&mut two_lists, "before [[ul]]a[[/ul]]");
+        assert_eq!(two_lists.len(), 2);
+        let mut scored_tail =
+            vec![Element::Text(Cow::Borrowed("before")), list_element(vec![])];
+        add_wikidot_midline_list_trailing_break(
+            &mut scored_tail,
+            "before [[ul_]]a[[/ul]]",
+        );
+        assert_eq!(scored_tail.len(), 2);
+        let mut happy =
+            vec![Element::Text(Cow::Borrowed("before")), list_element(vec![])];
+        add_wikidot_midline_list_trailing_break(&mut happy, "before [[ul]]a[[/ul]]");
+        assert_eq!(happy.len(), 3);
+        assert!(matches!(happy.last(), Some(Element::LineBreak)));
     }
 }

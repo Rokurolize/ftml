@@ -26,6 +26,16 @@ pub(crate) struct ExplicitPreState {
     pub(crate) suppress_dissolve: bool,
     pub(crate) dissolved_candidate: bool,
     pub(crate) started_line: bool,
+    /// Set when a pre-list candidate is armed for a list that holds
+    /// dissolving content (a native list, table or tabview at any
+    /// depth). Live leaves a paragraph boundary in the enclosing run
+    /// for such lists, so the lead dissolves even when prose follows
+    /// the list and the tail-only candidate dissolve can no longer
+    /// see the pair (refcorr363 di05/di10/dg28/di14-di17). Unlike the
+    /// candidate flags this survives prose followers; it is reset at
+    /// every explicit-list push and consumed by the stream-end scan
+    /// in into_result/into_elements.
+    pub(crate) dissolving_deep_pending: bool,
     /// True only for the page-root gather. At stream end live dissolves a
     /// plain prose lead before a plain explicit list at page root
     /// (refcorr352 v01/v05/x07/x14), but keeps it inside block bodies
@@ -220,6 +230,67 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
+    /// Stream-end counterpart to `wikidot_dissolve_explicit_pre_candidate`
+    /// for lists holding dissolving content (a native list, table or
+    /// tabview at any depth): live leaves a paragraph boundary in the
+    /// enclosing run for such a list, so its pre-list lead dissolves
+    /// even when prose follows the list and the armed candidate was
+    /// already consumed by a prose follower (refcorr363 di05/di10 and
+    /// the span leads dg28/di14-di17). Applies the candidate dissolve's
+    /// guards to every paragraph/list pair in `finished`, gated on the
+    /// `dissolving_deep_pending` flag recorded when the candidate was
+    /// armed, so unattached leads are never touched. Page-root gathers
+    /// only: body gathers keep their existing candidate behavior for
+    /// these lists.
+    pub(super) fn wikidot_dissolve_explicit_pre_dissolving_pairs(&mut self) {
+        if !self.explicit_pre.dissolving_deep_pending
+            || self.explicit_pre.suppress_dissolve
+            || !self.explicit_pre.page_root
+        {
+            return;
+        }
+        self.explicit_pre.dissolving_deep_pending = false;
+        let mut index = 0;
+        while index + 1 < self.finished.len() {
+            let Some(elements) = self.wikidot_dissolving_pair_elements(index) else {
+                index += 1;
+                continue;
+            };
+            self.finished.remove(index);
+            self.shift_wikidot_div_literal_run_before(index);
+            for (offset, element) in elements.into_iter().enumerate() {
+                self.finished.insert(index + offset, element);
+            }
+        }
+    }
+
+    fn wikidot_dissolving_pair_elements(&self, index: usize) -> Option<Vec<Element<'t>>> {
+        let (
+            Some(Element::Container(paragraph)),
+            Some(
+                list @ Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                },
+            ),
+        ) = (self.finished.get(index), self.finished.get(index + 1))
+        else {
+            return None;
+        };
+        if paragraph.ctype() != ContainerType::Paragraph
+            || paragraph_is_only_quote_residue(paragraph)
+            || (!paragraph.elements().is_empty()
+                && paragraph.elements().iter().all(|el| {
+                    matches!(el, Element::FootnoteBlock { .. } | Element::LineBreak)
+                }))
+            || Self::wikidot_list_holds_nondissolving_block(list)
+            || !Self::wikidot_explicit_pre_list_holds_dissolving_content(list)
+        {
+            return None;
+        }
+        Some(paragraph.elements().to_vec())
+    }
+
     /// The dissolved analog of `wikidot_dissolve_explicit_pre_candidate`:
     /// at page root live keeps a paragraph parked directly before an
     /// all-empty explicit list bare (`x<br><br>`), not only before a
@@ -262,6 +333,10 @@ impl<'t> ParagraphStack<'t> {
     }
 
     pub(super) fn wikidot_note_explicit_pre_candidate(&mut self, pre_attached: bool) {
+        // Every explicit-list push closes the previous list's
+        // deep-dissolve window; a new one opens only if this push arms
+        // a candidate for a list holding dissolving content.
+        self.explicit_pre.dissolving_deep_pending = false;
         if !self.wikidot
             || self.explicit_pre.suppress_dissolve
             || !pre_attached
@@ -275,6 +350,11 @@ impl<'t> ParagraphStack<'t> {
             Element::Container(ref container)
                 if container.ctype() == ContainerType::Paragraph
         ) {
+            let holds_dissolving =
+                Self::wikidot_explicit_pre_list_holds_dissolving_content(
+                    &self.finished[len - 1],
+                );
+            self.explicit_pre.dissolving_deep_pending = holds_dissolving;
             self.explicit_pre
                 .arm_formed(self.wikidot_run_started_at_line_start);
         }
@@ -291,15 +371,16 @@ impl<'t> ParagraphStack<'t> {
         if !self.wikidot {
             return;
         }
+        let holds_dissolving = self
+            .wikidot_explicit_pre_list()
+            .is_some_and(Self::wikidot_explicit_pre_list_holds_dissolving_content);
         let dissolve = self.explicit_pre.candidate
             && !self.wikidot_explicit_pre_is_bold_marker()
             && self.wikidot_explicit_pre_is_plain_text()
             && !self.wikidot_explicit_pre_is_pair_marker()
             && self.wikidot_explicit_pre_is_sameline()
             && self.explicit_pre.started_line
-            && self
-                .wikidot_explicit_pre_list()
-                .is_some_and(Self::wikidot_explicit_pre_list_holds_dissolving_content);
+            && holds_dissolving;
         if attached {
             self.wikidot_pop_post_list_break();
         }
@@ -443,8 +524,16 @@ impl<'t> ParagraphStack<'t> {
         match element {
             Element::List {
                 wikidot_explicit_block: true,
+                items,
                 ..
-            } => false,
+            } => items.iter().any(|item| match item {
+                ListItem::Elements { elements, .. } => elements
+                    .iter()
+                    .any(Self::wikidot_element_holds_dissolving_content),
+                ListItem::SubList { element } => {
+                    Self::wikidot_element_holds_dissolving_content(element)
+                }
+            }),
             Element::List { .. } | Element::Table(_) | Element::TabView(_) => true,
             Element::DefinitionList(_) => !in_blockquote,
             Element::Container(container) => {

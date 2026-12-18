@@ -1044,13 +1044,29 @@ impl<'t> ParagraphStack<'t> {
     fn wikidot_slice_has_literal_table_opener(elements: &[Element<'_>]) -> bool {
         let mut text = String::new();
         for el in elements {
-            if let Element::Text(t) | Element::Raw(t) = el {
-                text.push_str(t);
+            match el {
+                Element::Text(t) | Element::Raw(t) => text.push_str(t),
+                Element::LineBreak | Element::LineBreaks(_) => text.push('\n'),
+                _ => {}
             }
         }
         let lower = text.to_ascii_lowercase();
-        lower.contains("[[table")
+        if lower.contains("[[table")
             && (lower.contains("[[cell") || lower.contains("[[hcell"))
+        {
+            return true;
+        }
+        // REFCORR359: a lead whose first line is a literal table opener
+        // is wrapped by live Wikidot's Paragraph rule ahead of a scored
+        // list even when the lead holds no cell line (the table never
+        // forms, e.g. it has no rows at all).
+        lower
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .is_some_and(|line| {
+                let line = line.trim();
+                line.starts_with("[[table") && line.ends_with("]]")
+            })
     }
 
     fn wikidot_starts_with_literal_block_open(element: &Element<'_>) -> bool {

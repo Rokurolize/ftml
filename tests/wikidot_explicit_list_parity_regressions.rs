@@ -444,6 +444,15 @@ fn refcorr359_literal_table_lead_wraps_before_scored_list() {
         ),
         "<p>[[table]]<br />\n[[table]]</p><ul>\n<li>a</li>\n</ul>\n[[/table]]",
     );
+    // A lead line holding a non-text inline element still wraps: the
+    // element contributes no text to the opener scan, so the first
+    // reconstructed line remains the bare table opener.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n**x**\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n[[/table]]",
+        ),
+        "<p>[[table]]<br />\n<strong>x</strong></p><ul>\n<li>a</li>\n</ul>\n[[/table]]",
+    );
     // Controls: an ordinary lead stays glued, a row-only lead stays
     // glued, and a lead dissolved by a deflist item stays bare.
     assert_eq!(

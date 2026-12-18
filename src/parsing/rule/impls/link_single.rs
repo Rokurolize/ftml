@@ -642,6 +642,8 @@ fn wikidot_email_placeholder_indices(
 
     let span_size_total = wikidot_span_size_token_total(tokens, source);
 
+    let anchor_total = wikidot_anchor_token_total(tokens, source);
+
     let mut raw_total = 0usize;
     let mut table_total = 0usize;
     let mut in_simple_table = false;
@@ -870,12 +872,18 @@ fn wikidot_email_placeholder_indices(
         i += 1;
     }
 
-    let math_base =
-        raw_total + table_total + span_size_total + newline_count + 2 * paragraph_blocks;
+    let math_base = raw_total
+        + table_total
+        + span_size_total
+        + anchor_total
+        + newline_count
+        + 2 * paragraph_blocks;
     ranks
         .into_iter()
         .map(|rank| match rank {
-            PlaceholderRank::Newline(r) => raw_total + table_total + span_size_total + r,
+            PlaceholderRank::Newline(r) => {
+                raw_total + table_total + span_size_total + anchor_total + r
+            }
             PlaceholderRank::MathInline(r) => math_base + r,
         })
         .collect()
@@ -1319,15 +1327,163 @@ fn wikidot_span_size_token_total(tokens: &[ExtractedToken<'_>], source: &str) ->
     total
 }
 
+/// Live's Anchorlink pass runs before the Span and Size passes and
+/// tokenizes every closed `[[a ...]]...[[/a]]` / `[[a_ ...]]...[[/a]]`
+/// pair into start and end Anchor tokens, so a pair the pass tokenizes
+/// in its simple form contributes two tokens to the same global
+/// counter (refcorr351 n01 and o05: FTML said 5 where live says 7, the
+/// difference being one anchor pair). Scored pairs are not simple: the
+/// pass rewrites the source around them, stripping line breaks beside
+/// the pair and splitting pairs whose body bears line breaks, which
+/// absorbs Newline and Paragraph tokens this counter's own newline and
+/// paragraph terms count separately. A scored pair with a line break
+/// in its body, or with a single line break immediately beside it,
+/// therefore has no fixed +2 contribution (refcorr350 g10, refcorr357
+/// cj14), and neither does a pair nested inside one (refcorr368 ee, ef
+/// and cm families). A pair whose body holds another block's
+/// delimiters wraps constructs owned by earlier passes whose
+/// allocation the other terms already model (refcorr350 g06's
+/// `[[code]]` body), so it is likewise left uncounted. Delimiters
+/// inside raw blocks or comments are shielded by earlier passes and
+/// allocate nothing.
+fn wikidot_anchor_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> usize {
+    #[derive(Debug)]
+    struct AnchorPair {
+        open: usize,
+        body_start: usize,
+        close: usize,
+        close_end: usize,
+        scored: bool,
+    }
+
+    let mut pairs: Vec<AnchorPair> = Vec::new();
+    let mut stack: Vec<(usize, usize, bool)> = Vec::new();
+    let mut raw_state = 0u8;
+    let mut skip_until = 0usize;
+
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let token = &tokens[i];
+        i += 1;
+        if token.span.start < skip_until {
+            continue;
+        }
+        match raw_state {
+            1 => {
+                if token.token == Token::Raw {
+                    raw_state = 0;
+                }
+            }
+            2 => {
+                if token.token == Token::RightRaw {
+                    raw_state = 0;
+                }
+            }
+            _ => match token.token {
+                Token::Raw => raw_state = 1,
+                Token::LeftRaw => raw_state = 2,
+                Token::LeftComment => {
+                    skip_until = source[token.span.end..]
+                        .find("--]")
+                        .map_or(skip_until, |rel| token.span.end + rel + "--]".len());
+                }
+                Token::LeftBlock => {
+                    if let Some(delim) =
+                        wikidot_block_delimiter_parts(tokens, i - 1, source)
+                        && delim.name == "a"
+                        && wikidot_span_opener_tokenized(delim.attr)
+                    {
+                        stack.push((i - 1, delim.end, delim.scored));
+                    }
+                }
+                Token::LeftBlockEnd => {
+                    if let Some(delim) =
+                        wikidot_block_delimiter_parts(tokens, i - 1, source)
+                        && delim.name == "a"
+                        && let Some((open, open_end, scored)) = stack.pop()
+                    {
+                        pairs.push(AnchorPair {
+                            open,
+                            body_start: open_end + 1,
+                            close: i - 1,
+                            close_end: delim.end,
+                            scored,
+                        });
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+
+    let body_has_break = |pair: &AnchorPair| {
+        tokens[pair.body_start..pair.close]
+            .iter()
+            .any(|token| matches!(token.token, Token::LineBreak | Token::ParagraphBreak))
+    };
+    let body_has_foreign_delimiter = |pair: &AnchorPair| {
+        (pair.body_start..pair.close).any(|j| {
+            matches!(tokens[j].token, Token::LeftBlock | Token::LeftBlockEnd)
+                && wikidot_block_delimiter_parts(tokens, j, source).is_some_and(|delim| {
+                    !matches!(delim.name.as_str(), "a" | "span" | "size")
+                })
+        })
+    };
+    let adjacent_line_break = |from: usize, step: isize| {
+        let mut j = from as isize + step;
+        while j >= 0 && (j as usize) < tokens.len() {
+            let token = &tokens[j as usize];
+            if token.token != Token::Whitespace {
+                return token.token == Token::LineBreak;
+            }
+            j += step;
+        }
+        false
+    };
+
+    let mut total = 0usize;
+    for pair in &pairs {
+        if body_has_foreign_delimiter(pair) {
+            continue;
+        }
+        let inside_rewritten_scored = pairs.iter().any(|other| {
+            other.open < pair.open
+                && other.close > pair.close
+                && other.scored
+                && body_has_break(other)
+        });
+        if inside_rewritten_scored {
+            continue;
+        }
+        if pair.scored
+            && (body_has_break(pair)
+                || adjacent_line_break(pair.open, -1)
+                || adjacent_line_break(pair.close_end, 1))
+        {
+            continue;
+        }
+        total += 2;
+    }
+    total
+}
+
 /// Reads the block delimiter starting at `tokens[index]` (a `[[` or `[[/`
 /// opener): the block name (lowercased, one trailing underscore stripped,
 /// as in `block_name_at`) and the raw source text between the name and the
 /// closing `]]`. Returns `None` when the delimiter is malformed.
-fn wikidot_block_delimiter<'t>(
+#[derive(Debug)]
+struct WikidotBlockDelimiter<'t> {
+    name: String,
+    attr: &'t str,
+    scored: bool,
+    end: usize,
+}
+
+fn wikidot_block_delimiter_parts<'t>(
     tokens: &[ExtractedToken<'t>],
     index: usize,
     source: &'t str,
-) -> Option<(String, &'t str)> {
+) -> Option<WikidotBlockDelimiter<'t>> {
     let mut name = String::new();
     let mut name_end = None;
     let mut pos = index + 1;
@@ -1342,10 +1498,10 @@ fn wikidot_block_delimiter<'t>(
     }
     let name_end = name_end?;
     let mut end = pos;
-    let right = loop {
+    let (right, right_index) = loop {
         let tok = tokens.get(end)?;
         match tok.token {
-            Token::RightBlock => break tok,
+            Token::RightBlock => break (tok, end),
             Token::LineBreak
             | Token::ParagraphBreak
             | Token::InputEnd
@@ -1355,8 +1511,23 @@ fn wikidot_block_delimiter<'t>(
         }
     };
     let attr = &source[name_end..right.span.start];
+    let scored = name.to_ascii_lowercase().ends_with('_');
     let name = name.strip_suffix('_').unwrap_or(&name).to_ascii_lowercase();
-    Some((name, attr))
+    Some(WikidotBlockDelimiter {
+        name,
+        attr,
+        scored,
+        end: right_index,
+    })
+}
+
+fn wikidot_block_delimiter<'t>(
+    tokens: &[ExtractedToken<'t>],
+    index: usize,
+    source: &'t str,
+) -> Option<(String, &'t str)> {
+    wikidot_block_delimiter_parts(tokens, index, source)
+        .map(|delim| (delim.name, delim.attr))
 }
 
 fn wikidot_span_opener_tokenized(attr: &str) -> bool {
@@ -3987,6 +4158,135 @@ mod tests {
         assert_eq!(
             render("a[[/span\n\n[reader@example.org [[$w$]]]"),
             "<p>a[[/span</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+    }
+    #[test]
+    fn wikidot_email_placeholder_counter_counts_anchor_tokens() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+        let counter = |source: &str| {
+            let html = render(source);
+            let marker = html.find("#\u{fffd}").expect("placeholder marker");
+            let rest = &html[marker + "#\u{fffd}".len()..];
+            let end = rest.find('\u{fffd}').expect("placeholder end");
+            rest[..end].parse::<usize>().expect("placeholder counter")
+        };
+
+        // refcorr351 n01 (live capture): one anchor pair precedes the
+        // claim, so the math placeholder is token 7, not 5.
+        assert_eq!(
+            render("x[[a href=\"#one\"]][[/a]]\n\n[reader@example.org [[$w$]]]"),
+            "<p>x<a href=\"#one\"></a></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // refcorr351 o05 (live capture): the same pair inside a heading.
+        assert_eq!(
+            counter("+ title [[a href=\"#one\"]][[/a]]\n\n[reader@example.org [[$p$]]]"),
+            7,
+        );
+        // refcorr350 g01: an unscored pair spanning a paragraph break
+        // still allocates its two tokens.
+        assert_eq!(
+            counter("[[a href=\"/z\"]]L\n\nR[[/a]]\n\n[reader@example.org [[$x$]]]"),
+            9,
+        );
+        // refcorr350 g04: two anchor pairs allocate four tokens.
+        assert_eq!(
+            render(
+                "[[a href=\"/z\"]]L[[/a]]\n\n[[a href=\"/z\"]]R[[/a]]\n\n[reader@example.org [[$x$]]]"
+            ),
+            "<p><a href=\"/z\">L</a></p><p><a href=\"/z\">R</a></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span></p>",
+        );
+        // refcorr357 ck25: an unscored pair whose body is one paragraph
+        // break allocates its two tokens.
+        assert_eq!(
+            counter("x[[a href=\"#d\"]]\n\n[[/a]]\n\n[reader@example.org [[$blank$]]]"),
+            9,
+        );
+        // A scored pair with an inline body and no adjacent line break
+        // allocates its two tokens, as does a scored pair wrapping an
+        // unscored pair and a size pair (refcorr368 ei12).
+        assert_eq!(
+            counter("x[[a_ href=\"#c\"]]L[[/a]]\n\n[reader@example.org [[$w$]]]"),
+            7
+        );
+        assert_eq!(
+            counter(
+                "[[a_ href=\"#out\"]]x [[a href=\"#in\"]]y[[/a]] [[size 90%]]value[[/size]][[/a]]\n\n[reader@example.org [[$ae$]]]"
+            ),
+            11,
+        );
+        assert_eq!(
+            counter(
+                "foo[[a_ href=\"https://example.com\"]] [[a href=\"https://example.com\"]]lk[[/a]][[/a]]\n\n[reader@example.org [[$at$]]]"
+            ),
+            9,
+        );
+        // refcorr350 g10: a scored pair whose body bears a paragraph
+        // break is rewritten by the Anchorlink pass and allocates no
+        // fixed +2 here.
+        assert_eq!(
+            counter("[[a_ href=\"/z\"]]L\n\nR[[/a]]\n\n[reader@example.org [[$x$]]]"),
+            7,
+        );
+        // refcorr357 cj14: a scored pair with single line breaks
+        // immediately beside it is likewise rewritten.
+        assert_eq!(
+            counter(
+                "alpha\n  [[a_ href=\"#c\"]]L[[/a]]\nomega\n\n[reader@example.org [[$cm$]]]"
+            ),
+            7,
+        );
+        // A pair nested inside a rewritten scored pair allocates
+        // nothing either.
+        assert_eq!(
+            counter(
+                "x[[a_ href=\"#o\"]]a\n[[a href=\"#i\"]]y[[/a]] b[[/a]]\n\n[reader@example.org [[$w$]]]"
+            ),
+            6,
+        );
+        // refcorr350 g06: a pair wrapping another block's delimiters
+        // belongs to that block's allocation family.
+        assert_eq!(
+            counter(
+                "[[a href=\"/z\"]]\n[[code]]\nT\n[[/code]]\n[[/a]]\n\n[reader@example.org [[$x$]]]"
+            ),
+            9,
+        );
+        // Anchor delimiters shielded inside a raw block or a comment
+        // allocate nothing; the raw block itself is the only extra
+        // token.
+        assert_eq!(
+            counter("@@[[a href=\"#one\"]][[/a]]@@ x\n\n[reader@example.org [[$w$]]]"),
+            6,
+        );
+        assert_eq!(
+            counter("@<[[a href=\"#one\"]][[/a]]>@ x\n\n[reader@example.org [[$w$]]]"),
+            6,
+        );
+        assert_eq!(
+            counter(
+                "[!-- [[a href=\"#one\"]][[/a]] --] x\n\n[reader@example.org [[$w$]]]"
+            ),
+            5,
+        );
+        // An opener whose whole attribute text is one space stays
+        // literal, `[[anchor]]` is not an Anchorlink pair, and an
+        // unclosed opener allocates nothing.
+        assert_eq!(counter("x[[a ]]y[[/a]]\n\n[reader@example.org [[$w$]]]"), 5);
+        assert_eq!(
+            counter(
+                "x[[anchor href=\"#one\"]]y[[/anchor]]\n\n[reader@example.org [[$w$]]]"
+            ),
+            5,
+        );
+        assert_eq!(
+            counter("x[[a href=\"#one\"]]y\n\n[reader@example.org [[$w$]]]"),
+            5
         );
     }
 }

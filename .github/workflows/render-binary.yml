@@ -1,0 +1,40 @@
+name: Build render_html_jsonl binary
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref to build"
+        required: false
+        default: "main"
+
+permissions:
+  contents: read
+
+jobs:
+  build-renderer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out FTML
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Install mold linker
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes mold
+
+      - name: Build render_html_jsonl (probe profile)
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: cargo build --profile probe --example render_html_jsonl
+
+      - name: Upload renderer binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: render_html_jsonl-${{ github.sha }}
+          path: target/probe/examples/render_html_jsonl
+          if-no-files-found: error
+          retention-days: 7

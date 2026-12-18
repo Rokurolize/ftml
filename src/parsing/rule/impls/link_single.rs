@@ -4214,6 +4214,22 @@ mod tests {
             counter("x[[a_ href=\"#c\"]]L[[/a]]\n\n[reader@example.org [[$w$]]]"),
             7
         );
+        // The same scored pair at the very start of the source counts
+        // exactly as it does behind a text token, which contributes
+        // nothing to the placeholder index.
+        assert_eq!(
+            counter("[[a_ href=\"#c\"]]L[[/a]]\n\n[reader@example.org [[$w$]]]"),
+            7
+        );
+        // A scored pair after the email counts toward the same index:
+        // the counter totals qualifying pairs across the whole token
+        // stream, so the pair adds its two tokens wherever it sits,
+        // and with only whitespace behind its closer the forward
+        // line-break scan walks off the end of the stream.
+        assert_eq!(
+            counter("[reader@example.org [[$w$]]]\n\n[[a_ href=\"#c\"]]L[[/a]]  "),
+            7
+        );
         assert_eq!(
             counter(
                 "[[a_ href=\"#out\"]]x [[a href=\"#in\"]]y[[/a]] [[size 90%]]value[[/size]][[/a]]\n\n[reader@example.org [[$ae$]]]"

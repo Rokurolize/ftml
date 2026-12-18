@@ -252,23 +252,19 @@ impl<'t> ParagraphStack<'t> {
         self.explicit_pre.dissolving_deep_pending = false;
         let mut index = 0;
         while index + 1 < self.finished.len() {
-            if self.wikidot_dissolving_pair_qualifies(index) {
-                let paragraph = self.finished.remove(index);
-                self.shift_wikidot_div_literal_run_before(index);
-                let Element::Container(container) = paragraph else {
-                    continue;
-                };
-                let elements: Vec<Element<'t>> = container.into();
-                for (offset, element) in elements.into_iter().enumerate() {
-                    self.finished.insert(index + offset, element);
-                }
-            } else {
+            let Some(elements) = self.wikidot_dissolving_pair_elements(index) else {
                 index += 1;
+                continue;
+            };
+            self.finished.remove(index);
+            self.shift_wikidot_div_literal_run_before(index);
+            for (offset, element) in elements.into_iter().enumerate() {
+                self.finished.insert(index + offset, element);
             }
         }
     }
 
-    fn wikidot_dissolving_pair_qualifies(&self, index: usize) -> bool {
+    fn wikidot_dissolving_pair_elements(&self, index: usize) -> Option<Vec<Element<'t>>> {
         let (
             Some(Element::Container(paragraph)),
             Some(
@@ -279,7 +275,7 @@ impl<'t> ParagraphStack<'t> {
             ),
         ) = (self.finished.get(index), self.finished.get(index + 1))
         else {
-            return false;
+            return None;
         };
         if paragraph.ctype() != ContainerType::Paragraph
             || paragraph_is_only_quote_residue(paragraph)
@@ -290,9 +286,9 @@ impl<'t> ParagraphStack<'t> {
             || Self::wikidot_list_holds_nondissolving_block(list)
             || !Self::wikidot_explicit_pre_list_holds_dissolving_content(list)
         {
-            return false;
+            return None;
         }
-        true
+        Some(paragraph.elements().to_vec())
     }
 
     /// The dissolved analog of `wikidot_dissolve_explicit_pre_candidate`:
@@ -354,10 +350,11 @@ impl<'t> ParagraphStack<'t> {
             Element::Container(ref container)
                 if container.ctype() == ContainerType::Paragraph
         ) {
-            if let Some(list) = self.finished.last() {
-                self.explicit_pre.dissolving_deep_pending =
-                    Self::wikidot_explicit_pre_list_holds_dissolving_content(list);
-            }
+            let holds_dissolving =
+                Self::wikidot_explicit_pre_list_holds_dissolving_content(
+                    &self.finished[len - 1],
+                );
+            self.explicit_pre.dissolving_deep_pending = holds_dissolving;
             self.explicit_pre
                 .arm_formed(self.wikidot_run_started_at_line_start);
         }

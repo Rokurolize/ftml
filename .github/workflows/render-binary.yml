@@ -8,6 +8,9 @@ on:
         required: false
         default: "main"
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 permissions:
   contents: read
 

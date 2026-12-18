@@ -448,9 +448,7 @@ fn refcorr359_literal_table_lead_wraps_before_scored_list() {
     // element contributes no text to the opener scan, so the first
     // reconstructed line remains the bare table opener.
     assert_eq!(
-        render_wikidot(
-            "[[table]]\n**x**\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n[[/table]]",
-        ),
+        render_wikidot("[[table]]\n**x**\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n[[/table]]",),
         "<p>[[table]]<br />\n<strong>x</strong></p><ul>\n<li>a</li>\n</ul>\n[[/table]]",
     );
     // Controls: an ordinary lead stays glued, a row-only lead stays

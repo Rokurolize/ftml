@@ -730,15 +730,18 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
         output.push(Element::LineBreak);
         output.extend(current);
         output.extend(tail_elements);
-        let closer_element = Element::Text(std::borrow::Cow::Borrowed(closer_text));
-        if matches!(output.last(), Some(Element::Table(_))) {
+        let closer = Element::Text(std::borrow::Cow::Borrowed(closer_text));
+        if output
+            .last()
+            .is_some_and(|element| !element.paragraph_safe())
+        {
             output.push(Element::Container(Container::new(
                 ContainerType::Paragraph,
-                vec![closer_element],
+                vec![closer],
                 AttributeMap::new(),
             )));
         } else {
-            output.push(closer_element);
+            output.push(closer);
         }
         Ok(Some((output, errors)))
     }
@@ -861,7 +864,8 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
     if probe.current().token == Token::LineBreak {
         probe.step()?;
     }
-    if !probe
+    let mut end_probe = probe.clone();
+    if !end_probe
         .get_end_block()
         .is_ok_and(|end| end.eq_ignore_ascii_case(block_name))
     {
@@ -873,7 +877,11 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
         "collapsible" => "[[/collapsible]]",
         _ => return Ok(None),
     };
-    parser.update(&probe);
+    if blank_tail_without_siblings && !closed_ol && tail_elements.is_empty() {
+        parser.update(&probe);
+        return Ok(Some((Vec::new(), errors)));
+    }
+    parser.update(&end_probe);
 
     if blank_tail_without_siblings {
         if !closed_ol {
@@ -906,18 +914,16 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
     }
 
     if !closed_ol {
+        parser.update(&probe);
         return Ok(Some((
-            vec![
-                Element::List {
-                    ltype: ListType::Bullet,
-                    attributes: AttributeMap::new(),
-                    items,
-                    wikidot_explicit_block: true,
-                    wikidot_marker_head_spawn: false,
-                    wikidot_unclosed: false,
-                },
-                text!(closer_text),
-            ],
+            vec![Element::List {
+                ltype: ListType::Bullet,
+                attributes: AttributeMap::new(),
+                items,
+                wikidot_explicit_block: true,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            }],
             errors,
         )));
     }

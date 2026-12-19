@@ -4,4 +4,6 @@ Test code is covered by the project GNU Affero General Public License (`LICENSE.
 
 Derived fixtures are reduced to the fragments under test, and recorded outputs capture live Wikidot rendering.
 
+The REFCORR365 dw18 explicit-list regression uses Rokurolize's exact synthetic saved-page input and checks that the trailing email label survives. [Saved page](https://sandbox-for-codex.wikidot.com/wpr-261215-yrbf-dw-18)
+
 The synthetic anchor probes in [tests/parity/anchor.rs](parity/anchor.rs) adapt the saved-page captures from [REFCORR308](https://github.com/Rokurolize/wikidot-php-reference/tree/snapshot-155/conformance/refcorr308), [REFCORR350](https://github.com/Rokurolize/wikidot-php-reference/tree/snapshot-155/conformance/refcorr350) and [REFCORR368](https://github.com/Rokurolize/wikidot-php-reference/tree/snapshot-155/conformance/refcorr368) by Rokurolize on sandbox-for-codex. The tests replace email counter probes with plain text and use FTML's equivalent HTML whitespace.

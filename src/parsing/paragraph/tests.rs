@@ -20,7 +20,7 @@
 
 use super::stack::{
     CurrentRunLifecycle, ExplicitPreState, LiteralDivRunState, NextParagraphLeadingBr,
-    StashBrState, SuppressionSeamState,
+    StashBrState, SuppressionSeamState, wikidot_run_is_lone_literal_div_close,
 };
 use super::*;
 use crate::data::PageInfo;
@@ -267,6 +267,108 @@ fn paragraph_break_after_unwrapped_image_preserves_wikidot_separator() {
         stack.into_elements(),
         vec![text!("alpha"), text!(" "), paragraph(vec![text!("beta")])],
     );
+}
+
+#[test]
+fn paragraph_break_after_lone_literal_div_closer_uses_newline_separator() {
+    let mut stack = ParagraphStack::new_wikidot();
+    stack.push_element(text!("[[/"), true);
+    stack.push_element(text!("div"), true);
+    stack.push_element(text!("]]"), true);
+    stack.current_run.unwrapped = true;
+    stack.end_paragraph_at_break();
+    stack.push_element(text!("post"), true);
+
+    assert_eq!(
+        stack.into_elements(),
+        vec![
+            text!("[[/"),
+            text!("div"),
+            text!("]]"),
+            text!("\n"),
+            paragraph(vec![text!("post")]),
+        ],
+    );
+}
+
+#[test]
+fn paragraph_break_after_lone_literal_div_closer_keeps_space_separator_outside_wikidot() {
+    let mut stack = ParagraphStack::new();
+    stack.push_element(text!("[[/"), true);
+    stack.push_element(text!("div"), true);
+    stack.push_element(text!("]]"), true);
+    stack.current_run.unwrapped = true;
+    stack.end_paragraph_at_break();
+    stack.push_element(text!("post"), true);
+
+    assert_eq!(
+        stack.into_elements(),
+        vec![
+            text!("[[/"),
+            text!("div"),
+            text!("]]"),
+            text!(" "),
+            paragraph(vec![text!("post")]),
+        ],
+    );
+}
+
+#[test]
+fn paragraph_break_after_visible_text_before_literal_div_closer_keeps_space_separator() {
+    let mut stack = ParagraphStack::new_wikidot();
+    stack.push_element(Element::AngleRaw(cow!("caption")), true);
+    stack.push_element(text!("[[/"), true);
+    stack.push_element(text!("div"), true);
+    stack.push_element(text!("]]"), true);
+    stack.current_run.unwrapped = true;
+    stack.end_paragraph_at_break();
+    stack.push_element(text!("post"), true);
+
+    assert_eq!(
+        stack.into_elements(),
+        vec![
+            Element::AngleRaw(cow!("caption")),
+            text!("[[/"),
+            text!("div"),
+            text!("]]"),
+            text!(" "),
+            paragraph(vec![text!("post")]),
+        ],
+    );
+}
+
+#[test]
+fn lone_literal_div_close_run_tolerates_only_inert_prefix_and_trailing_breaks() {
+    let seam = || Element::Delayed(DelayedElement::typography_boundary());
+    assert!(wikidot_run_is_lone_literal_div_close(&[
+        text!("[[/"),
+        text!("div]]"),
+    ]));
+    assert!(wikidot_run_is_lone_literal_div_close(&[
+        Element::Raw(cow!(" ")),
+        text!("[[/div]]"),
+        Element::LineBreak,
+        seam(),
+    ]));
+    assert!(wikidot_run_is_lone_literal_div_close(&[
+        seam(),
+        text!("[[/div]]"),
+    ]));
+    assert!(!wikidot_run_is_lone_literal_div_close(&[
+        Element::AngleRaw(cow!("caption")),
+        text!("[[/div]]"),
+    ]));
+    assert!(!wikidot_run_is_lone_literal_div_close(&[
+        text!("alpha"),
+        text!("[[/div]]"),
+    ]));
+    assert!(!wikidot_run_is_lone_literal_div_close(&[
+        Element::LineBreak
+    ]));
+    assert!(!wikidot_run_is_lone_literal_div_close(&[
+        text!("[[/div]]"),
+        text!("post"),
+    ]));
 }
 
 #[test]

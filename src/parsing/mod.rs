@@ -578,9 +578,9 @@ fn hoist_wikidot_native_item_loose_explicit_list(
     elements.splice(at..at, hoisted);
 }
 
-fn wikidot_native_item_loose_explicit_body(
-    elements: &[Element<'_>],
-) -> Option<Vec<Element<'_>>> {
+fn wikidot_native_item_loose_explicit_body<'t>(
+    elements: &[Element<'t>],
+) -> Option<Vec<Element<'t>>> {
     let Element::List {
         ltype: ListType::Bullet,
         items,
@@ -657,10 +657,10 @@ fn wikidot_native_item_loose_explicit_body(
     Some(loose)
 }
 
-fn wikidot_hoisted_loose_segments(
+fn wikidot_hoisted_loose_segments<'t>(
     source: &str,
-    loose: Vec<Element<'_>>,
-) -> Option<Vec<Element<'_>>> {
+    loose: Vec<Element<'t>>,
+) -> Option<Vec<Element<'t>>> {
     let mut segments: Vec<Vec<Element<'_>>> = Vec::new();
     let mut run: Vec<Element<'_>> = Vec::new();
     let mut cluster: Vec<Element<'_>> = Vec::new();

@@ -2118,15 +2118,12 @@ fn try_splice_pipe_row_after_crossed_table<'r, 't>(
 ) where
     'r: 't,
 {
-    if !wikidot_crossed_table_tail_has_following_pipe_row(
+    if wikidot_crossed_table_tail_has_following_pipe_row(
         parser.full_text().inner(),
         opener_start,
         list_end,
         list_type,
-    ) {
-        return;
-    }
-    if let Element::List {
+    ) && let Element::List {
         items,
         wikidot_unclosed,
         ..
@@ -2137,9 +2134,7 @@ fn try_splice_pipe_row_after_crossed_table<'r, 't>(
         && !table.rows.is_empty()
     {
         let mut sub = (**parser).clone();
-        if sub.current().token == Token::LineBreak {
-            let _ = sub.step();
-        }
+        let _ = (sub.current().token == Token::LineBreak).then(|| sub.step());
         crate::parsing::rule::impls::table::wikidot_consume_pipe_table_at_current(
             &mut sub,
         )
@@ -3652,11 +3647,12 @@ fn wrap_wikidot_crossed_table_li_close<'t>(elements: &mut Vec<Element<'t>>) {
 }
 
 pub(super) fn wikidot_wrap_post_table_bracket_run<'t>(elements: &mut Vec<Element<'t>>) {
-    let Some(table_index) = elements.iter().rposition(|element| {
-        matches!(element, Element::Table(table) if table.table_type == TableType::Simple)
-    }) else {
-        return;
-    };
+    let table_index = elements
+        .iter()
+        .rposition(|element| {
+            matches!(element, Element::Table(table) if table.table_type == TableType::Simple)
+        })
+        .unwrap_or(elements.len());
     let start = table_index + 1;
     if start >= elements.len() {
         return;
@@ -3667,13 +3663,10 @@ pub(super) fn wikidot_wrap_post_table_bracket_run<'t>(elements: &mut Vec<Element
     {
         return;
     }
-    let Some(Element::Text(head)) = elements.get(start) else {
-        return;
-    };
-    if !head.starts_with("[[") {
-        return;
-    }
-    if !post_table_run_is_pair_span(elements, start) {
+    if let Some(Element::Text(head)) = elements.get(start)
+        && head.starts_with("[[")
+        && !post_table_run_is_pair_span(elements, start)
+    {
         let run: Vec<Element<'t>> = elements.drain(start..).collect();
         elements.push(Element::Container(Container::new(
             ContainerType::Paragraph,

@@ -196,6 +196,50 @@ fn wikidot_refcorr352_deflist_scored_list_and_blank_item_parity() {
 }
 
 #[test]
+fn wikidot_refcorr352_deflist_trailing_line_in_item_parity() {
+    assert_eq!(
+        render_wikidot("[[ol]]\n[[li]]x\n> q\n: K : V\nstill[[/li]]\n[[/ol]]"),
+        "<ol>\n<li>x<blockquote><p>q</p></blockquote><dl>\n<dt>K</dt>\n<dd>V</dd>\n</dl>\nstill</li>\n</ol><br />\n",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]hi\n> quoted\n: name : meaning\ncontinued\n[[/li]]\n[[/ul]]",
+        ),
+        "<ul>\n<li>hi<blockquote><p>quoted</p></blockquote><dl>\n<dt>name</dt>\n<dd>meaning</dd>\n</dl>\ncontinued<br /></li>\n</ul><br />\n",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]] line\n> quotation\n: key : value\nextra\n[[/li]]\n[[/ul]]",
+        ),
+        "<ul>\n<li>line<blockquote><p>quotation</p></blockquote><dl>\n<dt>key</dt>\n<dd>value</dd>\n</dl>\nextra<br /></li>\n</ul><br />\n",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]] one\n> quoted\n: term : def\ncontinued\n[[/li]]\n[[/ul]]\n",
+        ),
+        "<ul>\n<li>one<blockquote><p>quoted</p></blockquote><dl>\n<dt>term</dt>\n<dd>def</dd>\n</dl>\n\n<p>continued<br /></p>\n</li>\n</ul><br />\n",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]hi\n> quoted\n: name : meaning\ncontinued\n\n[[/li]]\n[[/ul]]",
+        ),
+        "<ul>\n<li>hi<blockquote><p>quoted</p></blockquote><dl>\n<dt>name</dt>\n<dd>meaning</dd>\n</dl>\n\n<p>continued</p>\n</li>\n</ul><br />\n",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]] left\n> quote\n: key : value\nextra[[/li]]\n[[/ul]]",
+        ),
+        "<ul>\n<li>left<blockquote><p>quote</p></blockquote><dl>\n<dt>key</dt>\n<dd>value</dd>\n</dl>\nextra</li>\n</ul><br />\n",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]\n: dt1 : dd1\n[[/li]]\n[[li_]]\n: dt2 : dd2\n[[/li]]\n[[/ul]]\n[[ol]]\n[[li]]\nlead\n+ H\n[[/li]]\n[[/ol]]",
+        ),
+        "<ul>\n<li>: dt1 : dd1<br />\n[[li_]]<br />\n<dl>\n<dt>dt2</dt>\n<dd>dd2</dd>\n</dl>\n\n<p>[[/li]]</p>\n</li>\n</ul><ol>\n<li>lead<h1 id=\"toc0\"><span>H</span></h1></li>\n</ol><br />\n",
+    );
+}
+
+#[test]
 fn wikidot_refcorr360_361_footnote_and_unscored_list_followers_parity() {
     assert_eq!(
         render_wikidot("[[ol_]]\n[[li]]a\n\nb[[/li]]\n[[/ol]]\n> edge"),
@@ -466,5 +510,69 @@ fn refcorr359_literal_table_lead_wraps_before_scored_list() {
             "[[table]]\n[[ul_]]\n[[li]]a\n: t : v[[/li]]\n[[/ul]]\n[[/table]]",
         ),
         "[[table]]<ul>\n<li>a<br />\n<dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n</li>\n</ul>\n[[/table]]",
+    );
+}
+
+#[test]
+fn refcorr365_scored_table_tail_swallow_stays_within_the_owning_list() {
+    assert_eq!(
+        render_wikidot(
+            "[[ul_]]\n[[li]]one\n|| A ||\n[[/li]]\n[[/ul]]\n\nMiddle paragraph.\n\n[[ul_]]\n[[li]]two\n|| B ||[[/ul]]\n\nFinal paragraph."
+        ),
+        "<ul>\n<li>one<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>A</td>\n</tr>\n</table></li>\n</ul>\nMiddle paragraph.<ul>\n<li style=\"list-style: none\">[[li]]two<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>B</td>\n</tr>\n</table>\n",
+    );
+    assert_eq!(
+        render_wikidot("[[ul_]][[li]]x\n|| h ||[[/ul]]\n\n+ Heading"),
+        "<ul>\n<li style=\"list-style: none\">[[li]]x<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>h</td>\n</tr>\n</table></li>\n</ul><h1 id=\"toc0\"><span>Heading</span></h1>",
+    );
+}
+
+#[test]
+fn refcorr365_mid_list_table_tail_keeps_enclosing_sibling() {
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]outer1\n[[ul]]\n[[li]]inner\n|| 1 || 2 ||\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
+        ),
+        "<ul>\n<li>outer1<br />\n\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}32\u{fffd}</span>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]outer1\n[[ul]]\n[[li]]inner\n|| z ||\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
+        ),
+        "<ul>\n<li>outer1<br />\n\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}12\u{fffd}</span>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]outer1\n[[ul]]\n[[li]]inner\n|| z ||\n\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
+        ),
+        "<ul>\n<li>outer1<br />\n\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}12\u{fffd}</span>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]outer1\n[[ul_]]\n[[li]]inner\n|| z ||\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
+        ),
+        "<ul>\n<li>outer1\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}12\u{fffd}</span>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]outer1\n[[ul_]]\n[[li]]inner\n|| z ||\n\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
+        ),
+        "<ul>\n<li>outer1\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}12\u{fffd}</span>",
+    );
+}
+
+#[test]
+fn refcorr352_crossed_bold_head_wraps_before_code_or_math_item() {
+    assert_eq!(
+        render_wikidot(
+            "**[[ul]]\n[[li]]\nalpha\n\n[[code]]\nbody\n[[/code]]\n[[/li]]\n[[/ul]]**",
+        ),
+        "<p>**</p><ul>\n<li>alpha<div class=\"code\">\n<pre><code>body</code></pre></div><br /></li>\n</ul>\n**",
+    );
+    assert_eq!(
+        render_wikidot(
+            "**[[ul]]\n[[li]]\nalpha\n\n[[math]]\nbody\n[[/math]]\n[[/li]]\n[[/ul]]**",
+        ),
+        "<p>**</p><ul>\n<li>alpha<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} body \\end{equation}</div></li>\n</ul>\n**",
     );
 }

@@ -22,6 +22,108 @@ use super::*;
 use crate::parsing::wikidot_scan::SourceCursor;
 use crate::parsing::wikidot_scored::ScoredConstruct;
 
+pub(super) fn split_gap_at_table_opener(gap: &str) -> Option<(&str, &str)> {
+    let pos = find_table_opener_in_cell(gap)?;
+    let after = pos + "[[table".len();
+    let end = gap[after..].find("]]").map(|idx| after + idx + 2)?;
+    Some((&gap[..pos], &gap[pos..end]))
+}
+
+pub(super) fn straddle_table_shape_ok(table: &Table<'_>) -> bool {
+    table.rows.len() == 1 && table.rows[0].cells.len() == 1 && {
+        let elements = &table.rows[0].cells[0].elements;
+        elements
+            .iter()
+            .all(|element| matches!(element, Element::Text(_)))
+            && {
+                let mut text = String::new();
+                let mut cursor = 0usize;
+                let mut opener_boundary = false;
+                for element in elements {
+                    let piece =
+                        straddle_tail_text(element).expect("shape elements are text");
+                    text.push_str(&piece);
+                    cursor += piece.len();
+                    opener_boundary |= cursor == "[[table]][[row]][[cell]]".len();
+                }
+                opener_boundary && split_text_cell_triple_opener(&text).is_some()
+            }
+    }
+}
+
+fn split_text_cell_triple_opener(text: &str) -> Option<usize> {
+    const TRIPLE_OPEN_LEN: usize = "[[table]][[row]][[cell]]".len();
+
+    let lower = text.to_ascii_lowercase();
+    let rest = lower.strip_prefix("[[table]][[row]][[cell]]")?;
+    (!rest.is_empty()).then_some(TRIPLE_OPEN_LEN)
+}
+
+pub(super) fn mangle_straddle_nested_table<'t>(
+    table: Table<'t>,
+    opener_text: &str,
+) -> Table<'t> {
+    let Table {
+        table_type,
+        attributes,
+        mut rows,
+    } = table;
+    let row = rows.remove(0);
+    let mut cells = row.cells;
+    let cell = cells.remove(0);
+    let mut text = String::new();
+    for element in &cell.elements {
+        text.push_str(&straddle_tail_text(element).expect("shape elements are text"));
+    }
+    let third_end = split_text_cell_triple_opener(&text)
+        .expect("shape checked by straddle_table_shape_ok");
+    let mut rest: Vec<Element<'t>> = Vec::new();
+    let mut cursor = 0usize;
+    for element in cell.elements {
+        let piece = straddle_tail_text(&element).expect("shape elements are text");
+        cursor += piece.len();
+        if cursor <= third_end {
+            continue;
+        }
+        rest.push(element);
+    }
+    let mut mangled_rows = vec![TableRow {
+        attributes: AttributeMap::new(),
+        cells: vec![TableCell {
+            header: cell.header,
+            column_span: std::num::NonZeroU32::MIN,
+            align: None,
+            attributes: AttributeMap::new(),
+            elements: vec![Element::Text(Cow::Owned(opener_text.trim().to_owned()))],
+        }],
+    }];
+    mangled_rows.push(TableRow {
+        attributes: AttributeMap::new(),
+        cells: vec![TableCell {
+            header: false,
+            column_span: std::num::NonZeroU32::MIN,
+            align: None,
+            attributes: AttributeMap::new(),
+            elements: rest,
+        }],
+    });
+    Table {
+        table_type,
+        attributes,
+        rows: mangled_rows,
+    }
+}
+
+pub(super) fn text_gap_elements<'t>(gap: &str) -> Vec<Element<'t>> {
+    let segment = gap
+        .trim_matches(['\n', '\r', ' ', '\t'])
+        .trim_end_matches('\r');
+    (!segment.is_empty())
+        .then(|| Element::Text(Cow::Owned(segment.to_owned())))
+        .into_iter()
+        .collect()
+}
+
 pub(super) fn straddle_tail_text(element: &Element<'_>) -> Option<String> {
     match element {
         Element::Text(piece) => Some(piece.to_string()),
@@ -401,21 +503,6 @@ pub(super) fn strip_trailing_container_closer<'a>(
         }
     }
     None
-}
-
-pub(super) fn is_trailing_block_container_closer(line: &str) -> bool {
-    [
-        "[[/div]]",
-        "[[/collapsible]]",
-        "[[/=]]",
-        "[[/==]]",
-        "[[/<]]",
-        "[[/>]]",
-        "[[/tab]]",
-        "[[/tabview]]",
-    ]
-    .iter()
-    .any(|tag| line.eq_ignore_ascii_case(tag))
 }
 
 pub(super) fn strip_trailing_sibling_cell(source: &str) -> Option<&str> {
@@ -903,20 +990,61 @@ pub(super) fn match_outer_nested_failed_table_close_end(
     None
 }
 
+fn has_unclosed_gap_container_opener(source: &str, name: &str) -> bool {
+    let lower = source.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut opens = 0usize;
+    for prefix in [format!("[[{name}"), format!("[[{name}_")] {
+        let mut cursor = 0usize;
+        while let Some(rel) = lower[cursor..].find(&prefix) {
+            let pos = cursor + rel;
+            let after = pos + prefix.len();
+            if bytes
+                .get(after)
+                .is_some_and(|b| matches!(b, b']' | b' ' | b'\t' | b'\n' | b'\r'))
+            {
+                opens += 1;
+            }
+            cursor = after;
+        }
+    }
+    let closes = lower.matches(&format!("[[/{name}]]")).count();
+    opens > closes
+}
+
+fn trailing_block_container_closer_name(line: &str) -> Option<&'static str> {
+    [
+        ("div", "[[/div]]"),
+        ("collapsible", "[[/collapsible]]"),
+        ("=", "[[/=]]"),
+        ("==", "[[/==]]"),
+        ("<", "[[/<]]"),
+        (">", "[[/>]]"),
+        ("tab", "[[/tab]]"),
+        ("tabview", "[[/tabview]]"),
+    ]
+    .iter()
+    .find(|(_, tag)| line.eq_ignore_ascii_case(tag))
+    .map(|(name, _)| *name)
+}
+
 pub(super) fn push_wikidot_trailing_gap_lines<'t>(
     gap: &str,
+    preceding_source: &str,
     foster: &mut Vec<Element<'t>>,
     foster_has_inter_row: &mut bool,
     mut post_table_ejected: Option<&mut Vec<Element<'t>>>,
 ) {
     let trimmed = gap.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
     let mut gap_elements = Vec::new();
-    let mut had_block_container_close = false;
+    let mut had_block_container_close = gap_starts_with_blank_line(gap);
     let mut skipped_inline_close = false;
     for line in trimmed.split('\n') {
         let line = line.trim_end_matches('\r');
         let line_trimmed = line.trim_matches([' ', '\t']);
-        if is_trailing_block_container_closer(line_trimmed) {
+        if let Some(name) = trailing_block_container_closer_name(line_trimmed)
+            && has_unclosed_gap_container_opener(preceding_source, name)
+        {
             had_block_container_close = true;
             continue;
         }

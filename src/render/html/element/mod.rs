@@ -624,9 +624,18 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             ltype,
             items,
             attributes,
+            wikidot_explicit_block,
+            wikidot_marker_head_spawn,
             wikidot_unclosed,
             ..
-        } => render_list(ctx, *ltype, items, attributes, *wikidot_unclosed),
+        } => render_list(
+            ctx,
+            *ltype,
+            items,
+            attributes,
+            *wikidot_unclosed,
+            *wikidot_explicit_block && *wikidot_marker_head_spawn,
+        ),
         Element::DefinitionList(items) => render_definition_list(ctx, items),
         Element::RadioButton {
             name,

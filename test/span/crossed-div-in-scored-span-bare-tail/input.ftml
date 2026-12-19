@@ -1,0 +1,12 @@
+[[span]]
+[[==]]
+text
+[[/==]]
+[[/span]]
+[[span_]]
+[[div]]
+hello
+[[/div]]
+[[/span]]
+
+[reader@example.org [[$asm$]]]

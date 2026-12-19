@@ -1909,7 +1909,7 @@ fn wikidot_refcorr100_to_110_explicit_list_parity() {
     // refcorr102::lead_then_code_block
     assert_eq!(
         render("**[[ul]]\n[[li]]\na\n\n[[code]]\nk\n[[/code]]\n[[/li]]\n[[/ul]]**"),
-        "**<ul>\n<li>a<div class=\"code\">\n<pre><code>k</code></pre></div><br /></li>\n</ul>\n**"
+        "<p>**</p><ul>\n<li>a<div class=\"code\">\n<pre><code>k</code></pre></div><br /></li>\n</ul>\n**"
     );
     // refcorr102::p04_explist_unified_normalizer_quirks
     assert_eq!(

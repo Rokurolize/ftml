@@ -65,9 +65,9 @@ def _read_changes_nul(text):
 def read_changes(path):
     raw = Path(path).read_bytes()
     if b"\0" in raw:
-        return _read_changes_nul(raw.decode("utf-8"))
+        return _read_changes_nul(raw.decode("utf-8", errors="replace"))
     changes = []
-    for line_number, line in enumerate(raw.decode("utf-8").splitlines(), 1):
+    for line_number, line in enumerate(raw.decode("utf-8", errors="replace").splitlines(), 1):
         if not line.strip():
             continue
         fields = line.split("\t")

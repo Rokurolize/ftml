@@ -1064,7 +1064,8 @@ impl<'t> WikidotEmailCensus<'t> {
                 }
             }
 
-            if raw_state == 2 && matches!(kind, Token::LineBreak | Token::ParagraphBreak) {
+            if raw_state == 2 && matches!(kind, Token::LineBreak | Token::ParagraphBreak)
+            {
                 raw_state = 0;
             }
             match raw_state {

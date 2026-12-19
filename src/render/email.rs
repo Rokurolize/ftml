@@ -51,13 +51,11 @@ pub(crate) fn wikidot_obfuscated_email_described(
 
     let segments: Vec<&str> = label.split('\n').collect();
     let mut reversed = Vec::with_capacity(label.len() + newline_placeholders.len() * 8);
-    let last = segments[segments.len() - 1];
+    let (&last, rest) = segments
+        .split_last()
+        .expect("splitting a label always yields at least one segment");
     reversed.extend(last.bytes().rev());
-    for (segment, index) in segments[..segments.len() - 1]
-        .iter()
-        .zip(newline_placeholders.iter())
-        .rev()
-    {
+    for (segment, index) in rest.iter().zip(newline_placeholders.iter()).rev() {
         let digits = index.to_string();
         reversed.extend_from_slice("\u{fffd}".as_bytes());
         reversed.extend(digits.bytes().rev());

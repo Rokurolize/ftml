@@ -4315,9 +4315,11 @@ where
                                     stack_kind == frame
                                 }
                             };
-                            let pair_head_before_region = self
-                                .wikidot_block_pair_at_closer_byte(close_pos)
-                                .is_some_and(|pair| pair.head_byte < scan_start);
+                            let pair_head_before_region =
+                                matches!(frame, CrossFrame::Coll)
+                                    && self
+                                        .wikidot_block_pair_at_closer_byte(close_pos)
+                                        .is_some_and(|pair| pair.head_byte < scan_start);
                             if !pair_head_before_region
                                 && let Some(index) =
                                     stack.iter().rposition(|(stack_kind, _, _)| {

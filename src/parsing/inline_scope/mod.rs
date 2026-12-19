@@ -2562,6 +2562,7 @@ struct PendingTailScan {
     has_scope_close: bool,
 }
 
+#[inline(never)]
 fn scan_pending_tail(pending: &[Element<'_>]) -> PendingTailScan {
     let mut scan = PendingTailScan::default();
     for element in pending {

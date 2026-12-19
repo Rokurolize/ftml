@@ -11,16 +11,16 @@ def classify_commit(payload, expected_sha, allow_zero_files):
     if commitid is not None and commitid != expected_sha:
         return "not_yet_ingested"
     state = payload.get("state")
-    if state == "error":
-        return "ingestion_error"
     report = payload.get("report")
     totals = payload.get("totals")
     if totals is None and isinstance(report, dict):
         totals = report.get("totals")
-    if state != "complete" or report is None or totals is None:
-        return "not_yet_ingested"
-    files = totals.get("files")
-    if files is None:
+    files = totals.get("files") if isinstance(totals, dict) else None
+    if state == "error":
+        if allow_zero_files and files == 0:
+            return "ingested_not_applicable"
+        return "ingestion_error"
+    if state != "complete" or report is None or totals is None or files is None:
         return "not_yet_ingested"
     if files > 0:
         return "ingested"

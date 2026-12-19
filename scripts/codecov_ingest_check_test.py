@@ -78,8 +78,10 @@ class ClassifyCommitTest(unittest.TestCase):
     def test_error_state_response_is_ingestion_error(self):
         self.assertEqual(classify_commit(ERROR_RESPONSE, SHA, False), "ingestion_error")
 
-    def test_error_state_is_never_not_applicable(self):
-        self.assertEqual(classify_commit(ERROR_RESPONSE, SHA, True), "ingestion_error")
+    def test_error_state_with_zero_files_is_not_applicable_when_allowed(self):
+        self.assertEqual(
+            classify_commit(ERROR_RESPONSE, SHA, True), "ingested_not_applicable"
+        )
 
     def test_complete_response_with_files_is_ingested(self):
         self.assertEqual(classify_commit(COMPLETE_RESPONSE, SHA, False), "ingested")

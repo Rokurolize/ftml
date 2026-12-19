@@ -221,6 +221,45 @@ pub(super) fn explicit_list_deflist_dissolves_lead(elements: &Elements<'_>) -> b
     list.is_some_and(explicit_list_element_deflist_dissolves_lead)
 }
 
+/// REFCORR352 (aa06): a scored explicit list whose first item is a
+/// loose markerless item holding content opens a fresh paragraph
+/// context on live Wikidot, so a prose lead before such a list keeps
+/// its own paragraph; a scored list opening directly with an explicit
+/// item leaves the lead glued (refcorr359 control).
+pub(super) fn explicit_list_begins_with_loose_item(elements: &Elements<'_>) -> bool {
+    let list = match elements {
+        Elements::Single(element) => Some(element),
+        Elements::Multiple(elements) => elements.iter().rev().find(|element| {
+            matches!(
+                element,
+                Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                }
+            )
+        }),
+        Elements::None => None,
+    };
+    let Some(Element::List { items, .. }) = list else {
+        return false;
+    };
+    match items.first() {
+        Some(ListItem::Elements {
+            elements,
+            attributes,
+        }) => {
+            attributes
+                .get()
+                .get("style")
+                .is_some_and(|style| style.starts_with("list-style: none"))
+                && elements.iter().any(|element| {
+                    !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+                })
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn explicit_list_element_deflist_dissolves_lead(
     element: &Element<'_>,
 ) -> bool {

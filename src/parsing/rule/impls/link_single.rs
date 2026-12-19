@@ -732,6 +732,7 @@ fn wikidot_email_placeholder_indices(
             }
         }
 
+        let mut end_line = false;
         match raw_state {
             1 | 2 => {
                 let closes_raw = (raw_state == 1 && matches!(token.token, Token::Raw))
@@ -743,39 +744,10 @@ fn wikidot_email_placeholder_indices(
                     if !on_simple_table_line {
                         had_content_in_para = true;
                     }
-                } else {
-                    match token.token {
-                        Token::LineBreak => {
-                            raw_state = 0;
-                            if !on_simple_table_line && had_content_on_line {
-                                newline_count += 1;
-                                while target_idx < placeholders.len()
-                                    && placeholders[target_idx]
-                                        == WikidotEmailPlaceholder::Newline(
-                                            token.span.start,
-                                        )
-                                {
-                                    ranks.push(PlaceholderRank::Newline(newline_count));
-                                    target_idx += 1;
-                                }
-                            }
-                            had_content_on_line = false;
-                            on_simple_table_line = false;
-                            line_start = true;
-                        }
-                        Token::ParagraphBreak => {
-                            raw_state = 0;
-                            if had_content_in_para {
-                                paragraph_blocks += 1;
-                                had_content_in_para = false;
-                            }
-                            had_content_on_line = false;
-                            in_simple_table = false;
-                            on_simple_table_line = false;
-                            line_start = true;
-                        }
-                        _ => {}
-                    }
+                } else if matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
+                {
+                    raw_state = 0;
+                    end_line = true;
                 }
             }
             _ => match token.token {
@@ -839,30 +811,8 @@ fn wikidot_email_placeholder_indices(
                         i = end_idx;
                     }
                 }
-                Token::LineBreak => {
-                    if !on_simple_table_line && had_content_on_line {
-                        newline_count += 1;
-                        while target_idx < placeholders.len()
-                            && placeholders[target_idx]
-                                == WikidotEmailPlaceholder::Newline(token.span.start)
-                        {
-                            ranks.push(PlaceholderRank::Newline(newline_count));
-                            target_idx += 1;
-                        }
-                    }
-                    had_content_on_line = false;
-                    on_simple_table_line = false;
-                    line_start = true;
-                }
-                Token::ParagraphBreak => {
-                    if had_content_in_para {
-                        paragraph_blocks += 1;
-                        had_content_in_para = false;
-                    }
-                    had_content_on_line = false;
-                    in_simple_table = false;
-                    on_simple_table_line = false;
-                    line_start = true;
+                Token::LineBreak | Token::ParagraphBreak => {
+                    end_line = true;
                 }
                 Token::InputStart => {
                     line_start = true;
@@ -880,6 +830,32 @@ fn wikidot_email_placeholder_indices(
                     }
                 }
             },
+        }
+        if end_line {
+            if matches!(token.token, Token::LineBreak) {
+                if !on_simple_table_line && had_content_on_line {
+                    newline_count += 1;
+                    while target_idx < placeholders.len()
+                        && placeholders[target_idx]
+                            == WikidotEmailPlaceholder::Newline(token.span.start)
+                    {
+                        ranks.push(PlaceholderRank::Newline(newline_count));
+                        target_idx += 1;
+                    }
+                }
+                had_content_on_line = false;
+                on_simple_table_line = false;
+                line_start = true;
+            } else {
+                if had_content_in_para {
+                    paragraph_blocks += 1;
+                    had_content_in_para = false;
+                }
+                had_content_on_line = false;
+                in_simple_table = false;
+                on_simple_table_line = false;
+                line_start = true;
+            }
         }
         i += 1;
     }

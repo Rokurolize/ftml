@@ -3260,7 +3260,7 @@ fn parse_tab<'r, 't>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;
@@ -3760,5 +3760,715 @@ body
             math_html.contains("yui-navset"),
             "tabview after math closer + space + underscore must parse: {math_html}"
         );
+    }
+
+    fn gate_tab<'t>(label: &'t str) -> TabViewItem<'t> {
+        TabViewItem::Tab(Tab {
+            label: std::borrow::Cow::Borrowed(label),
+            elements: Vec::new(),
+            wikidot_label_spans: Vec::new(),
+            wikidot_row_cut: None,
+        })
+    }
+
+    fn gate_text<'t>(text: &'t str) -> TabViewItem<'t> {
+        TabViewItem::Content(vec![Element::Text(std::borrow::Cow::Borrowed(text))])
+    }
+
+    fn gate_link<'t>(link: LinkLocation<'t>, label: LinkLabel<'t>) -> Element<'t> {
+        Element::Link {
+            ltype: crate::tree::LinkType::Direct,
+            link,
+            label,
+            target: None,
+        }
+    }
+
+    fn gate_page(extra: Option<&str>) -> LinkLocation<'static> {
+        LinkLocation::Page(crate::data::PageRef {
+            site: None,
+            page: "some-page".to_owned(),
+            extra: extra.map(str::to_owned),
+        })
+    }
+
+    #[test]
+    fn failed_tab_gate_accepts_only_failed_tab_debris() {
+        assert!(!wikidot_tabview_failed_content_gate(&[]));
+        assert!(!wikidot_tabview_failed_content_gate(&[gate_text(
+            "  \n\t "
+        )]));
+        assert!(wikidot_tabview_failed_content_gate(&[gate_text(
+            "[[tab ]] x [[/tab]]"
+        )]));
+        assert!(!wikidot_tabview_failed_content_gate(&[gate_text(
+            "[[tab ]] x [[/tab]] stray"
+        )]));
+        assert!(!wikidot_tabview_failed_content_gate(&[gate_text(
+            "stray [[tab ]] x [[/tab]]"
+        )]));
+        assert!(wikidot_tabview_failed_content_gate(&[gate_text(
+            "[[tab\n]] x [[/tab]]"
+        )]));
+        assert!(!wikidot_tabview_failed_content_gate(&[gate_text(
+            "[[tab x] y [[/tab]]"
+        )]));
+        assert!(!wikidot_tabview_failed_content_gate(&[gate_text(
+            "[[ tab Good]] g [[/tab]]"
+        )]));
+        assert!(wikidot_tabview_failed_content_gate(&[
+            gate_tab("Good"),
+            gate_text("[[ tab Good]] g [[/tab]]"),
+        ]));
+        assert!(!wikidot_tabview_failed_content_gate(&[gate_text(
+            "[[ tab Good]] g"
+        )]));
+        assert!(!wikidot_tabview_failed_content_gate(&[
+            gate_tab("Good"),
+            gate_text("[[tab ]] x"),
+        ]));
+        assert!(wikidot_tabview_failed_content_gate(&[
+            gate_text("[[tab ]] x"),
+            gate_tab("Good"),
+        ]));
+        assert!(!wikidot_tabview_failed_content_gate(&[gate_text(
+            "[[tab ]] x"
+        )]));
+        assert!(!wikidot_tabview_failed_content_gate(&[gate_text(
+            "[[/tab]]"
+        )]));
+        assert!(wikidot_tabview_failed_content_gate(&[gate_text(
+            "[[/tab]] [[tab ]] x [[/tab]]"
+        )]));
+        assert!(!wikidot_tabview_failed_content_gate(&[gate_text(
+            "x [[/tab]]"
+        )]));
+        assert!(wikidot_tabview_failed_content_gate(&[gate_text(
+            "[[tab ]] x [[/tab]] [[tab ]] y [[/tab]]"
+        )]));
+        assert!(!wikidot_tabview_failed_content_gate(&[gate_text(
+            "[[/tab]] x [[tab ]] y"
+        )]));
+        assert!(!wikidot_tabview_failed_content_gate(&[gate_text(
+            "ab [[/tab]] [[tab ]] x [[/tab]]"
+        )]));
+        assert!(!wikidot_tabview_failed_content_gate(&[gate_text(
+            "[[ tab A]] [[tab ]] x [[/tab]]"
+        )]));
+        assert!(!wikidot_tabview_failed_content_gate(&[gate_text(
+            " [[/tab]] "
+        )]));
+        assert!(!wikidot_tabview_failed_content_gate(&[gate_text(
+            "[[tab ]] x [[/tab]] [[tab ]] y"
+        )]));
+    }
+
+    #[test]
+    fn failed_tab_gate_reconstructs_link_and_break_elements() {
+        let with_break = TabViewItem::Content(vec![
+            Element::LineBreak,
+            Element::Text(std::borrow::Cow::Borrowed("[[tab ]] x [[/tab]]")),
+        ]);
+        assert!(wikidot_tabview_failed_content_gate(&[with_break]));
+
+        let page_link_inside = TabViewItem::Content(vec![
+            Element::Text(std::borrow::Cow::Borrowed("[[tab ]] ")),
+            gate_link(gate_page(Some("#frag")), LinkLabel::Url),
+            Element::Text(std::borrow::Cow::Borrowed(" [[/tab]]")),
+        ]);
+        assert!(wikidot_tabview_failed_content_gate(&[page_link_inside]));
+
+        for label in [
+            LinkLabel::Text(std::borrow::Cow::Borrowed("lbl")),
+            LinkLabel::TextPreservingNul(std::borrow::Cow::Borrowed("lbl")),
+            LinkLabel::Slug(std::borrow::Cow::Borrowed("lbl")),
+            LinkLabel::Title(std::borrow::Cow::Borrowed("lbl")),
+            LinkLabel::Page,
+        ] {
+            let item = TabViewItem::Content(vec![
+                Element::Text(std::borrow::Cow::Borrowed("[[tab ]] ")),
+                gate_link(gate_page(None), label),
+                Element::Text(std::borrow::Cow::Borrowed(" [[/tab]]")),
+            ]);
+            assert!(wikidot_tabview_failed_content_gate(&[item]));
+        }
+
+        let url_link_before = TabViewItem::Content(vec![
+            gate_link(
+                LinkLocation::Url(std::borrow::Cow::Borrowed("https://example.com")),
+                LinkLabel::Text(std::borrow::Cow::Borrowed("lbl")),
+            ),
+            Element::Text(std::borrow::Cow::Borrowed(" [[tab ]] x [[/tab]]")),
+        ]);
+        assert!(!wikidot_tabview_failed_content_gate(&[url_link_before]));
+
+        let rule_before = TabViewItem::Content(vec![
+            Element::HorizontalRule,
+            Element::Text(std::borrow::Cow::Borrowed("[[tab ]] x [[/tab]]")),
+        ]);
+        assert!(!wikidot_tabview_failed_content_gate(&[rule_before]));
+    }
+
+    #[test]
+    fn failed_tab_scan_helpers_match_fixture_shapes() {
+        assert!(wikidot_failed_tab_gap_valid(b" \t\n\r", 0, 4));
+        assert!(wikidot_failed_tab_gap_valid(b"", 0, 0));
+        assert!(!wikidot_failed_tab_gap_valid(b" x ", 0, 3));
+
+        assert_eq!(
+            wikidot_find_failed_opener(b"xx[[tab ]]yy", 0),
+            Some((2, 10))
+        );
+        assert_eq!(wikidot_find_failed_opener(b"[[tab\n]]", 0), Some((0, 8)));
+        assert_eq!(
+            wikidot_find_failed_opener(b"[[tab\n]] [[tab ]]", 0),
+            Some((0, 8))
+        );
+        assert_eq!(
+            wikidot_find_failed_opener(b"[[tab x] y [[/tab]]", 0),
+            Some((0, 19))
+        );
+        assert_eq!(wikidot_find_failed_opener(b"[[tab]]", 0), None);
+        assert_eq!(wikidot_find_failed_opener(b"[[tab", 0), None);
+        assert_eq!(wikidot_find_failed_opener(b"plain", 0), None);
+
+        assert_eq!(
+            wikidot_find_leading_opener(b"[[ tab Good]]", 0),
+            Some((0, 13))
+        );
+        assert_eq!(wikidot_find_leading_opener(b"[[tab Good]]", 0), None);
+        assert_eq!(wikidot_find_leading_opener(b"[[ foo]]", 0), None);
+        assert_eq!(wikidot_find_leading_opener(b"[[ tab Good]", 0), None);
+        assert_eq!(wikidot_find_leading_opener(b"plain", 0), None);
+
+        assert_eq!(wikidot_find_tab_closer(b"a[[/tab]]b", 0), Some(1));
+        assert_eq!(wikidot_find_tab_closer(b"[[/tab]", 0), None);
+        assert_eq!(wikidot_find_tab_closer(b"", 0), None);
+
+        let mut joined = String::new();
+        wikidot_failed_tab_push_link_target(
+            &mut joined,
+            &LinkLocation::Url(std::borrow::Cow::Borrowed("https://example.com")),
+        );
+        assert_eq!(joined, "https://example.com");
+        let mut joined = String::new();
+        wikidot_failed_tab_push_link_target(&mut joined, &gate_page(Some("/sub")));
+        assert_eq!(joined, "some-page/sub");
+        let mut joined = String::new();
+        wikidot_failed_tab_push_link_target(&mut joined, &gate_page(None));
+        assert_eq!(joined, "some-page");
+    }
+
+    #[test]
+    fn unclosed_table_cell_yield_detection() {
+        let source = concat!("[", "[table]] [[/cell]]");
+        assert!(wikidot_tabview_has_unclosed_table_cell_yield(
+            source,
+            0,
+            source.len()
+        ));
+        let source = concat!("[", "[table]] [[/cell]] [[/table]]");
+        assert!(!wikidot_tabview_has_unclosed_table_cell_yield(
+            source,
+            0,
+            source.len()
+        ));
+        assert!(!wikidot_tabview_has_unclosed_table_cell_yield(
+            "[[/cell]]",
+            0,
+            9
+        ));
+        let source = concat!("[", "[table class=\"x\"]] [[/hcell]]");
+        assert!(wikidot_tabview_has_unclosed_table_cell_yield(
+            source,
+            0,
+            source.len()
+        ));
+        let source = concat!("[", "[table]] no closer");
+        assert!(!wikidot_tabview_has_unclosed_table_cell_yield(
+            source,
+            0,
+            source.len()
+        ));
+        let source = concat!("[", "[table]] [[cell]]");
+        assert!(!wikidot_tabview_has_unclosed_table_cell_yield(
+            source,
+            0,
+            source.len()
+        ));
+        assert!(!wikidot_tabview_has_unclosed_table_cell_yield(
+            concat!("[", "[table"),
+            0,
+            7
+        ));
+        assert!(!wikidot_tabview_has_unclosed_table_cell_yield("abc", 5, 2));
+    }
+
+    #[test]
+    fn quote_opener_at_row_start_detection() {
+        assert!(wikidot_quote_opener_at_row_start("> [[tab]]", 2));
+        assert!(wikidot_quote_opener_at_row_start(">> [[tab]]", 3));
+        assert!(wikidot_quote_opener_at_row_start("a\n> [[tab]]", 4));
+        assert!(!wikidot_quote_opener_at_row_start("x> [[tab]]", 3));
+        assert!(!wikidot_quote_opener_at_row_start("> x [[tab]]", 4));
+        assert!(!wikidot_quote_opener_at_row_start("[[tab]]", 0));
+    }
+
+    #[test]
+    fn close_content_run_variants() {
+        let mut items = Vec::new();
+        let mut runs = 0usize;
+        let mut run = Vec::new();
+        close_content_run(&mut run, &mut items, &mut runs, true);
+        assert!(items.is_empty());
+        assert_eq!(runs, 0);
+
+        let mut run = vec![Element::Text(std::borrow::Cow::Borrowed("a"))];
+        close_content_run(&mut run, &mut items, &mut runs, true);
+        assert_eq!(items.len(), 1);
+        assert_eq!(runs, 1);
+
+        let mut run = vec![
+            Element::Text(std::borrow::Cow::Borrowed("a")),
+            Element::LineBreak,
+        ];
+        close_content_run(&mut run, &mut items, &mut runs, true);
+        assert_eq!(items.len(), 2);
+        assert_eq!(runs, 2);
+        assert!(matches!(
+            &items[1],
+            TabViewItem::Content(content) if content.len() == 1
+        ));
+
+        let mut items = Vec::new();
+        let mut runs = 0usize;
+        let mut run = vec![Element::LineBreak];
+        close_content_run(&mut run, &mut items, &mut runs, false);
+        assert_eq!(items.len(), 1);
+        assert_eq!(runs, 0);
+
+        let mut run = vec![Element::LineBreak];
+        close_content_run(&mut run, &mut items, &mut runs, true);
+        assert_eq!(items.len(), 1);
+        assert_eq!(runs, 0);
+    }
+
+    #[test]
+    fn plain_prose_and_prose_line_variants() {
+        assert!(element_is_plain_prose(&Element::Text(
+            std::borrow::Cow::Borrowed("a")
+        )));
+        assert!(element_is_plain_prose(&Element::LineBreak));
+        assert!(element_is_plain_prose(&Element::LineBreaks(
+            std::num::NonZeroU32::new(2).unwrap()
+        )));
+        assert!(!element_is_plain_prose(&Element::HorizontalRule));
+        let paragraph = Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(std::borrow::Cow::Borrowed("a"))],
+            AttributeMap::new(),
+        ));
+        assert!(element_is_plain_prose(&paragraph));
+        let paragraph_with_rule = Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::HorizontalRule],
+            AttributeMap::new(),
+        ));
+        assert!(!element_is_plain_prose(&paragraph_with_rule));
+        let div = Element::Container(Container::new(
+            ContainerType::Div,
+            vec![Element::Text(std::borrow::Cow::Borrowed("a"))],
+            AttributeMap::new(),
+        ));
+        assert!(!element_is_plain_prose(&div));
+
+        assert!(prose_line(Vec::new()).is_empty());
+        assert!(prose_line(vec![Element::LineBreak]).is_empty());
+        let line = prose_line(vec![Element::Text(std::borrow::Cow::Borrowed("a"))]);
+        assert_eq!(line.len(), 2);
+        let line = prose_line(vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![
+                Element::Text(std::borrow::Cow::Borrowed("a")),
+                Element::LineBreak,
+            ],
+            AttributeMap::new(),
+        ))]);
+        assert_eq!(line.len(), 2);
+    }
+
+    #[test]
+    fn relocate_ejected_tab_prose_variants() {
+        let (kept, runs, splices) = relocate_ejected_tab_prose(
+            vec![
+                gate_tab("Good"),
+                gate_text("p"),
+                TabViewItem::Content(vec![Element::HorizontalRule]),
+            ],
+            &[0],
+        );
+        assert_eq!(kept.len(), 2);
+        assert_eq!(runs, 1);
+        assert_eq!(splices.len(), 1);
+        assert_eq!(splices[0].0, 1);
+        assert_eq!(splices[0].1.len(), 3);
+
+        let (kept, runs, splices) =
+            relocate_ejected_tab_prose(vec![gate_text("p"), gate_tab("Good")], &[]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(runs, 0);
+        assert_eq!(splices.len(), 1);
+        assert_eq!(splices[0].0, 0);
+        assert_eq!(splices[0].1.len(), 2);
+
+        let remote = TabViewItem::Remote(Tab {
+            label: std::borrow::Cow::Borrowed("R"),
+            elements: Vec::new(),
+            wikidot_label_spans: Vec::new(),
+            wikidot_row_cut: None,
+        });
+        let (kept, runs, splices) = relocate_ejected_tab_prose(vec![remote], &[0]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(runs, 0);
+        assert!(splices.is_empty());
+    }
+
+    #[test]
+    fn tabview_tail_and_scored_anchor_helpers() {
+        let tail = tabview_tail_element(vec![
+            Element::Text(std::borrow::Cow::Borrowed("a")),
+            Element::LineBreak,
+        ]);
+        assert!(matches!(
+            &tail,
+            Element::Container(container)
+                if container.ctype() == ContainerType::Div
+                    && container.elements().len() == 1
+        ));
+        assert!(matches!(
+            tabview_tail_element(Vec::new()),
+            Element::Container(container) if container.elements().is_empty()
+        ));
+
+        assert!(wikidot_tab_starts_with_scored_anchor("[[a_ href]]", 0));
+        assert!(wikidot_tab_starts_with_scored_anchor("[[a_]]", 0));
+        assert!(wikidot_tab_starts_with_scored_anchor("x[[A_\t]]", 1));
+        assert!(!wikidot_tab_starts_with_scored_anchor("[[ab ]]", 0));
+        assert!(!wikidot_tab_starts_with_scored_anchor("[[a_ ]]", 100));
+        assert!(!wikidot_tab_starts_with_scored_anchor("[[a", 0));
+
+        assert!(wikidot_tab_scored_anchor_unwraps_before(
+            &Element::HorizontalRule
+        ));
+        for ctype in [
+            ContainerType::Note,
+            ContainerType::Div,
+            ContainerType::Blockquote,
+        ] {
+            let element = Element::Container(Container::new(
+                ctype,
+                Vec::new(),
+                AttributeMap::new(),
+            ));
+            assert!(wikidot_tab_scored_anchor_unwraps_before(&element));
+        }
+        let paragraph = Element::Container(Container::new(
+            ContainerType::Paragraph,
+            Vec::new(),
+            AttributeMap::new(),
+        ));
+        assert!(!wikidot_tab_scored_anchor_unwraps_before(&paragraph));
+        assert!(!wikidot_tab_scored_anchor_unwraps_before(&Element::Text(
+            std::borrow::Cow::Borrowed("a")
+        )));
+    }
+
+    #[test]
+    fn single_scored_anchor_elements_variants() {
+        let anchor = Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: Vec::new(),
+        };
+        assert!(is_single_scored_anchor_elements(&[anchor]));
+        assert!(!is_single_scored_anchor_elements(&[]));
+        assert!(!is_single_scored_anchor_elements(&[Element::Text(
+            std::borrow::Cow::Borrowed("a")
+        )]));
+
+        let mut scored = AttributeMap::new();
+        scored.insert(
+            crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+            cow!(""),
+        );
+        let open_scored =
+            Element::Partial(PartialElement::InlineAnchorOpen(scored, None));
+        let open_plain =
+            Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None));
+        let close = Element::Partial(PartialElement::InlineAnchorClose(
+            std::borrow::Cow::Borrowed("a"),
+        ));
+        let text = Element::Text(std::borrow::Cow::Borrowed("x"));
+        assert!(is_single_scored_anchor_elements(&[
+            open_scored.clone(),
+            text.clone(),
+            close.clone(),
+        ]));
+        assert!(!is_single_scored_anchor_elements(&[
+            open_plain,
+            text.clone(),
+            close.clone(),
+        ]));
+        assert!(!is_single_scored_anchor_elements(&[
+            open_scored.clone(),
+            close.clone(),
+            text.clone(),
+        ]));
+        assert!(is_single_scored_anchor_elements(&[
+            open_scored.clone(),
+            open_scored.clone(),
+            close.clone(),
+            close.clone(),
+        ]));
+        assert!(!is_single_scored_anchor_elements(&[
+            open_scored,
+            close.clone(),
+            text,
+            close,
+        ]));
+    }
+
+    #[test]
+    fn blockquote_nest_and_quote_depth_helpers() {
+        assert!(empty_blockquote_nest(0).is_empty());
+        let nest = empty_blockquote_nest(2);
+        assert_eq!(nest.len(), 1);
+        assert!(matches!(
+            &nest[0],
+            Element::Container(container)
+                if container.ctype() == ContainerType::Blockquote
+                    && container.elements().len() == 1
+        ));
+
+        let mut elements = vec![Element::Text(std::borrow::Cow::Borrowed("a"))];
+        append_blockquote_tail(&mut elements, 1);
+        assert_eq!(elements.len(), 2);
+
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Blockquote,
+            vec![Element::Text(std::borrow::Cow::Borrowed("a"))],
+            AttributeMap::new(),
+        ))];
+        append_blockquote_tail(&mut elements, 1);
+        assert_eq!(elements.len(), 1);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(container) if container.elements().len() == 2
+        ));
+
+        assert_eq!(quote_scan_segment_open_depth(&[]), 0);
+        assert_eq!(
+            quote_scan_segment_open_depth(&[Element::Text(std::borrow::Cow::Borrowed(
+                "a"
+            ))]),
+            0
+        );
+        let nested = vec![Element::Container(Container::new(
+            ContainerType::Blockquote,
+            vec![Element::Container(Container::new(
+                ContainerType::Blockquote,
+                vec![Element::Text(std::borrow::Cow::Borrowed("a"))],
+                AttributeMap::new(),
+            ))],
+            AttributeMap::new(),
+        ))];
+        assert_eq!(quote_scan_segment_open_depth(&nested), 2);
+
+        assert_eq!(quote_scan_open_depth(&[]), 0);
+        assert_eq!(
+            quote_scan_open_depth(&[QuoteEscapedUnit::Row(3, Vec::new(), false)]),
+            3
+        );
+        assert_eq!(
+            quote_scan_open_depth(&[QuoteEscapedUnit::Elements(nested, false)]),
+            2
+        );
+    }
+
+    #[test]
+    fn tab_head_argument_and_token_variants() {
+        assert_eq!(
+            wikidot_tab_head_argument_at("title=\"Hello\" ", 0),
+            Some(("title", "Hello", 13))
+        );
+        assert_eq!(
+            wikidot_tab_head_argument_at("title=\"v\"", 0),
+            Some(("title", "v", 9))
+        );
+        assert_eq!(
+            wikidot_tab_head_argument_at("a-b_c=\"v\" ", 0),
+            Some(("a-b_c", "v", 9))
+        );
+        assert_eq!(wikidot_tab_head_argument_at("title=\"\" ", 0), None);
+        assert_eq!(wikidot_tab_head_argument_at("foo=bar", 0), None);
+        assert_eq!(wikidot_tab_head_argument_at("=x", 0), None);
+        assert_eq!(wikidot_tab_head_argument_at("title=\"v\"x", 0), None);
+        assert_eq!(wikidot_tab_head_argument_at("title=\"v", 0), None);
+
+        let tokens = wikidot_tab_head_tokens("a  title=\"x y\" b");
+        assert_eq!(tokens.len(), 3);
+        assert_eq!(tokens[0].key, None);
+        assert_eq!(tokens[1].key, Some(("title", "x y")));
+        assert_eq!(tokens[2].key, None);
+        assert!(wikidot_tab_head_tokens("").is_empty());
+        assert!(wikidot_tab_head_tokens("  \t\n").is_empty());
+
+        assert_eq!(wikidot_tab_head_normalize("  a   b\tc "), "a b c");
+        assert_eq!(wikidot_tab_head_normalize(""), "");
+    }
+
+    #[test]
+    fn tab_head_label_variants() {
+        assert_eq!(wikidot_tab_head_label(""), "untitled");
+        assert_eq!(wikidot_tab_head_label("title=\"Hello\""), "Hello");
+        assert_eq!(wikidot_tab_head_label("foo=\"bar\""), "untitled");
+        assert_eq!(wikidot_tab_head_label("Hello World"), "Hello World");
+        assert_eq!(wikidot_tab_head_label("0"), "untitled");
+        assert_eq!(wikidot_tab_head_label("00"), "00");
+        assert_eq!(wikidot_tab_head_label("title=\"0\""), "untitled");
+        assert_eq!(wikidot_tab_head_label("Hello title=\"T\""), "T");
+        assert_eq!(wikidot_tab_head_label("Hello foo=\"x\""), "Hello");
+        assert_eq!(wikidot_tab_head_label("@@x@@ y"), "");
+        assert_eq!(wikidot_tab_head_label("\u{b}title=\"V\""), "V");
+
+        assert_eq!(wikidot_tab_head_construct_label(""), "");
+        assert_eq!(wikidot_tab_head_construct_label("Hello"), "");
+        assert_eq!(
+            wikidot_tab_head_construct_label(concat!(
+                "[",
+                "[span]]x[[/span]] title=\"B\""
+            )),
+            "B"
+        );
+        assert_eq!(wikidot_tab_head_construct_label("title=\"B\""), "B");
+        assert_eq!(
+            wikidot_tab_head_construct_label("foo title=\"B\" extra"),
+            ""
+        );
+
+        assert_eq!(wikidot_tab_head_title_value("0"), "untitled");
+        assert_eq!(wikidot_tab_head_title_value("  a  b "), "a b");
+        assert_eq!(wikidot_tab_head_title_value("@@x@@"), "");
+
+        assert!(wikidot_tab_head_has_raw_construct("@@x@@"));
+        assert!(!wikidot_tab_head_has_raw_construct("@@x"));
+        assert!(wikidot_tab_head_has_raw_construct("@<x>@"));
+        assert!(!wikidot_tab_head_has_raw_construct("@<x"));
+        assert!(!wikidot_tab_head_has_raw_construct("plain"));
+        assert!(wikidot_tab_head_has_raw_construct("@@@@"));
+    }
+
+    #[test]
+    fn trim_quote_tab_body_break_variants() {
+        let mut elements: Vec<Element> = Vec::new();
+        trim_wikidot_quote_tab_body_break(&mut elements);
+        assert!(elements.is_empty());
+
+        let mut elements = vec![Element::LineBreak, Element::LineBreak];
+        trim_wikidot_quote_tab_body_break(&mut elements);
+        assert!(elements.is_empty());
+
+        let mut elements = vec![
+            Element::Text(std::borrow::Cow::Borrowed("a")),
+            Element::LineBreak,
+        ];
+        trim_wikidot_quote_tab_body_break(&mut elements);
+        assert_eq!(elements.len(), 1);
+
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![
+                Element::Text(std::borrow::Cow::Borrowed("a")),
+                Element::LineBreak,
+            ],
+            AttributeMap::new(),
+        ))];
+        trim_wikidot_quote_tab_body_break(&mut elements);
+        assert_eq!(elements.len(), 1);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(container) if container.elements().len() == 1
+        ));
+
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::LineBreak],
+            AttributeMap::new(),
+        ))];
+        trim_wikidot_quote_tab_body_break(&mut elements);
+        assert!(elements.is_empty());
+
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Div,
+            vec![Element::LineBreak],
+            AttributeMap::new(),
+        ))];
+        trim_wikidot_quote_tab_body_break(&mut elements);
+        assert_eq!(elements.len(), 1);
+    }
+
+    #[test]
+    fn degraded_tab_head_literal_variants() {
+        let (literal, end) =
+            wikidot_degraded_tab_head_literal("[[tab [[footnoteblock]]]]", 0)
+                .expect("degraded head should produce a literal");
+        assert_eq!(literal, "[[tab ]]");
+        assert_eq!(end, 25);
+        assert!(wikidot_degraded_tab_head_literal("[[tab plain]]", 0).is_none());
+        assert!(
+            wikidot_degraded_tab_head_literal("[[tab [[footnoteblockx]]]]", 0).is_none()
+        );
+        assert!(!tab_title_single_construct(&[]));
+        assert!(!tab_title_single_construct(&[Element::Text(
+            std::borrow::Cow::Borrowed("a")
+        )]));
+        assert!(tab_title_single_construct(&[Element::HorizontalRule]));
+        assert!(!tab_title_single_construct(&[
+            Element::Text(std::borrow::Cow::Borrowed("a")),
+            Element::Text(std::borrow::Cow::Borrowed("b")),
+        ]));
+        let paragraph = Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::HorizontalRule],
+            AttributeMap::new(),
+        ));
+        assert!(tab_title_single_construct(&[paragraph]));
+    }
+
+    #[test]
+    fn wikidot_tabview_body_start_iftags_and_comment_variants() {
+        const OB: &str = "[[";
+        for source in [
+            format!(
+                "{OB}tabview]]\n{OB}iftags -zzz]]\n{OB}tab T1]]hi{OB}/tab]]\n{OB}/iftags]]\n{OB}/tabview]]"
+            ),
+            format!(
+                "{OB}tabview]]\n{OB}/iftags]]\n{OB}tab T1]]hi{OB}/tab]]\n{OB}/tabview]]"
+            ),
+            format!(
+                "{OB}tabview]]\n[!-- note --]\n{OB}tab T1]]hi{OB}/tab]]\n{OB}/tabview]]"
+            ),
+        ] {
+            let (html, _) = render_wikidot(&source);
+            assert!(html.contains("yui-navset"), "{source}: {html}");
+        }
+        let source = format!("{OB}tabview]]\n{OB}/iftags]]\nprose\n{OB}/tabview]]");
+        let (html, _) = render_wikidot(&source);
+        assert!(!html.contains("yui-navset"), "{html}");
+        let source = format!(
+            "{OB}tabview]]\n{OB}iftags +zzz]]\n{OB}tab T1]]hi{OB}/tab]]\n{OB}/iftags]]\n{OB}/tabview]]"
+        );
+        let (html, _) = render_wikidot(&source);
+        assert!(!html.contains("yui-navset"), "{html}");
     }
 }

@@ -4323,11 +4323,9 @@ fn lower_root_sequence<'t>(
             continue;
         }
         if is_paragraph
-            && row_suffix_paragraph_follows_foster(&element, &state.output, active)
+            && let Element::Container(container) = &mut element
+            && row_suffix_paragraph_follows_foster(container, &state.output, active)
         {
-            let Element::Container(container) = &mut element else {
-                unreachable!("row suffix candidate checked above");
-            };
             state.pending.extend(mem::take(container.elements_mut()));
             continue;
         }
@@ -5179,21 +5177,22 @@ fn fostered_note_segment_before_div<'t>(
                 if matches!(container.ctype(), ContainerType::Span | ContainerType::Size)
         )
     };
+    let is_break = |element: &Element<'t>| {
+        matches!(element, Element::LineBreak | Element::LineBreaks(_))
+    };
     sequence.iter().any(is_scope_run_element)
         && sequence.iter().all(|element| {
-            is_scope_run_element(element)
-                || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            let scope_run = is_scope_run_element(element);
+            let line_break = is_break(element);
+            scope_run || line_break
         })
 }
 
 fn row_suffix_paragraph_follows_foster<'t>(
-    element: &Element<'t>,
+    container: &Container<'t>,
     output: &[Element<'t>],
     active: &ActiveScopes<'t>,
 ) -> bool {
-    let Element::Container(container) = element else {
-        return false;
-    };
     if container.ctype() != ContainerType::Paragraph
         || !container.attributes().get().is_empty()
     {
@@ -5203,18 +5202,17 @@ fn row_suffix_paragraph_follows_foster<'t>(
     let Some(Element::Text(first)) = children.first() else {
         return false;
     };
-    if first.as_ref() != "||" {
-        return false;
-    }
-    if !children[1..].iter().all(|element| {
-        matches!(
-            element,
-            Element::Text(_)
-                | Element::LineBreak
-                | Element::LineBreaks(_)
-                | Element::Partial(_)
-        )
-    }) {
+    if first.as_ref() != "||"
+        || !children[1..].iter().all(|element| {
+            matches!(
+                element,
+                Element::Text(_)
+                    | Element::LineBreak
+                    | Element::LineBreaks(_)
+                    | Element::Partial(_)
+            )
+        })
+    {
         return false;
     }
     if !active.has_span_or_size_scope() {

@@ -53,6 +53,7 @@ def parse_lcov(text):
     mapped = set()
     current = None
     functions = 0
+    functions_total = None
 
     def flush():
         if current is not None:
@@ -75,17 +76,18 @@ def parse_lcov(text):
             totals["branches"] += 1
         elif line.startswith("FN:"):
             functions += 1
-        elif line.startswith("FNF:") and functions == 0:
+        elif line.startswith("FNF:"):
             try:
-                functions = int(line[4:])
+                functions_total = int(line[4:])
             except ValueError:
                 pass
         elif line == "end_of_record":
-            totals["methods"] += functions
+            totals["methods"] += functions_total if functions_total is not None else functions
             functions = 0
+            functions_total = None
             flush()
             current = None
-    totals["methods"] += functions
+    totals["methods"] += functions_total if functions_total is not None else functions
     flush()
     return totals, sorted(mapped)
 
@@ -98,7 +100,7 @@ def parse_cobertura(text):
         filename = cls.get("filename")
         if filename:
             mapped.add(normalize_path(filename))
-            totals["files"] += 1
+            totals["files"] = len(mapped)
         for method in cls.iter("method"):
             totals["methods"] += 1
         lines_el = cls.find("lines")

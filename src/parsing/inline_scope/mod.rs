@@ -1275,6 +1275,30 @@ impl<'t> ActiveScopes<'t> {
             .count()
     }
 
+    fn identical_scope_positions(
+        &self,
+        kind: ScopeKind,
+        ctype: ContainerType,
+        attributes: &AttributeMap<'t>,
+        scored: bool,
+    ) -> Vec<usize> {
+        self.active_positions()
+            .into_iter()
+            .filter(|position| {
+                let scope = &self.scopes[*position];
+                scope.kind == kind
+                    && scope.scored == scored
+                    && matches!(
+                        &scope.wrapper,
+                        ScopeWrapper::Container {
+                            ctype: existing_ctype,
+                            attributes: existing,
+                        } if *existing_ctype == ctype && existing == attributes
+                    )
+            })
+            .collect()
+    }
+
     fn retire_scope_by_lineage(&mut self, lineage: usize) {
         let mut position = self.active_tail;
         while let Some(current) = position {
@@ -6342,6 +6366,28 @@ fn lower_inline_size_open<'t>(
     empty_raw_units: Option<usize>,
 ) {
     let at_start = state.output.is_empty() && state.run.is_empty();
+    let mut new_attributes = AttributeMap::new();
+    new_attributes.insert("style", style.clone());
+    let crossed_paragraph_break = state
+        .run
+        .iter()
+        .map(|element| match element {
+            Element::LineBreak => 1,
+            Element::LineBreaks(count) => count.get(),
+            _ => 0,
+        })
+        .sum::<u32>()
+        >= 2;
+    let superseded = if crossed_paragraph_break {
+        active.identical_scope_positions(
+            ScopeKind::Size,
+            ContainerType::Size,
+            &new_attributes,
+            false,
+        )
+    } else {
+        Vec::new()
+    };
     flush_run(
         &mut state.output,
         &mut state.run,
@@ -6351,6 +6397,11 @@ fn lower_inline_size_open<'t>(
     let current = *ordinal;
     *ordinal += 1;
     if valid.contains(&current) {
+        for position in superseded {
+            if active.active_positions().contains(&position) {
+                active.kill_scope(position);
+            }
+        }
         let leading_space =
             matches!(source.peek(), Some(Element::Text(text)) if text == " ");
         if leading_space {
@@ -6364,13 +6415,11 @@ fn lower_inline_size_open<'t>(
                 &mut state.last_run_outer_scope,
             );
         }
-        let mut attributes = AttributeMap::new();
-        attributes.insert("style", style);
         active.push(
             ScopeKind::Size,
             ScopeWrapper::Container {
                 ctype: ContainerType::Size,
-                attributes,
+                attributes: new_attributes,
             },
             false,
         );
@@ -6581,6 +6630,26 @@ fn lower_inline_span_open<'t>(
             state.run.push(Element::LineBreak);
         }
     }
+    let crossed_paragraph_break = state
+        .run
+        .iter()
+        .map(|element| match element {
+            Element::LineBreak => 1,
+            Element::LineBreaks(count) => count.get(),
+            _ => 0,
+        })
+        .sum::<u32>()
+        >= 2;
+    let superseded = if crossed_paragraph_break {
+        active.identical_scope_positions(
+            ScopeKind::Span,
+            ContainerType::Span,
+            &attributes,
+            scored,
+        )
+    } else {
+        Vec::new()
+    };
     flush_run(
         &mut state.output,
         &mut state.run,
@@ -6590,6 +6659,11 @@ fn lower_inline_span_open<'t>(
     let current = *ordinal;
     *ordinal += 1;
     if valid.contains(&current) {
+        for position in superseded {
+            if active.active_positions().contains(&position) {
+                active.kill_scope(position);
+            }
+        }
         if body_separator {
             state.run.push(text!(" "));
             flush_run(
@@ -10512,6 +10586,32 @@ fn retain_tail_scope_container(
     }
 }
 
+fn scope_wrappers_equal(a: &ScopeWrapper<'_>, b: &ScopeWrapper<'_>) -> bool {
+    match (a, b) {
+        (
+            ScopeWrapper::Container {
+                ctype: ctype_a,
+                attributes: attributes_a,
+            },
+            ScopeWrapper::Container {
+                ctype: ctype_b,
+                attributes: attributes_b,
+            },
+        ) => ctype_a == ctype_b && attributes_a == attributes_b,
+        (
+            ScopeWrapper::Color {
+                color: color_a,
+                background: background_a,
+            },
+            ScopeWrapper::Color {
+                color: color_b,
+                background: background_b,
+            },
+        ) => color_a == color_b && background_a == background_b,
+        _ => false,
+    }
+}
+
 fn flush_run<'t>(
     output: &mut Vec<Element<'t>>,
     run: &mut Vec<Element<'t>>,
@@ -10532,6 +10632,47 @@ fn flush_run_wrapped<'t>(
 ) {
     if run.is_empty() {
         return;
+    }
+    let break_total = run.iter().try_fold(0u32, |total, element| match element {
+        Element::LineBreak => Some(total + 1),
+        Element::LineBreaks(count) => Some(total + count.get()),
+        _ => None,
+    });
+    if let Some(total) = break_total
+        && total >= 2
+    {
+        if let Some(tail) = active.active_tail
+            && let ScopeWrapper::Container { ctype, attributes } =
+                &active.scopes[tail].wrapper
+            && let Some(Element::Container(previous)) = output.last()
+            && previous.ctype() == *ctype
+            && previous.attributes() == attributes
+            && !previous.elements().is_empty()
+            && previous.elements().iter().all(|element| {
+                matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            })
+        {
+            run.clear();
+            return;
+        }
+        let positions = active.active_positions();
+        let mut superseded = Vec::new();
+        for pair in positions.windows(2) {
+            let outer = &active.scopes[pair[0]];
+            let inner = &active.scopes[pair[1]];
+            if outer.kind == inner.kind
+                && matches!(outer.kind, ScopeKind::Span | ScopeKind::Size)
+                && outer.scored == inner.scored
+                && scope_wrappers_equal(&outer.wrapper, &inner.wrapper)
+            {
+                superseded.push(pair[0]);
+            }
+        }
+        for position in superseded {
+            if active.active_positions().contains(&position) {
+                active.kill_scope(position);
+            }
+        }
     }
     if active.wrap_suppression != ScopeWrapSuppression::Inactive {
         let mut wrapped = mem::take(run);

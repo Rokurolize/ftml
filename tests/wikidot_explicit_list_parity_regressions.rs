@@ -215,6 +215,18 @@ fn wikidot_refcorr352_deflist_trailing_line_in_item_parity() {
     );
     assert_eq!(
         render_wikidot(
+            "[[ul]]\n[[li]] one\n> quoted\n: term : def\ncontinued\n[[/li]]\n[[/ul]]\n",
+        ),
+        "<ul>\n<li>one<blockquote><p>quoted</p></blockquote><dl>\n<dt>term</dt>\n<dd>def</dd>\n</dl>\n\n<p>continued<br /></p>\n</li>\n</ul><br />\n",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]hi\n> quoted\n: name : meaning\ncontinued\n\n[[/li]]\n[[/ul]]",
+        ),
+        "<ul>\n<li>hi<blockquote><p>quoted</p></blockquote><dl>\n<dt>name</dt>\n<dd>meaning</dd>\n</dl>\n\n<p>continued</p>\n</li>\n</ul><br />\n",
+    );
+    assert_eq!(
+        render_wikidot(
             "[[ul]]\n[[li]] left\n> quote\n: key : value\nextra[[/li]]\n[[/ul]]",
         ),
         "<ul>\n<li>left<blockquote><p>quote</p></blockquote><dl>\n<dt>key</dt>\n<dd>value</dd>\n</dl>\nextra</li>\n</ul><br />\n",

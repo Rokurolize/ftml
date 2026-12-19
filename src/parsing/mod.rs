@@ -81,7 +81,7 @@ use crate::settings::WikitextSettings;
 use crate::tokenizer::Tokenization;
 use crate::tree::{
     AttributeMap, BibliographyList, CodeBlock, ContainerType, Element, LinkLabel,
-    LinkLocation, LinkType, ListItem, ListType, SyntaxTree,
+    LinkLocation, LinkType, ListItem, ListType, SyntaxTree, WikidotInternalFlags,
 };
 use std::borrow::Cow;
 
@@ -578,6 +578,7 @@ fn dissolve_deflist_trailing_paragraph_in_item(elements: &mut Vec<Element<'_>>) 
         return;
     };
     if container.ctype() != ContainerType::Paragraph
+        || container.has_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH)
         || wikidot_paragraph_is_lone_block_close(container.elements())
     {
         return;

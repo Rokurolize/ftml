@@ -11,7 +11,9 @@ from scripts.coverage_change_classifier import (
     codecov_flag_names,
     codecov_patch_target,
     load_config,
+    main,
     policy_errors,
+    proposed_config_errors,
     read_changes,
 )
 
@@ -254,6 +256,70 @@ class PolicyValidationTest(unittest.TestCase):
         self.assertIsNone(codecov_patch_target("coverage:\n  status:\n    project:\n      default:\n        target: auto\n"))
         self.assertEqual(codecov_flag_names("flags:\n  deepwell:\n    paths: []\n  framerail:\n    paths: []\ncoverage:\n  precision: 2\n"), ["deepwell", "framerail"])
 
+    def test_patch_target_accepts_quoted_and_commented_forms(self):
+        self.assertEqual(codecov_patch_target("coverage:\n  status:\n    patch:\n      default:\n        target: \"100%\"\n"), "100%")
+        self.assertEqual(codecov_patch_target("coverage:\n  status:\n    patch:\n      default:\n        target: 'auto'\n"), "auto")
+        self.assertEqual(codecov_patch_target("coverage:\n  status:\n    patch:\n      default:\n        target: 100% # the patch gate\n"), "100%")
+
+    def test_patch_target_ignores_a_patch_block_outside_coverage_status(self):
+        self.assertIsNone(codecov_patch_target("coverage:\n  unrelated:\n    patch:\n      default:\n        target: 100%\n"))
+        self.assertIsNone(codecov_patch_target("patch:\n  default:\n    target: 100%\n"))
+        root = write_policy_root(self, codecov_text="coverage:\n  unrelated:\n    patch:\n      default:\n        target: 100%\n")
+        self.assertTrue(any("patch status target" in error for error in policy_errors(SPLIT_CONFIG, root)))
+
+    def test_flag_names_accept_other_child_indents(self):
+        self.assertEqual(codecov_flag_names("flags:\n    deepwell:\n        paths: []\n    framerail:\n        paths: []\n"), ["deepwell", "framerail"])
+
+
+class ProposedConfigTest(unittest.TestCase):
+    def mkdtemp(self):
+        return tempfile.mkdtemp()
+
+    def write_proposed(self, text):
+        path = Path(self.mkdtemp()) / "coverage_change_classifier.json"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_malformed_proposed_config_is_an_error(self):
+        root = write_policy_root(self)
+        errors = proposed_config_errors(self.write_proposed("{"), root)
+        self.assertTrue(any("not valid JSON" in error for error in errors))
+
+    def test_missing_proposed_config_is_an_error(self):
+        root = write_policy_root(self)
+        errors = proposed_config_errors(Path(self.mkdtemp()) / "absent.json", root)
+        self.assertTrue(any("missing" in error for error in errors))
+
+    def test_structurally_invalid_proposed_config_is_an_error(self):
+        root = write_policy_root(self)
+        config = json.loads(json.dumps(SPLIT_CONFIG))
+        config["version"] = 99
+        errors = proposed_config_errors(self.write_proposed(json.dumps(config)), root)
+        self.assertTrue(any("unsupported classifier config version" in error for error in errors))
+
+    def test_valid_proposed_config_passes(self):
+        root = write_policy_root(self)
+        self.assertEqual(proposed_config_errors(self.write_proposed(json.dumps(SPLIT_CONFIG)), root), [])
+
+    def test_classify_fails_when_the_proposed_config_is_malformed(self):
+        root = write_policy_root(self)
+        directory = Path(self.mkdtemp())
+        config_path = directory / "trusted.json"
+        config_path.write_text(json.dumps(SPLIT_CONFIG), encoding="utf-8")
+        changes_path = directory / "changes.tsv"
+        changes_path.write_text("modified\tscripts/coverage_change_classifier.json\n", encoding="utf-8")
+        proposed_path = directory / "proposed.json"
+        proposed_path.write_text("{", encoding="utf-8")
+        out_path = directory / "classification.json"
+        code = main(["classify", "--config", str(config_path), "--event", "pull_request", "--changes-file", str(changes_path), "--policy-root", str(root), "--proposed-config", str(proposed_path), "--out", str(out_path)])
+        self.assertEqual(code, 1)
+        result = json.loads(out_path.read_text(encoding="utf-8"))
+        self.assertEqual(result["verdict"]["result"], "fail")
+        self.assertTrue(any("not valid JSON" in error for error in result["policy"]["errors"]))
+        proposed_path.write_text(json.dumps(SPLIT_CONFIG), encoding="utf-8")
+        code = main(["classify", "--config", str(config_path), "--event", "pull_request", "--changes-file", str(changes_path), "--policy-root", str(root), "--proposed-config", str(proposed_path), "--out", str(out_path)])
+        self.assertEqual(code, 0)
+
 
 class ReadChangesTest(unittest.TestCase):
     def test_git_name_status_format(self):
@@ -314,6 +380,12 @@ class FtmlConfigTest(unittest.TestCase):
         result = self.classify([change("modified", ".github/workflows/codecov.yml")])
         self.assertTrue(result["policy"]["changed"])
         self.assertEqual(result["files"][0]["label"], OUT_OF_SCOPE)
+
+    def test_tooling_and_metadata_files_are_out_of_scope(self):
+        for path in (".rustfmt.toml", ".tarpaulin.toml", ".editorconfig", ".mailmap", ".coderabbit.yaml", ".github/dependabot.yaml", "clippy.toml"):
+            result = self.classify([change("modified", path)])
+            self.assertEqual(result["verdict"]["result"], "pass", path)
+            self.assertEqual(result["files"][0]["label"], OUT_OF_SCOPE, path)
 
     def test_repository_policy_validates(self):
         self.assertEqual(policy_errors(self.config, ROOT), [])

@@ -204,47 +204,77 @@ class Classifier:
         }
 
 
-def codecov_patch_target(text):
-    lines = text.splitlines()
-    in_patch = False
-    patch_indent = None
-    for line in lines:
-        stripped = line.strip()
+def _yaml_entries(text):
+    entries = []
+    for raw in text.splitlines():
+        stripped = raw.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        indent = len(line) - len(line.lstrip(" "))
-        if in_patch and indent <= patch_indent and stripped:
-            in_patch = False
-        if re.fullmatch(r"patch\s*:\s*", stripped):
-            in_patch = True
-            patch_indent = indent
-            continue
-        if in_patch:
-            match = re.fullmatch(r"target\s*:\s*(\S+)\s*", stripped)
-            if match:
-                return match.group(1)
+        indent = len(raw) - len(raw.lstrip(" "))
+        entries.append((indent, stripped))
+    return entries
+
+
+def _yaml_key_value(stripped):
+    match = re.fullmatch(r"([A-Za-z0-9_.\-]+)\s*:\s*(.*)", stripped)
+    if match is None:
+        return None, None
+    return match.group(1), match.group(2)
+
+
+def _yaml_scalar(value):
+    value = value.strip()
+    if value.startswith('"'):
+        end = value.find('"', 1)
+        return value[1:end] if end > 0 else value.strip('"')
+    if value.startswith("'"):
+        end = value.find("'", 1)
+        return value[1:end] if end > 0 else value.strip("'")
+    comment = value.find(" #")
+    if comment >= 0:
+        value = value[:comment]
+    return value.strip()
+
+
+def _yaml_paths(entries):
+    stack = []
+    paths = []
+    for indent, stripped in entries:
+        key, value = _yaml_key_value(stripped)
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        paths.append(([name for _, name in stack], key, value))
+        if key is not None and not value:
+            stack.append((indent, key))
+    return paths
+
+
+def codecov_patch_target(text):
+    for path, key, value in _yaml_paths(_yaml_entries(text)):
+        if key == "target" and len(path) >= 3 and path[:3] == ["coverage", "status", "patch"]:
+            return _yaml_scalar(value)
     return None
 
 
 def codecov_flag_names(text):
+    entries = _yaml_entries(text)
     names = []
-    in_flags = False
     flags_indent = None
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+    child_indent = None
+    for indent, stripped in entries:
+        if flags_indent is None:
+            key, value = _yaml_key_value(stripped)
+            if indent == 0 and key == "flags" and not value:
+                flags_indent = indent
             continue
-        indent = len(line) - len(line.lstrip(" "))
-        if in_flags and indent <= flags_indent and stripped:
+        if indent <= flags_indent:
             break
-        if re.fullmatch(r"flags\s*:\s*", stripped):
-            in_flags = True
-            flags_indent = indent
-            continue
-        if in_flags and indent == flags_indent + 2:
-            match = re.fullmatch(r"([A-Za-z0-9_-]+)\s*:\s*", stripped)
-            if match:
-                names.append(match.group(1))
+        if child_indent is None:
+            child_indent = indent
+        if indent == child_indent:
+            key, _ = _yaml_key_value(stripped)
+            if key is not None:
+                names.append(key)
     return names
 
 
@@ -253,7 +283,7 @@ def policy_errors(config, policy_root):
     root = Path(policy_root)
     try:
         classifier = Classifier(config)
-    except ValueError as error:
+    except (ValueError, KeyError, TypeError) as error:
         return [f"classifier config: {error}"]
     for lane in classifier.lanes:
         if lane.get("kind", "measured") == "measured":
@@ -283,6 +313,19 @@ def policy_errors(config, policy_root):
 
 def load_config(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def proposed_config_errors(proposed_path, policy_root):
+    path = Path(proposed_path)
+    if not path.is_file():
+        return [f"classifier config: proposed config {proposed_path} is missing from the policy root, so the change cannot be validated as proposed"]
+    try:
+        proposed = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        return [f"classifier config: proposed config {proposed_path} is not valid JSON: {error}"]
+    if not isinstance(proposed, dict):
+        return [f"classifier config: proposed config {proposed_path} is not a JSON object"]
+    return policy_errors(proposed, policy_root)
 
 
 def print_summary(result):
@@ -315,6 +358,7 @@ def main(argv=None):
     classify_parser.add_argument("--event", required=True, choices=CHANGE_EVENTS + AUDIT_EVENTS)
     classify_parser.add_argument("--changes-file")
     classify_parser.add_argument("--policy-root")
+    classify_parser.add_argument("--proposed-config")
     classify_parser.add_argument("--base-sha")
     classify_parser.add_argument("--head-sha")
     classify_parser.add_argument("--out")
@@ -322,6 +366,7 @@ def main(argv=None):
     policy_parser = subparsers.add_parser("validate-policy")
     policy_parser.add_argument("--config", required=True)
     policy_parser.add_argument("--policy-root", required=True)
+    policy_parser.add_argument("--proposed-config")
 
     args = parser.parse_args(argv)
     try:
@@ -333,6 +378,10 @@ def main(argv=None):
 
     if args.command == "validate-policy":
         errors = policy_errors(config, args.policy_root)
+        if args.proposed_config:
+            for error in proposed_config_errors(args.proposed_config, args.policy_root):
+                if error not in errors:
+                    errors.append(error)
         for error in errors:
             print(error, file=sys.stderr)
         print(f"policy validation: {'ok' if not errors else str(len(errors)) + ' error(s)'}")
@@ -351,7 +400,12 @@ def main(argv=None):
     policy = None
     policy_changed = any(classifier.classify_path(change["path"])["kind"] == "policy" or (change.get("previous_path") and classifier.classify_path(change["previous_path"])["kind"] == "policy") for change in changes)
     if args.policy_root and (policy_changed or args.event in AUDIT_EVENTS):
-        policy = {"errors": policy_errors(config, args.policy_root)}
+        errors = policy_errors(config, args.policy_root)
+        if args.proposed_config:
+            for error in proposed_config_errors(args.proposed_config, args.policy_root):
+                if error not in errors:
+                    errors.append(error)
+        policy = {"errors": errors}
     result = classifier.classify(args.event, changes, base_sha=args.base_sha, head_sha=args.head_sha, policy=policy)
     print_summary(result)
     if args.out:

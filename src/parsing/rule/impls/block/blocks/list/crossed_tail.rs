@@ -1152,9 +1152,7 @@ pub(super) fn wikidot_scored_table_tail_swallows_page_tail(
     let Some(row) = row_line else {
         return false;
     };
-    let Some(last_pipes) = row.rfind("||") else {
-        return false;
-    };
+    let last_pipes = row.rfind("||").unwrap_or_default();
     let tail = row[last_pipes + 2..].trim().to_ascii_lowercase();
     if tail != closer && tail != format!("[[/li]]{closer}") {
         return false;

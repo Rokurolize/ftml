@@ -2883,15 +2883,13 @@ pub(super) fn parse_list_block_impl<'r, 't>(
             list_end,
             list_type,
         )
-    {
-        if let Element::List {
+        && let Element::List {
             wikidot_unclosed, ..
         } = &mut element
-        {
-            *wikidot_unclosed = true;
-        }
-        while parser.current().token != Token::InputEnd {
-            if parser.step().is_err() {
+    {
+        *wikidot_unclosed = true;
+        loop {
+            if parser.current().token == Token::InputEnd || parser.step().is_err() {
                 break;
             }
         }

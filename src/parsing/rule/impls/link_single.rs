@@ -4552,7 +4552,7 @@ mod tests {
         // label after the module reads post = 2 and pre = 3 even though
         // the raw passes allocated one = 1, post = 2, body = 3, pre = 4
         // (refcorr354 bf14).
-        let (sub, spans, _) = php_raw_substituted(
+        let (sub, spans, _, _) = php_raw_substituted(
             "[[module EchoBox]]\n\n@@a @<one>@ b@@\n\n[[/module]]\n\n@@pre@@ @<post>@",
         );
         assert_eq!(
@@ -4563,7 +4563,7 @@ mod tests {
 
         // A module whose body holds no raw still claims its token ahead
         // of the raw family.
-        let (sub, spans, _) = php_raw_substituted(
+        let (sub, spans, _, _) = php_raw_substituted(
             "[[module EchoBox]]\nbody\n[[/module]]\n\n@@pre@@ @<post>@",
         );
         assert_eq!(
@@ -4573,7 +4573,8 @@ mod tests {
         assert_eq!(spans.len(), 2);
 
         // An unclosed module owns only the raw tokens inside its head.
-        let (sub, spans, _) = php_raw_substituted("[[module EchoBox]]\n@@pre@@ @<post>@");
+        let (sub, spans, _, _) =
+            php_raw_substituted("[[module EchoBox]]\n@@pre@@ @<post>@");
         assert_eq!(
             sub,
             "[[module EchoBox]]\n\u{fffd}3\u{fffd} \u{fffd}2\u{fffd}",
@@ -4582,7 +4583,7 @@ mod tests {
         // A raw inside the module head is owned just like a raw in its body
         // (refcorr354 bf11), leaving no surviving placeholder outside the
         // module.
-        let (_, spans, _) = php_raw_substituted(
+        let (_, spans, _, _) = php_raw_substituted(
             "[[module EchoBox arg=\"@@@<key>@@@\"]]\n@@a @<one>@ b@@\n[[/module]]\n\n[reader@example.org [[$m$]]]",
         );
         assert!(spans.is_empty());

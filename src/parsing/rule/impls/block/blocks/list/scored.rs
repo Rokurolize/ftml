@@ -1232,7 +1232,8 @@ pub(super) fn apply_wikidot_scored_trailing_unwrap(
                     continue;
                 }
                 if wikidot_li_after_table_line_para(elements)
-                    || (elements.len() >= 2
+                    || (nested
+                        && elements.len() >= 2
                         && elements[..elements.len() - 1].iter().any(|element| {
                             matches!(
                                 element,

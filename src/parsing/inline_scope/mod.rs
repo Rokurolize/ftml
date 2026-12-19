@@ -2562,43 +2562,6 @@ struct PendingTailScan {
     has_scope_close: bool,
 }
 
-#[inline(never)]
-fn scan_pending_tail(pending: &[Element<'_>]) -> PendingTailScan {
-    let mut scan = PendingTailScan::default();
-    for element in pending {
-        match element {
-            Element::LineBreak | Element::LineBreaks(_) => {}
-            Element::Text(text) => {
-                let text = text.trim();
-                if !text.is_empty() {
-                    scan.has_content = true;
-                    if !matches!(
-                        text,
-                        "**" | "//" | "__" | "^^" | ",," | "--" | "—" | "{{" | "}}"
-                    ) {
-                        scan.has_tail_prose = true;
-                    }
-                }
-            }
-            _ => scan.has_content = true,
-        }
-        if !scan.has_visible_size_content && element_has_visible_size_content(element) {
-            scan.has_visible_size_content = true;
-        }
-        if !scan.has_scope_close && is_scope_close_partial(element) {
-            scan.has_scope_close = true;
-        }
-        if scan.has_content
-            && scan.has_tail_prose
-            && scan.has_visible_size_content
-            && scan.has_scope_close
-        {
-            break;
-        }
-    }
-    scan
-}
-
 /// Keep a post-list blank-line break inside the tail scope (sptail): the
 /// blank line contributes one break beyond the tail's own trailing break.
 /// Only fires on a span/size tail container (the caller gates the position);
@@ -4325,9 +4288,51 @@ fn lower_root_sequence<'t>(
                     Element::Partial(PartialElement::InlineSizeOpen(..))
                 )
             });
-        let pending_scan = (!state.pending.is_empty()
-            && (scan_content_tail || scan_size_tail))
-            .then(|| scan_pending_tail(state.pending.as_slice()));
+        let mut pending_scan = None;
+        if !state.pending.is_empty() && (scan_content_tail || scan_size_tail) {
+            let mut scan = PendingTailScan::default();
+            for element in state.pending.as_slice() {
+                match element {
+                    Element::LineBreak | Element::LineBreaks(_) => {}
+                    Element::Text(text) => {
+                        let text = text.trim();
+                        if !text.is_empty() {
+                            scan.has_content = true;
+                            if !matches!(
+                                text,
+                                "**" | "//"
+                                    | "__"
+                                    | "^^"
+                                    | ",,"
+                                    | "--"
+                                    | "—"
+                                    | "{{"
+                                    | "}}"
+                            ) {
+                                scan.has_tail_prose = true;
+                            }
+                        }
+                    }
+                    _ => scan.has_content = true,
+                }
+                if !scan.has_visible_size_content
+                    && element_has_visible_size_content(element)
+                {
+                    scan.has_visible_size_content = true;
+                }
+                if !scan.has_scope_close && is_scope_close_partial(element) {
+                    scan.has_scope_close = true;
+                }
+                if scan.has_content
+                    && scan.has_tail_prose
+                    && scan.has_visible_size_content
+                    && scan.has_scope_close
+                {
+                    break;
+                }
+            }
+            pending_scan = Some(scan);
+        }
         let pending_had_content =
             pending_scan.as_ref().is_some_and(|scan| scan.has_content);
         let pending_has_tail_prose = pending_scan

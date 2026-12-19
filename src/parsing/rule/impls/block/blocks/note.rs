@@ -100,21 +100,21 @@ fn wikidot_crossed_note_no_li_list(
     source: &str,
     body_start_byte: usize,
     body_end_byte: usize,
-) -> Option<(&'static str, bool)> {
+) -> Option<&'static str> {
     let body = source.get(body_start_byte..body_end_byte)?;
     let trimmed_body = body.trim_start_matches([' ', '\t', '\r', '\n']);
-    let (list_name, scored, after_head) = [
-        ("[[ul_]]", "ul", true),
-        ("[[ol_]]", "ol", true),
-        ("[[ul]]", "ul", false),
-        ("[[ol]]", "ol", false),
+    let (list_name, after_head) = [
+        ("[[ul_]]", "ul"),
+        ("[[ol_]]", "ol"),
+        ("[[ul]]", "ul"),
+        ("[[ol]]", "ol"),
     ]
     .into_iter()
-    .find_map(|(prefix, name, scored)| {
+    .find_map(|(prefix, name)| {
         trimmed_body
             .get(..prefix.len())
             .filter(|s| s.eq_ignore_ascii_case(prefix))
-            .map(|_| (name, scored, &trimmed_body[prefix.len()..]))
+            .map(|_| (name, &trimmed_body[prefix.len()..]))
     })?;
     let lower_body = after_head.to_ascii_lowercase();
     if lower_body.contains("[[li]]")
@@ -134,7 +134,7 @@ fn wikidot_crossed_note_no_li_list(
     after_list_line
         .get(..expected_close.len())
         .filter(|s| s.eq_ignore_ascii_case(&expected_close))?;
-    Some((list_name, scored))
+    Some(list_name)
 }
 
 fn wikidot_crossed_note_scored_list_name(
@@ -334,7 +334,7 @@ fn parse_note_block<'r, 't>(
         return ok!(false; output, errors);
     }
 
-    if legacy && let Some((list_name, scored)) = crossed_no_li_list {
+    if legacy && let Some(list_name) = crossed_no_li_list {
         parser.wikidot_li_cross_clear();
         parser.set_pending_note_list_closer(false);
         if parser.current().token == Token::LineBreak {
@@ -359,15 +359,8 @@ fn parse_note_block<'r, 't>(
             {
                 parser.update(&list_probe);
                 if list_name != "ol" {
-                    let stepped_break = parser.current().token == Token::LineBreak;
-                    if stepped_break {
+                    if parser.current().token == Token::LineBreak {
                         let _ = parser.step();
-                    }
-                    if stepped_break
-                        && !scored
-                        && parser.current().token != Token::InputEnd
-                    {
-                        output.push(text!(" "));
                     }
                     let mut progressed = true;
                     while progressed
@@ -930,7 +923,7 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
     )))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;
@@ -1053,7 +1046,7 @@ mod tests {
         );
         assert_eq!(
             html,
-            "<div class=\"wiki-note\"><ul>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ul></div><br />\n[[/li]] [[/note]]",
+            "<div class=\"wiki-note\"><ul>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ul></div><br />\n[[/li]][[/note]]",
         );
     }
 

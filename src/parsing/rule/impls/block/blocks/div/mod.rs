@@ -21,7 +21,7 @@
 mod empty_inline;
 mod list_crossing;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests;
 
 use self::empty_inline::{

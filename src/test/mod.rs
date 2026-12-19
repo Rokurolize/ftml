@@ -20,6 +20,7 @@
 
 mod ast;
 pub(crate) mod conf_names;
+#[cfg(feature = "html")]
 mod delayed;
 mod id_prefix;
 mod image_paragraphs;

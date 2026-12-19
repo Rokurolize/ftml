@@ -606,7 +606,9 @@ fn wikidot_paragraph_is_lone_block_close(elements: &[Element<'_>]) -> bool {
         }
     }
     text.trim().starts_with("[[/")
-fn absorb_wikidot_deflist_span_trailing_text(elements: &mut Vec<Element<'_>>) {
+}
+
+fn absorb_wikidot_deflist_span_trailing_text<'t>(elements: &mut Vec<Element<'t>>) {
     for element in elements.iter_mut() {
         inline_scope::visit_children_mut(
             element,
@@ -640,6 +642,7 @@ fn absorb_wikidot_deflist_span_trailing_text(elements: &mut Vec<Element<'_>>) {
     if text.trim().is_empty() || text.trim_matches([' ', '\t', '\r']).contains('\n') {
         return;
     }
+    let text = text.into_owned();
     let Element::List { items, .. } = &mut elements[list_index] else {
         return;
     };
@@ -656,7 +659,7 @@ fn absorb_wikidot_deflist_span_trailing_text(elements: &mut Vec<Element<'_>>) {
         };
         deflist_item
             .value_elements
-            .push(Element::Text(text.clone()));
+            .push(Element::Text(Cow::Owned(text.clone())));
         pushed = true;
     }
     if pushed {
@@ -664,9 +667,9 @@ fn absorb_wikidot_deflist_span_trailing_text(elements: &mut Vec<Element<'_>>) {
     }
 }
 
-fn sole_paragraph_text<'a>(
-    container: &'a crate::tree::Container<'a>,
-) -> Option<Cow<'a, str>> {
+fn sole_paragraph_text<'t>(
+    container: &crate::tree::Container<'t>,
+) -> Option<Cow<'t, str>> {
     if container.ctype() != ContainerType::Paragraph {
         return None;
     }

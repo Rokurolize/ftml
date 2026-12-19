@@ -118,7 +118,7 @@ impl WikidotListRowTail {
         })
     }
     pub(crate) fn split_follower_paragraph<'t>(
-        segments: &mut Vec<Vec<Element<'t>>>,
+        segments: &mut [Vec<Element<'t>>],
     ) -> Option<(Vec<Element<'t>>, Vec<Element<'t>>)> {
         if segments.len() == 2 && segments[1].iter().all(Element::paragraph_safe) {
             let paragraph = std::mem::take(&mut segments[1]);

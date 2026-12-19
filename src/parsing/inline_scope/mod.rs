@@ -2734,11 +2734,10 @@ pub(crate) fn subtree_contains_blank_line_item(element: &Element<'_>) -> bool {
     }
 }
 
-/// Whether the subtree holds a blockquote or heading container at any depth:
-/// constructs whose source line an early block rule consumes, so live's
-/// stage-1 inline pairing stops at them. A format pair that crosses an
-/// explicit list whose item carries one is rejected wholesale.
 pub(crate) fn subtree_contains_early_pairing_block(element: &Element<'_>) -> bool {
+    if matches!(element, Element::HorizontalRule) {
+        return true;
+    }
     if let Element::Container(container) = element
         && matches!(
             container.ctype(),
@@ -2958,8 +2957,9 @@ fn pre_list_flow_block(element: &Element<'_>) -> Option<PreListFlowBlock> {
     match element {
         Element::Table(_) | Element::TabView(_) => Some(PreListFlowBlock::Table),
         Element::Math { .. } => Some(PreListFlowBlock::Math),
-        Element::WikidotBlockFrame { .. } => Some(PreListFlowBlock::Other),
-        Element::Collapsible { .. } => Some(PreListFlowBlock::Other),
+        Element::WikidotBlockFrame { .. }
+        | Element::Collapsible { .. }
+        | Element::HorizontalRule => Some(PreListFlowBlock::Other),
         Element::List {
             wikidot_explicit_block: false,
             ..

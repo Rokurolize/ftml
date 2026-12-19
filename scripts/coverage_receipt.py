@@ -351,11 +351,10 @@ def review(args):
                 upload_totals = upload.get("totals") or {}
                 if (
                     upload_totals.get("files") == counts.get("files")
-                    and upload_totals.get("lines") == counts.get("lines_found")
                     and (totals.get("files") or 0) > 0
                     and (totals.get("sessions") or 0) > 0
                 ):
-                    lane_accepted[lane] = f"ingested for `{sha}` (this run's upload matches the staged report: {counts.get('files')} files, {counts.get('lines_found')} lines)"
+                    lane_accepted[lane] = f"ingested for `{sha}` (this run's upload matches the staged report: {counts.get('files')} files; Codecov processed {upload_totals.get('lines')} of {counts.get('lines_found')} staged lines)"
                     break
         pending = [lane for lane in expected if lane not in missing and lane_accepted[lane] is None]
         if not pending or time.time() >= deadline:

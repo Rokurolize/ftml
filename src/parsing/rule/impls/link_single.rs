@@ -643,6 +643,7 @@ fn wikidot_email_placeholder_indices(
     let mut census = WikidotEmailCensus::new(tokens, source);
     census.pass_raw();
     census.pass_comment();
+    census.pass_math_block();
     let (span_size_total, anchor_total) =
         parser.wikidot_email_pair_token_totals().unwrap_or_else(|| {
             #[cfg(test)]
@@ -666,7 +667,9 @@ struct WikidotEmailCensus<'t> {
     source: &'t str,
     deleted: Vec<bool>,
     demoted_break: Vec<bool>,
+    block_interior: Vec<bool>,
     raw_total: usize,
+    math_total: usize,
     span_size_total: usize,
     anchor_total: usize,
 }
@@ -678,7 +681,9 @@ impl<'t> WikidotEmailCensus<'t> {
             source,
             deleted: vec![false; tokens.len()],
             demoted_break: vec![false; tokens.len()],
+            block_interior: vec![false; tokens.len()],
             raw_total: 0,
+            math_total: 0,
             span_size_total: 0,
             anchor_total: 0,
         }
@@ -741,6 +746,63 @@ impl<'t> WikidotEmailCensus<'t> {
                                     }
                                 }
                             }
+                        }
+                    }
+                    _ => {}
+                },
+            }
+        }
+    }
+
+    fn pass_math_block(&mut self) {
+        if !contains_ascii_case_insensitive(self.source, "[[math") {
+            return;
+        }
+        let tokens = self.tokens;
+        let source = self.source;
+        let mut raw_state = 0u8;
+        let mut open: Option<usize> = None;
+        let mut i = 0usize;
+        while i < tokens.len() {
+            let token = &tokens[i];
+            i += 1;
+            if self.deleted[i - 1] {
+                continue;
+            }
+            match raw_state {
+                1 => {
+                    if token.token == Token::Raw {
+                        raw_state = 0;
+                    }
+                }
+                2 => {
+                    if token.token == Token::RightRaw {
+                        raw_state = 0;
+                    }
+                }
+                _ => match token.token {
+                    Token::Raw => raw_state = 1,
+                    Token::LeftRaw => raw_state = 2,
+                    Token::LeftBlock => {
+                        if open.is_none()
+                            && let Some(delim) =
+                                wikidot_block_delimiter_parts(tokens, i - 1, source)
+                            && delim.name == "math"
+                        {
+                            open = Some(delim.end);
+                        }
+                    }
+                    Token::LeftBlockEnd => {
+                        if let Some(body_start) = open
+                            && let Some(delim) =
+                                wikidot_block_delimiter_parts(tokens, i - 1, source)
+                            && delim.name == "math"
+                        {
+                            for k in body_start + 1..=delim.end {
+                                self.block_interior[k] = true;
+                            }
+                            self.math_total += 1;
+                            open = None;
                         }
                     }
                     _ => {}
@@ -982,6 +1044,7 @@ impl<'t> WikidotEmailCensus<'t> {
 
         let tokens = self.tokens;
         let raw_total = self.raw_total;
+        let math_total = self.math_total;
         let span_size_total = self.span_size_total;
         let anchor_total = self.anchor_total;
         let mut table_total = 0usize;
@@ -1000,7 +1063,7 @@ impl<'t> WikidotEmailCensus<'t> {
         let mut i = 0usize;
         while i < tokens.len() {
             let token = &tokens[i];
-            if self.deleted[i] {
+            if self.deleted[i] || self.block_interior[i] {
                 i += 1;
                 continue;
             }
@@ -1225,6 +1288,7 @@ impl<'t> WikidotEmailCensus<'t> {
         }
 
         let math_base = raw_total
+            + math_total
             + table_total
             + span_size_total
             + anchor_total
@@ -1234,7 +1298,12 @@ impl<'t> WikidotEmailCensus<'t> {
             .into_iter()
             .map(|rank| match rank {
                 PlaceholderRank::Newline(r) => {
-                    raw_total + table_total + span_size_total + anchor_total + r
+                    raw_total
+                        + math_total
+                        + table_total
+                        + span_size_total
+                        + anchor_total
+                        + r
                 }
                 PlaceholderRank::MathInline(r) => math_base + r,
             })

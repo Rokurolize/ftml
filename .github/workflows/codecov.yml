@@ -30,6 +30,12 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Record coverage job start
+        run: touch coverage-job-start.marker
+
+      - name: Run coverage report validator tests
+        run: python3 -m unittest scripts.validate_coverage_report_test
+
       - name: Install mold linker
         run: |
           sudo apt-get update -qq
@@ -106,6 +112,26 @@ jobs:
           grep -q '^SF:' lcov.info
           grep -q '^end_of_record' lcov.info
           echo "payload_state=verified" >> "${GITHUB_OUTPUT}"
+      - name: Collect changed files for coverage reconciliation
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename' > coverage-changed-files.txt
+          else
+            gh api "repos/${{ github.repository }}/compare/${{ github.event.before }}...${{ github.sha }}" --jq '.files[].filename' > coverage-changed-files.txt
+          fi
+
+      - name: Validate coverage report before upload
+        run: |
+          set -euo pipefail
+          args=(--config scripts/coverage-report-lanes.json --repo-root . --job-start-file coverage-job-start.marker --json-out coverage-validation.json)
+          if [ -f coverage-changed-files.txt ]; then
+            args+=(--changed-files coverage-changed-files.txt)
+          fi
+          python3 scripts/validate_coverage_report.py "${args[@]}"
 
       - name: Upload coverage to Codecov
         id: codecov-upload
@@ -116,6 +142,7 @@ jobs:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
           files: lcov.info
+          disable_search: true
           flags: ftml
           fail_ci_if_error: true
 

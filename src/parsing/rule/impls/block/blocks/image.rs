@@ -122,7 +122,7 @@ fn parse_fn<'r, 't>(
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
             CrosslineRawScan::Unchanged => {
-                if !crate::wikidot_raw_escape::raw_escapes(head_text).is_empty()
+                if wikidot_head_contains_complete_raw(head_text)
                     || parser.raw_escapes().iter().any(|escape| {
                         escape.start >= opener_start && escape.end <= head_end
                     })
@@ -292,6 +292,10 @@ fn scan_wikidot_crossline_raws(text: &str) -> CrosslineRawScan {
     } else {
         CrosslineRawScan::Unchanged
     }
+}
+
+fn wikidot_head_contains_complete_raw(text: &str) -> bool {
+    !crate::wikidot_raw_escape::raw_escapes(text).is_empty() || text.contains("@@@@")
 }
 
 fn raw_image_head<'r, 't>(
@@ -640,14 +644,14 @@ fn last_wikidot_image_path_segment(source: &str) -> &str {
 fn default_wikidot_attachment_size(file: &str) -> Option<ImageSize> {
     const ORIGINAL_DISPLAY_EXTENSIONS: [&str; 3] = ["png", "jpg", "gif"];
 
-    let displays_original = file
-        .trim_end()
-        .rsplit_once('.')
-        .is_some_and(|(_, extension)| {
-            ORIGINAL_DISPLAY_EXTENSIONS
-                .iter()
-                .any(|original| extension.eq_ignore_ascii_case(original))
-        });
+    let displays_original =
+        file.trim_end()
+            .rsplit_once('.')
+            .is_some_and(|(_, extension)| {
+                ORIGINAL_DISPLAY_EXTENSIONS
+                    .iter()
+                    .any(|original| extension.eq_ignore_ascii_case(original))
+            });
     (!displays_original).then_some(ImageSize::Medium)
 }
 

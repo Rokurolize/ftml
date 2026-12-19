@@ -4,6 +4,9 @@ mod proptest_fixed_bugs;
 #[path = "wikidot_2568_crossed_closers.rs"]
 mod wikidot_2568_crossed_closers;
 
+#[path = "wikidot_refcorr365_crossed_tail.rs"]
+mod wikidot_refcorr365_crossed_tail;
+
 #[path = "coverage_parser_edges.rs"]
 mod coverage_parser_edges;
 
@@ -249,6 +252,9 @@ mod iftags_trailing_space_closer;
 
 #[path = "collapsible_swapped_align_close.rs"]
 mod collapsible_swapped_align_close;
+
+#[path = "div_crossed_list_prose_tail.rs"]
+mod div_crossed_list_prose_tail;
 
 #[path = "wikidot_comment_rollback.rs"]
 mod wikidot_comment_rollback;

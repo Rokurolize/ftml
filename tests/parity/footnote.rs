@@ -1010,3 +1010,14 @@ fn wikidot_crossed_note_tail_probe_does_not_duplicate_footnotes() {
     );
     assert!(html.contains(">1</a>. One note</div>"), "{html}");
 }
+
+#[test]
+fn wikidot_footnote_leading_collapsible_starts_on_its_own_line() {
+    let html = render(
+        "||n[[footnote]]\n****[[span]]\n[[collapsible]]\n[[tabview]]\n[[tab A]]\n**[[div]]\n[[/div]]**\n[[/tab]]\n[[/tabview]]\n[[/collapsible]]\n[[/span]]****\n[[/footnote]]||\n[[footnoteblock]]",
+    );
+    assert!(
+        html.contains("1</a>.\n<div class=\"collapsible-block\">"),
+        "{html}",
+    );
+}

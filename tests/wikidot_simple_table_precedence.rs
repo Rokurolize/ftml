@@ -430,6 +430,12 @@ fn crlf_rows_keep_one_simple_table() {
 }
 
 #[test]
+fn overlapping_pipe_run_before_scored_row_tail_close_does_not_panic() {
+    let source = "[[ul_]][[li]]0[[/li]][[li_]]text\n|||\n|| h ||[[/li]][[/ul]]";
+    let _ = parse(source);
+}
+
+#[test]
 fn dense_delimiter_and_inline_rows_remain_bounded_and_non_recursive() {
     const CELLS: usize = 4_096;
     let source = format!("||{}", "**A||B** ||".repeat(CELLS));

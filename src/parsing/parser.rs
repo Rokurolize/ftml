@@ -614,6 +614,15 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_size_scan: Option<WikidotSizeScan>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WikidotMidListSwallow {
+    pub(crate) source_len: usize,
+    pub(crate) close_start: usize,
+    pub(crate) close_end: usize,
+    pub(crate) remaining_enclosing: usize,
+    pub(crate) discard_page_tail: bool,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct ParseCursorState<'t> {
     wikidot_li_body_boundaries: Vec<usize>,
@@ -679,7 +688,7 @@ pub(crate) struct ParseCursorState<'t> {
     pub(crate) in_spaced_tail: Cell<bool>,
     pub(crate) tabview_yield_on_table_cell: Cell<bool>,
     pub(crate) tabview_yielded_on_table_cell: Cell<bool>,
-    pub(crate) wikidot_mid_list_swallow: Cell<Option<(usize, usize, usize, usize)>>,
+    pub(crate) wikidot_mid_list_swallow: Cell<Option<WikidotMidListSwallow>>,
     pub(crate) wikidot_explicit_list_scored_stack: Vec<bool>,
     pub(crate) wikidot_scored_list_literal_pipe_byte: Cell<Option<(usize, usize)>>,
 }
@@ -2410,6 +2419,23 @@ impl<'r, 't> Parser<'r, 't> {
             .any(|pair| {
                 pair.kind == block_pairs::WikidotBlockKind::Note
                     && pair.closer_byte > byte
+            })
+    }
+
+    pub(crate) fn wikidot_container_pair_encloses(&self, byte: usize) -> bool {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_block_pairs
+            .heads_between(0, byte)
+            .any(|pair| {
+                matches!(
+                    pair.kind,
+                    block_pairs::WikidotBlockKind::Div
+                        | block_pairs::WikidotBlockKind::Note
+                        | block_pairs::WikidotBlockKind::Collapsible
+                ) && pair.closer_byte > byte
             })
     }
 

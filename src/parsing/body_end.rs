@@ -345,6 +345,27 @@ impl<'r, 't> Parser<'r, 't> {
         self.at_body_end_boundary_in(true, true)
     }
 
+    pub(crate) fn at_enclosing_flat_pair_closer(&self, body_start_byte: usize) -> bool
+    where
+        'r: 't,
+    {
+        if self.current().token != Token::LeftBlockEnd || !self.settings().layout.legacy()
+        {
+            return false;
+        }
+        let start = self.current().span.start;
+        let Some(pair) = self.wikidot_block_pair_at_closer_byte(start) else {
+            return false;
+        };
+        matches!(
+            pair.kind,
+            WikidotBlockKind::Div
+                | WikidotBlockKind::Note
+                | WikidotBlockKind::Collapsible
+        ) && pair.head_byte < body_start_byte
+            && self.wikidot_pair_goes_flat(&pair)
+    }
+
     pub(crate) fn wikidot_footnote_at_enclosing_closer(&self) -> bool
     where
         'r: 't,

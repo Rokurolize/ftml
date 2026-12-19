@@ -74,6 +74,7 @@ impl WikidotInternalFlags {
     pub(crate) const UNDERSTRIKE_LIST_CLOSE_TAIL_LEAD: Self = Self(1 << 32);
     pub(crate) const FORMAT_LABEL_LIST_CLOSE_TAIL_BARE: Self = Self(1 << 33);
     pub(crate) const FORMAT_LABEL_LIST_CLOSE_TAIL_BREAK: Self = Self(1 << 34);
+    pub(crate) const DEFLIST_TAIL_BLANK_PARAGRAPH: Self = Self(1 << 35);
 
     #[inline]
     pub(crate) const fn is_empty(self) -> bool {

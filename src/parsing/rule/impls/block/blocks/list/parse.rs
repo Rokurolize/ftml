@@ -232,7 +232,10 @@ fn check_list_block_head_gates<'r, 't>(
         && block_rule.is_list_container()
         && nested_enclosing_depth > 0
         && nested_is_lowercase
-        && parser.body_end_boundary_accepts("collapsible")
+        && (parser.body_end_boundary_accepts("collapsible")
+            || parser.body_end_boundary_accepts("div")
+            || parser.body_end_boundary_accepts("note")
+            || parser.wikidot_container_pair_encloses(opener_start))
         && wikidot_remaining_list_closers_ahead(parser) > nested_enclosing_depth;
     if wikidot
         && block_rule.is_list_container()
@@ -2015,6 +2018,7 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
             };
             let tail_slice = &elements[table_idx + 1..];
             if !tail_slice.is_empty()
+                && !wikidot_item_subtree_has_footnote(elements)
                 && tail_slice.iter().all(|el| {
                     el.paragraph_safe()
                         || matches!(el, Element::LineBreak | Element::LineBreaks(_))
@@ -2665,6 +2669,7 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         deeper_blank_before_content,
         wrap_gates,
     );
+
     let (preserved_math_tail_paragraph, loose_tail_merged, scored_trailing_space_blank) =
         finalize_explicit_list_trailing_literals(
             parser,
@@ -2857,6 +2862,40 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         fused_close,
         crossed_flags.opener_on_list_item_line,
     );
+    if wikidot
+        && flag_score
+        && wikidot_scored_row_tail_close_at_eof(
+            parser.full_text().inner(),
+            opener_start,
+            list_end,
+            list_type,
+        )
+    {
+        reshape_wikidot_scored_row_tail_close(&mut element);
+    }
+    if wikidot
+        && !nested
+        && flag_score
+        && !parser.in_footnote()
+        && !parser.in_wikidot_advanced_table_cell_body()
+        && wikidot_scored_table_tail_swallows_page_tail(
+            &element,
+            parser.full_text().inner(),
+            opener_start,
+            list_end,
+            list_type,
+        )
+        && let Element::List {
+            wikidot_unclosed, ..
+        } = &mut element
+    {
+        *wikidot_unclosed = true;
+        loop {
+            if parser.current().token == Token::InputEnd || parser.step().is_err() {
+                break;
+            }
+        }
+    }
     emit_explicit_list_result(
         parser,
         &ctx,
@@ -3476,6 +3515,58 @@ pub(super) fn push_wikidot_mid_list_paragraph<'t>(
     )));
 }
 
+fn literal_text_content(elements: &[Element<'_>]) -> Option<String> {
+    let mut text = String::new();
+    for element in elements {
+        match element {
+            Element::Text(part) => text.push_str(part),
+            Element::LineBreak | Element::LineBreaks(_) => {}
+            _ => return None,
+        }
+    }
+    Some(text)
+}
+
+fn has_literal_scored_li_marker(elements: &[Element<'_>]) -> bool {
+    let literal_only = elements.iter().all(|element| {
+        matches!(
+            element,
+            Element::Text(_) | Element::LineBreak | Element::LineBreaks(_)
+        )
+    });
+    let mut text = String::new();
+    for element in elements {
+        if let Element::Text(part) = element {
+            text.push_str(part);
+        }
+    }
+    literal_only && text.to_ascii_lowercase().contains("[[li_]]")
+}
+
+fn wrap_wikidot_crossed_table_li_close<'t>(elements: &mut Vec<Element<'t>>) {
+    let Some(table_idx) = elements.iter().rposition(|element| {
+        matches!(element, Element::Table(table) if table.table_type == TableType::Simple)
+    }) else {
+        return;
+    };
+    if table_idx + 1 >= elements.len()
+        || !has_literal_scored_li_marker(&elements[..table_idx])
+        || literal_text_content(&elements[table_idx + 1..])
+            .is_none_or(|text| !text.eq_ignore_ascii_case("[[/li]]"))
+    {
+        return;
+    }
+    let mut tail = elements.split_off(table_idx + 1);
+    let leading_breaks = tail
+        .iter()
+        .take_while(|element| {
+            matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        })
+        .count();
+    tail.drain(..leading_breaks);
+    push_wikidot_mid_list_paragraph(elements, &mut tail);
+}
+
 pub(super) fn push_literal_list_item<'t>(
     items: &mut Vec<ListItem<'t>>,
     elements: &mut Vec<Element<'t>>,
@@ -3540,6 +3631,7 @@ pub(super) fn push_literal_list_item<'t>(
         {
             item_elements.push(Element::LineBreak);
         }
+        wrap_wikidot_crossed_table_li_close(elements);
         item_elements.append(elements);
     } else {
         if f7_enclosing {
@@ -7077,6 +7169,27 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
                 && segment_is_inline_content(penultimate)
                 && (!collapse_root_last_inline || segment_has_block_marker(last))
     );
+    let last_run_after_note_is_paragraph = matches!(
+        kept.as_slice(),
+        [.., penultimate, last]
+            if segment_is_inline_content(last)
+                && penultimate
+                    .iter()
+                    .rev()
+                    .find(|element| {
+                        !matches!(
+                            element,
+                            Element::LineBreak | Element::LineBreaks(_)
+                        )
+                    })
+                    .is_some_and(|element| {
+                        matches!(
+                            element,
+                            Element::Container(container)
+                                if container.ctype() == ContainerType::Note
+                        )
+                    })
+    );
     let mut elements: Vec<Element<'t>> = Vec::new();
     let kept_last = kept.len().saturating_sub(1);
     for (index, mut segment) in kept.into_iter().enumerate() {
@@ -7085,7 +7198,9 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
         let middle_inline =
             index > 0 && index < kept_last && segment_is_inline_content(&segment);
         let closing_paragraph = index == kept_last
-            && (last_plain_run_is_paragraph || trailing_blank_post_list_run);
+            && (last_plain_run_is_paragraph
+                || trailing_blank_post_list_run
+                || last_run_after_note_is_paragraph);
         let wrapped = middle_inline || closing_paragraph;
         if index > 0 && joins[index - 1] {
             elements.push(Element::LineBreak);
@@ -7102,8 +7217,22 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
             neutralize_wikidot_unmatched_double_dash(&mut segment);
         }
         if wrapped {
+            let previous_is_paragraph = elements
+                .iter()
+                .rev()
+                .find(|element| {
+                    !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+                })
+                .is_some_and(|element| {
+                    matches!(
+                        element,
+                        Element::Container(container)
+                            if container.ctype() == ContainerType::Paragraph
+                    )
+                });
             if flags.in_size
                 && !flags.in_span
+                && !previous_is_paragraph
                 && !matches!(
                     elements.as_slice(),
                     [.., Element::LineBreak, Element::LineBreak]
@@ -7336,6 +7465,19 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
         flags.enclosing_block || flags.wrap_last_strict,
     );
     elements
+}
+
+fn wikidot_item_subtree_has_footnote(elements: &[Element<'_>]) -> bool {
+    fn visit(element: &Element<'_>) -> bool {
+        matches!(element, Element::Footnote(_)) || {
+            let mut found = false;
+            crate::parsing::inline_scope::visit_children(element, &mut |children| {
+                found = found || children.iter().any(visit);
+            });
+            found
+        }
+    }
+    elements.iter().any(visit)
 }
 
 /// BRIEF-F7W63 (ledger item 63): live wraps the inline runs that follow a

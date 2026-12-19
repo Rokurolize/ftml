@@ -3924,6 +3924,7 @@ where
         let mut tail_terminator: Option<usize> = None;
         let mut tail_region_end: Option<usize> = None;
         let mut tail_has_content = false;
+        let mut tail_blank_before_list_close = false;
 
         macro_rules! pop_through {
             ($index:expr) => {{
@@ -4054,6 +4055,9 @@ where
                     Token::ParagraphBreak => {
                         if tail_pending_list && tail_list_close.is_some() {
                             tail_br_blanks.push(pos);
+                        }
+                        if tail_list_close.is_none() && !tail_has_content {
+                            tail_blank_before_list_close = true;
                         }
                         if scan.step().is_err() {
                             break;
@@ -4311,10 +4315,16 @@ where
                                     stack_kind == frame
                                 }
                             };
-                            if let Some(index) =
-                                stack.iter().rposition(|(stack_kind, _, _)| {
-                                    frame_matches(*stack_kind)
-                                })
+                            let pair_head_before_region =
+                                matches!(frame, CrossFrame::Coll)
+                                    && self
+                                        .wikidot_block_pair_at_closer_byte(close_pos)
+                                        .is_some_and(|pair| pair.head_byte < scan_start);
+                            if !pair_head_before_region
+                                && let Some(index) =
+                                    stack.iter().rposition(|(stack_kind, _, _)| {
+                                        frame_matches(*stack_kind)
+                                    })
                             {
                                 let open_byte = stack[index].1;
                                 let crossed = li_events
@@ -4417,6 +4427,7 @@ where
                     tail_br_blanks,
                     tail_terminator,
                     tail_has_content,
+                    tail_blank_before_list_close,
                 });
             return;
         }
@@ -4435,6 +4446,7 @@ where
                 tail_br_blanks: Vec::new(),
                 tail_terminator: None,
                 tail_has_content: false,
+                tail_blank_before_list_close: false,
             });
     }
 
@@ -4688,6 +4700,16 @@ where
             .wikidot_li_cross_scan
             .as_ref()
             .is_some_and(|scan| scan.tail_has_content)
+    }
+
+    pub(crate) fn wikidot_li_cross_tail_blank_before_list_close(&self) -> bool {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_li_cross_scan
+            .as_ref()
+            .is_some_and(|scan| scan.tail_blank_before_list_close)
     }
 
     pub(crate) fn wikidot_li_cross_clear(&self) {
@@ -5396,6 +5418,7 @@ where
         let mut paragraph_safe = true;
         let mut first = true;
         let span_depth_at_start = self.wikidot_span_body_depth();
+        let scored_span_depth_at_start = self.wikidot_scored_span_body_depth();
 
         loop {
             if block_rule.is_list_item()
@@ -5552,9 +5575,12 @@ where
 
             if self.current().token == Token::ParagraphBreak
                 && !self.discarding_hidden_body()
-                && !self.in_wikidot_literal_alias_body()
+                && (!self.in_wikidot_literal_alias_body()
+                    || (self.in_wikidot_scored_span_body()
+                        && !self.in_wikidot_scored_div_body()
+                        && self.wikidot_li_opener_shares_list_line()))
             {
-                if self.in_wikidot_span_body() {
+                if self.in_wikidot_span_body() || self.in_wikidot_scored_span_body() {
                     let start = self.current().span.start;
                     let end = self.current().span.end;
                     let text = self.full_text().inner();
@@ -5578,8 +5604,12 @@ where
                             _ => index += 1,
                         }
                     }
-                    let ancestor_span =
-                        self.wikidot_span_body_depth() == span_depth_at_start;
+                    let ancestor_span = if self.in_wikidot_scored_span_body() {
+                        self.wikidot_scored_span_body_depth()
+                            == scored_span_depth_at_start
+                    } else {
+                        self.wikidot_span_body_depth() == span_depth_at_start
+                    };
                     let trailing_blank = self.wikidot_li_blank_is_trailing(block_rule);
                     let segment = segments
                         .last_mut()
@@ -8538,6 +8568,7 @@ where
         F: FnMut(crate::parsing::ParseSuccess<'r, 't, Elements<'t>>),
     {
         let mut first = true;
+        let body_start_byte = self.current().span.start;
 
         loop {
             // BRIEF-NI91 arm: at the first body line, a headless region
@@ -8832,6 +8863,13 @@ where
                 allow_inline_quote_close,
             );
             if result.is_some() {
+                return Ok(());
+            }
+
+            if block_rule.is_list_rule()
+                && !self.discarding_hidden_body()
+                && self.at_enclosing_flat_pair_closer(body_start_byte)
+            {
                 return Ok(());
             }
 

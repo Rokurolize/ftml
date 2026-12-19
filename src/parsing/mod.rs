@@ -2476,6 +2476,42 @@ fn wikidot_subtree_has_scope(
     })
 }
 
+fn wikidot_subtree_has_footnote(elements: &[Element<'_>]) -> bool {
+    elements.iter().any(|element| match element {
+        Element::Footnote(_) => true,
+        Element::Container(container) => {
+            wikidot_subtree_has_footnote(container.elements())
+        }
+        Element::Collapsible(collapsible) => {
+            wikidot_subtree_has_footnote(&collapsible.elements)
+        }
+        Element::Anchor { elements, .. } => wikidot_subtree_has_footnote(elements),
+        _ => false,
+    })
+}
+
+fn wikidot_scope_trails_footnote(
+    elements: &[Element<'_>],
+    ctype: ContainerType,
+    attributes: &AttributeMap<'_>,
+) -> bool {
+    elements.iter().any(|element| match element {
+        Element::Container(container) => {
+            (container.ctype() == ctype
+                && container.attributes() == attributes
+                && wikidot_subtree_has_footnote(container.elements()))
+                || wikidot_scope_trails_footnote(container.elements(), ctype, attributes)
+        }
+        Element::Collapsible(collapsible) => {
+            wikidot_scope_trails_footnote(&collapsible.elements, ctype, attributes)
+        }
+        Element::Anchor { elements, .. } => {
+            wikidot_scope_trails_footnote(elements, ctype, attributes)
+        }
+        _ => false,
+    })
+}
+
 fn wikidot_collapsible_crossed_by(
     element: &Element<'_>,
     ctype: ContainerType,
@@ -2627,6 +2663,7 @@ fn repair_wikidot_crossed_scope_boundaries<'t>(elements: &mut Vec<Element<'t>>) 
         let mut idx = 0;
         while idx < list.len() {
             if let Some((ctype, attributes)) = wikidot_align_crossed_scope(&list[idx])
+                && wikidot_scope_trails_footnote(list, ctype, &attributes)
                 && list[idx + 1..].iter().any(|sibling| {
                     wikidot_sibling_has_scope_wrap(sibling, ctype, &attributes)
                 })

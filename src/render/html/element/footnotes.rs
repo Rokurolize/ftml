@@ -325,6 +325,9 @@ fn wikidot_footnote_block(element: &Element) -> bool {
         | Element::List { .. }
         | Element::Table(_)
         | Element::TabView(_)
+        | Element::DefinitionList(_)
+        | Element::Collapsible(_)
+        | Element::WikidotBlockFrame { .. }
         | Element::BibliographyBlock { .. } => true,
         Element::Container(container) => matches!(
             container.ctype(),
@@ -375,6 +378,10 @@ fn render_wikidot_footnote_tier(
             index += 1;
             continue;
         }
+        if wikidot_footnote_empty_raw_shadow(contents, tiers, index, tier) {
+            index += 1;
+            continue;
+        }
         match &contents[index] {
             Element::Text(_) => {
                 let mut run = String::new();
@@ -418,6 +425,34 @@ fn render_wikidot_footnote_tier(
             }
         }
     }
+}
+
+fn wikidot_footnote_empty_raw_shadow(
+    contents: &[Element],
+    tiers: &[FootnoteRenderTier],
+    index: usize,
+    tier: FootnoteRenderTier,
+) -> bool {
+    let Element::Container(container) = &contents[index] else {
+        return false;
+    };
+    if container.ctype() != ContainerType::Paragraph || !container.elements().is_empty() {
+        return false;
+    }
+    let Some(next) = contents.get(index + 1) else {
+        return false;
+    };
+    if tiers[index + 1] != tier {
+        return false;
+    }
+    let Element::Container(next) = next else {
+        return false;
+    };
+    next.ctype() == ContainerType::Paragraph
+        && next
+            .attributes()
+            .get()
+            .contains_key(crate::tree::WIKIDOT_AFTER_EMPTY_RAW_MARKER)
 }
 
 fn wikidot_footnote_separator_space(
@@ -732,6 +767,57 @@ mod tests {
         assert!(
             inline.contains("1</a>. <img src=\"https://example.com/a.png\""),
             "{inline:?}"
+        );
+    }
+
+    #[test]
+    fn wikidot_footnote_block_separation_parity() {
+        use crate::data::PageInfo;
+        use crate::layout::Layout;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+        use crate::settings::{WikitextMode, WikitextSettings};
+
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let deflist = render("Intro[[footnote]]a\n\n: k : v[[/footnote]]");
+        assert!(deflist.contains("1</a>. a\n<dl>"), "{deflist:?}");
+
+        let empty_raw = render("Intro[[footnote]]a\n\n@@@@\n\nb[[/footnote]]");
+        assert!(empty_raw.contains("1</a>. a\n<p>b</p>"), "{empty_raw:?}");
+        assert!(!empty_raw.contains("<p></p>"), "{empty_raw:?}");
+
+        let collapsible =
+            render("[[footnote]][[collapsible]]x[[/collapsible]][[/footnote]]");
+        assert!(
+            collapsible.contains("1</a>.\n<div class=\"collapsible-block\">"),
+            "{collapsible:?}"
+        );
+
+        let same_line = render(
+            "[[ol]]\n[[li]]a[[footnote]]fn[[/footnote]][[/li]]\n[[/ol]][[footnoteblock]]",
+        );
+        assert!(
+            same_line.contains("</ol>\n<div class=\"footnotes-footer\">"),
+            "{same_line:?}"
+        );
+
+        let own_line = render(
+            "[[ol]]\n[[li]]a[[footnote]]fn[[/footnote]][[/li]]\n[[/ol]]\n[[footnoteblock]]",
+        );
+        assert!(
+            own_line.contains("</ol><br />\n<div class=\"footnotes-footer\">"),
+            "{own_line:?}"
         );
     }
 }

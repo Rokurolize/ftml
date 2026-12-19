@@ -1048,7 +1048,6 @@ fn wikidot_blank_line_before_at(source: &str, start: usize) -> bool {
     newlines >= 2
 }
 
-
 fn add_wikidot_midline_list_trailing_break(elements: &mut Vec<Element<'_>>, text: &str) {
     let Some(Element::List { ltype, .. }) = elements.last() else {
         return;

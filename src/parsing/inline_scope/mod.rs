@@ -12758,6 +12758,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                 scored,
                 keep_trailing_break,
                 trailing_raw,
+                pipe_suffix_spaced,
                 ..
             } => {
                 if !scored && self.stack.is_empty() {
@@ -12789,7 +12790,8 @@ impl<'t> WikidotFrameAssembly<'t> {
                 let mut keep_break = keep_trailing_break;
                 if scored {
                     keep_break |= self.unwrap_paragraph_before_close(trailing_raw);
-                    if self.stack.is_empty()
+                    if pipe_suffix_spaced
+                        && self.stack.is_empty()
                         && matches!(
                             self.top().last(),
                             Some(Element::Text(text)) if !text.ends_with([' ', '\t', '\n'])

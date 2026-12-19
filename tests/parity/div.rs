@@ -1980,3 +1980,21 @@ fn wikidot_spaced_empty_inline_paragraph_survives_outside_divs() {
         assert_eq!(render_wikidot(source), expected, "case {name}");
     }
 }
+
+#[test]
+fn wikidot_scored_div_pipe_suffix_keeps_the_source_join() {
+    let glued = render_wikidot(
+        "|| [[div_ class=\"l\"]]\nLine1\nLine2\n[[/div]]|| [[div_ class=\"r\"]]\nRight\n[[/div]] ||\n\n[reader@example.org [[$DV$]]]",
+    );
+    assert!(
+        glued.contains("</table>\nLine2||\n<div class=\"r\">Right</div>"),
+        "{glued}",
+    );
+    let spaced = render_wikidot(
+        "|| [[div_ class=\"l\"]]\nLine1\nLine2\n[[/div]] || [[div_ class=\"r\"]]\nRight\n[[/div]] ||\n\n[reader@example.org [[$DV$]]]",
+    );
+    assert!(
+        spaced.contains("</table>\nLine2 ||\n<div class=\"r\">Right</div>"),
+        "{spaced}",
+    );
+}

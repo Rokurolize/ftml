@@ -3580,18 +3580,26 @@ where
     };
     before = before.trim_end_matches([' ', '\t', '\r', '\n']);
     if before.len() >= 7
-        && before.as_bytes()[before.len() - 7..].eq_ignore_ascii_case(b"[[/li]]")
+        && before
+            .as_bytes()
+            .get(before.len() - 7..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(b"[[/li]]"))
         && let Some(stripped) = before.get(..before.len() - 7)
     {
         before = stripped.trim_end_matches([' ', '\t', '\r', '\n']);
     }
     let (breach_pos, opener_prefix) = if before.len() >= 8
-        && before.as_bytes()[before.len() - 8..].eq_ignore_ascii_case(b"[[/div]]")
+        && before
+            .as_bytes()
+            .get(before.len() - 8..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(b"[[/div]]"))
     {
         (before.len() - 8, "[[div")
     } else if before.len() >= 16
-        && before.as_bytes()[before.len() - 16..]
-            .eq_ignore_ascii_case(b"[[/collapsible]]")
+        && before
+            .as_bytes()
+            .get(before.len() - 16..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(b"[[/collapsible]]"))
     {
         (before.len() - 16, "[[collapsible")
     } else {
@@ -4439,7 +4447,7 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
     ok!(element, all_errors)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;
@@ -4892,7 +4900,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod refcorr157_i300_tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;

@@ -981,16 +981,16 @@ pub(super) fn prepare_frame_scored_anchor_block_wrap<'t>(
         if !keep_preceding_break {
             if elems.len() >= 3
                 && matches!(
-                    elems[elems.len() - 2],
-                    Element::LineBreak | Element::LineBreaks(_)
+                    elems.get(elems.len() - 2),
+                    Some(Element::LineBreak | Element::LineBreaks(_))
                 )
             {
                 let idx = elems.len() - 2;
                 elems[idx] = text!(" ");
             } else if elems.len() >= 2
                 && matches!(
-                    &elems[elems.len() - 2],
-                    Element::Text(t) if !t.is_empty() && !t.ends_with(char::is_whitespace)
+                    elems.get(elems.len() - 2),
+                    Some(Element::Text(t)) if !t.is_empty() && !t.ends_with(char::is_whitespace)
                 )
             {
                 let idx = elems.len() - 1;

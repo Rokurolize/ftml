@@ -172,9 +172,13 @@ pub(super) fn extract_table_cells<'r, 't>(
                     trim_inter_row_gap(&mut straddle_tail);
                     if !straddle_tail.is_empty() {
                         let gap_source = if cells.len() < cell_spans.len() {
-                            let start = cell_spans[cells.len() - 1].1;
-                            let end = cell_spans[cells.len()].0;
-                            parser.full_text().inner().get(start..end)
+                            let start = cell_spans
+                                .get(cells.len().saturating_sub(1))
+                                .map(|span| span.1);
+                            let end = cell_spans.get(cells.len()).map(|span| span.0);
+                            start.zip(end).and_then(|(start, end)| {
+                                parser.full_text().inner().get(start..end)
+                            })
                         } else {
                             None
                         };
@@ -414,15 +418,23 @@ pub(super) fn extract_table_cells<'r, 't>(
                     hoisted.push(Element::Text(text));
                     trim_inter_row_gap(&mut hoisted);
                     let gap_source = if cells.len() < cell_spans.len() {
-                        let start = cell_spans[cells.len() - 1].1;
-                        let end = cell_spans[cells.len()].0;
-                        parser.full_text().inner().get(start..end)
-                    } else {
-                        cell_spans.get(cells.len() - 1).and_then(|&(_, start)| {
-                            parser.full_text().inner().get(start..row_source_end).map(
-                                |slice| strip_trailing_block_closer(slice, "[[/row]]"),
-                            )
+                        let start = cell_spans
+                            .get(cells.len().saturating_sub(1))
+                            .map(|span| span.1);
+                        let end = cell_spans.get(cells.len()).map(|span| span.0);
+                        start.zip(end).and_then(|(start, end)| {
+                            parser.full_text().inner().get(start..end)
                         })
+                    } else {
+                        cell_spans.get(cells.len().saturating_sub(1)).and_then(
+                            |&(_, start)| {
+                                parser.full_text().inner().get(start..row_source_end).map(
+                                    |slice| {
+                                        strip_trailing_block_closer(slice, "[[/row]]")
+                                    },
+                                )
+                            },
+                        )
                     };
                     collapse_wikidot_tableadv_blank_lines(&mut hoisted, gap_source);
                     hoisted.push(Element::Text(Cow::Borrowed("\n")));

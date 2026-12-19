@@ -2431,9 +2431,10 @@ type RecoveredTable<'t> = (
 /// ASCII whitespace (`[[table ...]]`) can backtrack its closing `]]` across
 /// one or more invalid leading `[[row]]` blocks up to the `]]` immediately
 /// preceding a later valid `[[row]]`, folding the skipped prefix into the table
-/// head (and hoisting any valid attributes parsed from it) while dropping the
-/// skipped rows. Attributeless `[[table]]` and tables whose trailing row is
-/// invalid cannot backtrack and remain literal.
+/// head (and hoisting any valid attributes parsed from it). Rows completed
+/// inside the skipped span still join the table, and any non-row remainder of
+/// the span is fostered ahead of it. Attributeless `[[table]]` and tables
+/// whose trailing row is invalid cannot backtrack and remain literal.
 fn try_recover_legacy_table_via_head_backtracking<'r, 't>(
     parser: &mut Parser<'r, 't>,
     probe: &Parser<'r, 't>,
@@ -2533,7 +2534,7 @@ where
                                     &["table"],
                                 )
                             {
-                                let (elements, errors, _) = body.into();
+                                let (elements, mut errors, _) = body.into();
                                 if let Ok((rows, residuals, foster)) = extract_table_rows(
                                     &candidate,
                                     elements,
@@ -2549,6 +2550,22 @@ where
                                             folded_head,
                                             parser.settings(),
                                         );
+                                    let (rows, foster) =
+                                        match recover_head_backtracking_skipped_span(
+                                            probe, in_head, row_start,
+                                        ) {
+                                            Some((
+                                                mut skipped_rows,
+                                                mut skipped_foster,
+                                                mut skipped_errors,
+                                            )) => {
+                                                errors.append(&mut skipped_errors);
+                                                skipped_rows.extend(rows);
+                                                skipped_foster.extend(foster);
+                                                (skipped_rows, skipped_foster)
+                                            }
+                                            None => (rows, foster),
+                                        };
                                     parser.update(&candidate);
                                     return Some((
                                         attributes, rows, residuals, foster, errors,
@@ -2575,6 +2592,47 @@ where
     }
 
     None
+}
+
+fn recover_head_backtracking_skipped_span<'r, 't>(
+    probe: &Parser<'r, 't>,
+    in_head: bool,
+    row_start: usize,
+) -> Option<(Vec<TableRow<'t>>, Vec<Element<'t>>, Vec<ParseError>)>
+where
+    'r: 't,
+{
+    let mut span_parser = probe.clone();
+    span_parser
+        .get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)
+        .ok()?;
+    let (elements, errors) = {
+        let mut wrapped = ParserWrap::new(&mut span_parser, AcceptsPartial::TableRow);
+        consume_legacy_paired_elements_until(&mut wrapped, row_start).ok()?
+    };
+    let mut rows = Vec::new();
+    let mut foster = Vec::new();
+    for element in elements {
+        match element {
+            Element::Partial(PartialElement::TableRow(row)) => rows.push(row),
+            Element::Text(text) if text.chars().all(|c| c.is_whitespace()) => {}
+            Element::Text(_) | Element::LineBreak => foster.push(element),
+            _ => return None,
+        }
+    }
+    while foster
+        .first()
+        .is_some_and(|element| matches!(element, Element::LineBreak))
+    {
+        foster.remove(0);
+    }
+    while foster
+        .last()
+        .is_some_and(|element| matches!(element, Element::LineBreak))
+    {
+        foster.pop();
+    }
+    Some((rows, foster, errors))
 }
 
 fn table_body_opens_with_footnote(elements: &[Element<'_>]) -> bool {

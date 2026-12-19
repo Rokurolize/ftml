@@ -376,6 +376,16 @@ class ReadChangesTest(unittest.TestCase):
         self.assertEqual(changes[1], {"status": "renamed", "path": "docs/guide.md", "previous_path": "docs/\u65e5\u672c\u8a9e.md"})
         self.assertEqual(changes[2], {"status": "modified", "path": "src/link.rs", "previous_path": None})
 
+    def test_non_utf8_path_bytes_do_not_abort_reading(self):
+        with tempfile.NamedTemporaryFile("wb", suffix=".tsv", delete=False) as handle:
+            handle.write(b"M\0src/lib.rs\0M\0fixtures/\xff\xfe.bin\0")
+            path = handle.name
+        changes = read_changes(path)
+        self.assertEqual(len(changes), 2)
+        self.assertEqual(changes[0], {"status": "modified", "path": "src/lib.rs", "previous_path": None})
+        self.assertEqual(changes[1]["status"], "modified")
+        self.assertTrue(changes[1]["path"].endswith(".bin"))
+
 
 class FtmlConfigTest(unittest.TestCase):
     @classmethod

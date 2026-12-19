@@ -295,16 +295,11 @@ fn scan_wikidot_crossline_raws(text: &str) -> CrosslineRawScan {
 }
 
 fn wikidot_head_contains_complete_raw(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut index = 0;
-    while index + 1 < bytes.len() {
-        if bytes[index] == b'@' && bytes[index + 1] == b'@' {
-            if text[index + 2..].contains("@@") {
-                return true;
-            }
-            index += 2;
-        } else {
-            index += 1;
+    let mut rest = text;
+    while let Some(start) = rest.find("@@") {
+        rest = &rest[start + 2..];
+        if rest.contains("@@") {
+            return true;
         }
     }
     false

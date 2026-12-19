@@ -8538,6 +8538,7 @@ where
         F: FnMut(crate::parsing::ParseSuccess<'r, 't, Elements<'t>>),
     {
         let mut first = true;
+        let body_start_byte = self.current().span.start;
 
         loop {
             // BRIEF-NI91 arm: at the first body line, a headless region
@@ -8832,6 +8833,13 @@ where
                 allow_inline_quote_close,
             );
             if result.is_some() {
+                return Ok(());
+            }
+
+            if block_rule.is_list_rule()
+                && !self.discarding_hidden_body()
+                && self.at_enclosing_flat_pair_closer(body_start_byte)
+            {
                 return Ok(());
             }
 

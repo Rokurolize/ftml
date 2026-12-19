@@ -2413,6 +2413,23 @@ impl<'r, 't> Parser<'r, 't> {
             })
     }
 
+    pub(crate) fn wikidot_container_pair_encloses(&self, byte: usize) -> bool {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_block_pairs
+            .heads_between(0, byte)
+            .any(|pair| {
+                matches!(
+                    pair.kind,
+                    block_pairs::WikidotBlockKind::Div
+                        | block_pairs::WikidotBlockKind::Note
+                        | block_pairs::WikidotBlockKind::Collapsible
+                ) && pair.closer_byte > byte
+            })
+    }
+
     pub(crate) fn wikidot_flat_close_splits_quote_run(&self, head_byte: usize) -> bool {
         if !self.settings().layout.legacy() {
             return false;

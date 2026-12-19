@@ -99,3 +99,6 @@ component_management:
         - type: project
           target: auto
           informational: true
+flags:
+  ftml:
+    carryforward: false

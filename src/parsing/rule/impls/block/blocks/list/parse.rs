@@ -2007,7 +2007,7 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
                 matches!(
                     el,
                     Element::Table(table) if table.table_type == TableType::Advanced
-                ) || matches!(el, Element::DefinitionList(_))
+                )
             }) else {
                 continue;
             };
@@ -2066,6 +2066,9 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
                         el,
                         Element::Container(container)
                             if container.ctype() == ContainerType::Paragraph
+                    ) || matches!(
+                        el,
+                        Element::Text(text) | Element::Raw(text) if text.contains("[[")
                     )
                 })
                 && tail_slice.iter().any(|el| {

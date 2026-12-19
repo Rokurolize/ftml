@@ -764,6 +764,32 @@
         "test--size--empty-pair-inside-div-vanishes",
         "test--tabview--panel-id-zero-every-view"
       ]
+    },
+    {
+      "id": "refcorr365-list-and-quoted-table-probes",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "wpr-261215-yrbf-du-02",
+          "wpr-261215-yrbf-dv-25",
+          "wpr-261215-yrbf-dv-26",
+          "wpr-261215-yrbf-dv-27",
+          "wpr-261215-yrbf-dw-17"
+        ]
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering-with-php-corroboration",
+      "qualification": "The du02 and dw17 fixtures retain their saved sources. The dv25, dv26, and dv27 fixtures omit the trailing email counter probe.",
+      "cases": [
+        "test--footnote--refcorr365-du02-quoted-table-span-tail",
+        "test--list--refcorr365-dv25-dissolved-table-list-prose",
+        "test--list--refcorr365-dv26-dissolved-table-list-div",
+        "test--list--refcorr365-dv27-dissolved-table-list-prose",
+        "test--list--refcorr365-dw17-loose-table-discards-tail"
+      ]
     }
   ]
 }

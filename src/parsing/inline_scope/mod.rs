@@ -4253,7 +4253,9 @@ fn lower_root_sequence<'t>(
             state.pending.push(element);
             continue;
         }
-        if is_paragraph && row_suffix_paragraph_follows_foster(&element, &state.output, active) {
+        if is_paragraph
+            && row_suffix_paragraph_follows_foster(&element, &state.output, active)
+        {
             let Element::Container(container) = &mut element else {
                 unreachable!("row suffix candidate checked above");
             };

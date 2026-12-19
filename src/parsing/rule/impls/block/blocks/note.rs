@@ -810,8 +810,15 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
         });
     }
 
-    let blank_tail_without_siblings =
-        items.is_empty() && probe.current().token == Token::ParagraphBreak;
+    let no_sibling_list_close_tail = items.is_empty()
+        && probe.current().token == Token::LeftBlockEnd
+        && probe
+            .clone()
+            .get_end_block()
+            .is_ok_and(|end| end.eq_ignore_ascii_case("ul") || end.eq_ignore_ascii_case("ol"));
+    let blank_tail_without_siblings = items.is_empty()
+        && (probe.current().token == Token::ParagraphBreak
+            || no_sibling_list_close_tail);
     if items.is_empty() && !blank_tail_without_siblings {
         return Ok(None);
     }
@@ -846,7 +853,10 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
     let Some(closed_ol) = matched_list_close else {
         return Ok(None);
     };
-    if blank_tail_without_siblings && tail_elements.is_empty() {
+    if blank_tail_without_siblings
+        && !no_sibling_list_close_tail
+        && tail_elements.is_empty()
+    {
         return Ok(None);
     }
 
@@ -895,6 +905,23 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
         && let Some(ListItem::Elements { elements, .. }) = items.last_mut()
     {
         elements.extend(tail_elements);
+    }
+
+    if !closed_ol {
+        return Ok(Some((
+            vec![
+                Element::List {
+                    ltype: ListType::Bullet,
+                    attributes: AttributeMap::new(),
+                    items,
+                    wikidot_explicit_block: true,
+                    wikidot_marker_head_spawn: false,
+                    wikidot_unclosed: false,
+                },
+                text!(closer_text),
+            ],
+            errors,
+        )));
     }
 
     let mut none_attrs = AttributeMap::new();

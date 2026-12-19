@@ -327,8 +327,7 @@ where
     while scan.current().token != Token::InputEnd
         && scan.current().span.start <= target_close
     {
-        if list_name == "ol"
-            && collected.is_empty()
+        if collected.is_empty()
             && scan.current().token == Token::LeftBlock
             && SourceCursor::new(source, scan.current().span.start)
                 .is_some_and(|cursor| cursor.starts_with_ci("[[li]]"))
@@ -452,6 +451,30 @@ where
                                         wikidot_unclosed: false,
                                     });
                                 }
+                            } else if !sibling_li_items.is_empty() {
+                                let mut list_items = Vec::new();
+                                if let Some(last_li) = sibling_li_items.last_mut()
+                                {
+                                    last_li.extend(tail_after_sibling_li);
+                                }
+                                for li_elems in sibling_li_items {
+                                    list_items.push(
+                                        crate::tree::ListItem::Elements {
+                                            elements: li_elems,
+                                            attributes: AttributeMap::new(),
+                                        },
+                                    );
+                                }
+                                collected.push(Element::List {
+                                    ltype: crate::tree::ListType::Bullet,
+                                    items: list_items,
+                                    attributes: AttributeMap::new(),
+                                    wikidot_explicit_block: false,
+                                    wikidot_marker_head_spawn: false,
+                                    wikidot_unclosed: false,
+                                });
+                                collected
+                                    .push(Element::Text(Cow::Borrowed(raw_closer)));
                             } else {
                                 collected.push(Element::Text(Cow::Borrowed(raw_closer)));
                             }

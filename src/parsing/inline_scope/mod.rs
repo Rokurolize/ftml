@@ -3491,6 +3491,52 @@ fn apply_second_list_sptail_gates<'t>(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn spanning_anchor_for_paragraph<'t>(
+    active: &ActiveScopes<'t>,
+    elements: &[Element<'t>],
+) -> Option<(usize, AttributeMap<'t>, Option<AnchorTarget>)> {
+    let position = active.anchor_position()?;
+    if active.scope_is_scored(position) {
+        return None;
+    }
+    let scope = &active.scopes[position];
+    let ScopeWrapper::Anchor { attributes, target } = &scope.wrapper else {
+        return None;
+    };
+    if elements.iter().any(|element| {
+        matches!(
+            element,
+            Element::Partial(
+                PartialElement::InlineAnchorOpen(..)
+                    | PartialElement::InlineAnchorClose(_)
+            )
+        )
+    }) {
+        return None;
+    }
+    Some((scope.origin, attributes.clone(), *target))
+}
+
+fn anchor_scope_has_close_pair(active: &ActiveScopes<'_>, origin: usize) -> bool {
+    active.open_instances.iter().any(|(open, lineage)| {
+        *lineage == origin
+            && active
+                .close_pairs
+                .values()
+                .any(|paired_open| paired_open == open)
+    })
+}
+
+fn paragraph_elements_are_invisible(elements: &[Element<'_>]) -> bool {
+    elements.iter().all(|element| match element {
+        Element::Partial(PartialElement::WikidotEmptyInlineOwner) => true,
+        Element::Text(text) => text.trim().is_empty(),
+        Element::LineBreak | Element::LineBreaks(_) => true,
+        Element::Raw(text) | Element::AngleRaw(text) => text.trim().is_empty(),
+        _ => false,
+    })
+}
+
 fn lower_root_paragraph_element<'t>(
     state: &mut RootSequenceState<'t>,
     container: &mut Container<'t>,
@@ -3720,6 +3766,7 @@ fn lower_root_paragraph_element<'t>(
         && next_element.is_some_and(is_wikidot_aligned_image);
     active.leading_space_moves_out = false;
     let had_elements = !container.elements().is_empty();
+    let spanning_anchor = spanning_anchor_for_paragraph(active, container.elements());
     let effects = lower_sequence(
         container.elements_mut(),
         valid,
@@ -3740,6 +3787,20 @@ fn lower_root_paragraph_element<'t>(
         },
     );
     active.pend_all();
+    if let Some((origin, attributes, target)) = spanning_anchor
+        && had_elements
+        && active.anchor_position().is_some_and(|position| {
+            active.scopes[position].origin == origin
+                && anchor_scope_has_close_pair(active, origin)
+        })
+        && paragraph_elements_are_invisible(container.elements())
+    {
+        container.elements_mut().push(Element::Anchor {
+            target,
+            attributes,
+            elements: vec![Element::Partial(PartialElement::WikidotEmptyInlineOwner)],
+        });
+    }
     let is_centered_paragraph = paragraph_attributes.get().contains_key("style");
     let scored_anchor_empty_before_div = !effects.scored_span_closed_anywhere
         && matches!(

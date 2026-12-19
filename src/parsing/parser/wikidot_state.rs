@@ -594,6 +594,16 @@ impl Parser<'_, '_> {
     }
 
     #[inline]
+    pub(crate) fn wikidot_scored_span_body_depth(&self) -> u16 {
+        self.wikidot.scored_span_body_depth
+    }
+
+    #[inline]
+    pub(crate) fn in_wikidot_scored_div_body(&self) -> bool {
+        self.wikidot.scored_div_body_depth > 0
+    }
+
+    #[inline]
     pub(crate) fn in_wikidot_literal_triple_link(&self) -> bool {
         self.wikidot.literal_triple_link_depth > 0
     }

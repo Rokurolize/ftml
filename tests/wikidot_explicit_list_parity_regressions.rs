@@ -468,3 +468,23 @@ fn refcorr359_literal_table_lead_wraps_before_scored_list() {
         "[[table]]<ul>\n<li>a<br />\n<dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n</li>\n</ul>\n[[/table]]",
     );
 }
+
+#[test]
+fn refcorr363_scored_span_item_blank_line_splits_last_paragraph() {
+    assert_eq!(
+        render_wikidot(
+            "[[span_]]\n[[ol_]][[li]]a\n\nb[[/li]][[/ol]]\n[[/span]]\n",
+        ),
+        "<ol>\n<li><span>a<br />\n<br /></span>\n<p><span>b</span></p></li>\n</ol>",
+    );
+}
+
+#[test]
+fn refcorr363_size_item_paragraphs_have_no_break_only_span_between() {
+    assert_eq!(
+        render_wikidot(
+            "[[size 115%]]\n[[ol_]]\n[[li]]a\n\nb\n\nc[[/li]]\n[[/ol]]\n[[/size]]\n",
+        ),
+        "<ol>\n<li><span style=\"font-size:115%;\">a<br />\n<br /></span><p>b</p><p>c</p></li>\n</ol>",
+    );
+}

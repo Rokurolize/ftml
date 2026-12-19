@@ -1,1 +1,79 @@
-{"elements":[]}
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "note",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "list",
+                        "data": {
+                            "type": "bullet",
+                            "attributes": {},
+                            "items": [
+                                {
+                                    "item-type": "elements",
+                                    "attributes": {},
+                                    "elements": [
+                                        {
+                                            "element": "text",
+                                            "data": "[["
+                                        },
+                                        {
+                                            "element": "text",
+                                            "data": "note"
+                                        },
+                                        {
+                                            "element": "text",
+                                            "data": "]]"
+                                        },
+                                        {
+                                            "element": "text",
+                                            "data": "lead"
+                                        },
+                                        {
+                                            "element": "text",
+                                            "data": "[[/"
+                                        },
+                                        {
+                                            "element": "text",
+                                            "data": "note"
+                                        },
+                                        {
+                                            "element": "text",
+                                            "data": "]]"
+                                        }
+                                    ]
+                                },
+                                {
+                                    "item-type": "elements",
+                                    "attributes": {},
+                                    "elements": [
+                                        {
+                                            "element": "text",
+                                            "data": "two"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "post"
+                    }
+                ]
+            }
+        }
+    ]
+}

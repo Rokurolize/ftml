@@ -224,3 +224,7 @@ corpus-test/note/refcorr149-crossed-note-scored-ol-eof/input.ftml	Note@0..43 sca
 corpus-test/note/refcorr149-crossed-note-scored-ol-eof/input.ftml	Note@0..60 descent-only
 corpus-test/note/refcorr352-crossed-note-unscored-ul-li/input.ftml	Note@0..47 scan-only
 corpus-test/note/refcorr352-crossed-note-unscored-ul-li/input.ftml	Note@0..73 descent-only
+corpus-test/div/refcorr365-crossed-div-folded-li-table-tail/input.ftml	Div@0..105 scan-only
+corpus-test/div/refcorr365-crossed-div-folded-li-table-tail/input.ftml	Div@0..165 descent-only
+corpus-test/div/refcorr365-crossed-div-li-table-tail/input.ftml	Div@0..29 scan-only
+corpus-test/div/refcorr365-crossed-div-li-table-tail/input.ftml	Div@0..61 descent-only

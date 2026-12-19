@@ -1,0 +1,172 @@
+name: Branch coverage experiment (informational)
+
+env:
+  CARGO_INCREMENTAL: "0"
+  PROPTEST_DISABLE_FAILURE_PERSISTENCE: "1"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: branch-coverage-experiment-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  line-baseline:
+    name: Line coverage baseline (pinned toolchain, root crate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install mold linker
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mold
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component llvm-tools-preview
+          rustup default "$channel"
+          rustup show active-toolchain
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-llvm-cov and cargo-nextest
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+        with:
+          tool: cargo-llvm-cov,cargo-nextest
+
+      - name: Generate root-crate LCOV line coverage report
+        env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+        run: |
+          set -euo pipefail
+          start="$(date +%s)"
+          cargo llvm-cov nextest -p ftml --tests -E 'not test(super_linear_families)' --lcov --output-path lcov-line.info
+          end="$(date +%s)"
+          echo "line_generate_duration_s=$((end - start))" | tee timing-line.txt
+          {
+            echo "## Line baseline (pinned toolchain, root crate)"
+            echo "- generate duration: $((end - start))s"
+            echo "- lcov bytes: $(stat -c %s lcov-line.info)"
+            echo "- lines found: $(grep -c '^LF:' lcov-line.info || true)"
+            echo "- branch records (BRDA): $(grep -c '^BRDA:' lcov-line.info || true)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload line coverage artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: branch-experiment-line
+          path: |
+            lcov-line.info
+            timing-line.txt
+          retention-days: 14
+
+  branch-nightly:
+    name: Branch coverage experiment (nightly, root crate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: nightly
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install mold linker
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mold
+
+      - name: Install the nightly Rust toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install nightly --profile minimal --component llvm-tools-preview
+          rustup show active-toolchain
+          rustc --version
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-llvm-cov and cargo-nextest
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+        with:
+          tool: cargo-llvm-cov,cargo-nextest
+
+      - name: Generate root-crate LCOV branch coverage report
+        env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+        run: |
+          set -euo pipefail
+          start="$(date +%s)"
+          cargo llvm-cov nextest --branch -p ftml --tests -E 'not test(super_linear_families)' --lcov --output-path lcov-branch.info
+          cargo llvm-cov report --branch --json --summary-only --output-path coverage-branch-summary.json
+          end="$(date +%s)"
+          echo "branch_generate_duration_s=$((end - start))" | tee timing-branch.txt
+          python3 - <<'PYEOF' >> "$GITHUB_STEP_SUMMARY"
+          import re
+          from collections import Counter
+
+          areas = ("src/parsing/", "src/render/", "src/preproc/", "src/tree/", "src/")
+          brda = Counter()
+          brf = Counter()
+          brh = Counter()
+          current = None
+          with open("lcov-branch.info", encoding="utf-8") as handle:
+              for raw in handle:
+                  line = raw.strip()
+                  if line.startswith("SF:"):
+                      current = line[3:]
+                  elif current is not None and line.startswith("BRDA:"):
+                      for area in areas:
+                          if area in current:
+                              brda[area] += 1
+                              break
+                  elif current is not None and line.startswith("BRF:"):
+                      for area in areas:
+                          if area in current:
+                              brf[area] += int(line[4:])
+                              break
+                  elif current is not None and line.startswith("BRH:"):
+                      for area in areas:
+                          if area in current:
+                              brh[area] += int(line[4:])
+                              break
+          print("## Branch experiment (nightly, root crate)")
+          for area in areas:
+              print(f"- {area}: BRDA records {brda[area]}, branches found {brf[area]}, branches hit {brh[area]}")
+          PYEOF
+          {
+            echo "- generate duration: $((end - start))s"
+            echo "- lcov bytes: $(stat -c %s lcov-branch.info)"
+            echo "- json summary bytes: $(stat -c %s coverage-branch-summary.json)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload branch coverage artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: branch-experiment-branch
+          path: |
+            lcov-branch.info
+            coverage-branch-summary.json
+            timing-branch.txt
+          retention-days: 14
+
+      - name: Upload branch coverage to Codecov (informational flag)
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: ${{ env.CODECOV_TOKEN != '' }}
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        with:
+          files: lcov-branch.info
+          flags: branch-experiment
+          fail_ci_if_error: false

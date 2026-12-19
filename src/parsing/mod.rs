@@ -2456,65 +2456,8 @@ fn wikidot_break_only_scope<'a>(
     Some((total, container.attributes().clone()))
 }
 
-fn wikidot_subtree_has_scope(
-    elements: &[Element<'_>],
-    ctype: ContainerType,
-    attributes: &AttributeMap<'_>,
-) -> bool {
-    elements.iter().any(|element| match element {
-        Element::Container(container) => {
-            (container.ctype() == ctype && container.attributes() == attributes)
-                || wikidot_subtree_has_scope(container.elements(), ctype, attributes)
-        }
-        Element::Collapsible(collapsible) => {
-            wikidot_subtree_has_scope(&collapsible.elements, ctype, attributes)
-        }
-        Element::Anchor { elements, .. } => {
-            wikidot_subtree_has_scope(elements, ctype, attributes)
-        }
-        _ => false,
-    })
-}
-
-fn wikidot_subtree_has_footnote(elements: &[Element<'_>]) -> bool {
-    elements.iter().any(|element| match element {
-        Element::Footnote(_) => true,
-        Element::Container(container) => {
-            wikidot_subtree_has_footnote(container.elements())
-        }
-        Element::Collapsible(collapsible) => {
-            wikidot_subtree_has_footnote(&collapsible.elements)
-        }
-        Element::Anchor { elements, .. } => wikidot_subtree_has_footnote(elements),
-        _ => false,
-    })
-}
-
-fn wikidot_scope_trails_footnote(
-    elements: &[Element<'_>],
-    ctype: ContainerType,
-    attributes: &AttributeMap<'_>,
-) -> bool {
-    elements.iter().any(|element| match element {
-        Element::Container(container) => {
-            (container.ctype() == ctype
-                && container.attributes() == attributes
-                && wikidot_subtree_has_footnote(container.elements()))
-                || wikidot_scope_trails_footnote(container.elements(), ctype, attributes)
-        }
-        Element::Collapsible(collapsible) => {
-            wikidot_scope_trails_footnote(&collapsible.elements, ctype, attributes)
-        }
-        Element::Anchor { elements, .. } => {
-            wikidot_scope_trails_footnote(elements, ctype, attributes)
-        }
-        _ => false,
-    })
-}
-
 fn wikidot_collapsible_crossed_by(
     element: &Element<'_>,
-    ctype: ContainerType,
     attributes: &AttributeMap<'_>,
 ) -> bool {
     let Element::Collapsible(collapsible) = element else {
@@ -2524,96 +2467,6 @@ fn wikidot_collapsible_crossed_by(
         .wikidot_label_spans
         .iter()
         .any(|label| label == attributes)
-        || wikidot_subtree_has_scope(&collapsible.elements, ctype, attributes)
-}
-
-fn wikidot_align_crossed_scope<'a>(
-    element: &Element<'a>,
-) -> Option<(ContainerType, AttributeMap<'a>)> {
-    let Element::Container(container) = element else {
-        return None;
-    };
-    if !matches!(container.ctype(), ContainerType::Align(_)) {
-        return None;
-    }
-    let children = container.elements();
-    if let Some(Element::Container(lead)) = children.first()
-        && matches!(lead.ctype(), ContainerType::Span | ContainerType::Size)
-        && !lead.elements().is_empty()
-        && lead
-            .elements()
-            .iter()
-            .all(|item| wikidot_break_count(item).is_some())
-    {
-        return None;
-    }
-    for child in children {
-        let Element::Container(block) = child else {
-            continue;
-        };
-        if !matches!(
-            block.ctype(),
-            ContainerType::Paragraph | ContainerType::Blockquote
-        ) {
-            continue;
-        }
-        return wikidot_block_lead_scope(child);
-    }
-    None
-}
-
-fn wikidot_block_lead_scope<'a>(
-    element: &Element<'a>,
-) -> Option<(ContainerType, AttributeMap<'a>)> {
-    let Element::Container(container) = element else {
-        return None;
-    };
-    match container.ctype() {
-        ContainerType::Paragraph => {
-            let Some(Element::Container(scope)) = container.elements().first() else {
-                return None;
-            };
-            if !matches!(scope.ctype(), ContainerType::Span | ContainerType::Size)
-                || scope
-                    .elements()
-                    .first()
-                    .is_some_and(|item| wikidot_break_count(item).is_some())
-            {
-                return None;
-            }
-            Some((scope.ctype(), scope.attributes().clone()))
-        }
-        ContainerType::Blockquote => container
-            .elements()
-            .iter()
-            .find_map(wikidot_block_lead_scope),
-        _ => None,
-    }
-}
-
-fn wikidot_sibling_has_scope_wrap(
-    element: &Element<'_>,
-    ctype: ContainerType,
-    attributes: &AttributeMap<'_>,
-) -> bool {
-    let Element::Container(container) = element else {
-        return false;
-    };
-    match container.ctype() {
-        ContainerType::Paragraph => container.elements().first().is_some_and(|first| {
-            matches!(
-                first,
-                Element::Container(scope)
-                    if scope.ctype() == ctype && scope.attributes() == attributes
-            )
-        }),
-        ContainerType::Align(_) => wikidot_align_crossed_scope(element).is_some_and(
-            |(other_ctype, other_attributes)| {
-                other_ctype == ctype && other_attributes == *attributes
-            },
-        ),
-        _ => false,
-    }
 }
 
 fn repair_wikidot_crossed_scope_boundaries<'t>(elements: &mut Vec<Element<'t>>) {
@@ -2624,12 +2477,8 @@ fn repair_wikidot_crossed_scope_boundaries<'t>(elements: &mut Vec<Element<'t>>) 
                 && idx + 1 < list.len()
                 && wikidot_break_count(&list[idx - 1]) == Some(1)
                 && let Some((1, attributes)) = wikidot_break_only_scope(&list[idx])
-                && let Element::Container(segment) = &list[idx]
-                && wikidot_collapsible_crossed_by(
-                    &list[idx + 1],
-                    segment.ctype(),
-                    &attributes,
-                )
+                && let Element::Container(_) = &list[idx]
+                && wikidot_collapsible_crossed_by(&list[idx + 1], &attributes)
             {
                 list.remove(idx);
                 continue;
@@ -2657,26 +2506,6 @@ fn repair_wikidot_crossed_scope_boundaries<'t>(elements: &mut Vec<Element<'t>>) 
                     )),
                 );
                 idx += 1;
-            }
-            idx += 1;
-        }
-        let mut idx = 0;
-        while idx < list.len() {
-            if let Some((ctype, attributes)) = wikidot_align_crossed_scope(&list[idx])
-                && wikidot_scope_trails_footnote(list, ctype, &attributes)
-                && list[idx + 1..].iter().any(|sibling| {
-                    wikidot_sibling_has_scope_wrap(sibling, ctype, &attributes)
-                })
-                && let Element::Container(container) = &mut list[idx]
-            {
-                container.elements_mut().insert(
-                    0,
-                    Element::Container(crate::tree::Container::new(
-                        ctype,
-                        vec![Element::LineBreak, Element::LineBreak],
-                        attributes,
-                    )),
-                );
             }
             idx += 1;
         }

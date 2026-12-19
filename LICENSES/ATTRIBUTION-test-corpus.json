@@ -790,6 +790,32 @@
         "test--list--refcorr365-dv27-dissolved-table-list-prose",
         "test--list--refcorr365-dw17-loose-table-discards-tail"
       ]
+    },
+    {
+      "id": "cap3208-scored-div-list-table-splice",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "wpr-cap3208-01",
+          "wpr-cap3208b-01",
+          "wpr-cap3208b-02",
+          "wpr-cap3208b-03"
+        ],
+        "source_sha256": "d86621cfa77d3a97da94ab448c3835b83138c0fe1a40f1f029c56f6057115cdd",
+        "captured_on": "2026-12-20"
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering-with-php-corroboration",
+      "qualification": "The fixtures retain the saved sources of wpr-cap3208-01 and wpr-cap3208b-01 through wpr-cap3208b-03 verbatim; the frozen PHP reference rendering agrees with each saved page byte for byte.",
+      "cases": [
+        "test--div--scored-div-unscored-list-table-splice-unclosed",
+        "test--div--scored-div-unscored-list-table-splice-last-row-unclosed",
+        "test--div--scored-div-unscored-list-table-splice-empty-first-row-unclosed",
+        "test--div--scored-div-unscored-list-table-clean-closed"
+      ]
     }
   ]
 }

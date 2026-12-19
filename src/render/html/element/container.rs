@@ -43,6 +43,10 @@ pub fn render_container(ctx: &mut HtmlContext, container: &Container) {
         return;
     }
 
+    if render_wikidot_unclosed_div(ctx, container) {
+        return;
+    }
+
     if render_plain_div_chain(ctx, container) {
         return;
     }
@@ -92,6 +96,28 @@ fn render_wikidot_unclosed_blockquote(
     }
     ctx.push_raw_str("<blockquote>");
     render_elements(ctx, container.elements());
+    true
+}
+
+fn render_wikidot_unclosed_div(ctx: &mut HtmlContext, container: &Container) -> bool {
+    if !ctx.layout().legacy() || container.ctype() != ContainerType::Div {
+        return false;
+    }
+    if !container
+        .attributes()
+        .get()
+        .contains_key(crate::tree::WIKIDOT_UNCLOSED_DIV_MARKER)
+    {
+        return false;
+    }
+    let mut attributes = container.attributes().clone();
+    attributes.remove(crate::tree::WIKIDOT_UNCLOSED_DIV_MARKER);
+    let mut tag = ctx.html().div();
+    tag.attr(attr!(;; &attributes));
+    tag.omit_close();
+    tag.inner(|ctx| {
+        render_elements(ctx, container.elements());
+    });
     true
 }
 

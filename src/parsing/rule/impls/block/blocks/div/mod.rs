@@ -33,7 +33,8 @@ use self::list_crossing::{
     consume_wikidot_crossed_scored_div_unscored_list_tail,
     consume_wikidot_crossed_scored_list_nested_div_tail,
     consume_wikidot_crossed_scored_list_tail, flatten_wikidot_scored_div_breached_list,
-    wikidot_scored_div_has_close, wrap_wikidot_crossed_list_table_div_tail,
+    mark_wikidot_scored_div_crossed_list_table_tail, wikidot_scored_div_has_close,
+    wrap_wikidot_crossed_list_table_div_tail,
 };
 use super::BLOCK_ANCHOR;
 use super::BLOCK_SPAN;
@@ -3523,6 +3524,21 @@ where
             parser.full_text().inner(),
             opener_start,
         );
+    if parser.settings().layout.legacy()
+        && flag_score
+        && !fused_close
+        && hoisted.is_none()
+        && row_suffix.is_empty()
+        && parser
+            .full_text()
+            .inner()
+            .get(body_start_byte..closer_byte)
+            .is_some_and(|raw_body| {
+                mark_wikidot_scored_div_crossed_list_table_tail(&mut elements, raw_body)
+            })
+    {
+        attributes.insert(crate::tree::WIKIDOT_UNCLOSED_DIV_MARKER, Cow::Borrowed(""));
+    }
     let element =
         Element::Container(Container::new(ContainerType::Div, elements, attributes));
     if parser.take_wikidot_crossed_ol_tail_sentinel()? {

@@ -270,6 +270,50 @@ class ValidateCoverageReportTest(unittest.TestCase):
         )
         self.assertEqual(self.run_validator(), 2)
 
+    def test_lane_filter_selects_named_lane(self):
+        lane = self.write_config()
+        other = dict(lane)
+        other["name"] = "other-lane"
+        other["reports"] = ["missing.info"]
+        self.config_path.write_text(json.dumps({"lanes": [lane, other]}), encoding="utf-8")
+        self.write_report(lcov([("src/lib.rs", [1])]))
+        self.assertEqual(self.run_validator(["--lane", "test-lane"]), 0)
+        self.assertEqual(self.run_validator(["--lane", "other-lane"]), 1)
+        self.assertEqual(self.run_validator(["--lane", "nope"]), 2)
+
+    def test_expected_prefix_mode_any_accepts_one_of_several(self):
+        lane = self.write_config({"expected_path_prefixes": ["src/", "pkg/src/"], "expected_prefix_mode": "any"})
+        self.write_report(lcov([("src/lib.rs", [1])]))
+        validation = validator.Validation()
+        validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, None)
+        self.assertEqual(validation.errors, [])
+        strict = self.write_config({"expected_path_prefixes": ["src/", "pkg/src/"]})
+        validation_strict = validator.Validation()
+        validator.validate_lane(strict, self.root, self.root.as_posix(), validation_strict, None, None)
+        self.assertIn("missing-expected-path", [e["kind"] for e in validation_strict.errors])
+
+    def test_test_only_globs_classify_by_suffix_pattern(self):
+        lane = self.write_config({"test_only_globs": ["*.test.ts"]})
+        widget_dir = self.root / "src" / "lib"
+        widget_dir.mkdir(parents=True)
+        (widget_dir / "widget.ts").write_text("export {};\n", encoding="utf-8")
+        (widget_dir / "widget.test.ts").write_text("export {};\n", encoding="utf-8")
+        self.write_report(lcov([("src/lib.rs", [2]), ("src/lib/widget.ts", [1, 1]), ("src/lib/widget.test.ts", [0, 1])]))
+        validation = validator.Validation()
+        summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, None)
+        self.assertEqual(summary["test_only_files"], 1)
+        self.assertEqual(summary["production_files"], 2)
+
+    def test_changed_typescript_source_missing_from_report_fails(self):
+        lane = self.write_config()
+        (self.root / "src" / "new.ts").write_text("export {};\n", encoding="utf-8")
+        self.write_report(lcov([("src/lib.rs", [1])]))
+        changed = self.root / "changed.txt"
+        changed.write_text("src/new.ts\n", encoding="utf-8")
+        validation = validator.Validation()
+        validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, ["src/new.ts"])
+        self.assertIn("unmapped-changed-file", [e["kind"] for e in validation.errors])
+
 
 if __name__ == "__main__":
     unittest.main()

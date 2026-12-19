@@ -12,17 +12,22 @@ from pathlib import Path, PurePosixPath
 EXECUTABLE_EXTENSIONS = {
     ".c",
     ".cc",
+    ".cjs",
     ".cpp",
+    ".cts",
     ".go",
     ".h",
     ".hpp",
     ".java",
     ".js",
     ".jsx",
+    ".mjs",
+    ".mts",
     ".py",
     ".rb",
     ".rs",
     ".sh",
+    ".svelte",
     ".ts",
     ".tsx",
 }
@@ -150,6 +155,11 @@ def classify_path(path, lane):
     for prefix in lane.get("test_only_prefixes", []):
         if path.startswith(prefix):
             return "test-only"
+    for pattern in lane.get("test_only_globs", []):
+        if glob_matches(pattern, path):
+            return "test-only"
+        if "/" not in pattern and glob_matches(pattern, path.rsplit("/", 1)[-1]):
+            return "test-only"
     for prefix in lane.get("expected_path_prefixes", []):
         if path.startswith(prefix):
             return "production"
@@ -261,9 +271,17 @@ def validate_lane(lane, repo_root, repo_root_posix, validation, freshness, chang
             "test-only-contamination",
             f"lane {lane['name']}: {summary['test_only_files']} test-only file(s) with {summary['test_only_lines_found']} lines are inside the reported population; they are counted separately and left in the uploaded trend until a documented scope change removes them",
         )
-    for prefix in lane.get("expected_path_prefixes", []):
-        if not any(path.startswith(prefix) for path in report_files):
-            validation.error("missing-expected-path", f"lane {lane['name']}: no reported file under expected prefix {prefix}")
+    expected_prefixes = lane.get("expected_path_prefixes", [])
+    if lane.get("expected_prefix_mode", "all") == "any":
+        if expected_prefixes and not any(path.startswith(prefix) for prefix in expected_prefixes for path in report_files):
+            validation.error(
+                "missing-expected-path",
+                f"lane {lane['name']}: no reported file under any expected prefix ({', '.join(expected_prefixes)})",
+            )
+    else:
+        for prefix in expected_prefixes:
+            if not any(path.startswith(prefix) for path in report_files):
+                validation.error("missing-expected-path", f"lane {lane['name']}: no reported file under expected prefix {prefix}")
     measurable = [c for c in report_files.values() if c.lines_found > 0]
     summary["zero_hit_report"] = bool(measurable) and all(c.lines_hit == 0 for c in measurable)
     if changed_files is not None:
@@ -342,6 +360,12 @@ def load_config(path, validation):
                     f"lane {lane['name']}: exception {exception.get('glob')} needs a kind in {sorted(EXCEPTION_KINDS)} and a recorded reason",
                 )
                 return None
+        if lane.get("expected_prefix_mode", "all") not in ("all", "any"):
+            validation.error("invalid-config", f"lane {lane['name']}: expected_prefix_mode must be all or any")
+            return None
+        if not isinstance(lane.get("test_only_globs", []), list):
+            validation.error("invalid-config", f"lane {lane['name']}: test_only_globs must be a list of glob patterns")
+            return None
     return config
 
 
@@ -353,6 +377,7 @@ def main(argv=None):
     argument_parser.add_argument("--max-age-seconds", type=float)
     argument_parser.add_argument("--changed-files", type=Path)
     argument_parser.add_argument("--json-out", type=Path)
+    argument_parser.add_argument("--lane", action="append", dest="lanes")
     args = argument_parser.parse_args(argv)
 
     validation = Validation()
@@ -377,8 +402,17 @@ def main(argv=None):
     if args.changed_files is not None:
         changed_files = [line.strip() for line in args.changed_files.read_text(encoding="utf-8").splitlines() if line.strip()]
 
+    lanes = config["lanes"]
+    if args.lanes:
+        known = {lane["name"] for lane in lanes}
+        unknown = [name for name in args.lanes if name not in known]
+        if unknown:
+            print(f"ERROR invalid-config: unknown lane(s) requested: {', '.join(unknown)}", file=sys.stderr)
+            return 2
+        lanes = [lane for lane in lanes if lane["name"] in args.lanes]
+
     summaries = []
-    for lane in config["lanes"]:
+    for lane in lanes:
         summary = validate_lane(lane, repo_root, repo_root_posix, validation, freshness, changed_files)
         if summary is not None:
             summaries.append(summary)

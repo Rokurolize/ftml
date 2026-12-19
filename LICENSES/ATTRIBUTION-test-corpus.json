@@ -827,7 +827,10 @@
         "probes": [
           "wpr-261215-yrbf-ae-01 page ID 1470336298",
           "wpr-261215-yrbf-af-14 page ID 1470336370",
-          "wpr-261215-yrbf-bs-02 page ID 1470337040"
+          "wpr-261215-yrbf-bs-02 page ID 1470337040",
+          "wpr-cap3217-01 page ID 1470365726",
+          "wpr-cap3217-02 page ID 1470365727",
+          "wpr-cap3217-03 page ID 1470365728"
         ]
       },
       "reduction": "synthetic-syntax-only",
@@ -835,7 +838,10 @@
       "cases": [
         "test--list--refcorr352-ae01-crossed-bold-rule",
         "test--list--refcorr352-af14-crossed-bold-rule",
-        "test--table--cell-li-div-splice-transfer"
+        "test--table--cell-li-div-splice-transfer",
+        "test--table--cell-li-div-splice-transfer-plain-head",
+        "test--table--cell-li-div-splice-transfer-second-list",
+        "test--table--cell-li-div-splice-transfer-plain-second"
       ]
     }
   ]

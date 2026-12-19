@@ -2194,6 +2194,14 @@ fn try_splice_pipe_row_after_crossed_table<'r, 't>(
     else {
         return;
     };
+    while matches!(
+        sub.current().token,
+        Token::LineBreak | Token::ParagraphBreak
+    ) {
+        if sub.step().is_err() {
+            return;
+        }
+    }
     let Element::List {
         items,
         wikidot_unclosed,

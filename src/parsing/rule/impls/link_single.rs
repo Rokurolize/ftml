@@ -1406,6 +1406,26 @@ impl<'t> WikidotEmailCensus<'t> {
         for &child in &region.children {
             covered.push((regions[child].start, regions[child].end));
         }
+        if region.scored {
+            let mut shielded: Vec<(usize, usize)> = Vec::new();
+            for item in &region.pseudo_items {
+                shielded.push((item.opener_start, item.closer_end));
+            }
+            for &child in &region.children {
+                shielded.push((regions[child].start, regions[child].end));
+            }
+            for item in &region.items {
+                let mut k = item.opener_end + 1;
+                while k < item.closer_start {
+                    if self.tokens[k].token == Token::ParagraphBreak
+                        && !shielded.iter().any(|&(s, e)| k >= s && k <= e)
+                    {
+                        self.break_dead[k] = true;
+                    }
+                    k += 1;
+                }
+            }
+        }
         let mut k = region.opener_end + 1;
         while k < region.closer_start {
             if covered.iter().any(|&(s, e)| k >= s && k <= e) {
@@ -1420,10 +1440,10 @@ impl<'t> WikidotEmailCensus<'t> {
             }
             k += 1;
         }
-        self.list_trail(region.end, region.scored);
+        self.list_trail(region.end);
     }
 
-    fn list_trail(&mut self, end: usize, scored: bool) {
+    fn list_trail(&mut self, end: usize) {
         let tokens = self.tokens;
         let mut j = end + 1;
         while j < tokens.len() && (self.deleted[j] || self.block_interior[j]) {
@@ -1460,7 +1480,7 @@ impl<'t> WikidotEmailCensus<'t> {
             for b in run {
                 self.break_dead[b] = true;
             }
-        } else if newlines == 1 || (scored && newlines == 2) {
+        } else if newlines == 1 {
             for b in run {
                 self.break_dead[b] = true;
             }

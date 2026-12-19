@@ -852,6 +852,88 @@ pub(super) fn wikidot_explicit_list_ends_with_simple_table(
     false
 }
 
+pub(super) fn wikidot_scored_row_tail_close_at_eof(
+    source: &str,
+    opener_start: usize,
+    list_end: usize,
+    list_type: ListType,
+) -> bool {
+    if list_end != source.len() {
+        return false;
+    }
+    let close = if list_type == ListType::Numbered {
+        "[[/ol]]"
+    } else {
+        "[[/ul]]"
+    };
+    let pattern = format!("[[/li]]{close}");
+    let body = &source[opener_start..list_end];
+    body.lines().any(|line| {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if !line.starts_with("||") {
+            return false;
+        }
+        let lower = line.to_ascii_lowercase();
+        let pipe = lower.rfind("||").unwrap_or(0);
+        pipe != 0
+            && lower
+                .get(2..pipe)
+                .is_some_and(|cell| !cell.trim().is_empty())
+            && lower[pipe + 2..] == pattern
+    })
+}
+pub(super) fn reshape_wikidot_scored_row_tail_close(element: &mut Element<'_>) -> bool {
+    let mut reshaped = false;
+    if let Element::List {
+        items,
+        wikidot_unclosed,
+        ..
+    } = element
+        && let [ListItem::Elements { elements, .. }] = items.as_mut_slice()
+        && let Some((table_idx, joined_rows)) = elements.iter().enumerate().rev().find_map(
+            |(index, element)| match element {
+                Element::Table(table) if table.table_type == TableType::Simple => Some((
+                    index,
+                    table.rows.iter().any(|row| {
+                        row.cells.iter().any(|cell| {
+                            matches!(
+                                cell.elements.as_slice(),
+                                [Element::Text(text)] if text.eq_ignore_ascii_case("[[/li]]")
+                            )
+                        })
+                    }),
+                )),
+                _ => None,
+            },
+        )
+    {
+        let tail_slice = &elements[table_idx + 1..];
+        if let Some(email_idx) = tail_slice
+            .iter()
+            .rposition(|element| matches!(element, Element::EmailDescribed { .. }))
+            && !tail_slice[email_idx + 1..]
+                .iter()
+                .any(|element| !element.is_whitespace())
+        {
+            let has_intermediate = tail_slice[..email_idx]
+                .iter()
+                .any(|element| !element.is_whitespace());
+            let mut tail = elements.split_off(table_idx + 1);
+            *wikidot_unclosed = true;
+            if joined_rows || has_intermediate {
+                let email = tail.swap_remove(email_idx);
+                elements.push(Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    vec![email],
+                    AttributeMap::new(),
+                )));
+            }
+            reshaped = true;
+        }
+    }
+    reshaped
+}
+
 pub(super) fn wikidot_remainder_after_list_close(remainder: &str) -> Option<&str> {
     let mut probe = remainder.trim_start_matches([' ', '\t']);
     if probe

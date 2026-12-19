@@ -529,21 +529,74 @@ fn consume_wikidot_li_open_head(parser: &mut Parser<'_, '_>) -> bool {
 
 pub(super) type CrossedSiblingLiOutcome<'t> = (Vec<Element<'t>>, Vec<ParseError>);
 
+fn wikidot_crossed_item_text(elements: &[Element<'_>], out: &mut String) {
+    for element in elements {
+        match element {
+            Element::Text(text)
+            | Element::Raw(text)
+            | Element::LiteralText(text)
+            | Element::AngleRaw(text) => out.push_str(text),
+            Element::Container(container) => {
+                wikidot_crossed_item_text(container.elements(), out);
+            }
+            Element::List { items, .. } => {
+                for item in items {
+                    match item {
+                        ListItem::Elements { elements, .. } => {
+                            wikidot_crossed_item_text(elements, out);
+                        }
+                        ListItem::SubList { element } => {
+                            wikidot_crossed_item_text(
+                                std::slice::from_ref(&**element),
+                                out,
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn wikidot_source_has_table_row(source: &str) -> bool {
+    source
+        .lines()
+        .any(|line| line.trim_start().starts_with("||"))
+}
+
+fn wikidot_crossed_item_has_literal_block_opener(
+    items: &[ListItem<'_>],
+    block_name: &str,
+) -> bool {
+    let mut text = String::new();
+    if let Some(ListItem::Elements { elements, .. }) = items.last() {
+        wikidot_crossed_item_text(elements, &mut text);
+    }
+    let lower = text.to_ascii_lowercase();
+    let needle = format!("[[{}", block_name);
+    lower.match_indices(needle.as_str()).any(|(start, _)| {
+        matches!(
+            lower[start + needle.len()..].chars().next(),
+            None | Some(']' | '_' | ' ' | '\t' | '\r' | '\n' | '|')
+        )
+    })
+}
+
 pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
     parser: &mut Parser<'r, 't>,
     block_name: &'static str,
     closer_text: &'static str,
     body_elements: &[Element<'t>],
 ) -> Result<Option<CrossedSiblingLiOutcome<'t>>, ParseError> {
-    if !matches!(
-        body_elements.last(),
-        Some(Element::List {
-            wikidot_explicit_block: true,
-            ..
-        })
-    ) {
+    let Some(Element::List {
+        items: tail_items,
+        wikidot_explicit_block: true,
+        ..
+    }) = body_elements.last()
+    else {
         return Ok(None);
-    }
+    };
 
     let starts_with_blank = match parser.current().token {
         Token::ParagraphBreak => true,
@@ -565,6 +618,12 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
         || before_li.contains("[[li")
         || before_li.contains("[[ul")
         || before_li.contains("[[ol")
+    {
+        return Ok(None);
+    }
+    if !starts_with_blank
+        && !wikidot_crossed_item_has_literal_block_opener(tail_items, block_name)
+        && !wikidot_source_has_table_row(before_li)
     {
         return Ok(None);
     }
@@ -1250,6 +1309,11 @@ mod tests {
                 "<div><ol>\n<li>[[div]]d1</li>\n</ol></div>\ntail1<ul>\n<li style=\"list-style: none\">[[/div]]</li>\n</ul><p>para</p>",
             ),
             (
+                "div-ol-own-closer-crossed-text-tail",
+                "[[div]]\n[[ol]][[li]]A\n[[/div]]\nnext[[/li]]\n[[/ol]]\n[[/div]]\n\npara",
+                "<div><ol>\n<li>A</li>\n</ol></div><br />\nnext<ul>\n<li style=\"list-style: none\">[[/div]]</li>\n</ul><p>para</p>",
+            ),
+            (
                 "div-scored-literal-li-blank",
                 "[[div_]]\n[[ol]]\n[[li_]][[div]]d[[/div]]\n\n[[/li]]\n[[/ol]]\n[[/div]]",
                 "<div><ol>\n<li style=\"list-style: none\">[[li_]][[div]]d</li>\n</ol></div><p>[[/li]] [[/div]]</p>",
@@ -1273,5 +1337,74 @@ mod tests {
                 .ends_with("</div></div></div><br />\nb[[/collapsible]]<p>para</p>"),
             "{coll_no_blank}"
         );
+    }
+
+    #[test]
+    fn wikidot_crossed_item_text_collects_sublist_items() {
+        use crate::tree::{AttributeMap, Element, ListItem, ListType};
+        use std::borrow::Cow;
+
+        let nested = Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![Element::Text(Cow::Borrowed("b"))],
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let elements = vec![Element::List {
+            ltype: ListType::Bullet,
+            items: vec![
+                ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![Element::Text(Cow::Borrowed("a"))],
+                },
+                ListItem::SubList {
+                    element: Box::new(nested),
+                },
+            ],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }];
+        let mut text = String::new();
+        super::wikidot_crossed_item_text(&elements, &mut text);
+        assert_eq!(text, "ab");
+    }
+
+    #[test]
+    fn wikidot_crossed_opener_search_handles_sublist_last_item() {
+        use crate::tree::{AttributeMap, Element, ListItem, ListType};
+        use std::borrow::Cow;
+
+        let sublist_items = vec![ListItem::SubList {
+            element: Box::new(Element::List {
+                ltype: ListType::Bullet,
+                items: vec![ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![Element::Text(Cow::Borrowed("[[div]]"))],
+                }],
+                attributes: AttributeMap::new(),
+                wikidot_explicit_block: false,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            }),
+        }];
+        assert!(!super::wikidot_crossed_item_has_literal_block_opener(
+            &sublist_items,
+            "div"
+        ));
+        let opener_items = vec![ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements: vec![Element::Text(Cow::Borrowed("x [[div]] y"))],
+        }];
+        assert!(super::wikidot_crossed_item_has_literal_block_opener(
+            &opener_items,
+            "div"
+        ));
     }
 }

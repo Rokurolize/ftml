@@ -980,6 +980,15 @@ impl<'t> WikidotEmailCensus<'t> {
                         .any(|&o| o > regions[a].start && o < regions[a].end);
             }
             for a in 0..regions.len() {
+                if regions[a]
+                    .children
+                    .iter()
+                    .any(|&child| regions[child].scored)
+                {
+                    regions[a].modeled = false;
+                }
+            }
+            for a in 0..regions.len() {
                 if regions[a].modeled || regions[a].end == usize::MAX {
                     continue;
                 }

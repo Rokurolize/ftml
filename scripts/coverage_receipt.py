@@ -71,6 +71,15 @@ def parse_cobertura(path):
 PARSERS = {"lcov": parse_lcov, "cobertura": parse_cobertura}
 
 
+def canonical_counts(data):
+    usable = [entry for entry in data.get("reports", []) if entry.get("present") and entry.get("parse_ok") and entry.get("counts")]
+    for fmt in ("lcov", "cobertura"):
+        for entry in usable:
+            if entry.get("format") == fmt:
+                return entry["counts"]
+    return usable[0]["counts"] if usable else None
+
+
 def run_url_from_env():
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     repo = os.environ.get("GITHUB_REPOSITORY", "")
@@ -225,6 +234,27 @@ def query_codecov_totals(owner, repo, sha, flag):
     return http_get_json(url)
 
 
+def query_codecov_uploads(owner, repo, sha):
+    url = f"https://api.codecov.io/api/v2/github/{owner}/repos/{repo}/commits/{sha}/uploads/"
+    return http_get_json(url)
+
+
+def run_upload_for_lane(uploads, run_url, flag):
+    for upload in uploads:
+        if upload.get("build_url", "") != run_url:
+            continue
+        upload_flags = upload.get("flags") or []
+        if flag:
+            if flag not in upload_flags:
+                continue
+        elif upload_flags:
+            continue
+        totals = upload.get("totals") or {}
+        if "files" in totals and "lines" in totals:
+            return upload
+    return None
+
+
 def query_github_status(owner, repo, sha, token):
     url = f"https://api.github.com/repos/{owner}/{repo}/commits/{sha}/status"
     status, payload = http_get_json(url, token)
@@ -241,12 +271,13 @@ def query_github_status(owner, repo, sha, token):
 def review(args):
     root = Path(args.receipts_root)
     receipts = {}
-    for receipt_path in sorted(root.glob("*/receipt.json")):
+    receipt_paths = sorted(root.glob("*/receipt.json")) + sorted(root.glob("receipt.json"))
+    for receipt_path in receipt_paths:
         try:
             data = json.loads(receipt_path.read_text(encoding="utf-8"))
         except Exception:
             continue
-        receipts[data.get("lane", receipt_path.parent.name)] = data
+        receipts.setdefault(data.get("lane", receipt_path.parent.name), data)
     expected = [lane for lane in args.expected.split(",") if lane]
     flags = {}
     for pair in (args.flags or "").split(","):
@@ -272,6 +303,9 @@ def review(args):
     deadline = time.time() + max(0, args.wait_seconds)
     codecov_observed = {}
     github_observed = {}
+    uploads_observed = {}
+    flag_totals_observed = {}
+    lane_accepted = {lane: None for lane in expected}
     while True:
         for sha in candidates:
             if sha not in codecov_observed:
@@ -282,27 +316,56 @@ def review(args):
                 status, contexts = query_github_status(owner, repo, sha, token)
                 if contexts:
                     github_observed[sha] = {"http": status, "contexts": contexts}
-        if codecov_observed or time.time() >= deadline:
+            if sha not in uploads_observed:
+                status, payload = query_codecov_uploads(owner, repo, sha)
+                if status == 200 and payload and payload.get("results") is not None:
+                    uploads_observed[sha] = payload["results"]
+        for lane in expected:
+            if lane_accepted[lane] is not None or lane in missing:
+                continue
+            data = receipts.get(lane)
+            if data is None:
+                continue
+            flag = flags.get(lane, "")
+            run_url = data.get("run_url") or args.run_url
+            counts = canonical_counts(data)
+            staged_empty = not counts or (counts.get("files", 0) == 0 and counts.get("lines_found", 0) == 0)
+            for sha in candidates:
+                uploads = uploads_observed.get(sha)
+                if not uploads:
+                    continue
+                upload = run_upload_for_lane(uploads, run_url, flag)
+                if upload is None:
+                    continue
+                if staged_empty:
+                    lane_accepted[lane] = f"ingested for `{sha}` (this run's upload recorded; the staged report is empty)"
+                    break
+                totals_key = (sha, flag)
+                if totals_key not in flag_totals_observed:
+                    status, payload = query_codecov_totals(owner, repo, sha, flag)
+                    if status == 200 and payload and payload.get("totals"):
+                        flag_totals_observed[totals_key] = payload["totals"]
+                totals = flag_totals_observed.get(totals_key)
+                if not totals:
+                    continue
+                upload_totals = upload.get("totals") or {}
+                if (
+                    upload_totals.get("files") == counts.get("files")
+                    and upload_totals.get("lines") == counts.get("lines_found")
+                    and (totals.get("files") or 0) > 0
+                    and (totals.get("sessions") or 0) > 0
+                ):
+                    lane_accepted[lane] = f"ingested for `{sha}` (this run's upload matches the staged report: {counts.get('files')} files, {counts.get('lines_found')} lines)"
+                    break
+        pending = [lane for lane in expected if lane not in missing and lane_accepted[lane] is None]
+        if not pending or time.time() >= deadline:
             break
         time.sleep(max(5, args.poll_seconds))
-    lane_accepted = {}
     for lane in expected:
-        flag = flags.get(lane, "")
-        accepted = "unknown"
-        for sha in candidates:
-            status, payload = query_codecov_totals(owner, repo, sha, flag)
-            if status == 200 and payload and payload.get("totals"):
-                totals = payload["totals"]
-                files = totals.get("files") or 0
-                accepted = f"ingested for `{sha}` (files: {files})"
-                break
-            if status not in (0, 404):
-                accepted = f"unknown (Codecov API HTTP {status})"
-        if not candidates:
-            accepted = "unknown (no candidate SHA)"
         if lane in missing:
-            accepted = "not applicable (lane did not generate a usable report)"
-        lane_accepted[lane] = accepted
+            lane_accepted[lane] = "not applicable (lane did not generate a usable report)"
+        elif lane_accepted[lane] is None:
+            lane_accepted[lane] = "not observed (no upload from this run matched the staged report within the polling window)"
     lines = []
     lines.append("## Coverage review summary")
     lines.append("")
@@ -322,10 +385,9 @@ def review(args):
         data = receipts.get(lane)
         scope = ""
         if data:
-            files = sum((entry.get("counts") or {}).get("files", 0) for entry in data["reports"])
-            hit = sum((entry.get("counts") or {}).get("lines_hit", 0) for entry in data["reports"])
-            found = sum((entry.get("counts") or {}).get("lines_found", 0) for entry in data["reports"])
-            scope = f"{files} files, {hit}/{found}"
+            counts = canonical_counts(data)
+            if counts:
+                scope = f"{counts.get('files', 0)} files, {counts.get('lines_hit', 0)}/{counts.get('lines_found', 0)}"
         lines.append(
             f"| {lane} | yes | {job_results.get(lane, 'unknown')} | {'yes' if generated.get(lane) else 'no'} | "
             f"{lane_accepted[lane]} | {scope} |"

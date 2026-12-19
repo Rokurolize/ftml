@@ -3260,7 +3260,7 @@ fn parse_tab<'r, 't>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

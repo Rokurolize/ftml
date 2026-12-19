@@ -3691,7 +3691,7 @@ fn is_wikidot_div_opener_at(text: &str, index: usize) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

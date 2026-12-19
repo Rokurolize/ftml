@@ -3659,7 +3659,7 @@ fn url_valid(url: &str) -> bool {
     false
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     #[test]
     fn php_raw_substitution_allocates_angle_raws_first() {

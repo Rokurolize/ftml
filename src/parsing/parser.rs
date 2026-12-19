@@ -3660,19 +3660,6 @@ impl<'r, 't> Parser<'r, 't> {
         value
     }
 
-    pub(crate) fn wikidot_table_pair_nested_in_table(
-        &self,
-        head_byte: usize,
-        closer_byte: usize,
-    ) -> bool {
-        self.shared
-            .store
-            .memos
-            .borrow()
-            .wikidot_block_pairs
-            .encloses_table_pair(head_byte, closer_byte)
-    }
-
     pub(crate) fn set_wikidot_list_cut_by_cell_end(&self) {
         self.shared
             .store

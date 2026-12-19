@@ -683,9 +683,10 @@ fn extract_table_rows<'r, 't>(
                             &mut foster_has_inter_row,
                             None,
                         );
-                        let mut table_element = straddle_tail.remove(ejection.table_index);
+                        let mut table_element =
+                            straddle_tail.remove(ejection.table_index);
                         if let Element::Table(table) = &mut table_element {
-                            resplice_demoted_row_cells(table);
+                            resplice_demoted_row_cells(&mut table.rows);
                         }
                         if let Some(ejected) = post_table_ejected.as_deref_mut() {
                             ejected.push(table_element);
@@ -2137,12 +2138,6 @@ fn parse_table_inner<'r, 't>(
             }
         }
     };
-    if legacy
-        && let Some(pair) = paired_table
-        && parser.wikidot_table_pair_nested_in_table(pair.head_byte, pair.closer_byte)
-    {
-        resplice_demoted_row_cells(&mut rows);
-    }
     if rows.is_empty()
         && parsed.has_arguments
         && parser.settings().layout.legacy()
@@ -2761,6 +2756,9 @@ fn parse_row<'r, 't>(
             source_end,
         );
     }
+    if legacy && parser.take_wikidot_borrowed_row_closer_for_cell() {
+        append_borrowed_table_row_closer(parser, &mut cells, &cell_spans, source_end);
+    }
     if cells.is_empty() && parser.settings().layout.legacy() {
         return Err(parser.make_err(ParseErrorKind::TableRowContainsNonCell));
     }
@@ -2991,6 +2989,17 @@ fn parse_cell_regular<'r, 't>(
     } else {
         None
     };
+    let borrowed_cell_closer = if legacy
+        && borrowed_table_trailing_shape(&cell_elements)
+        && find_table_opener_in_cell(source).is_some()
+        && parser.take_wikidot_borrowed_table_cell_closer()
+    {
+        parser.set_wikidot_borrowed_row_closer_for_cell();
+        last_cell_closer(source)
+            .map(|(pos, len)| source[pos..pos + len].to_owned())
+    } else {
+        None
+    };
     if legacy {
         record_active_span(parser, TableSpanKind::Cell, (opener_start, source_end));
     }
@@ -3006,6 +3015,7 @@ fn parse_cell_regular<'r, 't>(
             legacy,
             cell_body_source: legacy.then(|| extract_cell_body_source(source, in_head)),
             nested_stray_outer_closer,
+            borrowed_cell_closer,
         },
         foster,
     )
@@ -3124,6 +3134,7 @@ fn parse_cell_header<'r, 't>(
             legacy,
             cell_body_source: legacy.then(|| extract_cell_body_source(source, in_head)),
             nested_stray_outer_closer,
+            borrowed_cell_closer: None,
         },
         foster,
     )
@@ -3249,6 +3260,7 @@ struct CellParseConfig<'t> {
     legacy: bool,
     cell_body_source: Option<&'t str>,
     nested_stray_outer_closer: Option<String>,
+    borrowed_cell_closer: Option<String>,
 }
 
 fn parse_cell<'r, 't>(
@@ -3265,6 +3277,7 @@ fn parse_cell<'r, 't>(
         legacy,
         cell_body_source,
         nested_stray_outer_closer,
+        borrowed_cell_closer,
     } = config;
     let dissolved_pre =
         wikidot_paragraphs && legacy && cell_starts_with_dissolved_pre(&elements);
@@ -3300,6 +3313,9 @@ fn parse_cell<'r, 't>(
             }
             if let Some(outer_closer) = nested_stray_outer_closer {
                 append_nested_table_stray_outer_closer(&mut elements, outer_closer);
+            }
+            if let Some(closer) = borrowed_cell_closer {
+                append_borrowed_table_cell_closer(&mut elements, &closer);
             }
         }
     }

@@ -6373,7 +6373,6 @@ fn lower_inline_size_open<'t>(
         .iter()
         .map(|element| match element {
             Element::LineBreak => 1,
-            Element::LineBreaks(count) => count.get(),
             _ => 0,
         })
         .sum::<u32>()
@@ -6635,7 +6634,6 @@ fn lower_inline_span_open<'t>(
         .iter()
         .map(|element| match element {
             Element::LineBreak => 1,
-            Element::LineBreaks(count) => count.get(),
             _ => 0,
         })
         .sum::<u32>()
@@ -10631,10 +10629,14 @@ fn flush_run_wrapped<'t>(
         }
         let positions = active.active_positions();
         let mut superseded = Vec::new();
+        let grouped_breaks = run
+            .iter()
+            .any(|element| matches!(element, Element::LineBreaks(_)));
         for pair in positions.windows(2) {
             let outer = &active.scopes[pair[0]];
             let inner = &active.scopes[pair[1]];
-            if outer.kind == inner.kind
+            if !grouped_breaks
+                && outer.kind == inner.kind
                 && matches!(outer.kind, ScopeKind::Span | ScopeKind::Size)
                 && outer.scored == inner.scored
                 && matches!(

@@ -3781,7 +3781,12 @@ fn build_blockquote_element(
                 }
                 let wrap_fused_leading =
                     wikidot && quote_row_fused_explicit_list(&row.elements);
+                let crossed_div_tail = wikidot && row_has_crossed_div_tail(&row.elements);
                 push_native_quote_row(&mut stack, row, wikidot, wrap_fused_leading);
+                if crossed_div_tail {
+                    stack.push_element(Element::LineBreak, true);
+                    stack.mark_next_unwrapped();
+                }
                 if wikidot && row_marker_final {
                     stack.mark_current_unwrapped();
                 }
@@ -4022,6 +4027,35 @@ fn unwrap_lead_paragraph_before_tail_explicit_list(
         elements.splice(list_idx - 1..list_idx - 1, inner);
     }
     elements
+}
+
+fn row_has_crossed_div_tail(elements: &[Element<'_>]) -> bool {
+    let Some(first_div) = elements.iter().position(|element| {
+        matches!(
+            element,
+            Element::Container(container)
+                if container.ctype() == ContainerType::Div
+        )
+    }) else {
+        return false;
+    };
+    let Some(last_div) = elements.iter().rposition(|element| {
+        matches!(
+            element,
+            Element::Container(container)
+                if container.ctype() == ContainerType::Div
+        )
+    }) else {
+        return false;
+    };
+    first_div > 0
+        && last_div + 1 < elements.len()
+        && elements[..first_div]
+            .iter()
+            .all(|element| matches!(element, Element::Text(_)))
+        && elements[last_div + 1..]
+            .iter()
+            .all(|element| matches!(element, Element::Text(_)))
 }
 
 fn row_has_residual_div(row: &NativeQuoteRow<'_>) -> bool {

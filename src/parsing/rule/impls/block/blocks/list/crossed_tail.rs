@@ -871,7 +871,6 @@ pub(super) fn wikidot_scored_row_tail_close_at_eof(
             && lower[pipe + 2..] == pattern
     })
 }
-
 pub(super) fn reshape_wikidot_scored_row_tail_close(element: &mut Element<'_>) -> bool {
     let mut reshaped = false;
     if let Element::List {
@@ -880,21 +879,23 @@ pub(super) fn reshape_wikidot_scored_row_tail_close(element: &mut Element<'_>) -
         ..
     } = element
         && let [ListItem::Elements { elements, .. }] = items.as_mut_slice()
-        && let Some(table_idx) = elements.iter().rposition(|element| {
-            matches!(element, Element::Table(table) if table.table_type == TableType::Simple)
-        })
+        && let Some((table_idx, joined_rows)) = elements.iter().enumerate().rev().find_map(
+            |(index, element)| match element {
+                Element::Table(table) if table.table_type == TableType::Simple => Some((
+                    index,
+                    table.rows.iter().any(|row| {
+                        row.cells.iter().any(|cell| {
+                            matches!(
+                                cell.elements.as_slice(),
+                                [Element::Text(text)] if text.eq_ignore_ascii_case("[[/li]]")
+                            )
+                        })
+                    }),
+                )),
+                _ => None,
+            },
+        )
     {
-        let mut joined_rows = false;
-        if let Element::Table(table) = &elements[table_idx] {
-            joined_rows = table.rows.iter().any(|row| {
-                row.cells.iter().any(|cell| {
-                    matches!(
-                        cell.elements.as_slice(),
-                        [Element::Text(text)] if text.eq_ignore_ascii_case("[[/li]]")
-                    )
-                })
-            });
-        }
         let tail_slice = &elements[table_idx + 1..];
         if let Some(email_idx) = tail_slice
             .iter()

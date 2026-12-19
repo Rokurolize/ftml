@@ -1883,16 +1883,14 @@ fn wikidot_row_tail_list_close_action(
             .get(first_pipe + 2..pipe)
             .is_some_and(|cell| !cell.trim().is_empty())
         && before[pipe + 2..].trim_matches([' ', '\t']).is_empty();
-    let mut action = None;
-    if valid_row_tail {
+    valid_row_tail.then(|| {
         let after = &source[close_end..];
-        action = if after.starts_with("\n||") || after.starts_with("\r\n||") {
-            Some(WikidotRowTailListCloseAction::JoinRows)
+        if after.starts_with("\n||") || after.starts_with("\r\n||") {
+            WikidotRowTailListCloseAction::JoinRows
         } else {
-            Some(WikidotRowTailListCloseAction::Ignore)
-        };
-    }
-    action
+            WikidotRowTailListCloseAction::Ignore
+        }
+    })
 }
 
 fn take_simple_row_line_suffix<'r, 't>(

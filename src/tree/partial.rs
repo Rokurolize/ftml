@@ -222,6 +222,7 @@ pub enum WikidotBlockCloseKind<'t> {
         /// raw-line lone-break paragraph, from the source lines above
         /// this closer.
         trailing_raw: WikidotTrailingRawShape,
+        pipe_suffix_spaced: bool,
     },
     Collapsible {
         head: usize,
@@ -271,11 +272,13 @@ impl WikidotBlockCloseKind<'_> {
                 scored,
                 keep_trailing_break,
                 trailing_raw,
+                pipe_suffix_spaced,
             } => WikidotBlockCloseKind::Div {
                 head: *head,
                 scored: *scored,
                 keep_trailing_break: *keep_trailing_break,
                 trailing_raw: *trailing_raw,
+                pipe_suffix_spaced: *pipe_suffix_spaced,
             },
             WikidotBlockCloseKind::Collapsible { head } => {
                 WikidotBlockCloseKind::Collapsible { head: *head }

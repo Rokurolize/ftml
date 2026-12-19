@@ -1,0 +1,8 @@
+[[ol]]
+loose
+: A : B
+[[li]]first[[/li]]
+[[li]]second[[/li]]
+[[/ol]]
+
+[reader@example.org [[$k$]]]

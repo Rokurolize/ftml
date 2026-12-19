@@ -1871,6 +1871,9 @@ enum WikidotRowTailListCloseAction {
 fn wikidot_row_tail_list_close_action(
     parser: &Parser<'_, '_>,
 ) -> Option<WikidotRowTailListCloseAction> {
+    if !wikidot_current_explicit_list_is_scored(parser) {
+        return None;
+    }
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlockEnd
     {
         return None;

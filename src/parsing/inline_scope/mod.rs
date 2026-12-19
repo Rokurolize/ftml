@@ -3550,16 +3550,6 @@ fn spanning_anchor_for_paragraph<'t>(
     Some((scope.origin, attributes.clone(), *target))
 }
 
-fn anchor_scope_has_close_pair(active: &ActiveScopes<'_>, origin: usize) -> bool {
-    active.open_instances.iter().any(|(open, lineage)| {
-        *lineage == origin
-            && active
-                .close_pairs
-                .values()
-                .any(|paired_open| paired_open == open)
-    })
-}
-
 fn paragraph_elements_are_invisible(elements: &[Element<'_>]) -> bool {
     elements.iter().all(|element| match element {
         Element::Partial(PartialElement::WikidotEmptyInlineOwner) => true,
@@ -3822,12 +3812,7 @@ fn lower_root_paragraph_element<'t>(
         },
     );
     active.pend_all();
-    if let Some((origin, attributes, target)) = spanning_anchor
-        && had_elements
-        && active.anchor_position().is_some_and(|position| {
-            active.scopes[position].origin == origin
-                && anchor_scope_has_close_pair(active, origin)
-        })
+    if let Some((_, attributes, target)) = spanning_anchor
         && paragraph_elements_are_invisible(container.elements())
     {
         container.elements_mut().push(Element::Anchor {

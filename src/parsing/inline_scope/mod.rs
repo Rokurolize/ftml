@@ -474,21 +474,17 @@ impl<'t> ActiveScopes<'t> {
     }
 
     fn innermost_span_or_size_not_crossed_or_led(&self) -> bool {
-        for scope in self.iter_active_rev() {
-            if matches!(scope.kind, ScopeKind::Span | ScopeKind::Size) {
-                return !scope.crossed_enclosing_block && scope.loose.lead.is_none();
-            }
-        }
-        false
+        self.iter_active_rev()
+            .find(|scope| matches!(scope.kind, ScopeKind::Span | ScopeKind::Size))
+            .is_some_and(|scope| {
+                !scope.crossed_enclosing_block && scope.loose.lead.is_none()
+            })
     }
 
     fn innermost_span_or_size_post_center_segment(&self) -> bool {
-        for scope in self.iter_active_rev() {
-            if matches!(scope.kind, ScopeKind::Span | ScopeKind::Size) {
-                return scope.loose.post_center_segment;
-            }
-        }
-        false
+        self.iter_active_rev()
+            .find(|scope| matches!(scope.kind, ScopeKind::Span | ScopeKind::Size))
+            .is_some_and(|scope| scope.loose.post_center_segment)
     }
 
     fn unlink(&mut self, position: usize) {

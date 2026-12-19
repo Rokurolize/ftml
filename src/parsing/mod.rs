@@ -664,7 +664,9 @@ fn absorb_wikidot_deflist_span_trailing_text(elements: &mut Vec<Element<'_>>) {
     }
 }
 
-fn sole_paragraph_text(container: &crate::tree::Container<'_>) -> Option<Cow<'_, str>> {
+fn sole_paragraph_text<'a>(
+    container: &'a crate::tree::Container<'a>,
+) -> Option<Cow<'a, str>> {
     if container.ctype() != ContainerType::Paragraph {
         return None;
     }

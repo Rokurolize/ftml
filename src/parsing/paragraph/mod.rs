@@ -660,6 +660,8 @@ where
             && parser.current().token == Token::LeftBlock
             && wikidot_iftags_head_followed_by_underscore_break(parser);
         let comment = parser.current().token == Token::LeftComment;
+        let crossed_tail_comment = (comment && parser.settings().layout.legacy())
+            .then(|| &parser.full_text().inner()[parser.current().span.start..]);
         let comment_started_line = comment && parser.start_of_line();
         let empty_quote_control =
             parser.current().token == Token::Quote && parser.start_of_line();
@@ -1611,7 +1613,11 @@ where
                 stack.mark_crossed_collapsible_tail();
             }
 
-            if parser.take_wikidot_bare_div_literal() {
+            if parser.take_wikidot_bare_div_literal()
+                || crossed_tail_comment.is_some_and(|source| {
+                    source.starts_with(crate::preproc::WIKIDOT_CROSSED_BARE_TAIL_SENTINEL)
+                })
+            {
                 stack.mark_next_unwrapped();
             }
             if parser.take_wikidot_rawold_empty_owner() {
@@ -1620,7 +1626,11 @@ where
             // BRIEF-RMRES u2r-ol: the crossed ol tail's open anchor list keeps
             // the remaining tail as a bare run inside its open item, so mark
             // after the batch flushed (the anchor push is a block push).
-            if parser.take_wikidot_crossed_ol_anchor_bare() {
+            if parser.take_wikidot_crossed_ol_anchor_bare()
+                || crossed_tail_comment.is_some_and(|source| {
+                    source.starts_with(crate::preproc::WIKIDOT_CROSSED_OL_OPEN_SENTINEL)
+                })
+            {
                 stack.mark_next_unwrapped_after_block();
             }
             if colon_line_vanished && parser.settings().layout.legacy() {

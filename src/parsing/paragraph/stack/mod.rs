@@ -70,9 +70,8 @@ pub(crate) fn wikidot_run_is_lone_literal_div_close(run: &[Element<'_>]) -> bool
     let mut end = run.len();
     while end > 0 {
         let element = &run[end - 1];
-        if matches!(element, Element::LineBreak | Element::LineBreaks(_)) {
-            end -= 1;
-        } else if matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
+        if matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            || matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
         {
             end -= 1;
         } else {

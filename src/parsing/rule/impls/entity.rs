@@ -367,7 +367,7 @@ fn html401_named_entities_are_sorted_for_binary_search() {
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 fn render_entity_html(input: &str, layout: crate::layout::Layout) -> String {
     use crate::data::PageInfo;
     use crate::render::{Render, html::HtmlRender};
@@ -381,6 +381,7 @@ fn render_entity_html(input: &str, layout: crate::layout::Layout) -> String {
     HtmlRender.render(&tree, &page_info, &settings).body
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikijump_text_decodes_complete_entities() {
     use crate::layout::Layout;
@@ -395,6 +396,7 @@ fn wikijump_text_decodes_complete_entities() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn entity_spellings_stay_escaped_unless_decoded_by_wikijump_text() {
     use crate::layout::Layout;

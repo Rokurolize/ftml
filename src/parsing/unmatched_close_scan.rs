@@ -591,7 +591,7 @@ impl UnmatchedCloseScanCache {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::super::paragraph::{gather_paragraphs, no_close_condition};
     use super::super::rule::impls::RULE_PAGE;

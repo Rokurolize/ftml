@@ -4912,6 +4912,50 @@ mod tests {
             ),
             "<p><span><br /></span></p><div style=\"text-align: center;\"><span><br />\n<br /></span><p><span>X</span></p></div><span><br /></span><br />\n<div class=\"bibitems\"><div class=\"title\"><span>Bibliography</span></div><div class=\"bibitem\" id=\"bibitem-1\"><span>1. Ref</span></div></div><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}81\u{fffd}</span>",
         );
+        // wpr-cap3203-01 (live capture, 2026-12-20): a comment at a
+        // paragraph break demotes the break, so the claim is 6. Only the
+        // counter is asserted: the main render keeps the two paragraphs
+        // apart where live joins them with a break, a separate
+        // paragraph-stack difference from the census count.
+        assert_eq!(
+            render("alpha\n\n[!-- c --] beta\n\n[reader@example.org [[$c$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("6"),
+        );
+        // wpr-cap3203-02 (live capture, 2026-12-20): two unscored span
+        // paragraphs each allocate their pair tokens, so the claim is 11.
+        assert_eq!(
+            render("[[span]]a[[/span]]\n\n[[span]]b[[/span]]\n\n[reader@example.org [[$c$]]]"),
+            "<p><span>a</span></p><p><span>b</span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span></p>",
+        );
+        // wpr-cap3203-03 (live capture, 2026-12-20): a raw span inside an
+        // unscored span allocates its own token, so the claim is 8.
+        assert_eq!(
+            render("[[span]]@@raw@@[[/span]]\n\n[reader@example.org [[$c$]]]"),
+            "<p><span><span style=\"white-space: pre-wrap;\">raw</span></span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}8\u{fffd}</span></p>",
+        );
+        // wpr-cap3203-04 (live capture, 2026-12-20): a comment inside a
+        // table row is deleted without disturbing the row count, so the
+        // claim is 11.
+        assert_eq!(
+            render("|| a[!-- c --] || b ||\n\n[reader@example.org [[$c$]]]"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span></p>",
+        );
+        // wpr-cap3203-07 (live capture, 2026-12-20): the table scan
+        // counts the cell's own mathinline before the claim's, so the
+        // claim is token 10, rendered with its digits reversed as 01.
+        assert_eq!(
+            render("|| [[$ a $]] ||\n\n[reader@example.org [[$c$]]]"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td><span class=\"math-inline\">$a$</span></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}01\u{fffd}</span></p>",
+        );
+        // wpr-cap3203-08 (live capture, 2026-12-20): an unterminated
+        // mathinline opener after the claim allocates nothing more, so
+        // the claim is 5.
+        assert_eq!(
+            render("[reader@example.org [[$c$]]]\n\n[[$ a"),
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p><p>[[$ a</p>",
+        );
     }
 
     #[test]

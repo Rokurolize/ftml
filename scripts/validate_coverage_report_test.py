@@ -182,6 +182,52 @@ class ValidateCoverageReportTest(unittest.TestCase):
         validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, ["src/new.rs"])
         self.assertIn("unmapped-changed-file", [e["kind"] for e in validation.errors])
 
+    def test_missing_reexport_module_is_excepted_only_while_declaration_only(self):
+        config_path = Path(validator.__file__).with_name("coverage-report-lanes.json")
+        config = validator.load_config(config_path, validator.Validation())
+        lane = next(lane for lane in config["lanes"] if lane["name"] == "ftml-workspace")
+        path = "src/parsing/rule/impls/mod.rs"
+        source = self.root / path
+        source.parent.mkdir(parents=True)
+        reported_files = []
+        for prefix in lane["expected_path_prefixes"]:
+            reported = self.root / prefix / "lib.rs"
+            reported.parent.mkdir(parents=True, exist_ok=True)
+            reported.write_text("pub fn covered() {}\n", encoding="utf-8")
+            reported_files.append((reported.relative_to(self.root).as_posix(), [5]))
+        self.write_report(lcov(reported_files))
+        reexports = (
+            "/* Module header */\n"
+            "mod table;\n"
+            "mod prelude { pub use crate::parser::Parser; }\n"
+            "pub(crate) use self::table::{\n    rule, renamed_rule as rule_alias,\n};\n"
+        )
+        source.write_text(reexports, encoding="utf-8")
+        validation = validator.Validation()
+        summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, [path])
+        self.assertEqual(validation.errors, [])
+        self.assertEqual(summary["changed_unmapped"], [])
+        self.assertEqual(
+            [(entry["path"], entry["kind"]) for entry in summary["changed_excepted"]],
+            [(path, "declaration-only")],
+        )
+
+        for added_source in (b"mod runtime { pub fn run() -> u8 { 1 } }", b"define_rules!();", b"}", b"\xff"):
+            with self.subTest(added_source=added_source):
+                source.write_bytes(reexports.encode("utf-8") + added_source)
+                validation = validator.Validation()
+                summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, [path])
+                self.assertEqual(summary["changed_excepted"], [])
+                self.assertEqual(summary["changed_unmapped"], [path])
+                self.assertEqual(validation.errors, [{
+                    "kind": "unmapped-changed-file",
+                    "detail": f"lane ftml-workspace: changed executable source {path} is missing from the coverage report",
+                }])
+
+    def test_invalid_config_allow_rust_declaration_only_rejected(self):
+        self.write_config({"allow_rust_declaration_only": "true"})
+        self.assertEqual(self.run_validator(), 2)
+
     def test_unmapped_declarative_changed_file_with_exception_is_counted(self):
         lane = self.write_config(
             {"exceptions": [{"glob": "src/grammar.pest", "kind": "declarative", "reason": "grammar data"}]}

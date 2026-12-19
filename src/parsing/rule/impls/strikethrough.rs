@@ -577,7 +577,7 @@ fn try_consume_wikidot_strike_across_scored_list<'r, 't>(
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;

@@ -2347,6 +2347,7 @@ fn wikidot_typography_skips_nested_quotes_in_block_attributes() {
     assert!(text.contains("hi 0\u{fdd3}2px"), "{text}");
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_typography_skips_starred_local_and_anchor_links() {
     let mut text = concat!(
@@ -2792,6 +2793,7 @@ fn wikidot_smart_quotes_handle_nested_and_adjacent_footnote_cases() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_unclosed_code_html_and_math_do_not_suppress_quotes_or_guillemets() {
     let render_wikidot = |input: &str| {
@@ -2877,6 +2879,7 @@ fn wikidot_unclosed_code_html_and_math_do_not_suppress_quotes_or_guillemets() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_url_trailing_guillemet_before_format_closer() {
     let render_wikidot = |source: &str| {

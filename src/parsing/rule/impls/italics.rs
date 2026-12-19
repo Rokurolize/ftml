@@ -365,7 +365,7 @@ fn collect_crossed_bold_italics<'r, 't>(
     Ok(ParseSuccess::new(outer.into(), errors, paragraph_safe))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

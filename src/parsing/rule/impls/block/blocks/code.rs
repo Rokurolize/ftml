@@ -227,7 +227,7 @@ fn wikidot_trim_code_body(body: &str) -> String {
         .replace('\u{a0}', " ")
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

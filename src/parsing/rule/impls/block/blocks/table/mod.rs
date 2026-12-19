@@ -2995,8 +2995,7 @@ fn parse_cell_regular<'r, 't>(
         && parser.take_wikidot_borrowed_table_cell_closer()
     {
         parser.set_wikidot_borrowed_row_closer_for_cell();
-        last_cell_closer(source)
-            .map(|(pos, len)| source[pos..pos + len].to_owned())
+        last_cell_closer(source).map(|(pos, len)| source[pos..pos + len].to_owned())
     } else {
         None
     };

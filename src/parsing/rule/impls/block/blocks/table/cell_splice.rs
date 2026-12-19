@@ -1429,10 +1429,7 @@ pub(super) fn unwrap_cell_paragraph_before_dissolved_break(
 pub(super) fn resplice_demoted_row_cells<'t>(rows: &mut Vec<TableRow<'t>>) {
     let mut idx = 0;
     while idx < rows.len() {
-        let split = rows[idx]
-            .cells
-            .last()
-            .and_then(demoted_row_split);
+        let split = rows[idx].cells.last().and_then(demoted_row_split);
         if let Some((prefix, header, content)) = split {
             if let Some(cell) = rows[idx].cells.last_mut() {
                 cell.elements = vec![Element::Text(Cow::Owned(prefix))];
@@ -1484,17 +1481,16 @@ fn demoted_row_split(cell: &TableCell<'_>) -> Option<(String, bool, String)> {
             return None;
         }
         let rest = text[after + 2..].trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
-        let (header, content) =
-            if let Some(content) = strip_ascii_prefix_ignore_case(rest, "[[cell]]") {
-                (false, content)
-            } else if let Some(content) =
-                strip_ascii_prefix_ignore_case(rest, "[[hcell]]")
-            {
-                (true, content)
-            } else {
-                cursor = after;
-                continue;
-            };
+        let (header, content) = if let Some(content) =
+            strip_ascii_prefix_ignore_case(rest, "[[cell]]")
+        {
+            (false, content)
+        } else if let Some(content) = strip_ascii_prefix_ignore_case(rest, "[[hcell]]") {
+            (true, content)
+        } else {
+            cursor = after;
+            continue;
+        };
         if content.is_empty()
             || find_ignore_ascii_case(content, "[[/cell]]").is_some()
             || find_ignore_ascii_case(content, "[[/hcell]]").is_some()
@@ -1565,8 +1561,7 @@ pub(super) fn append_borrowed_table_row_closer<'r, 't>(
     let Some((_, cell_end)) = cell_spans.last() else {
         return;
     };
-    let Some(between) = parser.full_text().inner().get(*cell_end..row_source_end)
-    else {
+    let Some(between) = parser.full_text().inner().get(*cell_end..row_source_end) else {
         return;
     };
     let closer = between.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
@@ -1585,5 +1580,6 @@ pub(super) fn append_borrowed_table_row_closer<'r, 't>(
     if !ends_with_cell_closer || !parser.take_wikidot_borrowed_table_row_closer() {
         return;
     }
-    cell.elements.push(Element::Text(Cow::Owned(closer.to_owned())));
+    cell.elements
+        .push(Element::Text(Cow::Owned(closer.to_owned())));
 }

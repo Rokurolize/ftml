@@ -1320,7 +1320,7 @@ fn consume_wikidot_simple_table_tail_plain_line<'r, 't>(
     let mut probe = parser.clone();
     while probe.current().span.start < target {
         match probe.current().token {
-            Token::LineBreak | Token::Whitespace | Token::Text => {
+            Token::LineBreak | Token::Whitespace | Token::Identifier | Token::Other => {
                 if probe.current().span.end > target || probe.step().is_err() {
                     return Ok(());
                 }

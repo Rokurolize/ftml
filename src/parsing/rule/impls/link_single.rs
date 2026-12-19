@@ -1123,7 +1123,7 @@ fn compact_module_owned_raw_placeholders(
     }
     let spans = placeholder_ranges(source, segments);
     let mut span_iter = spans.iter();
-    let mut owned_by_segment: Vec<Option<bool>> = Vec::with_capacity(segments.len());
+    let mut owned_by_segment: Vec<bool> = Vec::with_capacity(segments.len());
     let mut surviving_ids: Vec<usize> = Vec::new();
     for seg in segments {
         match seg {
@@ -1132,12 +1132,12 @@ fn compact_module_owned_raw_placeholders(
                 let owned = ranges.iter().any(|&(range_start, range_end)| {
                     start >= range_start && end <= range_end
                 });
-                owned_by_segment.push(Some(owned));
+                owned_by_segment.push(owned);
                 if !owned {
                     surviving_ids.push(*id);
                 }
             }
-            PhpRawSegment::Literal { .. } => owned_by_segment.push(None),
+            PhpRawSegment::Literal { .. } => owned_by_segment.push(false),
         }
     }
     surviving_ids.sort_unstable();
@@ -1145,17 +1145,16 @@ fn compact_module_owned_raw_placeholders(
     segments
         .iter()
         .zip(owned_by_segment.iter())
-        .filter_map(|(seg, owned)| match (seg, owned) {
-            (PhpRawSegment::Placeholder { .. }, Some(true)) => None,
-            (PhpRawSegment::Placeholder { orig_start, id }, Some(false)) => {
+        .filter_map(|(seg, owned)| match seg {
+            PhpRawSegment::Placeholder { .. } if *owned => None,
+            PhpRawSegment::Placeholder { orig_start, id } => {
                 let rank = surviving_ids.iter().position(|other| other == id)? + 1;
                 Some(PhpRawSegment::Placeholder {
                     orig_start: *orig_start,
                     id: module_count + rank,
                 })
             }
-            (PhpRawSegment::Literal { .. }, None) => Some(*seg),
-            _ => None,
+            PhpRawSegment::Literal { .. } => Some(*seg),
         })
         .collect()
 }
@@ -1190,38 +1189,24 @@ fn wikidot_module_match_at(bytes: &[u8], start: usize) -> Option<(usize, usize)>
     {
         i += 1;
     }
-    if i == ws_start {
-        return None;
-    }
+    (i != ws_start).then_some(())?;
     let name_start = i;
     while i < bytes.len()
         && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-' | b'/'))
     {
         i += 1;
     }
-    if i == name_start {
-        return None;
-    }
+    (i != name_start).then_some(())?;
     let head_close = if bytes[i..].starts_with(b"]]") {
         i
-    } else if i < bytes.len()
-        && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
-    {
-        find_bytes(&bytes[i..], b"]]")? + i
     } else {
-        return None;
+        (i < bytes.len()
+            && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
+        .then_some(())?;
+        find_bytes(&bytes[i..], b"]]")? + i
     };
-    let mut j = head_close + 2;
-    while bytes.get(j) == Some(&b' ') {
-        j += 1;
-    }
-    if bytes.get(j) == Some(&b'\r') {
-        j += 1;
-    }
-    if bytes.get(j) != Some(&b'\n') {
-        return None;
-    }
-    let head_end = j + 1;
+    (bytes.get(head_close + 2) == Some(&b'\n')).then_some(())?;
+    let head_end = head_close + 3;
     let mut line_start = head_end;
     let end = loop {
         if line_start > head_end
@@ -1233,9 +1218,6 @@ fn wikidot_module_match_at(bytes: &[u8], start: usize) -> Option<(usize, usize)>
         match bytes[line_start..].iter().position(|&byte| byte == b'\n') {
             Some(rel) => line_start += rel + 1,
             None => break head_end,
-        }
-        if line_start >= bytes.len() {
-            break head_end;
         }
     };
     Some((head_end, end))
@@ -4158,6 +4140,13 @@ mod tests {
             "[[module EchoBox]]\n\u{fffd}3\u{fffd} \u{fffd}2\u{fffd}",
         );
         assert_eq!(spans.len(), 2);
+        // A raw inside the module head is owned just like a raw in its body
+        // (refcorr354 bf11), leaving no surviving placeholder outside the
+        // module.
+        let (_, spans, _) = php_raw_substituted(
+            "[[module EchoBox arg=\"@@@<key>@@@\"]]\n@@a @<one>@ b@@\n[[/module]]\n\n[reader@example.org [[$m$]]]",
+        );
+        assert!(spans.is_empty());
     }
 
     use super::{WikidotLinkDisposition, valid_bounded_scheme, wikidot_link_disposition};

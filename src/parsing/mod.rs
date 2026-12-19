@@ -628,8 +628,8 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(elements: &mut Vec<Element<'t>>
         matches!(element, Element::List { .. })
             && wikidot_list_tail_deflist_absorbed(element)
     });
-    let email_index = email_list_index.and_then(|list_index| {
-        match &elements[list_index + 1..] {
+    let email_index =
+        email_list_index.and_then(|list_index| match &elements[list_index + 1..] {
             [Element::Email(_)] | [Element::EmailDescribed { .. }] => {
                 Some(list_index + 1)
             }
@@ -638,8 +638,7 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(elements: &mut Vec<Element<'t>>
                 Some(list_index + 2)
             }
             _ => None,
-        }
-    });
+        });
     if let (Some(list_index), Some(email_index)) = (email_list_index, email_index) {
         let email = elements.remove(email_index);
         elements.truncate(list_index + 1);

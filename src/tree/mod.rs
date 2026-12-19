@@ -247,6 +247,8 @@ pub(crate) const WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER: &str =
 /// never rendered.
 pub(crate) const WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER: &str =
     "data-ftml-format-stops-at-list";
+pub(crate) const WIKIDOT_LIST_OPEN_ITEM_NO_NEWLINE: &str =
+    "data-ftml-list-open-item-no-newline";
 /// Marks an explicit-list item whose authored body carried a blank line after
 /// the item's leading blank (which the list rule absorbs): live's stage-1
 /// inline pairing stops at that paragraph break, so any format pair that

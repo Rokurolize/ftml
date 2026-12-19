@@ -522,6 +522,15 @@ fn extract_table_rows<'r, 't>(
                             parser.full_text().inner().get(table_start..row_end)
                         })
                         .or(preceding_source);
+                    let gap_start = row_spans
+                        .get(rows.len() - 1)
+                        .map(|span| span.1)
+                        .unwrap_or(0);
+                    let gap_preceding_source = parser
+                        .full_text()
+                        .inner()
+                        .get(..gap_start)
+                        .unwrap_or("");
                     trim_inter_row_gap(&mut straddle_tail);
                     if let Some(gap) = gap_source
                         && !parser.in_wikidot_advanced_table_cell_body()
@@ -532,6 +541,7 @@ fn extract_table_rows<'r, 't>(
                         foster.truncate(post_row_foster_start);
                         push_wikidot_trailing_gap_lines(
                             gap,
+                            gap_preceding_source,
                             &mut foster,
                             &mut foster_has_inter_row,
                             post_table_ejected.as_deref_mut(),
@@ -558,6 +568,7 @@ fn extract_table_rows<'r, 't>(
                         foster.truncate(post_row_foster_start);
                         push_wikidot_trailing_gap_lines(
                             pre_gap,
+                            gap_preceding_source,
                             &mut foster,
                             &mut foster_has_inter_row,
                             None,
@@ -591,6 +602,11 @@ fn extract_table_rows<'r, 't>(
                             }
                             push_wikidot_trailing_gap_lines(
                                 closer_tail,
+                                parser
+                                    .full_text()
+                                    .inner()
+                                    .get(..gap_start + leading_gap.len())
+                                    .unwrap_or(""),
                                 &mut foster,
                                 &mut foster_has_inter_row,
                                 post_table_ejected.as_deref_mut(),

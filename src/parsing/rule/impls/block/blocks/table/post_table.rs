@@ -401,21 +401,6 @@ pub(super) fn strip_trailing_container_closer<'a>(
     None
 }
 
-pub(super) fn is_trailing_block_container_closer(line: &str) -> bool {
-    [
-        "[[/div]]",
-        "[[/collapsible]]",
-        "[[/=]]",
-        "[[/==]]",
-        "[[/<]]",
-        "[[/>]]",
-        "[[/tab]]",
-        "[[/tabview]]",
-    ]
-    .iter()
-    .any(|tag| line.eq_ignore_ascii_case(tag))
-}
-
 pub(super) fn strip_trailing_sibling_cell(source: &str) -> Option<&str> {
     for (open, close) in [("[[cell", "[[/cell]]"), ("[[hcell", "[[/hcell]]")] {
         let Some(after_open) = strip_ascii_prefix_ignore_case(source, open) else {
@@ -901,20 +886,39 @@ pub(super) fn match_outer_nested_failed_table_close_end(
     None
 }
 
+fn trailing_block_container_closer_name(line: &str) -> Option<&'static str> {
+    [
+        ("div", "[[/div]]"),
+        ("collapsible", "[[/collapsible]]"),
+        ("=", "[[/=]]"),
+        ("==", "[[/==]]"),
+        ("<", "[[/<]]"),
+        (">", "[[/>]]"),
+        ("tab", "[[/tab]]"),
+        ("tabview", "[[/tabview]]"),
+    ]
+    .iter()
+    .find(|(_, tag)| line.eq_ignore_ascii_case(tag))
+    .map(|(name, _)| *name)
+}
+
 pub(super) fn push_wikidot_trailing_gap_lines<'t>(
     gap: &str,
+    preceding_source: &str,
     foster: &mut Vec<Element<'t>>,
     foster_has_inter_row: &mut bool,
     mut post_table_ejected: Option<&mut Vec<Element<'t>>>,
 ) {
     let trimmed = gap.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
     let mut gap_elements = Vec::new();
-    let mut had_block_container_close = false;
+    let mut had_block_container_close = gap_starts_with_blank_line(gap);
     let mut skipped_inline_close = false;
     for line in trimmed.split('\n') {
         let line = line.trim_end_matches('\r');
         let line_trimmed = line.trim_matches([' ', '\t']);
-        if is_trailing_block_container_closer(line_trimmed) {
+        if let Some(name) = trailing_block_container_closer_name(line_trimmed)
+            && has_unclosed_block_opener(preceding_source, name)
+        {
             had_block_container_close = true;
             continue;
         }

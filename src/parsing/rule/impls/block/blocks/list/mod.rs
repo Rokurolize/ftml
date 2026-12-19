@@ -35,7 +35,7 @@ use crate::tree::{
     AcceptsPartial, AttributeMap, Container, ContainerType, ListItem, ListType,
     PartialElement, TableType, WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER,
     WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER, WIKIDOT_POST_LIST_BLANK_GAP_MARKER,
-    WikidotBlockCloseKind,
+    WikidotBlockCloseKind, WikidotInternalFlags,
 };
 use std::borrow::Cow;
 

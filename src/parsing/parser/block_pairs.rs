@@ -322,6 +322,12 @@ pub(crate) struct WikidotLiCrossScan {
     /// Whether any literal content (non-whitespace, non-closer token) appeared
     /// between the crossed breach closer and the swallowed tail list closer.
     pub(crate) tail_has_content: bool,
+    /// g10res: a `ParagraphBreak` stepped over in the literal tail before
+    /// the tail list closer was set, with no literal content before it
+    /// (refcorr364-do21). Live disconnects such a tail from the breach: the
+    /// tail closers still vanish, but the remainder after the list closer
+    /// stays bare instead of shelling.
+    pub(crate) tail_blank_before_list_close: bool,
 }
 
 #[derive(Debug, Clone, Default)]

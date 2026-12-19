@@ -3479,3 +3479,80 @@ fn wikidot_refcorr355_and_358_paired_table_scanner_parity() {
         "<table>\n<tr>\n<th>h1</th>\n<th>h2</th>\n<td>d1</td>\n<td>d2</td>\n</tr>\n</table>",
     );
 }
+
+#[test]
+fn wikidot_trailing_gap_keeps_stray_div_closer_as_text() {
+    // refcorr358-ch12: live capture keeps a [[/div]] with no matching opener
+    // before the gap as literal fostered text ahead of the table.
+    let rendered = render(
+        r##"[[table]]
+[[row]]
+[[cell style="text-align: center; border: 1px solid gray; padding: 1px;"]]
+
+[[size smaller]][[collapsible show="+ 2001-AL120の詳細" hide="- 2001-AL120の詳細"]][[/size]]
+||||~ [[size smaller]]軌道成分[[/size]] ||
+||~ [[size smaller]]軌道長半径[[/size]] || [[size smaller]]5.6779724 AU[[/size]] ||
+||~ [[size smaller]]公転周期[[/size]] || [[size smaller]]12.17年[[/size]] ||
+||~ [[size smaller]]平均軌道速度[[/size]] || [[size smaller]]13.58km/s[[/size]] ||
+||||~ [[size smaller]]物理成分[[/size]] ||
+||~ [[size smaller]]直径[[/size]] || [[size smaller]]1134.9km[[/size]] ||
+||~ [[size smaller]]質量[[/size]] || [[size smaller]]4.164 x 10^^21^^kg[[/size]] ||
+||~ [[size smaller]]表面重力[[/size]] || [[size smaller]]2.03m/s^^2^^[[/size]] ||
+||~ [[size smaller]]自転周期[[/size]] || [[size smaller]]12.880014h[[/size]] ||
+||~ [[size smaller]]スペクトル分類[[/size]] || [[size smaller]]G[[/size]] ||
+||~ [[size smaller]]表面温度[[/size]] || [[size smaller]]40K - 396K[[/size]] ||
+[[/collapsible]]
+
+[[/cell]][[/row]]
+
+[[/div]]
+[[/cell]]
+[[/row]]
+[[/table]]
+
+[reader@example.org [[$z$]]]"##,
+    );
+    assert!(
+        rendered
+            .starts_with("<br />\n[[/div]]<br />\n[[/cell]]<br />\n[[/row]]\n<table>"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn wikidot_trailing_gap_blank_line_start_yields_leading_break() {
+    // refcorr358-ch15: live capture starts the fostered closers with a line
+    // break when the trailing gap begins with a blank line.
+    let rendered = render(
+        r##"[[table]]
+[[row]]
+[[cell style="text-align: center; border: 1px solid gray; padding: 1px;"]]
+
+[[size smaller]][[collapsible show="+ 2001-AL120の詳細" hide="- 2001-AL120の詳細"]][[/size]]
+||||~ [[size smaller]]軌道成分[[/size]] ||
+||~ [[size smaller]]軌道長半径[[/size]] || [[size smaller]]5.6779724 AU[[/size]] ||
+||~ [[size smaller]]公転周期[[/size]] || [[size smaller]]12.17年[[/size]] ||
+||~ [[size smaller]]平均軌道速度[[/size]] || [[size smaller]]13.58km/s[[/size]] ||
+||||~ [[size smaller]]物理成分[[/size]] ||
+||~ [[size smaller]]直径[[/size]] || [[size smaller]]1134.9km[[/size]] ||
+||~ [[size smaller]]質量[[/size]] || [[size smaller]]4.164 x 10^^21^^kg[[/size]] ||
+||~ [[size smaller]]表面重力[[/size]] || [[size smaller]]2.03m/s^^2^^[[/size]] ||
+||~ [[size smaller]]自転周期[[/size]] || [[size smaller]]12.880014h[[/size]] ||
+||~ [[size smaller]]スペクトル分類[[/size]] || [[size smaller]]G[[/size]] ||
+||~ [[size smaller]]表面温度[[/size]] || [[size smaller]]40K - 396K[[/size]] ||
+[[/collapsible]]
+
+[[/cell]][[/row]]
+
+
+[[/cell]]
+[[/row]]
+[[/table]]
+
+[reader@example.org [[$z$]]]"##,
+    );
+    assert!(
+        rendered.starts_with("<br />\n[[/cell]]<br />\n[[/row]]\n<table>"),
+        "{rendered}"
+    );
+}

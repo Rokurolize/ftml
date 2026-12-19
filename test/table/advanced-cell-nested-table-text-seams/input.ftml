@@ -1,0 +1,5 @@
+[[table]][[row]][[cell]] a 
+ [[table]][[row]][[cell]]center[[/cell]][[/row]][[/table]] 
+ b [[/cell]][[/row]][[/table]]
+
+[reader@example.org [[$Q$]]]

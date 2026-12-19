@@ -35,12 +35,14 @@ mod rule;
 pub mod blocks;
 
 pub use self::arguments::Arguments;
+pub(crate) use self::arguments::retain_wikidot_html_attributes;
 pub(crate) use self::kind::BlockKind;
 pub(crate) use self::mapping::{
     get_block_rule_with_name, get_block_rule_with_name_for_layout,
 };
 pub(crate) use self::parser::{
     BlockBodyStart, BlockHeadName, head_seam_forms_block, head_word_never_resolves,
+    parse_wikidot_attributes,
 };
 pub use self::rule::{RULE_BLOCK, RULE_BLOCK_SKIP_NEWLINE, RULE_BLOCK_STAR};
 pub(crate) use self::rule::{

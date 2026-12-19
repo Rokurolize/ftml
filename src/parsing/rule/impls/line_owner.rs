@@ -1897,9 +1897,11 @@ where
         })
     );
     if flipped_numbered {
+        let mut popped_trailing_break = false;
         while matches!(elements.last(), Some(Element::LineBreak)) {
             crate::work::record_work(1);
             elements.pop();
+            popped_trailing_break = true;
         }
         if let Some(Element::List {
             ltype,
@@ -1910,12 +1912,14 @@ where
         {
             *ltype = ListType::Bullet;
             *wikidot_unclosed = true;
-            let mut item_attributes = AttributeMap::new();
-            item_attributes.insert("style", cow!("list-style: none"));
-            items.push(ListItem::Elements {
-                elements: vec![Element::LineBreak],
-                attributes: item_attributes,
-            });
+            if popped_trailing_break {
+                let mut item_attributes = AttributeMap::new();
+                item_attributes.insert("style", cow!("list-style: none"));
+                items.push(ListItem::Elements {
+                    elements: vec![Element::LineBreak],
+                    attributes: item_attributes,
+                });
+            }
         }
     }
     parser.update(&candidate);

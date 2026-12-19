@@ -1,0 +1,12 @@
+[[footnoteblock]]
+
+[[=]]
+A
+[[/=]]
+
+[[=]]
+> B
+[[/=]]
+
+x[[footnote]][[span]]f[[/footnote]]
+[[/span]]

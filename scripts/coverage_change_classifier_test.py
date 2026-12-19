@@ -415,6 +415,29 @@ class FtmlConfigTest(unittest.TestCase):
         self.assertEqual(result["verdict"]["result"], "pass")
         self.assertEqual(result["files"][0]["label"], OUT_OF_SCOPE)
 
+    def test_crate_integration_tests_are_out_of_scope(self):
+        result = self.classify([change("added", "crates/ftml-render/tests/feature_contract.rs")])
+        self.assertEqual(result["verdict"]["result"], "pass")
+        self.assertEqual(result["verdict"]["change_label"], OUT_OF_SCOPE)
+        self.assertEqual(result["files"][0]["label"], OUT_OF_SCOPE)
+        self.assertTrue(all(lane["expected"] is False for lane in result["lanes"]))
+
+    def test_crate_tests_exclusion_does_not_reach_crate_production_paths(self):
+        result = self.classify([change("modified", "crates/ftml-render/src/lib.rs")])
+        self.assertEqual(result["verdict"]["result"], "pass")
+        self.assertEqual(result["files"][0]["label"], MEASURED)
+        self.assertTrue(result["lanes"][0]["expected"])
+
+    def test_workflow_and_crate_contract_test_pull_request_passes(self):
+        changes = [
+            change("added", ".github/workflows/feature-matrix.yml"),
+            change("added", "crates/ftml-render/tests/feature_contract.rs"),
+        ]
+        result = self.classify(changes)
+        self.assertEqual(result["verdict"]["result"], "pass")
+        self.assertEqual(result["verdict"]["change_label"], OUT_OF_SCOPE)
+        self.assertEqual(result["verdict"]["expected_missing"], [])
+
     def test_lockfile_only_pull_request_expects_the_workspace_lane(self):
         result = self.classify([change("modified", "Cargo.lock")])
         self.assertEqual(result["verdict"]["change_label"], MEASURED)

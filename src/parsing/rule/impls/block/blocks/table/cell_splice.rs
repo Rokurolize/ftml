@@ -851,8 +851,7 @@ pub(super) fn restore_nested_table_cell_text_seam_breaks<'t>(
             None => false,
         };
         if seam_break
-            && let Some(Element::Container(container)) =
-                elements.get_mut(table_idx - 1)
+            && let Some(Element::Container(container)) = elements.get_mut(table_idx - 1)
             && container.ctype() == ContainerType::Paragraph
             && !matches!(container.elements().last(), Some(Element::LineBreak))
         {
@@ -868,9 +867,7 @@ pub(super) fn restore_nested_table_cell_text_seam_breaks<'t>(
                 Some(nl) => {
                     let before = &segment[..nl];
                     !before.is_empty()
-                        && before
-                            .bytes()
-                            .all(|b| matches!(b, b' ' | b'\t'))
+                        && before.bytes().all(|b| matches!(b, b' ' | b'\t'))
                         && !segment[nl + 1..].trim().is_empty()
                 }
                 None => false,
@@ -1040,8 +1037,7 @@ fn trailing_closer_pair_cut(text: &str) -> Option<(usize, String)> {
         .iter()
         .find(|pair| {
             trimmed.len() >= pair.len()
-                && trimmed[trimmed.len() - pair.len()..]
-                    .eq_ignore_ascii_case(pair)
+                && trimmed[trimmed.len() - pair.len()..].eq_ignore_ascii_case(pair)
         })
         .map(|pair| pair.len())?;
     let pair_start = trimmed.len() - pair_len;
@@ -1052,10 +1048,7 @@ fn trailing_closer_pair_cut(text: &str) -> Option<(usize, String)> {
     Some((cut, trimmed[pair_start..].to_owned()))
 }
 
-fn truncate_text_run<'t>(
-    run: Vec<Element<'t>>,
-    cut: usize,
-) -> Vec<Element<'t>> {
+fn truncate_text_run<'t>(run: Vec<Element<'t>>, cut: usize) -> Vec<Element<'t>> {
     let mut kept: Vec<Element<'t>> = Vec::new();
     let mut cursor = 0usize;
     for element in run {
@@ -1071,9 +1064,7 @@ fn truncate_text_run<'t>(
         } else if start < cut
             && let Element::Text(piece) = element
         {
-            kept.push(Element::Text(Cow::Owned(
-                piece[..cut - start].to_owned(),
-            )));
+            kept.push(Element::Text(Cow::Owned(piece[..cut - start].to_owned())));
         }
     }
     kept
@@ -1112,8 +1103,7 @@ pub(super) fn repair_nested_table_foster_trailing_closers<'t>(
         if !is_paragraph {
             return;
         }
-        let Element::Partial(PartialElement::WikidotFoster(fostered)) =
-            &elements[idx]
+        let Element::Partial(PartialElement::WikidotFoster(fostered)) = &elements[idx]
         else {
             return;
         };
@@ -1140,8 +1130,7 @@ pub(super) fn repair_nested_table_foster_trailing_closers<'t>(
         };
         let old: Vec<Element<'t>> = std::mem::take(fostered);
         *fostered = truncate_text_run(old, cut);
-        let Element::Container(container) = elements.remove(table_idx + 1)
-        else {
+        let Element::Container(container) = elements.remove(table_idx + 1) else {
             return;
         };
         let children: Vec<Element<'t>> = container.into();
@@ -1188,14 +1177,12 @@ pub(super) fn repair_nested_table_foster_trailing_closers<'t>(
     let Some((cut, pair_text)) = trailing_closer_pair_cut(&text) else {
         return;
     };
-    let run: Vec<Element<'t>> =
-        elements.splice(run_start..table_idx, []).collect();
+    let run: Vec<Element<'t>> = elements.splice(run_start..table_idx, []).collect();
     let kept = truncate_text_run(run, cut);
     let kept_len = kept.len();
     elements.splice(run_start..run_start, kept);
     let new_table_idx = run_start + kept_len;
-    let Element::Container(container) = elements.remove(new_table_idx + 1)
-    else {
+    let Element::Container(container) = elements.remove(new_table_idx + 1) else {
         return;
     };
     let children: Vec<Element<'t>> = container.into();

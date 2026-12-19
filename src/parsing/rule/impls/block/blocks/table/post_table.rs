@@ -47,9 +47,7 @@ pub(super) fn straddle_table_shape_ok(table: &Table<'_>) -> bool {
         || (inner_count == 0 && split_text_cell_triple_opener(&text).is_some())
 }
 
-fn split_text_cell_triple_opener(
-    text: &str,
-) -> Option<(usize, usize, usize, bool)> {
+fn split_text_cell_triple_opener(text: &str) -> Option<(usize, usize, usize, bool)> {
     let trimmed = text.trim_start_matches([' ', '\t', '\n', '\r']);
     let base = text.len() - trimmed.len();
     let lower = trimmed.to_ascii_lowercase();
@@ -69,7 +67,11 @@ fn split_text_cell_triple_opener(
         } else {
             return None;
         };
-        let name_end = if is_header { after_name + 1 } else { after_name };
+        let name_end = if is_header {
+            after_name + 1
+        } else {
+            after_name
+        };
         match lower.as_bytes().get(name_end) {
             Some(b']' | b' ' | b'\t' | b'\n' | b'\r') => {}
             _ => return None,

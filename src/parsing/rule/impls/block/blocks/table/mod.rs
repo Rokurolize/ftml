@@ -859,8 +859,7 @@ fn legacy_some_cell_closer_reaches_row(parser: &Parser<'_, '_>, from: usize) -> 
         || parser
             .wikidot_block_pair_at_head_byte(from)
             .is_some_and(|pair| {
-                pair.kind
-                    == crate::parsing::parser::block_pairs::WikidotBlockKind::Cell
+                pair.kind == crate::parsing::parser::block_pairs::WikidotBlockKind::Cell
             });
     parser.cache_wikidot_cell_closer_reaches_row(from, reaches);
     reaches
@@ -3195,10 +3194,7 @@ fn parse_cell<'r, 't>(
                     body_source,
                 );
                 restore_nested_table_cell_seams(&mut elements, body_source);
-                restore_nested_table_cell_text_seam_breaks(
-                    &mut elements,
-                    body_source,
-                );
+                restore_nested_table_cell_text_seam_breaks(&mut elements, body_source);
             }
             relocate_nested_failed_table_cell_residual(&mut elements);
             lift_triple_nested_table_stray_closer(&mut elements);

@@ -1065,4 +1065,57 @@ mod tests {
         }])]);
         assert!(explicit_list_element_deflist_dissolves_lead(&anchored));
     }
+
+    fn loose_item_element(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        let mut attributes = AttributeMap::new();
+        attributes.insert("style", std::borrow::Cow::Borrowed("list-style: none"));
+        ListItem::Elements {
+            attributes,
+            elements,
+        }
+    }
+
+    #[test]
+    fn begins_with_loose_item_predicates() {
+        assert!(!explicit_list_begins_with_loose_item(&Elements::None));
+        assert!(!explicit_list_begins_with_loose_item(&Elements::Single(
+            Element::LineBreak
+        )));
+        assert!(!explicit_list_begins_with_loose_item(&Elements::Multiple(
+            vec![Element::LineBreak]
+        )));
+        let sub_first = explicit_list_element(vec![ListItem::SubList {
+            element: Box::new(div_container()),
+        }]);
+        assert!(!explicit_list_begins_with_loose_item(&Elements::Single(
+            sub_first
+        )));
+        let plain_first = explicit_list_element(vec![item_element(vec![Element::Text(
+            std::borrow::Cow::Borrowed("a"),
+        )])]);
+        assert!(!explicit_list_begins_with_loose_item(&Elements::Single(
+            plain_first
+        )));
+        let empty_loose =
+            explicit_list_element(vec![loose_item_element(vec![Element::LineBreak])]);
+        assert!(!explicit_list_begins_with_loose_item(&Elements::Single(
+            empty_loose
+        )));
+        let loose = explicit_list_element(vec![loose_item_element(vec![Element::Text(
+            std::borrow::Cow::Borrowed("plain"),
+        )])]);
+        assert!(explicit_list_begins_with_loose_item(&Elements::Single(
+            loose
+        )));
+        let loose_multiple =
+            explicit_list_element(vec![loose_item_element(vec![Element::Text(
+                std::borrow::Cow::Borrowed("plain"),
+            )])]);
+        assert!(explicit_list_begins_with_loose_item(&Elements::Multiple(
+            vec![
+                Element::Text(std::borrow::Cow::Borrowed("intro")),
+                loose_multiple,
+            ]
+        )));
+    }
 }

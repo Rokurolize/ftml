@@ -3900,4 +3900,24 @@ mod tests {
             Element::LineBreak,
         ]));
     }
+
+    #[test]
+    fn current_run_is_plain_prose_shapes() {
+        let mut stack = ParagraphStack::new_wikidot();
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("intro")];
+        assert!(stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("line one"), Element::LineBreak, text!("line two")];
+        assert!(stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("   ")];
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("a **bold** lead")];
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("[bracket lead")];
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("intro"), Element::Raw(cow!("x"))];
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![Element::LineBreak];
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+    }
 }

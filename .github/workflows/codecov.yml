@@ -165,6 +165,10 @@ jobs:
           INGEST_STATE: ${{ steps.codecov-report.outputs.ingest_state || 'unavailable' }}
         run: |
           set -uo pipefail
+          if [ -z "${EVENT_CLASS}" ]; then
+            echo "Coverage upload classification unavailable; an earlier step already determined this job's result."
+            exit 0
+          fi
           if [ "${EVENT_CLASS}" = "dependabot_pull_request" ]; then
             if [ "${UPLOAD_OUTCOME}" != "success" ] || [ "${INGEST_STATE}" != "ingested" ]; then
               echo "::warning title=Coverage upload unauthenticated::The tokenless upload for this Dependabot pull request was not ingested by Codecov. GitHub withholds Actions secrets from Dependabot runs, so the credential expectation for this event class is tokenless and this state does not fail the job. It is distinct from both success and failure; remediation is an owner decision in Codecov organization settings (allow Codecov to receive reports without a repository token), a Dependabot secret, or accepting Dependabot coverage from the trusted run that follows the merge."

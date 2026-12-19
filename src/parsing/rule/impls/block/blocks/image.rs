@@ -118,19 +118,14 @@ fn parse_fn<'r, 't>(
         let head_end = parser.current().span.start;
         let head_text = &parser.full_text().inner()[opener_start..head_end];
         match scan_wikidot_crossline_raws(head_text) {
-            CrosslineRawScan::NonEmptyRaw => {
+            CrosslineRawScan::NonEmptyRaw | CrosslineRawScan::Flattened(_) => {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
-            CrosslineRawScan::Flattened(flattened_head) => {
-                if !crate::wikidot_raw_escape::raw_escapes(&flattened_head).is_empty() {
-                    return Err(parser.make_err(ParseErrorKind::RuleFailed));
-                }
-            }
             CrosslineRawScan::Unchanged => {
-                if parser
-                    .raw_escapes()
-                    .iter()
-                    .any(|escape| escape.start >= opener_start && escape.end <= head_end)
+                if wikidot_head_contains_complete_raw(head_text)
+                    || parser.raw_escapes().iter().any(|escape| {
+                        escape.start >= opener_start && escape.end <= head_end
+                    })
                 {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
@@ -299,6 +294,10 @@ fn scan_wikidot_crossline_raws(text: &str) -> CrosslineRawScan {
     }
 }
 
+fn wikidot_head_contains_complete_raw(text: &str) -> bool {
+    !crate::wikidot_raw_escape::raw_escapes(text).is_empty() || text.contains("@@@@")
+}
+
 fn raw_image_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Option<(Cow<'t, str>, Arguments<'t>)>
@@ -349,9 +348,15 @@ where
     }
     parser.step().ok()?;
 
-    let (source, attribute_text) = match head.find(' ') {
-        Some(index) => (&head[..index], &head[index + 1..]),
-        None => (head, ""),
+    let lead = raw_head.trim_start();
+    let (source, attribute_text) = match lead.find(' ') {
+        Some(index) if lead[..index].ends_with('\n') => {
+            (&lead[..index], &lead[index + 1..])
+        }
+        _ => match head.find(' ') {
+            Some(index) => (&head[..index], &head[index + 1..]),
+            None => (head, ""),
+        },
     };
     let mut arguments = Arguments::new();
     parse_raw_image_attributes(attribute_text, &mut arguments);
@@ -639,11 +644,14 @@ fn last_wikidot_image_path_segment(source: &str) -> &str {
 fn default_wikidot_attachment_size(file: &str) -> Option<ImageSize> {
     const ORIGINAL_DISPLAY_EXTENSIONS: [&str; 3] = ["png", "jpg", "gif"];
 
-    let displays_original = file.rsplit_once('.').is_some_and(|(_, extension)| {
-        ORIGINAL_DISPLAY_EXTENSIONS
-            .iter()
-            .any(|original| extension.eq_ignore_ascii_case(original))
-    });
+    let displays_original =
+        file.trim_end()
+            .rsplit_once('.')
+            .is_some_and(|(_, extension)| {
+                ORIGINAL_DISPLAY_EXTENSIONS
+                    .iter()
+                    .any(|original| extension.eq_ignore_ascii_case(original))
+            });
     (!displays_original).then_some(ImageSize::Medium)
 }
 

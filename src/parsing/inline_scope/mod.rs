@@ -3062,6 +3062,47 @@ fn item_pre_list_head_wraps(elements: &[Element<'_>], has_inline_scope: bool) ->
     false
 }
 
+fn code_or_math_stop_verdict(
+    element: &Element<'_>,
+    seen_inline: &mut bool,
+) -> Option<bool> {
+    match element {
+        Element::Code(_) | Element::Math { .. } => Some(*seen_inline),
+        _ if pre_list_flow_block(element).is_some() => Some(false),
+        Element::LineBreak | Element::LineBreaks(_) => None,
+        Element::Text(text) => {
+            if !text.trim().is_empty() {
+                *seen_inline = true;
+            }
+            None
+        }
+        _ => {
+            let mut verdict = None;
+            visit_children(element, &mut |children| {
+                for child in children {
+                    if verdict.is_none()
+                        && let Some(result) =
+                            code_or_math_stop_verdict(child, seen_inline)
+                    {
+                        verdict = Some(result);
+                    }
+                }
+            });
+            verdict
+        }
+    }
+}
+
+fn item_text_precedes_code_or_math(elements: &[Element<'_>]) -> bool {
+    let mut seen_inline = false;
+    for element in elements {
+        if let Some(verdict) = code_or_math_stop_verdict(element, &mut seen_inline) {
+            return verdict;
+        }
+    }
+    false
+}
+
 /// Whether live wraps the pre-list run of a crossed, rejected format pair
 /// in a paragraph: an item either opens with an align flow block, opens an
 /// inline-visible run before its first flow block, or opens a blockquote
@@ -3090,6 +3131,12 @@ fn crossed_pre_list_head_should_wrap(list: &Element<'_>, has_inline_scope: bool)
             }
         })
     {
+        return true;
+    }
+    if items.iter().any(|item| match item {
+        ListItem::Elements { elements, .. } => item_text_precedes_code_or_math(elements),
+        ListItem::SubList { .. } => false,
+    }) {
         return true;
     }
     items.iter().any(|item| match item {
@@ -3523,6 +3570,29 @@ fn apply_second_list_sptail_gates<'t>(
     }
 }
 
+fn spanning_anchor_for_paragraph<'t>(
+    active: &ActiveScopes<'t>,
+    elements: &[Element<'t>],
+) -> Option<(usize, ScopeWrapper<'t>)> {
+    let position = active.anchor_position()?;
+    if active.scope_is_scored(position) {
+        return None;
+    }
+    let scope = &active.scopes[position];
+    if elements.iter().any(|element| {
+        matches!(
+            element,
+            Element::Partial(
+                PartialElement::InlineAnchorOpen(..)
+                    | PartialElement::InlineAnchorClose(_)
+            )
+        )
+    }) {
+        return None;
+    }
+    Some((scope.origin, scope.wrapper.clone()))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn lower_root_paragraph_element<'t>(
     state: &mut RootSequenceState<'t>,
@@ -3683,6 +3753,7 @@ fn lower_root_paragraph_element<'t>(
                     ContainerType::Header(_)
                         | ContainerType::Blockquote
                         | ContainerType::Align(_)
+                        | ContainerType::Div
                         | ContainerType::Note
                 )
         );
@@ -3755,6 +3826,7 @@ fn lower_root_paragraph_element<'t>(
         && next_element.is_some_and(is_wikidot_aligned_image);
     active.leading_space_moves_out = false;
     let had_elements = !container.elements().is_empty();
+    let spanning_anchor = spanning_anchor_for_paragraph(active, container.elements());
     let effects = lower_sequence(
         container.elements_mut(),
         valid,
@@ -3775,6 +3847,15 @@ fn lower_root_paragraph_element<'t>(
         },
     );
     active.pend_all();
+    if let Some((_, wrapper)) = spanning_anchor
+        && container.elements().is_empty()
+    {
+        container
+            .elements_mut()
+            .push(wrapper.wrap(vec![Element::Partial(
+                PartialElement::WikidotEmptyInlineOwner,
+            )]));
+    }
     let is_centered_paragraph = paragraph_attributes.get().contains_key("style");
     let scored_anchor_empty_before_div = !effects.scored_span_closed_anywhere
         && matches!(
@@ -9487,9 +9568,10 @@ fn vanished_block(element: &Element) -> bool {
         // (an empty open `<ul>`), not a vanished block (LT46 s-family).
         Element::List {
             items,
+            attributes,
             wikidot_unclosed,
             ..
-        } => items.is_empty() && !wikidot_unclosed,
+        } => items.is_empty() && !wikidot_unclosed && attributes.is_effectively_empty(),
         _ => false,
     }
 }

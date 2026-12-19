@@ -3924,6 +3924,7 @@ where
         let mut tail_terminator: Option<usize> = None;
         let mut tail_region_end: Option<usize> = None;
         let mut tail_has_content = false;
+        let mut tail_blank_before_list_close = false;
 
         macro_rules! pop_through {
             ($index:expr) => {{
@@ -4054,6 +4055,9 @@ where
                     Token::ParagraphBreak => {
                         if tail_pending_list && tail_list_close.is_some() {
                             tail_br_blanks.push(pos);
+                        }
+                        if tail_list_close.is_none() && !tail_has_content {
+                            tail_blank_before_list_close = true;
                         }
                         if scan.step().is_err() {
                             break;
@@ -4311,10 +4315,16 @@ where
                                     stack_kind == frame
                                 }
                             };
-                            if let Some(index) =
-                                stack.iter().rposition(|(stack_kind, _, _)| {
-                                    frame_matches(*stack_kind)
-                                })
+                            let pair_head_before_region =
+                                matches!(frame, CrossFrame::Coll)
+                                    && self
+                                        .wikidot_block_pair_at_closer_byte(close_pos)
+                                        .is_some_and(|pair| pair.head_byte < scan_start);
+                            if !pair_head_before_region
+                                && let Some(index) =
+                                    stack.iter().rposition(|(stack_kind, _, _)| {
+                                        frame_matches(*stack_kind)
+                                    })
                             {
                                 let open_byte = stack[index].1;
                                 let crossed = li_events
@@ -4417,6 +4427,7 @@ where
                     tail_br_blanks,
                     tail_terminator,
                     tail_has_content,
+                    tail_blank_before_list_close,
                 });
             return;
         }
@@ -4435,6 +4446,7 @@ where
                 tail_br_blanks: Vec::new(),
                 tail_terminator: None,
                 tail_has_content: false,
+                tail_blank_before_list_close: false,
             });
     }
 
@@ -4688,6 +4700,16 @@ where
             .wikidot_li_cross_scan
             .as_ref()
             .is_some_and(|scan| scan.tail_has_content)
+    }
+
+    pub(crate) fn wikidot_li_cross_tail_blank_before_list_close(&self) -> bool {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_li_cross_scan
+            .as_ref()
+            .is_some_and(|scan| scan.tail_blank_before_list_close)
     }
 
     pub(crate) fn wikidot_li_cross_clear(&self) {

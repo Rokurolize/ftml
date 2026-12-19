@@ -55,7 +55,7 @@ fn wikidot_refcorr365_inline_scope_parity_part3() {
         (
             "refcorr365-ds25",
             "[[ul]][[li]]x\n|| z ||\n[[/li]][[/ul]]\n[[/div]]\n\n[reader@example.org [[$pts$]]]",
-            "<ul>\n<li>x<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n[[/div]]<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�51�</span></p>",
+            "<ul>\n<li>x<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n[[/div]]\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�51�</span></p>",
         ),
         (
             "refcorr365-ds26",

@@ -512,3 +512,67 @@ fn refcorr359_literal_table_lead_wraps_before_scored_list() {
         "[[table]]<ul>\n<li>a<br />\n<dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n</li>\n</ul>\n[[/table]]",
     );
 }
+
+#[test]
+fn refcorr365_scored_table_tail_swallow_stays_within_the_owning_list() {
+    assert_eq!(
+        render_wikidot(
+            "[[ul_]]\n[[li]]one\n|| A ||\n[[/li]]\n[[/ul]]\n\nMiddle paragraph.\n\n[[ul_]]\n[[li]]two\n|| B ||[[/ul]]\n\nFinal paragraph."
+        ),
+        "<ul>\n<li>one<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>A</td>\n</tr>\n</table></li>\n</ul>\nMiddle paragraph.<ul>\n<li style=\"list-style: none\">[[li]]two<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>B</td>\n</tr>\n</table>\n",
+    );
+    assert_eq!(
+        render_wikidot("[[ul_]][[li]]x\n|| h ||[[/ul]]\n\n+ Heading"),
+        "<ul>\n<li style=\"list-style: none\">[[li]]x<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>h</td>\n</tr>\n</table></li>\n</ul><h1 id=\"toc0\"><span>Heading</span></h1>",
+    );
+}
+
+#[test]
+fn refcorr365_mid_list_table_tail_keeps_enclosing_sibling() {
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]outer1\n[[ul]]\n[[li]]inner\n|| 1 || 2 ||\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
+        ),
+        "<ul>\n<li>outer1<br />\n\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}32\u{fffd}</span>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]outer1\n[[ul]]\n[[li]]inner\n|| z ||\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
+        ),
+        "<ul>\n<li>outer1<br />\n\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}12\u{fffd}</span>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]outer1\n[[ul]]\n[[li]]inner\n|| z ||\n\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
+        ),
+        "<ul>\n<li>outer1<br />\n\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}12\u{fffd}</span>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]outer1\n[[ul_]]\n[[li]]inner\n|| z ||\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
+        ),
+        "<ul>\n<li>outer1\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}12\u{fffd}</span>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]outer1\n[[ul_]]\n[[li]]inner\n|| z ||\n\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
+        ),
+        "<ul>\n<li>outer1\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}12\u{fffd}</span>",
+    );
+}
+
+#[test]
+fn refcorr352_crossed_bold_head_wraps_before_code_or_math_item() {
+    assert_eq!(
+        render_wikidot(
+            "**[[ul]]\n[[li]]\nalpha\n\n[[code]]\nbody\n[[/code]]\n[[/li]]\n[[/ul]]**",
+        ),
+        "<p>**</p><ul>\n<li>alpha<div class=\"code\">\n<pre><code>body</code></pre></div><br /></li>\n</ul>\n**",
+    );
+    assert_eq!(
+        render_wikidot(
+            "**[[ul]]\n[[li]]\nalpha\n\n[[math]]\nbody\n[[/math]]\n[[/li]]\n[[/ul]]**",
+        ),
+        "<p>**</p><ul>\n<li>alpha<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} body \\end{equation}</div></li>\n</ul>\n**",
+    );
+}

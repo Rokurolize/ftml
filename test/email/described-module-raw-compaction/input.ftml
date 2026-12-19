@@ -1,0 +1,7 @@
+[[module EchoBox]]
+
+@@a @<one>@ b@@
+
+[[/module]]
+
+[reader@example.org @@pre@@ @<post>@]

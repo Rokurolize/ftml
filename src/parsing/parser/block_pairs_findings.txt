@@ -228,3 +228,7 @@ corpus-test/div/refcorr365-crossed-div-folded-li-table-tail/input.ftml	Div@0..10
 corpus-test/div/refcorr365-crossed-div-folded-li-table-tail/input.ftml	Div@0..165 descent-only
 corpus-test/div/refcorr365-crossed-div-li-table-tail/input.ftml	Div@0..29 scan-only
 corpus-test/div/refcorr365-crossed-div-li-table-tail/input.ftml	Div@0..61 descent-only
+corpus-test/table/advanced-stray-table-close-before-nested/input.ftml	Row@93..126 descent-only
+corpus-test/table/advanced-stray-table-close-before-nested/input.ftml	Cell@100..118 descent-only
+corpus-test/table/advanced-stray-close-nested-then-row/input.ftml	Row@93..126 descent-only
+corpus-test/table/advanced-stray-close-nested-then-row/input.ftml	Cell@100..118 descent-only

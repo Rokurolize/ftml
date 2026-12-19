@@ -349,6 +349,65 @@ fn wikidot_gap_ends_with_cell_row_close(gap: &str) -> bool {
     ends_ci(before_row, "[[/cell]]") || ends_ci(before_row, "[[/hcell]]")
 }
 
+fn straddle_text_run_only(elements: &[Element<'_>]) -> bool {
+    elements
+        .iter()
+        .all(|element| matches!(element, Element::Text(_) | Element::LineBreak))
+}
+
+fn straddle_closer_run_only(elements: &[Element<'_>]) -> bool {
+    elements
+        .iter()
+        .all(|element| matches!(element, Element::Text(_)))
+        && {
+            let mut text = String::new();
+            for element in elements {
+                text.push_str(
+                    &straddle_tail_text(element).expect("closer elements are text"),
+                );
+            }
+            text.chars()
+                .filter(|character| !character.is_whitespace())
+                .collect::<String>()
+                .eq_ignore_ascii_case("[[/cell]][[/row]]")
+        }
+}
+
+fn supported_straddle_table_split(elements: &[Element<'_>]) -> Option<Table<'static>> {
+    let (table_pos, table) =
+        elements
+            .iter()
+            .enumerate()
+            .find_map(|(pos, element)| match element {
+                Element::Table(table) if straddle_table_shape_ok(table) => {
+                    Some((pos, table))
+                }
+                _ => None,
+            })?;
+    (straddle_text_run_only(&elements[..table_pos])
+        && straddle_closer_run_only(&elements[table_pos + 1..]))
+    .then(|| table.to_owned())
+}
+
+fn straddle_row_split_region(
+    parser: &Parser<'_, '_>,
+    row_spans: &[(usize, usize)],
+    row_count: usize,
+    table_source_span: Option<(usize, usize)>,
+) -> Option<(String, String)> {
+    let source = parser.full_text().inner();
+    table_source_span.and_then(|(_, table_end)| {
+        let start = row_spans.get(row_count.saturating_sub(1))?.1;
+        let end = row_spans
+            .get(row_count)
+            .map(|span| span.0)
+            .unwrap_or(table_end);
+        let slice = source.get(start..end)?;
+        split_gap_at_table_opener(slice)
+            .map(|(foster_text, opener)| (foster_text.to_owned(), opener.to_owned()))
+    })
+}
+
 fn extract_table_rows<'r, 't>(
     parser: &Parser<'r, 't>,
     elements: Vec<Element<'t>>,
@@ -366,11 +425,48 @@ fn extract_table_rows<'r, 't>(
     let mut straddle_tail: Vec<Element<'t>> = Vec::new();
     let mut pending_nested_row_closes = 0usize;
     let mut after_seam = false;
+    let mut split_ejected_rows: Vec<TableRow<'t>> = Vec::new();
 
     for element in elements {
         let was_seam = after_seam;
         after_seam = false;
         match element {
+            Element::Partial(PartialElement::TableRow(row))
+                if legacy
+                    && pending_nested_row_closes == 0
+                    && !straddle_tail.is_empty()
+                    && !rows.is_empty()
+                    && post_table_ejected.is_some()
+                    && supported_straddle_table_split(&straddle_tail).is_some()
+                    && straddle_row_split_region(
+                        parser,
+                        row_spans,
+                        rows.len(),
+                        table_source_span,
+                    )
+                    .is_some() =>
+            {
+                let (foster_text, opener_text) = straddle_row_split_region(
+                    parser,
+                    row_spans,
+                    rows.len(),
+                    table_source_span,
+                )
+                .expect("shape checked in guard");
+                let nested = supported_straddle_table_split(&straddle_tail)
+                    .expect("shape checked in guard");
+                let mangled = mangle_straddle_nested_table(nested, &opener_text);
+                straddle_tail.clear();
+                foster.extend(text_gap_elements(&foster_text));
+                foster_has_inter_row = true;
+                post_table_ejected
+                    .as_deref_mut()
+                    .expect("checked in guard")
+                    .push(Element::Table(mangled));
+                split_ejected_rows.push(row);
+                post_row_foster_start = foster.len();
+            }
+
             Element::Partial(PartialElement::TableRow(row)) => {
                 if pending_nested_row_closes > 0 {
                     let closes = count_leading_row_closers(&straddle_tail);
@@ -527,7 +623,31 @@ fn extract_table_rows<'r, 't>(
                         })
                         .or(preceding_source);
                     trim_inter_row_gap(&mut straddle_tail);
-                    if let Some(gap) = gap_source
+                    let mut split_handled = false;
+                    if post_table_ejected.is_some()
+                        && let Some(gap) = gap_source
+                        && let Some(nested) =
+                            supported_straddle_table_split(&straddle_tail)
+                        && let Some((foster_text, opener_text)) =
+                            split_gap_at_table_opener(gap)
+                    {
+                        let mangled = mangle_straddle_nested_table(nested, opener_text);
+                        residuals.clear();
+                        foster.truncate(post_row_foster_start);
+                        push_wikidot_trailing_gap_lines(
+                            foster_text,
+                            &mut foster,
+                            &mut foster_has_inter_row,
+                            None,
+                        );
+                        post_table_ejected
+                            .as_deref_mut()
+                            .expect("checked above")
+                            .push(Element::Table(mangled));
+                        split_handled = true;
+                    }
+                    if split_handled {
+                    } else if let Some(gap) = gap_source
                         && !parser.in_wikidot_advanced_table_cell_body()
                         && (is_trailing_cell_row_closers(gap, table_preceding_source)
                             || split_nested_failed_table_trailing_gap(gap).is_some())
@@ -568,7 +688,7 @@ fn extract_table_rows<'r, 't>(
                         );
                         let tail_trimmed = post_tail.trim_matches(['\n', '\r']);
                         if !tail_trimmed.is_empty()
-                            && let Some(ejected) = post_table_ejected
+                            && let Some(ejected) = post_table_ejected.as_deref_mut()
                         {
                             ejected.push(Element::Text(Cow::Owned(format!(
                                 "\n{tail_trimmed}"
@@ -607,7 +727,7 @@ fn extract_table_rows<'r, 't>(
                             }
                             let tail_trimmed = closer_tail.trim_matches(['\n', '\r']);
                             if !tail_trimmed.is_empty()
-                                && let Some(ejected) = post_table_ejected
+                                && let Some(ejected) = post_table_ejected.as_deref_mut()
                             {
                                 ejected.push(Element::Text(Cow::Owned(format!(
                                     "\n{tail_trimmed}"
@@ -661,6 +781,15 @@ fn extract_table_rows<'r, 't>(
         && !matches!(foster.last(), None | Some(Element::Text(_)))
     {
         foster.push(Element::Text(Cow::Borrowed("\n")));
+    }
+    if !split_ejected_rows.is_empty()
+        && let Some(ejected) = post_table_ejected
+    {
+        ejected.push(Element::Table(Table {
+            table_type: TableType::Advanced,
+            attributes: AttributeMap::new(),
+            rows: std::mem::take(&mut split_ejected_rows),
+        }));
     }
 
     Ok((rows, residuals, foster))
@@ -761,7 +890,18 @@ fn legacy_some_cell_closer_reaches_row(parser: &Parser<'_, '_>, from: usize) -> 
     if let Some(reaches) = parser.wikidot_cell_closer_reaches_row(from) {
         return reaches;
     }
-    let reaches = legacy_some_cell_closer_reaches_row_uncached(parser, from);
+    let reaches = legacy_some_cell_closer_reaches_row_uncached(parser, from)
+        || parser
+            .wikidot_block_pair_at_head_byte(from)
+            .is_some_and(|pair| {
+                pair.kind == crate::parsing::parser::block_pairs::WikidotBlockKind::Cell
+                    && !cell_closer_on_line_block(parser, pair.closer_byte, from)
+                    && !cell_closer_on_native_table_row_line(
+                        parser,
+                        pair.closer_byte,
+                        from,
+                    )
+            });
     parser.cache_wikidot_cell_closer_reaches_row(from, reaches);
     reaches
 }
@@ -1590,7 +1730,8 @@ where
     {
         let before = parser.current().span.start;
         let mut candidate = parser.clone();
-        if let Ok(step) = crate::parsing::consume::consume(&mut candidate)
+        let consume_result = crate::parsing::consume::consume(&mut candidate);
+        if let Ok(step) = consume_result
             && candidate.current().span.start <= target_close_byte
             && candidate.current().span.start > before
         {
@@ -2066,7 +2207,14 @@ fn parse_table_inner<'r, 't>(
         if fused_close {
             elements.push(text!("]"));
         }
-        elements.extend(post_table_ejected);
+        for ejected in post_table_ejected {
+            if matches!(ejected, Element::Table(_))
+                && matches!(elements.last(), Some(Element::Table(_)))
+            {
+                elements.push(Element::Text(Cow::Borrowed("\n")));
+            }
+            elements.push(ejected);
+        }
         ok!(false; Elements::Multiple(elements), errors)
     }
 }
@@ -3087,9 +3235,13 @@ fn parse_cell<'r, 't>(
                     body_source,
                 );
                 restore_nested_table_cell_seams(&mut elements, body_source);
+                restore_nested_table_cell_text_seam_breaks(&mut elements, body_source);
             }
             relocate_nested_failed_table_cell_residual(&mut elements);
             lift_triple_nested_table_stray_closer(&mut elements);
+            if nested_stray_outer_closer.is_none() {
+                repair_nested_table_foster_trailing_closers(&mut elements);
+            }
             if let Some(outer_closer) = nested_stray_outer_closer {
                 append_nested_table_stray_outer_closer(&mut elements, outer_closer);
             }

@@ -574,24 +574,25 @@ fn dissolve_deflist_trailing_paragraph_in_item(elements: &mut Vec<Element<'_>>) 
     if elements.len() < 2 {
         return;
     }
-    let Some(Element::Container(container)) = elements.last() else {
-        return;
-    };
-    if container.ctype() != ContainerType::Paragraph
-        || container.has_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH)
-        || wikidot_paragraph_is_lone_block_close(container.elements())
-    {
-        return;
-    }
     if !matches!(
         elements.get(elements.len() - 2),
         Some(Element::DefinitionList(_))
     ) {
         return;
     }
-    if let Some(Element::Container(container)) = elements.pop() {
-        elements.extend(Vec::from(container));
+    let element = elements.remove(elements.len() - 1);
+    let Element::Container(container) = element else {
+        elements.push(element);
+        return;
+    };
+    if container.ctype() != ContainerType::Paragraph
+        || container.has_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH)
+        || wikidot_paragraph_is_lone_block_close(container.elements())
+    {
+        elements.push(Element::Container(container));
+        return;
     }
+    elements.extend(Vec::from(container));
 }
 
 fn wikidot_paragraph_is_lone_block_close(elements: &[Element<'_>]) -> bool {

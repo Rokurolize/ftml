@@ -8836,7 +8836,8 @@ where
                 return Ok(());
             }
 
-            if !self.discarding_hidden_body()
+            if block_rule.is_list_rule()
+                && !self.discarding_hidden_body()
                 && self.at_enclosing_flat_pair_closer(body_start_byte)
             {
                 return Ok(());

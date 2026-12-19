@@ -556,35 +556,25 @@ fn add_wikidot_midline_list_trailing_break(elements: &mut Vec<Element<'_>>, text
     if *ltype != ListType::Bullet || elements.len() < 2 {
         return;
     }
-    if !matches!(elements[elements.len() - 2], Element::Text(_)) {
+    if !matches!(elements.get(elements.len() - 2), Some(Element::Text(_))) {
         return;
     }
-    if !wikidot_text_ends_with_midline_unscored_list(text, 1) {
+    if !wikidot_text_ends_with_midline_unscored_list(text) {
         return;
     }
     elements.push(Element::LineBreak);
 }
 
-fn wikidot_text_ends_with_midline_unscored_list(text: &str, run_len: usize) -> bool {
+fn wikidot_text_ends_with_midline_unscored_list(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut end = bytes.len();
     while end > 0 && bytes[end - 1].is_ascii_whitespace() {
         end -= 1;
     }
-    let mut segments: Vec<(usize, usize, bool)> = Vec::new();
-    for _ in 0..run_len {
-        let Some((opener_start, closer_end, scored)) =
-            wikidot_list_segment_ending_at(bytes, end)
-        else {
-            return false;
-        };
-        segments.push((opener_start, closer_end, scored));
-        end = opener_start;
-        while end > 0 && bytes[end - 1].is_ascii_whitespace() {
-            end -= 1;
-        }
-    }
-    let (opener_start, _, scored) = segments[segments.len() - 1];
+    let Some((opener_start, _, scored)) = wikidot_list_segment_ending_at(bytes, end)
+    else {
+        return false;
+    };
     if scored {
         return false;
     }
@@ -721,10 +711,7 @@ fn wikidot_list_segment_ending_at(
     }
 }
 
-fn wikidot_bracket_token_before<'a>(
-    bytes: &'a [u8],
-    limit: usize,
-) -> Option<(usize, &'a str)> {
+fn wikidot_bracket_token_before(bytes: &[u8], limit: usize) -> Option<(usize, &str)> {
     if limit < 4 {
         return None;
     }
@@ -3200,37 +3187,29 @@ mod deflist_span_tests {
     #[test]
     fn midline_unscored_list_detection() {
         assert!(wikidot_text_ends_with_midline_unscored_list(
-            "before [[ul]]a[[/ul]]",
-            1
+            "before [[ul]]a[[/ul]]"
         ));
         assert!(!wikidot_text_ends_with_midline_unscored_list(
-            "before [[ul_]]a[[/ul]]",
-            1
+            "before [[ul_]]a[[/ul]]"
         ));
         assert!(!wikidot_text_ends_with_midline_unscored_list(
-            "[[ul]]a[[/ul]]",
-            1
+            "[[ul]]a[[/ul]]"
         ));
         assert!(!wikidot_text_ends_with_midline_unscored_list(
-            "\n[[ul]]a[[/ul]]",
-            1
+            "\n[[ul]]a[[/ul]]"
         ));
-        assert!(!wikidot_text_ends_with_midline_unscored_list("no list", 1));
+        assert!(!wikidot_text_ends_with_midline_unscored_list("no list"));
         assert!(!wikidot_text_ends_with_midline_unscored_list(
-            "x\ny [[ol]]a[[/ol]]",
-            1
+            "x\ny [[ol]]a[[/ol]]"
         ));
         assert!(!wikidot_text_ends_with_midline_unscored_list(
-            "> [[ol]]\nx\n[[/ol]]",
-            1
+            "> [[ol]]\nx\n[[/ol]]"
         ));
         assert!(!wikidot_text_ends_with_midline_unscored_list(
-            "> [[ul]]\nx\n[[/ul]]",
-            1
+            "> [[ul]]\nx\n[[/ul]]"
         ));
         assert!(wikidot_text_ends_with_midline_unscored_list(
-            "x\ny [[ul]]a[[/ul]]",
-            1
+            "x\ny [[ul]]a[[/ul]]"
         ));
     }
 

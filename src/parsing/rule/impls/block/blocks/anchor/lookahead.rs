@@ -48,8 +48,8 @@ pub(super) fn wikidot_preceded_by_underscore_break(
     }
     let bytes = trimmed.as_bytes();
     bytes.len() >= 2
-        && bytes[bytes.len() - 1] == b'_'
-        && matches!(bytes[bytes.len() - 2], b' ' | b'\t')
+        && bytes.last().copied() == Some(b'_')
+        && matches!(bytes.iter().rev().nth(1).copied(), Some(b' ' | b'\t'))
 }
 
 pub(super) fn wikidot_matching_anchor_close_start(
@@ -453,9 +453,9 @@ fn wikidot_classify_scored_anchor_nested_scored_split(
             return None;
         }
     }
-    let mut needs_split = openers[..openers.len() - 1]
-        .iter()
-        .any(|&(_, _, is_scored)| !is_scored);
+    let mut needs_split = openers
+        .split_last()
+        .is_some_and(|(_, init)| init.iter().any(|&(_, _, is_scored)| !is_scored));
     let mut tail_ends_with_block = false;
     for ci in 0..openers.len() {
         let tail = &source[closers[ci].1..closers[ci + 1].0];
@@ -659,7 +659,9 @@ pub(super) fn wikidot_classify_unscored_anchor_nested_scored_split(
         }
     }
     let outer_close_end = closers.last()?.1;
-    let last_tail = &source[closers[openers.len() - 1].1..closers[openers.len()].0];
+    let inner_close_end = closers.get(openers.len().saturating_sub(1))?.1;
+    let outer_close_start = closers.get(openers.len())?.0;
+    let last_tail = &source[inner_close_end..outer_close_start];
     let innermost_scored_block_tail =
         openers.last().is_some_and(|&(_, _, is_scored)| is_scored)
             && (wikidot_span_ends_with_block_line(last_tail)

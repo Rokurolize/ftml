@@ -100,7 +100,11 @@ pub(super) fn wikidot_any_enclosing_explicit_list_is_upper(
 pub(super) fn wikidot_enclosing_explicit_list_is_upper(parser: &Parser<'_, '_>) -> bool {
     let cursor = parser.shared.store.cursor.borrow();
     let stack = &cursor.wikidot_explicit_list_upper_stack;
-    stack.len() > 1 && stack[..stack.len() - 1].iter().any(|&upper| upper)
+    stack.len() > 1
+        && stack
+            .iter()
+            .take(stack.len().saturating_sub(1))
+            .any(|&upper| upper)
 }
 
 pub(super) fn wikidot_after_scored_close_has_single_nl_prose(after_list: &str) -> bool {

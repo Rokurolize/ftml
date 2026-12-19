@@ -26,6 +26,7 @@ mod prelude {
 }
 
 pub mod debug;
+pub(crate) mod email;
 pub mod null;
 pub mod text;
 
@@ -74,7 +75,9 @@ mod stack_tests {
     use super::Render;
     use crate::data::PageInfo;
     use crate::layout::Layout;
-    use crate::render::{html::HtmlRender, text::TextRender};
+    #[cfg(feature = "html")]
+    use crate::render::html::HtmlRender;
+    use crate::render::text::TextRender;
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{AttributeMap, Container, ContainerType, Element, SyntaxTree};
     use std::borrow::Cow;
@@ -103,10 +106,13 @@ mod stack_tests {
                 .name("ftml-small-render-caller".to_owned())
                 .stack_size(256 * 1024)
                 .spawn_scoped(scope, || {
-                    let html = HtmlRender.render(&tree, &page_info, &settings).body;
+                    #[cfg(feature = "html")]
+                    {
+                        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+                        assert_eq!(html.matches("<div>").count(), DEPTH);
+                        assert!(html.ends_with(&"</div>".repeat(DEPTH)), "{html}");
+                    }
                     let text = TextRender.render(&tree, &page_info, &settings);
-                    assert_eq!(html.matches("<div>").count(), DEPTH);
-                    assert!(html.ends_with(&"</div>".repeat(DEPTH)), "{html}");
                     assert_eq!(text, "X");
                 })
                 .expect("start small caller stack")

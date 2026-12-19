@@ -693,7 +693,14 @@ fn assemble_explicit_list_items<'r, 't>(
                     literal_elements.insert(0, Element::LineBreak);
                 }
                 if wikidot
-                    && let ListItem::Elements { elements, .. } = &mut list_item
+                    && let ListItem::Elements {
+                        elements,
+                        attributes,
+                    } = &mut list_item
+                    && attributes
+                        .get()
+                        .get("style")
+                        .is_some_and(|style| style.starts_with("list-style: none"))
                     && let [
                         Element::Text(_),
                         Element::Container(quote),

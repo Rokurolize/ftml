@@ -2750,7 +2750,7 @@ fn wrap_wikidot_center_owned_div_close_trailer<'t>(elements: &mut Vec<Element<'t
 }
 
 fn unwrap_wikidot_literal_div_lead_before_eof_list(
-    elements: &mut Vec<Element<'_>>,
+    elements: &mut [Element<'_>],
     text: &str,
 ) {
     let trimmed = text.trim_end();

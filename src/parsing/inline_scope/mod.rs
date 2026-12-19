@@ -4344,6 +4344,13 @@ fn lower_root_sequence<'t>(
             flushed: pending_flush.flushed,
         };
         apply_second_list_sptail_gates(&mut state, active, &element, &ev);
+        if row_suffix_paragraph_follows_foster(&element, &state.output, active) {
+            let Element::Container(container) = &mut element else {
+                unreachable!("row suffix candidate checked above");
+            };
+            state.pending.extend(mem::take(container.elements_mut()));
+            continue;
+        }
         if let Element::Container(container) = &mut element
             && container.ctype() == ContainerType::Paragraph
         {
@@ -4995,6 +5002,98 @@ fn emit_align_led_loose_opener_breaks<'t>(
     }
 }
 
+fn fostered_note_segment_before_div<'t>(
+    output: &[Element<'t>],
+    next: Option<&Element<'t>>,
+    sequence: &[Element<'t>],
+) -> bool {
+    if !matches!(
+        next,
+        Some(Element::Container(container)) if container.ctype() == ContainerType::Div
+    ) {
+        return false;
+    }
+    let Some(Element::Table(table)) = output.last() else {
+        return false;
+    };
+    let table_cells_empty = table.rows.iter().all(|row| {
+        row.cells.iter().all(|cell| {
+            cell.elements.iter().all(|element| {
+                matches!(element, Element::LineBreak | Element::LineBreaks(_))
+                    || matches!(element, Element::Text(text) if text.trim().is_empty())
+            })
+        })
+    });
+    if !table_cells_empty {
+        return false;
+    }
+    let is_scope_run_element = |element: &Element<'t>| {
+        matches!(
+            element,
+            Element::Container(container)
+                if matches!(container.ctype(), ContainerType::Span | ContainerType::Size)
+        )
+    };
+    sequence.iter().any(is_scope_run_element)
+        && sequence.iter().all(|element| {
+            is_scope_run_element(element)
+                || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        })
+}
+
+fn row_suffix_paragraph_follows_foster<'t>(
+    element: &Element<'t>,
+    output: &[Element<'t>],
+    active: &ActiveScopes<'t>,
+) -> bool {
+    let Element::Container(container) = element else {
+        return false;
+    };
+    if container.ctype() != ContainerType::Paragraph
+        || !container.attributes().get().is_empty()
+    {
+        return false;
+    }
+    let children = container.elements();
+    let Some(Element::Text(first)) = children.first() else {
+        return false;
+    };
+    if first.as_ref() != "||" {
+        return false;
+    }
+    if !children[1..].iter().all(|element| {
+        matches!(
+            element,
+            Element::Text(_)
+                | Element::LineBreak
+                | Element::LineBreaks(_)
+                | Element::Partial(_)
+        )
+    }) {
+        return false;
+    }
+    if !active.has_span_or_size_scope() {
+        return false;
+    }
+    output
+        .iter()
+        .rev()
+        .find(|element| {
+            !matches!(
+                element,
+                Element::Container(container)
+                    if matches!(
+                        container.ctype(),
+                        ContainerType::Paragraph
+                            | ContainerType::Div
+                            | ContainerType::Span
+                            | ContainerType::Size
+                    )
+            )
+        })
+        .is_some_and(|element| matches!(element, Element::Table(_)))
+}
+
 fn flush_root_pending<'t>(
     output: &mut Vec<Element<'t>>,
     paragraph_group: &mut Option<ParagraphGroup<'t>>,
@@ -5267,7 +5366,9 @@ fn flush_root_pending<'t>(
             strip_anchor_containers(&mut sequence);
         }
     }
+    let fostered_note_segment = fostered_note_segment_before_div(output, next, &sequence);
     if scope_open_at_start
+        && !fostered_note_segment
         && matches!(
             output.last(),
             Some(

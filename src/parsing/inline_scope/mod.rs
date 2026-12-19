@@ -4317,7 +4317,13 @@ fn lower_root_sequence<'t>(
                     ..
                 }
             );
-        let scan_size_tail = active.has_size_scope();
+        let scan_size_tail = active.has_size_scope()
+            || state.pending.iter().any(|element| {
+                matches!(
+                    element,
+                    Element::Partial(PartialElement::InlineSizeOpen(..))
+                )
+            });
         let pending_scan = (!state.pending.is_empty()
             && (scan_content_tail || scan_size_tail))
             .then(|| scan_pending_tail(state.pending.as_slice()));

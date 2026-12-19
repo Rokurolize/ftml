@@ -85,7 +85,7 @@ fn parse_fn<'r, 't>(
     success_elements(element)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;

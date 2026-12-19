@@ -83,6 +83,7 @@ fn try_consume_fn<'r, 't>(
     ok!(text!(slice))
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_plain_text_collapses_and_trims_ascii_space_runs() {
     use crate::data::PageInfo;

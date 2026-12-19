@@ -22,7 +22,7 @@ mod crossed_tail;
 mod parse;
 mod scored;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests;
 
 use super::element_source_offset;

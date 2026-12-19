@@ -256,8 +256,14 @@ fn check_list_block_head_gates<'r, 't>(
     }
     let greedy_names: &[&str] = if parser.wikidot_li_cross_list_close()
         || (block_rule.is_list_container()
-            && (parser.wikidot_li_pairing_depth() <= 1 || nested_has_surplus_closers))
-    {
+            && (parser.wikidot_li_pairing_depth() <= 1
+                || nested_has_surplus_closers
+                || (wikidot
+                    && !ctx.never_close
+                    && wikidot_list_opener_survives_closer_accounting(
+                        parser,
+                        opener_start,
+                    )))) {
         &["ul", "ol"]
     } else {
         &[block_rule.accepts_names[0]]

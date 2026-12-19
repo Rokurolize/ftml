@@ -123,10 +123,9 @@ fn parse_fn<'r, 't>(
             }
             CrosslineRawScan::Unchanged => {
                 if wikidot_head_contains_complete_raw(head_text)
-                    || parser
-                        .raw_escapes()
-                        .iter()
-                        .any(|escape| escape.start >= opener_start && escape.end <= head_end)
+                    || parser.raw_escapes().iter().any(|escape| {
+                        escape.start >= opener_start && escape.end <= head_end
+                    })
                 {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }

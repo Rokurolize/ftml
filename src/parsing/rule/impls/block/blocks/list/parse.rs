@@ -3489,15 +3489,19 @@ fn literal_text_content(elements: &[Element<'_>]) -> Option<String> {
 }
 
 fn has_literal_scored_li_marker(elements: &[Element<'_>]) -> bool {
+    let literal_only = elements.iter().all(|element| {
+        matches!(
+            element,
+            Element::Text(_) | Element::LineBreak | Element::LineBreaks(_)
+        )
+    });
     let mut text = String::new();
     for element in elements {
-        match element {
-            Element::Text(part) => text.push_str(part),
-            Element::LineBreak | Element::LineBreaks(_) => {}
-            _ => return false,
+        if let Element::Text(part) = element {
+            text.push_str(part);
         }
     }
-    text.to_ascii_lowercase().contains("[[li_]]")
+    literal_only && text.to_ascii_lowercase().contains("[[li_]]")
 }
 
 fn wrap_wikidot_crossed_table_li_close<'t>(elements: &mut Vec<Element<'t>>) {
@@ -3514,11 +3518,13 @@ fn wrap_wikidot_crossed_table_li_close<'t>(elements: &mut Vec<Element<'t>>) {
         return;
     }
     let mut tail = elements.split_off(table_idx + 1);
-    while tail.first().is_some_and(|element| {
-        matches!(element, Element::LineBreak | Element::LineBreaks(_))
-    }) {
-        tail.remove(0);
-    }
+    let leading_breaks = tail
+        .iter()
+        .take_while(|element| {
+            matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        })
+        .count();
+    tail.drain(..leading_breaks);
     push_wikidot_mid_list_paragraph(elements, &mut tail);
 }
 

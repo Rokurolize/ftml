@@ -308,6 +308,13 @@ class ProposedConfigTest(unittest.TestCase):
         self.assertTrue(any("must be an array of strings" in error for error in errors))
         self.assertTrue(any("must be an array of strings" in error for error in policy_errors(config, root)))
 
+    def test_non_array_lane_populations_are_errors(self):
+        root = write_policy_root(self)
+        config = json.loads(json.dumps(SPLIT_CONFIG))
+        config["lanes"] = {}
+        errors = proposed_config_errors(self.write_proposed(json.dumps(config)), root)
+        self.assertTrue(any("must be an array" in error for error in errors))
+
     def test_valid_proposed_config_passes(self):
         root = write_policy_root(self)
         self.assertEqual(proposed_config_errors(self.write_proposed(json.dumps(SPLIT_CONFIG)), root), [])
@@ -352,6 +359,22 @@ class ReadChangesTest(unittest.TestCase):
         changes = read_changes(path)
         self.assertEqual(changes[0]["status"], "deleted")
         self.assertEqual(changes[1]["previous_path"], "docs/old.md")
+
+    def test_git_typechange_status_is_a_modification(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".tsv", delete=False) as handle:
+            handle.write("T\tsrc/link.rs\n")
+            path = handle.name
+        changes = read_changes(path)
+        self.assertEqual(changes[0], {"status": "modified", "path": "src/link.rs", "previous_path": None})
+
+    def test_nul_delimited_git_format_keeps_unicode_paths(self):
+        with tempfile.NamedTemporaryFile("wb", suffix=".tsv", delete=False) as handle:
+            handle.write("M\0src/lib.rs\0R100\0docs/\u65e5\u672c\u8a9e.md\0docs/guide.md\0T\0src/link.rs\0".encode("utf-8"))
+            path = handle.name
+        changes = read_changes(path)
+        self.assertEqual(changes[0], {"status": "modified", "path": "src/lib.rs", "previous_path": None})
+        self.assertEqual(changes[1], {"status": "renamed", "path": "docs/guide.md", "previous_path": "docs/\u65e5\u672c\u8a9e.md"})
+        self.assertEqual(changes[2], {"status": "modified", "path": "src/link.rs", "previous_path": None})
 
 
 class FtmlConfigTest(unittest.TestCase):

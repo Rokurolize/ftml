@@ -27,6 +27,8 @@ STATUS_ALIASES = {
     "renamed": "renamed",
     "c": "copied",
     "copied": "copied",
+    "t": "modified",
+    "typechange": "modified",
 }
 LABEL_RANK = {OUT_OF_SCOPE: 0, MEASURED: 1, EXPECTED_MISSING: 2}
 
@@ -38,9 +40,34 @@ def normalize_status(raw):
     raise ValueError(f"unknown change status: {raw!r}")
 
 
-def read_changes(path):
+def _read_changes_nul(text):
+    tokens = text.split("\0")
+    if tokens and tokens[-1] == "":
+        tokens.pop()
     changes = []
-    for line_number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+    index = 0
+    while index < len(tokens):
+        status = normalize_status(tokens[index])
+        index += 1
+        if status in ("renamed", "copied"):
+            if index + 1 >= len(tokens):
+                raise ValueError(f"a {status} entry needs the previous path and the new path")
+            changes.append({"status": status, "path": tokens[index + 1], "previous_path": tokens[index]})
+            index += 2
+        else:
+            if index >= len(tokens):
+                raise ValueError("a change entry is missing its path")
+            changes.append({"status": status, "path": tokens[index], "previous_path": None})
+            index += 1
+    return changes
+
+
+def read_changes(path):
+    raw = Path(path).read_bytes()
+    if b"\0" in raw:
+        return _read_changes_nul(raw.decode("utf-8"))
+    changes = []
+    for line_number, line in enumerate(raw.decode("utf-8").splitlines(), 1):
         if not line.strip():
             continue
         fields = line.split("\t")
@@ -109,6 +136,9 @@ class Classifier:
         self.repository = config.get("repository", "")
         self.policy_paths = _string_list(config.get("policy_paths", []), "policy_paths")
         self.codecov_flags = _string_list(config.get("codecov_flags", []), "codecov_flags")
+        for field in ("lanes", "out_of_scope", "unmeasured"):
+            if not isinstance(config.get(field, []), list):
+                raise ValueError(f"classifier config field {field} must be an array")
         self.lanes = list(config.get("lanes", []))
         self.exclusions = list(config.get("out_of_scope", []))
         self.unmeasured = list(config.get("unmeasured", []))

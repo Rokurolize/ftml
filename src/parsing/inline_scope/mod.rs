@@ -473,6 +473,20 @@ impl<'t> ActiveScopes<'t> {
         found
     }
 
+    fn innermost_span_or_size_not_crossed_or_led(&self) -> bool {
+        self.iter_active_rev()
+            .find(|scope| matches!(scope.kind, ScopeKind::Span | ScopeKind::Size))
+            .is_some_and(|scope| {
+                !scope.crossed_enclosing_block && scope.loose.lead.is_none()
+            })
+    }
+
+    fn innermost_span_or_size_post_center_segment(&self) -> bool {
+        self.iter_active_rev()
+            .find(|scope| matches!(scope.kind, ScopeKind::Span | ScopeKind::Size))
+            .is_some_and(|scope| scope.loose.post_center_segment)
+    }
+
     fn unlink(&mut self, position: usize) {
         let below = self.scopes[position].previous_active;
         let above = self.scopes[position].next_active;
@@ -4005,6 +4019,19 @@ fn lower_root_block_element<'t>(
         active.kill_from(position);
     }
     strip_redundant_align_head_breaks(&mut element, active);
+    if let Element::Container(container) = &mut element
+        && matches!(container.ctype(), ContainerType::Align(_))
+        && !matches!(
+            container.elements().first(),
+            Some(Element::LineBreaks(count)) if count.get() == 2
+        )
+        && active.innermost_span_or_size_not_crossed_or_led()
+    {
+        container.elements_mut().insert(
+            0,
+            Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+        );
+    }
     let current_is_aligned_image = is_wikidot_aligned_image(&element)
         || is_wikidot_reopened_heading_image_div(&element);
     if state.previous_was_aligned_image
@@ -11250,6 +11277,7 @@ fn lower_children<'t>(
     if let Element::Container(container) = element
         && container.ctype() == ContainerType::Align(Alignment::Center)
         && active.all_span_or_size_crossed_enclosing_block()
+        && !active.innermost_span_or_size_post_center_segment()
         && matches!(
             container.elements().first(),
             Some(Element::LineBreaks(count)) if count.get() == 2

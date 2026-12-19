@@ -211,19 +211,51 @@ pub(super) fn repair_quoted_tables(elements: &mut Vec<Element<'_>>) {
                 let siblings = elements.split_off(index + 1);
                 let host = block(&mut elements[index]).expect("quoted table host");
                 let tail = host.pop().expect("table closers");
-                let Element::Container(quote) = &mut host[0] else {
-                    unreachable!()
-                };
-                let body = quote.elements_mut();
-                body.clear();
-                body.extend([Element::LineBreak, tail]);
-                body.extend(siblings);
-                body.extend([element, table]);
-                continue;
+                if let Element::Container(quote) = &mut host[0] {
+                    let body = quote.elements_mut();
+                    body.clear();
+                    body.extend([Element::LineBreak, tail]);
+                    body.extend(siblings);
+                    body.extend([element, table]);
+                    continue;
+                }
             }
         } else if !element.is_whitespace() {
             pending = None;
         }
         elements.push(element);
     }
+}
+
+#[test]
+fn pwave01_p26_crossed_div_keeps_both_cells_in_the_pending_quote() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let mut source = r#"[[div class="case-p26_crossed_div_across_tadv_cells"]]
+[[table]]
+[[row]]
+[[cell]]
+[[div class="x"]]
+A[[/cell]]
+[[cell]]B
+[[/div]]
+[[/cell]]
+[[/row]]
+[[/table]]
+[[/div]]"#
+        .to_owned();
+    crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+    let tokens = crate::tokenize(&source);
+    let page = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let (mut tree, _) = crate::parsing::parse_for_test(&tokens, &page, &settings).into();
+    let children = block(&mut tree.elements[0]).expect("p26 wrapper");
+    assert!(split_nested(children, false).is_none());
+    let [Element::Table(table)] = children.as_slice() else {
+        panic!("expected a single advanced table");
+    };
+    assert_eq!(table.rows.len(), 1);
+    assert_eq!(table.rows[0].cells.len(), 2);
 }

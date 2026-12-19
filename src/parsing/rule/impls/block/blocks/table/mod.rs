@@ -526,11 +526,8 @@ fn extract_table_rows<'r, 't>(
                         .get(rows.len() - 1)
                         .map(|span| span.1)
                         .unwrap_or(0);
-                    let gap_preceding_source = parser
-                        .full_text()
-                        .inner()
-                        .get(..gap_start)
-                        .unwrap_or("");
+                    let gap_preceding_source =
+                        parser.full_text().inner().get(..gap_start).unwrap_or("");
                     trim_inter_row_gap(&mut straddle_tail);
                     if let Some(gap) = gap_source
                         && !parser.in_wikidot_advanced_table_cell_body()

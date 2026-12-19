@@ -3484,7 +3484,8 @@ fn wikidot_refcorr355_and_358_paired_table_scanner_parity() {
 fn wikidot_trailing_gap_keeps_stray_div_closer_as_text() {
     // refcorr358-ch12: live capture keeps a [[/div]] with no matching opener
     // before the gap as literal fostered text ahead of the table.
-    let rendered = render(r##"[[table]]
+    let rendered = render(
+        r##"[[table]]
 [[row]]
 [[cell style="text-align: center; border: 1px solid gray; padding: 1px;"]]
 
@@ -3509,9 +3510,11 @@ fn wikidot_trailing_gap_keeps_stray_div_closer_as_text() {
 [[/row]]
 [[/table]]
 
-[reader@example.org [[$z$]]]"##);
+[reader@example.org [[$z$]]]"##,
+    );
     assert!(
-        rendered.starts_with("<br />\n[[/div]]<br />\n[[/cell]]<br />\n[[/row]]\n<table>"),
+        rendered
+            .starts_with("<br />\n[[/div]]<br />\n[[/cell]]<br />\n[[/row]]\n<table>"),
         "{rendered}"
     );
 }
@@ -3520,7 +3523,8 @@ fn wikidot_trailing_gap_keeps_stray_div_closer_as_text() {
 fn wikidot_trailing_gap_blank_line_start_yields_leading_break() {
     // refcorr358-ch15: live capture starts the fostered closers with a line
     // break when the trailing gap begins with a blank line.
-    let rendered = render(r##"[[table]]
+    let rendered = render(
+        r##"[[table]]
 [[row]]
 [[cell style="text-align: center; border: 1px solid gray; padding: 1px;"]]
 
@@ -3545,7 +3549,8 @@ fn wikidot_trailing_gap_blank_line_start_yields_leading_break() {
 [[/row]]
 [[/table]]
 
-[reader@example.org [[$z$]]]"##);
+[reader@example.org [[$z$]]]"##,
+    );
     assert!(
         rendered.starts_with("<br />\n[[/cell]]<br />\n[[/row]]\n<table>"),
         "{rendered}"

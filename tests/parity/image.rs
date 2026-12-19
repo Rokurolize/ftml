@@ -1507,3 +1507,21 @@ fn wikidot_image_head_trailing_break_run_alt_keeps_one_space() {
         "<img src=\"https://example.org/photo.png\" alt=\"photo.png \" class=\"image\">",
     );
 }
+
+#[test]
+fn wikidot_image_unpaired_cross_line_raw_markers_in_alt_still_render() {
+    let (html, _) = render_image("[[image photo.png alt=\"@@x\ny@@\"]]", Layout::Wikidot);
+    assert_eq!(
+        html,
+        "<img src=\"/local--files//photo.png\" alt=\"@@x y@@\" class=\"image\">",
+    );
+}
+
+#[test]
+fn wikidot_image_break_before_closer_keeps_original_attachment() {
+    let (html, _) = render_image("[[image photo.png\n ]]", Layout::Wikidot);
+    assert_eq!(
+        html,
+        "<img src=\"/local--files//photo.png\" alt=\"photo.png \" class=\"image\">",
+    );
+}

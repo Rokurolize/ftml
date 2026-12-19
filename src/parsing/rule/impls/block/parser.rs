@@ -2239,7 +2239,7 @@ where
     /// sentinel was consumed.
     pub(crate) fn take_wikidot_crossed_close_sentinel(
         &mut self,
-    ) -> Result<Option<crate::preproc::WikidotCrossedCloseSentinel>, ParseError> {
+    ) -> Result<Option<crate::preproc::WikidotCrossedCloseSentinel<'t>>, ParseError> {
         if !self.settings().layout.legacy() || self.current().token != Token::LeftComment
         {
             return Ok(None);
@@ -2250,6 +2250,9 @@ where
             Err(_) => return Ok(None),
         };
         let kind = match &self.full_text().inner()[range] {
+            crate::preproc::WIKIDOT_CROSSED_BARE_TAIL_SENTINEL => {
+                crate::preproc::WikidotCrossedCloseSentinel::Bare
+            }
             crate::preproc::WIKIDOT_CROSSED_LIST_BREAK_SENTINEL => {
                 crate::preproc::WikidotCrossedCloseSentinel::Break
             }
@@ -2259,7 +2262,20 @@ where
             crate::preproc::WIKIDOT_CROSSED_OL_OPEN_SENTINEL => {
                 crate::preproc::WikidotCrossedCloseSentinel::OlOpen
             }
-            _ => return Ok(None),
+            marker => {
+                let Some(name) = marker
+                    .strip_prefix(crate::preproc::WIKIDOT_CROSSED_BARE_CELL_PREFIX)
+                    .and_then(|name| name.strip_suffix("--]"))
+                    .filter(|name| {
+                        ["cell", "hcell"]
+                            .iter()
+                            .any(|cell| name.eq_ignore_ascii_case(cell))
+                    })
+                else {
+                    return Ok(None);
+                };
+                crate::preproc::WikidotCrossedCloseSentinel::BareCell(name)
+            }
         };
         if candidate.current().token == Token::LineBreak {
             candidate.step()?;

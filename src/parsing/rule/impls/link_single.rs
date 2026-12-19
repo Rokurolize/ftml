@@ -4895,7 +4895,7 @@ mod tests {
             render(
                 "[[a_ href=\"#outer\"]]\n+ H\n[[a href=\"#inner\"]]\nIn\n[[/a]]\n[[math]]\nx = 1\n[[/math]]\n[[/a]]\nAfter\n\n[reader@example.org [[$at$]]]"
             ),
-            "<h1 id=\"toc0\"><a href=\"#outer\"><span>H</span></a></h1><a href=\"#outer\"></a><a href=\"#inner\"><br />\nIn</a><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\\\begin{equation} x = 1 \\\\end{equation}</div><p><br />\nAfter</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}41\u{fffd}</span></p>",
+            "<h1 id=\"toc0\"><a href=\"#outer\"><span>H</span></a></h1><a href=\"#outer\"></a><a href=\"#inner\"><br />\nIn</a><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x = 1 \\end{equation}</div><p><br />\nAfter</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}41\u{fffd}</span></p>",
         );
         // refcorr354 bc17 (live capture): a raw span inside an unscored
         // span body shields nothing outside the span pair count.

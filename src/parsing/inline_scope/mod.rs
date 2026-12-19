@@ -10586,32 +10586,6 @@ fn retain_tail_scope_container(
     }
 }
 
-fn scope_wrappers_equal(a: &ScopeWrapper<'_>, b: &ScopeWrapper<'_>) -> bool {
-    match (a, b) {
-        (
-            ScopeWrapper::Container {
-                ctype: ctype_a,
-                attributes: attributes_a,
-            },
-            ScopeWrapper::Container {
-                ctype: ctype_b,
-                attributes: attributes_b,
-            },
-        ) => ctype_a == ctype_b && attributes_a == attributes_b,
-        (
-            ScopeWrapper::Color {
-                color: color_a,
-                background: background_a,
-            },
-            ScopeWrapper::Color {
-                color: color_b,
-                background: background_b,
-            },
-        ) => color_a == color_b && background_a == background_b,
-        _ => false,
-    }
-}
-
 fn flush_run<'t>(
     output: &mut Vec<Element<'t>>,
     run: &mut Vec<Element<'t>>,
@@ -10663,7 +10637,20 @@ fn flush_run_wrapped<'t>(
             if outer.kind == inner.kind
                 && matches!(outer.kind, ScopeKind::Span | ScopeKind::Size)
                 && outer.scored == inner.scored
-                && scope_wrappers_equal(&outer.wrapper, &inner.wrapper)
+                && matches!(
+                    (&outer.wrapper, &inner.wrapper),
+                    (
+                        ScopeWrapper::Container {
+                            ctype: outer_ctype,
+                            attributes: outer_attributes,
+                        },
+                        ScopeWrapper::Container {
+                            ctype: inner_ctype,
+                            attributes: inner_attributes,
+                        },
+                    ) if outer_ctype == inner_ctype
+                        && outer_attributes == inner_attributes
+                )
             {
                 superseded.push(pair[0]);
             }

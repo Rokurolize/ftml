@@ -1,6 +1,6 @@
 ---
 name: verify-block-end
-description: Use when a change touches how a paired block finds its closer - verify_end_block and get_body_generic in src/parsing/rule/impls/block/parser.rs, src/wikidot_code.rs, the code/math/footnote/collapsible/bibliography block rules, or the preprocessing passes that move text around blocks (src/preproc/{whitespace,comments,compatibility}.rs). Checks that a closer followed by trailing blanks is accepted exactly like a bare one, and that nested same-name pairing stays as recorded.
+description: Use when a change touches how a paired block finds its closer - verify_end_block and get_body_generic in src/parsing/rule/impls/block/parser.rs, crates/ftml-core/src/wikidot_code.rs, the code/math/footnote/collapsible/bibliography block rules, or the preprocessing passes that move text around blocks (src/preproc/{whitespace,comments,compatibility}.rs). Checks that a closer followed by trailing blanks is accepted exactly like a bare one, and that nested same-name pairing stays as recorded.
 ---
 
 # Verify block-end machinery
@@ -50,12 +50,12 @@ All in `src/block_end_probes.rs`, driven by environment variables, run as `cargo
 | Checked code | What the check exercises |
 | --- | --- |
 | `src/parsing/rule/impls/block/parser.rs`: `verify_end_block` end-follower gate, `get_body_generic` nested math counting | closer-variant tests, pairing table |
-| `src/wikidot_code.rs`: `candidates`, `code_closer_owns_physical_line` | code rows of the closer-variant test |
+| `crates/ftml-core/src/wikidot_code.rs`: `candidates`, `has_physical_line_ownership` | code rows of the closer-variant test |
 | `src/parsing/rule/impls/block/blocks/{code,math,footnote,collapsible,bibliography}.rs` | via the parser |
 
 **Sync commit: `4898541b1e`** (the squash-merge commit of PR #784, which added this skill; the check was confirmed against the files above at that commit).
 
-Staleness test: `git diff <sync commit> -- src/parsing/rule/impls/block/parser.rs src/wikidot_code.rs src/preproc`. A new end-follower gate, a new block with a line-owned closer, or a new pass that moves text across block boundaries needs a row in `BLOCKS` or a probe run before the sync commit moves.
+Staleness test: `git diff <sync commit> -- src/parsing/rule/impls/block/parser.rs crates/ftml-core/src/wikidot_code.rs src/preproc`. A new end-follower gate, a new block with a line-owned closer, or a new pass that moves text across block boundaries needs a row in `BLOCKS` or a probe run before the sync commit moves.
 
 ## Reading a result
 

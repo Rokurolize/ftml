@@ -24,10 +24,60 @@ use crate::preproc::typography::{
     WIKIDOT_STRIPPED_FFFD_SENTINEL, WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
     wikidot_literal_typography_from_sentinel,
 };
-use crate::render::html::element::text::{
-    wikidot_obfuscated_email, wikidot_obfuscated_email_claimed,
-    wikidot_obfuscated_email_described,
-};
+fn wikidot_obfuscate_email(email: &str, label: &[u8]) -> String {
+    let mut joined = Vec::with_capacity(email.len() + label.len() + 1);
+    joined.extend(email.bytes().rev());
+    joined.push(b'#');
+    joined.extend_from_slice(label);
+    for byte in &mut joined {
+        if *byte == b'@' {
+            *byte = b'|';
+        }
+    }
+    String::from_utf8_lossy(&joined).into_owned()
+}
+
+pub(crate) fn wikidot_obfuscated_email(email: &str) -> String {
+    if !email.contains('@') {
+        return email.to_owned();
+    }
+    let label = email.bytes().rev().collect::<Vec<u8>>();
+    wikidot_obfuscate_email(email, &label)
+}
+
+pub(crate) fn wikidot_obfuscated_email_described(
+    email: &str,
+    label: &str,
+    newline_placeholders: &[usize],
+) -> String {
+    if newline_placeholders.is_empty() {
+        let label = label.bytes().rev().collect::<Vec<u8>>();
+        return wikidot_obfuscate_email(email, &label);
+    }
+
+    let segments: Vec<&str> = label.split('\n').collect();
+    let mut reversed = Vec::with_capacity(label.len() + newline_placeholders.len() * 8);
+    if let Some((&last, rest)) = segments.split_last() {
+        reversed.extend(last.bytes().rev());
+        for (segment, index) in rest.iter().zip(newline_placeholders.iter()).rev() {
+            let digits = index.to_string();
+            reversed.extend_from_slice("\u{fffd}".as_bytes());
+            reversed.extend(digits.bytes().rev());
+            reversed.extend_from_slice("\u{fffd}".as_bytes());
+            reversed.extend(segment.bytes().rev());
+        }
+    }
+    wikidot_obfuscate_email(email, &reversed)
+}
+
+pub(crate) fn wikidot_obfuscated_email_claimed(email: &str, index: usize) -> String {
+    let digits = index.to_string();
+    let mut label = Vec::with_capacity(digits.len() + 6);
+    label.extend_from_slice("\u{fffd}".as_bytes());
+    label.extend(digits.bytes().rev());
+    label.extend_from_slice("\u{fffd}".as_bytes());
+    wikidot_obfuscate_email(email, &label)
+}
 use crate::tree::{
     ContainerType, DefinitionListItem, Element, ListItem, Module, PartialElement,
     TabViewItem,

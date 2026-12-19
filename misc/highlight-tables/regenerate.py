@@ -38,8 +38,8 @@ def main():
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
 
-    with tempfile.TemporaryDirectory() as temporary:
-        temporary = Path(temporary)
+    with tempfile.TemporaryDirectory() as temporary_dir:
+        temporary = Path(temporary_dir)
         archive = args.archive
         if archive is None:
             archive = temporary / "upstream.tar.gz"

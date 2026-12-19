@@ -141,8 +141,8 @@ def load_live_results(path=DEFAULT_LIVE_RESULTS):
 def load_ftml_jsonl(path):
     ftml = {}
     with Path(path).open(encoding="utf-8") as handle:
-        for line_number, line in enumerate(handle, 1):
-            line = line.strip()
+        for line_number, raw_line in enumerate(handle, 1):
+            line = raw_line.strip()
             if not line:
                 continue
             try:

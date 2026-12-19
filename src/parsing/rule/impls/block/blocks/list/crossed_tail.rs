@@ -899,10 +899,13 @@ pub(super) fn restore_wikidot_pipe_table_swallowed_literal_li_tail<'t>(
     let mut tail =
         list_source[close_pos + "[[/li]]".len()..].trim_matches([' ', '\t', '\r', '\n']);
     let tail_lower_trim = tail.to_ascii_lowercase();
-    if (tail_lower_trim.ends_with("[[/ol]]") || tail_lower_trim.ends_with("[[/ul]]"))
-        && let Some(stripped) = tail.get(..tail.len() - 7)
+    let tail_stripped = tail_lower_trim
+        .strip_suffix("[[/ol]]")
+        .or_else(|| tail_lower_trim.strip_suffix("[[/ul]]"));
+    if let Some(stripped) = tail_stripped
+        && let Some(head) = tail.get(..stripped.len())
     {
-        tail = stripped.trim_end_matches([' ', '\t', '\r', '\n']);
+        tail = head.trim_end_matches([' ', '\t', '\r', '\n']);
     }
     if tail.is_empty() {
         return false;

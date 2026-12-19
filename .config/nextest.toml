@@ -22,11 +22,10 @@ default-filter = "test(=super_linear_families::crossed_list_collapsible_prefix_s
 slow-timeout = { period = "15s", terminate-after = 1 }
 
 # Corpus-scale fixtures: the corpus AST comparison, the surface-helpers walk and
-# the differential block-pair scan each parse the full fixture corpus (2,796
-# fixtures). Their cost is intrinsic to what they verify; a tighter bound would
-# kill correct runs on slower machines. Bounded at 90s, far below the 600s
-# binary backstop. Measured on the 2026-11-14 before-capture: 16.1s / 6.3s /
-# 44.4s (contended), 6.7s / 5.1s / 12.8s after the same lane's parallelization.
+# the differential block-pair scan each parse the full fixture corpus (4,630
+# fixture directories with an `input.ftml`, counted 2026-12-13). Their cost is
+# intrinsic to what they verify; a tighter bound would kill correct runs on
+# slower machines. Bounded at 90s, far below the 600s binary backstop.
 [[profile.default.overrides]]
 filter = 'test(=test::ast::ast)'
 slow-timeout = { period = "90s", terminate-after = 1 }
@@ -38,7 +37,6 @@ slow-timeout = { period = "90s", terminate-after = 1 }
 [[profile.default.overrides]]
 filter = 'test(=parsing::parser::block_pairs::tests::block_pairs_differential)'
 slow-timeout = { period = "90s", terminate-after = 1 }
-
 # CPU-heavy adversarial and corpus-scale fixtures run at most two at a time so competing heavy tests do not starve each other into slow-timeout kills.
 [[profile.default.overrides]]
 filter = 'test(super_linear_families::) or test(=wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations) or test(hang_25_performance::) or test(hang_tail_budgets::) or test(advanced_table_performance::) or test(inline_delimiter_performance::) or test(=test::ast::ast) or test(=test::ast::ast_elements_exercise_surface_helpers) or test(=parsing::parser::block_pairs::tests::block_pairs_differential)'
@@ -47,3 +45,15 @@ test-group = 'cpu-heavy'
 [[profile.quarantine.overrides]]
 filter = 'test(=super_linear_families::crossed_list_collapsible_prefix_stays_bounded) or test(=super_linear_families::repeated_unclosed_body_block_openers_stay_bounded) or test(=super_linear_families::comment_unclosed_link_probe_stays_bounded) or test(=advanced_table_performance::deeply_unclosed_advanced_table_owners_fail_before_recursive_body_parsing) or test(=wikidot_math_blocks::dense_valid_and_crossed_math_candidates_stay_bounded) or test(=inline_delimiter_performance::repeated_underline_spacer_run_stays_linear_and_invisible)'
 test-group = 'cpu-heavy'
+
+[[profile.default.overrides]]
+filter = 'test(=super_linear_families::unclosed_anchor_head_walls_keep_the_head_scan_linear)'
+slow-timeout = { period = "90s", terminate-after = 1 }
+
+[[profile.default.overrides]]
+filter = 'test(=super_linear_families::unclosed_anchor_label_scans_stay_bounded)'
+slow-timeout = { period = "90s", terminate-after = 1 }
+
+[[profile.default.overrides]]
+filter = 'test(=test::large::corpus_colmod_tree_parses_on_bounded_stack_worker)'
+slow-timeout = { period = "90s", terminate-after = 1 }

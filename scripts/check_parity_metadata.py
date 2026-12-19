@@ -292,7 +292,7 @@ def validate_attribution(document, cases, root):
 
     entries = document.get("entries") if isinstance(document, dict) else None
     if not isinstance(entries, list) or not entries:
-        return errors + ["attribution entries must be a non-empty array"]
+        return [*errors, "attribution entries must be a non-empty array"]
 
     seen_ids = set()
     covered = {}

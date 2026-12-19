@@ -901,7 +901,10 @@ fn parse_hoisted_explicit_li_text(text: &str) -> Option<String> {
         return None;
     }
     let open_end = trimmed.find("]]")? + 2;
-    if !trimmed_bytes[trimmed_bytes.len() - 7..].eq_ignore_ascii_case(b"[[/li]]") {
+    if !trimmed
+        .get(trimmed.len() - 7..)
+        .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/li]]"))
+    {
         return None;
     }
     let inner = trimmed.get(open_end..trimmed.len() - 7)?;
@@ -997,7 +1000,7 @@ fn rewrite_hoisted_explicit_li_segments<'t>(
                 Some(Element::LineBreak | Element::LineBreaks(_))
             )
             && out.len() >= 2
-            && matches!(out[out.len() - 2], Element::List { .. })
+            && matches!(out.get(out.len() - 2), Some(Element::List { .. }))
         {
             out.pop();
         }

@@ -1,5 +1,8 @@
 use super::elements_contain_delayed;
-use crate::tree::{ContainerType, Element, ListItem, SyntaxTree};
+use crate::tree::{ContainerType, Element, SyntaxTree};
+
+#[cfg(feature = "html")]
+use crate::tree::ListItem;
 
 #[cfg(feature = "html")]
 use crate::data::PageInfo;

@@ -244,7 +244,7 @@ expect_pass nav "$WORK/nav-pass.cfg" TabNav || note $?
 expect_pass lift "$WORK/lift-pass.cfg" TabLift || note $?
 expect_fail lift-emit "$WORK/lift-emit.cfg" TabLift || note $?
 if [[ $status -ne 0 ]]; then
-  exit $status
+  exit "$status"
 fi
 
 echo "trees"

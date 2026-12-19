@@ -24,6 +24,7 @@ use crate::settings::{WikitextMode, WikitextSettings};
 use serde_json::Value;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+#[cfg(feature = "html")]
 #[test]
 #[ignore = "probe"]
 fn probe_render_file() {
@@ -243,6 +244,7 @@ fn probe_code_minimize() {
     println!("MINIMIZE-BEGIN\n{}\nMINIMIZE-END", lines.join("\n"));
 }
 
+#[cfg(feature = "html")]
 #[test]
 #[ignore = "probe"]
 fn wikidot_html_counts() {
@@ -315,6 +317,7 @@ fn expected_collapsibles(lines: &[String]) -> Option<usize> {
     (!open).then_some(count)
 }
 
+#[cfg(feature = "html")]
 #[test]
 #[ignore = "probe"]
 fn probe_collapsible_minimize() {

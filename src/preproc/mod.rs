@@ -300,6 +300,7 @@ fn replacement_marker_compatibility_is_wikidot_layout_only() {
     assert_eq!(wikidot_terminal, "a1\u{fffd}\\");
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_preproc_crlf_comments_and_parser_functions_match_php() {
     fn render_wikidot(source: &str) -> String {
@@ -351,6 +352,7 @@ fn wikidot_preproc_crlf_comments_and_parser_functions_match_php() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_exposed_raw_escape_ordinals_do_not_trigger_number_typography() {
     fn render_wikidot(source: &str) -> String {

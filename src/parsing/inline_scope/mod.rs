@@ -4349,6 +4349,20 @@ fn lower_root_sequence<'t>(
                 unreachable!("row suffix candidate checked above");
             };
             state.pending.extend(mem::take(container.elements_mut()));
+            flush_root_pending(
+                &mut state.output,
+                &mut state.paragraph_group,
+                &mut state.pending,
+                RootFlushState {
+                    valid,
+                    ordinal,
+                    active,
+                    trim_next_break,
+                    bib,
+                },
+                iter.peek(),
+                state.scope_closed_in_last_list,
+            );
             continue;
         }
         if let Element::Container(container) = &mut element

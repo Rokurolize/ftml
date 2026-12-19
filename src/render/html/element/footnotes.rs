@@ -808,9 +808,10 @@ mod tests {
             "[[ol]]\n[[li]]a[[footnote]]fn[[/footnote]][[/li]]\n[[/ol]][[footnoteblock]]",
         );
         assert!(
-            same_line.contains("</ol>\n<div class=\"footnotes-footer\">"),
+            same_line.contains("</ol><div class=\"footnotes-footer\">"),
             "{same_line:?}"
         );
+        assert!(!same_line.contains("<br />"), "{same_line:?}");
 
         let own_line = render(
             "[[ol]]\n[[li]]a[[footnote]]fn[[/footnote]][[/li]]\n[[/ol]]\n[[footnoteblock]]",

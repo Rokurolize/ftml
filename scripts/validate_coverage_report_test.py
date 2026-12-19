@@ -263,6 +263,45 @@ class ValidateCoverageReportTest(unittest.TestCase):
         validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, ["src/data.rs"])
         self.assertIn("exception-covers-executable", [e["kind"] for e in validation.errors])
 
+    def test_changed_file_outside_changed_path_prefixes_is_out_of_scope(self):
+        lane = self.write_config(
+            {
+                "expected_path_prefixes": ["render/src/", "src/"],
+                "expected_prefix_mode": "any",
+                "changed_path_prefixes": ["render/src/"],
+            }
+        )
+        (self.root / "src" / "core.rs").write_text("pub fn c() {}\n", encoding="utf-8")
+        self.write_report(lcov([("src/lib.rs", [5])]))
+        validation = validator.Validation()
+        summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, ["src/core.rs"])
+        self.assertEqual(validation.errors, [])
+        self.assertEqual(summary["changed_out_of_scope"], 1)
+        self.assertEqual(summary["changed_out_of_scope_files"], ["src/core.rs"])
+        unscoped = self.write_config({"expected_path_prefixes": ["render/src/", "src/"], "expected_prefix_mode": "any"})
+        validation_unscoped = validator.Validation()
+        validator.validate_lane(unscoped, self.root, self.root.as_posix(), validation_unscoped, None, ["src/core.rs"])
+        self.assertIn("unmapped-changed-file", [e["kind"] for e in validation_unscoped.errors])
+
+    def test_changed_file_matches_report_under_swapped_prefix(self):
+        lane = self.write_config({"expected_path_prefixes": ["render/src/", "src/"], "expected_prefix_mode": "any"})
+        render_dir = self.root / "render" / "src"
+        render_dir.mkdir(parents=True)
+        (render_dir / "widget.rs").write_text("pub fn w() {}\n", encoding="utf-8")
+        (self.root / "src" / "widget.rs").write_text("pub fn w() {}\n", encoding="utf-8")
+        self.write_report(lcov([("src/widget.rs", [4])]))
+        validation = validator.Validation()
+        summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, ["render/src/widget.rs"])
+        self.assertEqual(validation.errors, [])
+        self.assertEqual(summary["changed_checked"], 1)
+
+    def test_invalid_config_changed_path_prefixes_rejected(self):
+        self.config_path.write_text(
+            json.dumps({"lanes": [{"name": "x", "reports": ["r"], "format": "lcov", "changed_path_prefixes": "render/src/"}]}),
+            encoding="utf-8",
+        )
+        self.assertEqual(self.run_validator(), 2)
+
     def test_deleted_changed_file_is_skipped(self):
         lane = self.write_config()
         self.write_report(lcov([("src/lib.rs", [5])]))

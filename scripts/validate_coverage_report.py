@@ -162,7 +162,7 @@ def exception_glob_is_scoped(pattern):
     return True
 
 
-def classify_path(path, lane):
+def classify_path(path, lane, production_prefixes=None):
     for prefix in lane.get("test_only_prefixes", []):
         if path.startswith(prefix):
             return "test-only"
@@ -171,10 +171,24 @@ def classify_path(path, lane):
             return "test-only"
         if "/" not in pattern and glob_matches(pattern, path.rsplit("/", 1)[-1]):
             return "test-only"
-    for prefix in lane.get("expected_path_prefixes", []):
+    if production_prefixes is None:
+        production_prefixes = lane.get("expected_path_prefixes", [])
+    for prefix in production_prefixes:
         if path.startswith(prefix):
             return "production"
     return "unmapped"
+
+
+def report_path_candidates(path, prefixes):
+    candidates = [path]
+    for prefix in prefixes:
+        if path.startswith(prefix):
+            relative = path[len(prefix):]
+            for other in prefixes:
+                if other != prefix:
+                    candidates.append(other + relative)
+            break
+    return candidates
 
 
 def check_source_on_disk(normalized, repo_root, validation, origin):
@@ -304,25 +318,32 @@ def reconcile_changed(lane, report_files, changed_files, repo_root, validation, 
     summary["changed_checked"] = 0
     summary["changed_test_only"] = 0
     summary["changed_out_of_scope"] = 0
+    summary["changed_out_of_scope_files"] = []
     summary["changed_unmapped"] = []
     summary["changed_unmapped_nonexecutable"] = []
     summary["changed_excepted"] = []
     summary["changed_deleted"] = 0
     exceptions = lane.get("exceptions", [])
+    changed_prefixes = lane.get("changed_path_prefixes", lane.get("expected_path_prefixes", []))
+    declared_prefixes = list(lane.get("expected_path_prefixes", []))
+    for prefix in changed_prefixes:
+        if prefix not in declared_prefixes:
+            declared_prefixes.append(prefix)
     for changed in changed_files:
         normalized, problem = normalize_report_path(changed, repo_root.as_posix())
         if problem is not None or normalized is None:
             validation.error("foreign-path", f"changed path {changed} is not inside this checkout")
             continue
-        classification = classify_path(normalized, lane)
+        classification = classify_path(normalized, lane, changed_prefixes)
         if classification == "test-only":
             summary["changed_test_only"] += 1
             continue
         if classification != "production":
             summary["changed_out_of_scope"] += 1
+            summary["changed_out_of_scope_files"].append(normalized)
             continue
         summary["changed_checked"] += 1
-        if normalized in report_files:
+        if any(candidate in report_files for candidate in report_path_candidates(normalized, declared_prefixes)):
             continue
         if not (repo_root / normalized).is_file():
             summary["changed_deleted"] += 1
@@ -383,6 +404,9 @@ def load_config(path, validation):
             return None
         if not isinstance(lane.get("test_only_globs", []), list):
             validation.error("invalid-config", f"lane {lane['name']}: test_only_globs must be a list of glob patterns")
+            return None
+        if "changed_path_prefixes" in lane and not isinstance(lane["changed_path_prefixes"], list):
+            validation.error("invalid-config", f"lane {lane['name']}: changed_path_prefixes must be a list of path prefixes")
             return None
     return config
 

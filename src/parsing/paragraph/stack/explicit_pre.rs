@@ -367,6 +367,71 @@ impl<'t> ParagraphStack<'t> {
         self.wikidot_post_empty_list_break = false;
     }
 
+    fn wikidot_note_holds_literal_list_text(container: &Container<'_>) -> bool {
+        let content = container
+            .elements()
+            .iter()
+            .filter(|element| {
+                !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            })
+            .collect::<Vec<_>>();
+        let [Element::Container(paragraph)] = content.as_slice() else {
+            return false;
+        };
+        if paragraph.ctype() != ContainerType::Paragraph {
+            return false;
+        }
+        let mut text = String::new();
+        for element in paragraph.elements() {
+            match element {
+                Element::Text(part) => text.push_str(part),
+                Element::LineBreak | Element::LineBreaks(_) => text.push('\n'),
+                _ => return false,
+            }
+        }
+        let text = text.to_ascii_lowercase();
+        text.contains("[[ol_]]") || text.contains("[[ul_]]")
+    }
+
+    fn wikidot_list_holds_only_literal_list_note(element: &Element<'_>) -> bool {
+        let Element::List { items, .. } = element else {
+            return false;
+        };
+        let [ListItem::Elements { elements, .. }] = items.as_slice() else {
+            return false;
+        };
+        let content = elements
+            .iter()
+            .filter(|element| {
+                !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            })
+            .collect::<Vec<_>>();
+        let [Element::Container(note)] = content.as_slice() else {
+            return false;
+        };
+        note.ctype() == ContainerType::Note
+            && Self::wikidot_note_holds_literal_list_text(note)
+    }
+
+    fn wikidot_post_list_blank_gap_break(&self) -> bool {
+        let len = self.finished.len();
+        len >= 2
+            && matches!(self.finished.last(), Some(Element::LineBreak))
+            && matches!(
+                self.finished.get(len - 2),
+                Some(
+                    element @ Element::List {
+                        wikidot_explicit_block: true,
+                        attributes,
+                        ..
+                    }
+                ) if attributes
+                    .get()
+                    .contains_key(crate::tree::WIKIDOT_POST_LIST_BLANK_GAP_MARKER)
+                    && Self::wikidot_list_holds_only_literal_list_note(element)
+            )
+    }
+
     pub(super) fn wikidot_absorb_post_list_break_for_prose(&mut self, attached: bool) {
         if !self.wikidot {
             return;
@@ -381,7 +446,7 @@ impl<'t> ParagraphStack<'t> {
             && self.wikidot_explicit_pre_is_sameline()
             && self.explicit_pre.started_line
             && holds_dissolving;
-        if attached {
+        if attached && !self.wikidot_post_list_blank_gap_break() {
             self.wikidot_pop_post_list_break();
         }
         if dissolve {

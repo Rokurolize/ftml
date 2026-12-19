@@ -2543,6 +2543,21 @@ fn pending_tail_has_content(pending: &[Element<'_>]) -> bool {
     })
 }
 
+fn pending_tail_has_prose_beyond_format_close(pending: &[Element<'_>]) -> bool {
+    pending.iter().any(|element| match element {
+        Element::LineBreak | Element::LineBreaks(_) => false,
+        Element::Text(text) => {
+            let text = text.trim();
+            !text.is_empty()
+                && !matches!(
+                    text,
+                    "**" | "//" | "__" | "^^" | ",," | "--" | "—" | "{{" | "}}"
+                )
+        }
+        _ => false,
+    })
+}
+
 /// Keep a post-list blank-line break inside the tail scope (sptail): the
 /// blank line contributes one break beyond the tail's own trailing break.
 /// Only fires on a span/size tail container (the caller gates the position);
@@ -4254,6 +4269,8 @@ fn lower_root_sequence<'t>(
             continue;
         }
         let pending_had_content = pending_tail_has_content(state.pending.as_slice());
+        let pending_has_tail_prose =
+            pending_tail_has_prose_beyond_format_close(state.pending.as_slice());
         let pending_has_visible_size_content =
             state.pending.iter().any(element_has_visible_size_content);
         let pending_has_no_scope_close =
@@ -4344,6 +4361,14 @@ fn lower_root_sequence<'t>(
             flushed: pending_flush.flushed,
         };
         apply_second_list_sptail_gates(&mut state, active, &element, &ev);
+        if post_list_position
+            && pending_has_tail_prose
+            && matches!(state.list_close_tail, Some(SpanListCloseTail::Lead))
+            && !active.has_span_or_size_scope()
+        {
+            state.list_close_tail = None;
+            state.span_blank_armed = false;
+        }
         if let Element::Container(container) = &mut element
             && container.ctype() == ContainerType::Paragraph
         {

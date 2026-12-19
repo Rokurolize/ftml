@@ -176,14 +176,25 @@ pub(super) fn wikidot_stopped_at_enclosing_collapsible_close<'r, 't>(
 where
     'r: 't,
 {
-    if parser.current().token != Token::LeftBlockEnd
-        || !parser.body_end_boundary_accepts("collapsible")
-    {
+    if parser.current().token != Token::LeftBlockEnd {
         return false;
     }
     let mut probe = parser.clone();
     probe.get_end_block().is_ok_and(|name| {
-        !name.ends_with('_') && name.eq_ignore_ascii_case("collapsible")
+        if name.ends_with('_')
+            || !(name.eq_ignore_ascii_case("collapsible")
+                || name.eq_ignore_ascii_case("div")
+                || name.eq_ignore_ascii_case("note"))
+        {
+            return false;
+        }
+        if parser.body_end_boundary_accepts(&name.to_ascii_lowercase()) {
+            return true;
+        }
+        let start = parser.current().span.start;
+        parser
+            .wikidot_block_pair_at_closer_byte(start)
+            .is_some_and(|pair| pair.head_byte < start && pair.closer_byte == start)
     })
 }
 

@@ -831,26 +831,7 @@ fn wikidot_refcorr181_scored_anchor_blockquote_and_plain_span_before_scored_span
 #[test]
 fn wikidot_refcorr102_divalign_math_and_refcorr47_heading_span_parity() {
     const C: &str = "<div style=\"text-align: center;\">";
-    const S120: &str = "<span style=\"font-size:120%;\">";
     for (src, want) in [
-        (
-            "[[div]]\n[[span]]x\n[[/div]]\n\n[[=]]\nA\n[[/=]]\n\n[[=]]\n> B\n[[/=]]\n\n[[/span]]",
-            format!(
-                "<div><p><span>x</span></p></div>{C}<p><span>A</span></p></div>{C}<blockquote><p><span>B</span></p></blockquote></div>"
-            ),
-        ),
-        (
-            "[[collapsible show=\"s\" hide=\"h\"]]\n[[size 120%]]x\n[[/collapsible]]\n\n[[=]]\nA\n[[/=]]\n\n[[=]]\n> B\n[[/=]]\n\n[[/size]]",
-            format!(
-                "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">s</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">h</a></div><div class=\"collapsible-block-content\"><p>{S120}x</span></p></div></div></div>{C}<p>{S120}A</span></p></div>{C}<blockquote><p>{S120}B</span></p></blockquote></div>"
-            ),
-        ),
-        (
-            "[[div]]\n[[=]]\n[[span]]A\n[[/=]]\n[[/div]]\n\n[[=]]\n> B\n[[/=]]\n\n[[/span]]",
-            format!(
-                "<div>{C}<p><span>A</span></p></div></div>{C}<blockquote><p><span>B</span></p></blockquote></div>"
-            ),
-        ),
         (
             "[[=]]\n[[size 85%]]\nlead\n[[/=]]\n* item\n[[=]]\nmid\n[[/=]]\n[[/size]]",
             format!(

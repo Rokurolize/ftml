@@ -32,10 +32,13 @@ class WorkflowConcurrencyTest(unittest.TestCase):
             concurrency = top_level_block(text, "concurrency")
             trigger = top_level_block(text, "on")
             if re.search(r"(?m)^  merge_group:", trigger):
-                expected_group = "group: " + path.stem + "-${{ github.event.pull_request.number || github.event.merge_group.head_sha }}"
+                allowed_groups = ["group: " + path.stem + "-${{ github.event.pull_request.number || github.event.merge_group.head_sha }}"]
             else:
-                expected_group = "group: " + path.stem + "-${{ github.event.pull_request.number }}"
-            self.assertRegex(concurrency, rf"(?m)^  {re.escape(expected_group)}\s*$", path.name)
+                allowed_groups = ["group: " + path.stem + "-${{ github.event.pull_request.number }}"]
+                if re.search(r"(?m)^  (schedule|workflow_dispatch|push):", trigger):
+                    allowed_groups.append("group: " + path.stem + "-${{ github.event.pull_request.number || github.ref }}")
+            allowed = "|".join(re.escape(group) for group in allowed_groups)
+            self.assertRegex(concurrency, rf"(?m)^  (?:{allowed})\s*$", path.name)
             self.assertRegex(concurrency, r"(?m)^  cancel-in-progress: true\s*$", path.name)
             self.assertNotIn("head.sha", concurrency, path.name)
 

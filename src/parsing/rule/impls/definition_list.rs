@@ -2302,6 +2302,7 @@ fn strip_wikidot_ascii_padding(elements: &mut Vec<Element<'_>>) {
     }
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_definition_lists_leave_adjacent_prose_unwrapped() {
     use crate::data::PageInfo;
@@ -2457,7 +2458,7 @@ fn wikidot_heading_scored_anchor_close_suppresses_at(source: &str, pos: usize) -
     false
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

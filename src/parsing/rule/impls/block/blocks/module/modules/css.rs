@@ -526,7 +526,7 @@ fn wikidot_line_starts_any_module(line: &str) -> bool {
     head[name_len..].starts_with([']', ' ', '\t'])
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

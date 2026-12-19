@@ -493,6 +493,15 @@ impl<'t> ParagraphStack<'t> {
             && holds_dissolving;
         if attached && !self.wikidot_post_list_blank_gap_break() {
             self.wikidot_pop_post_list_break();
+        } else if matches!(
+            self.wikidot_explicit_pre_list(),
+            Some(Element::List {
+                wikidot_unclosed: true,
+                ..
+            })
+        ) {
+            self.wikidot_pop_post_list_break();
+            self.wikidot_bare_after_explicit_list = false;
         }
         if dissolve {
             self.wikidot_dissolve_explicit_pre_candidate(false);

@@ -216,10 +216,10 @@ def _yaml_entries(text):
 
 
 def _yaml_key_value(stripped):
-    match = re.fullmatch(r"([A-Za-z0-9_.\-]+)\s*:\s*(.*)", stripped)
+    match = re.fullmatch(r"(?:\"([^\"]+)\"|'([^']+)'|([A-Za-z0-9_.\-]+))\s*:\s*(.*)", stripped)
     if match is None:
         return None, None
-    return match.group(1), match.group(2)
+    return match.group(1) or match.group(2) or match.group(3), match.group(4)
 
 
 def _yaml_scalar(value):

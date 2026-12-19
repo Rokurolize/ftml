@@ -270,6 +270,9 @@ class PolicyValidationTest(unittest.TestCase):
     def test_flag_names_accept_other_child_indents(self):
         self.assertEqual(codecov_flag_names("flags:\n    deepwell:\n        paths: []\n    framerail:\n        paths: []\n"), ["deepwell", "framerail"])
 
+    def test_flag_names_accept_quoted_keys(self):
+        self.assertEqual(codecov_flag_names("flags:\n  \"deepwell\":\n    paths: []\n  'framerail':\n    paths: []\n"), ["deepwell", "framerail"])
+
 
 class ProposedConfigTest(unittest.TestCase):
     def mkdtemp(self):

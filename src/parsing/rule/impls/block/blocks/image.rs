@@ -295,14 +295,7 @@ fn scan_wikidot_crossline_raws(text: &str) -> CrosslineRawScan {
 }
 
 fn wikidot_head_contains_complete_raw(text: &str) -> bool {
-    let mut rest = text;
-    while let Some(start) = rest.find("@@") {
-        rest = &rest[start + 2..];
-        if rest.contains("@@") {
-            return true;
-        }
-    }
-    false
+    text.match_indices("@@").nth(1).is_some()
 }
 
 fn raw_image_head<'r, 't>(

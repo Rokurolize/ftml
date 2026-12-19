@@ -1833,7 +1833,9 @@ impl<'t> ParagraphStack<'t> {
                                     Element::LineBreak | Element::LineBreaks(_)
                                 )
                             })
-                            .is_some_and(|element| matches!(element, Element::Table { .. }))
+                            .is_some_and(|element| {
+                                matches!(element, Element::Table { .. })
+                            })
                     });
                 }
                 _ => return false,

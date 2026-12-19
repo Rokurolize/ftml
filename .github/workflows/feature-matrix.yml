@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: feature-matrix-${{ github.event.pull_request.number }}
+  group: feature-matrix-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -100,3 +100,6 @@ jobs:
           test -n "$channel"
           rustup toolchain install "$channel" --target wasm32-unknown-unknown
           rustup default "$channel"
+
+      - name: Check FTML for WASM
+        run: cargo check -p ftml --target wasm32-unknown-unknown

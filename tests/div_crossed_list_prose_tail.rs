@@ -42,6 +42,30 @@ fn crossed_div_list_close_followed_by_prose_keeps_continuation_item() {
 }
 
 #[test]
+fn crossed_div_list_close_with_tail_text_folds_tail_into_last_item() {
+    let source = "[[div]]\n[[ul]][[li]][[div]]lead[[/div]][[/li]][[li]]two[[/li]] tail [[/ul]]\n[[/div]]\n\npost\n";
+    let body = render_wikidot(source);
+    let two = body.find("two").expect("continuation item text present");
+    let tail = body.find("tail").expect("tail text present");
+    assert!(
+        two < tail,
+        "tail text must stay with the continuation list: {body}"
+    );
+}
+
+#[test]
+fn crossed_div_tabbed_item_after_siblings_keeps_source_order() {
+    let source = "[[div]]\n[[ul]][[li]][[div]]lead[[/div]][[/li]][[li]]two[[/li]][[li\tclass=\"marked\"]]three[[/li]][[li]]four[[/li]][[/ul]]\n[[/div]]\n\npost\n";
+    let body = render_wikidot(source);
+    let three = body.find("three").expect("tabbed item text present");
+    let four = body.find("four").expect("later sibling text present");
+    assert!(
+        three < four,
+        "tabbed item text must not be reordered after the later sibling: {body}"
+    );
+}
+
+#[test]
 fn crossed_div_attributed_item_after_siblings_keeps_source_order() {
     let source = "[[div]]\n[[ul]][[li]][[div]]lead[[/div]][[/li]][[li]]two[[/li]][[li class=\"marked\"]]three[[/li]][[li]]four[[/li]][[/ul]]\n[[/div]]\n\npost\n";
     let body = render_wikidot(source);

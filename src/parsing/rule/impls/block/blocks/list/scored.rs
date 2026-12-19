@@ -1170,7 +1170,8 @@ pub(super) fn apply_wikidot_scored_trailing_unwrap(
                 {
                     continue;
                 }
-                if elements.len() >= 2
+                if nested
+                    && elements.len() >= 2
                     && elements[..elements.len() - 1].iter().any(|element| {
                         matches!(
                             element,

@@ -445,7 +445,7 @@ fn literal_elements<'t>(source: &'t str) -> Elements<'t> {
     Elements::Multiple(elements)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

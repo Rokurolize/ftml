@@ -220,7 +220,7 @@ fn collapse_horizontal_spaces(text: &str) -> String {
     collapsed
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;

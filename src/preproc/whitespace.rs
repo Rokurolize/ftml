@@ -3522,7 +3522,7 @@ fn replace_leading_spaces(text: &mut String) {
     *text = buffer;
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     const TEST_CASES: [(&str, &str); 10] = [

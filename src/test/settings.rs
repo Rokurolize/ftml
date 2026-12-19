@@ -20,9 +20,11 @@
 
 use crate::data::PageInfo;
 use crate::layout::Layout;
+#[cfg(feature = "html")]
 use crate::render::{Render, html::HtmlRender};
 use crate::settings::{WikitextMode, WikitextSettings};
 
+#[cfg(feature = "html")]
 #[test]
 fn settings() {
     const PAGE_MODES: [WikitextMode; 5] = [

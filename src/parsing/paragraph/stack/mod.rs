@@ -686,11 +686,9 @@ impl<'t> ParagraphStack<'t> {
                     saw_open = true;
                 }
                 Element::Text(text)
-                    if text
-                        .bytes()
-                        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c)) =>
-                {
-                }
+                    if text.bytes().all(|b| {
+                        matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c)
+                    }) => {}
                 Element::LineBreak | Element::LineBreaks(_) => {}
                 _ => return false,
             }

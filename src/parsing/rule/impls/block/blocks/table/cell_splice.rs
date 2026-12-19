@@ -826,6 +826,64 @@ pub(super) fn restore_nested_table_cell_seams<'t>(
     }
 }
 
+pub(super) fn restore_nested_table_cell_text_seam_breaks<'t>(
+    elements: &mut Vec<Element<'t>>,
+    body_source: &str,
+) {
+    let Some(table_idx) = elements
+        .iter()
+        .position(|el| matches!(el, Element::Table(_)))
+    else {
+        return;
+    };
+    if table_idx > 0
+        && let Some(table_pos) = find_table_opener_in_cell(body_source)
+    {
+        let prefix = strip_wikidot_comments(&body_source[..table_pos]);
+        let segment = prefix.rsplit("\n\n").next().unwrap_or(&prefix);
+        let seam_break = match segment.rfind('\n') {
+            Some(nl) => {
+                let after = &segment[nl + 1..];
+                !after.is_empty()
+                    && after.bytes().all(|b| matches!(b, b' ' | b'\t'))
+                    && !segment[..nl].trim().is_empty()
+            }
+            None => false,
+        };
+        if seam_break
+            && let Some(Element::Container(container)) = elements.get_mut(table_idx - 1)
+            && container.ctype() == ContainerType::Paragraph
+            && !matches!(container.elements().last(), Some(Element::LineBreak))
+        {
+            container.elements_mut().push(Element::LineBreak);
+        }
+    }
+    if table_idx + 1 < elements.len() {
+        let lower = body_source.to_ascii_lowercase();
+        if let Some(close_pos) = lower.rfind("[[/table]]") {
+            let suffix = &body_source[close_pos + 10..];
+            let segment = suffix.split("\n\n").next().unwrap_or(suffix);
+            let seam_break = match segment.find('\n') {
+                Some(nl) => {
+                    let before = &segment[..nl];
+                    !before.is_empty()
+                        && before.bytes().all(|b| matches!(b, b' ' | b'\t'))
+                        && !segment[nl + 1..].trim().is_empty()
+                }
+                None => false,
+            };
+            if seam_break
+                && let Some(Element::Container(container)) =
+                    elements.get_mut(table_idx + 1)
+                && container.ctype() == ContainerType::Paragraph
+                && !matches!(container.elements().first(), Some(Element::LineBreak))
+            {
+                container.elements_mut().insert(0, Element::LineBreak);
+            }
+        }
+    }
+}
+
 /// REFCORR269 (#741): when a nested failed table inside a cell ejected a
 /// trailing `[[/cell]][[/row]]` / `[[/hcell]][[/row]]` residual immediately
 /// after `Element::Table` and the cell continues with further content (e.g.
@@ -971,6 +1029,92 @@ pub(super) fn consume_nested_table_stray_cell_closer<'t>(
         .unwrap_or(default_closer)
         .to_owned();
     Some((stray_is_header, outer_closer))
+}
+
+fn trailing_closer_pair_cut(text: &str) -> Option<(usize, String)> {
+    const PAIR: &str = "[[/cell]][[/row]]";
+
+    let trimmed = text.trim_end();
+    let pair_start = trimmed.len().checked_sub(PAIR.len())?;
+    let suffix = trimmed.get(pair_start..)?;
+    let cut = trimmed[..pair_start].trim_end().len();
+    (suffix.eq_ignore_ascii_case(PAIR) && !trimmed[..pair_start].trim().is_empty())
+        .then_some((cut, trimmed[pair_start..].to_owned()))
+}
+
+fn truncate_text_run<'t>(run: Vec<Element<'t>>, cut: usize) -> Vec<Element<'t>> {
+    let mut kept: Vec<Element<'t>> = Vec::new();
+    let mut cursor = 0usize;
+    for element in run {
+        let piece = straddle_tail_text(&element).expect("run elements are text");
+        cursor += piece.len();
+        if cursor <= cut {
+            kept.push(element);
+        }
+    }
+    kept
+}
+
+fn splice_trailing_closer_pair<'t>(
+    elements: &mut Vec<Element<'t>>,
+    run_start: usize,
+    table_idx: usize,
+    children: Vec<Element<'t>>,
+    text: &str,
+) -> Option<()> {
+    let (cut, pair_text) = trailing_closer_pair_cut(text)?;
+    let run: Vec<Element<'t>> = elements.splice(run_start..table_idx, []).collect();
+    let kept = truncate_text_run(run, cut);
+    let kept_len = kept.len();
+    elements.splice(run_start..run_start, kept);
+    let new_table_idx = run_start + kept_len;
+    elements.remove(new_table_idx + 1);
+    elements.extend(children);
+    elements.push(Element::Text(Cow::Owned(pair_text)));
+    Some(())
+}
+
+pub(super) fn repair_nested_table_foster_trailing_closers<'t>(
+    elements: &mut Vec<Element<'t>>,
+) {
+    let Some(table_idx) = elements
+        .iter()
+        .position(|element| matches!(element, Element::Table(_)))
+    else {
+        return;
+    };
+    if elements.len() != table_idx + 2 {
+        return;
+    }
+    let paragraph_children = match &elements[table_idx + 1] {
+        Element::Container(container)
+            if container.ctype() == ContainerType::Paragraph =>
+        {
+            Some(
+                container
+                    .elements()
+                    .iter()
+                    .map(Element::to_owned)
+                    .collect::<Vec<_>>(),
+            )
+        }
+        _ => None,
+    };
+    let Some(children) = paragraph_children else {
+        return;
+    };
+    let mut run_start = table_idx;
+    while run_start > 0 && matches!(elements[run_start - 1], Element::Text(_)) {
+        run_start -= 1;
+    }
+    if run_start == table_idx {
+        return;
+    }
+    let mut text = String::new();
+    for element in &elements[run_start..table_idx] {
+        text.push_str(&straddle_tail_text(element).expect("run elements are text"));
+    }
+    let _ = splice_trailing_closer_pair(elements, run_start, table_idx, children, &text);
 }
 
 pub(super) fn append_nested_table_stray_outer_closer<'t>(

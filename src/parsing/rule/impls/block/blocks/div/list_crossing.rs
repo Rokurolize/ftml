@@ -774,7 +774,8 @@ where
         }
         let prefix_len = tail.len();
         let mut consumed_div_close = false;
-        loop {
+        let mut progressed = true;
+        while progressed {
             match scan.current().token {
                 Token::ParagraphBreak => {
                     if consumed_div_close {
@@ -794,14 +795,10 @@ where
                         Some(name) if name.eq_ignore_ascii_case("div") => {
                             let closer_start = scan.current().span.start;
                             let closer_end = close_probe.current().span.start;
-                            match source.get(closer_start..closer_end) {
-                                Some(raw_closer) => {
-                                    tail.push(Element::Text(Cow::Borrowed(raw_closer)));
-                                    scan.update(&close_probe);
-                                    consumed_div_close = true;
-                                }
-                                None => break,
-                            }
+                            let raw_closer = &source[closer_start..closer_end];
+                            tail.push(Element::Text(Cow::Borrowed(raw_closer)));
+                            scan.update(&close_probe);
+                            consumed_div_close = true;
                         }
                         Some(name)
                             if name.eq_ignore_ascii_case("cell")
@@ -823,9 +820,7 @@ where
                     let before = scan.current().span.start;
                     let (part, _, _) = consume(scan)?.into();
                     tail.extend(part);
-                    if scan.current().span.start == before {
-                        break;
-                    }
+                    progressed = scan.current().span.start != before;
                 }
             }
         }
@@ -851,7 +846,8 @@ where
     }
     let mut ended_at_block_start = false;
     let mut consumed_div_close = false;
-    loop {
+    let mut progressed = true;
+    while progressed {
         match scan.current().token {
             Token::ParagraphBreak => {
                 if consumed_div_close {
@@ -871,14 +867,10 @@ where
                     Some(name) if name.eq_ignore_ascii_case("div") => {
                         let closer_start = scan.current().span.start;
                         let closer_end = close_probe.current().span.start;
-                        match source.get(closer_start..closer_end) {
-                            Some(raw_closer) => {
-                                remainder.push(Element::Text(Cow::Borrowed(raw_closer)));
-                                scan.update(&close_probe);
-                                consumed_div_close = true;
-                            }
-                            None => break,
-                        }
+                        let raw_closer = &source[closer_start..closer_end];
+                        remainder.push(Element::Text(Cow::Borrowed(raw_closer)));
+                        scan.update(&close_probe);
+                        consumed_div_close = true;
                     }
                     Some(name)
                         if name.eq_ignore_ascii_case("cell")
@@ -890,9 +882,7 @@ where
                         let before = scan.current().span.start;
                         let (part, _, _) = consume(scan)?.into();
                         remainder.extend(part);
-                        if scan.current().span.start == before {
-                            break;
-                        }
+                        progressed = scan.current().span.start != before;
                     }
                 }
             }
@@ -906,9 +896,7 @@ where
                 let before = scan.current().span.start;
                 let (part, _, _) = consume(scan)?.into();
                 remainder.extend(part);
-                if scan.current().span.start == before {
-                    break;
-                }
+                progressed = scan.current().span.start != before;
             }
         }
     }

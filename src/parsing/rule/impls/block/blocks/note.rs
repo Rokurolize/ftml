@@ -536,10 +536,8 @@ where
         | Token::TableColumnTitle => true,
         Token::LeftBlock => {
             let mut probe = parser.clone();
-            match crate::parsing::consume::consume(&mut probe) {
-                Ok(consumed) => !consumed.paragraph_safe,
-                Err(_) => true,
-            }
+            !crate::parsing::consume::consume(&mut probe)
+                .is_ok_and(|consumed| consumed.paragraph_safe)
         }
         _ => false,
     }

@@ -3467,9 +3467,7 @@ where
         match parser.current().token {
             Token::InputEnd => break,
             Token::ParagraphBreak => {
-                if !item.is_empty() {
-                    item.push(Element::LineBreak);
-                }
+                item.extend((!item.is_empty()).then_some(Element::LineBreak));
                 parser.step()?;
             }
             Token::LeftBlock => {

@@ -205,13 +205,9 @@ impl Test {
             let settings = &*WIKIJUMP_PAGE_SETTINGS;
             let actual_output = HtmlRender.render(&tree, &page_info, settings);
             let expected_html = harden_expected_new_tab_links(expected_html);
-            if !cfg!(feature = "mathml") && wikijump_html_requires_mathml(&expected_html)
-            {
-                eprintln!(
-                    "Skipping Wikijump HTML comparison for {}: fixture output requires the mathml feature",
-                    self.name,
-                );
-            } else if actual_output.body != expected_html {
+            let skip_html = !cfg!(feature = "mathml")
+                && wikijump_html_requires_mathml(&expected_html);
+            if !skip_html && actual_output.body != expected_html {
                 result = TestResult::Fail;
                 eprintln!("Wikijump HTML did not match:");
                 eprintln!("Expected: {:?}", expected_html);

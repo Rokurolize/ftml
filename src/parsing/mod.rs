@@ -556,7 +556,7 @@ fn add_wikidot_midline_list_trailing_break(elements: &mut Vec<Element<'_>>, text
     if *ltype != ListType::Bullet || elements.len() < 2 {
         return;
     }
-    if !matches!(elements[elements.len() - 2], Element::Text(_)) {
+    if !matches!(elements.get(elements.len() - 2), Some(Element::Text(_))) {
         return;
     }
     if !wikidot_text_ends_with_midline_unscored_list(text, 1) {
@@ -584,7 +584,9 @@ fn wikidot_text_ends_with_midline_unscored_list(text: &str, run_len: usize) -> b
             end -= 1;
         }
     }
-    let (opener_start, _, scored) = segments[segments.len() - 1];
+    let Some(&(opener_start, _, scored)) = segments.last() else {
+        return false;
+    };
     if scored {
         return false;
     }
@@ -721,10 +723,7 @@ fn wikidot_list_segment_ending_at(
     }
 }
 
-fn wikidot_bracket_token_before<'a>(
-    bytes: &'a [u8],
-    limit: usize,
-) -> Option<(usize, &'a str)> {
+fn wikidot_bracket_token_before(bytes: &[u8], limit: usize) -> Option<(usize, &str)> {
     if limit < 4 {
         return None;
     }

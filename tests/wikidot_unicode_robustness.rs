@@ -329,23 +329,11 @@ fn unchecked_len_derived_utf8_slices_are_absent() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let patterns = [
         Regex::new(
-            r"(?:[A-Za-z_][A-Za-z0-9_]*)\[[^\[\]]{0,240}\.\.[^\[\]]{0,240}\.len\(\)\s*-\s*[^\[\]]{0,240}\]|(?:[A-Za-z_][A-Za-z0-9_]*)\[[^\[\]]{0,240}\.len\(\)\s*-\s*[^\[\]]{0,240}\.\.[^\[\]]{0,240}\]",
+            r"(?:[A-Za-z_][A-Za-z0-9_]*|\))\[[^\[\]]{0,240}\.len\(\)\s*-\s*[^\[\]]{0,240}\]",
         )
             .expect("valid len-subtraction slice regex"),
-        Regex::new(r"(?:[A-Za-z_][A-Za-z0-9_]*)\[[^\[\]]{0,240}\.\.[^\[\]]{0,240}saturating_sub\([^\[\]]{0,120}\)[^\[\]]{0,240}\]|(?:[A-Za-z_][A-Za-z0-9_]*)\[[^\[\]]{0,240}saturating_sub\([^\[\]]{0,120}\)[^\[\]]{0,240}\.\.[^\[\]]{0,240}\]")
+        Regex::new(r"(?:[A-Za-z_][A-Za-z0-9_]*|\))\[[^\[\]]{0,240}saturating_sub\([^\[\]]{0,120}\)[^\[\]]{0,240}\]")
         .expect("valid saturating-sub slice regex"),
-    ];
-    let non_str_receivers = [
-        "bytes",
-        "trimmed_bytes",
-        "elements",
-        "p_elems",
-        "elems",
-        "bq_elems",
-        "openers",
-        "stack",
-        "slice",
-        "rest",
     ];
     let mut violations = Vec::new();
     scan_rust_sources(&root, &mut |path, source| {
@@ -353,10 +341,6 @@ fn unchecked_len_derived_utf8_slices_are_absent() {
         for pattern in &patterns {
             for found in pattern.find_iter(&flattened) {
                 let matched = found.as_str();
-                let receiver = matched.split('[').next().unwrap_or("");
-                if non_str_receivers.contains(&receiver) {
-                    continue;
-                }
                 violations.push(format!(
                     "{}: {}",
                     path.display(),

@@ -162,7 +162,10 @@ pub(super) fn lower_wikidot_unsplit_and_distant_scored_anchors<'t>(
                 }
             } else if saw_distant_scored_close
                 && p_elems.last().is_some_and(is_anchor_close)
-                && !p_elems[..p_elems.len() - 1].iter().any(is_anchor_open)
+                && !p_elems
+                    .iter()
+                    .take(p_elems.len().saturating_sub(1))
+                    .any(is_anchor_open)
             {
                 p_elems.pop();
                 if matches!(p_elems.last(), Some(Element::LineBreak)) {
@@ -280,7 +283,7 @@ pub(super) fn ends_with_wikidot_scored_anchor(elements: &[Element<'_>]) -> bool 
     else {
         return false;
     };
-    for elem in elements[..elements.len() - 1].iter().rev() {
+    for elem in elements.iter().take(elements.len().saturating_sub(1)).rev() {
         if is_block_like_element(elem)
             || matches!(elem, Element::Partial(PartialElement::InlineAnchorClose(_)))
         {
@@ -1280,7 +1283,9 @@ pub(super) fn lower_inline_anchors_with_trailing_open<'t>(elems: &mut Vec<Elemen
 pub(super) fn para_ends_with_single_anchor_close(elems: &[Element<'_>]) -> bool {
     elems.len() >= 2
         && is_anchor_close(elems.last().unwrap())
-        && !has_any_anchor_partial(&elems[..elems.len() - 1])
+        && elems
+            .split_last()
+            .is_some_and(|(_, init)| !has_any_anchor_partial(init))
 }
 
 /// Checks whether a `Paragraph`'s elements contain a single `InlineAnchorClose`
@@ -1656,7 +1661,9 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
         && child_p.ctype() == ContainerType::Paragraph
         && para_ends_with_single_anchor_close(child_p.elements())
     {
-        let lead_slice = &bq_elems[..bq_elems.len() - 1];
+        let Some((_, lead_slice)) = bq_elems.split_last() else {
+            return false;
+        };
         let scored_inner_range: Option<(bool, usize)> = if lead_slice.len() == 1
             && let Element::Container(lp) = &lead_slice[0]
             && lp.ctype() == ContainerType::Paragraph
@@ -1725,16 +1732,21 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
         && let Some(c_idx) = find_wikidot_scored_anchor_close(p.elements(), 0)
         && c_idx + 2 <= p.elements().len()
         && is_anchor_close(p.elements().last().unwrap())
-        && !p.elements()[c_idx + 1..p.elements().len() - 1]
+        && !p
+            .elements()
             .iter()
+            .skip(c_idx + 1)
+            .take(p.elements().len().saturating_sub(c_idx + 2))
             .any(|e| is_anchor_open(e) || is_anchor_close(e))
     {
         (true, c_idx, p.elements().len())
     } else if let Some(c_idx) = find_wikidot_scored_anchor_close(bq_elems, 0)
         && c_idx + 2 <= bq_elems.len()
         && is_anchor_close(bq_elems.last().unwrap())
-        && !bq_elems[c_idx + 1..bq_elems.len() - 1]
+        && !bq_elems
             .iter()
+            .skip(c_idx + 1)
+            .take(bq_elems.len().saturating_sub(c_idx + 2))
             .any(|e| is_anchor_open(e) || is_anchor_close(e))
     {
         (false, c_idx, bq_elems.len())

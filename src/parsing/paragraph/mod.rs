@@ -2744,7 +2744,9 @@ fn prepare_wikidot_unwrapped_deflist_div(
     let bytes = trimmed.as_bytes();
     if !(bytes.len() >= 15
         && bytes[..7].eq_ignore_ascii_case(b"[[div]]")
-        && bytes[bytes.len() - 8..].eq_ignore_ascii_case(b"[[/div]]"))
+        && trimmed
+            .get(trimmed.len() - 8..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/div]]")))
     {
         return false;
     }

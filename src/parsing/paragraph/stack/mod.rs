@@ -557,8 +557,8 @@ impl<'t> ParagraphStack<'t> {
 
     fn wikidot_last_line_has_pipe(elements: &[Element<'_>]) -> bool {
         let mut slice = elements;
-        if matches!(slice.last(), Some(Element::LineBreak)) {
-            slice = &slice[..slice.len() - 1];
+        if let Some((Element::LineBreak, prefix)) = slice.split_last() {
+            slice = prefix;
         }
         for element in slice.iter().rev() {
             match element {
@@ -1150,16 +1150,20 @@ impl<'t> ParagraphStack<'t> {
         {
             return false;
         }
-        !rest[1..rest.len() - 1].iter().any(|element| {
-            matches!(
-                element,
-                Element::Anchor { .. }
-                    | Element::Partial(
-                        PartialElement::InlineAnchorOpen(..)
-                            | PartialElement::InlineAnchorClose(_)
-                    )
-            )
-        })
+        !rest
+            .iter()
+            .skip(1)
+            .take(rest.len().saturating_sub(2))
+            .any(|element| {
+                matches!(
+                    element,
+                    Element::Anchor { .. }
+                        | Element::Partial(
+                            PartialElement::InlineAnchorOpen(..)
+                                | PartialElement::InlineAnchorClose(_)
+                        )
+                )
+            })
     }
 
     fn wikidot_element_is_scored_anchor_bare_following_block(

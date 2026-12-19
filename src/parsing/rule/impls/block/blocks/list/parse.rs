@@ -1891,9 +1891,9 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
         for &idx in partial_item_indices {
             if Some(idx) != only_last_item
                 || last_item_trailing_blank
-                || partial_trailing_blank_wraps
-                    .as_ref()
-                    .is_some_and(|wraps| wraps[partial_item_indices.len() - 1])
+                || partial_trailing_blank_wraps.as_ref().is_some_and(|wraps| {
+                    wraps.get(partial_item_indices.len() - 1).copied() == Some(true)
+                })
             {
                 continue;
             }
@@ -1908,8 +1908,9 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
                         if c.ctype() == ContainerType::Paragraph
                             && c.elements().iter().all(Element::paragraph_safe)
                 )
-                && elements[..elements.len() - 1]
+                && elements
                     .iter()
+                    .take(elements.len().saturating_sub(1))
                     .all(Element::paragraph_safe)
             {
                 unwrap_wikidot_scored_li_paragraphs(elements);
@@ -1976,8 +1977,9 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
                                 && c.elements().iter().all(Element::paragraph_safe)
                                 && !matches!(c.elements().last(), Some(Element::LineBreak))
                     )
-                    && elements[..elements.len() - 1]
+                    && elements
                         .iter()
+                        .take(elements.len().saturating_sub(1))
                         .all(Element::paragraph_safe)
                 {
                     unwrap_wikidot_scored_li_paragraphs(elements);
@@ -4655,12 +4657,15 @@ pub(super) fn wikidot_li_has_simple_table_before_last_para(
     if last.ctype() != ContainerType::Paragraph {
         return false;
     }
-    elements[..elements.len() - 1].iter().any(|el| {
-        matches!(
-            el,
-            Element::Table(table) if table.table_type == TableType::Simple
-        )
-    })
+    elements
+        .iter()
+        .take(elements.len().saturating_sub(1))
+        .any(|el| {
+            matches!(
+                el,
+                Element::Table(table) if table.table_type == TableType::Simple
+            )
+        })
 }
 
 pub(super) fn wikidot_closer_on_native_list_item_line(

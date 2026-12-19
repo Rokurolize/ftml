@@ -2857,6 +2857,17 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         fused_close,
         crossed_flags.opener_on_list_item_line,
     );
+    if wikidot
+        && flag_score
+        && wikidot_scored_row_tail_close_at_eof(
+            parser.full_text().inner(),
+            opener_start,
+            list_end,
+            list_type,
+        )
+    {
+        reshape_wikidot_scored_row_tail_close(&mut element);
+    }
     emit_explicit_list_result(
         parser,
         &ctx,

@@ -124,15 +124,21 @@ pub fn render_list(
                     elements,
                     attributes,
                 } => {
-                  {
-                    let mut li = ctx.html().li();
-                    li.attr(attr!(;; attributes));
-                    if unclosed
+                    let omit_item_close = unclosed
                         && list_items
                             .iter()
                             .rfind(|item| matches!(item, ListItem::Elements { .. }))
-                            .is_some_and(|last| std::ptr::eq(last, list_item))
-                    {
+                            .is_some_and(|last| std::ptr::eq(last, list_item));
+                    let omit_item_tail_newline = omit_item_close
+                        && matches!(
+                            elements.last(),
+                            Some(Element::Container(container))
+                                if container.ctype() == ContainerType::Paragraph
+                        );
+                  {
+                    let mut li = ctx.html().li();
+                    li.attr(attr!(;; attributes));
+                    if omit_item_close {
                         li.omit_close();
                     }
                     li.inner(|ctx| {
@@ -185,6 +191,7 @@ pub fn render_list(
                             render_element(ctx, element);
                             if ctx.layout().legacy()
                                 && (nested_list || paragraph || (aligned_image && !is_last))
+                                && !(omit_item_tail_newline && is_last && paragraph)
                             {
                                 ctx.push_raw('\n');
                             }
@@ -194,7 +201,7 @@ pub fn render_list(
                         }
                     });
                   }
-                    if ctx.layout().legacy() {
+                    if ctx.layout().legacy() && !omit_item_tail_newline {
                         ctx.push_raw('\n');
                     }
                 }

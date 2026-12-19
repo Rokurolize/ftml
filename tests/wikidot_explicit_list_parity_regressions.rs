@@ -527,6 +527,7 @@ fn refcorr365_scored_table_tail_swallow_stays_within_the_owning_list() {
     );
 }
 
+#[test]
 fn refcorr365_mid_list_table_tail_keeps_enclosing_sibling() {
     assert_eq!(
         render_wikidot(

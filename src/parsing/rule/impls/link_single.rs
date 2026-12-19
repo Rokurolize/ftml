@@ -794,7 +794,9 @@ impl<'t> WikidotEmailCensus<'t> {
                             && delim.name == "span"
                             && let Some((open, open_end, scored)) = stack.pop()
                         {
-                            if scored {
+                            if scored
+                                && !self.body_has_foreign_delimiter(open_end + 1, i - 1)
+                            {
                                 pairs.push((open, open_end + 1, i - 1, delim.end));
                             }
                         }
@@ -815,6 +817,46 @@ impl<'t> WikidotEmailCensus<'t> {
             self.collapse_lead(open);
             self.collapse_trail(close_end + 1);
         }
+    }
+
+    fn body_has_foreign_delimiter(&self, body_start: usize, close: usize) -> bool {
+        let tokens = self.tokens;
+        let mut raw_state = 0u8;
+        let mut k = body_start;
+        while k < close {
+            if self.deleted[k] {
+                k += 1;
+                continue;
+            }
+            match raw_state {
+                1 => {
+                    if tokens[k].token == Token::Raw {
+                        raw_state = 0;
+                    }
+                }
+                2 => {
+                    if tokens[k].token == Token::RightRaw {
+                        raw_state = 0;
+                    }
+                }
+                _ => match tokens[k].token {
+                    Token::Raw => raw_state = 1,
+                    Token::LeftRaw => raw_state = 2,
+                    Token::LeftBlock | Token::LeftBlockEnd => {
+                        if wikidot_block_delimiter_parts(tokens, k, self.source)
+                            .is_some_and(|delim| {
+                                !matches!(delim.name.as_str(), "a" | "span" | "size")
+                            })
+                        {
+                            return true;
+                        }
+                    }
+                    _ => {}
+                },
+            }
+            k += 1;
+        }
+        false
     }
 
     fn strip_body_edge(&mut self, body_start: usize, close: usize, leading: bool) {
@@ -1031,6 +1073,13 @@ impl<'t> WikidotEmailCensus<'t> {
                             had_content_in_para = true;
                         }
                     }
+                    Token::LineBreak
+                        if tokens.get(i + 1).is_some_and(|next| {
+                            next.token == Token::Raw
+                                && next.span.start == token.span.end
+                                && !self.deleted[i + 1]
+                        }) =>
+                    {}
                     Token::LineBreak => {
                         raw_state = 0;
                         if !on_simple_table_line && had_content_on_line {

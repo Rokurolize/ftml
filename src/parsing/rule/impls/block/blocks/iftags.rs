@@ -1314,7 +1314,7 @@ pub fn check_iftags(info: &PageInfo, conditions: &[ElementCondition]) -> bool {
     iftags_conditions_match(conditions, &info.tags)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::layout::Layout;

@@ -583,6 +583,7 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_anchor_literal_region_index: Option<crate::preproc::LiteralRegionIndex>,
     comment_literal_region_index: Option<crate::preproc::LiteralRegionIndex>,
     raw_escapes_cache: Option<Vec<crate::wikidot_raw_escape::RawEscape>>,
+    wikidot_email_pair_token_totals: Option<(usize, usize)>,
     wikidot_collapsible_outer_div_memo: BTreeMap<(usize, usize), (bool, bool)>,
     wikidot_div_bounded_span: BTreeMap<usize, bool>,
     wikidot_cell_closer_reaches_row: RefCell<FastUsizeMap<bool>>,
@@ -5109,6 +5110,22 @@ impl<'r, 't> Parser<'r, 't> {
         escapes
     }
 
+    pub(crate) fn wikidot_email_pair_token_totals(&self) -> Option<(usize, usize)> {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_email_pair_token_totals
+    }
+
+    pub(crate) fn cache_wikidot_email_pair_token_totals(&self, totals: (usize, usize)) {
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_email_pair_token_totals = Some(totals);
+    }
+
     pub(crate) fn wikidot_div_bounded_span_outcome(
         &self,
         owner_start: usize,
@@ -6825,7 +6842,7 @@ fn parser_state_fits_the_bounded_deep_parse_stack_budget() {
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 fn render_at_recursion_limit_on_current_stack(
     input: &str,
     max_recursion_depth: usize,
@@ -6854,7 +6871,7 @@ fn render_at_recursion_limit_on_current_stack(
     (html, errors)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 fn assert_remembered_rule_cases_unchanged(cases: &[String], limits: &[usize]) {
     let pairs: Vec<(&str, usize)> = cases
         .iter()
@@ -6903,6 +6920,7 @@ fn assert_remembered_rule_cases_unchanged(cases: &[String], limits: &[usize]) {
     });
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn remembered_rule_failures_leave_every_parse_unchanged() {
     let stanza = |owner: &str, body: &str| {
@@ -6953,6 +6971,7 @@ fn remembered_rule_failures_leave_every_parse_unchanged() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn remembered_rule_successes_leave_every_parse_unchanged() {
     let soup = "##red|**a --b-- ^^c^^** @@x@@ ##blue|,,d,, __e__##";

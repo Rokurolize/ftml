@@ -15,6 +15,60 @@ PARITY_ORACLE_PREFIX = "tests/fixtures/wikidot-parity/"
 PARITY_EVIDENCE_PREFIXES = ("tests/fixtures/wikidot-parity/", "tests/fixtures/parity-gaps/")
 CASE_ID = re.compile(r"\b(?:test|tests)--[a-z0-9][a-z0-9-]*\b")
 BEHAVIOR_TOKENS = {"fixture-regression", "non-impact", "parity-evidence"}
+RECEIPT_BLOCK = re.compile(r"```parity-receipt\s*\n(.*?)```", re.S)
+RECEIPT_KINDS = {"live-capture", "fixture-replay"}
+LIVE_ASSERTION = re.compile(r"live capture|captured live|live wikidot|saved page", re.I)
+ZONED_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:?\d{2})$")
+WIKIDOT_URL = re.compile(r"^https://[a-z0-9-]+(?:\.[a-z0-9-]+)*\.wikidot\.com/\S+$")
+HEX_40 = re.compile(r"^[0-9a-f]{40}$")
+PINNED_ORACLE = re.compile(r"snapshot-\d+|[0-9a-f]{40}")
+
+
+def parse_receipt_blocks(body):
+    blocks = []
+    for match in RECEIPT_BLOCK.finditer(body or ""):
+        fields = {}
+        for line in match.group(1).splitlines():
+            if ":" in line:
+                key, value = line.split(":", 1)
+                fields[key.strip()] = value.strip()
+        blocks.append(fields)
+    return blocks
+
+
+def validate_receipt_fields(fields, *, json_keys=False):
+    def get(name):
+        return fields.get(name.replace("-", "_") if json_keys else name, "")
+
+    errors = []
+    kind = get("kind")
+    if kind not in RECEIPT_KINDS:
+        return [f"kind must be one of {sorted(RECEIPT_KINDS)}"]
+    if kind == "live-capture":
+        if not WIKIDOT_URL.match(get("source-url")):
+            errors.append("live-capture receipt needs a source-url on a wikidot.com host")
+        if not get("page-id").isdigit():
+            errors.append("live-capture receipt needs a numeric page-id (WIKIREQUEST.info.pageId)")
+        if not get("revision-id").isdigit():
+            errors.append("live-capture receipt needs a numeric revision-id")
+        if not ZONED_TIMESTAMP.match(get("captured-at")):
+            errors.append("live-capture receipt needs a captured-at timestamp with an explicit zone (ISO 8601, e.g. 2026-12-19T06:32:00+09:00)")
+        if get("evidence") != "saved-page":
+            errors.append("live-capture receipt needs evidence: saved-page; a preview is not live evidence")
+    else:
+        if not PINNED_ORACLE.search(get("oracle")):
+            errors.append("fixture-replay receipt needs a pinned oracle (a snapshot tag or a 40-hex reference commit)")
+        if not get("suite"):
+            errors.append("fixture-replay receipt needs the suite it replays")
+        if not HEX_40.match(get("renderer-checkout")):
+            errors.append("fixture-replay receipt needs the exact renderer-checkout as a 40-hex commit SHA")
+    return errors
+
+
+def validate_receipt_record(record):
+    if not isinstance(record, dict):
+        return ["receipt record must be a JSON object"]
+    return validate_receipt_fields(record, json_keys=True)
 
 
 def read_event(path):
@@ -51,6 +105,8 @@ def parity_evidence_present(body, files):
         return True
     if CASE_ID.search(body):
         return True
+    if parse_receipt_blocks(body):
+        return True
     return "tests/fixtures/wikidot-parity/" in body or "caller-runtime-contracts.json" in body
 
 
@@ -83,6 +139,20 @@ def validate_pr_evidence(*, title, body, labels, files):
     elif not any(line.startswith("- ") and len(line.removeprefix("- ").strip()) >= 2 for line in validation.splitlines()):
         errors.append("Validation section needs at least one bullet recording the check that was run")
 
+    receipts = parse_receipt_blocks(body)
+    complete_live_receipt = False
+    for fields in receipts:
+        receipt_errors = validate_receipt_fields(fields)
+        if not receipt_errors and fields.get("kind") == "live-capture":
+            complete_live_receipt = True
+        errors.extend(f"parity receipt: {error}" for error in receipt_errors)
+
+    impact = section(body, "Behavior Impact", "Parser Behavior Impact")
+    impact_tokens = set(re.findall(r"`([^`]+)`", impact or ""))
+    parity_claim = PARITY_LABEL in labels or "parity-evidence" in impact_tokens
+    if parity_claim and LIVE_ASSERTION.search(body) and not complete_live_receipt:
+        errors.append("parity claim rests on live evidence but the body carries no complete parity receipt block (kind: live-capture with source-url, page-id, revision-id, zoned captured-at, evidence: saved-page)")
+
     return errors
 
 
@@ -92,8 +162,22 @@ def main(argv=None):
     parser.add_argument("--title", default="")
     parser.add_argument("--body-file")
     parser.add_argument("--labels", default="")
-    parser.add_argument("--paths-file", required=True)
+    parser.add_argument("--paths-file")
+    parser.add_argument("--receipt-file")
     args = parser.parse_args(argv)
+
+    if args.receipt_file:
+        record = json.loads(Path(args.receipt_file).read_text(encoding="utf-8"))
+        receipt_errors = validate_receipt_record(record)
+        if receipt_errors:
+            for error in receipt_errors:
+                print(f"parity receipt: {error}", file=sys.stderr)
+            return 1
+        print("parity receipt: ok")
+        return 0
+
+    if not args.paths_file:
+        parser.error("--paths-file is required unless --receipt-file is given")
 
     if args.github_event:
         event = read_event(args.github_event)

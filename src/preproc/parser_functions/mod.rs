@@ -1395,7 +1395,7 @@ fn guard_synthesized_raw_seams(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
 

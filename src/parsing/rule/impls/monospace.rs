@@ -443,7 +443,7 @@ fn is_wikidot_edge_padding(token: &ExtractedToken<'_>) -> bool {
         && token.slice.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

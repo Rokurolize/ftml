@@ -23,6 +23,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes mold
 
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
       - name: Install cargo-mutants
         run: cargo install cargo-mutants --locked
 

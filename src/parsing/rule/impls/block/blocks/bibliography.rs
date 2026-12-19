@@ -831,11 +831,15 @@ fn find_adjacent_preceding_scored_list_body(source: &str, before: usize) -> Opti
     let trimmed = prefix.trim_end_matches([' ', '\t', '\r', '\n']);
     let trimmed_bytes = trimmed.as_bytes();
     let kind = if trimmed_bytes.len() >= 7
-        && trimmed_bytes[trimmed_bytes.len() - 7..].eq_ignore_ascii_case(b"[[/ul]]")
+        && trimmed_bytes
+            .get(trimmed_bytes.len() - 7..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(b"[[/ul]]"))
     {
         "ul"
     } else if trimmed_bytes.len() >= 7
-        && trimmed_bytes[trimmed_bytes.len() - 7..].eq_ignore_ascii_case(b"[[/ol]]")
+        && trimmed_bytes
+            .get(trimmed_bytes.len() - 7..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(b"[[/ol]]"))
     {
         "ol"
     } else {
@@ -1328,7 +1332,7 @@ fn wikidot_skip_orphan_closers_after_bibliography_body<'r, 't>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

@@ -3751,12 +3751,14 @@ impl<'t> ParagraphStack<'t> {
                         _ => break,
                     }
                 }
-                let mut joined = String::new();
-                for element in &self.current[start..end] {
-                    if let Element::Text(text) | Element::Raw(text) = element {
-                        joined.push_str(text);
-                    }
-                }
+                let joined: String = self.current[..end]
+                    .iter()
+                    .map(|element| match element {
+                        Element::Text(text) => text.as_ref(),
+                        Element::Raw(raw) => raw.as_ref(),
+                        _ => "",
+                    })
+                    .collect();
                 start < end
                 && joined.trim().eq_ignore_ascii_case("[[/div]]")
                 && self.current[..start].iter().all(|element| {

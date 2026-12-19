@@ -4926,7 +4926,9 @@ mod tests {
         // wpr-cap3203-02 (live capture, 2026-12-20): two unscored span
         // paragraphs each allocate their pair tokens, so the claim is 11.
         assert_eq!(
-            render("[[span]]a[[/span]]\n\n[[span]]b[[/span]]\n\n[reader@example.org [[$c$]]]"),
+            render(
+                "[[span]]a[[/span]]\n\n[[span]]b[[/span]]\n\n[reader@example.org [[$c$]]]"
+            ),
             "<p><span>a</span></p><p><span>b</span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span></p>",
         );
         // wpr-cap3203-03 (live capture, 2026-12-20): a raw span inside an

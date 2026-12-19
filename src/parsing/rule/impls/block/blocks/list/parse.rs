@@ -2014,9 +2014,7 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
                 continue;
             };
             let tail_slice = &elements[table_idx + 1..];
-            if !tail_slice.is_empty()
-                && wikidot_item_subtree_has_footnote(elements)
-            {
+            if !tail_slice.is_empty() && wikidot_item_subtree_has_footnote(elements) {
                 continue;
             }
             if !tail_slice.is_empty()

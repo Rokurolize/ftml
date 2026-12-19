@@ -35,6 +35,18 @@ fn render_wikidot(input: &str) -> String {
 }
 
 #[test]
+fn scored_span_that_closes_at_list_end_has_no_following_separator() {
+    assert_eq!(
+        render_wikidot("[[ul]][[li]]a\n[[span_]]b[[/li]][[/ul]][[/span]]"),
+        "<ul>\n<li>a<span>b</span></li>\n</ul>"
+    );
+    assert_eq!(
+        render_wikidot("[[ul]][[li]]a\n||[[span_]]||[[/li]][[/ul]][[/span]]"),
+        "<ul>\n<li>a<br />\n||<span>||</span></li>\n</ul>"
+    );
+}
+
+#[test]
 fn blank_run_edge_controls_which_mid_runs_stay_bare() {
     let source = "first\n\nmiddle\n\nlast";
 

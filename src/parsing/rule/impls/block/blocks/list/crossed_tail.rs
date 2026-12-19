@@ -1393,6 +1393,118 @@ pub(super) fn wikidot_explicit_list_crossed_explicit_table_impl(
     !after_table.contains(close_tag)
 }
 
+pub(super) fn wikidot_explicit_list_simple_table_tail_unclosed(
+    source: &str,
+    opener_start: usize,
+    list_end: usize,
+    list_type: ListType,
+    items: &[ListItem<'_>],
+) -> bool {
+    let Some(ListItem::Elements { elements, .. }) = items.last() else {
+        return false;
+    };
+    let last_element = elements
+        .iter()
+        .rev()
+        .find(|element| !matches!(element, Element::LineBreak | Element::LineBreaks(_)));
+    if !matches!(last_element, Some(Element::Table { .. })) {
+        return false;
+    }
+    let close_tag = match list_type {
+        ListType::Bullet => "[[/ul]]",
+        ListType::Numbered => "[[/ol]]",
+        ListType::Generic => return false,
+    };
+    let Some(body) = source.get(opener_start..list_end) else {
+        return false;
+    };
+    let body_lower = body.to_ascii_lowercase();
+    let tail_tags = format!("[[/li]]{close_tag}");
+    if !body_lower.ends_with(&tail_tags) {
+        return false;
+    }
+    let line_start = body_lower.rfind('\n').map_or(0, |idx| idx + 1);
+    let line = &body[line_start..];
+    let line_prefix = &line[..line.len() - tail_tags.len()];
+    let line_prefix = line_prefix.trim_end_matches([' ', '\t', '\r']);
+    line_prefix
+        .trim_start_matches([' ', '\t'])
+        .starts_with("||")
+        && line_prefix.ends_with("||")
+        && line_prefix.len() >= 4
+}
+
+fn consume_wikidot_simple_table_tail_plain_line<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    list_end: usize,
+) -> Result<(), ParseError> {
+    if parser.current().span.start != list_end {
+        return Ok(());
+    }
+    let source = parser.full_text().inner();
+    let Some(rest) = source.get(list_end..) else {
+        return Ok(());
+    };
+    let Some(after_break) = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'))
+    else {
+        return Ok(());
+    };
+    let line_len = after_break.find('\n').map_or(after_break.len(), |idx| idx);
+    let line = after_break[..line_len].trim_end_matches('\r');
+    let trimmed = line.trim();
+    if trimmed.is_empty()
+        || matches!(
+            trimmed.chars().next(),
+            Some(
+                '*' | '#'
+                    | '>'
+                    | '+'
+                    | '='
+                    | '-'
+                    | '|'
+                    | '['
+                    | ']'
+                    | '@'
+                    | '<'
+                    | '/'
+                    | '_'
+                    | '~'
+            )
+        )
+        || trimmed.contains("[[")
+        || trimmed.contains("]]")
+    {
+        return Ok(());
+    }
+    let following = &after_break[line_len..];
+    if !following.starts_with('\n') {
+        return Ok(());
+    }
+    let next_line = following[1..].lines().next().unwrap_or("");
+    if !next_line.trim().is_empty() {
+        return Ok(());
+    }
+    let target = list_end + (rest.len() - after_break.len()) + line_len;
+    let mut probe = parser.clone();
+    while probe.current().span.start < target {
+        match probe.current().token {
+            Token::LineBreak | Token::Whitespace | Token::Identifier | Token::Other => {
+                if probe.current().span.end > target || probe.step().is_err() {
+                    return Ok(());
+                }
+            }
+            _ => return Ok(()),
+        }
+    }
+    if probe.current().token != Token::ParagraphBreak {
+        return Ok(());
+    }
+    parser.update(&probe);
+    Ok(())
+}
+
 pub(super) fn wikidot_explicit_ul_closed_inside_blockquote(
     source: &str,
     opener_start: usize,
@@ -2168,6 +2280,7 @@ pub(super) struct CrossedTailFlags {
     pub(super) mid_list_table_unclosed: bool,
     pub(super) crossed_explicit_table_unclosed: bool,
     pub(super) crossed_blockquote_ul_unclosed: bool,
+    pub(super) simple_table_tail_unclosed: bool,
     pub(super) opener_on_list_item_line: bool,
 }
 
@@ -2192,6 +2305,19 @@ pub(super) fn apply_wikidot_crossed_tail_flags<'t>(
     } else {
         false
     };
+    let simple_table_tail_unclosed = wikidot
+        && !nested
+        && wikidot_explicit_list_simple_table_tail_unclosed(
+            parser.full_text().inner(),
+            opener_start,
+            list_end,
+            list_type,
+            items,
+        );
+    if simple_table_tail_unclosed {
+        consume_wikidot_simple_table_tail_plain_line(parser, list_end)?;
+        parser.record_wikidot_table_tail_unclosed_follower();
+    }
     let mid_list_table_unclosed = if wikidot {
         crate::parsing::rule::impls::table::wikidot_mid_list_swallow_on_list_close(
             parser, list_end,
@@ -2231,6 +2357,7 @@ pub(super) fn apply_wikidot_crossed_tail_flags<'t>(
         mid_list_table_unclosed,
         crossed_explicit_table_unclosed,
         crossed_blockquote_ul_unclosed,
+        simple_table_tail_unclosed,
         opener_on_list_item_line,
     })
 }

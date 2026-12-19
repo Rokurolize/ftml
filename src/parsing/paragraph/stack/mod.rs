@@ -281,6 +281,8 @@ pub struct ParagraphStack<'t> {
     crossed_collapsible_tail: bool,
     literal_div_run: LiteralDivRunState,
     wikidot_post_list_follower_wrap_armed: bool,
+    wikidot_table_tail_follower_armed: bool,
+    wikidot_table_tail_follower_wrap: bool,
     wikidot_empty_list_break: bool,
     next_element_started_line: bool,
     wikidot_simple_table_boundary: bool,
@@ -1758,6 +1760,47 @@ impl<'t> ParagraphStack<'t> {
         if self.wikidot {
             self.wikidot_post_list_follower_wrap_armed = armed;
         }
+    }
+
+    #[inline]
+    pub(crate) fn mark_wikidot_table_tail_unclosed_follower(&mut self) {
+        if self.wikidot {
+            self.wikidot_table_tail_follower_armed = true;
+        }
+    }
+
+    fn wikidot_finished_tail_is_table_tail_unclosed_list(&self) -> bool {
+        for element in self.finished.iter().rev() {
+            match element {
+                Element::LineBreak | Element::LineBreaks(_) => {}
+                Element::List {
+                    wikidot_explicit_block: true,
+                    wikidot_unclosed: true,
+                    items,
+                    ..
+                } => {
+                    return items.last().is_some_and(|item| {
+                        let ListItem::Elements { elements, .. } = item else {
+                            return false;
+                        };
+                        elements
+                            .iter()
+                            .rev()
+                            .find(|element| {
+                                !matches!(
+                                    element,
+                                    Element::LineBreak | Element::LineBreaks(_)
+                                )
+                            })
+                            .is_some_and(|element| {
+                                matches!(element, Element::Table { .. })
+                            })
+                    });
+                }
+                _ => return false,
+            }
+        }
+        false
     }
 
     fn register_wikidot_div_literal_range(&mut self, start: usize, end: usize) {
@@ -3560,6 +3603,27 @@ impl<'t> ParagraphStack<'t> {
             self.flush_anchor_capture();
             return;
         }
+        let table_tail_wrap = self.wikidot_table_tail_follower_wrap
+            && self.current.iter().any(|element| {
+                !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            });
+        if table_tail_wrap {
+            self.wikidot_table_tail_follower_wrap = false;
+            self.wikidot_table_tail_follower_armed = false;
+            if self.wikidot_finished_tail_is_table_tail_unclosed_list() {
+                while matches!(
+                    self.current.first(),
+                    Some(Element::LineBreak | Element::LineBreaks(_))
+                ) {
+                    self.current.remove(0);
+                }
+                if self.wikidot_post_explicit_list_break() {
+                    self.wikidot_pop_post_list_break();
+                }
+                self.current_run.unwrapped = false;
+                self.wikidot_bare_after_explicit_list = false;
+            }
+        }
         let wrap_paragraph = self.suppression_seams.take_wrap_paragraph();
         if self.wikidot_bare_after_explicit_list
             && !self.current.is_empty()
@@ -3712,6 +3776,9 @@ impl<'t> ParagraphStack<'t> {
     }
 
     pub fn end_paragraph_at_break(&mut self) {
+        if self.wikidot_table_tail_follower_armed {
+            self.wikidot_table_tail_follower_wrap = true;
+        }
         if !self.current.is_empty()
             && self.current_run.unwrapped
             && self.current.iter().all(|element| match element {

@@ -2757,7 +2757,8 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         wikidot_marker_head_spawn: false,
         wikidot_unclosed: crossed_flags.mid_list_table_unclosed
             || crossed_flags.crossed_explicit_table_unclosed
-            || crossed_flags.crossed_blockquote_ul_unclosed,
+            || crossed_flags.crossed_blockquote_ul_unclosed
+            || crossed_flags.simple_table_tail_unclosed,
     };
     let never_close_prefix_output: Vec<Element<'t>> =
         if !assembled.never_close_loose_prefix.is_empty() {

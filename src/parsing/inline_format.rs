@@ -869,6 +869,9 @@ fn repair_quote_span_boundary_spaces(elements: &mut Vec<Element<'_>>) {
 pub(crate) const WIKIDOT_LIST_SCORED_NO_BLANK_MARKER: &str =
     "data-ftml-list-scored-no-blank";
 
+pub(crate) const WIKIDOT_LIST_SCORED_LEAD_DROP_MARKER: &str =
+    "data-ftml-list-scored-lead-drop";
+
 /// Marks bare elements emitted by an itemless uppercase scored explicit list
 /// (`[[UL_]]...[[/ul]]`) or an empty scored explicit list bridge
 /// (`[[ul_]][[/ul]]`) so inline formatting can cross from an adjacent native
@@ -967,6 +970,40 @@ fn is_scored_no_blank_explicit_list(element: &Element<'_>) -> bool {
             ..
         } if attributes.get().contains_key(WIKIDOT_LIST_SCORED_NO_BLANK_MARKER)
     )
+}
+
+fn tag_scored_lists_with_scope_only_lead(elements: &mut [Element<'_>]) {
+    for index in 1..elements.len() {
+        if !is_scored_no_blank_explicit_list(&elements[index]) {
+            continue;
+        }
+        let mut run_start = index;
+        let mut saw_open = false;
+        while run_start > 0 {
+            match &elements[run_start - 1] {
+                Element::Partial(
+                    PartialElement::InlineSpanOpen(..)
+                    | PartialElement::InlineSizeOpen(..)
+                    | PartialElement::InlineAnchorOpen(..),
+                ) => {
+                    saw_open = true;
+                    run_start -= 1;
+                }
+                Element::LineBreak | Element::LineBreaks(_) => run_start -= 1,
+                Element::Text(text) if text.trim().is_empty() => run_start -= 1,
+                Element::Delayed(delayed) if delayed.is_suppression_seam() => {
+                    run_start -= 1;
+                }
+                _ => break,
+            }
+        }
+        if saw_open && run_start < index {
+            if let Element::List { attributes, .. } = &mut elements[index] {
+                attributes
+                    .insert(WIKIDOT_LIST_SCORED_LEAD_DROP_MARKER, Cow::Borrowed(""));
+            }
+        }
+    }
 }
 
 fn is_scored_bare_bridge(element: &Element<'_>) -> bool {
@@ -1108,6 +1145,7 @@ fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Elemen
 }
 
 fn normalize_sequence_children<'t>(elements: &mut Vec<Element<'t>>) {
+    tag_scored_lists_with_scope_only_lead(elements);
     join_native_list_with_next_scored_explicit_list(elements);
     join_paragraph_tail_with_next_explicit_list(elements);
     join_explicit_list_with_following_run(elements);

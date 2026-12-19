@@ -875,6 +875,8 @@ where
                 pair.head_byte,
                 closer_byte,
             ),
+            crossed_li_tail: parser
+                .wikidot_li_paired_close_between(pair.head_byte, closer_byte),
         },
         _ => return None,
     })
@@ -1854,6 +1856,15 @@ where
         parser.clear_fused_name_residual();
         true
     };
+    let align_crossed_li_tail = matches!(
+        &element,
+        Element::Partial(PartialElement::WikidotBlockClose(
+            WikidotBlockCloseKind::Align {
+                crossed_li_tail: true,
+                ..
+            }
+        ))
+    );
     let mut output = vec![element];
     if residual_close_bracket || fused_residual {
         output.push(text!("]"));
@@ -1867,6 +1878,21 @@ where
         } else {
             Element::LineBreak
         });
+    }
+    if crossed_tail.is_none()
+        && align_crossed_li_tail
+        && parser.current().token == Token::LineBreak
+    {
+        let mut probe = parser.clone();
+        if probe.step().is_ok()
+            && probe.current().token == Token::LeftBlockEnd
+            && parser
+                .wikidot_li_close_record(probe.current().span.start)
+                .is_some_and(|close| close.paired.is_none())
+        {
+            let _ = parser.step();
+            output.push(Element::LineBreak);
+        }
     }
     output.extend(wikidot_crossed_tail_elements(parser, crossed_tail)?);
     if crossed_tail == Some(crate::preproc::WikidotCrossedCloseSentinel::OlOpen) {

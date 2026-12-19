@@ -3493,44 +3493,20 @@ fn wikidot_lone_explicit_list_scan(
         return None;
     };
     let attribute_text = parts.next().unwrap_or("").trim();
-    let mut last = lines.len();
-    while last > 0 && lines[last - 1].trim().is_empty() {
-        last -= 1;
-    }
-    if last < 2 {
-        return None;
-    }
+    let last = lines.len();
     let closer = lines[last - 1].trim();
     if !closer.eq_ignore_ascii_case("[[/ol]]") && !closer.eq_ignore_ascii_case("[[/ul]]")
     {
         return None;
     }
-    let body = lines[1..last - 1].join("\n").to_ascii_lowercase();
-    if [
-        "[[li", "[[/li", "[[ol", "[[ul", "[[/ol", "[[/ul", "[[table", "[[div",
-    ]
-    .iter()
-    .any(|marker| body.contains(marker))
-    {
+    let body = lines[1..last - 1].join("\n");
+    if !body.trim().is_empty() {
         return None;
     }
     Some(WikidotLoneExplicitListScan {
         list_type,
         attribute_text,
     })
-}
-
-fn wikidot_lone_body_element_is_inline(element: &Element) -> bool {
-    match element {
-        Element::Container(container) => container.ctype() != ContainerType::Paragraph,
-        Element::List { .. }
-        | Element::DefinitionList(_)
-        | Element::Table(_)
-        | Element::TabView(_)
-        | Element::Collapsible(_)
-        | Element::FootnoteBlock { .. } => false,
-        _ => true,
-    }
 }
 
 struct WikidotLoneFormation<'t> {
@@ -3562,126 +3538,17 @@ fn wikidot_lone_explicit_list_formation<'r, 't>(
     let item_elements = &depths[0].2;
     let visible: Vec<&Element<'t>> = item_elements
         .iter()
-        .filter(|element| {
-            !matches!(element, Element::LineBreak)
-                && !matches!(element, Element::Delayed(delayed)
-                    if delayed.is_typography_boundary()
-                        || delayed.is_discarded_control_boundary())
-        })
+        .filter(|element| !matches!(element, Element::LineBreak))
         .collect();
     let artifact =
         || crate::parsing::consume::wikidot_crossed_ol_tail_shell(Vec::new(), true);
-    if visible.len() == 1
-        && let Element::List {
-            ltype,
-            items,
-            attributes,
-            wikidot_explicit_block: true,
-            wikidot_unclosed: false,
-            ..
-        } = visible[0]
-    {
-        if *ltype != scan.list_type {
-            return None;
-        }
-        if items.is_empty() {
-            return wikidot_lone_empty_formation(
-                depths[0].1,
-                *ltype,
-                attributes.clone(),
-                artifact(),
-            );
-        }
-        if !attributes.get().is_empty() || *ltype != ListType::Numbered {
-            return None;
-        }
-        if items.len() != 1 {
-            return None;
-        }
-        let ListItem::Elements {
-            attributes: item_attributes,
-            elements: body_elements,
-        } = &items[0]
-        else {
-            return None;
-        };
-        let markerless = item_attributes
-            .get()
-            .get("style")
-            .is_some_and(|style| style.starts_with("list-style: none"));
-        if !markerless {
-            return None;
-        }
-        let mut groups: Vec<Vec<Element<'t>>> = vec![Vec::new()];
-        for element in body_elements {
-            match element {
-                Element::Delayed(delayed) if delayed.is_typography_boundary() => {
-                    groups.push(Vec::new());
-                }
-                Element::Delayed(delayed) if delayed.is_discarded_control_boundary() => {}
-                _ => {
-                    if !wikidot_lone_body_element_is_inline(element) {
-                        return None;
-                    }
-                    groups.last_mut()?.push(element.clone());
-                }
-            }
-        }
-        let mut groups: Vec<Vec<Element<'t>>> = groups
-            .into_iter()
-            .map(|mut group| {
-                while matches!(group.first(), Some(Element::LineBreak)) {
-                    group.remove(0);
-                }
-                while matches!(group.last(), Some(Element::LineBreak)) {
-                    group.pop();
-                }
-                group
-            })
-            .filter(|group| !group.is_empty())
-            .collect();
-        if groups.is_empty() {
-            return wikidot_lone_empty_formation(
-                depths[0].1,
-                *ltype,
-                attributes.clone(),
-                artifact(),
-            );
-        }
-        let last_group = groups.pop()?;
-        let mut elements: Vec<Element<'t>> = Vec::new();
-        for group in groups {
-            elements.push(Element::Container(Container::new(
-                ContainerType::Paragraph,
-                group,
-                AttributeMap::new(),
-            )));
-        }
-        elements.extend(last_group);
-        elements.push(artifact());
-        let paragraph_split = Some(
-            elements
-                .iter()
-                .map(|_| (1, true, ParagraphSplitKind::Paragraph))
-                .collect::<Vec<ParagraphSplitEntry>>(),
-        );
-        return Some(WikidotLoneFormation {
-            elements,
-            paragraph_split,
-        });
+    if !visible.is_empty() {
+        return None;
     }
-    if visible.is_empty() {
-        let arguments = super::block::parse_wikidot_attributes(scan.attribute_text);
-        let mut attributes = arguments.to_attribute_map(parser.settings());
-        super::block::retain_wikidot_html_attributes(&mut attributes);
-        return wikidot_lone_empty_formation(
-            depths[0].1,
-            scan.list_type,
-            attributes,
-            artifact(),
-        );
-    }
-    None
+    let arguments = super::block::parse_wikidot_attributes(scan.attribute_text);
+    let mut attributes = arguments.to_attribute_map(parser.settings());
+    super::block::retain_wikidot_html_attributes(&mut attributes);
+    wikidot_lone_empty_formation(depths[0].1, scan.list_type, attributes, artifact())
 }
 
 fn wikidot_lone_empty_formation<'t>(
@@ -3715,10 +3582,10 @@ fn wikidot_lone_empty_formation<'t>(
             paragraph_split: None,
         });
     }
-    let elements = match list_type {
-        ListType::Numbered => vec![artifact],
-        ListType::Bullet => vec![Element::LineBreak],
-        ListType::Generic => return None,
+    let elements = if list_type == ListType::Numbered {
+        vec![artifact]
+    } else {
+        vec![Element::LineBreak]
     };
     Some(WikidotLoneFormation {
         elements,

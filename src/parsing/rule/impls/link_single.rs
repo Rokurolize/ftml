@@ -626,6 +626,12 @@ where
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static WIKIDOT_EMAIL_PAIR_TOKEN_TOTAL_COMPUTATIONS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 fn wikidot_email_placeholder_indices(
     parser: &Parser<'_, '_>,
     placeholders: &[WikidotEmailPlaceholder],
@@ -640,9 +646,18 @@ fn wikidot_email_placeholder_indices(
     let tokenization = crate::tokenize(source);
     let tokens = tokenization.tokens();
 
-    let span_size_total = wikidot_span_size_token_total(tokens, source);
-
-    let anchor_total = wikidot_anchor_token_total(tokens, source);
+    let (span_size_total, anchor_total) =
+        parser.wikidot_email_pair_token_totals().unwrap_or_else(|| {
+            #[cfg(test)]
+            WIKIDOT_EMAIL_PAIR_TOKEN_TOTAL_COMPUTATIONS
+                .with(|computations| computations.set(computations.get() + 1));
+            let totals = (
+                wikidot_span_size_token_total(tokens, source),
+                wikidot_anchor_token_total(tokens, source),
+            );
+            parser.cache_wikidot_email_pair_token_totals(totals);
+            totals
+        });
 
     let mut raw_total = 0usize;
     let mut table_total = 0usize;
@@ -1354,6 +1369,7 @@ fn wikidot_anchor_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> us
         close: usize,
         close_end: usize,
         scored: bool,
+        parent_open: Option<usize>,
     }
 
     let mut pairs: Vec<AnchorPair> = Vec::new();
@@ -1363,6 +1379,7 @@ fn wikidot_anchor_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> us
 
     let mut i = 0usize;
     while i < tokens.len() {
+        crate::work::record_work(1);
         let token = &tokens[i];
         i += 1;
         if token.span.start < skip_until {
@@ -1398,16 +1415,19 @@ fn wikidot_anchor_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> us
                 }
                 Token::LeftBlockEnd => {
                     if let Some(delim) =
-                        wikidot_block_delimiter_parts(tokens, i - 1, source)
+                        wikidot_anchor_close_delimiter_parts(tokens, i - 1, source)
                         && delim.name == "a"
+                        && !delim.scored
                         && let Some((open, open_end, scored)) = stack.pop()
                     {
+                        let parent_open = stack.last().map(|(open, _, _)| *open);
                         pairs.push(AnchorPair {
                             open,
                             body_start: open_end + 1,
                             close: i - 1,
                             close_end: delim.end,
                             scored,
+                            parent_open,
                         });
                     }
                 }
@@ -1416,53 +1436,76 @@ fn wikidot_anchor_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> us
         }
     }
 
-    let body_has_break = |pair: &AnchorPair| {
-        tokens[pair.body_start..pair.close]
-            .iter()
-            .any(|token| matches!(token.token, Token::LineBreak | Token::ParagraphBreak))
-    };
-    let body_has_foreign_delimiter = |pair: &AnchorPair| {
-        (pair.body_start..pair.close).any(|j| {
-            matches!(tokens[j].token, Token::LeftBlock | Token::LeftBlockEnd)
-                && wikidot_block_delimiter_parts(tokens, j, source).is_some_and(|delim| {
-                    !matches!(delim.name.as_str(), "a" | "span" | "size")
-                })
-        })
-    };
-    let adjacent_line_break_before = |index: usize| {
-        tokens
-            .iter()
-            .take(index)
-            .rev()
-            .find(|token| token.token != Token::Whitespace)
-            .is_some_and(|token| token.token == Token::LineBreak)
-    };
-    let adjacent_line_break_after = |index: usize| {
-        tokens
-            .iter()
-            .skip(index + 1)
-            .find(|token| token.token != Token::Whitespace)
-            .is_some_and(|token| token.token == Token::LineBreak)
-    };
+    if pairs.is_empty() {
+        return 0;
+    }
+
+    let mut break_prefix = vec![0usize; tokens.len() + 1];
+    let mut foreign_prefix = vec![0usize; tokens.len() + 1];
+    let mut previous_non_whitespace = vec![None::<usize>; tokens.len()];
+    let mut previous = None::<usize>;
+    for (index, token) in tokens.iter().enumerate() {
+        crate::work::record_work(1);
+        break_prefix[index + 1] = break_prefix[index]
+            + usize::from(matches!(
+                token.token,
+                Token::LineBreak | Token::ParagraphBreak
+            ));
+        let foreign = matches!(token.token, Token::LeftBlock | Token::LeftBlockEnd)
+            && wikidot_block_delimiter_parts(tokens, index, source).is_some_and(
+                |delim| !matches!(delim.name.as_str(), "a" | "span" | "size"),
+            );
+        foreign_prefix[index + 1] = foreign_prefix[index] + usize::from(foreign);
+        previous_non_whitespace[index] = previous;
+        if token.token != Token::Whitespace {
+            previous = Some(index);
+        }
+    }
+
+    let mut next_non_whitespace = vec![None::<usize>; tokens.len()];
+    let mut next = None::<usize>;
+    for index in (0..tokens.len()).rev() {
+        crate::work::record_work(1);
+        next_non_whitespace[index] = next;
+        if tokens[index].token != Token::Whitespace {
+            next = Some(index);
+        }
+    }
+
+    let body_has_break =
+        |pair: &AnchorPair| break_prefix[pair.close] > break_prefix[pair.body_start];
+    let body_has_foreign_delimiter =
+        |pair: &AnchorPair| foreign_prefix[pair.close] > foreign_prefix[pair.body_start];
+
+    let mut pair_by_open = vec![None::<usize>; tokens.len()];
+    for (index, pair) in pairs.iter().enumerate() {
+        pair_by_open[pair.open] = Some(index);
+    }
+
+    let mut inside_rewritten_scored = vec![false; pairs.len()];
+    for index in (0..pairs.len()).rev() {
+        crate::work::record_work(1);
+        let parent = pairs[index].parent_open.and_then(|open| pair_by_open[open]);
+        inside_rewritten_scored[index] = parent.is_some_and(|parent| {
+            inside_rewritten_scored[parent]
+                || (pairs[parent].scored && body_has_break(&pairs[parent]))
+        });
+    }
 
     let mut total = 0usize;
-    for pair in &pairs {
-        if body_has_foreign_delimiter(pair) {
+    for (index, pair) in pairs.iter().enumerate() {
+        crate::work::record_work(1);
+        if body_has_foreign_delimiter(pair) || inside_rewritten_scored[index] {
             continue;
         }
-        let inside_rewritten_scored = pairs.iter().any(|other| {
-            other.open < pair.open
-                && other.close > pair.close
-                && other.scored
-                && body_has_break(other)
-        });
-        if inside_rewritten_scored {
-            continue;
-        }
+        let adjacent_line_break_before = previous_non_whitespace[pair.open]
+            .is_some_and(|token_index| tokens[token_index].token == Token::LineBreak);
+        let adjacent_line_break_after = next_non_whitespace[pair.close_end]
+            .is_some_and(|token_index| tokens[token_index].token == Token::LineBreak);
         if pair.scored
             && (body_has_break(pair)
-                || adjacent_line_break_before(pair.open)
-                || adjacent_line_break_after(pair.close_end))
+                || adjacent_line_break_before
+                || adjacent_line_break_after)
         {
             continue;
         }
@@ -1483,10 +1526,11 @@ struct WikidotBlockDelimiter<'t> {
     end: usize,
 }
 
-fn wikidot_block_delimiter_parts<'t>(
+fn wikidot_block_delimiter_parts_with_fused<'t>(
     tokens: &[ExtractedToken<'t>],
     index: usize,
     source: &'t str,
+    allow_fused_right_link: bool,
 ) -> Option<WikidotBlockDelimiter<'t>> {
     let mut name = String::new();
     let mut name_end = None;
@@ -1506,6 +1550,7 @@ fn wikidot_block_delimiter_parts<'t>(
         let tok = tokens.get(end)?;
         match tok.token {
             Token::RightBlock => break (tok, end),
+            Token::RightLink if allow_fused_right_link => break (tok, end),
             Token::LineBreak
             | Token::ParagraphBreak
             | Token::InputEnd
@@ -1523,6 +1568,22 @@ fn wikidot_block_delimiter_parts<'t>(
         scored,
         end: right_index,
     })
+}
+
+fn wikidot_block_delimiter_parts<'t>(
+    tokens: &[ExtractedToken<'t>],
+    index: usize,
+    source: &'t str,
+) -> Option<WikidotBlockDelimiter<'t>> {
+    wikidot_block_delimiter_parts_with_fused(tokens, index, source, false)
+}
+
+fn wikidot_anchor_close_delimiter_parts<'t>(
+    tokens: &[ExtractedToken<'t>],
+    index: usize,
+    source: &'t str,
+) -> Option<WikidotBlockDelimiter<'t>> {
+    wikidot_block_delimiter_parts_with_fused(tokens, index, source, true)
 }
 
 fn wikidot_block_delimiter<'t>(
@@ -4305,6 +4366,35 @@ mod tests {
         assert_eq!(
             counter("x[[a href=\"#one\"]]y\n\n[reader@example.org [[$w$]]]"),
             5
+        );
+        assert_eq!(
+            counter("x [[a href=\"/z\"]]txt[[/a]]] y\n\n[reader@example.org [[$w$]]]"),
+            7,
+        );
+        assert_eq!(
+            counter("x[[a href=\"/z\"]]y[[/a_]]\n\n[reader@example.org [[$w$]]]"),
+            5,
+        );
+        assert_eq!(
+            counter(
+                "[[a href=\"https://example.com\"]]x[[/a_]]y[[/a]]z\n\n[reader@example.org [[$w$]]]"
+            ),
+            7,
+        );
+    }
+
+    #[test]
+    fn wikidot_email_pair_token_totals_are_shared_across_described_emails() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[a href=\"#one\"]]x[[/a]]\n\n[reader@example.org [[$w$]]]\n\n[reader@example.org [[$x$]]]\n\n[reader@example.org [[$y$]]]";
+        let tokenization = crate::tokenize(source);
+        super::WIKIDOT_EMAIL_PAIR_TOKEN_TOTAL_COMPUTATIONS
+            .with(|computations| computations.set(0));
+        let _ = crate::parsing::parse_for_test(&tokenization, &page_info, &settings);
+        assert_eq!(
+            super::WIKIDOT_EMAIL_PAIR_TOKEN_TOTAL_COMPUTATIONS.with(std::cell::Cell::get),
+            1,
         );
     }
 }

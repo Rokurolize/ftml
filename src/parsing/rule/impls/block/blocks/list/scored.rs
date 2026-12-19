@@ -408,13 +408,13 @@ pub(super) fn wikidot_li_after_table_line_para(elements: &[Element<'_>]) -> bool
     ) {
         return false;
     }
-    let Some(before_last) = elements.len().checked_sub(2).map(|index| &elements[index])
-    else {
-        return false;
-    };
+    let before_last = elements
+        .len()
+        .checked_sub(2)
+        .and_then(|index| elements.get(index));
     matches!(
         before_last,
-        Element::Table(table) if table.table_type == TableType::Simple
+        Some(Element::Table(table)) if table.table_type == TableType::Simple
     )
 }
 

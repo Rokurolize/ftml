@@ -232,7 +232,9 @@ fn check_list_block_head_gates<'r, 't>(
         && block_rule.is_list_container()
         && nested_enclosing_depth > 0
         && nested_is_lowercase
-        && parser.body_end_boundary_accepts("collapsible")
+        && (parser.body_end_boundary_accepts("collapsible")
+            || parser.body_end_boundary_accepts("div")
+            || parser.body_end_boundary_accepts("note"))
         && wikidot_remaining_list_closers_ahead(parser) > nested_enclosing_depth;
     if wikidot
         && block_rule.is_list_container()

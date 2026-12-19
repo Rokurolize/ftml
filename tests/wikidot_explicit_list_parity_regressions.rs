@@ -528,6 +528,16 @@ fn refcorr365_scored_table_tail_swallow_stays_within_the_owning_list() {
 }
 
 #[test]
+fn refcorr363_scored_span_item_blank_line_splits_last_paragraph() {
+    assert_eq!(
+        render_wikidot(
+            "[[span_]]\n[[ol_]][[li]]a\n\nb[[/li]][[/ol]]\n[[/span]]\n",
+        ),
+        "<ol>\n<li><span>a<br />\n<br /></span>\n<p><span>b</span></p></li>\n</ol>",
+    );
+}
+
+#[test]
 fn refcorr365_mid_list_table_tail_keeps_enclosing_sibling() {
     assert_eq!(
         render_wikidot(
@@ -574,5 +584,15 @@ fn refcorr352_crossed_bold_head_wraps_before_code_or_math_item() {
             "**[[ul]]\n[[li]]\nalpha\n\n[[math]]\nbody\n[[/math]]\n[[/li]]\n[[/ul]]**",
         ),
         "<p>**</p><ul>\n<li>alpha<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} body \\end{equation}</div></li>\n</ul>\n**",
+    );
+}
+
+#[test]
+fn refcorr363_size_item_paragraphs_have_no_break_only_span_between() {
+    assert_eq!(
+        render_wikidot(
+            "[[size 115%]]\n[[ol_]]\n[[li]]a\n\nb\n\nc[[/li]]\n[[/ol]]\n[[/size]]\n",
+        ),
+        "<ol>\n<li><span style=\"font-size:115%;\">a<br />\n<br /></span><p>b</p><p>c</p></li>\n</ol>",
     );
 }

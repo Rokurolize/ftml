@@ -626,6 +626,24 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(elements: &mut Vec<Element<'t>>
     }) else {
         return;
     };
+    let email_index = match &elements[list_index + 1..] {
+        [Element::Email(_)] | [Element::EmailDescribed { .. }] => Some(list_index + 1),
+        [Element::LineBreak, Element::Email(_)]
+        | [Element::LineBreak, Element::EmailDescribed { .. }] => {
+            Some(list_index + 2)
+        }
+        _ => None,
+    };
+    if let Some(email_index) = email_index {
+        let email = elements.remove(email_index);
+        elements.truncate(list_index + 1);
+        elements.push(Element::Container(crate::tree::Container::new(
+            ContainerType::Paragraph,
+            vec![email],
+            AttributeMap::new(),
+        )));
+        return;
+    }
     let tail = &elements[list_index + 1..];
     let text = match tail {
         [Element::Text(text)] => Some(text.clone()),

@@ -886,6 +886,28 @@ pub(super) fn match_outer_nested_failed_table_close_end(
     None
 }
 
+fn has_unclosed_gap_container_opener(source: &str, name: &str) -> bool {
+    let lower = source.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut opens = 0usize;
+    for prefix in [format!("[[{name}"), format!("[[{name}_")] {
+        let mut cursor = 0usize;
+        while let Some(rel) = lower[cursor..].find(&prefix) {
+            let pos = cursor + rel;
+            let after = pos + prefix.len();
+            if bytes
+                .get(after)
+                .is_some_and(|b| matches!(b, b']' | b' ' | b'\t' | b'\n' | b'\r'))
+            {
+                opens += 1;
+            }
+            cursor = after;
+        }
+    }
+    let closes = lower.matches(&format!("[[/{name}]]")).count();
+    opens > closes
+}
+
 fn trailing_block_container_closer_name(line: &str) -> Option<&'static str> {
     [
         ("div", "[[/div]]"),
@@ -917,7 +939,7 @@ pub(super) fn push_wikidot_trailing_gap_lines<'t>(
         let line = line.trim_end_matches('\r');
         let line_trimmed = line.trim_matches([' ', '\t']);
         if let Some(name) = trailing_block_container_closer_name(line_trimmed)
-            && has_unclosed_block_opener(preceding_source, name)
+            && has_unclosed_gap_container_opener(preceding_source, name)
         {
             had_block_container_close = true;
             continue;

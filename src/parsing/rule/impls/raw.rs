@@ -386,26 +386,26 @@ fn wikidot_discarded_raw_paragraph_bounded(
     opener_start: usize,
     close_end: usize,
 ) -> bool {
-    let before_ok = opener_start == 0
-        || (bytes[opener_start - 1] == b'\n'
-            && (opener_start == 1
-                || bytes[opener_start - 2] == b'\n'
-                || (bytes[opener_start - 2] == b'\r'
-                    && opener_start >= 3
-                    && bytes[opener_start - 3] == b'\n')));
-    if !before_ok {
+    let before_break = opener_start >= 1
+        && bytes[opener_start - 1] == b'\n'
+        && (opener_start == 1
+            || bytes[opener_start - 2] == b'\n'
+            || (bytes[opener_start - 2] == b'\r'
+                && opener_start >= 3
+                && bytes[opener_start - 3] == b'\n'));
+    if opener_start != 0 && !before_break {
         return false;
     }
     let mut after = close_end;
     while matches!(bytes.get(after), Some(b' ' | b'\t')) {
         after += 1;
     }
-    after >= bytes.len()
-        || (bytes[after] == b'\n'
-            && (after + 1 >= bytes.len()
-                || bytes[after + 1] == b'\n'
-                || (bytes[after + 1] == b'\r'
-                    && (after + 2 >= bytes.len() || bytes[after + 2] == b'\n'))))
+    let after_break = bytes.get(after) == Some(&b'\n')
+        && (after + 1 >= bytes.len()
+            || bytes[after + 1] == b'\n'
+            || (bytes[after + 1] == b'\r'
+                && (after + 2 >= bytes.len() || bytes[after + 2] == b'\n')));
+    (after >= bytes.len() || after_break) && (before_break || after_break)
 }
 
 fn wikidot_bof_scored_anchor_leading_empty_raw(

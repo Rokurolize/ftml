@@ -620,13 +620,10 @@ fn wikidot_div_body_opens_breached_list(body: &str) -> bool {
         return false;
     };
     let rest = &lower[first..];
-    let name = if rest.starts_with("[[ul") {
-        "ul"
-    } else if rest.starts_with("[[ol") {
-        "ol"
-    } else {
+    if !rest.starts_with("[[ul") && !rest.starts_with("[[ol") {
         return false;
-    };
+    }
+    let name = &rest[2..4];
     let after_open = &rest[2 + name.len()..];
     after_open.starts_with([']', ' ', '\t', '_'])
         && !lower.contains(&format!("[[/{name}]]"))

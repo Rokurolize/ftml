@@ -808,6 +808,16 @@ pub(crate) fn wikidot_trailing_raw_shape(
     }
 }
 
+fn wikidot_pipe_suffix_spaced(source: &str, closer_byte: usize) -> bool {
+    source[closer_byte.min(source.len())..]
+        .find("]]")
+        .is_some_and(|close_end| {
+            let rest = &source[closer_byte + close_end + 2..];
+            let trimmed = rest.trim_start_matches([' ', '\t']);
+            trimmed.len() < rest.len() && trimmed.starts_with("||")
+        })
+}
+
 pub(crate) fn wikidot_flat_close_kind_at_byte<'r, 't>(
     parser: &Parser<'r, 't>,
     closer_byte: usize,
@@ -841,6 +851,10 @@ where
             scored: pair.scored,
             keep_trailing_break,
             trailing_raw: wikidot_trailing_raw_shape(
+                parser.full_text().inner(),
+                closer_byte,
+            ),
+            pipe_suffix_spaced: wikidot_pipe_suffix_spaced(
                 parser.full_text().inner(),
                 closer_byte,
             ),
@@ -3467,7 +3481,7 @@ where
         match parser.current().token {
             Token::InputEnd => break,
             Token::ParagraphBreak => {
-                item.push(Element::LineBreak);
+                item.extend((!item.is_empty()).then_some(Element::LineBreak));
                 parser.step()?;
             }
             Token::LeftBlock => {
@@ -3711,7 +3725,7 @@ fn try_consume_wikidot_li_cross_redundant_close<'r, 't>(
             true,
         )));
     }
-    if is_tail_ol {
+    if is_tail_ol && !parser.wikidot_li_cross_tail_blank_before_list_close() {
         match wikidot_crossed_ol_tail_remainder(parser) {
             Ok((item, errors)) => {
                 // g10res: a remainder running to EOF stays unclosed (live

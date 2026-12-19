@@ -253,6 +253,9 @@ mod iftags_trailing_space_closer;
 #[path = "collapsible_swapped_align_close.rs"]
 mod collapsible_swapped_align_close;
 
+#[path = "div_crossed_list_prose_tail.rs"]
+mod div_crossed_list_prose_tail;
+
 #[path = "wikidot_comment_rollback.rs"]
 mod wikidot_comment_rollback;
 

@@ -617,6 +617,15 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_size_scan: Option<WikidotSizeScan>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WikidotMidListSwallow {
+    pub(crate) source_len: usize,
+    pub(crate) close_start: usize,
+    pub(crate) close_end: usize,
+    pub(crate) remaining_enclosing: usize,
+    pub(crate) discard_page_tail: bool,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct ParseCursorState<'t> {
     wikidot_li_body_boundaries: Vec<usize>,
@@ -682,7 +691,7 @@ pub(crate) struct ParseCursorState<'t> {
     pub(crate) in_spaced_tail: Cell<bool>,
     pub(crate) tabview_yield_on_table_cell: Cell<bool>,
     pub(crate) tabview_yielded_on_table_cell: Cell<bool>,
-    pub(crate) wikidot_mid_list_swallow: Cell<Option<(usize, usize, usize, usize)>>,
+    pub(crate) wikidot_mid_list_swallow: Cell<Option<WikidotMidListSwallow>>,
     pub(crate) wikidot_explicit_list_scored_stack: Vec<bool>,
     pub(crate) wikidot_scored_list_literal_pipe_byte: Cell<Option<(usize, usize)>>,
 }

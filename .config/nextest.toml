@@ -45,9 +45,13 @@ slow-timeout = { period = "90s", terminate-after = 1 }
 filter = 'test(=wikidot_bibliography::dense_valid_crossed_and_unclosed_candidates_stay_bounded)'
 slow-timeout = { period = "90s", terminate-after = 1 }
 
+[[profile.default.overrides]]
+filter = 'test(=test::large::corpus_colmod_tree_parses_on_bounded_stack_worker)'
+slow-timeout = { period = "90s", terminate-after = 1 }
+
 # CPU-heavy adversarial and corpus-scale fixtures run at most two at a time so competing heavy tests do not starve each other into slow-timeout kills.
 [[profile.default.overrides]]
-filter = 'test(super_linear_families::) or test(=wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations) or test(hang_25_performance::) or test(hang_tail_budgets::) or test(advanced_table_performance::) or test(inline_delimiter_performance::) or test(=test::ast::ast) or test(=test::ast::ast_elements_exercise_surface_helpers) or test(=parsing::parser::block_pairs::tests::block_pairs_differential)'
+filter = 'test(super_linear_families::) or test(=wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations) or test(hang_25_performance::) or test(hang_tail_budgets::) or test(advanced_table_performance::) or test(inline_delimiter_performance::) or test(=test::ast::ast) or test(=test::ast::ast_elements_exercise_surface_helpers) or test(=parsing::parser::block_pairs::tests::block_pairs_differential) or test(=test::large::corpus_colmod_tree_parses_on_bounded_stack_worker)'
 test-group = 'cpu-heavy'
 
 [[profile.quarantine.overrides]]

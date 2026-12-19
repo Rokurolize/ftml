@@ -2018,6 +2018,7 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
             };
             let tail_slice = &elements[table_idx + 1..];
             if !tail_slice.is_empty()
+                && !wikidot_item_subtree_has_footnote(elements)
                 && tail_slice.iter().all(|el| {
                     el.paragraph_safe()
                         || matches!(el, Element::LineBreak | Element::LineBreaks(_))
@@ -2668,6 +2669,7 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         deeper_blank_before_content,
         wrap_gates,
     );
+
     let (preserved_math_tail_paragraph, loose_tail_merged, scored_trailing_space_blank) =
         finalize_explicit_list_trailing_literals(
             parser,
@@ -2870,6 +2872,29 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         )
     {
         reshape_wikidot_scored_row_tail_close(&mut element);
+    }
+    if wikidot
+        && !nested
+        && flag_score
+        && !parser.in_footnote()
+        && !parser.in_wikidot_advanced_table_cell_body()
+        && wikidot_scored_table_tail_swallows_page_tail(
+            &element,
+            parser.full_text().inner(),
+            opener_start,
+            list_end,
+            list_type,
+        )
+        && let Element::List {
+            wikidot_unclosed, ..
+        } = &mut element
+    {
+        *wikidot_unclosed = true;
+        loop {
+            if parser.current().token == Token::InputEnd || parser.step().is_err() {
+                break;
+            }
+        }
     }
     emit_explicit_list_result(
         parser,
@@ -7144,6 +7169,27 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
                 && segment_is_inline_content(penultimate)
                 && (!collapse_root_last_inline || segment_has_block_marker(last))
     );
+    let last_run_after_note_is_paragraph = matches!(
+        kept.as_slice(),
+        [.., penultimate, last]
+            if segment_is_inline_content(last)
+                && penultimate
+                    .iter()
+                    .rev()
+                    .find(|element| {
+                        !matches!(
+                            element,
+                            Element::LineBreak | Element::LineBreaks(_)
+                        )
+                    })
+                    .is_some_and(|element| {
+                        matches!(
+                            element,
+                            Element::Container(container)
+                                if container.ctype() == ContainerType::Note
+                        )
+                    })
+    );
     let mut elements: Vec<Element<'t>> = Vec::new();
     let kept_last = kept.len().saturating_sub(1);
     for (index, mut segment) in kept.into_iter().enumerate() {
@@ -7152,7 +7198,9 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
         let middle_inline =
             index > 0 && index < kept_last && segment_is_inline_content(&segment);
         let closing_paragraph = index == kept_last
-            && (last_plain_run_is_paragraph || trailing_blank_post_list_run);
+            && (last_plain_run_is_paragraph
+                || trailing_blank_post_list_run
+                || last_run_after_note_is_paragraph);
         let wrapped = middle_inline || closing_paragraph;
         if index > 0 && joins[index - 1] {
             elements.push(Element::LineBreak);
@@ -7169,8 +7217,22 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
             neutralize_wikidot_unmatched_double_dash(&mut segment);
         }
         if wrapped {
+            let previous_is_paragraph = elements
+                .iter()
+                .rev()
+                .find(|element| {
+                    !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+                })
+                .is_some_and(|element| {
+                    matches!(
+                        element,
+                        Element::Container(container)
+                            if container.ctype() == ContainerType::Paragraph
+                    )
+                });
             if flags.in_size
                 && !flags.in_span
+                && !previous_is_paragraph
                 && !matches!(
                     elements.as_slice(),
                     [.., Element::LineBreak, Element::LineBreak]
@@ -7403,6 +7465,19 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
         flags.enclosing_block || flags.wrap_last_strict,
     );
     elements
+}
+
+fn wikidot_item_subtree_has_footnote(elements: &[Element<'_>]) -> bool {
+    fn visit(element: &Element<'_>) -> bool {
+        matches!(element, Element::Footnote(_)) || {
+            let mut found = false;
+            crate::parsing::inline_scope::visit_children(element, &mut |children| {
+                found = found || children.iter().any(visit);
+            });
+            found
+        }
+    }
+    elements.iter().any(visit)
 }
 
 /// BRIEF-F7W63 (ledger item 63): live wraps the inline runs that follow a

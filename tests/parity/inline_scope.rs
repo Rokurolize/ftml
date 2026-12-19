@@ -840,7 +840,7 @@ fn wikidot_refcorr102_divalign_math_and_refcorr47_heading_span_parity() {
         ),
         (
             "**[[ul]]\n[[li]]\na\n\n[[math]]\nm\n[[/math]]\n[[/li]]\n[[/ul]]**",
-            "**<ul>\n<li>a<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} m \\end{equation}</div></li>\n</ul>\n**".into(),
+            "<p>**</p><ul>\n<li>a<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} m \\end{equation}</div></li>\n</ul>\n**".into(),
         ),
     ] {
         assert_eq!(render_wikidot(src), want, "input: {src:?}");

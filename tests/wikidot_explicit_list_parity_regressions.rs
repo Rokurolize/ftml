@@ -573,6 +573,6 @@ fn refcorr352_crossed_bold_head_wraps_before_code_or_math_item() {
         render_wikidot(
             "**[[ul]]\n[[li]]\nalpha\n\n[[math]]\nbody\n[[/math]]\n[[/li]]\n[[/ul]]**",
         ),
-        "<p>**</p><ul>\n<li>alpha<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\\\begin{equation} body \\\\end{equation}</div></li>\n</ul>\n**",
+        "<p>**</p><ul>\n<li>alpha<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} body \\end{equation}</div></li>\n</ul>\n**",
     );
 }

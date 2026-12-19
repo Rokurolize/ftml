@@ -576,7 +576,17 @@ impl<'t> ParagraphStack<'t> {
                 matches!(element, Element::Text(text) if !text.trim().is_empty())
             })
             && self.current.iter().all(|element| match element {
-                Element::Text(text) => !text.trim_start().starts_with('['),
+                Element::Text(text) => {
+                    !text.trim_start().starts_with('[')
+                        && !text.contains("**")
+                        && !text.contains("//")
+                        && !text.contains("__")
+                        && !text.contains("--")
+                        && !text.contains("{{")
+                        && !text.contains("^^")
+                        && !text.contains(",,")
+                        && !text.contains('|')
+                }
                 Element::LineBreak | Element::LineBreaks(_) => true,
                 _ => false,
             })

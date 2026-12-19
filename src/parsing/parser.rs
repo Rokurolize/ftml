@@ -528,6 +528,7 @@ struct GatherBoundarySignals {
     comma_run_body: Cell<bool>,
     crossed_ol_anchor_bare: Cell<bool>,
     crossed_pair_tail_pending: Cell<bool>,
+    table_tail_unclosed_follower: Cell<bool>,
 }
 
 #[derive(Debug, Default)]
@@ -3893,6 +3894,26 @@ impl<'r, 't> Parser<'r, 't> {
             .borrow()
             .gather_signals
             .crossed_ol_anchor_bare
+            .replace(false)
+    }
+
+    pub(crate) fn record_wikidot_table_tail_unclosed_follower(&self) {
+        self.shared
+            .store
+            .cursor
+            .borrow()
+            .gather_signals
+            .table_tail_unclosed_follower
+            .set(true);
+    }
+
+    pub(crate) fn take_wikidot_table_tail_unclosed_follower(&self) -> bool {
+        self.shared
+            .store
+            .cursor
+            .borrow()
+            .gather_signals
+            .table_tail_unclosed_follower
             .replace(false)
     }
 

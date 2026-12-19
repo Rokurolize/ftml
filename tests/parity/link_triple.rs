@@ -575,14 +575,8 @@ fn wikidot_refcorr277_and_refcorr279_transliteration_and_leading_colon_default_p
             "[[[ъьЪЬ]]]",
             r#"<p><a class="newpage" href="/">ъьЪЬ</a></p>"#,
         ),
-        (
-            "[[[Ъ_Ь_тест]]]",
-            r#"<p><a href="/_test">Ъ_Ь_тест</a></p>"#,
-        ),
-        (
-            "[[[ъ_abc]]]",
-            r#"<p><a href="/_abc">ъ_abc</a></p>"#,
-        ),
+        ("[[[Ъ_Ь_тест]]]", r#"<p><a href="/_test">Ъ_Ь_тест</a></p>"#),
+        ("[[[ъ_abc]]]", r#"<p><a href="/_abc">ъ_abc</a></p>"#),
         // REFCORR277 (#775): chained trailing `:_` segments collapse.
         ("[[[a:_:_]]]", r#"<p><a href="/a">_:_</a></p>"#),
         ("[[[a:b:_:_]]]", r#"<p><a href="/a:b">b:_:_</a></p>"#),

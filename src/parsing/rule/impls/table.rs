@@ -1152,7 +1152,10 @@ fn wikidot_pipe_table_scored_anchor_swallow(
 
 pub(crate) fn wikidot_consume_pipe_table_at_current<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<(Table<'t>, Vec<ParseError>)> {
+) -> Option<(Table<'t>, Vec<ParseError>)>
+where
+    'r: 't,
+{
     if parser.current().token != Token::TableColumn {
         return None;
     }
@@ -1571,6 +1574,9 @@ fn wikidot_mid_list_table_swallow_target(
     let raw_next_word = tag_word(inner);
     let next_word = raw_next_word.trim_end_matches('_');
     if !next_word.eq_ignore_ascii_case("li") {
+        return None;
+    }
+    if allow_missing_li_close && raw_next_word.len() > next_word.len() {
         return None;
     }
     if has_li_close

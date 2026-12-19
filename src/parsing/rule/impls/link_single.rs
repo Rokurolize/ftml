@@ -744,6 +744,7 @@ struct ListRegion {
     upper: bool,
     scored: bool,
     in_block: bool,
+    in_tabview: bool,
     modeled: bool,
     parent: Option<usize>,
     items: Vec<ListRegionItem>,
@@ -969,9 +970,14 @@ impl<'t> WikidotEmailCensus<'t> {
         let lines = self.census_lines();
         self.list_native_runs(&lines);
         if contains_ascii_case_insensitive(self.source, "[[") {
-            let mut regions = self.list_explicit_regions();
+            let (mut regions, tabview_openers) = self.list_explicit_regions();
             for a in 0..regions.len() {
-                regions[a].modeled = !regions[a].in_block && regions[a].end != usize::MAX;
+                regions[a].modeled = !regions[a].in_block
+                    && !regions[a].in_tabview
+                    && regions[a].end != usize::MAX
+                    && !tabview_openers
+                        .iter()
+                        .any(|&o| o > regions[a].start && o < regions[a].end);
             }
             for a in 0..regions.len() {
                 if regions[a].modeled || regions[a].end == usize::MAX {
@@ -1165,12 +1171,14 @@ impl<'t> WikidotEmailCensus<'t> {
         }
     }
 
-    fn list_explicit_regions(&self) -> Vec<ListRegion> {
+    fn list_explicit_regions(&self) -> (Vec<ListRegion>, Vec<usize>) {
         let tokens = self.tokens;
         let source = self.source;
         let mut regions: Vec<ListRegion> = Vec::new();
         let mut stack: Vec<ListFrame> = Vec::new();
         let mut blocks: Vec<String> = Vec::new();
+        let mut tabview_depth = 0usize;
+        let mut tabview_openers: Vec<usize> = Vec::new();
         let mut raw_state = 0u8;
         let mut i = 0usize;
         while i < tokens.len() {
@@ -1230,6 +1238,7 @@ impl<'t> WikidotEmailCensus<'t> {
                                 upper,
                                 scored: delim.scored,
                                 in_block: !blocks.is_empty(),
+                                in_tabview: tabview_depth > 0,
                                 modeled: false,
                                 parent,
                                 items: Vec::new(),
@@ -1263,6 +1272,10 @@ impl<'t> WikidotEmailCensus<'t> {
                                 i = delim.end + 1;
                             }
                         } else {
+                            if delim.name == "tabview" {
+                                tabview_depth += 1;
+                                tabview_openers.push(idx);
+                            }
                             blocks.push(delim.name.clone());
                         }
                     }
@@ -1328,6 +1341,9 @@ impl<'t> WikidotEmailCensus<'t> {
                         } else if let Some(pos) =
                             blocks.iter().rposition(|name| name == &delim.name)
                         {
+                            if delim.name == "tabview" {
+                                tabview_depth = tabview_depth.saturating_sub(1);
+                            }
                             blocks.truncate(pos);
                         }
                     }
@@ -1335,7 +1351,7 @@ impl<'t> WikidotEmailCensus<'t> {
                 _ => {}
             }
         }
-        regions
+        (regions, tabview_openers)
     }
 
     fn list_finalize_region(&mut self, region: &ListRegion, regions: &[ListRegion]) {
@@ -1466,7 +1482,7 @@ impl<'t> WikidotEmailCensus<'t> {
             for b in run {
                 self.break_dead[b] = true;
             }
-        } else if newlines == 1 {
+        } else if newlines == 1 || (scored && newlines == 2) {
             for b in run {
                 self.break_dead[b] = true;
             }

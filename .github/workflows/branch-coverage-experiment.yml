@@ -168,5 +168,6 @@ jobs:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
           files: lcov-branch.info
+          disable_search: true
           flags: branch-experiment
           fail_ci_if_error: false

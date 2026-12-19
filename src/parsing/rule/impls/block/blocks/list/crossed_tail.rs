@@ -1403,9 +1403,10 @@ pub(super) fn wikidot_explicit_list_simple_table_tail_unclosed(
     let Some(ListItem::Elements { elements, .. }) = items.last() else {
         return false;
     };
-    let last_element = elements.iter().rev().find(|element| {
-        !matches!(element, Element::LineBreak | Element::LineBreaks(_))
-    });
+    let last_element = elements
+        .iter()
+        .rev()
+        .find(|element| !matches!(element, Element::LineBreak | Element::LineBreaks(_)));
     if !matches!(last_element, Some(Element::Table { .. })) {
         return false;
     }
@@ -1426,7 +1427,9 @@ pub(super) fn wikidot_explicit_list_simple_table_tail_unclosed(
     let line = &body[line_start..];
     let line_prefix = &line[..line.len() - tail_tags.len()];
     let line_prefix = line_prefix.trim_end_matches([' ', '\t', '\r']);
-    line_prefix.trim_start_matches([' ', '\t']).starts_with("||")
+    line_prefix
+        .trim_start_matches([' ', '\t'])
+        .starts_with("||")
         && line_prefix.ends_with("||")
         && line_prefix.len() >= 4
 }

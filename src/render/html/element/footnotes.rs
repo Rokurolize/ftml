@@ -229,7 +229,7 @@ pub fn render_footnote_block(
                                                 == FootnoteRenderTier::InsideFooter
                                         })
                                         .is_some_and(|(element, _)| {
-                                            wikidot_footnote_block(element)
+                                            wikidot_footnote_first_block(element)
                                         });
                                     if first_is_block {
                                         ctx.push_raw('\n');
@@ -318,6 +318,14 @@ pub fn render_footnote_block(
         });
 }
 
+fn wikidot_footnote_first_block(element: &Element) -> bool {
+    wikidot_footnote_block(element)
+        || matches!(
+            element,
+            Element::Collapsible(_) | Element::WikidotBlockFrame { .. }
+        )
+}
+
 fn wikidot_footnote_block(element: &Element) -> bool {
     match element {
         Element::Image(image) if image.alignment.is_some() => true,
@@ -325,9 +333,6 @@ fn wikidot_footnote_block(element: &Element) -> bool {
         | Element::List { .. }
         | Element::Table(_)
         | Element::TabView(_)
-        | Element::DefinitionList(_)
-        | Element::Collapsible(_)
-        | Element::WikidotBlockFrame { .. }
         | Element::BibliographyBlock { .. } => true,
         Element::Container(container) => matches!(
             container.ctype(),
@@ -373,6 +378,7 @@ fn render_wikidot_footnote_tier(
     let mut index = 0;
     let mut has_content = false;
     let mut prev_is_block = false;
+    let mut prev_text_printable = false;
     while index < contents.len() {
         if tiers[index] != tier {
             index += 1;
@@ -407,6 +413,8 @@ fn render_wikidot_footnote_tier(
                 }
                 has_content |= !run.is_empty();
                 prev_is_block = false;
+                prev_text_printable =
+                    run.chars().any(|character| !matches!(character as u32, 0x00..=0x20));
             }
             element => {
                 let is_block = wikidot_footnote_block(element);
@@ -418,9 +426,15 @@ fn render_wikidot_footnote_tier(
                 if (is_block && has_content) || paragraph {
                     ctx.push_raw('\n');
                 }
+                if prev_text_printable
+                    && matches!(element, Element::DefinitionList(_))
+                {
+                    ctx.push_raw('\n');
+                }
                 render_element(ctx, element);
                 has_content = true;
                 prev_is_block = is_block;
+                prev_text_printable = false;
                 index += 1;
             }
         }

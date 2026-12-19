@@ -1,0 +1,102 @@
+name: Feature matrix and WASM check
+
+# Informational: the feature combinations and the wasm32 target that no
+# other lane builds. The merge gate remains the targeted per-PR checks and
+# the Codecov lane; this workflow exists so a broken no-features build or a
+# broken WASM build is seen at all.
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+on:
+  schedule:
+    - cron: "53 18 * * 1"
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "Cargo.toml"
+      - "crates/*/Cargo.toml"
+      - ".github/workflows/feature-matrix.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feature-matrix-${{ github.ref_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'run' }}
+  cancel-in-progress: true
+
+jobs:
+  features:
+    name: Feature combinations
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: root-no-default
+            check: cargo check -p ftml --no-default-features
+            test: cargo test -p ftml --lib --no-default-features
+          - label: root-html-only
+            check: cargo check -p ftml --no-default-features --features html
+            test: cargo test -p ftml --lib --no-default-features --features html
+          - label: root-default
+            check: cargo check -p ftml
+            test: cargo test -p ftml --lib
+          - label: render-no-default
+            check: cargo check -p ftml-render --no-default-features
+            test: cargo test -p ftml-render --no-default-features
+          - label: render-html-only
+            check: cargo check -p ftml-render --no-default-features --features html
+            test: cargo test -p ftml-render --no-default-features --features html
+          - label: render-default
+            check: cargo check -p ftml-render
+            test: cargo test -p ftml-render
+    steps:
+      - name: Check out the head
+        uses: actions/checkout@v7
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel"
+          rustup default "$channel"
+          rustup show active-toolchain
+
+      - name: Install mold linker
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes mold
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: feature-matrix-${{ matrix.label }}
+
+      - name: Check the combination (${{ matrix.label }})
+        env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+        run: ${{ matrix.check }}
+
+      - name: Test the combination (${{ matrix.label }})
+        env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+        run: ${{ matrix.test }}
+
+  wasm:
+    name: WASM target check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the head
+        uses: actions/checkout@v7
+
+      - name: Install the pinned Rust toolchain with the WASM target
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --target wasm32-unknown-unknown
+          rustup default "$channel"

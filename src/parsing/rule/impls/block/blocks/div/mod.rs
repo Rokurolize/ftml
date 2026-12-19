@@ -614,6 +614,26 @@ struct DivLiteralRecoveryContext {
     inline_surplus: bool,
 }
 
+fn wikidot_div_body_opens_breached_list(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    let Some(first) = lower.find("[[") else {
+        return false;
+    };
+    let rest = &lower[first..];
+    let name = if rest.starts_with("[[ul") {
+        "ul"
+    } else if rest.starts_with("[[ol") {
+        "ol"
+    } else {
+        return false;
+    };
+    let after_open = &rest[2 + name.len()..];
+    if !after_open.starts_with([']', ' ', '\t', '_']) {
+        return false;
+    }
+    !lower.contains(&format!("[[/{name}]]"))
+}
+
 fn try_recover_wikidot_div_literal<'r, 't>(
     parser: &mut Parser<'r, 't>,
     arguments: &mut Arguments<'t>,
@@ -835,6 +855,15 @@ where
             } else {
                 parser.mark_wikidot_div_literal_recovered();
             }
+        }
+        if paragraph_safe
+            && !li_body
+            && wikidot_div_body_opens_breached_list(&body_text)
+        {
+            let literal = Element::Text(discard_wikidot_controls(
+                elide_comments_from_literal(&source[literal_start..body_start]),
+            ));
+            return Ok(Some(ParseSuccess::new(literal.into(), Vec::new(), true)));
         }
         let mut elements = vec![Element::Text(discard_wikidot_controls(
             elide_comments_from_literal(&source[literal_start..body_start]),

@@ -812,13 +812,11 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
 
     let no_sibling_list_close_tail = items.is_empty()
         && probe.current().token == Token::LeftBlockEnd
-        && probe
-            .clone()
-            .get_end_block()
-            .is_ok_and(|end| end.eq_ignore_ascii_case("ul") || end.eq_ignore_ascii_case("ol"));
+        && probe.clone().get_end_block().is_ok_and(|end| {
+            end.eq_ignore_ascii_case("ul") || end.eq_ignore_ascii_case("ol")
+        });
     let blank_tail_without_siblings = items.is_empty()
-        && (probe.current().token == Token::ParagraphBreak
-            || no_sibling_list_close_tail);
+        && (probe.current().token == Token::ParagraphBreak || no_sibling_list_close_tail);
     if items.is_empty() && !blank_tail_without_siblings {
         return Ok(None);
     }

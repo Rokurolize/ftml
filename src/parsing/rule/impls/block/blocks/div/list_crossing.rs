@@ -453,17 +453,14 @@ where
                                 }
                             } else if !sibling_li_items.is_empty() {
                                 let mut list_items = Vec::new();
-                                if let Some(last_li) = sibling_li_items.last_mut()
-                                {
+                                if let Some(last_li) = sibling_li_items.last_mut() {
                                     last_li.extend(tail_after_sibling_li);
                                 }
                                 for li_elems in sibling_li_items {
-                                    list_items.push(
-                                        crate::tree::ListItem::Elements {
-                                            elements: li_elems,
-                                            attributes: AttributeMap::new(),
-                                        },
-                                    );
+                                    list_items.push(crate::tree::ListItem::Elements {
+                                        elements: li_elems,
+                                        attributes: AttributeMap::new(),
+                                    });
                                 }
                                 collected.push(Element::List {
                                     ltype: crate::tree::ListType::Bullet,
@@ -473,8 +470,7 @@ where
                                     wikidot_marker_head_spawn: false,
                                     wikidot_unclosed: false,
                                 });
-                                collected
-                                    .push(Element::Text(Cow::Borrowed(raw_closer)));
+                                collected.push(Element::Text(Cow::Borrowed(raw_closer)));
                             } else {
                                 collected.push(Element::Text(Cow::Borrowed(raw_closer)));
                             }

@@ -3768,12 +3768,11 @@ impl<'t> ParagraphStack<'t> {
                     if container.ctype() == ContainerType::Paragraph
             );
         if unwrapped && !complete_raw_run_after_block && !footnote_joined_math_break {
-            self.finished
-                .push(if newline_separator {
-                    text!("\n")
-                } else {
-                    text!(" ")
-                });
+            self.finished.push(if newline_separator {
+                text!("\n")
+            } else {
+                text!(" ")
+            });
             self.current_run.pending_unwrapped_separator = true;
         } else if aligned_image_boundary {
             self.finished.push(text!("\n"));

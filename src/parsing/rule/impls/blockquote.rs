@@ -4039,15 +4039,16 @@ fn row_has_crossed_div_tail(elements: &[Element<'_>]) -> bool {
     }) else {
         return false;
     };
-    let Some(last_div) = elements.iter().rposition(|element| {
-        matches!(
-            element,
-            Element::Container(container)
-                if container.ctype() == ContainerType::Div
-        )
-    }) else {
-        return false;
-    };
+    let last_div = elements
+        .iter()
+        .rposition(|element| {
+            matches!(
+                element,
+                Element::Container(container)
+                    if container.ctype() == ContainerType::Div
+            )
+        })
+        .unwrap_or(first_div);
     first_div > 0
         && last_div + 1 < elements.len()
         && elements[..first_div]

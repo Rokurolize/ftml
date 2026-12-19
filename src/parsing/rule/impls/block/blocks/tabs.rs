@@ -805,7 +805,11 @@ fn wikidot_quote_prev_line_closes_scored_anchor(
     }
     let body = prev_line[prev_depth..].trim_end_matches([' ', '\t']);
     let bytes = body.as_bytes();
-    if bytes.len() < 6 || !bytes[bytes.len() - 6..].eq_ignore_ascii_case(b"[[/a]]") {
+    if bytes.len() < 6
+        || !bytes
+            .get(bytes.len() - 6..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(b"[[/a]]"))
+    {
         return false;
     }
     let lower = body.to_ascii_lowercase();

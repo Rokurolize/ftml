@@ -41,6 +41,31 @@ fn wikidot_literal_div_line_text(text: &str) -> bool {
     lower.contains("[[div") && lower.contains("[[/div]]")
 }
 
+fn wikidot_bare_block_end_run(elements: &[Element<'_>]) -> bool {
+    let mut joined = String::new();
+    for element in elements {
+        match element {
+            Element::Text(text) => joined.push_str(text),
+            Element::Delayed(delayed) if delayed.is_suppression_seam() => {}
+            _ => return false,
+        }
+        if joined.len() > 40 {
+            return false;
+        }
+    }
+    let trimmed = joined.trim();
+    let Some(inner) = trimmed
+        .strip_prefix("[[/")
+        .and_then(|rest| rest.strip_suffix("]]"))
+    else {
+        return false;
+    };
+    !inner.is_empty()
+        && inner
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
 fn wikidot_empty_raw_projection(elements: &[Element<'_>]) -> bool {
     let mut saw_owner = false;
     for element in elements {
@@ -3703,7 +3728,11 @@ impl<'t> ParagraphStack<'t> {
         }
         let unwrapped = self.current_run.unwrapped && !self.current.is_empty();
         let literal_div_line = self.literal_div_run.line;
+        let bare_block_end_run =
+            self.wikidot && wikidot_bare_block_end_run(&self.current);
         let unwrapped_after_block_line = self.current_run.unwrapped_after_block_line;
+        let newline_separator =
+            literal_div_line || unwrapped_after_block_line || bare_block_end_run;
         let footnote_joined_math_break = self.current_run.footnote_joined_math_break;
         let complete_raw_run_after_block = self.current_run.complete_raw_run_after_block;
         let last_is_aligned_image = match self.finished.last() {
@@ -3739,12 +3768,11 @@ impl<'t> ParagraphStack<'t> {
                     if container.ctype() == ContainerType::Paragraph
             );
         if unwrapped && !complete_raw_run_after_block && !footnote_joined_math_break {
-            self.finished
-                .push(if literal_div_line || unwrapped_after_block_line {
-                    text!("\n")
-                } else {
-                    text!(" ")
-                });
+            self.finished.push(if newline_separator {
+                text!("\n")
+            } else {
+                text!(" ")
+            });
             self.current_run.pending_unwrapped_separator = true;
         } else if aligned_image_boundary {
             self.finished.push(text!("\n"));

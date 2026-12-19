@@ -787,7 +787,7 @@ fn extract_table_rows<'r, 't>(
         foster.push(Element::Text(Cow::Borrowed("\n")));
     }
     if !split_ejected_rows.is_empty()
-        && let Some(ejected) = post_table_ejected.as_deref_mut()
+        && let Some(ejected) = post_table_ejected
     {
         ejected.push(Element::Table(Table {
             table_type: TableType::Advanced,
@@ -899,7 +899,12 @@ fn legacy_some_cell_closer_reaches_row(parser: &Parser<'_, '_>, from: usize) -> 
             .wikidot_block_pair_at_head_byte(from)
             .is_some_and(|pair| {
                 pair.kind == crate::parsing::parser::block_pairs::WikidotBlockKind::Cell
-                    && !parser.wikidot_byte_on_list_item_line(pair.closer_byte)
+                    && !cell_closer_on_line_block(parser, pair.closer_byte, from)
+                    && !cell_closer_on_native_table_row_line(
+                        parser,
+                        pair.closer_byte,
+                        from,
+                    )
             });
     parser.cache_wikidot_cell_closer_reaches_row(from, reaches);
     reaches

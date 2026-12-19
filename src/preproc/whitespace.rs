@@ -2826,7 +2826,7 @@ fn wikidot_continuation_inside_double_at(source: &str, newline: usize) -> bool {
         count += 1;
         cursor += relative + 2;
     }
-    if count % 2 == 0 {
+    if count.is_multiple_of(2) {
         return false;
     }
     let after = &source[newline + 1..];
@@ -3522,7 +3522,7 @@ fn replace_leading_spaces(text: &mut String) {
     *text = buffer;
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     const TEST_CASES: [(&str, &str); 10] = [

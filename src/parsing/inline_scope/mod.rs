@@ -1747,8 +1747,8 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
                 if matches!(span_elems.last(), Some(Element::LineBreak))
                     && span_elems.len() >= 2
                     && !matches!(
-                        span_elems[span_elems.len() - 2],
-                        Element::LineBreak | Element::LineBreaks(_)
+                        span_elems.get(span_elems.len() - 2),
+                        Some(Element::LineBreak | Element::LineBreaks(_))
                     )
                 {
                     span_elems.pop();

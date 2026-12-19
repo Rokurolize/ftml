@@ -2870,7 +2870,7 @@ fn wikidot_footnote_zone_end(parser: &Parser<'_, '_>) -> usize {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

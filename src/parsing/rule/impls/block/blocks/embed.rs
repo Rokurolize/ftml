@@ -567,6 +567,7 @@ fn embed_rejects_unknown_provider() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_embed_iframe_body_renders_iframe() {
     use crate::data::PageInfo;
@@ -608,6 +609,7 @@ fn wikidot_embed_iframe_body_renders_iframe() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_embed_unmatched_body_renders_error_block() {
     use crate::data::PageInfo;
@@ -644,6 +646,7 @@ fn wikidot_embed_unmatched_body_renders_error_block() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_embed_http_iframe_renders_iframe() {
     use crate::data::PageInfo;
@@ -668,6 +671,7 @@ fn wikidot_embed_http_iframe_renders_iframe() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_embed_error_block_keeps_the_preceding_line_break() {
     use crate::data::PageInfo;
@@ -693,6 +697,7 @@ fn wikidot_embed_error_block_keeps_the_preceding_line_break() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_embed_error_block_leaves_same_line_text_unwrapped() {
     use crate::data::PageInfo;
@@ -719,6 +724,7 @@ fn wikidot_embed_error_block_leaves_same_line_text_unwrapped() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_embed_error_block_unwrapped_run_continues_over_lines() {
     use crate::data::PageInfo;
@@ -745,6 +751,7 @@ fn wikidot_embed_error_block_unwrapped_run_continues_over_lines() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_embed_error_blocks_separate_bare_text_with_newlines() {
     use crate::data::PageInfo;
@@ -773,6 +780,7 @@ fn wikidot_embed_error_blocks_separate_bare_text_with_newlines() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_embed_iframe_keeps_the_preceding_line_break() {
     use crate::data::PageInfo;
@@ -797,6 +805,7 @@ fn wikidot_embed_iframe_keeps_the_preceding_line_break() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_embed_error_block_inside_a_div_keeps_the_line_break() {
     use crate::data::PageInfo;
@@ -823,7 +832,7 @@ fn wikidot_embed_error_block_inside_a_div_keeps_the_line_break() {
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 fn render_wikidot_html(source: &str) -> String {
     use crate::data::PageInfo;
     use crate::layout::Layout;
@@ -839,6 +848,7 @@ fn render_wikidot_html(source: &str) -> String {
         .body
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_simple_table_unterminated_row_discards_cross_line_embed_invalid_body() {
     let html = render_wikidot_html("|| x [[embed]]\ny\n[[/embed]] z ||");
@@ -855,6 +865,7 @@ fn wikidot_simple_table_unterminated_row_discards_cross_line_embed_invalid_body(
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_simple_table_unterminated_row_discards_cross_line_embed_iframe_body() {
     let html = render_wikidot_html(
@@ -873,6 +884,7 @@ fn wikidot_simple_table_unterminated_row_discards_cross_line_embed_iframe_body()
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_simple_table_unterminated_row_discards_cross_family_embed_closers() {
     for (opener, closer) in [
@@ -893,6 +905,7 @@ fn wikidot_simple_table_unterminated_row_discards_cross_family_embed_closers() {
     }
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_simple_table_trailing_suffix_discards_cross_line_embed_after_cell() {
     let html = render_wikidot_html("|| a || x [[embed]]\ny\n[[/embed]] z ||");
@@ -909,6 +922,7 @@ fn wikidot_simple_table_trailing_suffix_discards_cross_line_embed_after_cell() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_simple_table_unterminated_row_with_comment_pipes_discards_embed() {
     let html = render_wikidot_html("|| x [[embed]][!-- || --]\ny\n[[/embed]] z ||");
@@ -925,6 +939,7 @@ fn wikidot_simple_table_unterminated_row_with_comment_pipes_discards_embed() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_simple_table_unterminated_row_followed_by_next_row_discards_embed() {
     let html = render_wikidot_html("|| x [[embed]]\n|| b ||\n[[/embed]]");
@@ -943,6 +958,7 @@ fn wikidot_simple_table_unterminated_row_followed_by_next_row_discards_embed() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_simple_table_unterminated_row_bold_wrapped_embed_is_discarded() {
     let html = render_wikidot_html("|| **x [[embed]]\ny\n[[/embed]]** ||");
@@ -959,6 +975,7 @@ fn wikidot_simple_table_unterminated_row_bold_wrapped_embed_is_discarded() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_simple_table_terminated_cell_keeps_same_line_embed() {
     let html = render_wikidot_html("|| x [[embed]]y[[/embed]] z ||");
@@ -975,6 +992,7 @@ fn wikidot_simple_table_terminated_cell_keeps_same_line_embed() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_simple_table_underscore_break_continuation_keeps_embed() {
     let html = render_wikidot_html("|| x [[embed]] _\ny [[/embed]] ||");
@@ -990,6 +1008,7 @@ fn wikidot_simple_table_underscore_break_continuation_keeps_embed() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_simple_table_unterminated_row_note_body_keeps_embed() {
     let html = render_wikidot_html("|| [[note]]\n[[embed]]\ny\n[[/embed]]\n[[/note]]");
@@ -1001,6 +1020,7 @@ fn wikidot_simple_table_unterminated_row_note_body_keeps_embed() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_embed_hex_entity_javascript_src_is_suppressed_to_empty() {
     // Live-backed REFCORR107 (S02, superseding refcorr93 var-2401-embed-hex-entity-js):

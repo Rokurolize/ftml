@@ -1307,7 +1307,7 @@ fn regular_block_name_comment_starts(source: &str) -> BTreeSet<usize> {
     comments
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

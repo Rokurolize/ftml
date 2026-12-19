@@ -228,3 +228,11 @@ corpus-test/table/advanced-stray-table-close-before-nested/input.ftml	Row@93..12
 corpus-test/table/advanced-stray-table-close-before-nested/input.ftml	Cell@100..118 descent-only
 corpus-test/table/advanced-stray-close-nested-then-row/input.ftml	Row@93..126 descent-only
 corpus-test/table/advanced-stray-close-nested-then-row/input.ftml	Cell@100..118 descent-only
+corpus-test/collapsible/refcorr364-crossed-collapsible-ul-close/input.ftml	Collapsible@0..63 scan-only
+corpus-test/collapsible/refcorr364-crossed-collapsible-ul-close/input.ftml	Collapsible@0..78 descent-only
+corpus-test/collapsible/refcorr364-dn23-crossed-collapsible-single-item-tail/input.ftml	Collapsible@0..63 scan-only
+corpus-test/collapsible/refcorr364-dn23-crossed-collapsible-single-item-tail/input.ftml	Collapsible@0..78 descent-only
+corpus-test/collapsible/refcorr364-dn26-crossed-collapsible-scored-ol-tail/input.ftml	Collapsible@0..64 scan-only
+corpus-test/collapsible/refcorr364-dn26-crossed-collapsible-scored-ol-tail/input.ftml	Collapsible@0..95 descent-only
+corpus-test/note/refcorr364-crossed-note-ul-sibling-li/input.ftml	Note@0..42 scan-only
+corpus-test/note/refcorr364-crossed-note-ul-sibling-li/input.ftml	Note@0..82 descent-only

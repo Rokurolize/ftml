@@ -217,8 +217,8 @@ pub(super) fn repair_quoted_tables(elements: &mut Vec<Element<'_>>) {
                     body.extend([Element::LineBreak, tail]);
                     body.extend(siblings);
                     body.extend([element, table]);
-                    continue;
                 }
+                continue;
             }
         } else if !element.is_whitespace() {
             pending = None;
@@ -252,10 +252,11 @@ A[[/cell]]
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let (mut tree, _) = crate::parsing::parse_for_test(&tokens, &page, &settings).into();
     let children = block(&mut tree.elements[0]).expect("p26 wrapper");
+    assert!(matches!(
+        children.as_slice(),
+        [Element::Table(table)] if table.rows.len() == 1 && table.rows[0].cells.len() == 2
+    ));
+    let original = children.clone();
     assert!(split_nested(children, false).is_none());
-    let [Element::Table(table)] = children.as_slice() else {
-        panic!("expected a single advanced table");
-    };
-    assert_eq!(table.rows.len(), 1);
-    assert_eq!(table.rows[0].cells.len(), 2);
+    assert_eq!(*children, original);
 }

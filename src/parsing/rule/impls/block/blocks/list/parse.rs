@@ -2151,6 +2151,83 @@ fn stamp_scored_list_bibliography_cross_segments<'t>(
     }
 }
 
+fn try_splice_pipe_row_after_crossed_table<'r, 't>(
+    parser: &mut ParserWrap<'_, 'r, 't>,
+    element: &mut Element<'t>,
+    errors: &mut Vec<ParseError>,
+    opener_start: usize,
+    list_end: usize,
+    list_type: ListType,
+) where
+    'r: 't,
+{
+    if !wikidot_crossed_table_tail_has_following_pipe_row(
+        parser.full_text().inner(),
+        opener_start,
+        list_end,
+        list_type,
+    ) {
+        return;
+    }
+    let structure_ok = match element {
+        Element::List { items, .. } => match items.last() {
+            Some(ListItem::Elements { elements, .. }) => matches!(
+                elements.last(),
+                Some(Element::Table(table))
+                    if table.table_type == TableType::Simple && !table.rows.is_empty()
+            ),
+            _ => false,
+        },
+        _ => false,
+    };
+    if !structure_ok {
+        return;
+    }
+    let mut sub = (**parser).clone();
+    if sub.current().token == Token::LineBreak && sub.step().is_err() {
+        return;
+    }
+    let Some((next_table, next_errors)) =
+        crate::parsing::rule::impls::table::wikidot_consume_pipe_table_at_current(
+            &mut sub,
+        )
+    else {
+        return;
+    };
+    let Element::List {
+        items,
+        wikidot_unclosed,
+        ..
+    } = element
+    else {
+        return;
+    };
+    let Some(ListItem::Elements { elements, .. }) = items.last_mut() else {
+        return;
+    };
+    let Some(Element::Table(table)) = elements.last_mut() else {
+        return;
+    };
+    let Some(last_row) = table.rows.last_mut() else {
+        return;
+    };
+    last_row.cells.push(crate::tree::TableCell {
+        elements: Vec::new(),
+        header: false,
+        column_span: std::num::NonZeroU32::new(1).unwrap(),
+        align: None,
+        attributes: crate::tree::AttributeMap::new(),
+    });
+    let mut next_rows = next_table.rows.into_iter();
+    if let Some(first_row) = next_rows.next() {
+        last_row.cells.extend(first_row.cells);
+    }
+    table.rows.extend(next_rows);
+    *wikidot_unclosed = true;
+    errors.extend(next_errors);
+    parser.update(&sub);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn try_rejoin_following_native_list<'r, 't>(
     parser: &mut ParserWrap<'_, 'r, 't>,
@@ -3008,6 +3085,21 @@ pub(super) fn parse_list_block_impl<'r, 't>(
                 break;
             }
         }
+    }
+    if wikidot
+        && !nested
+        && !flag_score
+        && !parser.in_footnote()
+        && !parser.in_wikidot_advanced_table_cell_body()
+    {
+        try_splice_pipe_row_after_crossed_table(
+            parser,
+            &mut element,
+            &mut collected.errors,
+            opener_start,
+            list_end,
+            list_type,
+        );
     }
     emit_explicit_list_result(
         parser,

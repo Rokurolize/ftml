@@ -615,7 +615,7 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(elements: &mut Vec<Element<'t>>
             &mut absorb_wikidot_deflist_span_trailing_text,
         );
     }
-    let Some(list_index) = elements.iter().position(|element| {
+    let unclosed_list_index = elements.iter().position(|element| {
         matches!(
             element,
             Element::List {
@@ -623,18 +623,24 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(elements: &mut Vec<Element<'t>>
                 ..
             }
         ) && wikidot_list_tail_spans_deflist(element)
-    }) else {
-        return;
-    };
-    let email_index = match &elements[list_index + 1..] {
-        [Element::Email(_)] | [Element::EmailDescribed { .. }] => Some(list_index + 1),
-        [Element::LineBreak, Element::Email(_)]
-        | [Element::LineBreak, Element::EmailDescribed { .. }] => {
-            Some(list_index + 2)
+    });
+    let email_list_index = elements.iter().position(|element| {
+        matches!(element, Element::List { .. })
+            && wikidot_list_tail_deflist_absorbed(element)
+    });
+    let email_index = email_list_index.and_then(|list_index| {
+        match &elements[list_index + 1..] {
+            [Element::Email(_)] | [Element::EmailDescribed { .. }] => {
+                Some(list_index + 1)
+            }
+            [Element::LineBreak, Element::Email(_)]
+            | [Element::LineBreak, Element::EmailDescribed { .. }] => {
+                Some(list_index + 2)
+            }
+            _ => None,
         }
-        _ => None,
-    };
-    if let Some(email_index) = email_index {
+    });
+    if let (Some(list_index), Some(email_index)) = (email_list_index, email_index) {
         let email = elements.remove(email_index);
         elements.truncate(list_index + 1);
         elements.push(Element::Container(crate::tree::Container::new(
@@ -644,6 +650,9 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(elements: &mut Vec<Element<'t>>
         )));
         return;
     }
+    let Some(list_index) = unclosed_list_index else {
+        return;
+    };
     let tail = &elements[list_index + 1..];
     let text = match tail {
         [Element::Text(text)] => Some(text.clone()),
@@ -683,6 +692,23 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(elements: &mut Vec<Element<'t>>
     if pushed {
         elements.truncate(list_index + 1);
     }
+}
+
+fn wikidot_list_tail_deflist_absorbed(element: &Element<'_>) -> bool {
+    let Element::List { items, .. } = element else {
+        return false;
+    };
+    let Some(ListItem::Elements { elements, .. }) = items.last() else {
+        return false;
+    };
+    let Some(Element::DefinitionList(deflist)) = elements.last() else {
+        return false;
+    };
+    deflist.last().is_some_and(|item| {
+        item.value_elements
+            .iter()
+            .any(|element| matches!(element, Element::List { .. }))
+    })
 }
 
 fn sole_paragraph_text<'t>(

@@ -36,6 +36,7 @@ def make_args(**overrides):
         tool="cargo-llvm-cov",
         tool_version=None,
         config_file=["codecov.yml"],
+        nextest_config=None,
         exclude=[],
         tests_run=None,
         tests_passed=None,
@@ -133,6 +134,19 @@ class CoverageReceiptTest(unittest.TestCase):
         self.assertIsNone(receipt["pull_request"])
         self.assertEqual(receipt["base_sha"], head)
         self.assertEqual(receipt["toolchain"]["report_format"], "cobertura")
+
+    def test_nextest_config_filter_is_recorded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = Path(tmp) / "nextest.toml"
+            config_path.write_text('[profile.default]\ndefault-filter = "not test(slow_family)"\n', encoding="utf-8")
+            report_path = Path(tmp) / "lcov.info"
+            report_path.write_text(LCOV, encoding="utf-8")
+            env = {"GITHUB_EVENT_NAME": "push", "GITHUB_REPOSITORY": "Rokurolize/ftml", "GITHUB_RUN_ID": "125", "RUNNER_OS": "Linux"}
+            receipt = build_receipt(make_args(report=str(report_path), nextest_config=str(config_path)), env)
+        self.assertEqual(validate_receipt(receipt), [])
+        derived = [e for e in receipt["exclusions"] if e["value"] == "not test(slow_family)"]
+        self.assertEqual(len(derived), 1)
+        self.assertIn(str(config_path), receipt["toolchain"]["config_files"])
 
     def test_not_applicable_receipt_has_null_report(self):
         env = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY": "Rokurolize/wikijump", "RUNNER_OS": "Linux"}

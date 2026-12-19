@@ -1470,3 +1470,40 @@ fn wikidot_image_link_rejects_leading_newline_vt_and_ff() {
         "<a href=\"/%20x\"><img src=\"/local--files/some-page/a.jpg\" alt=\"a.jpg\" class=\"image\"></a>",
     );
 }
+
+#[test]
+fn wikidot_image_head_with_complete_raw_stays_literal() {
+    for (source, expected) in [
+        (
+            "[[image http://e/\n@@\n@@]]",
+            "<p>[[image <a href=\"http://e/\">http://e/</a><br />\n]]</p>",
+        ),
+        (
+            "[[image https://example.org/a.png\n@@\n@@]]",
+            "<p>[[image <a href=\"https://example.org/a.png\">https://example.org/a.png</a><br />\n]]</p>",
+        ),
+        (
+            "[[image https://example.org/a.png\n@@@@]]",
+            "<p>[[image <a href=\"https://example.org/a.png\">https://example.org/a.png</a><br />\n]]</p>",
+        ),
+        (
+            "[[image https://example.org/photo.png @@\n@@]]",
+            "<p>[[image <a href=\"https://example.org/photo.png\">https://example.org/photo.png</a> ]]</p>",
+        ),
+    ] {
+        let (html, _) = render_image(source, Layout::Wikidot);
+        assert_eq!(html, expected, "{source}");
+    }
+}
+
+#[test]
+fn wikidot_image_head_trailing_break_run_alt_keeps_one_space() {
+    let (html, _) = render_image(
+        "[[image https://example.org/photo.png\n \n ]]",
+        Layout::Wikidot,
+    );
+    assert_eq!(
+        html,
+        "<img src=\"https://example.org/photo.png\" alt=\"photo.png \" class=\"image\">",
+    );
+}

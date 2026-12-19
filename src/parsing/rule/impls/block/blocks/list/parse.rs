@@ -666,7 +666,7 @@ fn assemble_explicit_list_items<'r, 't>(
             borrowed_split_no_append = true;
         }
         match element {
-            Element::Partial(PartialElement::ListItem(list_item)) => {
+            Element::Partial(PartialElement::ListItem(mut list_item)) => {
                 if wikidot
                     && !flag_score
                     && items.is_empty()
@@ -691,6 +691,40 @@ fn assemble_explicit_list_items<'r, 't>(
                     && !matches!(literal_elements.first(), Some(Element::LineBreak))
                 {
                     literal_elements.insert(0, Element::LineBreak);
+                }
+                if wikidot
+                    && let ListItem::Elements { elements, .. } = &mut list_item
+                    && let [
+                        Element::Text(_),
+                        Element::Container(quote),
+                        Element::DefinitionList(_),
+                        ..,
+                    ] = elements.as_mut_slice()
+                    && quote.ctype() == ContainerType::Blockquote
+                {
+                    if let (
+                        Some(ListItem::SubList { .. }),
+                        [Element::Text(_), Element::Container(prefix_quote)],
+                    ) = (items.last(), literal_elements.as_mut_slice())
+                        && prefix_quote.ctype() == ContainerType::Blockquote
+                    {
+                        prefix_quote.set_internal_flag(
+                            crate::tree::WikidotInternalFlags::BLOCKQUOTE_BLOCK_NEWLINES,
+                        );
+                        literal_elements.insert(1, Element::Text(Cow::Borrowed("\n")));
+                        literal_elements.push(Element::Text(Cow::Borrowed("\n")));
+                        inline_wikidot_sublist_item(&mut items);
+                        if let Some(ListItem::Elements { elements, .. }) =
+                            items.last_mut()
+                        {
+                            elements.append(&mut literal_elements);
+                        }
+                    }
+                    quote.set_internal_flag(
+                        crate::tree::WikidotInternalFlags::BLOCKQUOTE_BLOCK_NEWLINES,
+                    );
+                    elements.insert(1, Element::Text(Cow::Borrowed("\n")));
+                    elements.insert(3, Element::Text(Cow::Borrowed("\n")));
                 }
                 let pre_li_after_native_list =
                     wikidot

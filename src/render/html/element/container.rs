@@ -25,7 +25,7 @@ use crate::tree::{
     WIKIDOT_EMPTY_VALUE_ATTRIBUTE_MARKER, WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER,
     WIKIDOT_GENERATED_EMPTY_CLASS_MARKER, WIKIDOT_HEADING_BARRIER_MARKER,
     WIKIDOT_HEADING_EMPTIED_MARKER, WIKIDOT_HEADING_REOPEN_MARKER,
-    WIKIDOT_QUOTE_LIST_REPAIR_MARKER, WIKIDOT_TAB_PANEL_MARKER,
+    WIKIDOT_QUOTE_LIST_REPAIR_MARKER, WIKIDOT_TAB_PANEL_MARKER, WikidotInternalFlags,
 };
 
 pub fn render_container(ctx: &mut HtmlContext, container: &Container) {
@@ -371,6 +371,16 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
                 ctx.html().span().contents(container.elements());
             });
         }
+    } else if layout.legacy()
+        && container.has_internal_flag(WikidotInternalFlags::BLOCKQUOTE_BLOCK_NEWLINES)
+    {
+        tag.inner(|ctx| {
+            ctx.push_raw('\n');
+            render_elements(ctx, container.elements());
+            if !ctx.buffer().ends_with('\n') {
+                ctx.push_raw('\n');
+            }
+        });
     } else if layout.legacy()
         && container.ctype() == ContainerType::Blockquote
         && let Some(elements) = wikidot_break_only_paragraph(container.elements())

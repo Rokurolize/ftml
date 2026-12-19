@@ -511,7 +511,8 @@ fn absorb_wikidot_deflist_items(items: &mut Vec<ListItem<'_>>) -> bool {
         else {
             return false;
         };
-        matches!(elements.last(), Some(Element::DefinitionList(_)))
+        !attributes.wikidot_ordered()
+            && matches!(elements.last(), Some(Element::DefinitionList(_)))
             && attributes
                 .get()
                 .get("style")
@@ -608,86 +609,104 @@ fn wikidot_paragraph_is_lone_block_close(elements: &[Element<'_>]) -> bool {
     text.trim().starts_with("[[/")
 }
 
-fn absorb_wikidot_deflist_span_trailing_text<'t>(elements: &mut Vec<Element<'t>>) {
+fn absorb_wikidot_deflist_span_trailing_text<'t>(
+    elements: &mut Vec<Element<'t>>,
+    in_blockquote: bool,
+) -> bool {
     for element in elements.iter_mut() {
-        inline_scope::visit_children_mut(
-            element,
-            &mut absorb_wikidot_deflist_span_trailing_text,
-        );
+        if let Element::Container(container) = element
+            && container.ctype() == ContainerType::Blockquote
+        {
+            if absorb_wikidot_deflist_span_trailing_text(container.elements_mut(), true) {
+                container
+                    .set_internal_flag(WikidotInternalFlags::BLOCKQUOTE_BLOCK_NEWLINES);
+            }
+        } else {
+            inline_scope::visit_children_mut(element, &mut |children| {
+                absorb_wikidot_deflist_span_trailing_text(children, false);
+            });
+        }
     }
-    let email_list_index = elements.iter().position(|element| match element {
-        Element::List { items, .. } => wikidot_list_tail_deflist_absorbed(items),
-        _ => false,
-    });
-    let email_index =
-        email_list_index.and_then(|list_index| match &elements[list_index + 1..] {
-            [Element::Email(_)] | [Element::EmailDescribed { .. }] => {
-                Some(list_index + 1)
-            }
-            [Element::LineBreak, Element::Email(_)]
-            | [Element::LineBreak, Element::EmailDescribed { .. }] => {
-                Some(list_index + 2)
-            }
-            _ => None,
-        });
-    if let (Some(list_index), Some(email_index)) = (email_list_index, email_index) {
-        let email = elements.remove(email_index);
-        elements.truncate(list_index + 1);
+    let element_count = elements.len();
+    let mut remaining = elements.iter_mut();
+    let Some((items, wikidot_unclosed)) = remaining.find_map(|element| match element {
+        Element::List {
+            items,
+            wikidot_unclosed,
+            ..
+        } if (*wikidot_unclosed
+            && items.last().is_some_and(wikidot_item_tail_spans_deflist))
+            || wikidot_list_tail_deflist_absorbed(items) =>
+        {
+            Some((items, wikidot_unclosed))
+        }
+        _ => None,
+    }) else {
+        return false;
+    };
+    let remaining = remaining.into_slice();
+    let list_end = element_count - remaining.len();
+    let tail = match remaining {
+        [element] | [Element::LineBreak, element] => element,
+        _ => return false,
+    };
+    let absorbed = wikidot_list_tail_deflist_absorbed(items);
+    if absorbed
+        && !*wikidot_unclosed
+        && matches!(tail, Element::Email(_) | Element::EmailDescribed { .. })
+    {
+        let email = std::mem::replace(tail, Element::Text(Cow::Borrowed("")));
+        elements.truncate(list_end);
         elements.push(Element::Container(crate::tree::Container::new(
             ContainerType::Paragraph,
             vec![email],
             AttributeMap::new(),
         )));
-        return;
+        return false;
     }
-    let element_count = elements.len();
-    let mut tail = elements.iter_mut();
-    let Some(items) = tail.find_map(|element| match element {
-        Element::List {
-            items,
-            wikidot_unclosed: true,
-            ..
-        } if items.last().is_some_and(wikidot_item_tail_spans_deflist) => Some(items),
-        _ => None,
-    }) else {
-        return;
-    };
-    let tail = tail.into_slice();
-    let list_end = element_count - tail.len();
-    let text = match tail {
-        [Element::Text(text)] => Some(text.clone()),
-        [Element::LineBreak, Element::Text(text)] => Some(text.clone()),
-        [Element::Container(container)] => sole_paragraph_text(container),
-        [Element::LineBreak, Element::Container(container)] => {
-            sole_paragraph_text(container)
+    if !*wikidot_unclosed {
+        return false;
+    }
+
+    let inline = match tail {
+        Element::Container(container)
+            if container.ctype() == ContainerType::Paragraph =>
+        {
+            match container.elements() {
+                [element] => element,
+                _ => return false,
+            }
         }
-        _ => None,
+        element => element,
     };
-    let Some(text) = text else {
-        return;
+    let needs_separator = match inline {
+        Element::Text(text)
+            if !text.trim().is_empty()
+                && !text.trim_matches([' ', '\t', '\r']).contains('\n') =>
+        {
+            false
+        }
+        Element::Raw(_) | Element::Email(_) | Element::EmailDescribed { .. }
+            if absorbed =>
+        {
+            true
+        }
+        _ => return false,
     };
-    if text.trim().is_empty() || text.trim_matches([' ', '\t', '\r']).contains('\n') {
-        return;
+    let Some(value) = wikidot_tail_definition_value(items) else {
+        return false;
+    };
+    if needs_separator {
+        let list_index = value.len() - 1;
+        value.insert(list_index, Element::Text(Cow::Borrowed("\n")));
+        value.push(Element::Text(Cow::Borrowed("\n")));
     }
-    let text = text.into_owned();
-    let mut pushed = false;
-    for item in items.iter_mut() {
-        let ListItem::Elements { elements, .. } = item else {
-            continue;
-        };
-        let Some(Element::DefinitionList(deflist)) = elements.last_mut() else {
-            continue;
-        };
-        deflist
-            .last_mut()
-            .expect("parsed definition list has at least one item")
-            .value_elements
-            .push(Element::Text(Cow::Owned(text.clone())));
-        pushed = true;
+    value.push(inline.clone());
+    if needs_separator && in_blockquote {
+        *wikidot_unclosed = false;
     }
-    if pushed {
-        elements.truncate(list_end);
-    }
+    elements.truncate(list_end);
+    needs_separator && in_blockquote
 }
 
 fn wikidot_list_tail_deflist_absorbed(items: &[ListItem<'_>]) -> bool {
@@ -698,22 +717,20 @@ fn wikidot_list_tail_deflist_absorbed(items: &[ListItem<'_>]) -> bool {
         return false;
     };
     deflist.last().is_some_and(|item| {
-        item.value_elements
-            .iter()
-            .any(|element| matches!(element, Element::List { .. }))
+        matches!(item.value_elements.last(), Some(Element::List { .. }))
     })
 }
 
-fn sole_paragraph_text<'t>(
-    container: &crate::tree::Container<'t>,
-) -> Option<Cow<'t, str>> {
-    if container.ctype() != ContainerType::Paragraph {
-        return None;
-    }
-    let [Element::Text(text)] = container.elements() else {
+fn wikidot_tail_definition_value<'a, 't>(
+    items: &'a mut [ListItem<'t>],
+) -> Option<&'a mut Vec<Element<'t>>> {
+    let ListItem::Elements { elements, .. } = items.last_mut()? else {
         return None;
     };
-    Some(text.clone())
+    let Element::DefinitionList(deflist) = elements.last_mut()? else {
+        return None;
+    };
+    Some(&mut deflist.last_mut()?.value_elements)
 }
 
 fn add_wikidot_midline_list_trailing_break(elements: &mut Vec<Element<'_>>, text: &str) {
@@ -1204,7 +1221,7 @@ where
                     &mut elements,
                     tokenization.full_text().inner(),
                 );
-                absorb_wikidot_deflist_span_trailing_text(&mut elements);
+                absorb_wikidot_deflist_span_trailing_text(&mut elements, false);
                 drop_wikidot_deflist_span_trailing_break(
                     &mut elements,
                     tokenization.full_text().inner(),

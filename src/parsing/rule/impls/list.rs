@@ -3542,13 +3542,20 @@ fn wikidot_lone_explicit_list_formation<'r, 't>(
         .collect();
     let artifact =
         || crate::parsing::consume::wikidot_crossed_ol_tail_shell(Vec::new(), true);
-    if !visible.is_empty() {
-        return None;
-    }
-    let arguments = super::block::parse_wikidot_attributes(scan.attribute_text);
-    let mut attributes = arguments.to_attribute_map(parser.settings());
-    super::block::retain_wikidot_html_attributes(&mut attributes);
-    wikidot_lone_empty_formation(depths[0].1, scan.list_type, attributes, artifact())
+    visible
+        .is_empty()
+        .then(|| {
+            let arguments = super::block::parse_wikidot_attributes(scan.attribute_text);
+            let mut attributes = arguments.to_attribute_map(parser.settings());
+            super::block::retain_wikidot_html_attributes(&mut attributes);
+            wikidot_lone_empty_formation(
+                depths[0].1,
+                scan.list_type,
+                attributes,
+                artifact(),
+            )
+        })
+        .flatten()
 }
 
 fn wikidot_lone_empty_formation<'t>(

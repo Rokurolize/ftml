@@ -322,6 +322,7 @@ fn wikidot_footnote_block(element: &Element) -> bool {
     match element {
         Element::Image(image) if image.alignment.is_some() => true,
         Element::Code(_)
+        | Element::Collapsible(_)
         | Element::List { .. }
         | Element::Table(_)
         | Element::TabView(_)

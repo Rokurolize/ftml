@@ -20,7 +20,7 @@
 
 use super::stack::{
     CurrentRunLifecycle, ExplicitPreState, LiteralDivRunState, NextParagraphLeadingBr,
-    StashBrState, SuppressionSeamState,
+    StashBrState, SuppressionSeamState, wikidot_run_is_lone_literal_div_close,
 };
 use super::*;
 use crate::data::PageInfo;
@@ -335,6 +335,40 @@ fn paragraph_break_after_visible_text_before_literal_div_closer_keeps_space_sepa
             paragraph(vec![text!("post")]),
         ],
     );
+}
+
+#[test]
+fn lone_literal_div_close_run_tolerates_only_inert_prefix_and_trailing_breaks() {
+    let seam = || Element::Delayed(DelayedElement::typography_boundary());
+    assert!(wikidot_run_is_lone_literal_div_close(&[
+        text!("[[/"),
+        text!("div]]"),
+    ]));
+    assert!(wikidot_run_is_lone_literal_div_close(&[
+        Element::Raw(cow!(" ")),
+        text!("[[/div]]"),
+        Element::LineBreak,
+        seam(),
+    ]));
+    assert!(wikidot_run_is_lone_literal_div_close(&[
+        seam(),
+        text!("[[/div]]"),
+    ]));
+    assert!(!wikidot_run_is_lone_literal_div_close(&[
+        Element::AngleRaw(cow!("caption")),
+        text!("[[/div]]"),
+    ]));
+    assert!(!wikidot_run_is_lone_literal_div_close(&[
+        text!("alpha"),
+        text!("[[/div]]"),
+    ]));
+    assert!(!wikidot_run_is_lone_literal_div_close(&[
+        Element::LineBreak
+    ]));
+    assert!(!wikidot_run_is_lone_literal_div_close(&[
+        text!("[[/div]]"),
+        text!("post"),
+    ]));
 }
 
 #[test]

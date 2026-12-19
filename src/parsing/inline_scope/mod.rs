@@ -4253,6 +4253,13 @@ fn lower_root_sequence<'t>(
             state.pending.push(element);
             continue;
         }
+        if is_paragraph && row_suffix_paragraph_follows_foster(&element, &state.output, active) {
+            let Element::Container(container) = &mut element else {
+                unreachable!("row suffix candidate checked above");
+            };
+            state.pending.extend(mem::take(container.elements_mut()));
+            continue;
+        }
         let pending_had_content = pending_tail_has_content(state.pending.as_slice());
         let pending_has_visible_size_content =
             state.pending.iter().any(element_has_visible_size_content);
@@ -4344,27 +4351,6 @@ fn lower_root_sequence<'t>(
             flushed: pending_flush.flushed,
         };
         apply_second_list_sptail_gates(&mut state, active, &element, &ev);
-        if row_suffix_paragraph_follows_foster(&element, &state.output, active) {
-            let Element::Container(container) = &mut element else {
-                unreachable!("row suffix candidate checked above");
-            };
-            state.pending.extend(mem::take(container.elements_mut()));
-            flush_root_pending(
-                &mut state.output,
-                &mut state.paragraph_group,
-                &mut state.pending,
-                RootFlushState {
-                    valid,
-                    ordinal,
-                    active,
-                    trim_next_break,
-                    bib,
-                },
-                iter.peek(),
-                state.scope_closed_in_last_list,
-            );
-            continue;
-        }
         if let Element::Container(container) = &mut element
             && container.ctype() == ContainerType::Paragraph
         {

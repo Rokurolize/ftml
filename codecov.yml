@@ -25,7 +25,18 @@ component_management:
     - component_id: root-ftml
       name: Root ftml crate (src/)
       paths:
-        - src/**
+        - src/delayed.rs
+        - src/delayed/**
+        - src/info.rs
+        - src/lib.rs
+        - src/macros.rs
+        - src/text.rs
+        - src/tokenizer.rs
+        - src/url.rs
+        - src/parsing/**
+        - src/preproc/**
+        - src/render/**
+        - src/tree/**
       statuses:
         - type: project
           target: auto

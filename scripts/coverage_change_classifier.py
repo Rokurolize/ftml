@@ -93,16 +93,35 @@ def best_match(patterns, path):
     return winner[1] if winner else None
 
 
+def _string_list(value, field):
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ValueError(f"classifier config field {field} must be an array of strings")
+    return list(value)
+
+
 class Classifier:
     def __init__(self, config):
+        if not isinstance(config, dict):
+            raise ValueError("classifier config must be a JSON object")
         if config.get("version") != CONFIG_VERSION:
             raise ValueError(f"unsupported classifier config version: {config.get('version')!r}")
         self.config = config
         self.repository = config.get("repository", "")
-        self.policy_paths = list(config.get("policy_paths", []))
+        self.policy_paths = _string_list(config.get("policy_paths", []), "policy_paths")
+        self.codecov_flags = _string_list(config.get("codecov_flags", []), "codecov_flags")
         self.lanes = list(config.get("lanes", []))
         self.exclusions = list(config.get("out_of_scope", []))
         self.unmeasured = list(config.get("unmeasured", []))
+        for lane in self.lanes:
+            if not isinstance(lane, dict) or not isinstance(lane.get("id"), str):
+                raise ValueError("classifier config lanes must be objects with a string id")
+            for field in ("paths", "shared_inputs", "workflows"):
+                if field in lane:
+                    _string_list(lane[field], f"lane {lane['id']} {field}")
+        for rule in self.exclusions + self.unmeasured:
+            if not isinstance(rule, dict):
+                raise ValueError("classifier config out_of_scope and unmeasured entries must be objects")
+            _string_list(rule.get("paths", []), "out_of_scope or unmeasured paths")
         lane_ids = [lane["id"] for lane in self.lanes]
         if len(set(lane_ids)) != len(lane_ids):
             raise ValueError("classifier config lane ids must be unique")
@@ -305,7 +324,7 @@ def policy_errors(config, policy_root):
     elif target != "auto" and not re.fullmatch(r"\d+(\.\d+)?%", target):
         errors.append(f"codecov.yml: patch target {target!r} is neither a percentage nor auto")
     defined_flags = set(codecov_flag_names(text))
-    for flag in config.get("codecov_flags", []):
+    for flag in classifier.codecov_flags:
         if flag not in defined_flags:
             errors.append(f"codecov.yml: classifier config expects flag {flag!r} but the policy does not define it")
     return errors

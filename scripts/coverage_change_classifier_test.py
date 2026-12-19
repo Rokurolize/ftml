@@ -300,6 +300,14 @@ class ProposedConfigTest(unittest.TestCase):
         errors = proposed_config_errors(self.write_proposed(json.dumps(config)), root)
         self.assertTrue(any("unsupported classifier config version" in error for error in errors))
 
+    def test_string_valued_pattern_fields_are_errors(self):
+        root = write_policy_root(self)
+        config = json.loads(json.dumps(SPLIT_CONFIG))
+        config["lanes"][0]["paths"] = "deepwell/src/**"
+        errors = proposed_config_errors(self.write_proposed(json.dumps(config)), root)
+        self.assertTrue(any("must be an array of strings" in error for error in errors))
+        self.assertTrue(any("must be an array of strings" in error for error in policy_errors(config, root)))
+
     def test_valid_proposed_config_passes(self):
         root = write_policy_root(self)
         self.assertEqual(proposed_config_errors(self.write_proposed(json.dumps(SPLIT_CONFIG)), root), [])

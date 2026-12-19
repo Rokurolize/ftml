@@ -644,6 +644,7 @@ fn wikidot_email_placeholder_indices(
     census.pass_raw();
     census.pass_comment();
     census.pass_math_block();
+    census.pass_list();
     let (span_size_total, anchor_total) =
         parser.wikidot_email_pair_token_totals().unwrap_or_else(|| {
             #[cfg(test)]
@@ -662,6 +663,124 @@ fn wikidot_email_placeholder_indices(
     census.finish(placeholders)
 }
 
+struct CensusLine {
+    start: usize,
+    end: usize,
+    break_idx: Option<usize>,
+    first_content: Option<usize>,
+    item: Option<(usize, char)>,
+    comment_space: bool,
+}
+
+fn census_line_item(text: &str) -> Option<(usize, char)> {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    let mut depth = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b' ' => depth += 1,
+            b'\t' => depth += 4,
+            _ => break,
+        }
+        i += 1;
+    }
+    if i >= bytes.len() {
+        return None;
+    }
+    let marker = bytes[i];
+    if marker != b'*' && marker != b'#' {
+        return None;
+    }
+    match bytes.get(i + 1) {
+        Some(b' ') | Some(b'\t') => Some((depth, marker as char)),
+        _ => None,
+    }
+}
+
+fn native_list_token_count(depths: &[usize]) -> usize {
+    let mut count = 0usize;
+    let mut stack: Vec<bool> = Vec::new();
+    for &depth in depths {
+        let first_new = stack.len();
+        while depth >= stack.len() {
+            let level = stack.len();
+            if level > first_new {
+                *stack.last_mut().unwrap() = true;
+                count += 1;
+            }
+            stack.push(false);
+            count += 1;
+        }
+        while stack.len() > depth + 1 {
+            let tail = stack.pop().unwrap();
+            if tail {
+                count += 1;
+            }
+            count += 1;
+        }
+        count += 2;
+    }
+    while let Some(tail) = stack.pop() {
+        if tail {
+            count += 1;
+        }
+        count += 1;
+    }
+    count
+}
+
+struct ListRegionItem {
+    opener_start: usize,
+    opener_end: usize,
+    closer_start: usize,
+    closer_end: usize,
+}
+
+struct ListRegion {
+    start: usize,
+    opener_end: usize,
+    closer_start: usize,
+    end: usize,
+    upper: bool,
+    scored: bool,
+    in_block: bool,
+    in_tabview: bool,
+    modeled: bool,
+    parent: Option<usize>,
+    items: Vec<ListRegionItem>,
+    pseudo_items: Vec<ListRegionItem>,
+    children: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+enum ListFrame {
+    List(usize),
+    Item {
+        opener_start: usize,
+        opener_end: usize,
+        region: usize,
+    },
+    Pseudo {
+        opener_start: usize,
+        opener_end: usize,
+        region: usize,
+    },
+}
+
+fn wikidot_delimiter_is_upper(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
+    let mut pos = index + 1;
+    let mut upper = false;
+    while let Some(tok) = tokens.get(pos) {
+        if matches!(tok.token, Token::Identifier | Token::Underscore) {
+            upper |= tok.slice.bytes().any(|b| b.is_ascii_uppercase());
+            pos += 1;
+        } else {
+            break;
+        }
+    }
+    upper
+}
+
 struct WikidotEmailCensus<'t> {
     tokens: &'t [ExtractedToken<'t>],
     source: &'t str,
@@ -673,6 +792,18 @@ struct WikidotEmailCensus<'t> {
     math_total: usize,
     span_size_total: usize,
     anchor_total: usize,
+    list_total: usize,
+    list_eof_trail: bool,
+    list_eof_bare: bool,
+    native_interior: Vec<bool>,
+    native_entry: Vec<bool>,
+    explicit_delim: Vec<bool>,
+    in_explicit: Vec<bool>,
+    list_event: Vec<u8>,
+    break_dead: Vec<bool>,
+    break_boundary: Vec<bool>,
+    break_trail_single: Vec<bool>,
+    table_suppressed: Vec<bool>,
 }
 
 impl<'t> WikidotEmailCensus<'t> {
@@ -688,6 +819,18 @@ impl<'t> WikidotEmailCensus<'t> {
             math_total: 0,
             span_size_total: 0,
             anchor_total: 0,
+            list_total: 0,
+            list_eof_trail: false,
+            list_eof_bare: false,
+            native_interior: vec![false; tokens.len()],
+            native_entry: vec![false; tokens.len()],
+            explicit_delim: vec![false; tokens.len()],
+            in_explicit: vec![false; tokens.len()],
+            list_event: vec![0; tokens.len()],
+            break_dead: vec![false; tokens.len()],
+            break_boundary: vec![false; tokens.len()],
+            break_trail_single: vec![false; tokens.len()],
+            table_suppressed: vec![false; tokens.len()],
         }
     }
 
@@ -814,6 +957,614 @@ impl<'t> WikidotEmailCensus<'t> {
                     }
                     _ => {}
                 },
+            }
+        }
+    }
+
+    fn pass_list(&mut self) {
+        if !self.source.contains(['*', '#'])
+            && !contains_ascii_case_insensitive(self.source, "[[")
+        {
+            return;
+        }
+        let lines = self.census_lines();
+        self.list_native_runs(&lines);
+        if contains_ascii_case_insensitive(self.source, "[[") {
+            let (mut regions, tabview_openers) = self.list_explicit_regions();
+            for a in 0..regions.len() {
+                regions[a].modeled = !regions[a].in_block
+                    && !regions[a].in_tabview
+                    && regions[a].end != usize::MAX
+                    && !tabview_openers
+                        .iter()
+                        .any(|&o| o > regions[a].start && o < regions[a].end);
+            }
+            for a in 0..regions.len() {
+                if regions[a]
+                    .children
+                    .iter()
+                    .any(|&child| regions[child].scored)
+                {
+                    regions[a].modeled = false;
+                }
+            }
+            for a in 0..regions.len() {
+                if regions[a].modeled || regions[a].end == usize::MAX {
+                    continue;
+                }
+                for b in 0..regions.len() {
+                    if a != b
+                        && regions[b].start >= regions[a].start
+                        && regions[b].end <= regions[a].end
+                    {
+                        regions[b].modeled = false;
+                    }
+                }
+            }
+            for region in &regions {
+                if region.modeled {
+                    self.list_finalize_region(region, &regions);
+                }
+            }
+            self.list_table_lines(&lines, &regions);
+        }
+    }
+
+    fn census_lines(&self) -> Vec<CensusLine> {
+        let tokens = self.tokens;
+        let mut lines: Vec<CensusLine> = Vec::new();
+        let mut start = 0usize;
+        let mut text = String::new();
+        let mut first_content: Option<usize> = None;
+        let mut has_comment = false;
+        let mut raw_state = 0u8;
+        let mut i = 0usize;
+        while i < tokens.len() {
+            let token = &tokens[i];
+            let idx = i;
+            i += 1;
+            if token.token == Token::InputEnd {
+                break;
+            }
+            if self.deleted[idx] {
+                if token.token == Token::LeftComment {
+                    has_comment = true;
+                }
+                continue;
+            }
+            let is_break =
+                matches!(token.token, Token::LineBreak | Token::ParagraphBreak);
+            match raw_state {
+                1 => {
+                    text.push_str(token.slice);
+                    if first_content.is_none() && !is_break {
+                        first_content = Some(idx);
+                    }
+                    if token.token == Token::Raw {
+                        raw_state = 0;
+                    }
+                    continue;
+                }
+                2 => {
+                    if token.token == Token::RightRaw {
+                        raw_state = 0;
+                        text.push_str(token.slice);
+                        if first_content.is_none() {
+                            first_content = Some(idx);
+                        }
+                        continue;
+                    }
+                    if is_break {
+                        raw_state = 0;
+                    } else {
+                        text.push_str(token.slice);
+                        if first_content.is_none() {
+                            first_content = Some(idx);
+                        }
+                        continue;
+                    }
+                }
+                _ => match token.token {
+                    Token::Raw => {
+                        raw_state = 1;
+                        text.push_str(token.slice);
+                        if first_content.is_none() {
+                            first_content = Some(idx);
+                        }
+                        continue;
+                    }
+                    Token::LeftRaw => {
+                        raw_state = 2;
+                        text.push_str(token.slice);
+                        if first_content.is_none() {
+                            first_content = Some(idx);
+                        }
+                        continue;
+                    }
+                    _ => {}
+                },
+            }
+            if is_break {
+                lines.push(CensusLine {
+                    start,
+                    end: idx + 1,
+                    break_idx: Some(idx),
+                    first_content,
+                    item: census_line_item(&text),
+                    comment_space: text.trim().is_empty() && has_comment,
+                });
+                start = idx + 1;
+                text = String::new();
+                first_content = None;
+                has_comment = false;
+                continue;
+            }
+            if self.block_interior[idx] {
+                text.push('\u{1}');
+            } else {
+                text.push_str(token.slice);
+            }
+            if first_content.is_none() {
+                first_content = Some(idx);
+            }
+        }
+        if start < tokens.len() || !text.is_empty() || first_content.is_some() {
+            lines.push(CensusLine {
+                start,
+                end: tokens.len(),
+                break_idx: None,
+                first_content,
+                item: census_line_item(&text),
+                comment_space: text.trim().is_empty() && has_comment,
+            });
+        }
+        lines
+    }
+
+    fn list_native_runs(&mut self, lines: &[CensusLine]) {
+        let tokens = self.tokens;
+        let mut li = 0usize;
+        while li < lines.len() {
+            let Some((0, marker)) = lines[li].item else {
+                li += 1;
+                continue;
+            };
+            let mut depths: Vec<usize> = vec![0];
+            let mut last = li;
+            let mut j = li + 1;
+            while j < lines.len() {
+                let line = &lines[j];
+                if line.comment_space {
+                    last = j;
+                    j += 1;
+                    continue;
+                }
+                match line.item {
+                    Some((0, m)) if m == marker => {
+                        depths.push(0);
+                        last = j;
+                        j += 1;
+                    }
+                    Some((d, _)) if d > 0 => {
+                        depths.push(d);
+                        last = j;
+                        j += 1;
+                    }
+                    _ => break,
+                }
+            }
+            self.list_total += native_list_token_count(&depths);
+            if let Some(first) = lines[li].first_content {
+                self.native_entry[first] = true;
+            }
+            if li > 0
+                && let Some(prev_break) = lines[li - 1].break_idx
+                && tokens[prev_break].token == Token::LineBreak
+            {
+                self.break_dead[prev_break] = true;
+            }
+            for line in &lines[li..=last] {
+                for k in line.start..line.end {
+                    if Some(k) == line.break_idx
+                        && tokens[k].token == Token::ParagraphBreak
+                    {
+                        continue;
+                    }
+                    self.native_interior[k] = true;
+                    if Some(k) == line.break_idx {
+                        self.break_dead[k] = true;
+                    }
+                }
+            }
+            li = j.max(li + 1);
+        }
+    }
+
+    fn list_explicit_regions(&self) -> (Vec<ListRegion>, Vec<usize>) {
+        let tokens = self.tokens;
+        let source = self.source;
+        let mut regions: Vec<ListRegion> = Vec::new();
+        let mut stack: Vec<ListFrame> = Vec::new();
+        let mut blocks: Vec<String> = Vec::new();
+        let mut tabview_depth = 0usize;
+        let mut tabview_openers: Vec<usize> = Vec::new();
+        let mut raw_state = 0u8;
+        let mut i = 0usize;
+        while i < tokens.len() {
+            let token = &tokens[i];
+            let idx = i;
+            i += 1;
+            if self.deleted[idx] || self.block_interior[idx] {
+                continue;
+            }
+            match raw_state {
+                1 => {
+                    if token.token == Token::Raw {
+                        raw_state = 0;
+                    }
+                    continue;
+                }
+                2 => {
+                    if token.token == Token::RightRaw {
+                        raw_state = 0;
+                    } else if matches!(
+                        token.token,
+                        Token::LineBreak | Token::ParagraphBreak
+                    ) {
+                        raw_state = 0;
+                    }
+                    continue;
+                }
+                _ => match token.token {
+                    Token::Raw => {
+                        raw_state = 1;
+                        continue;
+                    }
+                    Token::LeftRaw => {
+                        raw_state = 2;
+                        continue;
+                    }
+                    _ => {}
+                },
+            }
+            match token.token {
+                Token::LeftBlock => {
+                    if let Some(delim) =
+                        wikidot_block_delimiter_parts(tokens, idx, source)
+                    {
+                        if delim.name == "ul" || delim.name == "ol" {
+                            let upper = wikidot_delimiter_is_upper(tokens, idx);
+                            let parent =
+                                stack.iter().rev().find_map(|frame| match frame {
+                                    ListFrame::List(r) => Some(*r),
+                                    _ => None,
+                                });
+                            regions.push(ListRegion {
+                                start: idx,
+                                opener_end: delim.end,
+                                closer_start: usize::MAX,
+                                end: usize::MAX,
+                                upper,
+                                scored: delim.scored,
+                                in_block: !blocks.is_empty(),
+                                in_tabview: tabview_depth > 0,
+                                modeled: false,
+                                parent,
+                                items: Vec::new(),
+                                pseudo_items: Vec::new(),
+                                children: Vec::new(),
+                            });
+                            stack.push(ListFrame::List(regions.len() - 1));
+                            i = delim.end + 1;
+                        } else if delim.name == "li" {
+                            if matches!(
+                                stack.last(),
+                                Some(ListFrame::Item { .. } | ListFrame::Pseudo { .. })
+                            ) {
+                                stack.pop();
+                            }
+                            if let Some(ListFrame::List(region)) = stack.last() {
+                                let region = *region;
+                                if delim.scored {
+                                    stack.push(ListFrame::Pseudo {
+                                        opener_start: idx,
+                                        opener_end: delim.end,
+                                        region,
+                                    });
+                                } else {
+                                    stack.push(ListFrame::Item {
+                                        opener_start: idx,
+                                        opener_end: delim.end,
+                                        region,
+                                    });
+                                }
+                                i = delim.end + 1;
+                            }
+                        } else {
+                            if delim.name == "tabview" {
+                                tabview_depth += 1;
+                                tabview_openers.push(idx);
+                            }
+                            blocks.push(delim.name.clone());
+                        }
+                    }
+                }
+                Token::LeftBlockEnd => {
+                    if let Some(delim) =
+                        wikidot_block_delimiter_parts(tokens, idx, source)
+                    {
+                        if delim.name == "li" {
+                            match stack.last().copied() {
+                                Some(ListFrame::Item {
+                                    opener_start,
+                                    opener_end,
+                                    region,
+                                }) => {
+                                    stack.pop();
+                                    regions[region].items.push(ListRegionItem {
+                                        opener_start,
+                                        opener_end,
+                                        closer_start: idx,
+                                        closer_end: delim.end,
+                                    });
+                                    i = delim.end + 1;
+                                }
+                                Some(ListFrame::Pseudo {
+                                    opener_start,
+                                    opener_end,
+                                    region,
+                                }) => {
+                                    stack.pop();
+                                    regions[region].pseudo_items.push(ListRegionItem {
+                                        opener_start,
+                                        opener_end,
+                                        closer_start: idx,
+                                        closer_end: delim.end,
+                                    });
+                                    i = delim.end + 1;
+                                }
+                                _ => {}
+                            }
+                        } else if delim.name == "ul" || delim.name == "ol" {
+                            let mut target = None;
+                            for (pos, frame) in stack.iter().enumerate().rev() {
+                                if let ListFrame::List(region) = frame {
+                                    target = Some((pos, *region));
+                                    break;
+                                }
+                            }
+                            if let Some((pos, region)) = target {
+                                stack.truncate(pos);
+                                regions[region].closer_start = idx;
+                                regions[region].end = delim.end;
+                                if let Some(parent) =
+                                    stack.iter().rev().find_map(|frame| match frame {
+                                        ListFrame::List(r) => Some(*r),
+                                        _ => None,
+                                    })
+                                {
+                                    regions[parent].children.push(region);
+                                }
+                                i = delim.end + 1;
+                            }
+                        } else if let Some(pos) =
+                            blocks.iter().rposition(|name| name == &delim.name)
+                        {
+                            if delim.name == "tabview" {
+                                tabview_depth = tabview_depth.saturating_sub(1);
+                            }
+                            blocks.truncate(pos);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        (regions, tabview_openers)
+    }
+
+    fn list_finalize_region(&mut self, region: &ListRegion, regions: &[ListRegion]) {
+        if region.end == usize::MAX {
+            return;
+        }
+        if region.scored && region.parent.is_none() {
+            let mut j = region.start;
+            while j > 0 {
+                j -= 1;
+                if self.deleted[j] || self.block_interior[j] {
+                    continue;
+                }
+                if matches!(
+                    self.tokens[j].token,
+                    Token::LineBreak | Token::ParagraphBreak
+                ) {
+                    self.break_dead[j] = true;
+                }
+                break;
+            }
+        }
+        for k in region.start..=region.end {
+            self.in_explicit[k] = true;
+        }
+        for k in region.start..=region.opener_end {
+            self.explicit_delim[k] = true;
+        }
+        for k in region.closer_start..=region.end {
+            self.explicit_delim[k] = true;
+        }
+        if region.upper {
+            self.list_total += 2 * region.items.len();
+        } else {
+            self.list_event[region.start] = 1;
+            self.list_event[region.closer_start] = 2;
+            self.list_total += 2 + 2 * region.items.len();
+        }
+        for item in &region.items {
+            for k in item.opener_start..=item.opener_end {
+                self.explicit_delim[k] = true;
+            }
+            for k in item.closer_start..=item.closer_end {
+                self.explicit_delim[k] = true;
+            }
+            let mut k = item.opener_end + 1;
+            while k < item.closer_start {
+                if self.deleted[k] {
+                    k += 1;
+                    continue;
+                }
+                if matches!(
+                    self.tokens[k].token,
+                    Token::LineBreak | Token::ParagraphBreak
+                ) {
+                    self.break_dead[k] = true;
+                    k += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        let mut covered: Vec<(usize, usize)> = Vec::new();
+        for item in &region.items {
+            covered.push((item.opener_start, item.closer_end));
+        }
+        for item in &region.pseudo_items {
+            covered.push((item.opener_start, item.closer_end));
+        }
+        for &child in &region.children {
+            covered.push((regions[child].start, regions[child].end));
+        }
+
+        let mut k = region.opener_end + 1;
+        while k < region.closer_start {
+            if covered.iter().any(|&(s, e)| k >= s && k <= e) {
+                k += 1;
+                continue;
+            }
+            if matches!(
+                self.tokens[k].token,
+                Token::LineBreak | Token::ParagraphBreak
+            ) {
+                self.break_dead[k] = true;
+            }
+            k += 1;
+        }
+        self.list_trail(region.end, region.scored);
+    }
+
+    fn list_trail(&mut self, end: usize, scored: bool) {
+        let tokens = self.tokens;
+        let mut j = end + 1;
+        while j < tokens.len() && (self.deleted[j] || self.block_interior[j]) {
+            j += 1;
+        }
+        let mut run: Vec<usize> = Vec::new();
+        let mut newlines = 0usize;
+        let mut k = j;
+        while k < tokens.len() {
+            if self.deleted[k] || self.block_interior[k] {
+                k += 1;
+                continue;
+            }
+            match tokens[k].token {
+                Token::LineBreak => {
+                    run.push(k);
+                    newlines += 1;
+                    k += 1;
+                }
+                Token::ParagraphBreak => {
+                    run.push(k);
+                    newlines += tokens[k].slice.bytes().filter(|&b| b == b'\n').count();
+                    k += 1;
+                }
+                Token::Whitespace => {
+                    k += 1;
+                }
+                _ => break,
+            }
+        }
+        let at_eof = k >= tokens.len() || tokens[k].token == Token::InputEnd;
+        if at_eof {
+            self.list_eof_bare = true;
+            if !scored {
+                self.list_eof_trail = true;
+            }
+            for b in run {
+                self.break_dead[b] = true;
+            }
+        } else if newlines == 1 || (scored && newlines == 2) {
+            for b in run {
+                self.break_dead[b] = true;
+            }
+        } else if newlines == 2 {
+            if let Some((first, rest)) = run.split_first() {
+                self.break_trail_single[*first] = true;
+                for b in rest {
+                    self.break_dead[*b] = true;
+                }
+            }
+        } else if newlines >= 3 {
+            if let Some((first, rest)) = run.split_first() {
+                self.break_boundary[*first] = true;
+                for b in rest {
+                    self.break_dead[*b] = true;
+                }
+            }
+        }
+    }
+
+    fn list_table_lines(&mut self, lines: &[CensusLine], regions: &[ListRegion]) {
+        let mut body_of: Vec<i64> = vec![-1; self.tokens.len()];
+        let mut items: Vec<&ListRegionItem> = regions
+            .iter()
+            .filter(|r| r.modeled)
+            .flat_map(|r| r.items.iter().chain(r.pseudo_items.iter()))
+            .collect();
+        items
+            .sort_by_key(|item| std::cmp::Reverse(item.closer_start - item.opener_start));
+        let mut first_body_line: Vec<bool> = vec![false; lines.len()];
+        let mut line_of: Vec<i64> = vec![-1; self.tokens.len()];
+        for (n, line) in lines.iter().enumerate() {
+            for k in line.start..line.end {
+                line_of[k] = n as i64;
+            }
+        }
+        for (id, item) in items.iter().enumerate() {
+            for k in item.opener_end + 1..item.closer_start {
+                body_of[k] = id as i64;
+            }
+            let mut k = item.opener_end + 1;
+            while k < item.closer_start {
+                if !self.deleted[k]
+                    && !matches!(
+                        self.tokens[k].token,
+                        Token::LineBreak | Token::ParagraphBreak
+                    )
+                    && line_of[k] >= 0
+                {
+                    first_body_line[line_of[k] as usize] = true;
+                    break;
+                }
+                k += 1;
+            }
+        }
+        for (n, line) in lines.iter().enumerate() {
+            let Some(fc) = line.first_content else {
+                continue;
+            };
+            if !self.in_explicit[fc] || self.explicit_delim[fc] {
+                continue;
+            }
+            let prev_dead = if n == 0 {
+                true
+            } else {
+                match lines[n - 1].break_idx {
+                    Some(b) => self.break_dead[b],
+                    None => true,
+                }
+            };
+            let table_ok = body_of[fc] >= 0 && !first_body_line[n] && !prev_dead;
+            if !table_ok {
+                self.table_suppressed[fc] = true;
             }
         }
     }
@@ -988,6 +1739,7 @@ impl<'t> WikidotEmailCensus<'t> {
         let math_total = self.math_total;
         let span_size_total = self.span_size_total;
         let anchor_total = self.anchor_total;
+        let list_total = self.list_total;
         let standalone_ends: std::collections::HashMap<usize, usize> =
             self.standalone_pairs.iter().copied().collect();
         let mut block_first_content: Option<usize> = None;
@@ -1003,8 +1755,33 @@ impl<'t> WikidotEmailCensus<'t> {
         let mut paragraph_blocks = 0usize;
         let mut newline_count = 0usize;
         let mut math_count = 0usize;
+        let mut run_list_events = 0usize;
         let mut ranks = Vec::with_capacity(placeholders.len());
         let mut target_idx = 0usize;
+
+        macro_rules! close_block {
+            () => {{
+                if had_content_in_para {
+                    let counts = if run_list_events > 0 {
+                        true
+                    } else {
+                        !wikidot_block_is_standalone(
+                            &standalone_ends,
+                            block_first_content,
+                            block_last_content,
+                            block_outside_pair,
+                        )
+                    };
+                    if counts {
+                        paragraph_blocks += 1;
+                    }
+                }
+                had_content_in_para = false;
+                block_first_content = None;
+                block_outside_pair = false;
+                run_list_events = 0;
+            }};
+        }
 
         let mut i = 0usize;
         while i < tokens.len() {
@@ -1018,9 +1795,85 @@ impl<'t> WikidotEmailCensus<'t> {
             } else {
                 token.token
             };
+            if raw_state == 0
+                && matches!(kind, Token::LineBreak | Token::ParagraphBreak)
+                && (self.break_dead[i]
+                    || self.break_boundary[i]
+                    || self.break_trail_single[i])
+            {
+                if self.break_boundary[i] {
+                    close_block!();
+                    in_simple_table = false;
+                } else if self.break_trail_single[i] {
+                    newline_count += 1;
+                    while target_idx < placeholders.len()
+                        && placeholders[target_idx]
+                            == WikidotEmailPlaceholder::Newline(token.span.start)
+                    {
+                        ranks.push(PlaceholderRank::Newline(newline_count));
+                        target_idx += 1;
+                    }
+                } else if target_idx < placeholders.len()
+                    && placeholders[target_idx]
+                        == WikidotEmailPlaceholder::Newline(token.span.start)
+                {
+                    newline_count += 1;
+                    while target_idx < placeholders.len()
+                        && placeholders[target_idx]
+                            == WikidotEmailPlaceholder::Newline(token.span.start)
+                    {
+                        ranks.push(PlaceholderRank::Newline(newline_count));
+                        target_idx += 1;
+                    }
+                }
+                had_content_on_line = false;
+                on_simple_table_line = false;
+                line_start = true;
+                i += 1;
+                continue;
+            }
+            if raw_state == 0 && self.native_interior[i] {
+                if self.native_entry[i] {
+                    close_block!();
+                    in_simple_table = false;
+                    on_simple_table_line = false;
+                }
+                line_start = false;
+                if kind == Token::LeftMath {
+                    let mut close_idx = None;
+                    let mut j = i + 1;
+                    while j < tokens.len() {
+                        match tokens[j].token {
+                            Token::RightMath => {
+                                close_idx = Some(j);
+                                break;
+                            }
+                            Token::LineBreak
+                            | Token::ParagraphBreak
+                            | Token::InputEnd => break,
+                            _ => {
+                                j += 1;
+                            }
+                        }
+                    }
+                    if let Some(end_idx) = close_idx {
+                        math_count += 1;
+                        while target_idx < placeholders.len()
+                            && placeholders[target_idx]
+                                == WikidotEmailPlaceholder::MathInline(token.span.start)
+                        {
+                            ranks.push(PlaceholderRank::MathInline(math_count));
+                            target_idx += 1;
+                        }
+                        i = end_idx;
+                    }
+                }
+                i += 1;
+                continue;
+            }
             if raw_state == 0 && line_start {
                 line_start = false;
-                if is_table_column_token(kind) {
+                if is_table_column_token(kind) && !self.table_suppressed[i] {
                     let mut delim_count = 0usize;
                     let mut last_non_ws_is_delim = false;
                     let mut j = i;
@@ -1048,19 +1901,13 @@ impl<'t> WikidotEmailCensus<'t> {
                     }
                     if delim_count >= 2 && last_non_ws_is_delim {
                         if !in_simple_table {
-                            if had_content_in_para {
-                                let block_standalone = wikidot_block_is_standalone(
-                                    &standalone_ends,
-                                    block_first_content,
-                                    block_last_content,
-                                    block_outside_pair,
-                                );
-                                if !block_standalone {
-                                    paragraph_blocks += 1;
-                                }
+                            if had_content_in_para && self.in_explicit[i] {
                                 had_content_in_para = false;
                                 block_first_content = None;
                                 block_outside_pair = false;
+                                run_list_events = 0;
+                            } else {
+                                close_block!();
                             }
                             in_simple_table = true;
                             table_total += 2;
@@ -1083,6 +1930,13 @@ impl<'t> WikidotEmailCensus<'t> {
                 }
             }
 
+            if raw_state == 0 && self.explicit_delim[i] {
+                if self.list_event[i] != 0 {
+                    run_list_events += 1;
+                }
+                i += 1;
+                continue;
+            }
             if raw_state == 2 && matches!(kind, Token::LineBreak | Token::ParagraphBreak)
             {
                 raw_state = 0;
@@ -1140,20 +1994,7 @@ impl<'t> WikidotEmailCensus<'t> {
                     }
                     Token::ParagraphBreak => {
                         raw_state = 0;
-                        if had_content_in_para {
-                            let block_standalone = wikidot_block_is_standalone(
-                                &standalone_ends,
-                                block_first_content,
-                                block_last_content,
-                                block_outside_pair,
-                            );
-                            if !block_standalone {
-                                paragraph_blocks += 1;
-                            }
-                            had_content_in_para = false;
-                            block_first_content = None;
-                            block_outside_pair = false;
-                        }
+                        close_block!();
                         had_content_on_line = false;
                         in_simple_table = false;
                         on_simple_table_line = false;
@@ -1241,20 +2082,7 @@ impl<'t> WikidotEmailCensus<'t> {
                         line_start = true;
                     }
                     Token::ParagraphBreak => {
-                        if had_content_in_para {
-                            let block_standalone = wikidot_block_is_standalone(
-                                &standalone_ends,
-                                block_first_content,
-                                block_last_content,
-                                block_outside_pair,
-                            );
-                            if !block_standalone {
-                                paragraph_blocks += 1;
-                            }
-                            had_content_in_para = false;
-                            block_first_content = None;
-                            block_outside_pair = false;
-                        }
+                        close_block!();
                         had_content_on_line = false;
                         in_simple_table = false;
                         on_simple_table_line = false;
@@ -1264,19 +2092,13 @@ impl<'t> WikidotEmailCensus<'t> {
                         line_start = true;
                     }
                     Token::InputEnd => {
-                        if had_content_in_para {
-                            let block_standalone = wikidot_block_is_standalone(
-                                &standalone_ends,
-                                block_first_content,
-                                block_last_content,
-                                block_outside_pair,
-                            );
-                            if !block_standalone {
-                                paragraph_blocks += 1;
-                            }
+                        if self.list_eof_trail || self.list_eof_bare {
                             had_content_in_para = false;
                             block_first_content = None;
                             block_outside_pair = false;
+                            run_list_events = 0;
+                        } else {
+                            close_block!();
                         }
                     }
                     Token::Whitespace => {
@@ -1293,11 +2115,15 @@ impl<'t> WikidotEmailCensus<'t> {
             i += 1;
         }
 
+        if self.list_eof_trail {
+            newline_count += 1;
+        }
         let math_base = raw_total
             + math_total
             + table_total
             + span_size_total
             + anchor_total
+            + list_total
             + newline_count
             + 2 * paragraph_blocks;
         ranks
@@ -1309,6 +2135,7 @@ impl<'t> WikidotEmailCensus<'t> {
                         + table_total
                         + span_size_total
                         + anchor_total
+                        + list_total
                         + r
                 }
                 PlaceholderRank::MathInline(r) => math_base + r,
@@ -4911,6 +5738,82 @@ mod tests {
                 "[[span]]\n[[=]]\nX\n[[/=]]\n[[/span]]\n[[span_]]\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]\n[[/span]]\n\n[reader@example.org [[$asm$]]]"
             ),
             "<p><span><br /></span></p><div style=\"text-align: center;\"><span><br />\n<br /></span><p><span>X</span></p></div><span><br /></span><br />\n<div class=\"bibitems\"><div class=\"title\"><span>Bibliography</span></div><div class=\"bibitem\" id=\"bibitem-1\"><span>1. Ref</span></div></div><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}81\u{fffd}</span>",
+        );
+    }
+
+    #[test]
+    fn wikidot_email_placeholder_counter_census_list() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // refcorr352 u21 (live capture): a scored list closing the
+        // document adds no trail newline, so the claim inside its item
+        // is token 7.
+        assert_eq!(
+            render("[[ol_]]\n[[li]]line\n\n[reader@example.org [[$k$]]][[/li]]\n[[/ol]]"),
+            "<ol>\n<li>line<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></li>\n</ol>",
+        );
+        // refcorr352 q03 (live capture): two list items, one holding
+        // span and size pairs, put the claim at token 16.
+        assert_eq!(
+            render(
+                "[[ol]]\n[[li]]@@@@ @@@@[[/li]]\n[[li]][[size 107%]][[/size]] [[span]][[/span]][[/li]]\n[[/ol]]\n\n[reader@example.org [[$g$]]]"
+            ),
+            "<ol>\n<li></li>\n<li></li>\n</ol><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}61\u{fffd}</span>",
+        );
+        // refcorr352 t01 (live capture): loose text inside an unscored
+        // list still counts the list pair.
+        assert_eq!(
+            render("[[ol]]\nloose\n[[/ol]]\n\n[reader@example.org [[$k$]]]"),
+            "<ol>\n<li style=\"list-style: none\">loose</li>\n</ol><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span>",
+        );
+        // refcorr352 t08 (live capture): loose text inside a scored
+        // list counts the scored list pair as well.
+        assert_eq!(
+            render("[[ul_]]\nloose\n[[/ul]]\n\n[reader@example.org [[$k$]]]"),
+            "<ul>\n<li style=\"list-style: none\">loose</li>\n</ul><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span>",
+        );
+        // refcorr354 bc19 (live capture): a native item whose raw
+        // spans allocate their own tokens puts the claim at token 9.
+        assert_eq!(
+            render("* pre @@a @<raw>@ b@@ post\n\n[reader@example.org [[$r$]]]"),
+            "<ul>\n<li>pre post</li>\n</ul><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}9\u{fffd}</span></p>",
+        );
+        // refcorr357 cg10 (live capture): a comment-only line joins
+        // two native items into one run of six list tokens.
+        assert_eq!(
+            render("* a\n [!--gap--]\n* b\n\n[reader@example.org [[$c$]]]"),
+            "<ul>\n<li>a</li>\n<li>b</li>\n</ul><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}9\u{fffd}</span></p>",
+        );
+        // refcorr365 dt01 (live capture): a table on an item body's
+        // second line forms and counts its eight tokens.
+        assert_eq!(
+            render(
+                "[[ul]][[li]]0[[/li]][[li]]lead\n|| a || b ||\nafter\n[[/li]][[/ul]]\n\n[reader@example.org [[$tli$]]]"
+            ),
+            "<ul>\n<li>0</li>\n<li>lead<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}02\u{fffd}</span>",
+        );
+        // refcorr368 ee11 (live capture): anchor content after a
+        // native item joins the item's run before the claim.
+        assert_eq!(
+            render(
+                "* **bold**\n\n[[a_ href=\"https://example.com\"]]\n [[a href=\"https://example.com\"]]lk[[/a]]\n[[/a]]\n\n[reader@example.org [[$at$]]]"
+            ),
+            "<ul>\n<li><strong>bold</strong><a href=\"https://example.com\"></a><a href=\"https://example.com\">lk</a></li>\n</ul><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span></p>",
+        );
+        // refcorr365 du09 (live capture): a scored list nested in an
+        // unscored list item is not List-modeled, and the claim after
+        // the lists is token 21.
+        assert_eq!(
+            render(
+                "[[ul]]\n[[li]]outer1\n[[ul_]]\n[[li]]inner\n|| z ||\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]"
+            ),
+            "<ul>\n<li>outer1\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}12\u{fffd}</span>",
         );
     }
 

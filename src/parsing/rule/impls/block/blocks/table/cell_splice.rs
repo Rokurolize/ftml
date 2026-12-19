@@ -1095,17 +1095,16 @@ pub(super) fn repair_nested_table_foster_trailing_closers<'t>(
     for element in &elements[run_start..table_idx] {
         text.push_str(&straddle_tail_text(element).expect("run elements are text"));
     }
-    let Some((cut, pair_text)) = trailing_closer_pair_cut(&text) else {
-        return;
-    };
-    let run: Vec<Element<'t>> = elements.splice(run_start..table_idx, []).collect();
-    let kept = truncate_text_run(run, cut);
-    let kept_len = kept.len();
-    elements.splice(run_start..run_start, kept);
-    let new_table_idx = run_start + kept_len;
-    elements.remove(new_table_idx + 1);
-    elements.extend(children);
-    elements.push(Element::Text(Cow::Owned(pair_text)));
+    if let Some((cut, pair_text)) = trailing_closer_pair_cut(&text) {
+        let run: Vec<Element<'t>> = elements.splice(run_start..table_idx, []).collect();
+        let kept = truncate_text_run(run, cut);
+        let kept_len = kept.len();
+        elements.splice(run_start..run_start, kept);
+        let new_table_idx = run_start + kept_len;
+        elements.remove(new_table_idx + 1);
+        elements.extend(children);
+        elements.push(Element::Text(Cow::Owned(pair_text)));
+    }
 }
 
 pub(super) fn append_nested_table_stray_outer_closer<'t>(

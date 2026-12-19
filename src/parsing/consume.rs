@@ -3467,7 +3467,7 @@ where
         match parser.current().token {
             Token::InputEnd => break,
             Token::ParagraphBreak => {
-                item.push(Element::LineBreak);
+                item.extend((!item.is_empty()).then_some(Element::LineBreak));
                 parser.step()?;
             }
             Token::LeftBlock => {
@@ -3711,7 +3711,7 @@ fn try_consume_wikidot_li_cross_redundant_close<'r, 't>(
             true,
         )));
     }
-    if is_tail_ol {
+    if is_tail_ol && !parser.wikidot_li_cross_tail_blank_before_list_close() {
         match wikidot_crossed_ol_tail_remainder(parser) {
             Ok((item, errors)) => {
                 // g10res: a remainder running to EOF stays unclosed (live

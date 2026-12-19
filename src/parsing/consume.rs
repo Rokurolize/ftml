@@ -808,6 +808,15 @@ pub(crate) fn wikidot_trailing_raw_shape(
     }
 }
 
+fn wikidot_pipe_suffix_spaced(source: &str, closer_byte: usize) -> bool {
+    let Some(close_end) = source[closer_byte.min(source.len())..].find("]]") else {
+        return false;
+    };
+    let rest = &source[closer_byte + close_end + 2..];
+    let trimmed = rest.trim_start_matches([' ', '\t']);
+    trimmed.len() < rest.len() && trimmed.starts_with("||")
+}
+
 pub(crate) fn wikidot_flat_close_kind_at_byte<'r, 't>(
     parser: &Parser<'r, 't>,
     closer_byte: usize,
@@ -841,6 +850,10 @@ where
             scored: pair.scored,
             keep_trailing_break,
             trailing_raw: wikidot_trailing_raw_shape(
+                parser.full_text().inner(),
+                closer_byte,
+            ),
+            pipe_suffix_spaced: wikidot_pipe_suffix_spaced(
                 parser.full_text().inner(),
                 closer_byte,
             ),

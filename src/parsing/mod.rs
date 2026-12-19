@@ -2443,20 +2443,30 @@ fn wikidot_empty_reopened_anchor(element: &Element<'_>) -> bool {
     }
 }
 
-fn wikidot_break_only_scope<'a>(element: &Element<'a>) -> Option<AttributeMap<'a>> {
+fn wikidot_break_count(element: &Element<'_>) -> Option<usize> {
+    match element {
+        Element::LineBreak => Some(1),
+        Element::LineBreaks(count) => Some(count.get() as usize),
+        _ => None,
+    }
+}
+
+fn wikidot_break_only_scope<'a>(
+    element: &Element<'a>,
+) -> Option<(usize, AttributeMap<'a>)> {
     let Element::Container(container) = element else {
         return None;
     };
     if !matches!(container.ctype(), ContainerType::Span | ContainerType::Size)
         || container.elements().is_empty()
-        || !container
-            .elements()
-            .iter()
-            .all(|item| matches!(item, Element::LineBreak))
     {
         return None;
     }
-    Some(container.attributes().clone())
+    let mut total = 0;
+    for item in container.elements() {
+        total += wikidot_break_count(item)?;
+    }
+    Some((total, container.attributes().clone()))
 }
 
 fn wikidot_subtree_has_scope(
@@ -2506,10 +2516,11 @@ fn wikidot_align_crossed_scope<'a>(
     let children = container.elements();
     if let Some(Element::Container(lead)) = children.first()
         && matches!(lead.ctype(), ContainerType::Span | ContainerType::Size)
+        && !lead.elements().is_empty()
         && lead
             .elements()
             .iter()
-            .all(|item| matches!(item, Element::LineBreak))
+            .all(|item| wikidot_break_count(item).is_some())
     {
         return None;
     }
@@ -2539,11 +2550,15 @@ fn wikidot_block_lead_scope<'a>(
             let Some(Element::Container(scope)) = container.elements().first() else {
                 return None;
             };
-            if matches!(scope.ctype(), ContainerType::Span | ContainerType::Size) {
-                Some((scope.ctype(), scope.attributes().clone()))
-            } else {
-                None
+            if !matches!(scope.ctype(), ContainerType::Span | ContainerType::Size)
+                || scope
+                    .elements()
+                    .first()
+                    .is_some_and(|item| wikidot_break_count(item).is_some())
+            {
+                return None;
             }
+            Some((scope.ctype(), scope.attributes().clone()))
         }
         ContainerType::Blockquote => container
             .elements()
@@ -2582,8 +2597,10 @@ fn repair_wikidot_crossed_scope_boundaries<'t>(elements: &mut Vec<Element<'t>>) 
     wikidot_repair_element_lists(elements, &mut |list| {
         let mut idx = 0;
         while idx < list.len() {
-            if idx + 1 < list.len()
-                && let Some(attributes) = wikidot_break_only_scope(&list[idx])
+            if idx >= 1
+                && idx + 1 < list.len()
+                && wikidot_break_count(&list[idx - 1]) == Some(1)
+                && let Some((1, attributes)) = wikidot_break_only_scope(&list[idx])
                 && let Element::Container(segment) = &list[idx]
                 && wikidot_collapsible_crossed_by(
                     &list[idx + 1],
@@ -2591,13 +2608,7 @@ fn repair_wikidot_crossed_scope_boundaries<'t>(elements: &mut Vec<Element<'t>>) 
                     &attributes,
                 )
             {
-                if let Element::Container(segment) = &mut list[idx] {
-                    let breaks = std::mem::take(segment.elements_mut());
-                    list.remove(idx);
-                    for (offset, item) in breaks.into_iter().enumerate() {
-                        list.insert(idx + offset, item);
-                    }
-                }
+                list.remove(idx);
                 continue;
             }
             let hoisted = match &mut list[idx] {

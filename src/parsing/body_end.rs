@@ -357,8 +357,12 @@ impl<'r, 't> Parser<'r, 't> {
         let Some(pair) = self.wikidot_block_pair_at_closer_byte(start) else {
             return false;
         };
-        pair.kind.emits_flat()
-            && pair.head_byte < body_start_byte
+        matches!(
+            pair.kind,
+            WikidotBlockKind::Div
+                | WikidotBlockKind::Note
+                | WikidotBlockKind::Collapsible
+        ) && pair.head_byte < body_start_byte
             && self.wikidot_pair_goes_flat(&pair)
     }
 

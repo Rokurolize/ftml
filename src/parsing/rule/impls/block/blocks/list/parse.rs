@@ -2018,6 +2018,7 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
             };
             let tail_slice = &elements[table_idx + 1..];
             if !tail_slice.is_empty()
+                && !wikidot_item_subtree_has_footnote(elements)
                 && tail_slice.iter().all(|el| {
                     el.paragraph_safe()
                         || matches!(el, Element::LineBreak | Element::LineBreaks(_))
@@ -2668,6 +2669,7 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         deeper_blank_before_content,
         wrap_gates,
     );
+
     let (preserved_math_tail_paragraph, loose_tail_merged, scored_trailing_space_blank) =
         finalize_explicit_list_trailing_literals(
             parser,
@@ -7426,6 +7428,19 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
         flags.enclosing_block || flags.wrap_last_strict,
     );
     elements
+}
+
+fn wikidot_item_subtree_has_footnote(elements: &[Element<'_>]) -> bool {
+    fn visit(element: &Element<'_>) -> bool {
+        matches!(element, Element::Footnote(_)) || {
+            let mut found = false;
+            crate::parsing::inline_scope::visit_children(element, &mut |children| {
+                found = found || children.iter().any(visit);
+            });
+            found
+        }
+    }
+    elements.iter().any(visit)
 }
 
 /// BRIEF-F7W63 (ledger item 63): live wraps the inline runs that follow a

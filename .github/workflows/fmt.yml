@@ -74,6 +74,10 @@ jobs:
         if: github.event_name == 'merge_group' || github.event.action != 'edited'
         run: python3 -m unittest scripts/check_workflow_concurrency_test.py
 
+      - name: Run Codecov ingestion check tests
+        if: github.event_name == 'merge_group' || github.event.action != 'edited'
+        run: python3 -m unittest scripts/codecov_ingest_check_test.py
+
       - name: Select cross-repository parity validation
         if: github.event_name == 'merge_group' || github.event.action != 'edited'
         id: select

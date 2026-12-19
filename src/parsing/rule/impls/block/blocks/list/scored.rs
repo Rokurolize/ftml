@@ -395,6 +395,29 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
     }
 }
 
+pub(super) fn wikidot_li_after_table_line_para(elements: &[Element<'_>]) -> bool {
+    let Some(Element::Container(last)) = elements.last() else {
+        return false;
+    };
+    if last.ctype() != ContainerType::Paragraph {
+        return false;
+    }
+    if !matches!(
+        last.elements().last(),
+        Some(Element::LineBreak | Element::LineBreaks(_))
+    ) {
+        return false;
+    }
+    let before_last = elements
+        .len()
+        .checked_sub(2)
+        .and_then(|index| elements.get(index));
+    matches!(
+        before_last,
+        Some(Element::Table(table)) if table.table_type == TableType::Simple
+    )
+}
+
 pub(super) fn unwrap_wikidot_scored_li_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
     let Some(Element::Container(container)) = elements.last() else {
         return;
@@ -1172,6 +1195,9 @@ pub(super) fn apply_wikidot_scored_trailing_unwrap(
                 if root_pipe_tail_keep_para
                     && wikidot_li_has_simple_table_before_last_para(elements)
                 {
+                    continue;
+                }
+                if wikidot_li_after_table_line_para(elements) {
                     continue;
                 }
                 unwrap_wikidot_scored_li_paragraphs(elements);

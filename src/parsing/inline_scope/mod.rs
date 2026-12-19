@@ -3729,6 +3729,8 @@ fn lower_root_paragraph_element<'t>(
         && !(close_only_paragraph
             && (post_span_ends_with_literal_color_close(&state.output)
                 || matches!(state.output.last(), Some(Element::FootnoteBlock { .. }))))
+        && !(starts_in_scored_span
+            && matches!(state.output.last(), Some(Element::FootnoteBlock { .. })))
     {
         container.elements_mut().insert(0, Element::LineBreak);
     }

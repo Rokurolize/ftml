@@ -3,7 +3,121 @@ const CAP3215_A1_SOURCE: &str = "[[div class=\"case-p10_tadv_in_blockquote_unpre
 
 const CAP3215_A3_SOURCE: &str = "[[div class=\"case-p10_tadv_in_blockquote_unprefixed_close\"]]\n> [[table]]\n> [[row]]\n> [[cell]]A[[/cell]]\n[[/row]]\n[[/table]]\ntail\n[[/div]]";
 
-const CAP3215_B1_SOURCE: &str = "[[div class=\"case-p10_tadv_in_blockquote_unprefixed_close\"]]\n> [[table]]\n> [[row]]\n> [[cell]]A[[/cell]]\n> [[/row]]\n[[/table]]\n[[/div]]\n\n[[div class=\"case-p30_nested_tadv_with_bq_and_list_in_cell\"]]\n[[table]]\n[[row]]\n[[cell]]\n> q\n[[table]]\n[[row]]\n[[cell]]inner[[/cell]]\n[[/row]]\n[[/table]]\n* li1\n[[/cell]]\n[[/row]]\n[[row]]\n[[cell]]r2[[/cell]]\n[[/row]]\n[[/table]]\n[[/div]]";
+const CAP3215_B1_SOURCE: &str = r#"[[div class="case-p10_tadv_in_blockquote_unprefixed_close"]]
+> [[table]]
+> [[row]]
+> [[cell]]A[[/cell]]
+> [[/row]]
+[[/table]]
+[[/div]]
+
+[[div class="case-p30_nested_tadv_with_bq_and_list_in_cell"]]
+[[table]]
+[[row]]
+[[cell]]
+> q
+[[table]]
+[[row]]
+[[cell]]inner[[/cell]]
+[[/row]]
+[[/table]]
+* li1
+[[/cell]]
+[[/row]]
+[[row]]
+[[cell]]r2[[/cell]]
+[[/row]]
+[[/table]]
+[[/div]]"#;
+
+const CAP3215_B1_LIVE_HTML: &str = r#"<div class="case-p10_tadv_in_blockquote_unprefixed_close">
+<blockquote><br />
+<p>[[/table]]</p>
+<div class="case-p30_nested_tadv_with_bq_and_list_in_cell">
+<table>
+<tr>
+<td>
+<blockquote>
+<p>q</p>
+</blockquote>
+[[table]]</td>
+</tr>
+<tr>
+<td>
+<p>inner</p>
+</td>
+</tr>
+</table>
+<ul>
+<li>li1</li>
+</ul>
+</div>
+<table>
+<tr>
+<td>A</td>
+</tr>
+<tr>
+<td>r2</td>
+</tr>
+</table>
+</blockquote>
+</div>"#;
+
+const CAP3215_B2_SOURCE: &str = r#"[[div class="case-p10_tadv_in_blockquote_unprefixed_close"]]
+> [[table]]
+> [[row]]
+> [[cell]]A[[/cell]]
+> [[/row]]
+[[/table]]
+[[/div]]
+
+[[div class="case-p30_nested_tadv_with_bq_and_list_in_cell"]]
+[[table]]
+[[row]]
+[[cell]]
+> q
+[[table]]
+[[row]]
+[[cell]]inner[[/cell]]
+[[cell]]inner2[[/cell]]
+[[/row]]
+[[/table]]
+* li1
+[[/cell]]
+[[/row]]
+[[/table]]
+[[/div]]"#;
+
+const CAP3215_B2_LIVE_HTML: &str = r#"<div class="case-p10_tadv_in_blockquote_unprefixed_close">
+<blockquote><br />
+<p>[[/table]]</p>
+<div class="case-p30_nested_tadv_with_bq_and_list_in_cell">
+<table>
+<tr>
+<td>
+<blockquote>
+<p>q</p>
+</blockquote>
+[[table]]</td>
+</tr>
+<tr>
+<td>
+<p>inner</p>
+</td>
+<td>inner2</td>
+</tr>
+</table>
+<ul>
+<li>li1</li>
+</ul>
+</div>
+<table>
+<tr>
+<td>A</td>
+</tr>
+</table>
+</blockquote>
+</div>"#;
 
 const CAP3215_C1_SOURCE: &str = "[[div class=\"case-p09_tadv_in_blockquote_prefixed\"]]\n> [[table]]\n> [[row]]\n> [[cell]]A[[/cell]]\n> [[cell]]B[[/cell]]\n> [[/row]]\n> [[/table]]\n[[/div]]\n\n[[div class=\"case-p30_nested_tadv_with_bq_and_list_in_cell\"]]\n[[table]]\n[[row]]\n[[cell]]\n> q\n[[table]]\n[[row]]\n[[cell]]inner[[/cell]]\n[[/row]]\n[[/table]]\n* li1\n[[/cell]]\n[[/row]]\n[[/table]]\n[[/div]]";
 
@@ -122,12 +236,30 @@ fn cap3215_e1_second_quoted_table_becomes_pending() {
 }
 
 #[test]
-fn cap3215_b1_extra_outer_row_literal_frame_rejected() {
-    let rendered = render_wikidot(CAP3215_B1_SOURCE);
-    assert!(!rendered.contains("<table"));
-    with_parsed_wikidot(CAP3215_B1_SOURCE, |elements| {
+fn cap3215_b1_transfers_the_extra_outer_row() {
+    assert_eq!(render_wikidot(CAP3215_B1_SOURCE), CAP3215_B1_LIVE_HTML);
+}
+
+#[test]
+fn cap3215_b2_keeps_the_extra_inner_cell() {
+    assert_eq!(render_wikidot(CAP3215_B2_SOURCE), CAP3215_B2_LIVE_HTML);
+}
+
+#[test]
+fn literal_split_rejects_a_third_inner_cell_without_consuming_the_outer_row() {
+    let source = CAP3215_B1_SOURCE.replace(
+        "[[cell]]inner[[/cell]]",
+        "[[cell]]inner[[/cell]]\n[[cell]]second[[/cell]]\n[[cell]]third[[/cell]]",
+    );
+    with_parsed_wikidot(&source, |elements| {
+        let (mut pending, _) =
+            quoted_table(nth_block(elements, 0)).expect("quoted table");
         let children = nth_block(elements, 1);
-        assert!(split_literal(children).is_none());
+        let original_children = children.clone();
+        let original_table = pending.clone();
+        assert!(split_literal(children, &mut pending).is_none());
+        assert_eq!(*children, original_children);
+        assert_eq!(pending, original_table);
     });
 }
 
@@ -158,7 +290,7 @@ fn cap3215_c1_row_closed_nested_split_pushes_row() {
 }
 
 #[test]
-fn cap3215_b1_extra_outer_row_nested_split_rejected() {
+fn formed_table_with_extra_outer_row_nested_split_rejected() {
     with_parsed_wikidot(CAP3215_C1_SOURCE, |elements| {
         let children = nth_block(elements, 1);
         let Element::Table(outer) = &mut children[0] else {
@@ -192,7 +324,7 @@ fn cap3215_inner_table_extra_row_nested_split_rejected() {
 }
 
 #[test]
-fn cap3215_b2_inner_table_extra_cell_nested_split_rejected() {
+fn formed_table_with_extra_inner_cell_nested_split_rejected() {
     with_parsed_wikidot(CAP3215_C1_SOURCE, |elements| {
         let children = nth_block(elements, 1);
         let Element::Table(outer) = &mut children[0] else {
@@ -226,7 +358,7 @@ fn cap3215_b3_inner_table_attribute_nested_split_rejected() {
 fn cap3215_c1_formed_table_literal_frame_rejected() {
     with_parsed_wikidot(CAP3215_C1_SOURCE, |elements| {
         let children = nth_block(elements, 1);
-        assert!(split_literal(children).is_none());
+        assert!(split_literal(children, &mut table(Vec::new())).is_none());
     });
 }
 

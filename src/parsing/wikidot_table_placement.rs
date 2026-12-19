@@ -5,6 +5,8 @@ use crate::tree::{
 use std::borrow::Cow;
 use std::num::NonZeroU32;
 
+const OUTPUT_NEWLINE: Element<'static> = Element::Text(Cow::Borrowed("\n"));
+
 fn block<'a, 't>(element: &'a mut Element<'t>) -> Option<&'a mut Vec<Element<'t>>> {
     match element {
         Element::Container(c) if c.ctype() == ContainerType::Div => {
@@ -38,9 +40,7 @@ fn paragraph(element: &Element<'_>) -> Option<String> {
 }
 
 fn literal_cell(text: &str) -> Option<&str> {
-    let body = text
-        .strip_prefix("[[table]]\n[[row]]\n[[cell]]")?
-        .strip_suffix("[[/cell]]")?;
+    let body = text.strip_prefix("[[cell]]")?.strip_suffix("[[/cell]]")?;
     (!body.is_empty() && !body.contains(['\n', '[', ']'])).then_some(body)
 }
 
@@ -61,15 +61,15 @@ fn row<'t>(cell: TableCell<'t>) -> TableRow<'t> {
     }
 }
 
-fn table<'t>(rows: Vec<TableRow<'t>>) -> Element<'t> {
-    Element::Table(Table {
+fn table<'t>(rows: Vec<TableRow<'t>>) -> Table<'t> {
+    Table {
         table_type: TableType::Advanced,
         attributes: AttributeMap::new(),
         rows,
-    })
+    }
 }
 
-fn quoted_table<'t>(children: &[Element<'t>]) -> Option<(Element<'t>, bool)> {
+fn quoted_table<'t>(children: &[Element<'t>]) -> Option<(Table<'t>, bool)> {
     let [Element::Container(quote), tail] = children else {
         return None;
     };
@@ -85,7 +85,7 @@ fn quoted_table<'t>(children: &[Element<'t>]) -> Option<(Element<'t>, bool)> {
         "[[/table]]" => (text.strip_suffix("\n[[/row]]")?, true),
         _ => return None,
     };
-    let value = literal_cell(body)?;
+    let value = literal_cell(body.strip_prefix("[[table]]\n[[row]]\n")?)?;
     Some((
         table(vec![row(cell(vec![Element::Text(Cow::Owned(
             value.to_owned(),
@@ -158,7 +158,10 @@ fn split_nested(children: &mut Vec<Element<'_>>, row_closed: bool) -> Option<()>
     Some(())
 }
 
-fn split_literal(children: &mut Vec<Element<'_>>) -> Option<()> {
+fn split_literal(
+    children: &mut Vec<Element<'_>>,
+    pending: &mut Table<'_>,
+) -> Option<bool> {
     let [
         head,
         Element::Container(quote),
@@ -171,19 +174,62 @@ fn split_literal(children: &mut Vec<Element<'_>>) -> Option<()> {
     };
     if quote.ctype() != ContainerType::Blockquote
         || paragraph(head)? != "[[table]]\n[[row]]\n[[cell]]"
-        || paragraph(tail)? != "[[/cell]]\n[[/row]]\n[[/table]]"
     {
         return None;
     }
+    let tail = paragraph(tail)?;
+    let outer_row = tail
+        .strip_prefix("[[/cell]]\n[[/row]]\n")?
+        .strip_suffix("[[/table]]")?;
+    let outer_cell = if outer_row.is_empty() {
+        None
+    } else {
+        Some(literal_cell(
+            outer_row
+                .strip_prefix("[[row]]\n")?
+                .strip_suffix("\n[[/row]]\n")?,
+        )?)
+    };
     let text = paragraph(nested)?;
-    let value = literal_cell(text.strip_suffix("\n[[/row]]\n[[/table]]")?)?;
-    let mut second = cell(vec![Element::Text(Cow::Owned(value.to_owned()))]);
+    let inner_row = text
+        .strip_prefix("[[table]]\n[[row]]\n")?
+        .strip_suffix("\n[[/row]]\n[[/table]]")?;
+    let (first_cell, following_cell) = match inner_row.split_once('\n') {
+        Some((first, following)) => {
+            (literal_cell(first)?, Some(literal_cell(following)?))
+        }
+        None => (literal_cell(inner_row)?, None),
+    };
+    let mut second = cell(vec![Element::Text(Cow::Owned(first_cell.to_owned()))]);
     wrap_cell_text(&mut second);
+    let mut second_row = row(second);
+    if let Some(value) = following_cell {
+        second_row
+            .cells
+            .push(cell(vec![Element::Text(Cow::Owned(value.to_owned()))]));
+    }
+    if let Some(value) = outer_cell {
+        pending
+            .rows
+            .push(row(cell(vec![Element::Text(Cow::Owned(value.to_owned()))])));
+    }
+    let expanded = outer_cell.is_some() || following_cell.is_some();
     let list = children.remove(3);
-    let quote = children.remove(1);
-    let first = cell(vec![quote, Element::Text(Cow::Borrowed("[[table]]"))]);
-    *children = vec![table(vec![row(first), row(second)]), list];
-    Some(())
+    let mut quote = children.remove(1);
+    let mut first = Vec::new();
+    if expanded && let Element::Container(quote) = &mut quote {
+        quote.elements_mut().insert(0, OUTPUT_NEWLINE);
+        quote.elements_mut().push(OUTPUT_NEWLINE);
+        first.push(OUTPUT_NEWLINE);
+    }
+    first.extend([quote, Element::Text(Cow::Borrowed("[[table]]"))]);
+    let formed = Element::Table(table(vec![row(cell(first)), second_row]));
+    *children = if expanded {
+        vec![OUTPUT_NEWLINE, formed, OUTPUT_NEWLINE, list, OUTPUT_NEWLINE]
+    } else {
+        vec![formed, list]
+    };
+    Some(expanded)
 }
 
 pub(super) fn repair_quoted_tables(elements: &mut Vec<Element<'_>>) {
@@ -203,9 +249,14 @@ pub(super) fn repair_quoted_tables(elements: &mut Vec<Element<'_>>) {
         if let Some(children) = block(&mut element) {
             if let Some((table, row_closed)) = quoted_table(children) {
                 pending = Some((elements.len(), table, row_closed));
-            } else if let Some((_, _, row_closed)) = &pending
-                && (split_nested(children, *row_closed).is_some()
-                    || (*row_closed && split_literal(children).is_some()))
+            } else if let Some((_, table, row_closed)) = &mut pending
+                && let Some(expanded) = if split_nested(children, *row_closed).is_some() {
+                    Some(false)
+                } else if *row_closed {
+                    split_literal(children, table)
+                } else {
+                    None
+                }
             {
                 let (index, table, _) = pending.take().expect("quoted table pending");
                 let siblings = elements.split_off(index + 1);
@@ -215,8 +266,22 @@ pub(super) fn repair_quoted_tables(elements: &mut Vec<Element<'_>>) {
                     let body = quote.elements_mut();
                     body.clear();
                     body.extend([Element::LineBreak, tail]);
+                    if expanded {
+                        body.push(OUTPUT_NEWLINE);
+                    }
                     body.extend(siblings);
-                    body.extend([element, table]);
+                    body.push(element);
+                    if expanded {
+                        body.push(OUTPUT_NEWLINE);
+                    }
+                    body.push(Element::Table(table));
+                    if expanded {
+                        body.push(OUTPUT_NEWLINE);
+                    }
+                }
+                if expanded {
+                    host.insert(0, OUTPUT_NEWLINE);
+                    host.push(OUTPUT_NEWLINE);
                 }
                 continue;
             }

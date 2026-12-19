@@ -644,6 +644,7 @@ fn wikidot_email_placeholder_indices(
     census.pass_raw();
     census.pass_comment();
     census.pass_math_block();
+    census.pass_equation_reference();
     let (span_size_total, anchor_total) =
         parser.wikidot_email_pair_token_totals().unwrap_or_else(|| {
             #[cfg(test)]
@@ -668,9 +669,11 @@ struct WikidotEmailCensus<'t> {
     deleted: Vec<bool>,
     demoted_break: Vec<bool>,
     block_interior: Vec<bool>,
+    math_boundary: Vec<bool>,
     standalone_pairs: Vec<(usize, usize)>,
     raw_total: usize,
     math_total: usize,
+    eref_total: usize,
     span_size_total: usize,
     anchor_total: usize,
 }
@@ -683,9 +686,11 @@ impl<'t> WikidotEmailCensus<'t> {
             deleted: vec![false; tokens.len()],
             demoted_break: vec![false; tokens.len()],
             block_interior: vec![false; tokens.len()],
+            math_boundary: vec![false; tokens.len()],
             standalone_pairs: Vec::new(),
             raw_total: 0,
             math_total: 0,
+            eref_total: 0,
             span_size_total: 0,
             anchor_total: 0,
         }
@@ -765,6 +770,8 @@ impl<'t> WikidotEmailCensus<'t> {
         let mut raw_state = 0u8;
         let mut depth = 0usize;
         let mut open: Option<usize> = None;
+        let mut open_start: Option<usize> = None;
+        let mut spans: Vec<(usize, usize, usize)> = Vec::new();
         let mut i = 0usize;
         while i < tokens.len() {
             let token = &tokens[i];
@@ -792,6 +799,7 @@ impl<'t> WikidotEmailCensus<'t> {
                         {
                             if delim.name == "math" && open.is_none() && depth == 0 {
                                 open = Some(delim.end);
+                                open_start = Some(i - 1);
                             } else {
                                 depth += 1;
                             }
@@ -803,12 +811,112 @@ impl<'t> WikidotEmailCensus<'t> {
                         {
                             if delim.name == "math" && open.is_some() {
                                 let body_start = open.take().unwrap();
+                                let start = open_start.take().unwrap();
                                 for k in body_start + 1..=delim.end {
                                     self.block_interior[k] = true;
                                 }
                                 self.math_total += 1;
+                                spans.push((start, body_start, delim.end));
                             } else if depth > 0 {
                                 depth -= 1;
+                            }
+                        }
+                    }
+                    _ => {}
+                },
+            }
+        }
+        for &(start, open_end, close_end) in &spans {
+            if !self.math_block_at_line_start(start) {
+                continue;
+            }
+            self.math_boundary[start] = true;
+            for k in start..=open_end {
+                self.block_interior[k] = true;
+            }
+            let mut j = start;
+            while j > 0 {
+                j -= 1;
+                if self.deleted[j] || tokens[j].token == Token::Whitespace {
+                    continue;
+                }
+                if tokens[j].token == Token::LineBreak {
+                    self.deleted[j] = true;
+                }
+                break;
+            }
+            let mut j = close_end + 1;
+            while j < tokens.len() {
+                if self.deleted[j] || tokens[j].token == Token::Whitespace {
+                    j += 1;
+                    continue;
+                }
+                if tokens[j].token == Token::LineBreak {
+                    self.deleted[j] = true;
+                }
+                break;
+            }
+        }
+    }
+
+    fn math_block_at_line_start(&self, start: usize) -> bool {
+        let tokens = self.tokens;
+        let mut j = start;
+        while j > 0 {
+            j -= 1;
+            if tokens[j].token == Token::Whitespace {
+                continue;
+            }
+            if self.deleted[j]
+                && !matches!(tokens[j].token, Token::LineBreak | Token::ParagraphBreak)
+            {
+                continue;
+            }
+            return matches!(
+                tokens[j].token,
+                Token::LineBreak | Token::ParagraphBreak | Token::InputStart
+            );
+        }
+        true
+    }
+
+    fn pass_equation_reference(&mut self) {
+        if !contains_ascii_case_insensitive(self.source, "[[eref") {
+            return;
+        }
+        let tokens = self.tokens;
+        let source = self.source;
+        let mut raw_state = 0u8;
+        let mut i = 0usize;
+        while i < tokens.len() {
+            let token = &tokens[i];
+            i += 1;
+            if self.deleted[i - 1] || self.block_interior[i - 1] {
+                continue;
+            }
+            match raw_state {
+                1 => {
+                    if token.token == Token::Raw {
+                        raw_state = 0;
+                    }
+                }
+                2 => {
+                    if token.token == Token::RightRaw {
+                        raw_state = 0;
+                    }
+                }
+                _ => match token.token {
+                    Token::Raw => raw_state = 1,
+                    Token::LeftRaw => raw_state = 2,
+                    Token::LeftBlock => {
+                        if let Some(delim) =
+                            wikidot_block_delimiter_parts(tokens, i - 1, source)
+                        {
+                            if delim.name == "eref"
+                                && !delim.scored
+                                && delim.attr.starts_with(' ')
+                            {
+                                self.eref_total += 1;
                             }
                         }
                     }
@@ -986,6 +1094,7 @@ impl<'t> WikidotEmailCensus<'t> {
         let tokens = self.tokens;
         let raw_total = self.raw_total;
         let math_total = self.math_total;
+        let eref_total = self.eref_total;
         let span_size_total = self.span_size_total;
         let anchor_total = self.anchor_total;
         let standalone_ends: std::collections::HashMap<usize, usize> =
@@ -1009,6 +1118,28 @@ impl<'t> WikidotEmailCensus<'t> {
         let mut i = 0usize;
         while i < tokens.len() {
             let token = &tokens[i];
+            if self.math_boundary[i] {
+                if had_content_in_para {
+                    let block_standalone = wikidot_block_is_standalone(
+                        &standalone_ends,
+                        block_first_content,
+                        block_last_content,
+                        block_outside_pair,
+                    );
+                    if !block_standalone {
+                        paragraph_blocks += 1;
+                    }
+                    had_content_in_para = false;
+                    block_first_content = None;
+                    block_outside_pair = false;
+                }
+                had_content_on_line = false;
+                in_simple_table = false;
+                on_simple_table_line = false;
+                line_start = true;
+                i += 1;
+                continue;
+            }
             if self.deleted[i] || self.block_interior[i] {
                 i += 1;
                 continue;
@@ -1295,6 +1426,7 @@ impl<'t> WikidotEmailCensus<'t> {
 
         let math_base = raw_total
             + math_total
+            + eref_total
             + table_total
             + span_size_total
             + anchor_total
@@ -1306,6 +1438,7 @@ impl<'t> WikidotEmailCensus<'t> {
                 PlaceholderRank::Newline(r) => {
                     raw_total
                         + math_total
+                        + eref_total
                         + table_total
                         + span_size_total
                         + anchor_total
@@ -4943,6 +5076,20 @@ mod tests {
         assert_eq!(
             render("|| a[!-- c --] || b ||\n\n[reader@example.org [[$c$]]]"),
             "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span></p>",
+        );
+        // wpr-cap3203-05 (live capture, 2026-12-20): a comment right
+        // after a math block; the block replaces its line's break, so
+        // the claim is token 4.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\n[!-- c --]\n[reader@example.org [[$c$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+        );
+        // wpr-cap3203-06 (live capture, 2026-12-20): a raw span right
+        // after a math block takes the surviving break as its newline,
+        // so the claim is token 6.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\n@@r@@\n[reader@example.org [[$c$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><span style=\"white-space: pre-wrap;\">r</span><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
         );
         // wpr-cap3203-07 (live capture, 2026-12-20): the table scan
         // counts the cell's own mathinline before the claim's, so the

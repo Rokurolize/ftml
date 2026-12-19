@@ -100,7 +100,7 @@ fn consume_run<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
     success_elements(elements)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;

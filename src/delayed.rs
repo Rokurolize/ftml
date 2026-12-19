@@ -5,7 +5,7 @@
 //! the List-mode stream.
 
 mod seam;
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod seam_equivalence;
 mod toc;
 

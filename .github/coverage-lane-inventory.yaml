@@ -1,0 +1,196 @@
+inventory_version: 1
+repository: Rokurolize/ftml
+recorded_at: "2026-12-19"
+recorded_for:
+  branch: main
+  head_sha: 6a7b121944c42e020c599c05606cf09a79c5f5d8
+  audit_baseline_sha: 6a7b121944c42e020c599c05606cf09a79c5f5d8
+  baseline_drift: none (current main head equals the 2026-12-19 audit baseline)
+owner_default: repository maintainers (CODEOWNERS lists @emmiegit for .github/workflows/*.yml, src, scripts; this fork is maintained by Rokurolize)
+
+policy:
+  file: codecov.yml
+  require_ci_to_pass: true
+  project_status: { target: auto, informational: true }
+  patch_status: { target: "100%", informational: false, only_pulls: true }
+  required_status_check: codecov/patch (per 2026-12-19 audit of branch protection on main; recheck before relying on it)
+  uploader: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 (v7.1.1), token-gated, fail_ci_if_error false
+
+path_classes:
+  production:
+    - src/ (root crate ftml, excluding src/test/)
+    - crates/ftml-core/src/
+    - crates/ftml-includes/src/
+    - crates/ftml-render/src/
+  generated:
+    - pest parser code generated at compile time from src/parsing/lexer.pest by pest_derive (no tracked file)
+    - build metadata embedded by build.rs via the built crate (no tracked file)
+  tests:
+    - tests/ (integration and parity test entry points, autotests disabled in Cargo.toml so entry points are explicit)
+    - src/test/ (12 tracked files: in-crate AST fixture harness; currently counted in the Codecov production report, see lane ftml-native-coverage exclusions)
+    - crates/*/src/ inline #[cfg(test)] modules
+  fixtures:
+    - test/ (18,548 tracked files: AST fixture corpus consumed by src/test/ast)
+    - tests/fixtures/
+    - proptest-regressions/
+  diagnostics:
+    - examples/ (corpus_analyze_jsonl, corpus_profile, dump_json, render_html_jsonl, validate_json)
+    - benches/performance.rs (criterion)
+    - src/compat_scan_probe.rs and other *_probe.rs diagnostic modules under src/
+  integration_only:
+    - verification/ (31 tracked files: standalone verification case trees, not part of the coverage report)
+    - scripts/ (49 tracked files: Python quality gates and differ tooling)
+  excluded_from_workspace:
+    - fuzz/ (separate crate, excluded in the root Cargo.toml workspace exclude list)
+
+lanes:
+  - id: ftml-native-coverage
+    workflow: .github/workflows/codecov.yml
+    job: coverage
+    events: [push, pull_request, workflow_dispatch]
+    branches: [main]
+    paths: [src/, crates/]
+    test_entry_point: cargo llvm-cov nextest --workspace --tests
+    test_selector: "-E 'not test(super_linear_families)' (whole-family exclusion at the workflow level)"
+    features: workspace default features (root default = [html, mathml]); ftml-render built with default-features = false from the root crate
+    runner: ubuntu-latest
+    target: x86_64-unknown-linux-gnu (host default)
+    toolchain: rust-toolchain.toml channel stable, profile minimal plus llvm-tools-preview; cargo-llvm-cov and cargo-nextest installed via taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c (v2)
+    instrumentation: { tool: cargo-llvm-cov (LLVM source-based coverage), metrics: [line], branch_records: none observed in the 2026-12-19 audit report }
+    report: { format: LCOV, path: lcov.info, upload: codecov-action v7.1.1 with files pinned to lcov.info, token_gated: true }
+    flags: []
+    exclusions:
+      - { what: test(super_linear_families) family, reason: adversarial superlinear performance family excluded from the coverage run by the workflow selector; the tests still run in the nightly full suite }
+      - { what: six known-red tests named in .config/nextest.toml profile.default default-filter, reason: quarantined known-red adversarial fixtures; they run under profile.quarantine in the nightly suite only, so the coverage run (which uses the default nextest profile via cargo llvm-cov nextest) does not execute them }
+      - { what: src/test/ (12 files), reason: NOT excluded today; the audit found 11 files under src/test/ inside the reported production population. Recorded here as known test-only contamination of the denominator, not as an approved exclusion }
+    merge_action: codecov/patch at 100% is the required status on main; project status is informational
+  - id: ftml-pr-checks
+    workflow: .github/workflows/fmt.yml
+    job: pr-policy, fmt, and targeted checks in that workflow
+    events: [pull_request, merge_group]
+    branches: [main]
+    paths: ["**"]
+    test_entry_point: per-PR targeted checks defined in the workflow
+    runner: ubuntu-latest
+    target: x86_64-unknown-linux-gnu
+    toolchain: rust-toolchain.toml channel stable
+    instrumentation: { tool: none, metrics: [] }
+    report: { format: none, path: none, upload: none }
+    flags: []
+    exclusions: []
+    merge_action: required per branch protection alongside codecov/patch (see the repository AGENTS.md validation rules)
+  - id: ftml-full-suite
+    workflow: .github/workflows/test.yml
+    job: full-suite (plus docs and clippy jobs in the same workflow)
+    events: [schedule (nightly 23 18 * * * UTC), workflow_dispatch]
+    branches: [main]
+    paths: [src/, crates/, tests/]
+    test_entry_point: cargo nextest run --tests --no-fail-fast; cargo nextest run --tests --profile quarantine --no-fail-fast (continue-on-error); cargo test --doc
+    test_selector: default nextest profile excludes the six quarantined known-red tests listed in .config/nextest.toml; quarantine profile runs only those six
+    runner: ubuntu-latest
+    target: x86_64-unknown-linux-gnu
+    toolchain: rust-toolchain.toml channel stable
+    instrumentation: { tool: none, metrics: [] }
+    report: { format: none, path: none, upload: none }
+    flags: []
+    exclusions:
+      - { what: quarantined known-red six, reason: run in their own informational step so their redness stays visible without blocking the main step; see .config/nextest.toml }
+    merge_action: informational only, never a merge gate (stated in the workflow header)
+  - id: ftml-render-binary
+    workflow: .github/workflows/render-binary.yml
+    job: build-renderer
+    events: [workflow_dispatch with ref input]
+    branches: [any ref passed as the workflow ref input]
+    paths: [examples/render_html_jsonl.rs]
+    test_entry_point: cargo build --profile probe --example render_html_jsonl
+    runner: ubuntu-latest
+    target: x86_64-unknown-linux-gnu (runner glibc is newer than some consumer hosts; consumers may need a loader wrapper)
+    toolchain: rust-toolchain.toml channel stable
+    instrumentation: { tool: none, metrics: [] }
+    report: { format: Actions artifact render_html_jsonl-<sha>, path: artifact, upload: actions/upload-artifact }
+    flags: []
+    exclusions: []
+    merge_action: none; diagnostics lane feeding the refcorr differ, not a gate
+  - id: ftml-mutation-ratchet
+    workflow: .github/workflows/wikidot-mutation.yml
+    job: targeted-mutants
+    events: [schedule (weekly 17 19 * * 0 UTC), workflow_dispatch]
+    branches: [main]
+    paths: [src/preproc/compatibility.rs, src/parsing/rule/impls/block/parser.rs]
+    test_entry_point: cargo mutants --jobs 1 with a name filter for canonicalize_root_collapsible_inline_quoted_closers, parse_wikidot_attribute_field, wikidot_attribute_key
+    runner: ubuntu-latest
+    target: x86_64-unknown-linux-gnu
+    toolchain: cargo-mutants installed --locked in the job
+    instrumentation: { tool: cargo-mutants, metrics: [mutant outcomes] }
+    report: { format: Actions artifact (mutation outcomes), path: workflow artifact, upload: actions/upload-artifact }
+    flags: []
+    exclusions:
+      - { what: all other source files, reason: the ratchet is deliberately targeted at two high-risk parser files }
+    merge_action: informational only
+  - id: ftml-robustness-and-fuzz
+    workflow: .github/workflows/wikidot-robustness.yml
+    job: fuzz-and-downstream
+    events: [schedule (daily 23 17 * * * UTC), workflow_dispatch]
+    branches: [main]
+    paths: [src/, crates/, fuzz/, scripts/]
+    test_entry_point: python3 -m unittest discover -s scripts; scripts/check_wikijump_feature_contracts.py, check_wikijump_full_pages.py, check_comparison_normalization_browser.py, check_wikijump_candidate.py against a wikijump develop checkout; cargo +nightly fuzz run --fuzz-dir fuzz public_pipeline (900s) and delayed_pipeline (300s)
+    features: fuzz targets fuzz/fuzz_targets/public_pipeline.rs and fuzz/fuzz_targets/delayed_pipeline.rs; fuzz crate excluded from the main workspace
+    runner: ubuntu-latest
+    target: x86_64-unknown-linux-gnu
+    toolchain: nightly Rust plus cargo-fuzz installed in the job for the fuzz steps
+    instrumentation: { tool: libFuzzer via cargo-fuzz, metrics: [crash artifacts, corpus] }
+    report: { format: fuzz artifact manifests (JSON) produced by scripts/fuzz_artifact_manifest.py, path: workflow artifacts, upload: actions/upload-artifact }
+    flags: []
+    exclusions: []
+    merge_action: informational only; behavioral and proof lane, no coverage export expected
+  - id: ftml-live-rotation
+    workflow: .github/workflows/wikidot-live-rotation.yml
+    job: live-differential
+    events: [schedule (daily 41 18 * * * UTC), workflow_dispatch]
+    branches: [main]
+    paths: [src/, crates/]
+    test_entry_point: live differential parity rotation using wikijump develop verification tooling checked out beside ftml
+    runner: ubuntu-latest
+    target: x86_64-unknown-linux-gnu
+    toolchain: uv-managed Python environment per the workflow
+    instrumentation: { tool: none, metrics: [] }
+    report: { format: workflow logs and artifacts, path: workflow, upload: none to Codecov }
+    flags: []
+    exclusions: []
+    merge_action: informational only; parity evidence lane, distinct from coverage
+  - id: ftml-upstream-mirror
+    workflow: .github/workflows/build.yaml and .github/workflows/config.yaml (on the upstream-mirror branch)
+    job: branch-local (upstream scpwiki/ftml tree)
+    events: [push, pull_request on upstream-mirror]
+    branches: [upstream-mirror at cd7bedc2a34c64b90210bf57ee6933d609c18394 when recorded]
+    paths: [src/, test/]
+    test_entry_point: upstream build.yaml test entry points (branch-local; not ported from main)
+    runner: per branch-local workflow
+    target: x86_64-unknown-linux-gnu
+    toolchain: branch-local (.tarpaulin.toml present on that branch)
+    instrumentation: { tool: none recorded on main, metrics: [] }
+    report: { format: none recorded, path: none, upload: no codecov.yml exists at the upstream-mirror branch root (verified 2026-12-19); the 2026-12-19 audit sampled no Codecov record for the mirror merge SHA cd7bedc2a34c64b90210bf57ee6933d609c18394 }
+    flags: []
+    exclusions:
+      - { what: whole branch, reason: mirror of upstream scpwiki/ftml kept for reference; its measurement contract is audited separately and must not inherit main's workflow by assumption }
+    merge_action: codecov/patch was the only required status observed on upstream-mirror in the 2026-12-19 audit snapshot; no coverage upload path is recorded on the branch itself
+
+crates:
+  - { name: ftml, manifest: Cargo.toml, kind: root crate, production_paths: [src/], version: "1.42.1+roku.20261123.31" }
+  - { name: ftml-core, manifest: crates/ftml-core/Cargo.toml, kind: workspace member, production_paths: [crates/ftml-core/src/], tracked_files: 19 }
+  - { name: ftml-includes, manifest: crates/ftml-includes/Cargo.toml, kind: workspace member, production_paths: [crates/ftml-includes/src/], tracked_files: 9 }
+  - { name: ftml-render, manifest: crates/ftml-render/Cargo.toml, kind: workspace member, production_paths: [crates/ftml-render/src/], tracked_files: 6, features: [html, mathml] }
+  - { name: ftml-fuzz, manifest: fuzz/Cargo.toml, kind: workspace-excluded crate, production_paths: [fuzz/fuzz_targets/] }
+
+tracked_file_counts:
+  total: 21565
+  src: 338
+  src_test: 12
+  crates: 34
+  test_fixtures: 18548
+  tests: 2500
+  examples: 5
+  benches: 1
+  fuzz: 4
+  verification: 31
+  scripts: 49

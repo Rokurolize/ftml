@@ -388,13 +388,19 @@ where
                     collected.pop();
                 }
                 if sibling_li_items.is_empty() && collected.is_empty() {
+                    let snapshot = scan.snapshot_shared_registries();
                     let mut tail_scan = scan.clone();
-                    if let Some(tail) = consume_wikidot_crossed_div_pure_tail(
+                    let trial = consume_wikidot_crossed_div_pure_tail(
                         &mut tail_scan,
                         list_name,
                         scored_list,
                         source,
-                    )? {
+                    );
+                    let accepted = matches!(trial, Ok(Some(_)));
+                    if !accepted {
+                        scan.restore_shared_registries(snapshot);
+                    }
+                    if let Some(tail) = trial? {
                         parser.update(&tail_scan);
                         parser.wikidot_li_cross_clear();
                         return Ok(Some(tail));

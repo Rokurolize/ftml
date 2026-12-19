@@ -535,9 +535,12 @@ where
         | Token::TableColumnCenter
         | Token::TableColumnTitle => true,
         Token::LeftBlock => {
+            let snapshot = parser.snapshot_shared_registries();
             let mut probe = parser.clone();
-            !crate::parsing::consume::consume(&mut probe)
-                .is_ok_and(|consumed| consumed.paragraph_safe)
+            let paragraph_safe = crate::parsing::consume::consume(&mut probe)
+                .is_ok_and(|consumed| consumed.paragraph_safe);
+            parser.restore_shared_registries(snapshot);
+            !paragraph_safe
         }
         _ => false,
     }

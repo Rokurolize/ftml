@@ -994,3 +994,19 @@ fn wikidot_footnote_list_block_followers_wrap_last_segment() {
         "<p>Text<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p>tail</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. n\n<ul>\n<li>a\n<p>b</p>\n</li>\n</ul>\n[[math]]<br />\nx<br />\n[[/math]]</div></div>"
     );
 }
+
+#[test]
+fn wikidot_crossed_note_tail_probe_does_not_duplicate_footnotes() {
+    let (html, _) = render_wikidot(
+        "[[note]]\n[[ol_]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ol]]\n[[/note]]\n[[footnote]]One note[[/footnote]]",
+    );
+
+    assert!(html.contains("id=\"footnoteref-1\""), "{html}");
+    assert!(!html.contains("id=\"footnoteref-2\""), "{html}");
+    assert_eq!(
+        html.matches("class=\"footnote-footer\"").count(),
+        1,
+        "{html}"
+    );
+    assert!(html.contains(">1</a>. One note</div>"), "{html}");
+}

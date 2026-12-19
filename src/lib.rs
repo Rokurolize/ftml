@@ -163,3 +163,5 @@ pub mod prelude {
         resolve_wikidot_parser_functions, resolve_wikidot_parser_functions_with_options,
     };
 }
+
+pub mod cov_v1_toy;

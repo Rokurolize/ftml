@@ -102,6 +102,7 @@ pub fn render_list(
     list_items: &[ListItem],
     attributes: &AttributeMap,
     unclosed: bool,
+    marker_head_spawned_explicit: bool,
 ) {
     debug!(
         "Rendering list '{}' (items {})",
@@ -128,7 +129,10 @@ pub fn render_list(
                         && list_items
                             .iter()
                             .rfind(|item| matches!(item, ListItem::Elements { .. }))
-                            .is_some_and(|last| std::ptr::eq(last, list_item));
+                            .is_some_and(|last| std::ptr::eq(last, list_item))
+                        && (!marker_head_spawned_explicit
+                            || (elements.len() == 1
+                                && matches!(elements[0], Element::LineBreak)));
                     let omit_item_tail_newline = omit_item_close
                         && matches!(
                             elements.last(),

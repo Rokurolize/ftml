@@ -31,7 +31,8 @@ EXECUTABLE_EXTENSIONS = {
     ".ts",
     ".tsx",
 }
-EXCEPTION_KINDS = {"declarative", "generated", "non-executable"}
+EXCEPTION_KINDS = {"declarative", "generated", "non-executable", "target-gated"}
+UNINSTRUMENTABLE_KINDS = {"generated", "target-gated"}
 DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 
 
@@ -149,6 +150,16 @@ def matching_exception(exceptions, path):
         if glob_matches(exception["glob"], path):
             return exception
     return None
+
+
+def exception_glob_is_scoped(pattern):
+    segments = pattern.split("/")
+    for index, segment in enumerate(segments):
+        if segment == "**" and index == len(segments) - 1:
+            continue
+        if "*" in segment or "?" in segment:
+            return False
+    return True
 
 
 def classify_path(path, lane):
@@ -318,10 +329,17 @@ def reconcile_changed(lane, report_files, changed_files, repo_root, validation, 
             continue
         exception = matching_exception(exceptions, normalized)
         if PurePosixPath(normalized).suffix in EXECUTABLE_EXTENSIONS:
+            if (
+                exception is not None
+                and exception["kind"] in UNINSTRUMENTABLE_KINDS
+                and exception_glob_is_scoped(exception["glob"])
+            ):
+                summary["changed_excepted"].append({"path": normalized, "kind": exception["kind"], "reason": exception["reason"]})
+                continue
             if exception is not None:
                 validation.error(
                     "exception-covers-executable",
-                    f"lane {lane['name']}: exception {exception['glob']} cannot excuse executable source {normalized}; exceptions cover declarative, generated, or non-executable files only",
+                    f"lane {lane['name']}: exception {exception['glob']} cannot excuse executable source {normalized}; only a scoped generated or target-gated exception (literal path segments with an optional trailing **) can excuse an uninstrumentable file",
                 )
                 continue
             summary["changed_unmapped"].append(normalized)

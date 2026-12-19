@@ -212,6 +212,57 @@ class ValidateCoverageReportTest(unittest.TestCase):
         validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, ["src/new.rs"])
         self.assertIn("exception-covers-executable", [e["kind"] for e in validation.errors])
 
+    def test_target_gated_exception_excuses_changed_executable_file(self):
+        lane = self.write_config(
+            {"exceptions": [{"glob": "src/wasm/**", "kind": "target-gated", "reason": "wasm-only module"}]}
+        )
+        config = validator.load_config(self.config_path, validator.Validation())
+        self.assertIsNotNone(config)
+        wasm_dir = self.root / "src" / "wasm"
+        wasm_dir.mkdir()
+        (wasm_dir / "settings.rs").write_text("pub fn s() {}\n", encoding="utf-8")
+        self.write_report(lcov([("src/lib.rs", [5])]))
+        validation = validator.Validation()
+        summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, ["src/wasm/settings.rs"])
+        self.assertEqual(validation.errors, [])
+        self.assertEqual(len(summary["changed_excepted"]), 1)
+        self.assertEqual(summary["changed_excepted"][0]["path"], "src/wasm/settings.rs")
+        self.assertEqual(summary["changed_excepted"][0]["kind"], "target-gated")
+
+    def test_generated_exception_excuses_exact_changed_executable_file(self):
+        lane = self.write_config(
+            {"exceptions": [{"glob": "src/tables.rs", "kind": "generated", "reason": "generated tables"}]}
+        )
+        (self.root / "src" / "tables.rs").write_text("pub static T: u8 = 0;\n", encoding="utf-8")
+        self.write_report(lcov([("src/lib.rs", [5])]))
+        validation = validator.Validation()
+        summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, ["src/tables.rs"])
+        self.assertEqual(validation.errors, [])
+        self.assertEqual(len(summary["changed_excepted"]), 1)
+        self.assertEqual(summary["changed_excepted"][0]["kind"], "generated")
+
+    def test_uninstrumentable_exception_with_unscoped_glob_still_fails(self):
+        lane = self.write_config(
+            {"exceptions": [{"glob": "src/**/*.rs", "kind": "target-gated", "reason": "claimed"}]}
+        )
+        gen_dir = self.root / "src" / "gen"
+        gen_dir.mkdir()
+        (gen_dir / "new.rs").write_text("pub fn n() {}\n", encoding="utf-8")
+        self.write_report(lcov([("src/lib.rs", [5])]))
+        validation = validator.Validation()
+        validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, ["src/gen/new.rs"])
+        self.assertIn("exception-covers-executable", [e["kind"] for e in validation.errors])
+
+    def test_declarative_exception_cannot_excuse_executable_file(self):
+        lane = self.write_config(
+            {"exceptions": [{"glob": "src/data.rs", "kind": "declarative", "reason": "claimed"}]}
+        )
+        (self.root / "src" / "data.rs").write_text("pub fn d() {}\n", encoding="utf-8")
+        self.write_report(lcov([("src/lib.rs", [5])]))
+        validation = validator.Validation()
+        validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, ["src/data.rs"])
+        self.assertIn("exception-covers-executable", [e["kind"] for e in validation.errors])
+
     def test_deleted_changed_file_is_skipped(self):
         lane = self.write_config()
         self.write_report(lcov([("src/lib.rs", [5])]))

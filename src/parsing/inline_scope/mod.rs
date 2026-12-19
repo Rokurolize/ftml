@@ -10656,9 +10656,7 @@ fn flush_run_wrapped<'t>(
             }
         }
         for position in superseded {
-            if active.active_positions().contains(&position) {
-                active.kill_scope(position);
-            }
+            active.kill_scope(position);
         }
     }
     if active.wrap_suppression != ScopeWrapSuppression::Inactive {

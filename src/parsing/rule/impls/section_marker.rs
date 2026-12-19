@@ -61,6 +61,7 @@ fn try_consume_fn<'r, 't>(
     ok!(Element::ContentSeparator)
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_section_markers_render_hidden_separators_and_split_paragraphs() {
     use crate::data::PageInfo;
@@ -82,6 +83,7 @@ fn wikidot_section_markers_render_hidden_separators_and_split_paragraphs() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_section_marker_preserves_unwrapped_line_ending() {
     use crate::data::PageInfo;

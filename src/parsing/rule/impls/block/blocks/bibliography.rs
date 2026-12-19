@@ -1332,7 +1332,7 @@ fn wikidot_skip_orphan_closers_after_bibliography_body<'r, 't>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

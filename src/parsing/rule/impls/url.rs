@@ -1346,7 +1346,7 @@ fn try_consume_fn<'r, 't>(
     ok!(url_elements(parser)?)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

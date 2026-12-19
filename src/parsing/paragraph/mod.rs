@@ -21,7 +21,7 @@
 mod explicit_list;
 mod scored_anchor;
 mod stack;
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests;
 
 pub(crate) use self::explicit_list::{

@@ -826,7 +826,7 @@ fn parse_fn<'r, 't>(
     result
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

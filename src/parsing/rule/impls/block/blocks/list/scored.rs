@@ -1231,7 +1231,18 @@ pub(super) fn apply_wikidot_scored_trailing_unwrap(
                 {
                     continue;
                 }
-                if wikidot_li_after_table_line_para(elements) {
+                if wikidot_li_after_table_line_para(elements)
+                    || (nested
+                        && elements.split_last().is_some_and(|(_, head)| {
+                            head.iter().any(|element| {
+                                matches!(
+                                    element,
+                                    Element::Container(container)
+                                        if container.ctype() == ContainerType::Paragraph
+                                )
+                            })
+                        }))
+                {
                     continue;
                 }
                 unwrap_wikidot_scored_li_paragraphs(elements);

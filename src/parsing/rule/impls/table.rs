@@ -1535,8 +1535,13 @@ fn wikidot_mid_list_table_swallow_target(
     {
         had_nl_before_li_close =
             source[..start].ends_with('\n') || source[start..pos].contains('\n');
+        if had_nl_before_li_close {
+            return None;
+        }
         pos = skip_ws(after_li_close);
     } else if !allow_missing_li_close {
+        return None;
+    } else if source[..start].ends_with('\n') || source[start..pos].contains('\n') {
         return None;
     }
     let mut enclosing_lists_closed = 0usize;

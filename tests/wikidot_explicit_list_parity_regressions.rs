@@ -473,9 +473,9 @@ fn refcorr359_literal_table_lead_wraps_before_scored_list() {
 fn refcorr363_scored_span_item_blank_line_splits_last_paragraph() {
     assert_eq!(
         render_wikidot(
-            "[[span_]]\n[[ol_]][[li]]a\n\nb[[/li]][[/ol]]\n[[/span]]\n",
+            "[[span_]]\n[[ol_]][[li]]a\n\nb[[/li]][[/ol]]\n[[/span]]\n\n[reader@example.org [[$leadB$]]]",
         ),
-        "<ol>\n<li><span>a<br />\n<br /></span>\n<p><span>b</span></p></li>\n</ol>",
+        "<ol>\n<li><span>a<br />\n<br /></span>\n<p><span>b</span></p>\n</li>\n</ol><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span>",
     );
 }
 
@@ -483,8 +483,8 @@ fn refcorr363_scored_span_item_blank_line_splits_last_paragraph() {
 fn refcorr363_size_item_paragraphs_have_no_break_only_span_between() {
     assert_eq!(
         render_wikidot(
-            "[[size 115%]]\n[[ol_]]\n[[li]]a\n\nb\n\nc[[/li]]\n[[/ol]]\n[[/size]]\n",
+            "[[size 115%]]\n[[ol_]]\n[[li]]a\n\nb\n\nc[[/li]]\n[[/ol]]\n[[/size]]\n\n[reader@example.org [[$scopeL$]]]",
         ),
-        "<ol>\n<li><span style=\"font-size:115%;\">a<br />\n<br /></span><p>b</p><p>c</p></li>\n</ol>",
+        "<ol>\n<li><span style=\"font-size:115%;\">a<br />\n<br /></span>\n<p><span style=\"font-size:115%;\">b</span></p>\n\n<p><span style=\"font-size:115%;\">c</span></p>\n</li>\n</ol><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}51\u{fffd}</span></p>",
     );
 }

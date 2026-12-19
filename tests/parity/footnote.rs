@@ -994,3 +994,14 @@ fn wikidot_footnote_list_block_followers_wrap_last_segment() {
         "<p>Text<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><p>tail</p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. n\n<ul>\n<li>a\n<p>b</p>\n</li>\n</ul>\n[[math]]<br />\nx<br />\n[[/math]]</div></div>"
     );
 }
+
+#[test]
+fn wikidot_footnote_leading_collapsible_starts_on_its_own_line() {
+    let html = render(
+        "||n[[footnote]]\n****[[span]]\n[[collapsible]]\n[[tabview]]\n[[tab A]]\n**[[div]]\n[[/div]]**\n[[/tab]]\n[[/tabview]]\n[[/collapsible]]\n[[/span]]****\n[[/footnote]]||\n[[footnoteblock]]",
+    );
+    assert!(
+        html.contains("1</a>.\n<div class=\"collapsible-block\">"),
+        "{html}",
+    );
+}

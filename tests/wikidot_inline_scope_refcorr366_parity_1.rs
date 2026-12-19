@@ -160,22 +160,22 @@ fn wikidot_refcorr366_inline_scope_parity_part1() {
         (
             "refcorr366-dx21",
             "[[a href=\"#x\"]]\n[[=]]\nbody\n[[/=]]\ntail\n[[/a]]\n\n[reader@example.org [[$align$]]]",
-            "<p><a href=\"#x\"><br /></a></p><div style=\"text-align: center;\"><p>body</p></div><br />\ntail<br />\n\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�01�</span></p>",
+            "<p><a href=\"#x\"><br /></a></p><div style=\"text-align: center;\"><p>body</p></div><br />\ntail<br />\n\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�21�</span></p>",
         ),
         (
             "refcorr366-dx22",
             "[[a href=\"#x\"]]\n[[=]]\nbody\n[[/=]]\n[[=]]\nbody\n[[/=]]\n[[/a]]\n\n[reader@example.org [[$align$]]]",
-            "<p><a href=\"#x\"><br /></a></p><div style=\"text-align: center;\"><p>body</p></div><br />\n<div style=\"text-align: center;\"><p>body</p></div><br />\n\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�21�</span></p>",
+            "<p><a href=\"#x\"><br /></a></p><div style=\"text-align: center;\"><p>body</p></div><br />\n<div style=\"text-align: center;\"><p>body</p></div><br />\n\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�41�</span></p>",
         ),
         (
             "refcorr366-dx23",
             "[[a href=\"#x\"]]\n[[=]]\nbody\n[[/=]]\n\n[[=]]\nbody\n[[/=]]\n[[/a]]\n\n[reader@example.org [[$align$]]]",
-            "<p><a href=\"#x\"><br /></a></p><div style=\"text-align: center;\"><p>body</p></div><div style=\"text-align: center;\"><p>body</p></div><br />\n\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�31�</span></p>",
+            "<p><a href=\"#x\"><br /></a></p><div style=\"text-align: center;\"><p>body</p></div><div style=\"text-align: center;\"><p>body</p></div><br />\n\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�51�</span></p>",
         ),
         (
             "refcorr366-dx24",
             "[[a href=\"#x\"]]\n[[=]]\nbody\n[[/=]]\n[[>]]\nright\n[[/>]]\n[[/a]]\n\n[reader@example.org [[$align$]]]",
-            "<p><a href=\"#x\"><br /></a></p><div style=\"text-align: center;\"><p>body</p></div><br />\n<div style=\"text-align: right;\"><p>right</p></div><br />\n\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�21�</span></p>",
+            "<p><a href=\"#x\"><br /></a></p><div style=\"text-align: center;\"><p>body</p></div><br />\n<div style=\"text-align: right;\"><p>right</p></div><br />\n\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�41�</span></p>",
         ),
         (
             "refcorr366-dx25",

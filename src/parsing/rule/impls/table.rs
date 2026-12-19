@@ -1876,20 +1876,21 @@ fn wikidot_row_tail_list_close_action(
     let before = &source[line_start..start];
     let pipe = before.rfind("||")?;
     let first_pipe = before.find("||")?;
-    if first_pipe == pipe
-        || before
+    let valid_row_tail = first_pipe != pipe
+        && before
             .get(first_pipe + 2..pipe)
-            .is_none_or(|cell| cell.trim().is_empty())
-        || !before[pipe + 2..].trim_matches([' ', '\t']).is_empty()
-    {
-        return None;
+            .is_some_and(|cell| !cell.trim().is_empty())
+        && before[pipe + 2..].trim_matches([' ', '\t']).is_empty();
+    let mut action = None;
+    if valid_row_tail {
+        let after = &source[close_end..];
+        action = if after.starts_with("\n||") || after.starts_with("\r\n||") {
+            Some(WikidotRowTailListCloseAction::JoinRows)
+        } else {
+            Some(WikidotRowTailListCloseAction::Ignore)
+        };
     }
-    let after = &source[close_end..];
-    if after.starts_with("\n||") || after.starts_with("\r\n||") {
-        Some(WikidotRowTailListCloseAction::JoinRows)
-    } else {
-        Some(WikidotRowTailListCloseAction::Ignore)
-    }
+    action
 }
 
 fn take_simple_row_line_suffix<'r, 't>(

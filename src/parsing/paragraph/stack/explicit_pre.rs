@@ -368,6 +368,7 @@ impl<'t> ParagraphStack<'t> {
     }
 
     fn wikidot_note_holds_literal_list_text(container: &Container<'_>) -> bool {
+        let mut holds_literal_list_text = false;
         let content = container
             .elements()
             .iter()
@@ -375,42 +376,47 @@ impl<'t> ParagraphStack<'t> {
                 !matches!(element, Element::LineBreak | Element::LineBreaks(_))
             })
             .collect::<Vec<_>>();
-        let [Element::Container(paragraph)] = content.as_slice() else {
-            return false;
-        };
-        if paragraph.ctype() != ContainerType::Paragraph {
-            return false;
-        }
-        let mut text = String::new();
-        for element in paragraph.elements() {
-            match element {
-                Element::Text(part) => text.push_str(part),
-                Element::LineBreak | Element::LineBreaks(_) => text.push('\n'),
-                _ => return false,
+        if let [Element::Container(paragraph)] = content.as_slice()
+            && paragraph.ctype() == ContainerType::Paragraph
+        {
+            let literal_only = paragraph.elements().iter().all(|element| {
+                matches!(
+                    element,
+                    Element::Text(_) | Element::LineBreak | Element::LineBreaks(_)
+                )
+            });
+            let mut text = String::new();
+            for element in paragraph.elements() {
+                if let Element::Text(part) = element {
+                    text.push_str(part);
+                } else if matches!(element, Element::LineBreak | Element::LineBreaks(_)) {
+                    text.push('\n');
+                }
             }
+            let text = text.to_ascii_lowercase();
+            holds_literal_list_text =
+                literal_only && (text.contains("[[ol_]]") || text.contains("[[ul_]]"));
         }
-        let text = text.to_ascii_lowercase();
-        text.contains("[[ol_]]") || text.contains("[[ul_]]")
+        holds_literal_list_text
     }
 
     fn wikidot_list_holds_only_literal_list_note(element: &Element<'_>) -> bool {
-        let Element::List { items, .. } = element else {
-            return false;
-        };
-        let [ListItem::Elements { elements, .. }] = items.as_slice() else {
-            return false;
-        };
-        let content = elements
-            .iter()
-            .filter(|element| {
-                !matches!(element, Element::LineBreak | Element::LineBreaks(_))
-            })
-            .collect::<Vec<_>>();
-        let [Element::Container(note)] = content.as_slice() else {
-            return false;
-        };
-        note.ctype() == ContainerType::Note
-            && Self::wikidot_note_holds_literal_list_text(note)
+        let mut holds_only_literal_list_note = false;
+        if let Element::List { items, .. } = element
+            && let [ListItem::Elements { elements, .. }] = items.as_slice()
+        {
+            let content = elements
+                .iter()
+                .filter(|element| {
+                    !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+                })
+                .collect::<Vec<_>>();
+            if let [Element::Container(note)] = content.as_slice() {
+                holds_only_literal_list_note = note.ctype() == ContainerType::Note
+                    && Self::wikidot_note_holds_literal_list_text(note);
+            }
+        }
+        holds_only_literal_list_note
     }
 
     fn wikidot_post_list_blank_gap_break(&self) -> bool {

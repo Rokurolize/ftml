@@ -861,7 +861,8 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
     if probe.current().token == Token::LineBreak {
         probe.step()?;
     }
-    if !probe
+    let mut end_probe = probe.clone();
+    if !end_probe
         .get_end_block()
         .is_ok_and(|end| end.eq_ignore_ascii_case(block_name))
     {
@@ -873,7 +874,11 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
         "collapsible" => "[[/collapsible]]",
         _ => return Ok(None),
     };
-    parser.update(&probe);
+    if blank_tail_without_siblings && !closed_ol && tail_elements.is_empty() {
+        parser.update(&probe);
+        return Ok(Some((Vec::new(), errors)));
+    }
+    parser.update(&end_probe);
 
     if blank_tail_without_siblings {
         if !closed_ol {

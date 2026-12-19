@@ -220,7 +220,13 @@ fn check_list_block_head_gates<'r, 't>(
         parser.compute_wikidot_li_cross_scan();
     }
     if parser.settings().layout.legacy() && !parser.has_body_end_block(block_rule) {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        let survives = wikidot
+            && block_rule.is_list_container()
+            && !ctx.never_close
+            && wikidot_list_opener_survives_closer_accounting(parser, opener_start);
+        if !survives {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
     }
     // Live leaves the opener literal when a bare-scheme [[iframe]] head on the
     // line before the closer absorbed every closer for the block. Item 88: an

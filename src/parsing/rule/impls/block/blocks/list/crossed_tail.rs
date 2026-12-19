@@ -135,6 +135,46 @@ pub(super) fn wikidot_in_borrowed_continuation(parser: &Parser<'_, '_>) -> bool 
         .any(|&(_, in_continuation)| in_continuation)
 }
 
+pub(super) fn wikidot_list_opener_survives_closer_accounting<'r, 't>(
+    parser: &Parser<'r, 't>,
+    opener_start: usize,
+) -> bool
+where
+    'r: 't,
+{
+    let source = parser.full_text().inner();
+    let lowered = source.to_ascii_lowercase();
+    let split = opener_start.min(lowered.len());
+    let before = &lowered[..split];
+    let after = &lowered[split..];
+    let closers_before = count_wikidot_list_closers(before);
+    let open_lists = count_wikidot_list_openers(before).saturating_sub(closers_before);
+    count_wikidot_list_closers(after) > open_lists
+}
+
+fn count_wikidot_list_closers(lowered: &str) -> usize {
+    lowered.matches("[[/ul]]").count() + lowered.matches("[[/ol]]").count()
+}
+
+fn count_wikidot_list_openers(lowered: &str) -> usize {
+    let bytes = lowered.as_bytes();
+    let mut count = 0usize;
+    let mut index = 0usize;
+    while index + 4 <= bytes.len() {
+        if &bytes[index..index + 2] == b"[["
+            && (&bytes[index + 2..index + 4] == b"ul"
+                || &bytes[index + 2..index + 4] == b"ol")
+            && matches!(bytes.get(index + 4), Some(b']' | b'_' | b' ' | b'\t'))
+        {
+            count += 1;
+            index += 4;
+        } else {
+            index += 1;
+        }
+    }
+    count
+}
+
 pub(super) fn wikidot_remaining_list_closers_ahead<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> usize

@@ -1150,6 +1150,22 @@ fn wikidot_pipe_table_scored_anchor_swallow(
     })
 }
 
+pub(crate) fn wikidot_consume_pipe_table_at_current<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<(Table<'t>, Vec<ParseError>)>
+where
+    'r: 't,
+{
+    let success = (parser.current().token == Token::TableColumn)
+        .then(|| try_consume_inner_with(parser, true).ok())
+        .flatten();
+    let (elements, errors, _) = success?.into();
+    match elements {
+        Elements::Single(Element::Table(table)) => Some((table, errors)),
+        _ => None,
+    }
+}
+
 fn finish_simple_table<'r, 't>(
     rows: Vec<TableRow<'t>>,
     errors: Vec<ParseError>,
@@ -1559,6 +1575,9 @@ fn wikidot_mid_list_table_swallow_target(
     if !next_word.eq_ignore_ascii_case("li") {
         return None;
     }
+    if allow_missing_li_close && raw_next_word.len() > next_word.len() {
+        return None;
+    }
     if has_li_close
         && had_nl_before_li_close
         && enclosing_lists_closed == 0
@@ -1851,6 +1870,9 @@ enum WikidotRowTailListCloseAction {
 fn wikidot_row_tail_list_close_action(
     parser: &Parser<'_, '_>,
 ) -> Option<WikidotRowTailListCloseAction> {
+    if !wikidot_current_explicit_list_is_scored(parser) {
+        return None;
+    }
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlockEnd
     {
         return None;

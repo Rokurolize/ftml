@@ -1661,6 +1661,15 @@ fn apply_post_item_list_passes<'r, 't>(
                 elements.pop();
             }
         }
+        for item in items.iter_mut() {
+            if let ListItem::Elements { elements, .. } = item
+                && elements.iter().any(|element| {
+                    matches!(element, Element::Table(table) if table.table_type == TableType::Simple)
+                })
+            {
+                wikidot_wrap_post_table_bracket_run(elements);
+            }
+        }
     }
 
     if wikidot
@@ -2096,6 +2105,63 @@ fn stamp_scored_list_bibliography_cross_segments<'t>(
             segments.push(seg);
         }
         crate::parsing::inline_format::normalize_wikidot_cross_segments(&mut segments);
+    }
+}
+
+fn try_splice_pipe_row_after_crossed_table<'r, 't>(
+    parser: &mut ParserWrap<'_, 'r, 't>,
+    element: &mut Element<'t>,
+    errors: &mut Vec<ParseError>,
+    opener_start: usize,
+    list_end: usize,
+    list_type: ListType,
+) where
+    'r: 't,
+{
+    if wikidot_crossed_table_tail_has_following_pipe_row(
+        parser.full_text().inner(),
+        opener_start,
+        list_end,
+        list_type,
+    ) && let Element::List {
+        items,
+        wikidot_unclosed,
+        ..
+    } = element
+        && let Some(ListItem::Elements { elements, .. }) = items.last_mut()
+        && let Some(Element::Table(table)) = elements.last_mut()
+        && table.table_type == TableType::Simple
+        && !table.rows.is_empty()
+    {
+        let mut sub = (**parser).clone();
+        let _ = (sub.current().token == Token::LineBreak).then(|| sub.step());
+        crate::parsing::rule::impls::table::wikidot_consume_pipe_table_at_current(
+            &mut sub,
+        )
+        .into_iter()
+        .for_each(|(next_table, next_errors)| {
+            table.rows.last_mut().into_iter().for_each(|last_row| {
+                last_row.cells.push(crate::tree::TableCell {
+                    elements: Vec::new(),
+                    header: false,
+                    column_span: std::num::NonZeroU32::new(1).unwrap(),
+                    align: None,
+                    attributes: crate::tree::AttributeMap::new(),
+                });
+            });
+            let mut next_rows = next_table.rows.into_iter();
+            let mut first_cells = next_rows.next().map_or_else(Vec::new, |row| row.cells);
+            table
+                .rows
+                .last_mut()
+                .into_iter()
+                .for_each(|last_row| last_row.cells.extend(first_cells.drain(..)));
+            table.rows.extend(next_rows);
+            *wikidot_unclosed = true;
+            errors.extend(next_errors);
+            parser.update(&sub);
+            parser.record_wikidot_post_list_follower_wrap(false);
+        });
     }
 }
 
@@ -2894,6 +2960,21 @@ pub(super) fn parse_list_block_impl<'r, 't>(
             }
         }
     }
+    if wikidot
+        && !nested
+        && !flag_score
+        && !parser.in_footnote()
+        && !parser.in_wikidot_advanced_table_cell_body()
+    {
+        try_splice_pipe_row_after_crossed_table(
+            parser,
+            &mut element,
+            &mut collected.errors,
+            opener_start,
+            list_end,
+            list_type,
+        );
+    }
     emit_explicit_list_result(
         parser,
         &ctx,
@@ -3563,6 +3644,36 @@ fn wrap_wikidot_crossed_table_li_close<'t>(elements: &mut Vec<Element<'t>>) {
         .count();
     tail.drain(..leading_breaks);
     push_wikidot_mid_list_paragraph(elements, &mut tail);
+}
+
+pub(super) fn wikidot_wrap_post_table_bracket_run<'t>(elements: &mut Vec<Element<'t>>) {
+    let table_index = elements
+        .iter()
+        .rposition(|element| {
+            matches!(element, Element::Table(table) if table.table_type == TableType::Simple)
+        })
+        .unwrap_or(elements.len());
+    let start = table_index + 1;
+    if start >= elements.len() {
+        return;
+    }
+    if !elements[start..]
+        .iter()
+        .all(|element| element.paragraph_safe())
+    {
+        return;
+    }
+    if let Some(Element::Text(head)) = elements.get(start)
+        && head.starts_with("[[")
+        && !post_table_run_is_pair_span(elements, start)
+    {
+        let run: Vec<Element<'t>> = elements.drain(start..).collect();
+        elements.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            run,
+            AttributeMap::new(),
+        )));
+    }
 }
 
 pub(super) fn push_literal_list_item<'t>(

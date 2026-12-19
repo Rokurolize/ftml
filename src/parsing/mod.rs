@@ -595,23 +595,15 @@ fn dissolve_deflist_trailing_paragraph_in_item(elements: &mut Vec<Element<'_>>) 
 }
 
 fn wikidot_paragraph_is_lone_block_close(elements: &[Element<'_>]) -> bool {
-    let mut only_text: Option<&str> = None;
+    let mut text = String::new();
     for element in elements {
         match element {
-            Element::Text(text) => {
-                if only_text.is_some() {
-                    return false;
-                }
-                only_text = Some(text.as_ref());
-            }
+            Element::Text(part) => text.push_str(part),
             Element::LineBreak => {}
             _ => return false,
         }
     }
-    match only_text {
-        Some(text) => text.trim().starts_with("[[/"),
-        None => false,
-    }
+    text.trim().starts_with("[[/")
 }
 
 fn add_wikidot_midline_list_trailing_break(elements: &mut Vec<Element<'_>>, text: &str) {

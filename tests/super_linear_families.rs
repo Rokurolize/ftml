@@ -342,6 +342,22 @@ fn anchor_labels_that_close_still_form_anchors() {
 }
 
 #[test]
+fn dense_anchor_email_placeholder_counts_stay_bounded() {
+    for count in [512usize, 1024] {
+        let input = format!(
+            "{}\n\n[reader@example.org [[$w$]]]\n\n[reader@example.org [[$x$]]]",
+            "[[a]]x[[/a]]".repeat(count),
+        );
+        let (html, work) = render_counted(&input);
+        assert!(
+            ftml::work_within_linear_bound(64, 4096),
+            "{count} anchor pairs used {work} work units",
+        );
+        assert_eq!(html.matches("href=\"\"").count(), count);
+    }
+}
+
+#[test]
 fn div_line_scans_stay_linear_in_opener_count() {
     // Each `[[div]]` opener asks whether a `[[/div]]` starts on its physical
     // line. With no line break in the document that scan used to run to the

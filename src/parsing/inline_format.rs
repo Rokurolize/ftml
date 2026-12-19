@@ -6962,7 +6962,7 @@ fn element_ends_with_ascii_space(element: &Element<'_>) -> bool {
     ) || text(element).is_some_and(|value| value.ends_with(' '))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::tree::{Element, InlineFormatKind, PartialElement};

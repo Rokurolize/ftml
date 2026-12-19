@@ -22,7 +22,7 @@ mod lookahead;
 mod scored_split;
 mod void_body;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests;
 
 use self::lookahead::{

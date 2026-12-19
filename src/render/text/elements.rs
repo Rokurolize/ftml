@@ -24,7 +24,7 @@ use crate::preproc::typography::{
     WIKIDOT_STRIPPED_FFFD_SENTINEL, WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
     wikidot_literal_typography_from_sentinel,
 };
-use crate::render::html::element::text::{
+use crate::render::email::{
     wikidot_obfuscated_email, wikidot_obfuscated_email_claimed,
     wikidot_obfuscated_email_described,
 };

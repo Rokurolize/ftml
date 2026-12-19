@@ -599,7 +599,9 @@ fn is_single_line_scored_inline(body: &str, allow_div: bool) -> bool {
         return false;
     }
     bytes.len() >= close_tag.len()
-        && bytes[bytes.len() - close_tag.len()..].eq_ignore_ascii_case(close_tag)
+        && bytes
+            .get(bytes.len() - close_tag.len()..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(close_tag))
 }
 
 fn wikidot_blockquote_table_scored_inline_swallow(
@@ -715,9 +717,9 @@ fn wikidot_parse_clear_float_line(line: &str) -> Option<ClearFloat> {
         return None;
     }
     let bytes = trimmed.as_bytes();
-    let (body, cf) = match bytes.last().copied() {
-        Some(b'<') => (&bytes[..bytes.len() - 1], ClearFloat::Left),
-        Some(b'>') => (&bytes[..bytes.len() - 1], ClearFloat::Right),
+    let (body, cf) = match bytes.split_last() {
+        Some((b'<', body)) => (body, ClearFloat::Left),
+        Some((b'>', body)) => (body, ClearFloat::Right),
         _ => (bytes, ClearFloat::Both),
     };
     if body.len() >= 4 && body.iter().all(|&b| b == b'~') {
@@ -1484,12 +1486,12 @@ pub(crate) fn wikidot_current_explicit_list_is_scored(parser: &Parser<'_, '_>) -
 }
 
 fn guard_wikidot_cell_trailing_inline_delimiter<'t>(elements: &mut [Element<'t>]) {
-    let preceded_by_non_ws = elements.len() >= 2
-        && match &elements[elements.len() - 2] {
-            Element::Text(prev) => !prev.ends_with(char::is_whitespace),
-            Element::LineBreak => false,
-            _ => true,
-        };
+    let preceded_by_non_ws = match elements {
+        [.., Element::Text(prev), _] => !prev.ends_with(char::is_whitespace),
+        [.., Element::LineBreak, _] => false,
+        [.., _, _] => true,
+        _ => false,
+    };
     if preceded_by_non_ws {
         return;
     }
@@ -4919,6 +4921,22 @@ mod tests {
             .expect("first token should follow input start");
         parser.set_rule(RULE_TABLE);
         run(&mut parser)
+    }
+
+    #[test]
+    fn clear_float_line_reads_direction_suffixes() {
+        assert_eq!(
+            wikidot_parse_clear_float_line("~~~~<"),
+            Some(ClearFloat::Left)
+        );
+        assert_eq!(
+            wikidot_parse_clear_float_line("~~~~>"),
+            Some(ClearFloat::Right)
+        );
+        assert_eq!(
+            wikidot_parse_clear_float_line("~~~~"),
+            Some(ClearFloat::Both)
+        );
     }
 
     #[test]

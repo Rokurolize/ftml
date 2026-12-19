@@ -940,7 +940,7 @@ pub(crate) fn normalize_wikidot_color(color: &str) -> Option<Cow<'_, str>> {
         .then_some(Cow::Owned(collapsed))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

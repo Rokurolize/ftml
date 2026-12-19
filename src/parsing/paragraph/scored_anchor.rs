@@ -162,7 +162,9 @@ pub(super) fn lower_wikidot_unsplit_and_distant_scored_anchors<'t>(
                 }
             } else if saw_distant_scored_close
                 && p_elems.last().is_some_and(is_anchor_close)
-                && !p_elems[..p_elems.len() - 1].iter().any(is_anchor_open)
+                && !p_elems
+                    .split_last()
+                    .is_some_and(|(_, init)| init.iter().any(is_anchor_open))
             {
                 p_elems.pop();
                 if matches!(p_elems.last(), Some(Element::LineBreak)) {
@@ -276,11 +278,14 @@ pub(super) fn find_wikidot_scored_anchor_close(
 }
 
 pub(super) fn ends_with_wikidot_scored_anchor(elements: &[Element<'_>]) -> bool {
-    let Some(Element::Partial(PartialElement::InlineAnchorClose(_))) = elements.last()
+    let [
+        init @ ..,
+        Element::Partial(PartialElement::InlineAnchorClose(_)),
+    ] = elements
     else {
         return false;
     };
-    for elem in elements[..elements.len() - 1].iter().rev() {
+    for elem in init.iter().rev() {
         if is_block_like_element(elem)
             || matches!(elem, Element::Partial(PartialElement::InlineAnchorClose(_)))
         {
@@ -1280,7 +1285,9 @@ pub(super) fn lower_inline_anchors_with_trailing_open<'t>(elems: &mut Vec<Elemen
 pub(super) fn para_ends_with_single_anchor_close(elems: &[Element<'_>]) -> bool {
     elems.len() >= 2
         && is_anchor_close(elems.last().unwrap())
-        && !has_any_anchor_partial(&elems[..elems.len() - 1])
+        && elems
+            .split_last()
+            .is_some_and(|(_, init)| !has_any_anchor_partial(init))
 }
 
 /// Checks whether a `Paragraph`'s elements contain a single `InlineAnchorClose`
@@ -1648,15 +1655,14 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
 
     // Case A (rc328-16 / rc328-17):
     // `[..., inner scored anchor, Blockquote([Paragraph([..., InlineAnchorClose])])]`
-    if bq_elems.len() >= 2
-        && let Some(Element::Container(child_bq)) = bq_elems.last()
+    if let [lead_slice @ .., Element::Container(child_bq)] = bq_elems
+        && !lead_slice.is_empty()
         && child_bq.ctype() == ContainerType::Blockquote
         && child_bq.elements().len() == 1
         && let Some(Element::Container(child_p)) = child_bq.elements().first()
         && child_p.ctype() == ContainerType::Paragraph
         && para_ends_with_single_anchor_close(child_p.elements())
     {
-        let lead_slice = &bq_elems[..bq_elems.len() - 1];
         let scored_inner_range: Option<(bool, usize)> = if lead_slice.len() == 1
             && let Element::Container(lp) = &lead_slice[0]
             && lp.ctype() == ContainerType::Paragraph
@@ -1725,7 +1731,10 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
         && let Some(c_idx) = find_wikidot_scored_anchor_close(p.elements(), 0)
         && c_idx + 2 <= p.elements().len()
         && is_anchor_close(p.elements().last().unwrap())
-        && !p.elements()[c_idx + 1..p.elements().len() - 1]
+        && !p
+            .elements()
+            .get(c_idx + 1..p.elements().len().saturating_sub(1))
+            .unwrap_or(&[])
             .iter()
             .any(|e| is_anchor_open(e) || is_anchor_close(e))
     {
@@ -1733,7 +1742,9 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
     } else if let Some(c_idx) = find_wikidot_scored_anchor_close(bq_elems, 0)
         && c_idx + 2 <= bq_elems.len()
         && is_anchor_close(bq_elems.last().unwrap())
-        && !bq_elems[c_idx + 1..bq_elems.len() - 1]
+        && !bq_elems
+            .get(c_idx + 1..bq_elems.len().saturating_sub(1))
+            .unwrap_or(&[])
             .iter()
             .any(|e| is_anchor_open(e) || is_anchor_close(e))
     {
@@ -2496,4 +2507,71 @@ where
     }
     let lead = raw.len() - raw.trim_start_matches([' ', '\t']).len();
     Some(line_start + lead + line.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn anchor_close() -> Element<'static> {
+        Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]")))
+    }
+
+    #[test]
+    fn distant_scored_close_lowering_scans_trailing_close_paragraphs() {
+        let mut distant_attributes = AttributeMap::new();
+        distant_attributes.insert_raw(cow!("data-ftml-distant-scored-close"), cow!(""));
+        let distant_open =
+            Element::Partial(PartialElement::InlineAnchorOpen(distant_attributes, None));
+        let mut elements = vec![
+            paragraph(vec![distant_open, anchor_close()]),
+            paragraph(vec![text!("para"), anchor_close()]),
+        ];
+
+        lower_wikidot_unsplit_and_distant_scored_anchors(&mut elements);
+
+        assert_eq!(elements.len(), 2);
+        assert!(matches!(elements[0], Element::Container(_)));
+        assert_eq!(elements[1], text!("para"));
+    }
+
+    #[test]
+    fn unscored_outer_blockquote_inner_scored_lowers_paragraph_shape() {
+        let mut scored_attributes = AttributeMap::new();
+        scored_attributes.insert(
+            crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+            cow!(""),
+        );
+        let scored_open =
+            Element::Partial(PartialElement::InlineAnchorOpen(scored_attributes, None));
+        let inner_paragraph = paragraph(vec![
+            scored_open,
+            text!("inner"),
+            anchor_close(),
+            text!("continuation"),
+            anchor_close(),
+        ]);
+        let mut pair = vec![
+            paragraph(Vec::new()),
+            Element::Container(Container::new(
+                ContainerType::Blockquote,
+                vec![inner_paragraph],
+                AttributeMap::new(),
+            )),
+        ];
+
+        assert!(lower_wikidot_unscored_outer_bq_inner_scored(
+            &mut pair,
+            &AttributeMap::new(),
+            None,
+        ));
+    }
 }

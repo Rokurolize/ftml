@@ -570,6 +570,28 @@ impl<'t> ParagraphStack<'t> {
         false
     }
 
+    pub(crate) fn wikidot_current_run_is_plain_prose(&self) -> bool {
+        !self.current.is_empty()
+            && self.current.iter().any(|element| {
+                matches!(element, Element::Text(text) if !text.trim().is_empty())
+            })
+            && self.current.iter().all(|element| match element {
+                Element::Text(text) => {
+                    !text.trim_start().starts_with('[')
+                        && !text.contains("**")
+                        && !text.contains("//")
+                        && !text.contains("__")
+                        && !text.contains("--")
+                        && !text.contains("{{")
+                        && !text.contains("^^")
+                        && !text.contains(",,")
+                        && !text.contains('|')
+                }
+                Element::LineBreak | Element::LineBreaks(_) => true,
+                _ => false,
+            })
+    }
+
     pub(crate) fn mark_wikidot_scored_explicit_list_lead(&mut self) {
         if !self.wikidot {
             return;
@@ -3877,5 +3899,25 @@ mod tests {
             text!("a|b"),
             Element::LineBreak,
         ]));
+    }
+
+    #[test]
+    fn current_run_is_plain_prose_shapes() {
+        let mut stack = ParagraphStack::new_wikidot();
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("intro")];
+        assert!(stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("line one"), Element::LineBreak, text!("line two")];
+        assert!(stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("   ")];
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("a **bold** lead")];
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("[bracket lead")];
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("intro"), Element::Raw(cow!("x"))];
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![Element::LineBreak];
+        assert!(!stack.wikidot_current_run_is_plain_prose());
     }
 }

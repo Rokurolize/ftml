@@ -456,6 +456,7 @@ fn current_run_lifecycle_reset_clears_all_per_run_flags() {
         trim_unwrapped_trailing_line_break: true,
         suppress_next_line_break: true,
         underscore_break_before_pre_break_line: true,
+        leading_underscore_break: true,
     };
     run.reset();
     assert_eq!(run, CurrentRunLifecycle::default());

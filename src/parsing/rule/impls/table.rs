@@ -1561,6 +1561,7 @@ fn wikidot_mid_list_table_swallow_target(
     }
     if has_li_close
         && had_nl_before_li_close
+        && enclosing_lists_closed == 0
         && raw_next_word.eq_ignore_ascii_case("li")
     {
         return None;
@@ -1578,6 +1579,13 @@ fn wikidot_mid_list_table_swallow_target(
                 if closing {
                     depth -= 1;
                     if depth == 0 {
+                        if had_nl_before_li_close
+                            && enclosing_lists_closed > 0
+                            && raw_next_word.eq_ignore_ascii_case("li")
+                            && source[end..].chars().any(|c| !c.is_whitespace())
+                        {
+                            return None;
+                        }
                         return Some((scan, end, enclosing_lists_closed));
                     }
                 } else {

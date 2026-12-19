@@ -3883,7 +3883,9 @@ fn try_consume_inner_with<'r, 't>(
                         parser.step()?;
                     }
                     if action == WikidotRowTailListCloseAction::JoinRows {
-                        elements.push(text!(li_close));
+                        if wikidot_current_explicit_list_is_scored(parser) {
+                            elements.push(text!(li_close));
+                        }
                         join_tail_list_close_row = true;
                     }
                     continue;
@@ -4084,11 +4086,27 @@ fn try_consume_inner_with<'r, 't>(
                             && parser.settings().layout.legacy()
                             && !cells.is_empty() =>
                     {
-                        if parser.current().token == Token::LineBreak
+                        let next_row_starts = parser.current().token == Token::LineBreak
                             && parser
                                 .look_ahead(0)
-                                .is_some_and(|token| is_table_column_token(token.token))
-                        {
+                                .is_some_and(|token| is_table_column_token(token.token));
+                        if join_tail_list_close_row && next_row_starts {
+                            push_cell(
+                                &mut cells,
+                                &mut elements,
+                                TableCellStart {
+                                    align: None,
+                                    header: false,
+                                    column_span: NonZeroU32::new(1).unwrap(),
+                                    literal_prefix: None,
+                                },
+                                &mut pending_inline_scopes,
+                            );
+                            parser.step()?;
+                            join_tail_list_close_row = false;
+                            continue 'row;
+                        }
+                        if next_row_starts {
                             parser.step()?;
                             break 'row;
                         }

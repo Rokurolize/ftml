@@ -100,6 +100,10 @@ pub(crate) const WIKIDOT_EMPTY_QUOTE_MARKER: &str = "data-ftml-empty-quote";
 /// unclosed blockquote levels. Stripped when rendered.
 pub(crate) const WIKIDOT_UNCLOSED_BLOCKQUOTE_MARKER: &str =
     "data-ftml-unclosed-blockquote";
+/// Marks a scored div whose body ends in an unscored explicit list crossed by
+/// a pipe-table row-tail close, which live leaves unclosed along with the
+/// list. Stripped when rendered.
+pub(crate) const WIKIDOT_UNCLOSED_DIV_MARKER: &str = "data-ftml-unclosed-div";
 /// Marks a renderer-synthesized tabview panel div rendered outside its
 /// navset (Wikidot cross-segment tabview split). The attribute value is the
 /// tabview panel index. Never emitted to output; the Wikidot HTML renderer

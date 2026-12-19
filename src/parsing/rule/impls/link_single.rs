@@ -1429,16 +1429,20 @@ fn wikidot_anchor_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> us
                 })
         })
     };
-    let adjacent_line_break = |from: usize, step: isize| {
-        let mut j = from as isize + step;
-        while j >= 0 && (j as usize) < tokens.len() {
-            let token = &tokens[j as usize];
-            if token.token != Token::Whitespace {
-                return token.token == Token::LineBreak;
-            }
-            j += step;
-        }
-        false
+    let adjacent_line_break_before = |index: usize| {
+        tokens
+            .iter()
+            .take(index)
+            .rev()
+            .find(|token| token.token != Token::Whitespace)
+            .is_some_and(|token| token.token == Token::LineBreak)
+    };
+    let adjacent_line_break_after = |index: usize| {
+        tokens
+            .iter()
+            .skip(index + 1)
+            .find(|token| token.token != Token::Whitespace)
+            .is_some_and(|token| token.token == Token::LineBreak)
     };
 
     let mut total = 0usize;
@@ -1457,8 +1461,8 @@ fn wikidot_anchor_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> us
         }
         if pair.scored
             && (body_has_break(pair)
-                || adjacent_line_break(pair.open, -1)
-                || adjacent_line_break(pair.close_end, 1))
+                || adjacent_line_break_before(pair.open)
+                || adjacent_line_break_after(pair.close_end))
         {
             continue;
         }
@@ -4223,9 +4227,7 @@ mod tests {
         );
         // A scored pair after the email counts toward the same index:
         // the counter totals qualifying pairs across the whole token
-        // stream, so the pair adds its two tokens wherever it sits,
-        // and with only whitespace behind its closer the forward
-        // line-break scan walks off the end of the stream.
+        // stream, so the pair adds its two tokens wherever it sits.
         assert_eq!(
             counter("[reader@example.org [[$w$]]]\n\n[[a_ href=\"#c\"]]L[[/a]]  "),
             7

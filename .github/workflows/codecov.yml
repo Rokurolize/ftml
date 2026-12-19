@@ -57,6 +57,10 @@ jobs:
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: cargo llvm-cov nextest --workspace --tests -E 'not test(super_linear_families)' --lcov --output-path lcov.info
 
+      - name: Generate Cobertura report from the same coverage data
+        run: cargo llvm-cov report --cobertura --output-path cobertura.xml
+
+
       - name: Classify the coverage upload
         id: codecov-classify
         env:
@@ -199,3 +203,77 @@ jobs:
             exit 1
           fi
           echo "Coverage upload confirmed: payload, uploader, and ingestion states all verified at the head SHA."
+
+      - name: Stage coverage artifacts and measurement receipt
+        if: ${{ !cancelled() }}
+        env:
+          UPLOADER_OUTCOME: ${{ steps.codecov-upload.outcome }}
+          UPLOADER_CONCLUSION: ${{ steps.codecov-upload.conclusion }}
+        run: |
+          python3 scripts/coverage_receipt.py stage \
+            --lane ftml-workspace \
+            --out coverage-artifacts \
+            --report lcov.info:lcov \
+            --report cobertura.xml:cobertura \
+            --checkout-sha "$(git rev-parse HEAD)" \
+            --event-sha "${{ github.sha }}" \
+            --base-sha "${{ github.event.pull_request.base.sha || github.event.before || '' }}" \
+            --pr-number "${{ github.event.pull_request.number || '' }}" \
+            --uploader-outcome "$UPLOADER_OUTCOME" \
+            --uploader-conclusion "$UPLOADER_CONCLUSION"
+
+      - name: Publish raw coverage artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-raw-ftml-workspace
+          path: coverage-artifacts/ftml-workspace
+          retention-days: 14
+          if-no-files-found: warn
+          overwrite: true
+
+  coverage-review:
+    name: Coverage review summary
+    needs: coverage
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download staged coverage receipts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: coverage-raw-*
+          path: coverage-receipts
+
+      - name: Build the coverage review summary
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/coverage_receipt.py review \
+            --receipts-root coverage-receipts \
+            --expected ftml-workspace \
+            --job-results "ftml-workspace=${{ needs.coverage.result }}" \
+            --repo "${{ github.repository }}" \
+            --checkout-sha "$(git rev-parse HEAD)" \
+            --event-sha "${{ github.sha }}" \
+            --pr-head-sha "${{ github.event.pull_request.head.sha || '' }}" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --out coverage-review/summary.md \
+            --wait-seconds 240
+
+      - name: Publish the coverage review summary
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-review
+          path: coverage-review/summary.md
+          retention-days: 30
+          if-no-files-found: warn
+          overwrite: true

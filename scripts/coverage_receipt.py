@@ -162,6 +162,16 @@ def parse_exclude(raw):
     return {"kind": raw[:first], "value": raw[first + 1:last], "reason": raw[last + 1:]}
 
 
+def nextest_default_filter(path):
+    try:
+        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    profile = data.get("profile", {}).get("default", {})
+    value = profile.get("default-filter")
+    return value if isinstance(value, str) and value else None
+
+
 def build_receipt(args, env):
     payload = load_event_payload(env)
     event_name = env.get("GITHUB_EVENT_NAME", "unknown")
@@ -183,6 +193,20 @@ def build_receipt(args, env):
         base_sha = before if before and before != ZERO_SHA else None
 
     exclusions = [parse_exclude(raw) for raw in args.exclude]
+    config_files = list(args.config_file)
+    nextest_config = getattr(args, "nextest_config", None)
+    if nextest_config:
+        default_filter = nextest_default_filter(nextest_config)
+        if default_filter:
+            exclusions.append(
+                {
+                    "kind": "test_selector",
+                    "value": default_filter,
+                    "reason": "Nextest default filter from .config/nextest.toml, applied in addition to the workflow selector",
+                }
+            )
+        if nextest_config not in config_files:
+            config_files.append(nextest_config)
     if args.report:
         report_path = Path(args.report)
         data = report_path.read_bytes()
@@ -241,7 +265,7 @@ def build_receipt(args, env):
             "generator_version": args.tool_version,
             "report_format": report_format,
             "runner_os": env.get("RUNNER_OS") or platform.system(),
-            "config_files": list(args.config_file),
+            "config_files": config_files,
         },
         "report": report,
         "coverage": coverage,
@@ -389,6 +413,7 @@ def main(argv=None):
     parser.add_argument("--tool")
     parser.add_argument("--tool-version")
     parser.add_argument("--config-file", action="append", default=[])
+    parser.add_argument("--nextest-config")
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--tests-run", type=int)
     parser.add_argument("--tests-passed", type=int)

@@ -1087,10 +1087,10 @@ fn wikidot_line_is_only_table_closes(line: &str) -> bool {
     let mut rest = line;
     let mut saw_close = false;
     while !rest.is_empty() {
-        let Some(inner) = rest.strip_prefix("[[/") else {
-            return false;
-        };
-        let Some(end) = inner.find("]]") else {
+        let Some((inner, end)) = rest
+            .strip_prefix("[[/")
+            .and_then(|inner| inner.find("]]").map(|end| (inner, end)))
+        else {
             return false;
         };
         let name = &inner[..end];

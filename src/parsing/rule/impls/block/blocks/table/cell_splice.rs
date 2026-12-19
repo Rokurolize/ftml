@@ -1425,3 +1425,84 @@ pub(super) fn unwrap_cell_paragraph_before_dissolved_break(
     elements.splice(0..0, contents);
     elements.insert(at, Element::LineBreak);
 }
+
+pub(super) fn resplice_demoted_row_cells<'t>(rows: &mut Vec<TableRow<'t>>) {
+    let mut idx = 0;
+    while idx < rows.len() {
+        let split = rows[idx]
+            .cells
+            .last()
+            .and_then(demoted_row_split);
+        if let Some((prefix, header, content)) = split {
+            if let Some(cell) = rows[idx].cells.last_mut() {
+                cell.elements = vec![Element::Text(Cow::Owned(prefix))];
+            }
+            let new_cell = TableCell {
+                header,
+                column_span: NonZeroU32::MIN,
+                align: None,
+                attributes: AttributeMap::new(),
+                elements: vec![Element::Text(Cow::Owned(content))],
+            };
+            rows.insert(
+                idx + 1,
+                TableRow {
+                    attributes: AttributeMap::new(),
+                    cells: vec![new_cell],
+                },
+            );
+        }
+        idx += 1;
+    }
+}
+
+fn demoted_row_split(cell: &TableCell<'_>) -> Option<(String, bool, String)> {
+    if cell.elements.is_empty()
+        || !cell
+            .elements
+            .iter()
+            .all(|element| matches!(element, Element::Text(_)))
+    {
+        return None;
+    }
+    let mut text = String::new();
+    for element in &cell.elements {
+        if let Element::Text(fragment) = element {
+            text.push_str(fragment);
+        }
+    }
+    let mut cursor = 0usize;
+    while let Some(rel) = find_ignore_ascii_case(&text[cursor..], "[[row") {
+        let pos = cursor + rel;
+        let after = pos + "[[row".len();
+        if !text[after..].starts_with("]]") {
+            cursor = after;
+            continue;
+        }
+        let prefix = &text[..pos];
+        if prefix.is_empty() {
+            return None;
+        }
+        let rest = text[after + 2..].trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+        let (header, content) =
+            if let Some(content) = strip_ascii_prefix_ignore_case(rest, "[[cell]]") {
+                (false, content)
+            } else if let Some(content) =
+                strip_ascii_prefix_ignore_case(rest, "[[hcell]]")
+            {
+                (true, content)
+            } else {
+                cursor = after;
+                continue;
+            };
+        if content.is_empty()
+            || find_ignore_ascii_case(content, "[[/cell]]").is_some()
+            || find_ignore_ascii_case(content, "[[/hcell]]").is_some()
+            || find_ignore_ascii_case(content, "[[/row]]").is_some()
+        {
+            return None;
+        }
+        return Some((prefix.to_owned(), header, content.to_owned()));
+    }
+    None
+}

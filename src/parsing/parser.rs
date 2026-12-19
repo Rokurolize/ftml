@@ -503,6 +503,9 @@ struct BlockBoundaryEjectionState<'t> {
     /// segment (Wikidot's cross-segment panel split).
     tabview_ejected: Cell<bool>,
     div_yielded_to_tab: Cell<bool>,
+    borrowed_table_cell_closers: Cell<usize>,
+    borrowed_table_row_closers: Cell<usize>,
+    borrowed_row_closer_for_cell: Cell<bool>,
     list_cut_by_cell_end: Cell<bool>,
     li_tail_transfer: Option<Element<'t>>,
     explicit_list_yield_tail: Cell<bool>,
@@ -3590,6 +3593,90 @@ impl<'r, 't> Parser<'r, 't> {
             .boundary_ejection
             .div_yielded_to_tab
             .get()
+    }
+
+    pub(crate) fn record_wikidot_borrowed_table_closers(
+        &self,
+        cells: usize,
+        rows: usize,
+    ) {
+        let cache = self.shared.store.cursor.borrow();
+        let state = &cache.boundary_ejection;
+        state
+            .borrowed_table_cell_closers
+            .set(state.borrowed_table_cell_closers.get() + cells);
+        state
+            .borrowed_table_row_closers
+            .set(state.borrowed_table_row_closers.get() + rows);
+    }
+
+    pub(crate) fn take_wikidot_borrowed_table_cell_closer(&self) -> bool {
+        let cache = self.shared.store.cursor.borrow();
+        let state = &cache.boundary_ejection;
+        let count = state.borrowed_table_cell_closers.get();
+        if count == 0 {
+            return false;
+        }
+        state.borrowed_table_cell_closers.set(count - 1);
+        true
+    }
+
+    pub(crate) fn take_wikidot_borrowed_table_row_closer(&self) -> bool {
+        let cache = self.shared.store.cursor.borrow();
+        let state = &cache.boundary_ejection;
+        let count = state.borrowed_table_row_closers.get();
+        if count == 0 {
+            return false;
+        }
+        state.borrowed_table_row_closers.set(count - 1);
+        true
+    }
+
+    pub(crate) fn clear_wikidot_borrowed_table_closers(&self) {
+        let cache = self.shared.store.cursor.borrow();
+        let state = &cache.boundary_ejection;
+        state.borrowed_table_cell_closers.set(0);
+        state.borrowed_table_row_closers.set(0);
+        state.borrowed_row_closer_for_cell.set(false);
+    }
+
+    pub(crate) fn set_wikidot_borrowed_row_closer_for_cell(&self) {
+        self.shared
+            .store
+            .cursor
+            .borrow()
+            .boundary_ejection
+            .borrowed_row_closer_for_cell
+            .set(true);
+    }
+
+    pub(crate) fn take_wikidot_borrowed_row_closer_for_cell(&self) -> bool {
+        let cache = self.shared.store.cursor.borrow();
+        let value = cache.boundary_ejection.borrowed_row_closer_for_cell.get();
+        cache
+            .boundary_ejection
+            .borrowed_row_closer_for_cell
+            .set(false);
+        value
+    }
+
+    pub(crate) fn wikidot_table_pair_nested_in_table(
+        &self,
+        head_byte: usize,
+        closer_byte: usize,
+    ) -> bool {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_block_pairs
+            .pairs()
+            .iter()
+            .any(|pair| {
+                pair.kind == block_pairs::WikidotBlockKind::Table
+                    && pair.head_byte < head_byte
+                    && pair.closer_byte > closer_byte
+            })
     }
 
     pub(crate) fn set_wikidot_list_cut_by_cell_end(&self) {

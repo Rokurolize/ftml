@@ -772,6 +772,101 @@ pub(super) fn split_nested_failed_table_trailing_gap(gap: &str) -> Option<(&str,
     Some((&gap[..split], &gap[split..]))
 }
 
+pub(super) fn straddle_tail_surplus_closers(
+    tail: &[Element<'_>],
+) -> Option<(usize, usize)> {
+    let text = concat_tail_text(tail)?;
+    let mut rest = text.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let mut cells = 0usize;
+    let mut rows = 0usize;
+    while !rest.is_empty() {
+        if let Some(after) = strip_ascii_prefix_ignore_case(rest, "[[/cell]]")
+            .or_else(|| strip_ascii_prefix_ignore_case(rest, "[[/hcell]]"))
+        {
+            cells += 1;
+            rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+        } else if let Some(after) = strip_ascii_prefix_ignore_case(rest, "[[/row]]") {
+            rows += 1;
+            rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+        } else {
+            return None;
+        }
+    }
+    if cells == 0 || rows == 0 {
+        return None;
+    }
+    Some((cells, rows))
+}
+
+pub(super) struct TrailingGapTableEjection {
+    pub(super) table_index: usize,
+    pub(super) head_offset: usize,
+    pub(super) post_text: Option<String>,
+}
+
+pub(super) fn trailing_gap_table_ejection(
+    gap: &str,
+    tail: &[Element<'_>],
+) -> Option<TrailingGapTableEjection> {
+    let (pre_gap, post_tail) = split_nested_failed_table_trailing_gap(gap)?;
+    let head_offset = super::find_table_opener_in_cell(pre_gap)?;
+    let table_index = tail
+        .iter()
+        .position(|element| matches!(element, Element::Table(_)))?;
+    let before = concat_tail_text(&tail[..table_index])?;
+    if before.trim_matches(WIKIDOT_ROW_TRIM_CHARS)
+        != gap[..head_offset].trim_matches(WIKIDOT_ROW_TRIM_CHARS)
+    {
+        return None;
+    }
+    let after = concat_tail_text(&tail[table_index + 1..])?;
+    if after.trim_matches(WIKIDOT_ROW_TRIM_CHARS)
+        != post_tail.trim_matches(WIKIDOT_ROW_TRIM_CHARS)
+    {
+        return None;
+    }
+    let post_core = strip_trailing_gap_closers(post_tail);
+    let post_text = if post_core.is_empty() {
+        None
+    } else if post_core.contains("[[") {
+        return None;
+    } else {
+        Some(post_core.to_owned())
+    };
+    Some(TrailingGapTableEjection {
+        table_index,
+        head_offset,
+        post_text,
+    })
+}
+
+fn concat_tail_text(tail: &[Element<'_>]) -> Option<String> {
+    let mut text = String::new();
+    for element in tail {
+        match element {
+            Element::Text(text) => text.push_str(text),
+            Element::LineBreak => text.push('\n'),
+            _ => return None,
+        }
+    }
+    Some(text)
+}
+
+fn strip_trailing_gap_closers(source: &str) -> &str {
+    let mut rest = source.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
+    loop {
+        if let Some(before) = strip_ascii_suffix_ignore_case(rest, "[[/row]]") {
+            rest = before.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+        } else if let Some(before) = strip_ascii_suffix_ignore_case(rest, "[[/cell]]")
+            .or_else(|| strip_ascii_suffix_ignore_case(rest, "[[/hcell]]"))
+        {
+            rest = before.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+        } else {
+            return rest;
+        }
+    }
+}
+
 /// REFCORR292 (#841): check whether `source` is a `[[/cell]]`/`[[/hcell]]`
 /// followed by optional whitespace and `[[/row]]`.
 pub(super) fn is_cell_row_closer_pair(source: &str) -> bool {

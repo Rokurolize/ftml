@@ -1168,9 +1168,7 @@ pub(super) fn wikidot_scored_table_tail_swallows_page_tail(
         return false;
     }
     let tail_line = rest[first_content..].trim_end();
-    !tail_line.is_empty()
-        && !tail_line.contains('\n')
-        && !tail_line.starts_with("[[")
+    !tail_line.is_empty() && !tail_line.contains('\n') && !tail_line.starts_with("[[")
 }
 
 pub(super) fn wikidot_explicit_list_crossed_explicit_table(

@@ -3521,17 +3521,16 @@ fn wikidot_lone_explicit_list_scan(
 }
 
 fn wikidot_lone_body_element_is_inline(element: &Element) -> bool {
-    !matches!(
-        element,
+    match element {
+        Element::Container(container) => container.ctype() != ContainerType::Paragraph,
         Element::List { .. }
-            | Element::DefinitionList(_)
-            | Element::Table(_)
-            | Element::TabView(_)
-            | Element::Collapsible(_)
-            | Element::FootnoteBlock { .. }
-            | Element::Container(container)
-                if container.ctype() == ContainerType::Paragraph
-    )
+        | Element::DefinitionList(_)
+        | Element::Table(_)
+        | Element::TabView(_)
+        | Element::Collapsible(_)
+        | Element::FootnoteBlock { .. } => false,
+        _ => true,
+    }
 }
 
 struct WikidotLoneFormation<'t> {

@@ -5577,7 +5577,8 @@ where
                 && !self.discarding_hidden_body()
                 && (!self.in_wikidot_literal_alias_body()
                     || (self.in_wikidot_scored_span_body()
-                        && !self.in_wikidot_scored_div_body()))
+                        && !self.in_wikidot_scored_div_body()
+                        && self.wikidot_li_opener_shares_list_line()))
             {
                 if self.in_wikidot_span_body() || self.in_wikidot_scored_span_body() {
                     let start = self.current().span.start;

@@ -603,6 +603,16 @@ impl Parser<'_, '_> {
         self.wikidot.scored_div_body_depth > 0
     }
 
+    pub(crate) fn wikidot_li_opener_shares_list_line(&self) -> bool {
+        let Some(li_start) = self.wikidot_li_collect_head() else {
+            return false;
+        };
+        let text = self.full_text().inner();
+        let line_start = text[..li_start].rfind('\n').map_or(0, |index| index + 1);
+        let prefix = text[line_start..li_start].to_ascii_lowercase();
+        prefix.contains("[[ol") || prefix.contains("[[ul")
+    }
+
     #[inline]
     pub(crate) fn in_wikidot_literal_triple_link(&self) -> bool {
         self.wikidot.literal_triple_link_depth > 0

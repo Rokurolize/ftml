@@ -63,5 +63,6 @@ jobs:
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
-          files: lcov.info
+          files: cov-v1-missing.lcov
+          disable_search: true
           fail_ci_if_error: false

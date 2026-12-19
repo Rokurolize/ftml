@@ -3730,42 +3730,41 @@ impl<'t> ParagraphStack<'t> {
         let literal_div_line = self.literal_div_run.line;
         let bare_block_end_run =
             self.wikidot && wikidot_bare_block_end_run(&self.current);
-        let lone_literal_div_close = self.wikidot && {
-            let mut end = self.current.len();
-            while end > 0 {
-                match &self.current[end - 1] {
-                    Element::LineBreak | Element::LineBreaks(_) => end -= 1,
-                    Element::Delayed(delayed) if delayed.is_suppression_seam() => {
-                        end -= 1
+        let lone_literal_div_close = self.wikidot
+            && {
+                let mut end = self.current.len();
+                while end > 0 {
+                    let element = &self.current[end - 1];
+                    let skip = matches!(
+                        element,
+                        Element::LineBreak | Element::LineBreaks(_)
+                    ) || matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam());
+                    if !skip {
+                        break;
                     }
-                    _ => break,
+                    end -= 1;
                 }
-            }
-            let mut start = end;
-            while start > 0 {
-                match &self.current[start - 1] {
-                    Element::Text(_) | Element::Raw(_) => start -= 1,
-                    _ => break,
+                let mut start = end;
+                while start > 0 {
+                    match &self.current[start - 1] {
+                        Element::Text(_) | Element::Raw(_) => start -= 1,
+                        _ => break,
+                    }
                 }
-            }
-            let joined: String = self.current[start..end]
-                .iter()
-                .map(|element| match element {
-                    Element::Text(text) => text.as_ref(),
-                    Element::Raw(raw) => raw.as_ref(),
-                    _ => "",
-                })
-                .collect();
-            start < end
+                let mut joined = String::new();
+                for element in &self.current[start..end] {
+                    if let Element::Text(text) | Element::Raw(text) = element {
+                        joined.push_str(text);
+                    }
+                }
+                start < end
                 && joined.trim().eq_ignore_ascii_case("[[/div]]")
-                && self.current[..start].iter().all(|element| match element {
-                    Element::Text(text) => text.trim().is_empty(),
-                    Element::Raw(raw) => raw.trim().is_empty(),
-                    Element::LineBreak | Element::LineBreaks(_) => true,
-                    Element::Delayed(delayed) => delayed.is_suppression_seam(),
-                    _ => false,
+                && self.current[..start].iter().all(|element| {
+                    matches!(element, Element::Text(text) | Element::Raw(text) if text.trim().is_empty())
+                        || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+                        || matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
                 })
-        };
+            };
         let unwrapped_after_block_line = self.current_run.unwrapped_after_block_line;
         let newline_separator =
             literal_div_line || unwrapped_after_block_line || bare_block_end_run;

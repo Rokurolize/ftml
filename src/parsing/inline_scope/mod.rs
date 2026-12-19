@@ -7718,6 +7718,20 @@ fn lower_block_or_container_in_sequence<'t, I>(
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph
         );
+        let quoted_table_span_close_tail = active.in_blockquote_children
+            && matches!(state.output.last(), Some(Element::Table(table)) if table.table_type == TableType::Simple)
+            && matches!(
+                &element,
+                Element::Container(container) if is_paragraph
+                    && matches!(
+                        container.elements(),
+                        [
+                            Element::Partial(PartialElement::InlineSpanClose(_)),
+                            Element::LineBreak | Element::LineBreaks(_),
+                            Element::Partial(PartialElement::InlineSpanClose(_)),
+                        ]
+                    )
+            );
         let mut skip_lower_children = false;
         if block_boundary {
             if !segment {
@@ -7918,6 +7932,18 @@ fn lower_block_or_container_in_sequence<'t, I>(
                 segment,
                 bib,
             );
+        }
+        if quoted_table_span_close_tail
+            && let Element::Container(paragraph) = &mut element
+        {
+            let children = paragraph.elements_mut();
+            while let [Element::Container(span)] = children.as_mut_slice()
+                && span.ctype() == ContainerType::Span
+                && !span.elements().is_empty()
+                && span.elements().iter().all(is_break_only_inline_tree)
+            {
+                *children = mem::take(span.elements_mut());
+            }
         }
         child_hoisted_trailing_space =
             root_parts.is_some() && active.hoisted_trailing_space_out;

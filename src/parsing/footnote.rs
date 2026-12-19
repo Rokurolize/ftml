@@ -1619,53 +1619,137 @@ fn trim_hoisted_before(elements: &mut Vec<Element<'_>>) {
     }
 }
 
-fn collect_unclosed_footnote_spans<'t>(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FootnoteInlineScopeKind {
+    Span,
+    Size,
+}
+
+impl FootnoteInlineScopeKind {
+    fn is_open<'t>(self, element: &Element<'t>) -> bool {
+        matches!(
+            (self, element),
+            (
+                FootnoteInlineScopeKind::Span,
+                Element::Partial(PartialElement::InlineSpanOpen(..)),
+            ) | (
+                FootnoteInlineScopeKind::Size,
+                Element::Partial(PartialElement::InlineSizeOpen(..)),
+            )
+        )
+    }
+
+    fn is_close<'t>(self, element: &Element<'t>) -> bool {
+        matches!(
+            (self, element),
+            (
+                FootnoteInlineScopeKind::Span,
+                Element::Partial(PartialElement::InlineSpanClose(_)),
+            ) | (
+                FootnoteInlineScopeKind::Size,
+                Element::Partial(PartialElement::InlineSizeClose(_)),
+            )
+        )
+    }
+
+    fn close_element<'t>(self) -> Element<'t> {
+        match self {
+            FootnoteInlineScopeKind::Span => Element::Partial(
+                PartialElement::InlineSpanClose(Cow::Borrowed("[[/span]]")),
+            ),
+            FootnoteInlineScopeKind::Size => Element::Partial(
+                PartialElement::InlineSizeClose(Cow::Borrowed("[[/size]]")),
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum FootnoteInlineScope<'t> {
+    Span(AttributeMap<'t>),
+    Size(Cow<'t, str>, Cow<'t, str>, Option<usize>),
+}
+
+impl<'t> FootnoteInlineScope<'t> {
+    fn into_open_element(self) -> Element<'t> {
+        match self {
+            FootnoteInlineScope::Span(attributes) => Element::Partial(
+                PartialElement::InlineSpanOpen(attributes, Cow::Borrowed(""), false),
+            ),
+            FootnoteInlineScope::Size(value, head, empty_raw_units) => Element::Partial(
+                PartialElement::InlineSizeOpen(value, head, empty_raw_units),
+            ),
+        }
+    }
+}
+
+fn collect_unclosed_footnote_inline_scopes<'t>(
     elements: &[Element<'t>],
     footnote_idx: usize,
-    unclosed: &mut Vec<(usize, AttributeMap<'t>)>,
+    unclosed: &mut Vec<(usize, FootnoteInlineScope<'t>)>,
+    kind: FootnoteInlineScopeKind,
 ) {
     for element in elements {
         match element {
-            Element::Partial(PartialElement::InlineSpanOpen(attrs, _, _)) => {
-                unclosed.push((footnote_idx, attrs.clone()));
+            Element::Partial(PartialElement::InlineSpanOpen(attrs, _, _))
+                if kind == FootnoteInlineScopeKind::Span =>
+            {
+                unclosed.push((footnote_idx, FootnoteInlineScope::Span(attrs.clone())));
             }
-            Element::Partial(PartialElement::InlineSpanClose(_)) => {
+            Element::Partial(PartialElement::InlineSizeOpen(
+                value,
+                head,
+                empty_raw_units,
+            )) if kind == FootnoteInlineScopeKind::Size => {
+                unclosed.push((
+                    footnote_idx,
+                    FootnoteInlineScope::Size(
+                        value.clone(),
+                        head.clone(),
+                        *empty_raw_units,
+                    ),
+                ));
+            }
+            partial if kind.is_close(partial) => {
                 if unclosed.last().is_some_and(|(idx, _)| *idx == footnote_idx) {
                     unclosed.pop();
                 }
             }
             Element::Container(container) => {
-                collect_unclosed_footnote_spans(
+                collect_unclosed_footnote_inline_scopes(
                     container.elements(),
                     footnote_idx,
                     unclosed,
+                    kind,
                 );
             }
             Element::WikidotBlockFrame(frame) => {
-                collect_unclosed_footnote_spans(&frame.children, footnote_idx, unclosed);
+                collect_unclosed_footnote_inline_scopes(
+                    &frame.children,
+                    footnote_idx,
+                    unclosed,
+                    kind,
+                );
             }
             _ => {}
         }
     }
 }
 
-fn find_first_unmatched_span_close_in_slice(
+fn find_first_unmatched_inline_close_in_slice(
     elements: &[Element<'_>],
     local_open_depth: &mut usize,
+    kind: FootnoteInlineScopeKind,
 ) -> Option<usize> {
     for (idx, element) in elements.iter().enumerate() {
-        match element {
-            Element::Partial(PartialElement::InlineSpanOpen(..)) => {
-                *local_open_depth += 1;
+        if kind.is_open(element) {
+            *local_open_depth += 1;
+        } else if kind.is_close(element) {
+            if *local_open_depth > 0 {
+                *local_open_depth -= 1;
+            } else {
+                return Some(idx);
             }
-            Element::Partial(PartialElement::InlineSpanClose(_)) => {
-                if *local_open_depth > 0 {
-                    *local_open_depth -= 1;
-                } else {
-                    return Some(idx);
-                }
-            }
-            _ => {}
         }
     }
     None
@@ -1703,16 +1787,17 @@ fn element_contains_footnoteblock(element: &Element<'_>) -> bool {
     }
 }
 
-/// Pair unclosed `[[span]]` openers inside footnotes with trailing unmatched
-/// `[[/span]]` closers appearing after `[[footnoteblock]]`, mirroring live
-/// Wikidot where `Footnoteblock` splices footnote bodies before `Span` runs.
-pub(crate) fn resolve_wikidot_footnote_trailing_spans<'t>(
+/// Pair unclosed inline-scope openers inside footnotes with trailing unmatched
+/// closers appearing after `[[footnoteblock]]`, mirroring live Wikidot where
+/// `Footnoteblock` splices footnote bodies before inline scopes run.
+fn resolve_wikidot_footnote_trailing_inline_scopes<'t>(
     elements: &mut Vec<Element<'t>>,
     footnotes: &mut [Vec<Element<'t>>],
+    kind: FootnoteInlineScopeKind,
 ) {
     let mut unclosed = Vec::new();
     for (idx, footnote) in footnotes.iter().enumerate() {
-        collect_unclosed_footnote_spans(footnote, idx, &mut unclosed);
+        collect_unclosed_footnote_inline_scopes(footnote, idx, &mut unclosed, kind);
     }
     if unclosed.is_empty() {
         return;
@@ -1724,82 +1809,77 @@ pub(crate) fn resolve_wikidot_footnote_trailing_spans<'t>(
     let mut local_open_depth = 0usize;
     let mut idx = fnb_idx + 1;
     while idx < elements.len() && !unclosed.is_empty() {
-        match &mut elements[idx] {
-            Element::Partial(PartialElement::InlineSpanOpen(..)) => {
-                local_open_depth += 1;
-                idx += 1;
-            }
-            Element::Partial(PartialElement::InlineSpanClose(_))
-                if local_open_depth > 0 =>
-            {
+        if kind.is_open(&elements[idx]) {
+            local_open_depth += 1;
+            idx += 1;
+            continue;
+        }
+        if kind.is_close(&elements[idx]) {
+            if local_open_depth > 0 {
                 local_open_depth -= 1;
                 idx += 1;
+                continue;
             }
-            Element::Partial(PartialElement::InlineSpanClose(_)) => {
-                let (footnote_idx, attrs) = unclosed.pop().unwrap();
-                footnotes[footnote_idx].push(Element::Partial(
-                    PartialElement::InlineSpanClose(Cow::Borrowed("[[/span]]")),
-                ));
-                if idx == fnb_idx + 1 {
+            let (footnote_idx, scope) = unclosed.pop().unwrap();
+            footnotes[footnote_idx].push(kind.close_element());
+            if idx == fnb_idx + 1 {
+                elements.remove(idx);
+            } else {
+                elements.insert(fnb_idx + 1, scope.into_open_element());
+                idx += 2;
+            }
+            continue;
+        }
+        if let Element::Container(container) = &mut elements[idx]
+            && container.ctype() == ContainerType::Paragraph
+            && let Some(close_pos) = find_first_unmatched_inline_close_in_slice(
+                container.elements(),
+                &mut local_open_depth,
+                kind,
+            )
+        {
+            let (footnote_idx, scope) = unclosed.pop().unwrap();
+            footnotes[footnote_idx].push(kind.close_element());
+            if idx == fnb_idx + 1 && close_pos == 0 {
+                container.elements_mut().remove(0);
+                if container.elements().is_empty() {
                     elements.remove(idx);
-                } else {
-                    elements.insert(
-                        fnb_idx + 1,
-                        Element::Partial(PartialElement::InlineSpanOpen(
-                            attrs,
-                            Cow::Borrowed(""),
-                            false,
-                        )),
-                    );
-                    idx += 2;
-                }
-            }
-            Element::Container(container)
-                if container.ctype() == ContainerType::Paragraph =>
-            {
-                if let Some(close_pos) = find_first_unmatched_span_close_in_slice(
-                    container.elements(),
-                    &mut local_open_depth,
-                ) {
-                    let (footnote_idx, attrs) = unclosed.pop().unwrap();
-                    footnotes[footnote_idx].push(Element::Partial(
-                        PartialElement::InlineSpanClose(Cow::Borrowed("[[/span]]")),
-                    ));
-                    if idx == fnb_idx + 1 && close_pos == 0 {
-                        container.elements_mut().remove(0);
-                        if container.elements().is_empty() {
-                            elements.remove(idx);
-                            continue;
-                        }
-                    } else if idx == fnb_idx + 1 {
-                        container.elements_mut().insert(
-                            0,
-                            Element::Partial(PartialElement::InlineSpanOpen(
-                                attrs,
-                                Cow::Borrowed(""),
-                                false,
-                            )),
-                        );
-                    } else {
-                        elements.insert(
-                            fnb_idx + 1,
-                            Element::Partial(PartialElement::InlineSpanOpen(
-                                attrs,
-                                Cow::Borrowed(""),
-                                false,
-                            )),
-                        );
-                        idx += 1;
-                    }
                     continue;
                 }
+            } else if idx == fnb_idx + 1 {
+                container
+                    .elements_mut()
+                    .insert(0, scope.into_open_element());
+            } else {
+                elements.insert(fnb_idx + 1, scope.into_open_element());
                 idx += 1;
             }
-            _ => {
-                idx += 1;
-            }
+            continue;
         }
+        idx += 1;
     }
+}
+
+pub(crate) fn resolve_wikidot_footnote_trailing_spans<'t>(
+    elements: &mut Vec<Element<'t>>,
+    footnotes: &mut [Vec<Element<'t>>],
+) {
+    resolve_wikidot_footnote_trailing_inline_scopes(
+        elements,
+        footnotes,
+        FootnoteInlineScopeKind::Span,
+    );
+}
+
+pub(crate) fn resolve_wikidot_footnote_trailing_sizes<'t>(
+    elements: &mut Vec<Element<'t>>,
+    footnotes: &mut [Vec<Element<'t>>],
+) {
+    resolve_wikidot_footnote_trailing_inline_scopes(
+        elements,
+        footnotes,
+        FootnoteInlineScopeKind::Size,
+    );
 }
 
 #[cfg(all(test, feature = "html"))]

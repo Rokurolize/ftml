@@ -1055,6 +1055,25 @@ fn truncate_text_run<'t>(run: Vec<Element<'t>>, cut: usize) -> Vec<Element<'t>> 
     kept
 }
 
+fn splice_trailing_closer_pair<'t>(
+    elements: &mut Vec<Element<'t>>,
+    run_start: usize,
+    table_idx: usize,
+    children: Vec<Element<'t>>,
+    text: &str,
+) -> Option<()> {
+    let (cut, pair_text) = trailing_closer_pair_cut(text)?;
+    let run: Vec<Element<'t>> = elements.splice(run_start..table_idx, []).collect();
+    let kept = truncate_text_run(run, cut);
+    let kept_len = kept.len();
+    elements.splice(run_start..run_start, kept);
+    let new_table_idx = run_start + kept_len;
+    elements.remove(new_table_idx + 1);
+    elements.extend(children);
+    elements.push(Element::Text(Cow::Owned(pair_text)));
+    Some(())
+}
+
 pub(super) fn repair_nested_table_foster_trailing_closers<'t>(
     elements: &mut Vec<Element<'t>>,
 ) {
@@ -1095,16 +1114,7 @@ pub(super) fn repair_nested_table_foster_trailing_closers<'t>(
     for element in &elements[run_start..table_idx] {
         text.push_str(&straddle_tail_text(element).expect("run elements are text"));
     }
-    if let Some((cut, pair_text)) = trailing_closer_pair_cut(&text) {
-        let run: Vec<Element<'t>> = elements.splice(run_start..table_idx, []).collect();
-        let kept = truncate_text_run(run, cut);
-        let kept_len = kept.len();
-        elements.splice(run_start..run_start, kept);
-        let new_table_idx = run_start + kept_len;
-        elements.remove(new_table_idx + 1);
-        elements.extend(children);
-        elements.push(Element::Text(Cow::Owned(pair_text)));
-    }
+    let _ = splice_trailing_closer_pair(elements, run_start, table_idx, children, &text);
 }
 
 pub(super) fn append_nested_table_stray_outer_closer<'t>(

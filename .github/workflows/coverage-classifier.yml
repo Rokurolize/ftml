@@ -1,0 +1,99 @@
+name: Coverage classification
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+  schedule:
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: coverage-classifier-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  coverage-classification:
+    name: Coverage classification
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the trusted classifier source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - name: Check out the pull-request head as policy data
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+
+      - name: Select the classifier source
+        id: source
+        run: |
+          source_dir="trusted"
+          if [ ! -f trusted/scripts/coverage_change_classifier.py ]; then
+            source_dir="head"
+            echo "The trusted base does not carry the classifier yet; using the change head as a bootstrap source."
+          fi
+          echo "dir=$source_dir" >> "$GITHUB_OUTPUT"
+
+      - name: Run classifier unit tests
+        working-directory: ${{ steps.source.outputs.dir }}
+        run: python3 -m unittest scripts/coverage_change_classifier_test.py
+
+      - name: Collect the change set
+        id: changes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[] | if .status == "renamed" or .status == "copied" then [.status, .previous_filename, .filename] else [.status, .filename] end | @tsv' > /tmp/changes.tsv
+            echo "file=/tmp/changes.tsv" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT_NAME" = "push" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/compare/${PUSH_BEFORE}...${PUSH_AFTER}" --paginate --jq '.files[] | if .status == "renamed" or .status == "copied" then [.status, .previous_filename, .filename] else [.status, .filename] end | @tsv' > /tmp/changes.tsv
+            echo "file=/tmp/changes.tsv" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Classify the change
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          CHANGES_FILE: ${{ steps.changes.outputs.file }}
+          SOURCE_DIR: ${{ steps.source.outputs.dir }}
+        run: |
+          policy_root="$SOURCE_DIR"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            policy_root="head"
+          fi
+          arguments=(classify --config "$SOURCE_DIR/scripts/coverage_change_classifier.json" --event "$EVENT_NAME" --policy-root "$policy_root" --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" --out classification.json)
+          if [ -n "$CHANGES_FILE" ]; then
+            arguments+=(--changes-file "$CHANGES_FILE")
+          fi
+          python3 "$SOURCE_DIR/scripts/coverage_change_classifier.py" "${arguments[@]}"
+
+      - name: Publish the classification record
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-classification-${{ github.sha }}
+          path: classification.json
+          if-no-files-found: ignore
+          retention-days: 30

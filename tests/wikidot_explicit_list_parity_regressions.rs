@@ -526,3 +526,84 @@ fn refcorr365_scored_table_tail_swallow_stays_within_the_owning_list() {
         "<ul>\n<li style=\"list-style: none\">[[li]]x<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>h</td>\n</tr>\n</table></li>\n</ul><h1 id=\"toc0\"><span>Heading</span></h1>",
     );
 }
+
+#[test]
+fn refcorr365_dw18_scored_item_head_keeps_page_tail_after_pipe_table() {
+    let html = render_wikidot(
+        "[[ul_]]x\n|| x ||\n[[li_]]y[[/li]][[/ul]]\n\n[reader@example.org [[$st$]]]",
+    );
+    assert!(
+        html.contains("<span class=\"wiki-email\">gro.elpmaxe|redaer#"),
+        "{html}"
+    );
+}
+
+#[test]
+fn refcorr363_scored_span_item_blank_line_splits_last_paragraph() {
+    assert_eq!(
+        render_wikidot(
+            "[[span_]]\n[[ol_]][[li]]a\n\nb[[/li]][[/ol]]\n[[/span]]\n\n[reader@example.org [[$leadB$]]]",
+        ),
+        "<ol>\n<li><span>a<br />\n<br /></span>\n<p><span>b</span></p>\n</li>\n</ol><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span>",
+    );
+}
+
+#[test]
+fn refcorr365_mid_list_table_tail_keeps_enclosing_sibling() {
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]outer1\n[[ul]]\n[[li]]inner\n|| 1 || 2 ||\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
+        ),
+        "<ul>\n<li>outer1<br />\n\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}32\u{fffd}</span>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]outer1\n[[ul]]\n[[li]]inner\n|| z ||\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
+        ),
+        "<ul>\n<li>outer1<br />\n\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}12\u{fffd}</span>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]outer1\n[[ul]]\n[[li]]inner\n|| z ||\n\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
+        ),
+        "<ul>\n<li>outer1<br />\n\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}12\u{fffd}</span>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]outer1\n[[ul_]]\n[[li]]inner\n|| z ||\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
+        ),
+        "<ul>\n<li>outer1\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}12\u{fffd}</span>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]outer1\n[[ul_]]\n[[li]]inner\n|| z ||\n\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
+        ),
+        "<ul>\n<li>outer1\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}12\u{fffd}</span>",
+    );
+}
+
+#[test]
+fn refcorr352_crossed_bold_head_wraps_before_code_or_math_item() {
+    assert_eq!(
+        render_wikidot(
+            "**[[ul]]\n[[li]]\nalpha\n\n[[code]]\nbody\n[[/code]]\n[[/li]]\n[[/ul]]**",
+        ),
+        "<p>**</p><ul>\n<li>alpha<div class=\"code\">\n<pre><code>body</code></pre></div><br /></li>\n</ul>\n**",
+    );
+    assert_eq!(
+        render_wikidot(
+            "**[[ul]]\n[[li]]\nalpha\n\n[[math]]\nbody\n[[/math]]\n[[/li]]\n[[/ul]]**",
+        ),
+        "<p>**</p><ul>\n<li>alpha<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} body \\end{equation}</div></li>\n</ul>\n**",
+    );
+}
+
+#[test]
+fn refcorr363_size_item_paragraphs_have_no_break_only_span_between() {
+    assert_eq!(
+        render_wikidot(
+            "[[size 115%]]\n[[ol_]]\n[[li]]a\n\nb\n\nc[[/li]]\n[[/ol]]\n[[/size]]\n\n[reader@example.org [[$scopeL$]]]",
+        ),
+        "<ol>\n<li><span style=\"font-size:115%;\">a<br />\n<br /></span>\n<p><span style=\"font-size:115%;\">b</span></p>\n\n<p><span style=\"font-size:115%;\">c</span></p>\n</li>\n</ol><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}51\u{fffd}</span></p>",
+    );
+}

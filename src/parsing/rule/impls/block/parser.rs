@@ -2239,7 +2239,7 @@ where
     /// sentinel was consumed.
     pub(crate) fn take_wikidot_crossed_close_sentinel(
         &mut self,
-    ) -> Result<Option<crate::preproc::WikidotCrossedCloseSentinel>, ParseError> {
+    ) -> Result<Option<crate::preproc::WikidotCrossedCloseSentinel<'t>>, ParseError> {
         if !self.settings().layout.legacy() || self.current().token != Token::LeftComment
         {
             return Ok(None);
@@ -2250,6 +2250,9 @@ where
             Err(_) => return Ok(None),
         };
         let kind = match &self.full_text().inner()[range] {
+            crate::preproc::WIKIDOT_CROSSED_BARE_TAIL_SENTINEL => {
+                crate::preproc::WikidotCrossedCloseSentinel::Bare
+            }
             crate::preproc::WIKIDOT_CROSSED_LIST_BREAK_SENTINEL => {
                 crate::preproc::WikidotCrossedCloseSentinel::Break
             }
@@ -2259,7 +2262,20 @@ where
             crate::preproc::WIKIDOT_CROSSED_OL_OPEN_SENTINEL => {
                 crate::preproc::WikidotCrossedCloseSentinel::OlOpen
             }
-            _ => return Ok(None),
+            marker => {
+                let Some(name) = marker
+                    .strip_prefix(crate::preproc::WIKIDOT_CROSSED_BARE_CELL_PREFIX)
+                    .and_then(|name| name.strip_suffix("--]"))
+                    .filter(|name| {
+                        ["cell", "hcell"]
+                            .iter()
+                            .any(|cell| name.eq_ignore_ascii_case(cell))
+                    })
+                else {
+                    return Ok(None);
+                };
+                crate::preproc::WikidotCrossedCloseSentinel::BareCell(name)
+            }
         };
         if candidate.current().token == Token::LineBreak {
             candidate.step()?;
@@ -3937,6 +3953,7 @@ where
         let mut tail_terminator: Option<usize> = None;
         let mut tail_region_end: Option<usize> = None;
         let mut tail_has_content = false;
+        let mut tail_blank_before_list_close = false;
 
         macro_rules! pop_through {
             ($index:expr) => {{
@@ -4067,6 +4084,9 @@ where
                     Token::ParagraphBreak => {
                         if tail_pending_list && tail_list_close.is_some() {
                             tail_br_blanks.push(pos);
+                        }
+                        if tail_list_close.is_none() && !tail_has_content {
+                            tail_blank_before_list_close = true;
                         }
                         if scan.step().is_err() {
                             break;
@@ -4342,10 +4362,16 @@ where
                                     stack_kind == frame
                                 }
                             };
-                            if let Some(index) =
-                                stack.iter().rposition(|(stack_kind, _, _)| {
-                                    frame_matches(*stack_kind)
-                                })
+                            let pair_head_before_region =
+                                matches!(frame, CrossFrame::Coll)
+                                    && self
+                                        .wikidot_block_pair_at_closer_byte(close_pos)
+                                        .is_some_and(|pair| pair.head_byte < scan_start);
+                            if !pair_head_before_region
+                                && let Some(index) =
+                                    stack.iter().rposition(|(stack_kind, _, _)| {
+                                        frame_matches(*stack_kind)
+                                    })
                             {
                                 let open_byte = stack[index].1;
                                 let crossed = li_events
@@ -4469,6 +4495,7 @@ where
                     tail_br_blanks,
                     tail_terminator,
                     tail_has_content,
+                    tail_blank_before_list_close,
                 });
             return;
         }
@@ -4487,6 +4514,7 @@ where
                 tail_br_blanks: Vec::new(),
                 tail_terminator: None,
                 tail_has_content: false,
+                tail_blank_before_list_close: false,
             });
     }
 
@@ -4740,6 +4768,16 @@ where
             .wikidot_li_cross_scan
             .as_ref()
             .is_some_and(|scan| scan.tail_has_content)
+    }
+
+    pub(crate) fn wikidot_li_cross_tail_blank_before_list_close(&self) -> bool {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_li_cross_scan
+            .as_ref()
+            .is_some_and(|scan| scan.tail_blank_before_list_close)
     }
 
     pub(crate) fn wikidot_li_cross_clear(&self) {
@@ -5373,12 +5411,13 @@ where
     pub(crate) fn get_wikidot_li_body_segments(
         &mut self,
         block_rule: &BlockRule,
+        row_tail: Option<super::blocks::WikidotListRowTail>,
     ) -> ParseResult<'r, 't, Vec<Vec<Element<'t>>>> {
         self.push_body_end_boundary(
             block_rule_end_names(block_rule, self.settings().layout.legacy()),
             block_rule.kind == BlockKind::Footnote,
         );
-        let result = self.consume_wikidot_li_body_segments(block_rule);
+        let result = self.consume_wikidot_li_body_segments(block_rule, row_tail);
         self.pop_body_end_boundary();
         result
     }
@@ -5442,12 +5481,14 @@ where
     fn consume_wikidot_li_body_segments(
         &mut self,
         block_rule: &BlockRule,
+        row_tail: Option<super::blocks::WikidotListRowTail>,
     ) -> ParseResult<'r, 't, Vec<Vec<Element<'t>>>> {
         let mut segments: Vec<Vec<Element<'t>>> = vec![Vec::new()];
         let mut all_errors = Vec::new();
         let mut paragraph_safe = true;
         let mut first = true;
         let span_depth_at_start = self.wikidot_span_body_depth();
+        let scored_span_depth_at_start = self.wikidot_scored_span_body_depth();
 
         loop {
             if block_rule.is_list_item()
@@ -5604,9 +5645,12 @@ where
 
             if self.current().token == Token::ParagraphBreak
                 && !self.discarding_hidden_body()
-                && !self.in_wikidot_literal_alias_body()
+                && (!self.in_wikidot_literal_alias_body()
+                    || (self.in_wikidot_scored_span_body()
+                        && !self.in_wikidot_scored_div_body()
+                        && self.wikidot_li_opener_shares_list_line()))
             {
-                if self.in_wikidot_span_body() {
+                if self.in_wikidot_span_body() || self.in_wikidot_scored_span_body() {
                     let start = self.current().span.start;
                     let end = self.current().span.end;
                     let text = self.full_text().inner();
@@ -5630,8 +5674,12 @@ where
                             _ => index += 1,
                         }
                     }
-                    let ancestor_span =
-                        self.wikidot_span_body_depth() == span_depth_at_start;
+                    let ancestor_span = if self.in_wikidot_scored_span_body() {
+                        self.wikidot_scored_span_body_depth()
+                            == scored_span_depth_at_start
+                    } else {
+                        self.wikidot_span_body_depth() == span_depth_at_start
+                    };
                     let trailing_blank = self.wikidot_li_blank_is_trailing(block_rule);
                     let segment = segments
                         .last_mut()
@@ -5924,6 +5972,14 @@ where
                 Ok(consumed) => {
                     self.take_wikidot_mixed_paragraph_ownership();
                     let elements = consumed.chain(&mut all_errors, &mut paragraph_safe);
+                    if let Some(tail) = row_tail
+                        && self.current().span.start == tail.row_end
+                        && matches!(elements.as_ref().last(), Some(Element::Table(table)) if table.table_type == crate::tree::TableType::Simple)
+                    {
+                        while self.current().span.start < tail.discard_until {
+                            self.step()?;
+                        }
+                    }
                     segments
                         .last_mut()
                         .expect("segments always has a current segment")

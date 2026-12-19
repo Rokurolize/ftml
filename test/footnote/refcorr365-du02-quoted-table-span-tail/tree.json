@@ -1,0 +1,154 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "span",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "container",
+                                    "data": {
+                                        "type": "note",
+                                        "attributes": {},
+                                        "elements": [
+                                            {
+                                                "element": "text",
+                                                "data": "n"
+                                            },
+                                            {
+                                                "element": "footnote",
+                                                "data": 1
+                                            }
+                                        ]
+                                    }
+                                },
+                                {
+                                    "element": "line-break"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "footnote-block",
+            "data": {
+                "title": null,
+                "hide": false
+            }
+        }
+    ],
+    "footnotes": [
+        [
+            {
+                "element": "container",
+                "data": {
+                    "type": "span",
+                    "attributes": {},
+                    "elements": [
+                        {
+                            "element": "list",
+                            "data": {
+                                "type": "bullet",
+                                "attributes": {},
+                                "items": [
+                                    {
+                                        "item-type": "elements",
+                                        "attributes": {},
+                                        "elements": [
+                                            {
+                                                "element": "container",
+                                                "data": {
+                                                    "type": "blockquote",
+                                                    "attributes": {},
+                                                    "elements": [
+                                                        {
+                                                            "element": "container",
+                                                            "data": {
+                                                                "type": "span",
+                                                                "attributes": {},
+                                                                "elements": [
+                                                                    {
+                                                                        "element": "container",
+                                                                        "data": {
+                                                                            "type": "blockquote",
+                                                                            "attributes": {},
+                                                                            "elements": [
+                                                                                {
+                                                                                    "element": "container",
+                                                                                    "data": {
+                                                                                        "type": "span",
+                                                                                        "attributes": {},
+                                                                                        "elements": [
+                                                                                            {
+                                                                                                "element": "container",
+                                                                                                "data": {
+                                                                                                    "type": "blockquote",
+                                                                                                    "attributes": {},
+                                                                                                    "elements": [
+                                                                                                        {
+                                                                                                            "element": "table",
+                                                                                                            "data": {
+                                                                                                                "type": "simple",
+                                                                                                                "attributes": {},
+                                                                                                                "rows": [
+                                                                                                                    {
+                                                                                                                        "attributes": {},
+                                                                                                                        "cells": [
+                                                                                                                            {
+                                                                                                                                "header": false,
+                                                                                                                                "column-span": 1,
+                                                                                                                                "align": null,
+                                                                                                                                "attributes": {},
+                                                                                                                                "elements": [
+                                                                                                                                    {
+                                                                                                                                        "element": "text",
+                                                                                                                                        "data": "c"
+                                                                                                                                    }
+                                                                                                                                ]
+                                                                                                                            }
+                                                                                                                        ]
+                                                                                                                    }
+                                                                                                                ]
+                                                                                                            }
+                                                                                                        },
+                                                                                                        {
+                                                                                                            "element": "line-break"
+                                                                                                        }
+                                                                                                    ]
+                                                                                                }
+                                                                                            }
+                                                                                        ]
+                                                                                    }
+                                                                                }
+                                                                            ]
+                                                                        }
+                                                                    }
+                                                                ]
+                                                            }
+                                                        }
+                                                    ]
+                                                }
+                                            }
+                                        ]
+                                    }
+                                ]
+                            }
+                        },
+                        {
+                            "element": "line-break"
+                        }
+                    ]
+                }
+            }
+        ]
+    ]
+}

@@ -41,6 +41,71 @@ fn wikidot_literal_div_line_text(text: &str) -> bool {
     lower.contains("[[div") && lower.contains("[[/div]]")
 }
 
+fn wikidot_bare_block_end_run(elements: &[Element<'_>]) -> bool {
+    let mut joined = String::new();
+    for element in elements {
+        match element {
+            Element::Text(text) => joined.push_str(text),
+            Element::Delayed(delayed) if delayed.is_suppression_seam() => {}
+            _ => return false,
+        }
+        if joined.len() > 40 {
+            return false;
+        }
+    }
+    let trimmed = joined.trim();
+    let Some(inner) = trimmed
+        .strip_prefix("[[/")
+        .and_then(|rest| rest.strip_suffix("]]"))
+    else {
+        return false;
+    };
+    !inner.is_empty()
+        && inner
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+pub(crate) fn wikidot_run_is_lone_literal_div_close(run: &[Element<'_>]) -> bool {
+    let mut end = run.len();
+    while end > 0 {
+        let element = &run[end - 1];
+        if matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            || matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
+        {
+            end -= 1;
+        } else {
+            break;
+        }
+    }
+    let mut start = end;
+    while start > 0 {
+        if matches!(run[start - 1], Element::Text(_) | Element::Raw(_)) {
+            start -= 1;
+        } else {
+            break;
+        }
+    }
+    let mut joined = String::new();
+    for element in &run[..end] {
+        if let Element::Text(text) | Element::Raw(text) = element {
+            joined.push_str(text);
+        }
+    }
+    if start == end || !joined.trim().eq_ignore_ascii_case("[[/div]]") {
+        return false;
+    }
+    for element in &run[..start] {
+        let inert = matches!(element, Element::Text(text) | Element::Raw(text) if text.trim().is_empty())
+            || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            || matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam());
+        if !inert {
+            return false;
+        }
+    }
+    true
+}
+
 fn wikidot_empty_raw_projection(elements: &[Element<'_>]) -> bool {
     let mut saw_owner = false;
     for element in elements {
@@ -600,6 +665,49 @@ impl<'t> ParagraphStack<'t> {
             })
     }
 
+    /// A run holding only inline-scope opens (span/size/anchor) and
+    /// breaks before a scored explicit list is consumed by the list:
+    /// live allocates no paragraph for the empty scope lead
+    /// (refcorr363 cz30), while the scope itself still applies inside
+    /// the list items. Returns true when the run was consumed.
+    pub(crate) fn drop_wikidot_scored_empty_scope_lead(&mut self) -> bool {
+        if !self.wikidot || self.paragraph_break_since_element {
+            return false;
+        }
+        let mut saw_open = false;
+        for element in &self.current {
+            match element {
+                Element::Partial(
+                    PartialElement::InlineSizeOpen(..)
+                    | PartialElement::InlineSpanOpen(..)
+                    | PartialElement::InlineAnchorOpen(..),
+                ) => {
+                    saw_open = true;
+                }
+                Element::Text(text)
+                    if text.bytes().all(|b| {
+                        matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c)
+                    }) => {}
+                Element::LineBreak | Element::LineBreaks(_) => {}
+                _ => return false,
+            }
+        }
+        if !saw_open {
+            return false;
+        }
+        self.current.retain(|element| {
+            matches!(
+                element,
+                Element::Partial(
+                    PartialElement::InlineSizeOpen(..)
+                        | PartialElement::InlineSpanOpen(..)
+                        | PartialElement::InlineAnchorOpen(..),
+                )
+            )
+        });
+        true
+    }
+
     pub(crate) fn mark_wikidot_scored_explicit_list_lead(&mut self) {
         if !self.wikidot {
             return;
@@ -616,6 +724,18 @@ impl<'t> ParagraphStack<'t> {
                 return;
             }
             if Self::wikidot_elements_are_only_anchor_open(&self.current, false) {
+                return;
+            }
+            if self.current.iter().any(|element| {
+                matches!(
+                    element,
+                    Element::Partial(
+                        PartialElement::InlineSpanOpen(..)
+                            | PartialElement::InlineSizeOpen(..)
+                            | PartialElement::InlineAnchorOpen(..)
+                    )
+                )
+            }) {
                 return;
             }
             if !self.current_run.unwrapped {
@@ -1713,6 +1833,11 @@ impl<'t> ParagraphStack<'t> {
     #[inline]
     pub(crate) fn suppress_wikidot_explicit_pre_dissolve(&mut self) {
         self.explicit_pre.suppress();
+    }
+
+    #[inline]
+    pub(crate) fn clear_wikidot_explicit_pre_suppression(&mut self) {
+        self.explicit_pre.clear_suppression();
     }
 
     /// Marks this gather as the page-root gather: only there does live
@@ -3703,7 +3828,13 @@ impl<'t> ParagraphStack<'t> {
         }
         let unwrapped = self.current_run.unwrapped && !self.current.is_empty();
         let literal_div_line = self.literal_div_run.line;
+        let bare_block_end_run =
+            self.wikidot && wikidot_bare_block_end_run(&self.current);
+        let lone_literal_div_close =
+            self.wikidot && wikidot_run_is_lone_literal_div_close(&self.current);
         let unwrapped_after_block_line = self.current_run.unwrapped_after_block_line;
+        let newline_separator =
+            literal_div_line || unwrapped_after_block_line || bare_block_end_run;
         let footnote_joined_math_break = self.current_run.footnote_joined_math_break;
         let complete_raw_run_after_block = self.current_run.complete_raw_run_after_block;
         let last_is_aligned_image = match self.finished.last() {
@@ -3740,7 +3871,7 @@ impl<'t> ParagraphStack<'t> {
             );
         if unwrapped && !complete_raw_run_after_block && !footnote_joined_math_break {
             self.finished
-                .push(if literal_div_line || unwrapped_after_block_line {
+                .push(if newline_separator || lone_literal_div_close {
                     text!("\n")
                 } else {
                     text!(" ")

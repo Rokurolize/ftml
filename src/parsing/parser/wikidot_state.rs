@@ -594,6 +594,25 @@ impl Parser<'_, '_> {
     }
 
     #[inline]
+    pub(crate) fn wikidot_scored_span_body_depth(&self) -> u16 {
+        self.wikidot.scored_span_body_depth
+    }
+
+    #[inline]
+    pub(crate) fn in_wikidot_scored_div_body(&self) -> bool {
+        self.wikidot.scored_div_body_depth > 0
+    }
+
+    pub(crate) fn wikidot_li_opener_shares_list_line(&self) -> bool {
+        self.wikidot_li_collect_head().is_some_and(|li_start| {
+            let text = self.full_text().inner();
+            let line_start = text[..li_start].rfind('\n').map_or(0, |index| index + 1);
+            let prefix = text[line_start..li_start].to_ascii_lowercase();
+            prefix.contains("[[ol") || prefix.contains("[[ul")
+        })
+    }
+
+    #[inline]
     pub(crate) fn in_wikidot_literal_triple_link(&self) -> bool {
         self.wikidot.literal_triple_link_depth > 0
     }

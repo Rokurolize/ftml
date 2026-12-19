@@ -297,6 +297,26 @@ pub(super) fn wrap_wikidot_malformed_scored_items(
     }
 }
 
+fn wikidot_defline_groups(list_source: &str) -> Vec<usize> {
+    let mut groups = Vec::new();
+    let mut current = 0usize;
+    for line in list_source.split('\n') {
+        let trimmed = line.trim_matches([' ', '\t', '\r']);
+        if trimmed.is_empty() {
+            if current > 0 {
+                groups.push(current);
+                current = 0;
+            }
+        } else if trimmed.starts_with(':') && trimmed.contains(" : ") {
+            current += 1;
+        }
+    }
+    if current > 0 {
+        groups.push(current);
+    }
+    groups
+}
+
 pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
     items: &mut [ListItem<'t>],
     list_source: &str,
@@ -336,7 +356,8 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
         }
         found
     };
-    let should_neutralize = after_is_padding || subsequent_li;
+    let should_neutralize =
+        after_is_padding || (subsequent_li && after_close.trim().is_empty());
     if !should_neutralize {
         return;
     }
@@ -373,19 +394,49 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
         if !loose_none_item && !preceded_by_block {
             continue;
         }
+        let def_groups = wikidot_defline_groups(list_source);
         let mut out = Vec::with_capacity(elements.len() + 4);
         for (idx, el) in elements.drain(..).enumerate() {
             if idx == dl_idx
                 && let Element::DefinitionList(dl_items) = el
             {
-                for (i, dl_item) in dl_items.into_iter().enumerate() {
-                    if i > 0 {
-                        out.push(Element::LineBreak);
+                let grouped = def_groups.len() >= 2
+                    && def_groups.iter().sum::<usize>() == dl_items.len();
+                if grouped {
+                    let mut items_iter = dl_items.into_iter();
+                    for (group_index, group_len) in def_groups.iter().enumerate() {
+                        let mut group_elements = Vec::new();
+                        for i in 0..*group_len {
+                            let dl_item =
+                                items_iter.next().expect("grouped deflist item");
+                            if i > 0 {
+                                group_elements.push(Element::LineBreak);
+                            }
+                            group_elements.push(text!(": "));
+                            group_elements.extend(dl_item.key_elements);
+                            group_elements.push(text!(" : "));
+                            group_elements.extend(dl_item.value_elements);
+                        }
+                        if group_index + 1 < def_groups.len() {
+                            out.push(Element::Container(Container::new(
+                                ContainerType::Paragraph,
+                                group_elements,
+                                AttributeMap::new(),
+                            )));
+                        } else {
+                            out.extend(group_elements);
+                        }
                     }
-                    out.push(text!(": "));
-                    out.extend(dl_item.key_elements);
-                    out.push(text!(" : "));
-                    out.extend(dl_item.value_elements);
+                } else {
+                    for (i, dl_item) in dl_items.into_iter().enumerate() {
+                        if i > 0 {
+                            out.push(Element::LineBreak);
+                        }
+                        out.push(text!(": "));
+                        out.extend(dl_item.key_elements);
+                        out.push(text!(" : "));
+                        out.extend(dl_item.value_elements);
+                    }
                 }
                 continue;
             }

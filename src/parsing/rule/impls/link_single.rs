@@ -668,6 +668,7 @@ struct WikidotEmailCensus<'t> {
     deleted: Vec<bool>,
     demoted_break: Vec<bool>,
     block_interior: Vec<bool>,
+    standalone_pairs: Vec<(usize, usize)>,
     raw_total: usize,
     math_total: usize,
     span_size_total: usize,
@@ -682,6 +683,7 @@ impl<'t> WikidotEmailCensus<'t> {
             deleted: vec![false; tokens.len()],
             demoted_break: vec![false; tokens.len()],
             block_interior: vec![false; tokens.len()],
+            standalone_pairs: Vec::new(),
             raw_total: 0,
             math_total: 0,
             span_size_total: 0,
@@ -881,8 +883,7 @@ impl<'t> WikidotEmailCensus<'t> {
         for &(open, body_start, close, close_end) in &pairs {
             self.strip_body_edge(body_start, close, true);
             self.strip_body_edge(body_start, close, false);
-            self.collapse_lead(open);
-            self.collapse_trail(close_end + 1);
+            self.standalone_pairs.push((open, close_end));
         }
     }
 
@@ -975,71 +976,6 @@ impl<'t> WikidotEmailCensus<'t> {
         }
     }
 
-    fn collapse_lead(&mut self, open: usize) {
-        let mut run: Vec<usize> = Vec::new();
-        let mut k = open;
-        while k > 0 {
-            k -= 1;
-            if self.deleted[k] {
-                continue;
-            }
-            match self.tokens[k].token {
-                Token::Whitespace | Token::LineBreak | Token::ParagraphBreak => {
-                    run.push(k);
-                }
-                _ => break,
-            }
-        }
-        if run.iter().any(|&k| {
-            matches!(
-                self.tokens[k].token,
-                Token::LineBreak | Token::ParagraphBreak
-            )
-        }) {
-            for k in run {
-                if matches!(
-                    self.tokens[k].token,
-                    Token::LineBreak | Token::ParagraphBreak
-                ) {
-                    self.deleted[k] = true;
-                }
-            }
-        }
-    }
-
-    fn collapse_trail(&mut self, after: usize) {
-        let mut run: Vec<usize> = Vec::new();
-        let mut k = after;
-        while k < self.tokens.len() {
-            if self.deleted[k] {
-                k += 1;
-                continue;
-            }
-            match self.tokens[k].token {
-                Token::Whitespace | Token::LineBreak | Token::ParagraphBreak => {
-                    run.push(k);
-                    k += 1;
-                }
-                _ => break,
-            }
-        }
-        if run.first().is_some_and(|&k| {
-            matches!(
-                self.tokens[k].token,
-                Token::LineBreak | Token::ParagraphBreak
-            )
-        }) {
-            for k in run {
-                if matches!(
-                    self.tokens[k].token,
-                    Token::LineBreak | Token::ParagraphBreak
-                ) {
-                    self.deleted[k] = true;
-                }
-            }
-        }
-    }
-
     fn finish(self, placeholders: &[WikidotEmailPlaceholder]) -> Vec<usize> {
         #[derive(Clone, Copy)]
         enum PlaceholderRank {
@@ -1052,6 +988,11 @@ impl<'t> WikidotEmailCensus<'t> {
         let math_total = self.math_total;
         let span_size_total = self.span_size_total;
         let anchor_total = self.anchor_total;
+        let standalone_ends: std::collections::HashMap<usize, usize> =
+            self.standalone_pairs.iter().copied().collect();
+        let mut block_first_content: Option<usize> = None;
+        let mut block_last_content = 0usize;
+        let mut block_outside_pair = false;
         let mut table_total = 0usize;
         let mut in_simple_table = false;
         let mut on_simple_table_line = false;
@@ -1108,8 +1049,19 @@ impl<'t> WikidotEmailCensus<'t> {
                     if delim_count >= 2 && last_non_ws_is_delim {
                         if !in_simple_table {
                             if had_content_in_para {
-                                paragraph_blocks += 1;
+                                let block_standalone =
+                                    block_first_content.is_some_and(|first| {
+                                        standalone_ends.get(&first).is_some_and(|&end| {
+                                            !block_outside_pair
+                                                && block_last_content <= end
+                                        })
+                                    });
+                                if !block_standalone {
+                                    paragraph_blocks += 1;
+                                }
                                 had_content_in_para = false;
+                                block_first_content = None;
+                                block_outside_pair = false;
                             }
                             in_simple_table = true;
                             table_total += 2;
@@ -1135,6 +1087,26 @@ impl<'t> WikidotEmailCensus<'t> {
             if raw_state == 2 && matches!(kind, Token::LineBreak | Token::ParagraphBreak)
             {
                 raw_state = 0;
+            }
+            if raw_state == 0
+                && !matches!(
+                    kind,
+                    Token::Whitespace
+                        | Token::LineBreak
+                        | Token::ParagraphBreak
+                        | Token::InputStart
+                        | Token::InputEnd
+                )
+            {
+                if block_first_content.is_none() {
+                    block_first_content = Some(i);
+                }
+                block_last_content = i;
+                if let Some(first) = block_first_content
+                    && standalone_ends.get(&first).is_none_or(|&end| i > end)
+                {
+                    block_outside_pair = true;
+                }
             }
             match raw_state {
                 1 => match kind {
@@ -1170,8 +1142,18 @@ impl<'t> WikidotEmailCensus<'t> {
                     Token::ParagraphBreak => {
                         raw_state = 0;
                         if had_content_in_para {
-                            paragraph_blocks += 1;
+                            let block_standalone =
+                                block_first_content.is_some_and(|first| {
+                                    standalone_ends.get(&first).is_some_and(|&end| {
+                                        !block_outside_pair && block_last_content <= end
+                                    })
+                                });
+                            if !block_standalone {
+                                paragraph_blocks += 1;
+                            }
                             had_content_in_para = false;
+                            block_first_content = None;
+                            block_outside_pair = false;
                         }
                         had_content_on_line = false;
                         in_simple_table = false;
@@ -1261,8 +1243,18 @@ impl<'t> WikidotEmailCensus<'t> {
                     }
                     Token::ParagraphBreak => {
                         if had_content_in_para {
-                            paragraph_blocks += 1;
+                            let block_standalone =
+                                block_first_content.is_some_and(|first| {
+                                    standalone_ends.get(&first).is_some_and(|&end| {
+                                        !block_outside_pair && block_last_content <= end
+                                    })
+                                });
+                            if !block_standalone {
+                                paragraph_blocks += 1;
+                            }
                             had_content_in_para = false;
+                            block_first_content = None;
+                            block_outside_pair = false;
                         }
                         had_content_on_line = false;
                         in_simple_table = false;
@@ -1274,8 +1266,18 @@ impl<'t> WikidotEmailCensus<'t> {
                     }
                     Token::InputEnd => {
                         if had_content_in_para {
-                            paragraph_blocks += 1;
+                            let block_standalone =
+                                block_first_content.is_some_and(|first| {
+                                    standalone_ends.get(&first).is_some_and(|&end| {
+                                        !block_outside_pair && block_last_content <= end
+                                    })
+                                });
+                            if !block_standalone {
+                                paragraph_blocks += 1;
+                            }
                             had_content_in_para = false;
+                            block_first_content = None;
+                            block_outside_pair = false;
                         }
                     }
                     Token::Whitespace => {

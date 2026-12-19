@@ -1561,7 +1561,6 @@ fn wikidot_mid_list_table_swallow_target(
     }
     if has_li_close
         && had_nl_before_li_close
-        && enclosing_lists_closed == 0
         && raw_next_word.eq_ignore_ascii_case("li")
     {
         return None;

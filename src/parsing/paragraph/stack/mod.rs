@@ -685,7 +685,12 @@ impl<'t> ParagraphStack<'t> {
                 ) => {
                     saw_open = true;
                 }
-                Element::Text(text) if text.trim().is_empty() => {}
+                Element::Text(text)
+                    if text
+                        .bytes()
+                        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c)) =>
+                {
+                }
                 Element::LineBreak | Element::LineBreaks(_) => {}
                 _ => return false,
             }
@@ -722,6 +727,18 @@ impl<'t> ParagraphStack<'t> {
                 return;
             }
             if Self::wikidot_elements_are_only_anchor_open(&self.current, false) {
+                return;
+            }
+            if self.current.iter().any(|element| {
+                matches!(
+                    element,
+                    Element::Partial(
+                        PartialElement::InlineSpanOpen(..)
+                            | PartialElement::InlineSizeOpen(..)
+                            | PartialElement::InlineAnchorOpen(..)
+                    )
+                )
+            }) {
                 return;
             }
             if !self.current_run.unwrapped {
@@ -1819,6 +1836,11 @@ impl<'t> ParagraphStack<'t> {
     #[inline]
     pub(crate) fn suppress_wikidot_explicit_pre_dissolve(&mut self) {
         self.explicit_pre.suppress();
+    }
+
+    #[inline]
+    pub(crate) fn clear_wikidot_explicit_pre_suppression(&mut self) {
+        self.explicit_pre.clear_suppression();
     }
 
     /// Marks this gather as the page-root gather: only there does live

@@ -815,8 +815,8 @@ pub(super) fn wikidot_scored_explicit_list_has_horizontal_rule(
         .or_else(|| lower.rfind("[[/ol]]"))
         .unwrap_or(rest.len());
     rest[..body_end].split('\n').any(|line| {
-        let trimmed = line.trim_matches([' ', '\t', '\r']);
-        trimmed.len() >= 4 && trimmed.bytes().all(|b| b == b'-')
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        line.len() >= 4 && line.bytes().all(|b| b == b'-')
     })
 }
 
@@ -1149,8 +1149,21 @@ mod tests {
         assert!(wikidot_scored_explicit_list_has_horizontal_rule(
             "[[ol_]]\n[[li]]a\n----\nb[[/li]]\n[[/ol]]"
         ));
-        // Longer rules and surrounding whitespace count too.
+        // Longer rules count too.
         assert!(wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ul_]]\n[[li]]a\n------\nb[[/li]]\n[[/ul]]"
+        ));
+        // The rule parser itself requires the dash token at a physical
+        // line start and rejects trailing whitespace in Wikidot layout,
+        // so an indented or trailing-spaced dash line is not a rule
+        // (live captures wpr-cap3119-02 and wpr-cap3119-03).
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ol_]]\n[[li]]a\n    ----\nb[[/li]]\n[[/ol]]"
+        ));
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ol_]]\n[[li]]a\n---- \nb[[/li]]\n[[/ol]]"
+        ));
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule(
             "[[ul_]]\n[[li]]a\n  ------  \nb[[/li]]\n[[/ul]]"
         ));
         // No rule line: plain items, a strikethrough-looking line, and

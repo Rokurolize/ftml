@@ -1362,6 +1362,7 @@ where
                     {
                         stack.suppress_wikidot_explicit_pre_dissolve();
                     } else {
+                        stack.clear_wikidot_explicit_pre_suppression();
                         stack.mark_wikidot_scored_explicit_list_lead();
                     }
                 }
@@ -1369,24 +1370,28 @@ where
                     && !paragraph_safe
                     && ends_with_explicit_list_break
                     && close_condition_fn.is_none()
-                    && (stack.drop_wikidot_scored_empty_scope_lead()
+                {
+                    if stack.drop_wikidot_scored_empty_scope_lead()
                         || wikidot_scored_explicit_list_should_suppress_pre_dissolve(
                             parser.full_text().inner(),
                             rule_start,
                             parser.current().span.start,
-                        ))
-                {
-                    // A scored list batch that ends in a break element
-                    // (the list's trailing newline stays in the batch)
-                    // never reaches the lead branch above, so its lead
-                    // falls to the generic candidate dissolve even when
-                    // the scored suppress conditions hold (refcorr363
-                    // dj16), and an empty inline-scope lead that live
-                    // consumes outright is materialized instead
-                    // (refcorr363 cz30). Suppress or drop only; the
-                    // bare-lead marking for this batch shape is
-                    // unchanged.
-                    stack.suppress_wikidot_explicit_pre_dissolve();
+                        )
+                    {
+                        // A scored list batch that ends in a break element
+                        // (the list's trailing newline stays in the batch)
+                        // never reaches the lead branch above, so its lead
+                        // falls to the generic candidate dissolve even when
+                        // the scored suppress conditions hold (refcorr363
+                        // dj16), and an empty inline-scope lead that live
+                        // consumes outright is materialized instead
+                        // (refcorr363 cz30). Suppress or drop only; the
+                        // bare-lead marking for this batch shape is
+                        // unchanged.
+                        stack.suppress_wikidot_explicit_pre_dissolve();
+                    } else {
+                        stack.clear_wikidot_explicit_pre_suppression();
+                    }
                 } else if explicit_list_opener
                     && !scored_explicit_list_opener
                     && !paragraph_safe
@@ -1426,6 +1431,7 @@ where
                         after_start,
                     ) || explicit_list_deflist_dissolves_lead(&elements)
                     {
+                        stack.clear_wikidot_explicit_pre_suppression();
                         stack.mark_current_unwrapped();
                     } else if wikidot_unscored_explicit_list_has_internal_blank_at_eof(
                         full_text,

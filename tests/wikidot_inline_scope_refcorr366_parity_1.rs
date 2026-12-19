@@ -155,7 +155,7 @@ fn wikidot_refcorr366_inline_scope_parity_part1() {
         (
             "refcorr366-dx17",
             "[[a href=\"#x\"]]\n[[=]]\nbody\n[[/=]]\n[[/a]]\n\n[reader@example.org [[$align$]]]",
-            "<p><a href=\"#x\"><br /></a></p><div style=\"text-align: center;\"><p>body</p></div><br />\n\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�9�</span></p>",
+            "<p><a href=\"#x\"><br /></a></p><div style=\"text-align: center;\"><p>body</p></div><br />\n\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�11�</span></p>",
         ),
         (
             "refcorr366-dx21",

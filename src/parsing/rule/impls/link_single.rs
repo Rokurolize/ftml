@@ -1078,8 +1078,7 @@ impl<'t> WikidotEmailCensus<'t> {
                             next.token == Token::Raw
                                 && next.span.start == token.span.end
                                 && !self.deleted[i + 1]
-                        }) =>
-                    {}
+                        }) => {}
                     Token::LineBreak => {
                         raw_state = 0;
                         if !on_simple_table_line && had_content_on_line {

@@ -2155,12 +2155,12 @@ fn try_splice_pipe_row_after_crossed_table<'r, 't>(
                 });
             });
             let mut next_rows = next_table.rows.into_iter();
-            let first_cells = next_rows.next().map_or_else(Vec::new, |row| row.cells);
+            let mut first_cells = next_rows.next().map_or_else(Vec::new, |row| row.cells);
             table
                 .rows
                 .last_mut()
                 .into_iter()
-                .for_each(|last_row| last_row.cells.extend(first_cells));
+                .for_each(|last_row| last_row.cells.extend(first_cells.drain(..)));
             table.rows.extend(next_rows);
             *wikidot_unclosed = true;
             errors.extend(next_errors);

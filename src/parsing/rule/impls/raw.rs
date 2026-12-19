@@ -318,8 +318,11 @@ where
     let before_line = close_end + 1 < bytes.len()
         && bytes[close_end] == b'\n'
         && bytes[close_end + 1] != b'\n';
+    let paragraph_bounded =
+        wikidot_discarded_raw_paragraph_bounded(bytes, opener_start, close_end);
     let preserve_owner = after_line
         || before_line
+        || paragraph_bounded
         || wikidot_discarded_raw_in_pipe_cell(bytes, opener_start, close_end);
 
     if run_end > close_end {
@@ -376,6 +379,33 @@ where
         return ok!(Element::Partial(PartialElement::WikidotEmptyInlineOwner));
     }
     ok!(Elements::None)
+}
+
+fn wikidot_discarded_raw_paragraph_bounded(
+    bytes: &[u8],
+    opener_start: usize,
+    close_end: usize,
+) -> bool {
+    let before_ok = opener_start == 0
+        || (bytes[opener_start - 1] == b'\n'
+            && (opener_start == 1
+                || bytes[opener_start - 2] == b'\n'
+                || (bytes[opener_start - 2] == b'\r'
+                    && opener_start >= 3
+                    && bytes[opener_start - 3] == b'\n')));
+    if !before_ok {
+        return false;
+    }
+    let mut after = close_end;
+    while matches!(bytes.get(after), Some(b' ' | b'\t')) {
+        after += 1;
+    }
+    after >= bytes.len()
+        || (bytes[after] == b'\n'
+            && (after + 1 >= bytes.len()
+                || bytes[after + 1] == b'\n'
+                || (bytes[after + 1] == b'\r'
+                    && (after + 2 >= bytes.len() || bytes[after + 2] == b'\n'))))
 }
 
 fn wikidot_bof_scored_anchor_leading_empty_raw(

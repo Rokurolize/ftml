@@ -4315,14 +4315,10 @@ where
                                     stack_kind == frame
                                 }
                             };
-                            let pair_head_before_region = self
-                                .wikidot_block_pair_at_closer_byte(close_pos)
-                                .is_some_and(|pair| pair.head_byte < scan_start);
-                            if !pair_head_before_region
-                                && let Some(index) =
-                                    stack.iter().rposition(|(stack_kind, _, _)| {
-                                        frame_matches(*stack_kind)
-                                    })
+                            if let Some(index) =
+                                stack.iter().rposition(|(stack_kind, _, _)| {
+                                    frame_matches(*stack_kind)
+                                })
                             {
                                 let open_byte = stack[index].1;
                                 let crossed = li_events

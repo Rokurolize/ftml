@@ -1174,6 +1174,19 @@ pub(super) fn apply_wikidot_scored_trailing_unwrap(
                 {
                     continue;
                 }
+                if nested
+                    && elements.split_last().is_some_and(|(_, head)| {
+                        head.iter().any(|element| {
+                            matches!(
+                                element,
+                                Element::Container(container)
+                                    if container.ctype() == ContainerType::Paragraph
+                            )
+                        })
+                    })
+                {
+                    continue;
+                }
                 unwrap_wikidot_scored_li_paragraphs(elements);
             }
         }

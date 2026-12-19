@@ -7144,6 +7144,27 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
                 && segment_is_inline_content(penultimate)
                 && (!collapse_root_last_inline || segment_has_block_marker(last))
     );
+    let last_run_after_note_is_paragraph = matches!(
+        kept.as_slice(),
+        [.., penultimate, last]
+            if segment_is_inline_content(last)
+                && penultimate
+                    .iter()
+                    .rev()
+                    .find(|element| {
+                        !matches!(
+                            element,
+                            Element::LineBreak | Element::LineBreaks(_)
+                        )
+                    })
+                    .is_some_and(|element| {
+                        matches!(
+                            element,
+                            Element::Container(container)
+                                if container.ctype() == ContainerType::Note
+                        )
+                    })
+    );
     let mut elements: Vec<Element<'t>> = Vec::new();
     let kept_last = kept.len().saturating_sub(1);
     for (index, mut segment) in kept.into_iter().enumerate() {
@@ -7152,7 +7173,9 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
         let middle_inline =
             index > 0 && index < kept_last && segment_is_inline_content(&segment);
         let closing_paragraph = index == kept_last
-            && (last_plain_run_is_paragraph || trailing_blank_post_list_run);
+            && (last_plain_run_is_paragraph
+                || trailing_blank_post_list_run
+                || last_run_after_note_is_paragraph);
         let wrapped = middle_inline || closing_paragraph;
         if index > 0 && joins[index - 1] {
             elements.push(Element::LineBreak);

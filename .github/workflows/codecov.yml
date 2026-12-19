@@ -64,7 +64,16 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.toolchain.outputs.channel }}
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
-        run: cargo llvm-cov nextest --workspace --tests -E 'not test(super_linear_families)' --lcov --output-path lcov.info
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/llvm-cov-target
+        run: |
+          set -euo pipefail
+          eval "$(cargo llvm-cov show-env --sh)"
+          pooled="$(printf '%s' "${LLVM_PROFILE_FILE}" | sed -E 's/-%p-%[0-9]+m\.profraw$/-%8m.profraw/')"
+          test "${pooled}" != "${LLVM_PROFILE_FILE}"
+          export LLVM_PROFILE_FILE="${pooled}"
+          cargo llvm-cov clean --profraw-only
+          cargo nextest run --workspace --tests -E 'not test(super_linear_families)'
+          cargo llvm-cov report --workspace --lcov --output-path lcov.info
 
       - name: Classify the coverage upload
         id: codecov-classify
@@ -149,7 +158,12 @@ jobs:
         if: ${{ success() && steps.codecov-payload.outputs.payload_state == 'verified' }}
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.toolchain.outputs.channel }}
-        run: cargo llvm-cov report --cobertura --output-path cobertura.xml
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/llvm-cov-target
+        run: |
+          set -euo pipefail
+          eval "$(cargo llvm-cov show-env --sh)"
+          cargo llvm-cov report --workspace --cobertura --output-path cobertura.xml
+          cargo llvm-cov clean --profraw-only
 
       - name: Record the coverage upload states
         id: codecov-report

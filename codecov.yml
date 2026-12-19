@@ -14,3 +14,77 @@ coverage:
         target: 100%
         informational: false
         only_pulls: true
+
+component_management:
+  default_rules:
+    statuses:
+      - type: project
+        target: auto
+        informational: true
+  individual_components:
+    - component_id: root-ftml
+      name: Root ftml crate (src/)
+      paths:
+        - src/**
+      statuses:
+        - type: project
+          target: auto
+          informational: true
+    - component_id: ftml-core
+      name: crates/ftml-core
+      paths:
+        - crates/ftml-core/**
+      statuses:
+        - type: project
+          target: auto
+          informational: true
+    - component_id: ftml-includes
+      name: crates/ftml-includes
+      paths:
+        - crates/ftml-includes/**
+      statuses:
+        - type: project
+          target: auto
+          informational: true
+    - component_id: ftml-render
+      name: crates/ftml-render
+      paths:
+        - crates/ftml-render/**
+      statuses:
+        - type: project
+          target: auto
+          informational: true
+    - component_id: test-support
+      name: Root test-support (src/test/)
+      paths:
+        - src/test/**
+      statuses:
+        - type: project
+          target: auto
+          informational: true
+    - component_id: probe-modules
+      name: Standalone probe modules (verification-driven)
+      paths:
+        - src/block_end_closers.rs
+        - src/block_end_probes.rs
+        - src/compat_scan_probe.rs
+      statuses:
+        - type: project
+          target: auto
+          informational: true
+    - component_id: verification-helpers
+      name: Verification helpers (verification/)
+      paths:
+        - verification/**
+      statuses:
+        - type: project
+          target: auto
+          informational: true
+    - component_id: wasm
+      name: WASM surface (src/wasm/)
+      paths:
+        - src/wasm/**
+      statuses:
+        - type: project
+          target: auto
+          informational: true

@@ -3062,6 +3062,47 @@ fn item_pre_list_head_wraps(elements: &[Element<'_>], has_inline_scope: bool) ->
     false
 }
 
+fn code_or_math_stop_verdict(
+    element: &Element<'_>,
+    seen_inline: &mut bool,
+) -> Option<bool> {
+    match element {
+        Element::Code(_) | Element::Math { .. } => Some(*seen_inline),
+        _ if pre_list_flow_block(element).is_some() => Some(false),
+        Element::LineBreak | Element::LineBreaks(_) => None,
+        Element::Text(text) => {
+            if !text.trim().is_empty() {
+                *seen_inline = true;
+            }
+            None
+        }
+        _ => {
+            let mut verdict = None;
+            visit_children(element, &mut |children| {
+                for child in children {
+                    if verdict.is_none()
+                        && let Some(result) =
+                            code_or_math_stop_verdict(child, seen_inline)
+                    {
+                        verdict = Some(result);
+                    }
+                }
+            });
+            verdict
+        }
+    }
+}
+
+fn item_text_precedes_code_or_math(elements: &[Element<'_>]) -> bool {
+    let mut seen_inline = false;
+    for element in elements {
+        if let Some(verdict) = code_or_math_stop_verdict(element, &mut seen_inline) {
+            return verdict;
+        }
+    }
+    false
+}
+
 /// Whether live wraps the pre-list run of a crossed, rejected format pair
 /// in a paragraph: an item either opens with an align flow block, opens an
 /// inline-visible run before its first flow block, or opens a blockquote
@@ -3093,12 +3134,7 @@ fn crossed_pre_list_head_should_wrap(list: &Element<'_>, has_inline_scope: bool)
         return true;
     }
     if items.iter().any(|item| match item {
-        ListItem::Elements { elements, .. } => {
-            items_opens_with_visible_text(elements)
-                && elements.iter().any(|element| {
-                    matches!(element, Element::Code(_) | Element::Math { .. })
-                })
-        }
+        ListItem::Elements { elements, .. } => item_text_precedes_code_or_math(elements),
         ListItem::SubList { .. } => false,
     }) {
         return true;

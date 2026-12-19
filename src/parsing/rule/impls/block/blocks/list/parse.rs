@@ -1712,6 +1712,11 @@ fn apply_post_item_list_passes<'r, 't>(
                 elements.pop();
             }
         }
+        for item in items.iter_mut() {
+            if let ListItem::Elements { elements, .. } = item {
+                wikidot_wrap_post_table_bracket_run(elements);
+            }
+        }
     }
 
     if wikidot
@@ -3776,6 +3781,39 @@ fn wrap_wikidot_crossed_table_li_close<'t>(elements: &mut Vec<Element<'t>>) {
         .count();
     tail.drain(..leading_breaks);
     push_wikidot_mid_list_paragraph(elements, &mut tail);
+}
+
+pub(super) fn wikidot_wrap_post_table_bracket_run<'t>(elements: &mut Vec<Element<'t>>) {
+    let Some(table_index) = elements.iter().rposition(|element| {
+        matches!(element, Element::Table(table) if table.table_type == TableType::Simple)
+    }) else {
+        return;
+    };
+    let start = table_index + 1;
+    if start >= elements.len() {
+        return;
+    }
+    if !elements[start..]
+        .iter()
+        .all(|element| element.paragraph_safe())
+    {
+        return;
+    }
+    let Some(Element::Text(head)) = elements.get(start) else {
+        return;
+    };
+    if !head.starts_with("[[") {
+        return;
+    }
+    if post_table_run_is_pair_span(elements, start) {
+        return;
+    }
+    let run: Vec<Element<'t>> = elements.drain(start..).collect();
+    elements.push(Element::Container(Container::new(
+        ContainerType::Paragraph,
+        run,
+        AttributeMap::new(),
+    )));
 }
 
 pub(super) fn push_literal_list_item<'t>(

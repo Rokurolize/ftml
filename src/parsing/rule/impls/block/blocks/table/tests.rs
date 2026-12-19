@@ -79,7 +79,6 @@ fn parse_cell_strips_whitespace_and_defaults_colspan() {
             legacy: true,
             cell_body_source: None,
             nested_stray_outer_closer: None,
-            borrowed_cell_closer: None,
         },
         Vec::new(),
     )

@@ -3013,8 +3013,10 @@ fn parse_cell_regular<'r, 't>(
             preserve_single_paragraph,
             legacy,
             cell_body_source: legacy.then(|| extract_cell_body_source(source, in_head)),
-            nested_stray_outer_closer,
-            borrowed_cell_closer,
+            nested_stray_outer_closer: Some(CellTrailingClosers {
+                stray_outer: nested_stray_outer_closer,
+                borrowed: borrowed_cell_closer,
+            }),
         },
         foster,
     )
@@ -3132,8 +3134,10 @@ fn parse_cell_header<'r, 't>(
             preserve_single_paragraph,
             legacy,
             cell_body_source: legacy.then(|| extract_cell_body_source(source, in_head)),
-            nested_stray_outer_closer,
-            borrowed_cell_closer: None,
+            nested_stray_outer_closer: Some(CellTrailingClosers {
+                stray_outer: nested_stray_outer_closer,
+                borrowed: None,
+            }),
         },
         foster,
     )
@@ -3252,14 +3256,18 @@ fn text_contains_wikidot_row_closer(text: &str) -> bool {
     find_ignore_ascii_case(text, "[[/row]]").is_some()
 }
 
+struct CellTrailingClosers {
+    stray_outer: Option<String>,
+    borrowed: Option<String>,
+}
+
 struct CellParseConfig<'t> {
     header: bool,
     wikidot_paragraphs: bool,
     preserve_single_paragraph: bool,
     legacy: bool,
     cell_body_source: Option<&'t str>,
-    nested_stray_outer_closer: Option<String>,
-    borrowed_cell_closer: Option<String>,
+    nested_stray_outer_closer: Option<CellTrailingClosers>,
 }
 
 fn parse_cell<'r, 't>(
@@ -3276,8 +3284,12 @@ fn parse_cell<'r, 't>(
         legacy,
         cell_body_source,
         nested_stray_outer_closer,
-        borrowed_cell_closer,
     } = config;
+    let (nested_stray_outer_closer, borrowed_cell_closer) =
+        match nested_stray_outer_closer {
+            Some(closers) => (closers.stray_outer, closers.borrowed),
+            None => (None, None),
+        };
     let dissolved_pre =
         wikidot_paragraphs && legacy && cell_starts_with_dissolved_pre(&elements);
     let dissolved_leading =

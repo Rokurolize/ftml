@@ -317,6 +317,24 @@ fn wikidot_defline_groups(list_source: &str) -> Vec<usize> {
     groups
 }
 
+fn wikidot_li_body_crosses_blank_line(body: &str) -> bool {
+    let mut before = false;
+    let mut in_blank = false;
+    for line in body.split('\n') {
+        let trimmed = line.trim_matches([' ', '\t', '\r']);
+        if trimmed.is_empty() {
+            if before {
+                in_blank = true;
+            }
+        } else if in_blank {
+            return true;
+        } else {
+            before = true;
+        }
+    }
+    false
+}
+
 pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
     items: &mut [ListItem<'t>],
     list_source: &str,
@@ -325,7 +343,7 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
     let after_is_padding = after_close
         .bytes()
         .all(|byte| matches!(byte, b'\n' | b'\r'));
-    let subsequent_li = {
+    let (subsequent_li, subsequent_li_crossed) = {
         let mut line_start = 0usize;
         let mut last_defline_end = None;
         for line in list_source.split_inclusive('\n') {
@@ -342,6 +360,7 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
         let rest = &list_source[rest_start..];
         let lower = rest.to_ascii_lowercase();
         let mut found = false;
+        let mut crossed = false;
         let mut from = 0usize;
         while let Some(rel) = lower[from..].find("[[li") {
             let start = from + rel + 4;
@@ -350,11 +369,20 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
                 Some(b']' | b' ' | b'\t' | b'_')
             ) {
                 found = true;
+                if let Some(head_end_rel) = lower[start..].find("]]") {
+                    let body_start = start + head_end_rel + 2;
+                    let body_end = lower[body_start..]
+                        .find("[[/li]]")
+                        .map(|rel| body_start + rel)
+                        .unwrap_or(lower.len());
+                    crossed =
+                        wikidot_li_body_crosses_blank_line(&rest[body_start..body_end]);
+                }
                 break;
             }
             from = start;
         }
-        found
+        (found, crossed)
     };
     let should_neutralize =
         after_is_padding || (subsequent_li && after_close.trim().is_empty());
@@ -392,6 +420,9 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
                     )
             });
         if !loose_none_item && !preceded_by_block {
+            continue;
+        }
+        if subsequent_li_crossed {
             continue;
         }
         let def_groups = wikidot_defline_groups(list_source);

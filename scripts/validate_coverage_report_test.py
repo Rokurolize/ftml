@@ -1,0 +1,275 @@
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from scripts import validate_coverage_report as validator
+
+
+def lcov(entries):
+    chunks = []
+    for path, hits in entries:
+        chunks.append(f"SF:{path}")
+        for index, hit in enumerate(hits, 1):
+            chunks.append(f"DA:{index},{hit}")
+        chunks.append("end_of_record")
+    return "\n".join(chunks) + "\n"
+
+
+def cobertura(entries):
+    classes = []
+    for path, hits in entries:
+        lines = "".join(f'<line number="{index}" hits="{hit}"/>' for index, hit in enumerate(hits, 1))
+        classes.append(f'<class filename="{path}" name="c"><lines>{lines}</lines></class>')
+    return '<coverage><packages><package name="p"><classes>' + "".join(classes) + "</classes></package></packages></coverage>"
+
+
+class ValidateCoverageReportTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        (self.root / "src").mkdir()
+        (self.root / "src" / "lib.rs").write_text("pub fn f() {}\n", encoding="utf-8")
+        (self.root / "src" / "test").mkdir()
+        (self.root / "src" / "test" / "helper.rs").write_text("pub fn h() {}\n", encoding="utf-8")
+        self.config_path = self.root / "lanes.json"
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write_config(self, lane_overrides=None):
+        lane = {
+            "name": "test-lane",
+            "reports": ["lcov.info"],
+            "format": "lcov",
+            "expected_path_prefixes": ["src/"],
+            "test_only_prefixes": ["src/test/"],
+            "exceptions": [],
+        }
+        if lane_overrides:
+            lane.update(lane_overrides)
+        self.config_path.write_text(json.dumps({"lanes": [lane]}), encoding="utf-8")
+        return lane
+
+    def run_validator(self, extra_args=()):
+        argv = ["--config", str(self.config_path), "--repo-root", str(self.root), *extra_args]
+        return validator.main(argv)
+
+    def write_report(self, text, name="lcov.info"):
+        path = self.root / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_valid_report_passes(self):
+        self.write_config()
+        self.write_report(lcov([("src/lib.rs", [3, 0, 1])]))
+        self.assertEqual(self.run_validator(), 0)
+
+    def test_zero_hit_report_is_valid_and_distinct_from_missing(self):
+        self.write_config()
+        self.write_report(lcov([("src/lib.rs", [0, 0])]))
+        self.assertEqual(self.run_validator(), 0)
+
+    def test_zero_hit_classification_is_recorded(self):
+        lane = self.write_config()
+        self.write_report(lcov([("src/lib.rs", [0, 0])]))
+        validation = validator.Validation()
+        summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, None)
+        self.assertTrue(summary["zero_hit_report"])
+        self.assertEqual(summary["zero_hit_files"], ["src/lib.rs"])
+        self.assertEqual(validation.errors, [])
+
+    def test_missing_report_fails_with_missing_kind(self):
+        lane = self.write_config()
+        validation = validator.Validation()
+        summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, None)
+        self.assertIsNone(summary)
+        self.assertEqual([e["kind"] for e in validation.errors], ["missing-report"])
+
+    def test_missing_report_exit_code(self):
+        self.write_config()
+        self.assertEqual(self.run_validator(), 1)
+
+    def test_stale_report_fails(self):
+        self.write_config()
+        report = self.write_report(lcov([("src/lib.rs", [1])]))
+        marker = self.root / "job-start.marker"
+        marker.write_text("", encoding="utf-8")
+        future = time.time() + 60
+        os.utime(marker, (future, future))
+        self.assertEqual(self.run_validator(["--job-start-file", str(marker)]), 1)
+        self.assertLess(report.stat().st_mtime, marker.stat().st_mtime)
+
+    def test_fresh_report_passes_marker_check(self):
+        self.write_config()
+        marker = self.root / "job-start.marker"
+        marker.write_text("", encoding="utf-8")
+        past = time.time() - 60
+        os.utime(marker, (past, past))
+        self.write_report(lcov([("src/lib.rs", [1])]))
+        self.assertEqual(self.run_validator(["--job-start-file", str(marker)]), 0)
+
+    def test_unparseable_report_fails(self):
+        self.write_config()
+        self.write_report("this is not lcov\nDA:1,2\n")
+        self.assertEqual(self.run_validator(), 1)
+
+    def test_empty_report_file_fails(self):
+        lane = self.write_config()
+        self.write_report("")
+        validation = validator.Validation()
+        validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, None)
+        self.assertIn("empty-report", [e["kind"] for e in validation.errors])
+
+    def test_foreign_absolute_path_fails(self):
+        lane = self.write_config()
+        self.write_report(lcov([("/other/checkout/src/lib.rs", [1])]))
+        validation = validator.Validation()
+        validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, None)
+        self.assertIn("foreign-path", [e["kind"] for e in validation.errors])
+
+    def test_escaping_relative_path_fails(self):
+        lane = self.write_config()
+        self.write_report(lcov([("../outside.rs", [1])]))
+        validation = validator.Validation()
+        validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, None)
+        self.assertIn("foreign-path", [e["kind"] for e in validation.errors])
+
+    def test_absolute_path_inside_checkout_is_normalized(self):
+        lane = self.write_config()
+        absolute = (self.root / "src" / "lib.rs").as_posix()
+        self.write_report(lcov([(absolute, [5])]))
+        validation = validator.Validation()
+        summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, None)
+        self.assertEqual(validation.errors, [])
+        self.assertEqual(summary["production_files"], 1)
+
+    def test_backslash_separators_are_normalized(self):
+        self.write_config()
+        self.write_report(lcov([("src\\lib.rs", [5])]))
+        self.assertEqual(self.run_validator(), 0)
+
+    def test_case_mismatch_fails(self):
+        lane = self.write_config()
+        self.write_report(lcov([("src/LIB.rs", [5])]))
+        validation = validator.Validation()
+        validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, None)
+        self.assertIn("path-case-mismatch", [e["kind"] for e in validation.errors])
+
+    def test_missing_expected_prefix_fails(self):
+        lane = self.write_config({"expected_path_prefixes": ["src/", "crates/other/src/"]})
+        self.write_report(lcov([("src/lib.rs", [5])]))
+        validation = validator.Validation()
+        validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, None)
+        self.assertIn("missing-expected-path", [e["kind"] for e in validation.errors])
+
+    def test_reported_source_missing_on_disk_fails(self):
+        lane = self.write_config()
+        self.write_report(lcov([("src/ghost.rs", [5])]))
+        validation = validator.Validation()
+        validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, None)
+        self.assertIn("missing-source", [e["kind"] for e in validation.errors])
+
+    def test_unmapped_new_executable_changed_file_fails(self):
+        lane = self.write_config()
+        (self.root / "src" / "new.rs").write_text("pub fn n() {}\n", encoding="utf-8")
+        self.write_report(lcov([("src/lib.rs", [5])]))
+        changed = self.root / "changed.txt"
+        changed.write_text("src/new.rs\n", encoding="utf-8")
+        validation = validator.Validation()
+        validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, ["src/new.rs"])
+        self.assertIn("unmapped-changed-file", [e["kind"] for e in validation.errors])
+
+    def test_unmapped_declarative_changed_file_with_exception_is_counted(self):
+        lane = self.write_config(
+            {"exceptions": [{"glob": "src/grammar.pest", "kind": "declarative", "reason": "grammar data"}]}
+        )
+        (self.root / "src" / "grammar.pest").write_text("rule = { \"x\" }\n", encoding="utf-8")
+        self.write_report(lcov([("src/lib.rs", [5])]))
+        validation = validator.Validation()
+        summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, ["src/grammar.pest"])
+        self.assertEqual(validation.errors, [])
+        self.assertEqual(len(summary["changed_excepted"]), 1)
+        self.assertEqual(summary["changed_excepted"][0]["kind"], "declarative")
+
+    def test_unmapped_declarative_changed_file_without_exception_warns_but_passes(self):
+        lane = self.write_config()
+        (self.root / "src" / "notes.txt").write_text("notes\n", encoding="utf-8")
+        self.write_report(lcov([("src/lib.rs", [5])]))
+        validation = validator.Validation()
+        summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, ["src/notes.txt"])
+        self.assertEqual(validation.errors, [])
+        self.assertEqual(summary["changed_unmapped_nonexecutable"], ["src/notes.txt"])
+        self.assertIn("unmapped-declarative-changed-file", [w["kind"] for w in validation.warnings])
+
+    def test_exception_cannot_cover_executable_file(self):
+        lane = self.write_config({"exceptions": [{"glob": "src/*.rs", "kind": "generated", "reason": "claimed"}]})
+        (self.root / "src" / "new.rs").write_text("pub fn n() {}\n", encoding="utf-8")
+        self.write_report(lcov([("src/lib.rs", [5])]))
+        validation = validator.Validation()
+        validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, ["src/new.rs"])
+        self.assertIn("exception-covers-executable", [e["kind"] for e in validation.errors])
+
+    def test_deleted_changed_file_is_skipped(self):
+        lane = self.write_config()
+        self.write_report(lcov([("src/lib.rs", [5])]))
+        validation = validator.Validation()
+        summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, ["src/gone.rs"])
+        self.assertEqual(validation.errors, [])
+        self.assertEqual(summary["changed_deleted"], 1)
+
+    def test_contamination_ab_counts_test_only_separately(self):
+        lane = self.write_config()
+        contaminated = lcov([("src/lib.rs", [3, 1]), ("src/test/helper.rs", [0, 2])])
+        self.write_report(contaminated)
+        validation = validator.Validation()
+        summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, None)
+        self.assertEqual(summary["production_files"], 1)
+        self.assertEqual(summary["production_lines_found"], 2)
+        self.assertEqual(summary["test_only_files"], 1)
+        self.assertEqual(summary["test_only_lines_found"], 2)
+        self.assertIn("test-only-contamination", [w["kind"] for w in validation.warnings])
+        clean = lcov([("src/lib.rs", [3, 1])])
+        self.write_report(clean)
+        validation_b = validator.Validation()
+        summary_b = validator.validate_lane(lane, self.root, self.root.as_posix(), validation_b, None, None)
+        self.assertEqual(summary_b["production_lines_found"], summary["production_lines_found"])
+        self.assertEqual(summary_b["test_only_files"], 0)
+
+    def test_unmapped_report_file_is_counted_not_dropped(self):
+        lane = self.write_config()
+        (self.root / "tools").mkdir()
+        (self.root / "tools" / "probe.rs").write_text("fn main() {}\n", encoding="utf-8")
+        self.write_report(lcov([("src/lib.rs", [5]), ("tools/probe.rs", [1])]))
+        validation = validator.Validation()
+        summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, None)
+        self.assertEqual(summary["unmapped_report_files"], ["tools/probe.rs"])
+        self.assertIn("unmapped-report-files", [w["kind"] for w in validation.warnings])
+
+    def test_cobertura_valid_and_zero_hit(self):
+        lane = self.write_config({"format": "cobertura", "reports": ["coverage.xml"]})
+        self.write_report(cobertura([("src/lib.rs", [0, 0])]), name="coverage.xml")
+        validation = validator.Validation()
+        summary = validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, None)
+        self.assertEqual(validation.errors, [])
+        self.assertTrue(summary["zero_hit_report"])
+
+    def test_cobertura_unparseable_fails(self):
+        lane = self.write_config({"format": "cobertura", "reports": ["coverage.xml"]})
+        self.write_report("<coverage><broken>", name="coverage.xml")
+        validation = validator.Validation()
+        validator.validate_lane(lane, self.root, self.root.as_posix(), validation, None, None)
+        self.assertIn("unparseable-report", [e["kind"] for e in validation.errors])
+
+    def test_invalid_config_exception_kind_rejected(self):
+        self.config_path.write_text(
+            json.dumps({"lanes": [{"name": "x", "reports": ["r"], "format": "lcov", "exceptions": [{"glob": "a", "kind": "whatever", "reason": "r"}]}]}),
+            encoding="utf-8",
+        )
+        self.assertEqual(self.run_validator(), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

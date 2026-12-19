@@ -230,6 +230,7 @@ jobs:
           path: coverage-artifacts/ftml-workspace
           retention-days: 14
           if-no-files-found: warn
+          overwrite: true
 
   coverage-review:
     name: Coverage review summary
@@ -250,7 +251,6 @@ jobs:
         with:
           pattern: coverage-raw-*
           path: coverage-receipts
-          merge-multiple: true
 
       - name: Build the coverage review summary
         env:
@@ -276,3 +276,4 @@ jobs:
           path: coverage-review/summary.md
           retention-days: 30
           if-no-files-found: warn
+          overwrite: true

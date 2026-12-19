@@ -66,6 +66,47 @@ fn wikidot_bare_block_end_run(elements: &[Element<'_>]) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
+pub(crate) fn wikidot_run_is_lone_literal_div_close(run: &[Element<'_>]) -> bool {
+    let mut end = run.len();
+    while end > 0 {
+        let element = &run[end - 1];
+        if matches!(element, Element::LineBreak | Element::LineBreaks(_)) {
+            end -= 1;
+        } else if matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
+        {
+            end -= 1;
+        } else {
+            break;
+        }
+    }
+    let mut start = end;
+    while start > 0 {
+        if matches!(run[start - 1], Element::Text(_) | Element::Raw(_)) {
+            start -= 1;
+        } else {
+            break;
+        }
+    }
+    let mut joined = String::new();
+    for element in &run[..end] {
+        if let Element::Text(text) | Element::Raw(text) = element {
+            joined.push_str(text);
+        }
+    }
+    if start == end || !joined.trim().eq_ignore_ascii_case("[[/div]]") {
+        return false;
+    }
+    for element in &run[..start] {
+        let inert = matches!(element, Element::Text(text) | Element::Raw(text) if text.trim().is_empty())
+            || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            || matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam());
+        if !inert {
+            return false;
+        }
+    }
+    true
+}
+
 fn wikidot_empty_raw_projection(elements: &[Element<'_>]) -> bool {
     let mut saw_owner = false;
     for element in elements {
@@ -3730,6 +3771,8 @@ impl<'t> ParagraphStack<'t> {
         let literal_div_line = self.literal_div_run.line;
         let bare_block_end_run =
             self.wikidot && wikidot_bare_block_end_run(&self.current);
+        let lone_literal_div_close =
+            self.wikidot && wikidot_run_is_lone_literal_div_close(&self.current);
         let unwrapped_after_block_line = self.current_run.unwrapped_after_block_line;
         let newline_separator =
             literal_div_line || unwrapped_after_block_line || bare_block_end_run;
@@ -3768,11 +3811,12 @@ impl<'t> ParagraphStack<'t> {
                     if container.ctype() == ContainerType::Paragraph
             );
         if unwrapped && !complete_raw_run_after_block && !footnote_joined_math_break {
-            self.finished.push(if newline_separator {
-                text!("\n")
-            } else {
-                text!(" ")
-            });
+            self.finished
+                .push(if newline_separator || lone_literal_div_close {
+                    text!("\n")
+                } else {
+                    text!(" ")
+                });
             self.current_run.pending_unwrapped_separator = true;
         } else if aligned_image_boundary {
             self.finished.push(text!("\n"));

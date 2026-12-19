@@ -560,31 +560,21 @@ fn wikidot_crossed_item_text(elements: &[Element<'_>], out: &mut String) {
 }
 
 fn wikidot_crossed_item_has_literal_block_opener(
-    body_elements: &[Element<'_>],
+    items: &[ListItem<'_>],
     block_name: &str,
 ) -> bool {
-    let Some(Element::List { items, .. }) = body_elements.last() else {
-        return false;
-    };
-    let Some(ListItem::Elements { elements, .. }) = items.last() else {
-        return false;
-    };
     let mut text = String::new();
-    wikidot_crossed_item_text(elements, &mut text);
+    if let Some(ListItem::Elements { elements, .. }) = items.last() {
+        wikidot_crossed_item_text(elements, &mut text);
+    }
     let lower = text.to_ascii_lowercase();
     let needle = format!("[[{}", block_name);
-    let mut search_from = 0usize;
-    while let Some(rel) = lower
-        .get(search_from..)
-        .and_then(|rest| rest.find(needle.as_str()))
-    {
-        let after = search_from + rel + needle.len();
-        match lower[after..].chars().next() {
-            None | Some(']' | '_' | ' ' | '\t' | '\r' | '\n' | '|') => return true,
-            Some(_) => search_from = after,
-        }
-    }
-    false
+    lower.match_indices(needle.as_str()).any(|(start, _)| {
+        matches!(
+            lower[start + needle.len()..].chars().next(),
+            None | Some(']' | '_' | ' ' | '\t' | '\r' | '\n' | '|')
+        )
+    })
 }
 
 pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
@@ -593,15 +583,14 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
     closer_text: &'static str,
     body_elements: &[Element<'t>],
 ) -> Result<Option<CrossedSiblingLiOutcome<'t>>, ParseError> {
-    if !matches!(
-        body_elements.last(),
-        Some(Element::List {
-            wikidot_explicit_block: true,
-            ..
-        })
-    ) {
+    let Some(Element::List {
+        items: tail_items,
+        wikidot_explicit_block: true,
+        ..
+    }) = body_elements.last()
+    else {
         return Ok(None);
-    }
+    };
 
     let starts_with_blank = match parser.current().token {
         Token::ParagraphBreak => true,
@@ -610,7 +599,7 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
     };
 
     if !starts_with_blank
-        && !wikidot_crossed_item_has_literal_block_opener(body_elements, block_name)
+        && !wikidot_crossed_item_has_literal_block_opener(tail_items, block_name)
     {
         return Ok(None);
     }
@@ -1342,5 +1331,74 @@ mod tests {
                 .ends_with("</div></div></div><br />\nb[[/collapsible]]<p>para</p>"),
             "{coll_no_blank}"
         );
+    }
+
+    #[test]
+    fn wikidot_crossed_item_text_collects_sublist_items() {
+        use crate::tree::{AttributeMap, Element, ListItem, ListType};
+        use std::borrow::Cow;
+
+        let nested = Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![Element::Text(Cow::Borrowed("b"))],
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let elements = vec![Element::List {
+            ltype: ListType::Bullet,
+            items: vec![
+                ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![Element::Text(Cow::Borrowed("a"))],
+                },
+                ListItem::SubList {
+                    element: Box::new(nested),
+                },
+            ],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }];
+        let mut text = String::new();
+        super::wikidot_crossed_item_text(&elements, &mut text);
+        assert_eq!(text, "ab");
+    }
+
+    #[test]
+    fn wikidot_crossed_opener_search_handles_sublist_last_item() {
+        use crate::tree::{AttributeMap, Element, ListItem, ListType};
+        use std::borrow::Cow;
+
+        let sublist_items = vec![ListItem::SubList {
+            element: Box::new(Element::List {
+                ltype: ListType::Bullet,
+                items: vec![ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![Element::Text(Cow::Borrowed("[[div]]"))],
+                }],
+                attributes: AttributeMap::new(),
+                wikidot_explicit_block: false,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            }),
+        }];
+        assert!(!super::wikidot_crossed_item_has_literal_block_opener(
+            &sublist_items,
+            "div"
+        ));
+        let opener_items = vec![ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements: vec![Element::Text(Cow::Borrowed("x [[div]] y"))],
+        }];
+        assert!(super::wikidot_crossed_item_has_literal_block_opener(
+            &opener_items,
+            "div"
+        ));
     }
 }

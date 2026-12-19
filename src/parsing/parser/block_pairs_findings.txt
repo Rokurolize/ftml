@@ -235,4 +235,4 @@ corpus-test/collapsible/refcorr364-dn23-crossed-collapsible-single-item-tail/inp
 corpus-test/collapsible/refcorr364-dn26-crossed-collapsible-scored-ol-tail/input.ftml	Collapsible@0..64 scan-only
 corpus-test/collapsible/refcorr364-dn26-crossed-collapsible-scored-ol-tail/input.ftml	Collapsible@0..95 descent-only
 corpus-test/note/refcorr364-crossed-note-ul-sibling-li/input.ftml	Note@0..42 scan-only
-corpus-test/note/refcorr364-crossed-note-ul-sibling-li/input.ftml	Note@0..82 descent-only
+corpus-test/note/refcorr364-crossed-note-ul-sibling-li/input.ftml	Note@0..73 descent-only

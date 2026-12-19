@@ -1343,7 +1343,8 @@ where
                         rule_start,
                         parser.current().span.start,
                     ) && !explicit_list_deflist_dissolves_lead(&elements))
-                        || explicit_list_begins_with_loose_item(&elements)
+                        || (explicit_list_begins_with_loose_item(&elements)
+                            && stack.wikidot_current_run_is_plain_prose())
                     {
                         stack.suppress_wikidot_explicit_pre_dissolve();
                     } else {

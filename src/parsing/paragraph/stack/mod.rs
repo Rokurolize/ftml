@@ -570,6 +570,18 @@ impl<'t> ParagraphStack<'t> {
         false
     }
 
+    pub(crate) fn wikidot_current_run_is_plain_prose(&self) -> bool {
+        !self.current.is_empty()
+            && self.current.iter().any(|element| {
+                matches!(element, Element::Text(text) if !text.trim().is_empty())
+            })
+            && self.current.iter().all(|element| match element {
+                Element::Text(text) => !text.trim_start().starts_with('['),
+                Element::LineBreak | Element::LineBreaks(_) => true,
+                _ => false,
+            })
+    }
+
     pub(crate) fn mark_wikidot_scored_explicit_list_lead(&mut self) {
         if !self.wikidot {
             return;

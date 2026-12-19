@@ -1713,7 +1713,11 @@ fn apply_post_item_list_passes<'r, 't>(
             }
         }
         for item in items.iter_mut() {
-            if let ListItem::Elements { elements, .. } = item {
+            if let ListItem::Elements { elements, .. } = item
+                && elements.iter().any(|element| {
+                    matches!(element, Element::Table(table) if table.table_type == TableType::Simple)
+                })
+            {
                 wikidot_wrap_post_table_bracket_run(elements);
             }
         }
@@ -2174,64 +2178,48 @@ fn try_splice_pipe_row_after_crossed_table<'r, 't>(
     ) {
         return;
     }
-    let structure_ok = match element {
-        Element::List { items, .. } => match items.last() {
-            Some(ListItem::Elements { elements, .. }) => matches!(
-                elements.last(),
-                Some(Element::Table(table))
-                    if table.table_type == TableType::Simple && !table.rows.is_empty()
-            ),
-            _ => false,
-        },
-        _ => false,
-    };
-    if !structure_ok {
-        return;
-    }
-    let mut sub = (**parser).clone();
-    if sub.current().token == Token::LineBreak && sub.step().is_err() {
-        return;
-    }
-    let Some((next_table, next_errors)) =
-        crate::parsing::rule::impls::table::wikidot_consume_pipe_table_at_current(
-            &mut sub,
-        )
-    else {
-        return;
-    };
-    let Element::List {
+    if let Element::List {
         items,
         wikidot_unclosed,
         ..
     } = element
-    else {
-        return;
-    };
-    let Some(ListItem::Elements { elements, .. }) = items.last_mut() else {
-        return;
-    };
-    let Some(Element::Table(table)) = elements.last_mut() else {
-        return;
-    };
-    let Some(last_row) = table.rows.last_mut() else {
-        return;
-    };
-    last_row.cells.push(crate::tree::TableCell {
-        elements: Vec::new(),
-        header: false,
-        column_span: std::num::NonZeroU32::new(1).unwrap(),
-        align: None,
-        attributes: crate::tree::AttributeMap::new(),
-    });
-    let mut next_rows = next_table.rows.into_iter();
-    if let Some(first_row) = next_rows.next() {
-        last_row.cells.extend(first_row.cells);
+        && let Some(ListItem::Elements { elements, .. }) = items.last_mut()
+        && let Some(Element::Table(table)) = elements.last_mut()
+        && table.table_type == TableType::Simple
+        && !table.rows.is_empty()
+    {
+        let mut sub = (**parser).clone();
+        if sub.current().token == Token::LineBreak {
+            let _ = sub.step();
+        }
+        crate::parsing::rule::impls::table::wikidot_consume_pipe_table_at_current(
+            &mut sub,
+        )
+        .into_iter()
+        .for_each(|(next_table, next_errors)| {
+            table.rows.last_mut().into_iter().for_each(|last_row| {
+                last_row.cells.push(crate::tree::TableCell {
+                    elements: Vec::new(),
+                    header: false,
+                    column_span: std::num::NonZeroU32::new(1).unwrap(),
+                    align: None,
+                    attributes: crate::tree::AttributeMap::new(),
+                });
+            });
+            let mut next_rows = next_table.rows.into_iter();
+            let first_cells = next_rows.next().map_or_else(Vec::new, |row| row.cells);
+            table
+                .rows
+                .last_mut()
+                .into_iter()
+                .for_each(|last_row| last_row.cells.extend(first_cells));
+            table.rows.extend(next_rows);
+            *wikidot_unclosed = true;
+            errors.extend(next_errors);
+            parser.update(&sub);
+            parser.record_wikidot_post_list_follower_wrap(false);
+        });
     }
-    table.rows.extend(next_rows);
-    *wikidot_unclosed = true;
-    errors.extend(next_errors);
-    parser.update(&sub);
-    parser.record_wikidot_post_list_follower_wrap(false);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3805,15 +3793,14 @@ pub(super) fn wikidot_wrap_post_table_bracket_run<'t>(elements: &mut Vec<Element
     if !head.starts_with("[[") {
         return;
     }
-    if post_table_run_is_pair_span(elements, start) {
-        return;
+    if !post_table_run_is_pair_span(elements, start) {
+        let run: Vec<Element<'t>> = elements.drain(start..).collect();
+        elements.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            run,
+            AttributeMap::new(),
+        )));
     }
-    let run: Vec<Element<'t>> = elements.drain(start..).collect();
-    elements.push(Element::Container(Container::new(
-        ContainerType::Paragraph,
-        run,
-        AttributeMap::new(),
-    )));
 }
 
 pub(super) fn push_literal_list_item<'t>(

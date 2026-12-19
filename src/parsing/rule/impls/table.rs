@@ -1158,10 +1158,9 @@ pub(crate) fn wikidot_consume_pipe_table_at_current<'r, 't>(
 where
     'r: 't,
 {
-    if parser.current().token != Token::TableColumn {
-        return None;
-    }
-    let success = try_consume_inner_with(parser, true).ok()?;
+    let success = (parser.current().token == Token::TableColumn)
+        .then(|| try_consume_inner_with(parser, true).ok())
+        .flatten()?;
     let (elements, errors, _) = success.into();
     match elements {
         Elements::Single(Element::Table(table)) => Some((table, errors)),

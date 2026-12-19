@@ -349,6 +349,55 @@ fn wikidot_gap_ends_with_cell_row_close(gap: &str) -> bool {
     ends_ci(before_row, "[[/cell]]") || ends_ci(before_row, "[[/hcell]]")
 }
 
+fn straddle_text_run_only(elements: &[Element<'_>]) -> bool {
+    elements
+        .iter()
+        .all(|element| matches!(element, Element::Text(_) | Element::LineBreak))
+}
+
+fn straddle_closer_run_only(elements: &[Element<'_>]) -> bool {
+    let mut text = String::new();
+    for element in elements {
+        match element {
+            Element::Text(piece) => text.push_str(piece),
+            Element::LineBreak => text.push('\n'),
+            _ => return false,
+        }
+    }
+    let compact = text
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let mut rest = compact.as_str();
+    while !rest.is_empty() {
+        if let Some(tail) = rest
+            .strip_prefix("[[/cell]]")
+            .or_else(|| rest.strip_prefix("[[/hcell]]"))
+            .or_else(|| rest.strip_prefix("[[/row]]"))
+            .or_else(|| rest.strip_prefix("[[/table]]"))
+        {
+            rest = tail;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+fn supported_straddle_table_split(elements: &[Element<'_>]) -> Option<usize> {
+    let table_pos = elements.iter().position(|element| {
+        matches!(element, Element::Table(table) if straddle_table_shape_ok(table))
+    })?;
+    if straddle_text_run_only(&elements[..table_pos])
+        && straddle_closer_run_only(&elements[table_pos + 1..])
+    {
+        Some(table_pos)
+    } else {
+        None
+    }
+}
+
 fn extract_table_rows<'r, 't>(
     parser: &Parser<'r, 't>,
     elements: Vec<Element<'t>>,
@@ -383,32 +432,26 @@ fn extract_table_rows<'r, 't>(
                     && pending_nested_row_closes == 0
                     && !straddle_tail.is_empty()
                     && post_table_ejected.is_some()
-                    && straddle_tail.iter().any(|el| {
-                        matches!(el, Element::Table(table) if straddle_table_shape_ok(table))
-                    }) =>
+                    && supported_straddle_table_split(&straddle_tail).is_some() =>
             {
                 let source = parser.full_text().inner();
                 let region = table_source_span.and_then(|(_, table_end)| {
-                    let row_start = row_spans.get(rows.len().saturating_sub(1))?.0;
-                    let slice = source.get(row_start..table_end)?;
-                    let lower = slice.to_ascii_lowercase();
-                    let close_rel = lower.find("[[/row]]")?;
-                    split_gap_at_table_opener(&slice[close_rel + 8..])
-                        .map(|(foster_text, opener)| {
-                            (foster_text.to_owned(), opener.to_owned())
-                        })
+                    let start = row_spans.get(rows.len().saturating_sub(1))?.1;
+                    let end = row_spans
+                        .get(rows.len())
+                        .map(|span| span.0)
+                        .unwrap_or(table_end);
+                    let slice = source.get(start..end)?;
+                    split_gap_at_table_opener(slice).map(|(foster_text, opener)| {
+                        (foster_text.to_owned(), opener.to_owned())
+                    })
                 });
                 let Some((foster_text, opener_text)) = region else {
                     return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
                 };
-                let table_pos = straddle_tail
-                    .iter()
-                    .position(|el| {
-                        matches!(el, Element::Table(table) if straddle_table_shape_ok(table))
-                    })
+                let table_pos = supported_straddle_table_split(&straddle_tail)
                     .expect("shape checked in guard");
-                let Element::Table(nested) = straddle_tail.remove(table_pos)
-                else {
+                let Element::Table(nested) = straddle_tail.remove(table_pos) else {
                     unreachable!()
                 };
                 let mangled = mangle_straddle_nested_table(nested, &opener_text);
@@ -584,19 +627,15 @@ fn extract_table_rows<'r, 't>(
                     if post_table_ejected.is_some()
                         && let Some(gap) = gap_source
                         && let Some(table_pos) =
-                            straddle_tail.iter().position(|el| {
-                                matches!(el, Element::Table(table) if straddle_table_shape_ok(table))
-                            })
+                            supported_straddle_table_split(&straddle_tail)
                         && let Some((foster_text, opener_text)) =
                             split_gap_at_table_opener(gap)
                     {
-                        let Element::Table(nested) =
-                            straddle_tail.remove(table_pos)
+                        let Element::Table(nested) = straddle_tail.remove(table_pos)
                         else {
                             unreachable!()
                         };
-                        let mangled =
-                            mangle_straddle_nested_table(nested, opener_text);
+                        let mangled = mangle_straddle_nested_table(nested, opener_text);
                         residuals.clear();
                         foster.truncate(post_row_foster_start);
                         push_wikidot_trailing_gap_lines(
@@ -860,6 +899,7 @@ fn legacy_some_cell_closer_reaches_row(parser: &Parser<'_, '_>, from: usize) -> 
             .wikidot_block_pair_at_head_byte(from)
             .is_some_and(|pair| {
                 pair.kind == crate::parsing::parser::block_pairs::WikidotBlockKind::Cell
+                    && !parser.wikidot_byte_on_list_item_line(pair.closer_byte)
             });
     parser.cache_wikidot_cell_closer_reaches_row(from, reaches);
     reaches

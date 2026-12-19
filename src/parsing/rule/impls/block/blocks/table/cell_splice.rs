@@ -1036,8 +1036,11 @@ fn trailing_closer_pair_cut(text: &str) -> Option<(usize, String)> {
     let pair_len = ["[[/cell]][[/row]]", "[[/hcell]][[/row]]"]
         .iter()
         .find(|pair| {
-            trimmed.len() >= pair.len()
-                && trimmed[trimmed.len() - pair.len()..].eq_ignore_ascii_case(pair)
+            trimmed
+                .len()
+                .checked_sub(pair.len())
+                .and_then(|start| trimmed.get(start..))
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(pair))
         })
         .map(|pair| pair.len())?;
     let pair_start = trimmed.len() - pair_len;

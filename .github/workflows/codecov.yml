@@ -62,13 +62,16 @@ jobs:
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           set -euo pipefail
           event_class="push"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             event_class="workflow_dispatch"
           elif [ "${{ github.event_name }}" = "pull_request" ]; then
-            if [ -n "${HEAD_REPO}" ] && [ "${HEAD_REPO}" != "${{ github.repository }}" ]; then
+            if [ "${PR_AUTHOR}" = "dependabot[bot]" ]; then
+              event_class="dependabot_pull_request"
+            elif [ -n "${HEAD_REPO}" ] && [ "${HEAD_REPO}" != "${{ github.repository }}" ]; then
               event_class="fork_pull_request"
             else
               event_class="same_repository_pull_request"
@@ -123,15 +126,19 @@ jobs:
           if [ "${UPLOAD_OUTCOME}" = "success" ]; then
             ingest_state="not_yet_ingested"
             for attempt in $(seq 1 15); do
-              code="$(curl -s -o /dev/null -w '%{http_code}' "https://codecov.io/api/v2/github/${{ github.repository_owner }}/repos/${{ github.event.repository.name }}/commits/${HEAD_SHA}/" || true)"
+              body_file="$(mktemp)"
+              code="$(curl -s -o "${body_file}" -w '%{http_code}' "https://codecov.io/api/v2/github/${{ github.repository_owner }}/repos/${{ github.event.repository.name }}/commits/${HEAD_SHA}/" || true)"
               if [ "${code}" = "200" ]; then
-                ingest_state="ingested"
-                break
+                ingest_state="$(python3 scripts/codecov_ingest_check.py --sha "${HEAD_SHA}" < "${body_file}")"
               elif [ "${code}" = "404" ]; then
                 ingest_state="not_yet_ingested"
               else
                 ingest_state="unavailable"
               fi
+              rm -f "${body_file}"
+              case "${ingest_state}" in
+                ingested|ingested_not_applicable|ingestion_error) break ;;
+              esac
               if [ "${attempt}" -lt 15 ]; then
                 sleep 20
               fi
@@ -158,6 +165,13 @@ jobs:
           INGEST_STATE: ${{ steps.codecov-report.outputs.ingest_state || 'unavailable' }}
         run: |
           set -uo pipefail
+          if [ "${EVENT_CLASS}" = "dependabot_pull_request" ]; then
+            if [ "${UPLOAD_OUTCOME}" != "success" ] || [ "${INGEST_STATE}" != "ingested" ]; then
+              echo "::warning title=Coverage upload unauthenticated::The tokenless upload for this Dependabot pull request was not ingested by Codecov. GitHub withholds Actions secrets from Dependabot runs, so the credential expectation for this event class is tokenless and this state does not fail the job. It is distinct from both success and failure; remediation is an owner decision in Codecov organization settings (allow Codecov to receive reports without a repository token), a Dependabot secret, or accepting Dependabot coverage from the trusted run that follows the merge."
+              echo "Coverage upload unauthenticated (Dependabot pull request, tokenless path); see the state table above for the four recorded states." >> "${GITHUB_STEP_SUMMARY}"
+            fi
+            exit 0
+          fi
           if [ "${EVENT_CLASS}" = "fork_pull_request" ]; then
             if [ "${UPLOAD_OUTCOME}" != "success" ] || [ "${INGEST_STATE}" != "ingested" ]; then
               echo "::warning title=Coverage upload unauthenticated::The tokenless upload for this fork pull request was not ingested by Codecov. This state is distinct from both success and failure, and the contributor cannot fix it. Remediation is an owner decision in Codecov organization settings (allow Codecov to receive reports without a repository token), or accepting fork coverage from the trusted run that follows the merge."

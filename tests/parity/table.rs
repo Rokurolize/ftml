@@ -2710,6 +2710,16 @@ fn wikidot_inter_row_table_split_two_line_gap() {
 }
 
 #[test]
+fn wikidot_head_backtracking_recovery_multiline_skipped_span() {
+    assert_saved_table_recovery_capture("v1-multiline-trims");
+}
+
+#[test]
+fn wikidot_head_backtracking_recovery_non_text_skipped_span() {
+    assert_saved_table_recovery_capture("v2-div-decline");
+}
+
+#[test]
 fn wikidot_refcorr239_parity() {
     let cases: &[(&str, &str, &str)] = &[
         (

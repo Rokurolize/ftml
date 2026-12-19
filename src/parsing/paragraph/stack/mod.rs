@@ -263,6 +263,7 @@ pub struct ParagraphStack<'t> {
     wikidot_reopen_for_footnote: bool,
     wikidot_bare_after_explicit_list: bool,
     wikidot_bare_after_scored_span_block: bool,
+    wikidot_bare_after_scored_span_finished_len: usize,
     wikidot_deflist_break_at: Option<usize>,
     wikidot_scored_post_list_break: bool,
     wikidot_scored_list_lead: (u32, u32),
@@ -309,6 +310,13 @@ impl<'t> ParagraphStack<'t> {
     pub(crate) fn mark_wikidot_row_suffix_break(&mut self) {
         if self.wikidot {
             self.wikidot_row_suffix_break = true;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn mark_leading_underscore_break(&mut self) {
+        if self.wikidot {
+            self.current_run.leading_underscore_break = true;
         }
     }
 
@@ -3545,6 +3553,7 @@ impl<'t> ParagraphStack<'t> {
         }
         let wrap_paragraph = self.suppression_seams.take_wrap_paragraph();
         if self.wikidot
+            && !self.current_run.leading_underscore_break
             && matches!(self.current.first(), Some(Element::LineBreak))
             && self.current.iter().any(|element| {
                 matches!(
@@ -3567,6 +3576,16 @@ impl<'t> ParagraphStack<'t> {
             self.current_run.unwrapped_after_block_line = true;
             self.wikidot_bare_after_explicit_list = false;
             self.current_run.trim_unwrapped_trailing_line_break = false;
+        }
+        if self.wikidot_bare_after_scored_span_block {
+            let armed_len = self.wikidot_bare_after_scored_span_finished_len;
+            let intervening_block = self.finished.len() < armed_len
+                || self.finished[armed_len..]
+                    .iter()
+                    .any(|element| !element.paragraph_safe());
+            if intervening_block {
+                self.wikidot_bare_after_scored_span_block = false;
+            }
         }
         if self.wikidot_bare_after_scored_span_block
             && !self.current.is_empty()
@@ -3771,6 +3790,9 @@ impl<'t> ParagraphStack<'t> {
         } else if aligned_image_boundary {
             self.finished.push(text!("\n"));
             self.pending_aligned_image_separator = Some(self.finished.len() - 1);
+        }
+        if scored_span_container_block {
+            self.wikidot_bare_after_scored_span_finished_len = self.finished.len();
         }
         self.paragraph_break_since_element = true;
     }

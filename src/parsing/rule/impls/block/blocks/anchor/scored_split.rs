@@ -122,7 +122,9 @@ pub(super) fn wikidot_classify_unscored_anchor_native_list_scored_split(
             return None;
         }
     }
-    let last_tail = &source[closers[openers.len() - 1].1..closers[openers.len()].0];
+    let inner_close_end = closers.get(openers.len().saturating_sub(1))?.1;
+    let outer_close_start = closers.get(openers.len())?.0;
+    let last_tail = &source[inner_close_end..outer_close_start];
     if !last_tail.ends_with('\n') || last_tail.contains("\n\n") {
         return None;
     }
@@ -438,8 +440,9 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
         }
         let is_last = ci + 1 == openers.len();
         if !is_last {
-            // Intermediate closer `closers[ci + 1]` closes `openers[openers.len() - 2 - ci]`.
-            let closed_is_scored = openers[openers.len() - 2 - ci].2;
+            let closed_is_scored = openers
+                .get(openers.len().saturating_sub(ci + 2))
+                .is_some_and(|&(_, _, is_scored)| is_scored);
             if closed_is_scored && matches!(part.last(), Some(Element::LineBreak)) {
                 part.pop();
             } else if matches!(part.last(), Some(Element::LineBreak)) {
@@ -900,14 +903,18 @@ pub(super) fn parse_wikidot_scored_anchor_nested_scored_split<'r, 't>(
         }
     }
     let _ = parser.get_end_block()?;
-    let has_unscored_intermediate = openers[..openers.len() - 1]
-        .iter()
-        .any(|&(_, _, is_scored)| !is_scored);
+    let has_unscored_intermediate = openers
+        .split_last()
+        .is_some_and(|(_, init)| init.iter().any(|&(_, _, is_scored)| !is_scored));
     for ci in 0..openers.len() {
         let close_start = closers[ci + 1].0;
-        let prev_closed_scored = openers[openers.len() - 1 - ci].2;
+        let prev_closed_scored = openers
+            .get(openers.len().saturating_sub(ci + 1))
+            .is_some_and(|&(_, _, is_scored)| is_scored);
         let next_closing_scored = if ci + 1 < openers.len() {
-            openers[openers.len() - 2 - ci].2
+            openers
+                .get(openers.len().saturating_sub(ci + 2))
+                .is_some_and(|&(_, _, is_scored)| is_scored)
         } else {
             true
         };
@@ -1341,9 +1348,13 @@ pub(super) fn parse_wikidot_unscored_anchor_nested_scored_split<'r, 't>(
     let mut tail_elements = Vec::new();
     for ci in 0..openers.len() {
         let close_start = closers[ci + 1].0;
-        let prev_closed_scored = openers[openers.len() - 1 - ci].2;
+        let prev_closed_scored = openers
+            .get(openers.len().saturating_sub(ci + 1))
+            .is_some_and(|&(_, _, is_scored)| is_scored);
         let next_closing_scored = if ci + 1 < openers.len() {
-            openers[openers.len() - 2 - ci].2
+            openers
+                .get(openers.len().saturating_sub(ci + 2))
+                .is_some_and(|&(_, _, is_scored)| is_scored)
         } else {
             false
         };

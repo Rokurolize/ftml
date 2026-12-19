@@ -148,8 +148,8 @@ pub fn parse_alignment_block<'r, 't>(
                 let prev = source[..opener_start].trim_end_matches(['\r', '\n']);
                 let bytes = prev.as_bytes();
                 !(bytes.len() >= 2
-                    && bytes[bytes.len() - 1] == b'_'
-                    && matches!(bytes[bytes.len() - 2], b' ' | b'\t'))
+                    && bytes.last().copied() == Some(b'_')
+                    && matches!(bytes.iter().rev().nth(1).copied(), Some(b' ' | b'\t')))
             }
             Some(_) => parser.in_native_blockquote_line(),
         };
@@ -825,7 +825,7 @@ fn literal_elements(source: &str) -> Elements<'_> {
     Elements::Multiple(elements)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

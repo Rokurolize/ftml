@@ -487,7 +487,7 @@ fn wikidot_heading_owns_underscore(parser: &Parser<'_, '_>) -> bool {
     suffix.starts_with([' ', '\t'])
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;

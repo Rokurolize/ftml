@@ -56,6 +56,12 @@ class CoverageReceiptTest(unittest.TestCase):
         )
         self.assertEqual(mapped, ["src/a.rs", "src/b.rs"])
 
+    def test_lcov_fnf_total_overrides_fn_instances(self):
+        lcov = "TN:\nSF:src/a.rs\nFN:1,func_a\nFN:2,func_b\nFNF:1\nend_of_record\n"
+        totals, mapped = parse_lcov(lcov)
+        self.assertEqual(totals["methods"], 1)
+        self.assertEqual(mapped, ["src/a.rs"])
+
     def test_cobertura_counts(self):
         totals, mapped = parse_cobertura(COBERTURA)
         self.assertEqual(
@@ -63,6 +69,18 @@ class CoverageReceiptTest(unittest.TestCase):
             {"files": 1, "lines": 3, "hits": 2, "misses": 1, "partials": 1, "branches": 2, "methods": 1},
         )
         self.assertEqual(mapped, ["src/c.rs"])
+
+    def test_cobertura_files_count_distinct_filenames(self):
+        cobertura = (
+            '<?xml version="1.0" ?><coverage><packages><package name="p"><classes>'
+            '<class name="c1" filename="src/c.rs"><lines><line number="1" hits="1"/></lines></class>'
+            '<class name="c2" filename="src/c.rs"><lines><line number="1" hits="1"/></lines></class>'
+            '<class name="c3" filename="src/d.rs"><lines><line number="1" hits="1"/></lines></class>'
+            "</classes></package></packages></coverage>"
+        )
+        totals, mapped = parse_cobertura(cobertura)
+        self.assertEqual(totals["files"], 2)
+        self.assertEqual(mapped, ["src/c.rs", "src/d.rs"])
 
     def test_exclude_parsing_keeps_colons_in_value(self):
         parsed = parse_exclude("path_ignore:src/a:b.rs:generated file")

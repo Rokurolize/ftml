@@ -3735,11 +3735,10 @@ impl<'t> ParagraphStack<'t> {
                 let mut end = self.current.len();
                 while end > 0 {
                     let element = &self.current[end - 1];
-                    let skip = matches!(
-                        element,
-                        Element::LineBreak | Element::LineBreaks(_)
-                    ) || matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam());
-                    if !skip {
+                    let is_break =
+                        matches!(element, Element::LineBreak | Element::LineBreaks(_));
+                    let is_seam = matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam());
+                    if !is_break && !is_seam {
                         break;
                     }
                     end -= 1;

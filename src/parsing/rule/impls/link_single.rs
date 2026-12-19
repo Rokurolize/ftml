@@ -5184,6 +5184,28 @@ mod tests {
             render("@@[[eref 1]]@@\n\n[reader@example.org [[$a$]]]"),
             "<p><span style=\"white-space: pre-wrap;\">[[eref&#32;1]]</span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
         );
+        // wpr-t15b-02 (live capture, 2026-12-20, page ID 1470366048): a comment glued to a math opener; the deleted comment tokens before the opener leave the block at line start; the claim is token 4.
+        assert_eq!(
+            render("[!-- c --][[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]"),
+            "<p>[[math]]<br />\nx<br />\n[[/math]]<br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+        );
+        // wpr-t15b-03 (live capture, 2026-12-20, page ID 1470366049): an equation reference inside a raw block allocates nothing; the claim is token 6.
+        assert_eq!(
+            render("@@ [[eref 1]] @@\n\n[reader@example.org [[$a$]]]"),
+            "<p><span style=\"white-space: pre-wrap;\">&#32;[[eref&#32;1]]&#32;</span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-t15b-05 (live capture, 2026-12-20, page ID 1470366054): a div block before the claim; the equation-reference pass walks past its delimiter without counting; the claim is token 7.
+        assert_eq!(
+            render("[[div]]\nx\n[[/div]]\n\n[reader@example.org [[$a$]]]"),
+            "<div><p>x</p></div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // wpr-t15c-02 (live capture, 2026-12-20, page ID 1470366058): a standalone div segment right before a math block closes uncounted at the block boundary; the claim is token 8.
+        assert_eq!(
+            render(
+                "[[div]]\nx\n[[/div]]\n[[math]]\ny\n[[/math]]\n[reader@example.org [[$a$]]]"
+            ),
+            "<div><p>x</p></div><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} y \\end{equation}</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}8\u{fffd}</span></p>",
+        );
     }
 
     #[test]

@@ -529,6 +529,64 @@ fn consume_wikidot_li_open_head(parser: &mut Parser<'_, '_>) -> bool {
 
 pub(super) type CrossedSiblingLiOutcome<'t> = (Vec<Element<'t>>, Vec<ParseError>);
 
+fn wikidot_crossed_item_text(elements: &[Element<'_>], out: &mut String) {
+    for element in elements {
+        match element {
+            Element::Text(text)
+            | Element::Raw(text)
+            | Element::LiteralText(text)
+            | Element::AngleRaw(text) => out.push_str(text),
+            Element::Container(container) => {
+                wikidot_crossed_item_text(container.elements(), out);
+            }
+            Element::List { items, .. } => {
+                for item in items {
+                    match item {
+                        ListItem::Elements { elements, .. } => {
+                            wikidot_crossed_item_text(elements, out);
+                        }
+                        ListItem::SubList { element } => {
+                            wikidot_crossed_item_text(
+                                std::slice::from_ref(&**element),
+                                out,
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn wikidot_crossed_item_has_literal_block_opener(
+    body_elements: &[Element<'_>],
+    block_name: &str,
+) -> bool {
+    let Some(Element::List { items, .. }) = body_elements.last() else {
+        return false;
+    };
+    let Some(ListItem::Elements { elements, .. }) = items.last() else {
+        return false;
+    };
+    let mut text = String::new();
+    wikidot_crossed_item_text(elements, &mut text);
+    let lower = text.to_ascii_lowercase();
+    let needle = format!("[[{}", block_name);
+    let mut search_from = 0usize;
+    while let Some(rel) = lower
+        .get(search_from..)
+        .and_then(|rest| rest.find(needle.as_str()))
+    {
+        let after = search_from + rel + needle.len();
+        match lower[after..].chars().next() {
+            None | Some(']' | '_' | ' ' | '\t' | '\r' | '\n' | '|') => return true,
+            Some(_) => search_from = after,
+        }
+    }
+    false
+}
+
 pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
     parser: &mut Parser<'r, 't>,
     block_name: &'static str,
@@ -550,6 +608,12 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
         Token::LineBreak => false,
         _ => return Ok(None),
     };
+
+    if !starts_with_blank
+        && !wikidot_crossed_item_has_literal_block_opener(body_elements, block_name)
+    {
+        return Ok(None);
+    }
 
     // Side-effect-free raw pre-check so non-crossed blocks never speculatively
     // run `consume` on subsequent blocks.
@@ -1208,6 +1272,11 @@ mod tests {
                 "div-unscored-ol-immediate-li",
                 "[[div]]\n[[ol]][[li]][[div]]d1[[/div]][[/li]]\n\ntail1[[/ol]]\n[[/div]]\n\npara",
                 "<div><ol>\n<li>[[div]]d1</li>\n</ol></div>\ntail1<ul>\n<li style=\"list-style: none\">[[/div]]</li>\n</ul><p>para</p>",
+            ),
+            (
+                "div-ol-own-closer-crossed-text-tail",
+                "[[div]]\n[[ol]][[li]]A\n[[/div]]\nnext[[/li]]\n[[/ol]]\n[[/div]]\n\npara",
+                "<div><ol>\n<li>A</li>\n</ol></div><br />\nnext<ul>\n<li style=\"list-style: none\">[[/div]]</li>\n</ul><p>para</p>",
             ),
             (
                 "div-scored-literal-li-blank",

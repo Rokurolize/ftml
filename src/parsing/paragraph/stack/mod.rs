@@ -3730,12 +3730,14 @@ impl<'t> ParagraphStack<'t> {
         let literal_div_line = self.literal_div_run.line;
         let bare_block_end_run =
             self.wikidot && wikidot_bare_block_end_run(&self.current);
-        let lone_literal_div_close = {
+        let lone_literal_div_close = self.wikidot && {
             let mut end = self.current.len();
             while end > 0 {
                 match &self.current[end - 1] {
                     Element::LineBreak | Element::LineBreaks(_) => end -= 1,
-                    Element::Delayed(delayed) if delayed.is_suppression_seam() => end -= 1,
+                    Element::Delayed(delayed) if delayed.is_suppression_seam() => {
+                        end -= 1
+                    }
                     _ => break,
                 }
             }
@@ -3759,7 +3761,9 @@ impl<'t> ParagraphStack<'t> {
                 && self.current[..start].iter().all(|element| match element {
                     Element::Text(text) => text.trim().is_empty(),
                     Element::Raw(raw) => raw.trim().is_empty(),
-                    _ => true,
+                    Element::LineBreak | Element::LineBreaks(_) => true,
+                    Element::Delayed(delayed) => delayed.is_suppression_seam(),
+                    _ => false,
                 })
         };
         let unwrapped_after_block_line = self.current_run.unwrapped_after_block_line;
@@ -3800,11 +3804,13 @@ impl<'t> ParagraphStack<'t> {
                     if container.ctype() == ContainerType::Paragraph
             );
         if unwrapped && !complete_raw_run_after_block && !footnote_joined_math_break {
-            self.finished.push(if newline_separator || lone_literal_div_close {
-                text!("\n")
-            } else {
-                text!(" ")
-            });
+            self.finished.push(
+                if newline_separator || lone_literal_div_close {
+                    text!("\n")
+                } else {
+                    text!(" ")
+                },
+            );
             self.current_run.pending_unwrapped_separator = true;
         } else if aligned_image_boundary {
             self.finished.push(text!("\n"));

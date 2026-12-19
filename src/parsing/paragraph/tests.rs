@@ -292,6 +292,52 @@ fn paragraph_break_after_lone_literal_div_closer_uses_newline_separator() {
 }
 
 #[test]
+fn paragraph_break_after_lone_literal_div_closer_keeps_space_separator_outside_wikidot() {
+    let mut stack = ParagraphStack::new();
+    stack.push_element(text!("[[/"), true);
+    stack.push_element(text!("div"), true);
+    stack.push_element(text!("]]"), true);
+    stack.current_run.unwrapped = true;
+    stack.end_paragraph_at_break();
+    stack.push_element(text!("post"), true);
+
+    assert_eq!(
+        stack.into_elements(),
+        vec![
+            text!("[[/"),
+            text!("div"),
+            text!("]]"),
+            text!(" "),
+            paragraph(vec![text!("post")]),
+        ],
+    );
+}
+
+#[test]
+fn paragraph_break_after_visible_text_before_literal_div_closer_keeps_space_separator() {
+    let mut stack = ParagraphStack::new_wikidot();
+    stack.push_element(Element::AngleRaw(cow!("caption")), true);
+    stack.push_element(text!("[[/"), true);
+    stack.push_element(text!("div"), true);
+    stack.push_element(text!("]]"), true);
+    stack.current_run.unwrapped = true;
+    stack.end_paragraph_at_break();
+    stack.push_element(text!("post"), true);
+
+    assert_eq!(
+        stack.into_elements(),
+        vec![
+            Element::AngleRaw(cow!("caption")),
+            text!("[[/"),
+            text!("div"),
+            text!("]]"),
+            text!(" "),
+            paragraph(vec![text!("post")]),
+        ],
+    );
+}
+
+#[test]
 fn wikidot_definition_list_unwraps_adjacent_prose_with_a_break() {
     let mut stack = ParagraphStack::new_wikidot();
     stack.push_element(text!("alpha"), true);

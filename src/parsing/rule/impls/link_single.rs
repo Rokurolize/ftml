@@ -5733,6 +5733,73 @@ mod tests {
     }
 
     #[test]
+    fn wikidot_email_placeholder_counter_census_list() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // refcorr352 u21 (live capture): a scored list closing the
+        // document adds no trail newline, so the claim inside its item
+        // is token 7.
+        assert_eq!(
+            render("[[ol_]]\n[[li]]line\n\n[reader@example.org [[$k$]]][[/li]]\n[[/ol]]"),
+            "<ol>\n<li>line<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></li>\n</ol>",
+        );
+        // refcorr352 q03 (live capture): two list items, one holding
+        // span and size pairs, put the claim at token 16.
+        assert_eq!(
+            render(
+                "[[ol]]\n[[li]]@@@@ @@@@[[/li]]\n[[li]][[size 107%]][[/size]] [[span]][[/span]][[/li]]\n[[/ol]]\n\n[reader@example.org [[$g$]]]"
+            ),
+            "<ol>\n<li></li>\n<li></li>\n</ol><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}61\u{fffd}</span>",
+        );
+        // refcorr352 t01 (live capture): loose text inside an unscored
+        // list still counts the list pair.
+        assert_eq!(
+            render("[[ol]]\nloose\n[[/ol]]\n\n[reader@example.org [[$k$]]]"),
+            "<ol>\n<li style=\"list-style: none\">loose</li>\n</ol><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span>",
+        );
+        // refcorr352 t08 (live capture): loose text inside a scored
+        // list counts the scored list pair as well.
+        assert_eq!(
+            render("[[ul_]]\nloose\n[[/ul]]\n\n[reader@example.org [[$k$]]]"),
+            "<ul>\n<li style=\"list-style: none\">loose</li>\n</ul><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span>",
+        );
+        // refcorr354 bc19 (live capture): a native item whose raw
+        // spans allocate their own tokens puts the claim at token 9.
+        assert_eq!(
+            render("* pre @@a @<raw>@ b@@ post\n\n[reader@example.org [[$r$]]]"),
+            "<ul>\n<li>pre post</li>\n</ul><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}9\u{fffd}</span></p>",
+        );
+        // refcorr357 cg10 (live capture): a comment-only line joins
+        // two native items into one run of six list tokens.
+        assert_eq!(
+            render("* a\n [!--gap--]\n* b\n\n[reader@example.org [[$c$]]]"),
+            "<ul>\n<li>a</li>\n<li>b</li>\n</ul><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}9\u{fffd}</span></p>",
+        );
+        // refcorr365 dt01 (live capture): a table on an item body's
+        // second line forms and counts its eight tokens.
+        assert_eq!(
+            render(
+                "[[ul]][[li]]0[[/li]][[li]]lead\n|| a || b ||\nafter\n[[/li]][[/ul]]\n\n[reader@example.org [[$tli$]]]"
+            ),
+            "<ul>\n<li>0</li>\n<li>lead<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}02\u{fffd}</span>",
+        );
+        // refcorr368 ee11 (live capture): anchor content after a
+        // native item joins the item's run before the claim.
+        assert_eq!(
+            render(
+                "* **bold**\n\n[[a_ href=\"https://example.com\"]]\n [[a href=\"https://example.com\"]]lk[[/a]]\n[[/a]]\n\n[reader@example.org [[$at$]]]"
+            ),
+            "<ul>\n<li><strong>bold</strong><a href=\"https://example.com\"></a><a href=\"https://example.com\">lk</a></li>\n</ul><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span></p>",
+        );
+    }
+
+    #[test]
     fn wikidot_email_placeholder_counter_counts_anchor_tokens() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);

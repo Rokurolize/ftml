@@ -3954,6 +3954,7 @@ where
         let mut tail_region_end: Option<usize> = None;
         let mut tail_has_content = false;
         let mut tail_blank_before_list_close = false;
+        let mut structural_region_end: Option<usize> = None;
 
         macro_rules! pop_through {
             ($index:expr) => {{
@@ -4002,19 +4003,73 @@ where
                 match scan.current().token {
                     Token::LeftBlock | Token::LeftBlockStar => {
                         let mut probe = scan.clone();
-                        let is_li = match probe.get_block_name(false) {
-                            Ok(BlockHeadName { name, .. }) => name
-                                .strip_suffix('_')
-                                .unwrap_or(&name)
-                                .eq_ignore_ascii_case("li"),
-                            Err(_) => false,
+                        let head_name = match probe.get_block_name(false) {
+                            Ok(BlockHeadName { name, .. }) => {
+                                Some(name.strip_suffix('_').unwrap_or(&name).to_string())
+                            }
+                            Err(_) => None,
                         };
+                        let is_li = head_name
+                            .as_deref()
+                            .is_some_and(|name| name.eq_ignore_ascii_case("li"));
                         if !is_li {
-                            break;
-                        }
-                        tail_has_content = true;
-                        if scan.step().is_err() {
-                            break;
+                            let is_align = head_name.as_deref().is_some_and(|name| {
+                                matches!(name, "=" | ">" | "<" | "==")
+                            });
+                            let skipped_align = is_align
+                                && self.wikidot_block_pair_at_head_byte(pos).is_some_and(
+                                    |pair| {
+                                        let mut walk = scan.clone();
+                                        loop {
+                                            if walk.current().token == Token::InputEnd {
+                                                return false;
+                                            }
+                                            if walk.current().span.start
+                                                == pair.closer_byte
+                                            {
+                                                let mut end = walk.clone();
+                                                if end.get_end_block().is_err() {
+                                                    return false;
+                                                }
+                                                walk.update(&end);
+                                                scan.update(&walk);
+                                                return true;
+                                            }
+                                            if walk.current().token == Token::LeftBlockEnd
+                                            {
+                                                let mut end_probe = walk.clone();
+                                                if let Ok(end_name) =
+                                                    end_probe.get_end_block()
+                                                {
+                                                    let end_name = end_name
+                                                        .strip_suffix('_')
+                                                        .unwrap_or(&end_name);
+                                                    if end_name.eq_ignore_ascii_case("li")
+                                                        || end_name
+                                                            .eq_ignore_ascii_case("ul")
+                                                        || end_name
+                                                            .eq_ignore_ascii_case("ol")
+                                                    {
+                                                        return false;
+                                                    }
+                                                    walk.update(&end_probe);
+                                                    continue;
+                                                }
+                                            }
+                                            if walk.step().is_err() {
+                                                return false;
+                                            }
+                                        }
+                                    },
+                                );
+                            if !skipped_align {
+                                break;
+                            }
+                        } else {
+                            tail_has_content = true;
+                            if scan.step().is_err() {
+                                break;
+                            }
                         }
                     }
                     Token::LeftBlockEnd => {
@@ -4294,7 +4349,14 @@ where
                         // later blocks belong to later scans (a following
                         // `[[div]]` is not this region's breach).
                         if depth == 0 && !borrowed_allocated {
-                            break;
+                            if stack.iter().any(|(kind, _, _)| *kind == CrossFrame::List)
+                            {
+                                if structural_region_end.is_none() {
+                                    structural_region_end = Some(close_pos);
+                                }
+                            } else {
+                                break;
+                            }
                         }
                         if clean {
                             scan.update(&probe);
@@ -4498,6 +4560,9 @@ where
                     tail_blank_before_list_close,
                 });
             return;
+        }
+        if let Some(end) = structural_region_end {
+            region_end = end;
         }
         self.shared.store.memos.borrow_mut().wikidot_li_cross_scan =
             Some(WikidotLiCrossScan {

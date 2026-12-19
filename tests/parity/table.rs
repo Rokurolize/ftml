@@ -2680,6 +2680,30 @@ fn wikidot_refcorr205_size_divalign_and_tableadv_unclosed_parity() {
     );
 }
 
+fn assert_saved_table_recovery_capture(case: &str) {
+    let captures: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/wikidot-table-recovery-cap3147.json"
+    ))
+    .unwrap();
+    let capture = &captures[case];
+    let source = capture["source"].as_str().unwrap();
+    let expected = capture["live_html"].as_str().unwrap();
+    assert_eq!(
+        render(source).replace("</table>\n<", "</table><"),
+        expected.replace("</table>\n<", "</table><"),
+    );
+}
+
+#[test]
+fn wikidot_flat_table_recovery_before_inline_tail() {
+    assert_saved_table_recovery_capture("flat-a");
+}
+
+#[test]
+fn wikidot_inter_row_table_split_moves_the_break_to_the_front() {
+    assert_saved_table_recovery_capture("flat-b");
+}
+
 #[test]
 fn wikidot_refcorr239_parity() {
     let cases: &[(&str, &str, &str)] = &[

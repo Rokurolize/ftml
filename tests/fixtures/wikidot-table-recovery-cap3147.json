@@ -1,0 +1,20 @@
+{
+  "flat-a": {
+    "source_url": "https://sandbox-for-codex.wikidot.com/wpr-cap3147-01",
+    "page_id": 1470365744,
+    "revision_id": 0,
+    "captured_at": "2026-12-20T05:39:37+09:00",
+    "source_sha256": "4d90aad9ebc517dca95b0a3f3066dc74919a4160a69ff935e05daec566c8f250",
+    "source": "[[table]][[row]][[cell]]a[[/cell]][[/row]]foster[[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]more[[/table]]",
+    "live_html": "foster[[table]]\n<table>\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>\n<p>more[[/table]]</p>"
+  },
+  "flat-b": {
+    "source_url": "https://sandbox-for-codex.wikidot.com/wpr-cap3147-02",
+    "page_id": 1470365745,
+    "revision_id": 0,
+    "captured_at": "2026-12-20T05:39:37+09:00",
+    "source_sha256": "53cfff6b30573ae43ba803837d9d1777fc14a9b4fc99b0335b385f193c0ddfc9",
+    "source": "[[table]][[row]][[cell]]a[[/cell]][[/row]][[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]\nx\n[[row]][[cell]]c[[/cell]][[/row]][[/table]]",
+    "live_html": "<br />\n<table>\n<tr>\n<td>a</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>b</td>\n</tr>\n</table>\nx\n<table>\n<tr>\n<td>c</td>\n</tr>\n</table>"
+  }
+}

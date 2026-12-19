@@ -16,5 +16,14 @@
     "source_sha256": "53cfff6b30573ae43ba803837d9d1777fc14a9b4fc99b0335b385f193c0ddfc9",
     "source": "[[table]][[row]][[cell]]a[[/cell]][[/row]][[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]\nx\n[[row]][[cell]]c[[/cell]][[/row]][[/table]]",
     "live_html": "<br />\n<table>\n<tr>\n<td>a</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>b</td>\n</tr>\n</table>\nx\n<table>\n<tr>\n<td>c</td>\n</tr>\n</table>"
+  },
+  "line-541": {
+    "source_url": "https://sandbox-for-codex.wikidot.com/wpr-cap3147l541-01",
+    "page_id": 1470366009,
+    "revision_id": 0,
+    "captured_at": "2026-12-20T07:38:07+09:00",
+    "source_sha256": "6d1a6cba348935503eeb18543a5218d1e79a678e3904fc3d87738d09b1903d9a",
+    "source": "[[table]][[row]][[cell]]a[[/cell]][[/row]][[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]\nx\ny[[row]][[cell]]c[[/cell]][[/row]][[/table]]",
+    "live_html": "<br />\n<table>\n<tr>\n<td>a</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>b</td>\n</tr>\n</table>\nx<br />\ny\n<table>\n<tr>\n<td>c</td>\n</tr>\n</table>"
   }
 }

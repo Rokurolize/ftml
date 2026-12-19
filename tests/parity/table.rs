@@ -2705,6 +2705,11 @@ fn wikidot_inter_row_table_split_moves_the_break_to_the_front() {
 }
 
 #[test]
+fn wikidot_inter_row_table_split_two_line_gap() {
+    assert_saved_table_recovery_capture("line-541");
+}
+
+#[test]
 fn wikidot_refcorr239_parity() {
     let cases: &[(&str, &str, &str)] = &[
         (

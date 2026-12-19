@@ -545,9 +545,12 @@ fn extract_table_rows<'r, 't>(
                                     Element::Text(_),
                                     tail @ ..,
                                 ] = mid.as_slice()
-                                && tail
-                                    .iter()
-                                    .all(|element| matches!(element, Element::Text(_)))
+                                && tail.iter().all(|element| {
+                                    matches!(
+                                        element,
+                                        Element::Text(_) | Element::LineBreak
+                                    )
+                                })
                             {
                                 foster.push(mid.remove(1));
                             }

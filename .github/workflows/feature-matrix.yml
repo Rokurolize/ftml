@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: feature-matrix-${{ github.ref_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'run' }}
+  group: feature-matrix-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:

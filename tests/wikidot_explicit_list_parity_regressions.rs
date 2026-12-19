@@ -528,6 +528,17 @@ fn refcorr365_scored_table_tail_swallow_stays_within_the_owning_list() {
 }
 
 #[test]
+fn refcorr365_dw18_scored_item_head_keeps_page_tail_after_pipe_table() {
+    let html = render_wikidot(
+        "[[ul_]]x\n|| x ||\n[[li_]]y[[/li]][[/ul]]\n\n[reader@example.org [[$st$]]]",
+    );
+    assert!(
+        html.contains("<span class=\"wiki-email\">gro.elpmaxe|redaer#"),
+        "{html}"
+    );
+}
+
+#[test]
 fn refcorr363_scored_span_item_blank_line_splits_last_paragraph() {
     assert_eq!(
         render_wikidot(

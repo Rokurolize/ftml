@@ -606,6 +606,72 @@ fn wikidot_paragraph_is_lone_block_close(elements: &[Element<'_>]) -> bool {
         }
     }
     text.trim().starts_with("[[/")
+fn absorb_wikidot_deflist_span_trailing_text(elements: &mut Vec<Element<'_>>) {
+    for element in elements.iter_mut() {
+        inline_scope::visit_children_mut(
+            element,
+            &mut absorb_wikidot_deflist_span_trailing_text,
+        );
+    }
+    let Some(list_index) = elements.iter().position(|element| {
+        matches!(
+            element,
+            Element::List {
+                wikidot_unclosed: true,
+                ..
+            }
+        ) && wikidot_list_tail_spans_deflist(element)
+    }) else {
+        return;
+    };
+    let tail = &elements[list_index + 1..];
+    let text = match tail {
+        [Element::Text(text)] => Some(text.clone()),
+        [Element::LineBreak, Element::Text(text)] => Some(text.clone()),
+        [Element::Container(container)] => sole_paragraph_text(container),
+        [Element::LineBreak, Element::Container(container)] => {
+            sole_paragraph_text(container)
+        }
+        _ => None,
+    };
+    let Some(text) = text else {
+        return;
+    };
+    if text.trim().is_empty() || text.trim_matches([' ', '\t', '\r']).contains('\n') {
+        return;
+    }
+    let Element::List { items, .. } = &mut elements[list_index] else {
+        return;
+    };
+    let mut pushed = false;
+    for item in items.iter_mut() {
+        let ListItem::Elements { elements, .. } = item else {
+            continue;
+        };
+        let Some(Element::DefinitionList(deflist)) = elements.last_mut() else {
+            continue;
+        };
+        let Some(deflist_item) = deflist.last_mut() else {
+            continue;
+        };
+        deflist_item
+            .value_elements
+            .push(Element::Text(text.clone()));
+        pushed = true;
+    }
+    if pushed {
+        elements.truncate(list_index + 1);
+    }
+}
+
+fn sole_paragraph_text(container: &crate::tree::Container<'_>) -> Option<Cow<'_, str>> {
+    if container.ctype() != ContainerType::Paragraph {
+        return None;
+    }
+    let [Element::Text(text)] = container.elements() else {
+        return None;
+    };
+    Some(text.clone())
 }
 
 fn add_wikidot_midline_list_trailing_break(elements: &mut Vec<Element<'_>>, text: &str) {
@@ -1099,6 +1165,7 @@ where
                     &mut elements,
                     tokenization.full_text().inner(),
                 );
+                absorb_wikidot_deflist_span_trailing_text(&mut elements);
                 drop_wikidot_deflist_span_trailing_break(
                     &mut elements,
                     tokenization.full_text().inner(),
@@ -1160,6 +1227,10 @@ where
                     inline_scope::strip_post_list_blank_gap_markers(&mut elements);
                 }
                 unwrap_wikidot_bare_div_definition_paragraph(
+                    &mut elements,
+                    tokenization.full_text().inner(),
+                );
+                unwrap_wikidot_literal_div_lead_before_eof_list(
                     &mut elements,
                     tokenization.full_text().inner(),
                 );
@@ -2620,6 +2691,46 @@ fn wrap_wikidot_center_owned_div_close_trailer<'t>(elements: &mut Vec<Element<'t
         );
         index = start + 1;
     }
+}
+
+fn unwrap_wikidot_literal_div_lead_before_eof_list(
+    elements: &mut Vec<Element<'_>>,
+    text: &str,
+) {
+    let trimmed = text.trim_end();
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("[[div]][[ul]]") || lower.starts_with("[[div]][[ol]]"))
+        || !(lower.ends_with("[[/ul]]") || lower.ends_with("[[/ol]]"))
+        || elements.len() < 2
+    {
+        return;
+    }
+    let is_lead = matches!(
+        &elements[0],
+        Element::Container(container)
+            if container.ctype() == ContainerType::Paragraph
+                && container.elements().len() == 1
+                && matches!(&container.elements()[0], Element::Text(text) if text.as_ref() == "[[div]]")
+    );
+    if !is_lead {
+        return;
+    }
+    if !matches!(
+        &elements[1],
+        Element::List {
+            wikidot_explicit_block: true,
+            ..
+        }
+    ) {
+        return;
+    }
+    if !elements[2..].iter().all(|element| {
+        matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            || matches!(element, Element::Text(text) if text.trim().is_empty())
+    }) {
+        return;
+    }
+    elements[0] = Element::Text(Cow::Borrowed("[[div]]"));
 }
 
 fn unwrap_wikidot_bare_div_definition_paragraph<'t>(

@@ -1,5 +1,5 @@
 /*
- * examples/render_html_jsonl.rs
+ * examples/dump_json.rs
  *
  * ftml - Library to parse Wikidot text
  * Copyright (C) 2019-2026 Wikijump Team
@@ -18,607 +18,224 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use ftml::data::{PageInfo, PageRef, ScoreValue};
-use ftml::includes::{FetchedPage, IncludeRef, Includer};
+extern crate clap;
+extern crate ftml;
+extern crate serde_json;
+
+use clap::{Arg, ArgAction, Command, value_parser};
+use ftml::data::{PageInfo, ScoreValue};
 use ftml::layout::Layout;
-use ftml::parsing::ParseError;
-use ftml::render::html::HtmlRender;
-use ftml::render::text::TextRender;
-use ftml::render::{PageExistenceResolver, Render};
 use ftml::settings::{WikitextMode, WikitextSettings};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
-use std::io::{self, BufRead, BufWriter, Write};
-use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::fmt::Debug;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 
-const INPUT_SCHEMA: &str = "wikijump_syntax_differential.syntax_case.v1";
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum InputLayout {
-    Wikidot,
-    Wikijump,
+macro_rules! cow {
+    ($value:expr) => {
+        Cow::Borrowed($value)
+    };
 }
 
-impl InputLayout {
-    fn layout(self) -> Layout {
-        match self {
-            Self::Wikidot => Layout::Wikidot,
-            Self::Wikijump => Layout::Wikijump,
+#[derive(Debug, Copy, Clone)]
+enum OutputType {
+    Json,
+    Rust,
+}
+
+#[derive(Debug, Copy, Clone)]
+enum OutputField {
+    SyntaxTree,
+    Errors,
+}
+
+#[derive(Debug)]
+struct Config {
+    output_type: OutputType,
+    output_field: OutputField,
+    pretty: bool,
+    layout: Layout,
+    input_path: Option<PathBuf>,
+    page_info: Option<PageInfo<'static>>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            output_type: OutputType::Json,
+            output_field: OutputField::SyntaxTree,
+            pretty: true,
+            layout: Layout::Wikidot,
+            input_path: None,
+            page_info: None,
         }
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct SyntaxCase {
-    schema: String,
-    case_id: String,
-    source: String,
-    title: String,
-    page_context: Option<PageContext>,
-    layout: Option<InputLayout>,
-    existing_pages: Option<Vec<String>>,
-    page_titles: Option<HashMap<String, String>>,
-    include_pages: Option<HashMap<String, String>>,
-}
+fn parse_args() -> Config {
+    let mut config = Config::default();
+    let mut matches = Command::new("dump_json")
+        .author(ftml::info::PKG_AUTHORS)
+        .version(ftml::info::VERSION.as_str())
+        .long_version(ftml::info::FULL_VERSION.as_str())
+        .about(ftml::info::PKG_DESCRIPTION)
+        .arg(
+            Arg::new("rust-output")
+                .short('R')
+                .long("rust")
+                .action(ArgAction::SetTrue)
+                .help("Emit Rust debug output instead of JSON."),
+        )
+        .arg(
+            Arg::new("compact-output")
+                .short('k')
+                .long("compact")
+                .action(ArgAction::SetTrue)
+                .help("Emit compact output instead of prettified."),
+        )
+        .arg(
+            Arg::new("layout")
+                .short('l')
+                .long("layout")
+                .action(ArgAction::Set)
+                .help("Specify an output layout. (one of 'wikidot', 'wikijump')"),
+        )
+        .arg(
+            Arg::new("page-info")
+                .long("page-info")
+                .value_name("JSON")
+                .action(ArgAction::Set)
+                .help("Specify a custom page info object for use."),
+        )
+        .arg(
+            Arg::new("error-output")
+                .short('e')
+                .long("emit-errors")
+                .action(ArgAction::SetTrue)
+                .help("Emit the list of errors instead of the syntax tree."),
+        )
+        .arg(
+            Arg::new("input-file")
+                .value_parser(value_parser!(PathBuf))
+                .value_name("PATH")
+                .help("Read wikitext from this file instead of stdin."),
+        )
+        .get_matches();
 
-struct PageFixtureResolver {
-    pages: HashSet<String>,
-    titles: HashMap<String, String>,
-}
-
-impl PageExistenceResolver for PageFixtureResolver {
-    fn page_exists(&self, _site: &str, page: &str) -> bool {
-        self.pages.contains(page) || self.titles.contains_key(page)
+    if matches.remove_one::<bool>("rust-output") == Some(true) {
+        config.output_type = OutputType::Rust;
     }
 
-    fn page_title(&self, _site: &str, page: &str) -> Option<String> {
-        self.titles.get(page).cloned()
-    }
-}
-
-struct MapIncluder<'a>(&'a HashMap<String, String>);
-
-impl<'t, 'a> Includer<'t> for MapIncluder<'a> {
-    type Error = ();
-
-    fn include_pages(
-        &mut self,
-        includes: &[IncludeRef<'t>],
-    ) -> Result<Vec<FetchedPage<'t>>, Self::Error> {
-        Ok(includes
-            .iter()
-            .map(|inc| {
-                let page_ref = inc.page_ref().clone();
-                let content = self
-                    .0
-                    .get(page_ref.page())
-                    .map(|body| Cow::Owned(body.clone()));
-                FetchedPage { page_ref, content }
-            })
-            .collect())
+    if matches.remove_one::<bool>("error-output") == Some(true) {
+        config.output_field = OutputField::Errors;
     }
 
-    fn no_such_include(
-        &mut self,
-        page_ref: &PageRef,
-    ) -> Result<Cow<'t, str>, Self::Error> {
-        Ok(Cow::Owned(format!("[[include {}]]", page_ref.page())))
+    if matches.remove_one::<bool>("compact-output") == Some(true) {
+        config.pretty = false;
     }
+
+    if let Some(layout) = matches.remove_one::<String>("layout") {
+        config.layout = layout.parse().expect("Invalid layout value");
+    }
+
+    if let Some(json) = matches.remove_one::<String>("page-info") {
+        let page_info =
+            serde_json::from_str(&json).expect("Unable to read custom page info JSON");
+        config.page_info = Some(page_info);
+    }
+
+    config.input_path = matches.remove_one::<PathBuf>("input-file");
+
+    config
 }
 
-#[derive(Debug, Deserialize)]
-struct PageContext {
-    site: String,
-    page: String,
-}
+fn get_wikitext(path: Option<&Path>) -> String {
+    let mut buffer = String::new();
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "kebab-case")]
-enum Status {
-    Rendered,
-    InputError,
-}
-
-#[derive(Debug, Serialize)]
-struct RenderResult {
-    case_id: Option<String>,
-    status: Status,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    html: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    text: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    parse_errors: Vec<ParseError>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct CompactRenderResult<'a> {
-    case_id: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    html: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<&'a str>,
-}
-
-impl RenderResult {
-    fn input_error(case_id: Option<String>, error: impl Into<String>) -> Self {
-        Self {
-            case_id,
-            status: Status::InputError,
-            html: None,
-            text: None,
-            parse_errors: Vec::new(),
-            error: Some(error.into()),
+    match path {
+        Some(path) => {
+            let mut file = File::open(path).expect("Unable to open file");
+            file.read_to_string(&mut buffer)
+                .expect("Unable to read wikitext from file");
+        }
+        None => {
+            let mut stream = io::stdin().lock();
+            stream
+                .read_to_string(&mut buffer)
+                .expect("Unable to read wikitext from stdin");
         }
     }
 
-    fn compact(&self) -> CompactRenderResult<'_> {
-        CompactRenderResult {
-            case_id: self.case_id.as_deref(),
-            html: self.html.as_deref(),
-            error: self.error.as_deref(),
-        }
-    }
+    buffer
 }
 
-fn page_info(title: String, context: Option<PageContext>) -> PageInfo<'static> {
-    let context = context.unwrap_or_else(|| PageContext {
-        site: "syntax-differential".to_owned(),
-        page: "syntax-differential".to_owned(),
-    });
+fn default_page_info() -> PageInfo<'static> {
     PageInfo {
-        page: Cow::Owned(context.page),
+        page: cow!("page"),
         category: None,
-        site: Cow::Owned(context.site),
-        title: Cow::Owned(title),
+        site: cow!("ast-dump"),
+        title: cow!("AST JSON Dump"),
         alt_title: None,
         score: ScoreValue::Integer(0),
-        tags: Vec::new(),
-        language: Cow::Borrowed("en"),
+        tags: vec![],
+        language: cow!("default"),
     }
 }
 
-fn render_case(case: SyntaxCase, html_only: bool) -> RenderResult {
-    if case.schema != INPUT_SCHEMA {
-        return RenderResult::input_error(
-            Some(case.case_id),
-            format!(
-                "unsupported schema {:?}; expected {INPUT_SCHEMA:?}",
-                case.schema
-            ),
-        );
+fn get_settings(mut config: Config) -> (PageInfo<'static>, WikitextSettings) {
+    let page_info = config.page_info.take().unwrap_or_else(default_page_info);
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, config.layout);
+    (page_info, settings)
+}
+
+fn output_data<T: Serialize + Debug>(
+    output_type: OutputType,
+    pretty_print: bool,
+    data: &T,
+) {
+    macro_rules! print_json {
+        ($method:ident) => {{
+            let mut stream = io::stdout().lock();
+            serde_json::$method(&mut stream, data).expect("Unable to emit JSON");
+        }};
     }
 
-    let layout = case.layout.unwrap_or(InputLayout::Wikidot).layout();
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
-    let page_info = page_info(case.title, case.page_context);
-    let mut source = match &case.include_pages {
-        Some(pages) if !pages.is_empty() => {
-            ftml::include(&case.source, &settings, MapIncluder(pages), || ())
-                .map(|(expanded, _)| expanded)
-                .unwrap_or(case.source)
-        }
-        _ => case.source,
-    };
-    ftml::preprocess_for_layout(&mut source, settings.layout);
-    let tokenization = ftml::tokenize(&source);
-    let (tree, parse_errors) = ftml::parse(&tokenization, &page_info, &settings).into();
-    let html = if case.existing_pages.is_some() || case.page_titles.is_some() {
-        let resolver = PageFixtureResolver {
-            pages: case
-                .existing_pages
-                .unwrap_or_default()
-                .into_iter()
-                .collect(),
-            titles: case.page_titles.unwrap_or_default(),
-        };
-        HtmlRender
-            .render_with_page_existence(&tree, &page_info, &settings, &resolver)
-            .body
-    } else {
-        HtmlRender.render(&tree, &page_info, &settings).body
-    };
-    let text = (!html_only).then(|| TextRender.render(&tree, &page_info, &settings));
-
-    RenderResult {
-        case_id: Some(case.case_id),
-        status: Status::Rendered,
-        html: Some(html),
-        text,
-        parse_errors,
-        error: None,
+    match (output_type, pretty_print) {
+        (OutputType::Json, true) => print_json!(to_writer_pretty),
+        (OutputType::Json, false) => print_json!(to_writer),
+        (OutputType::Rust, true) => println!("{data:#?}"),
+        (OutputType::Rust, false) => println!("{data:?}"),
     }
 }
 
-fn render_line(row: Result<&str, &str>, html_only: bool) -> RenderResult {
-    match row {
-        Ok(trimmed) => match serde_json::from_str(trimmed) {
-            Ok(case) => render_case(case, html_only),
-            Err(error) => RenderResult::input_error(None, error.to_string()),
-        },
-        Err(error) => RenderResult::input_error(None, error),
-    }
-}
+fn main() {
+    let config = parse_args();
+    let input = get_wikitext(config.input_path.as_deref());
+    let (output_type, output_field, pretty_print, layout) = (
+        config.output_type,
+        config.output_field,
+        config.pretty,
+        config.layout,
+    );
+    let (page_info, parse_settings) = get_settings(config);
 
-fn default_jobs() -> usize {
-    std::thread::available_parallelism().map_or(1, NonZeroUsize::get)
-}
-
-fn parse_jobs_value(raw: &str) -> io::Result<usize> {
-    raw.parse::<NonZeroUsize>()
-        .map(NonZeroUsize::get)
-        .map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("invalid --jobs value {raw:?}; expected positive integer"),
-            )
-        })
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct CliOptions {
-    html_only: bool,
-    jobs: usize,
-}
-
-fn parse_args(args: impl IntoIterator<Item = String>) -> io::Result<CliOptions> {
-    let mut html_only = false;
-    let mut jobs = default_jobs();
-    let mut iter = args.into_iter();
-    while let Some(arg) = iter.next() {
-        if arg == "--html-only" {
-            html_only = true;
-        } else if arg == "--jobs" {
-            let value = iter.next().ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidInput, "--jobs requires a value")
-            })?;
-            jobs = parse_jobs_value(&value)?;
-        } else if let Some(value) = arg.strip_prefix("--jobs=") {
-            jobs = parse_jobs_value(value)?;
-        }
-    }
-    Ok(CliOptions { html_only, jobs })
-}
-
-fn process_lines_with_options(
-    mut input: impl BufRead,
-    mut output: impl Write,
-    html_only: bool,
-    jobs: usize,
-) -> io::Result<()> {
-    let mut rows: Vec<Result<String, String>> = Vec::new();
-    let mut line = String::new();
-    loop {
-        line.clear();
-        match input.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {
-                let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
-                rows.push(Ok(trimmed.to_owned()));
-            }
-            Err(error) => rows.push(Err(error.to_string())),
-        }
-    }
-
-    let worker_count = jobs.max(1).min(rows.len());
-    if worker_count <= 1 {
-        for row in &rows {
-            let result = render_line(row.as_deref().map_err(String::as_str), html_only);
-            if html_only {
-                serde_json::to_writer(&mut output, &result.compact())
-            } else {
-                serde_json::to_writer(&mut output, &result)
-            }
-            .map_err(io::Error::other)?;
-            output.write_all(b"\n")?;
-        }
-        output.flush()?;
-        return Ok(());
-    }
-
-    let next_index = AtomicUsize::new(0);
-    let rows_ref = rows.as_slice();
-    let worker_batches: Vec<io::Result<Vec<(usize, String)>>> =
-        std::thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(worker_count);
-            for _ in 0..worker_count {
-                handles.push(scope.spawn(|| {
-                    let mut local = Vec::new();
-                    loop {
-                        let idx = next_index.fetch_add(1, Ordering::Relaxed);
-                        if idx >= rows_ref.len() {
-                            break;
-                        }
-                        let result = render_line(
-                            rows_ref[idx].as_deref().map_err(String::as_str),
-                            html_only,
-                        );
-                        let serialized = if html_only {
-                            serde_json::to_string(&result.compact())
-                        } else {
-                            serde_json::to_string(&result)
-                        }
-                        .map_err(io::Error::other)?;
-                        local.push((idx, serialized));
-                    }
-                    Ok(local)
-                }));
-            }
-            handles
-                .into_iter()
-                .map(|handle| handle.join().expect("render worker panicked"))
-                .collect()
-        });
-
-    let mut ordered: Vec<Option<String>> = vec![None; rows.len()];
-    for batch in worker_batches {
-        for (idx, serialized) in batch? {
-            ordered[idx] = Some(serialized);
-        }
-    }
-    for serialized in ordered.into_iter().flatten() {
-        output.write_all(serialized.as_bytes())?;
-        output.write_all(b"\n")?;
-    }
-    output.flush()?;
-    Ok(())
-}
-
-#[cfg(test)]
-fn process_lines(input: impl BufRead, output: impl Write) -> io::Result<()> {
-    process_lines_with_options(input, output, false, 1)
-}
-
-fn main() -> io::Result<()> {
-    let options = parse_args(std::env::args().skip(1))?;
-    let writer = BufWriter::with_capacity(256 * 1024, io::stdout().lock());
-    process_lines_with_options(
-        io::stdin().lock(),
-        writer,
-        options.html_only,
-        options.jobs,
+    let (mut wikitext, _pages) = ftml::include(
+        &input,
+        &parse_settings,
+        ftml::includes::NullIncluder,
+        || unreachable!(),
     )
-}
+    .unwrap_or_else(|x| match x {});
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::Value;
-    use std::io::Cursor;
+    ftml::preprocess_for_layout(&mut wikitext, layout);
+    let tokens = ftml::tokenize(&wikitext);
+    let result = ftml::parse(&tokens, &page_info, &parse_settings);
+    let (tree, errors) = result.into();
 
-    #[test]
-    fn processes_multiple_cases_and_emits_wikidot_html() {
-        let input = concat!(
-            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"plain","source":"**Alpha**","title":"Plain"}"#,
-            "\n",
-            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"collapsible","source":"[[collapsible show=\"+ Show\" hide=\"- Hide\"]]\nBody\n[[/collapsible]]","title":"Collapsible"}"#,
-            "\n",
-        );
-        let mut output = Vec::new();
-
-        process_lines(Cursor::new(input), &mut output).expect("process syntax cases");
-
-        let results: Vec<Value> = String::from_utf8(output)
-            .expect("JSONL is UTF-8")
-            .lines()
-            .map(|line| serde_json::from_str(line).expect("result is JSON"))
-            .collect();
-        assert_eq!(results.len(), 2);
-        assert_eq!(results[0]["case_id"], "plain");
-        assert_eq!(results[0]["status"], "rendered");
-        assert_eq!(results[0]["html"], "<p><strong>Alpha</strong></p>");
-        assert_eq!(results[1]["case_id"], "collapsible");
-        assert_eq!(results[1]["status"], "rendered");
-        assert!(
-            results[1]["html"]
-                .as_str()
-                .expect("HTML string")
-                .contains(r#"<div class="collapsible-block">"#),
-        );
-    }
-
-    #[test]
-    fn optional_layout_selects_wikijump_without_changing_the_default() {
-        let input = concat!(
-            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"default","source":"[[a href=\"/x\"]]X[[/a]]","title":"Default"}"#,
-            "\n",
-            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"wikijump","source":"[[a href=\"/x\"]]X[[/a]]","title":"Wikijump","layout":"wikijump"}"#,
-            "\n",
-        );
-        let mut output = Vec::new();
-        process_lines(Cursor::new(input), &mut output).expect("process syntax cases");
-        let results: Vec<Value> = String::from_utf8(output)
-            .expect("JSONL is UTF-8")
-            .lines()
-            .map(|line| serde_json::from_str(line).expect("result is JSON"))
-            .collect();
-        assert_eq!(results[0]["html"], "<p><a href=\"/x\">X</a></p>");
-        assert_eq!(
-            results[1]["html"],
-            "<p><a class=\"wj-anchor\" href=\"/x\">X</a></p>"
-        );
-    }
-
-    #[test]
-    fn existing_pages_control_the_newpage_class() {
-        let input = concat!(
-            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"undeclared","source":"[[[!banana:Missing provider]]]","title":"T"}"#,
-            "\n",
-            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"missing","source":"[[[!banana:Missing provider]]]","title":"T","existing_pages":[]}"#,
-            "\n",
-            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"present","source":"[[[!banana:Missing provider]]]","title":"T","existing_pages":["banana:missing-provider"]}"#,
-            "\n",
-        );
-        let mut output = Vec::new();
-        process_lines(Cursor::new(input), &mut output).expect("process syntax cases");
-        let results: Vec<Value> = String::from_utf8(output)
-            .expect("JSONL is UTF-8")
-            .lines()
-            .map(|line| serde_json::from_str(line).expect("result is JSON"))
-            .collect();
-        assert_eq!(
-            results[0]["html"],
-            "<p><a href=\"/banana:missing-provider\">Missing provider</a></p>"
-        );
-        assert_eq!(
-            results[1]["html"],
-            "<p><a class=\"newpage\" href=\"/banana:missing-provider\">Missing provider</a></p>"
-        );
-        assert_eq!(
-            results[2]["html"],
-            "<p><a href=\"/banana:missing-provider\">Missing provider</a></p>"
-        );
-    }
-
-    #[test]
-    fn malformed_json_does_not_stop_later_cases() {
-        let input = concat!(
-            "{not json}\n",
-            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"later","source":"Later","title":"Later"}"#,
-            "\n",
-        );
-        let mut output = Vec::new();
-
-        process_lines(Cursor::new(input), &mut output).expect("process syntax cases");
-
-        let results: Vec<Value> = String::from_utf8(output)
-            .expect("JSONL is UTF-8")
-            .lines()
-            .map(|line| serde_json::from_str(line).expect("result is JSON"))
-            .collect();
-        assert_eq!(results.len(), 2);
-        assert_eq!(results[0]["status"], "input-error");
-        assert!(results[0]["error"].is_string());
-        assert_eq!(results[1]["case_id"], "later");
-        assert_eq!(results[1]["status"], "rendered");
-    }
-
-    #[test]
-    fn html_only_emits_compact_rows_without_metadata() {
-        let input = concat!(
-            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"plain","source":"**Alpha**","title":"Plain"}"#,
-            "\n{not json}\n",
-        );
-        let mut output = Vec::new();
-
-        process_lines_with_options(Cursor::new(input), &mut output, true, 1)
-            .expect("process syntax cases");
-
-        let results: Vec<Value> = String::from_utf8(output)
-            .expect("JSONL is UTF-8")
-            .lines()
-            .map(|line| serde_json::from_str(line).expect("result is JSON"))
-            .collect();
-        assert_eq!(
-            results[0],
-            serde_json::json!({
-                "case_id": "plain",
-                "html": "<p><strong>Alpha</strong></p>",
-            })
-        );
-        assert_eq!(results[1]["case_id"], Value::Null);
-        assert!(results[1]["error"].is_string());
-        assert!(results[1].get("html").is_none());
-        assert!(results[1].get("status").is_none());
-    }
-
-    #[test]
-    fn page_titles_resolve_empty_pipe_links_and_include_pages_expand() {
-        let input = concat!(
-            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"titles","source":"[[[muse-probe-r2link-free-exists|]]] [[[muse-probe-agy-hunt-title-target|]]]","title":"T","layout":"wikidot","page_titles":{"muse-probe-r2link-free-exists":"probe exists","muse-probe-agy-hunt-title-target":"Hunt's \"Title\" & <Test>"}}"#,
-            "\n",
-            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"inc","source":"[[include muse-probe-r2link-free-exists]]\n\n[[[muse-probe-r2link-free-exists|]]]","title":"T","layout":"wikidot","page_titles":{"muse-probe-r2link-free-exists":"probe exists"},"include_pages":{"muse-probe-r2link-free-exists":"FREELINK TARGET ONE"}}"#,
-            "\n",
-        );
-        let mut out = Vec::new();
-        process_lines(Cursor::new(input), &mut out).unwrap();
-        let rows: Vec<serde_json::Value> = std::str::from_utf8(&out)
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(rows.len(), 2);
-        assert_eq!(
-            rows[0]["html"],
-            r#"<p><a href="/muse-probe-r2link-free-exists">probe exists</a> <a href="/muse-probe-agy-hunt-title-target">Hunt's &quot;Title&quot; &amp; &lt;Test&gt;</a></p>"#
-        );
-        assert_eq!(
-            rows[1]["html"],
-            r#"<p>FREELINK TARGET ONE</p><p><a href="/muse-probe-r2link-free-exists">probe exists</a></p>"#
-        );
-    }
-
-    #[test]
-    fn page_info_uses_the_case_title() {
-        assert_eq!(
-            page_info("Exact case title".to_owned(), None).title,
-            "Exact case title"
-        );
-    }
-
-    #[test]
-    fn page_info_uses_the_requested_preview_context() {
-        let info = page_info(
-            "Preview".to_owned(),
-            Some(PageContext {
-                site: "sandbox-for-codex".to_owned(),
-                page: String::new(),
-            }),
-        );
-        assert_eq!(info.site, "sandbox-for-codex");
-        assert_eq!(info.page, "");
-    }
-
-    #[test]
-    fn parallel_jobs_preserve_exact_input_order_and_bytes() {
-        let mut input = String::new();
-        for idx in 0..32 {
-            if idx == 11 {
-                input.push_str("{not json}\n");
-            } else {
-                input.push_str(&format!(
-                    r#"{{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"case-{idx}","source":"**Item {idx}**","title":"Title {idx}"}}"#
-                ));
-                input.push('\n');
-            }
-        }
-        let mut single = Vec::new();
-        let mut parallel = Vec::new();
-        process_lines_with_options(Cursor::new(&input), &mut single, true, 1)
-            .expect("single-threaded render");
-        process_lines_with_options(Cursor::new(&input), &mut parallel, true, 4)
-            .expect("parallel render");
-        assert_eq!(single, parallel);
-    }
-
-    #[test]
-    fn parse_args_supports_jobs_flags() {
-        let parsed = parse_args([
-            "--html-only".to_owned(),
-            "--jobs".to_owned(),
-            "4".to_owned(),
-        ])
-        .expect("parse --jobs N");
-        assert_eq!(
-            parsed,
-            CliOptions {
-                html_only: true,
-                jobs: 4,
-            }
-        );
-        let parsed_eq = parse_args(["--jobs=2".to_owned()]).expect("parse --jobs=N");
-        assert_eq!(
-            parsed_eq,
-            CliOptions {
-                html_only: false,
-                jobs: 2,
-            }
-        );
-        assert!(parse_args(["--jobs".to_owned(), "0".to_owned()]).is_err());
+    match output_field {
+        OutputField::SyntaxTree => output_data(output_type, pretty_print, &tree),
+        OutputField::Errors => output_data(output_type, pretty_print, &errors),
     }
 }

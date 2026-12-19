@@ -81,7 +81,7 @@ use crate::settings::WikitextSettings;
 use crate::tokenizer::Tokenization;
 use crate::tree::{
     AttributeMap, BibliographyList, CodeBlock, ContainerType, Element, LinkLabel,
-    LinkLocation, LinkType, ListItem, ListType, SyntaxTree,
+    LinkLocation, LinkType, ListItem, ListType, SyntaxTree, WikidotInternalFlags,
 };
 use std::borrow::Cow;
 
@@ -547,6 +547,64 @@ fn push_list_into_last_deflist<'a>(
         wikidot_marker_head_spawn: false,
     });
     true
+}
+
+fn dissolve_wikidot_deflist_trailing_paragraph(
+    elements: &mut Vec<Element<'_>>,
+    text: &str,
+) {
+    if text.ends_with('\n') {
+        return;
+    }
+    for element in elements.iter_mut() {
+        inline_scope::visit_children_mut(element, &mut |children| {
+            dissolve_wikidot_deflist_trailing_paragraph(children, text)
+        });
+        if let Element::List { items, .. } = element {
+            for item in items.iter_mut() {
+                if let ListItem::Elements { elements, .. } = item {
+                    dissolve_deflist_trailing_paragraph_in_item(elements);
+                }
+            }
+        }
+    }
+}
+
+fn dissolve_deflist_trailing_paragraph_in_item(elements: &mut Vec<Element<'_>>) {
+    if elements.len() < 2 {
+        return;
+    }
+    if !matches!(
+        elements.get(elements.len() - 2),
+        Some(Element::DefinitionList(_))
+    ) {
+        return;
+    }
+    let element = elements.remove(elements.len() - 1);
+    let Element::Container(container) = element else {
+        elements.push(element);
+        return;
+    };
+    if container.ctype() != ContainerType::Paragraph
+        || container.has_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH)
+        || wikidot_paragraph_is_lone_block_close(container.elements())
+    {
+        elements.push(Element::Container(container));
+        return;
+    }
+    elements.extend(Vec::from(container));
+}
+
+fn wikidot_paragraph_is_lone_block_close(elements: &[Element<'_>]) -> bool {
+    let mut text = String::new();
+    for element in elements {
+        match element {
+            Element::Text(part) => text.push_str(part),
+            Element::LineBreak => {}
+            _ => return false,
+        }
+    }
+    text.trim().starts_with("[[/")
 }
 
 fn add_wikidot_midline_list_trailing_break(elements: &mut Vec<Element<'_>>, text: &str) {
@@ -1032,6 +1090,10 @@ where
                     !has_footnote_block && !footnotes.is_empty(),
                 );
                 absorb_wikidot_deflist_following_items(&mut elements);
+                dissolve_wikidot_deflist_trailing_paragraph(
+                    &mut elements,
+                    tokenization.full_text().inner(),
+                );
                 drop_wikidot_deflist_span_trailing_break(
                     &mut elements,
                     tokenization.full_text().inner(),
@@ -2885,6 +2947,25 @@ mod deflist_span_tests {
             wikidot_list_segment_ending_at(with_items, with_items.len()),
             Some((0, with_items.len(), false))
         );
+    }
+
+    #[test]
+    fn paragraph_is_lone_block_close_shapes() {
+        assert!(wikidot_paragraph_is_lone_block_close(&[Element::Text(
+            Cow::Borrowed("[[/li]]")
+        ),]));
+        assert!(wikidot_paragraph_is_lone_block_close(&[
+            Element::Text(Cow::Borrowed("[[/li]]")),
+            Element::LineBreak,
+        ]));
+        assert!(!wikidot_paragraph_is_lone_block_close(&[Element::Text(
+            Cow::Borrowed("continued")
+        ),]));
+        assert!(!wikidot_paragraph_is_lone_block_close(&[
+            Element::Text(Cow::Borrowed("[[/li]]")),
+            Element::HorizontalRule,
+        ]));
+        assert!(!wikidot_paragraph_is_lone_block_close(&[]));
     }
 
     #[test]

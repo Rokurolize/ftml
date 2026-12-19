@@ -1716,7 +1716,16 @@ pub(super) fn wrap_inline_line_after_list(
                 AttributeMap::new(),
             )),
         );
+        if after_deflist && run_followed_by_blank {
+            stamp_wikidot_deflist_tail_blank(&mut segment[start]);
+        }
         index = start + 1;
+    }
+}
+
+fn stamp_wikidot_deflist_tail_blank(element: &mut Element<'_>) {
+    if let Element::Container(container) = element {
+        container.set_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH);
     }
 }
 

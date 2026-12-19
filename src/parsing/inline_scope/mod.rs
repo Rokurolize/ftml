@@ -4051,6 +4051,27 @@ fn lower_root_block_element<'t>(
             Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
         );
     }
+    if let Element::Container(container) = &mut element
+        && container.ctype() == ContainerType::Align(Alignment::Center)
+        && active.all_span_or_size_crossed_enclosing_block()
+        && !active.innermost_span_or_size_post_center_segment()
+        && matches!(
+            container.elements().first(),
+            Some(Element::LineBreaks(count)) if count.get() == 2
+        )
+        && matches!(
+            state.output.last(),
+            Some(Element::Container(prev))
+                if matches!(prev.ctype(), ContainerType::Span | ContainerType::Size)
+                    && !prev.elements().is_empty()
+                    && prev
+                        .elements()
+                        .iter()
+                        .all(|el| matches!(el, Element::LineBreak | Element::LineBreaks(_)))
+        )
+    {
+        container.elements_mut().remove(0);
+    }
     let current_is_aligned_image = is_wikidot_aligned_image(&element)
         || is_wikidot_reopened_heading_image_div(&element);
     if state.previous_was_aligned_image
@@ -11367,17 +11388,6 @@ fn lower_children<'t>(
         }
         _ => outer_drop_empty_inline_owner_paragraph,
     };
-    if let Element::Container(container) = element
-        && container.ctype() == ContainerType::Align(Alignment::Center)
-        && active.all_span_or_size_crossed_enclosing_block()
-        && !active.innermost_span_or_size_post_center_segment()
-        && matches!(
-            container.elements().first(),
-            Some(Element::LineBreaks(count)) if count.get() == 2
-        )
-    {
-        container.elements_mut().remove(0);
-    }
     let is_enclosing_block = matches!(element, Element::Collapsible(_))
         || matches!(
             element,

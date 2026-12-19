@@ -1877,7 +1877,9 @@ fn wikidot_row_tail_list_close_action(
     let pipe = before.rfind("||")?;
     let first_pipe = before.find("||")?;
     if first_pipe == pipe
-        || before[first_pipe + 2..pipe].trim().is_empty()
+        || before
+            .get(first_pipe + 2..pipe)
+            .is_none_or(|cell| cell.trim().is_empty())
         || !before[pipe + 2..].trim_matches([' ', '\t']).is_empty()
     {
         return None;

@@ -872,7 +872,9 @@ pub(super) fn wikidot_scored_row_tail_close_at_eof(
             return false;
         };
         first_pipe != pipe
-            && !lower[first_pipe + 2..pipe].trim().is_empty()
+            && lower
+                .get(first_pipe + 2..pipe)
+                .is_some_and(|cell| !cell.trim().is_empty())
             && lower[pipe + 2..] == pattern
     })
 }

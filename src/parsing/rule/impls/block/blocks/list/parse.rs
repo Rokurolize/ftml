@@ -3476,6 +3476,52 @@ pub(super) fn push_wikidot_mid_list_paragraph<'t>(
     )));
 }
 
+fn literal_text_content(elements: &[Element<'_>]) -> Option<String> {
+    let mut text = String::new();
+    for element in elements {
+        match element {
+            Element::Text(part) => text.push_str(part),
+            Element::LineBreak | Element::LineBreaks(_) => {}
+            _ => return None,
+        }
+    }
+    Some(text)
+}
+
+fn has_literal_scored_li_marker(elements: &[Element<'_>]) -> bool {
+    let mut text = String::new();
+    for element in elements {
+        match element {
+            Element::Text(part) => text.push_str(part),
+            Element::LineBreak | Element::LineBreaks(_) => {}
+            _ => return false,
+        }
+    }
+    text.to_ascii_lowercase().contains("[[li_]]")
+}
+
+fn wrap_wikidot_crossed_table_li_close<'t>(elements: &mut Vec<Element<'t>>) {
+    let Some(table_idx) = elements.iter().rposition(|element| {
+        matches!(element, Element::Table(table) if table.table_type == TableType::Simple)
+    }) else {
+        return;
+    };
+    if table_idx + 1 >= elements.len()
+        || !has_literal_scored_li_marker(&elements[..table_idx])
+        || literal_text_content(&elements[table_idx + 1..])
+            .is_none_or(|text| !text.eq_ignore_ascii_case("[[/li]]"))
+    {
+        return;
+    }
+    let mut tail = elements.split_off(table_idx + 1);
+    while tail.first().is_some_and(|element| {
+        matches!(element, Element::LineBreak | Element::LineBreaks(_))
+    }) {
+        tail.remove(0);
+    }
+    push_wikidot_mid_list_paragraph(elements, &mut tail);
+}
+
 pub(super) fn push_literal_list_item<'t>(
     items: &mut Vec<ListItem<'t>>,
     elements: &mut Vec<Element<'t>>,
@@ -3540,6 +3586,7 @@ pub(super) fn push_literal_list_item<'t>(
         {
             item_elements.push(Element::LineBreak);
         }
+        wrap_wikidot_crossed_table_li_close(elements);
         item_elements.append(elements);
     } else {
         if f7_enclosing {

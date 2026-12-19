@@ -11818,6 +11818,9 @@ fn lower_children<'t>(
             if is_paragraph && effects.scored_span_closed_anywhere {
                 strip_trailing_run_before_newline_tail(children);
             }
+            if truncate_at_entry {
+                lift_size_breaks_before_list_heading(children);
+            }
         }
         let retain = if is_paragraph {
             saw_empty_inline_owner
@@ -12560,6 +12563,39 @@ fn split_scored_span_blank_line_list_items<'t>(
                     );
                 }
             }
+        }
+    }
+}
+
+fn lift_size_breaks_before_list_heading(elements: &mut [Element<'_>]) {
+    for index in 1..elements.len().saturating_sub(1) {
+        let (prefix, suffix) = elements.split_at_mut(index);
+        let [Element::Container(paragraph), heading, ..] = suffix else {
+            continue;
+        };
+        if paragraph.ctype() == ContainerType::Paragraph
+            && paragraph.attributes().is_effectively_empty()
+            && matches!(
+                prefix.last(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            )
+            && let [size @ Element::Container(container)] = paragraph.elements()
+            && container.ctype() == ContainerType::Size
+            && container
+                .elements()
+                .iter()
+                .try_fold(0, |total, element| {
+                    super::wikidot_break_count(element).map(|count| total + count)
+                })
+                .is_some_and(|count| count >= 2)
+            && let Element::Container(heading) = heading
+            && matches!(heading.ctype(), ContainerType::Header(_))
+            && heading
+                .elements()
+                .first()
+                .is_some_and(|label| same_scope_wrapper(size, label))
+        {
+            suffix[0] = paragraph.elements_mut().remove(0);
         }
     }
 }

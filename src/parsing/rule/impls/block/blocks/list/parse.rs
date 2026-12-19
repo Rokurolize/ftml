@@ -2007,7 +2007,7 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
                 matches!(
                     el,
                     Element::Table(table) if table.table_type == TableType::Advanced
-                )
+                ) || matches!(el, Element::DefinitionList(_))
             }) else {
                 continue;
             };

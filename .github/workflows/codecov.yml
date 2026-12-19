@@ -57,11 +57,126 @@ jobs:
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: cargo llvm-cov nextest --workspace --tests -E 'not test(super_linear_families)' --lcov --output-path lcov.info
 
+      - name: Classify the coverage upload
+        id: codecov-classify
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+          event_class="push"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            event_class="workflow_dispatch"
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            if [ -n "${HEAD_REPO}" ] && [ "${HEAD_REPO}" != "${{ github.repository }}" ]; then
+              event_class="fork_pull_request"
+            else
+              event_class="same_repository_pull_request"
+            fi
+          fi
+          credential_mode="tokenless"
+          if [ -n "${CODECOV_TOKEN}" ]; then
+            credential_mode="repository_token"
+          fi
+          {
+            echo "event_class=${event_class}"
+            echo "credential_mode=${credential_mode}"
+          } >> "${GITHUB_OUTPUT}"
+          {
+            echo "## Codecov upload"
+            echo ""
+            echo "- Event class: ${event_class}"
+            echo "- Credential mode: ${credential_mode}"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Verify the coverage payload
+        id: codecov-payload
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          test -s lcov.info
+          grep -q '^SF:' lcov.info
+          grep -q '^end_of_record' lcov.info
+          echo "payload_state=verified" >> "${GITHUB_OUTPUT}"
+
       - name: Upload coverage to Codecov
+        id: codecov-upload
+        if: ${{ steps.codecov-payload.outputs.payload_state == 'verified' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        if: ${{ env.CODECOV_TOKEN != '' }}
+        continue-on-error: true
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
           files: lcov.info
-          fail_ci_if_error: false
+          fail_ci_if_error: true
+
+      - name: Record the coverage upload states
+        id: codecov-report
+        if: ${{ always() }}
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PAYLOAD_STATE: ${{ steps.codecov-payload.outputs.payload_state || 'unverified' }}
+          UPLOAD_OUTCOME: ${{ steps.codecov-upload.outcome || 'not_run' }}
+        run: |
+          set -uo pipefail
+          ingest_state="unavailable"
+          if [ "${UPLOAD_OUTCOME}" = "success" ]; then
+            ingest_state="not_yet_ingested"
+            for attempt in $(seq 1 15); do
+              code="$(curl -s -o /dev/null -w '%{http_code}' "https://codecov.io/api/v2/github/${{ github.repository_owner }}/repos/${{ github.event.repository.name }}/commits/${HEAD_SHA}/" || true)"
+              if [ "${code}" = "200" ]; then
+                ingest_state="ingested"
+                break
+              elif [ "${code}" = "404" ]; then
+                ingest_state="not_yet_ingested"
+              else
+                ingest_state="unavailable"
+              fi
+              if [ "${attempt}" -lt 15 ]; then
+                sleep 20
+              fi
+            done
+          fi
+          echo "ingest_state=${ingest_state}" >> "${GITHUB_OUTPUT}"
+          {
+            echo ""
+            echo "| State | Result |"
+            echo "| --- | --- |"
+            echo "| Payload verified | ${PAYLOAD_STATE} |"
+            echo "| Uploader outcome | ${UPLOAD_OUTCOME} |"
+            echo "| Ingested report at head SHA | ${ingest_state} |"
+            echo "| GitHub status | posted separately by the Codecov app; not inferred from the uploader outcome |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Enforce the coverage upload outcome
+        if: ${{ always() }}
+        env:
+          EVENT_CLASS: ${{ steps.codecov-classify.outputs.event_class }}
+          CREDENTIAL_MODE: ${{ steps.codecov-classify.outputs.credential_mode }}
+          PAYLOAD_STATE: ${{ steps.codecov-payload.outputs.payload_state || 'unverified' }}
+          UPLOAD_OUTCOME: ${{ steps.codecov-upload.outcome || 'not_run' }}
+          INGEST_STATE: ${{ steps.codecov-report.outputs.ingest_state || 'unavailable' }}
+        run: |
+          set -uo pipefail
+          if [ "${EVENT_CLASS}" = "fork_pull_request" ]; then
+            if [ "${UPLOAD_OUTCOME}" != "success" ] || [ "${INGEST_STATE}" != "ingested" ]; then
+              echo "::warning title=Coverage upload unauthenticated::The tokenless upload for this fork pull request was not ingested by Codecov. This state is distinct from both success and failure, and the contributor cannot fix it. Remediation is an owner decision in Codecov organization settings (allow Codecov to receive reports without a repository token), or accepting fork coverage from the trusted run that follows the merge."
+              echo "Coverage upload unauthenticated (fork pull request, tokenless path); see the state table above for the four recorded states." >> "${GITHUB_STEP_SUMMARY}"
+            fi
+            exit 0
+          fi
+          failed=""
+          if [ "${CREDENTIAL_MODE}" != "repository_token" ]; then
+            failed="credential (repository token missing on a trusted event)"
+          elif [ "${PAYLOAD_STATE}" != "verified" ]; then
+            failed="payload (report missing, empty, or not parseable as LCOV)"
+          elif [ "${UPLOAD_OUTCOME}" != "success" ]; then
+            failed="uploader (the Codecov action reported an error)"
+          elif [ "${INGEST_STATE}" != "ingested" ]; then
+            failed="ingestion (no report at the exact head SHA after polling)"
+          fi
+          if [ -n "${failed}" ]; then
+            echo "::error title=Coverage upload failed::Failed state: ${failed}. See the job summary for the four recorded states."
+            exit 1
+          fi
+          echo "Coverage upload confirmed: payload, uploader, and ingestion states all verified at the head SHA."

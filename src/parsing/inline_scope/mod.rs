@@ -9487,9 +9487,10 @@ fn vanished_block(element: &Element) -> bool {
         // (an empty open `<ul>`), not a vanished block (LT46 s-family).
         Element::List {
             items,
+            attributes,
             wikidot_unclosed,
             ..
-        } => items.is_empty() && !wikidot_unclosed,
+        } => items.is_empty() && !wikidot_unclosed && attributes.is_effectively_empty(),
         _ => false,
     }
 }

@@ -992,20 +992,6 @@ impl<'t> ParagraphStack<'t> {
                     .contains_key("data-ftml-score-span")
                     .then_some(kind)
             }
-            Element::Container(container)
-                if container.ctype() == ContainerType::Paragraph =>
-            {
-                let (ilast, _) = container.elements().split_last()?;
-                match ilast {
-                    Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) => {
-                        attributes
-                            .get()
-                            .contains_key("data-ftml-score-span")
-                            .then_some(kind)
-                    }
-                    _ => None,
-                }
-            }
             _ => None,
         }
     }
@@ -3540,10 +3526,7 @@ impl<'t> ParagraphStack<'t> {
         if self.wikidot_bare_after_scored_span_block
             && !self.current.is_empty()
             && !wrap_paragraph
-            && self.finished.len() >= self.wikidot_bare_after_scored_span_finished_len
-            && self.finished[self.wikidot_bare_after_scored_span_finished_len..]
-                .iter()
-                .all(|element| element.paragraph_safe())
+            && self.finished.len() == self.wikidot_bare_after_scored_span_finished_len
         {
             self.current_run.unwrapped = true;
             self.current_run.unwrapped_after_block_line = true;

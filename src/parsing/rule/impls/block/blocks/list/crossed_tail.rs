@@ -1108,6 +1108,71 @@ pub(super) fn wikidot_next_list_close(
     None
 }
 
+pub(super) fn wikidot_scored_table_tail_swallows_page_tail(
+    element: &Element<'_>,
+    source: &str,
+    opener_start: usize,
+    list_type: ListType,
+) -> bool {
+    let Element::List { items, .. } = element else {
+        return false;
+    };
+    let Some(ListItem::Elements { elements, .. }) = items.last() else {
+        return false;
+    };
+    if !matches!(
+        elements.last(),
+        Some(Element::Table(table)) if table.table_type == TableType::Simple
+    ) {
+        return false;
+    }
+    let closer = match list_type {
+        ListType::Bullet => "[[/ul]]",
+        ListType::Numbered => "[[/ol]]",
+        _ => return false,
+    };
+    let Some(region) = source.get(opener_start..) else {
+        return false;
+    };
+    let mut row_line: Option<&str> = None;
+    let mut row_line_end = 0usize;
+    let mut offset = 0usize;
+    for line in region.split('\n') {
+        if line
+            .trim_end_matches(['\r'])
+            .trim_start_matches([' ', '\t'])
+            .starts_with("||")
+        {
+            row_line = Some(line.trim_end_matches(['\r']));
+            row_line_end = offset + line.len();
+        }
+        offset += line.len() + 1;
+    }
+    let Some(row) = row_line else {
+        return false;
+    };
+    let Some(last_pipes) = row.rfind("||") else {
+        return false;
+    };
+    let tail = row[last_pipes + 2..].trim().to_ascii_lowercase();
+    if tail != closer && tail != format!("[[/li]]{closer}") {
+        return false;
+    }
+    let Some(rest) = region.get(row_line_end..) else {
+        return false;
+    };
+    let Some(first_content) = rest.find(|c: char| !c.is_whitespace()) else {
+        return false;
+    };
+    if rest[..first_content].matches('\n').count() < 2 {
+        return false;
+    }
+    let tail_line = rest[first_content..].trim_end();
+    !tail_line.is_empty()
+        && !tail_line.contains('\n')
+        && !tail_line.starts_with("[[")
+}
+
 pub(super) fn wikidot_explicit_list_crossed_explicit_table(
     source: &str,
     opener_start: usize,

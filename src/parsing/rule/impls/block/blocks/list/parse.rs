@@ -2871,6 +2871,30 @@ pub(super) fn parse_list_block_impl<'r, 't>(
     {
         reshape_wikidot_scored_row_tail_close(&mut element);
     }
+    if wikidot
+        && !nested
+        && flag_score
+        && !parser.in_footnote()
+        && !parser.in_wikidot_advanced_table_cell_body()
+        && wikidot_scored_table_tail_swallows_page_tail(
+            &element,
+            parser.full_text().inner(),
+            opener_start,
+            list_type,
+        )
+    {
+        if let Element::List {
+            wikidot_unclosed, ..
+        } = &mut element
+        {
+            *wikidot_unclosed = true;
+        }
+        while parser.current().token != Token::InputEnd {
+            if parser.step().is_err() {
+                break;
+            }
+        }
+    }
     emit_explicit_list_result(
         parser,
         &ctx,

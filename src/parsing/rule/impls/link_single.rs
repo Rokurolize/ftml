@@ -1035,9 +1035,10 @@ fn php_raw_substituted(source: &str) -> (String, Vec<(usize, usize)>, Vec<usize>
     }
 
     if double_spans.is_empty() {
+        let segments = compact_module_owned_raw_placeholders(source, &segments);
         let spans = placeholder_ranges(source, &segments);
-        let (_, orig_of) = build_substituted(source, &segments);
-        return (stage, spans, orig_of);
+        let (text, orig_of) = build_substituted(source, &segments);
+        return (text, spans, orig_of);
     }
 
     // Replace each double-at span with its own placeholder segment. A span
@@ -1105,9 +1106,139 @@ fn php_raw_substituted(source: &str) -> (String, Vec<(usize, usize)>, Vec<usize>
         emitted_until = emitted_until.max(cur);
     }
 
+    let final_segments = compact_module_owned_raw_placeholders(source, &final_segments);
     let spans = placeholder_ranges(source, &final_segments);
     let (text, orig_of) = build_substituted(source, &final_segments);
     (text, spans, orig_of)
+}
+
+fn compact_module_owned_raw_placeholders(
+    source: &str,
+    segments: &[PhpRawSegment],
+) -> Vec<PhpRawSegment> {
+    let (text, _) = build_substituted(source, segments);
+    let ranges = wikidot_module_match_ranges(&text);
+    if ranges.is_empty() {
+        return segments.to_vec();
+    }
+    let spans = placeholder_ranges(source, segments);
+    let mut span_iter = spans.iter();
+    let mut owned_by_segment: Vec<Option<bool>> = Vec::with_capacity(segments.len());
+    let mut surviving_ids: Vec<usize> = Vec::new();
+    for seg in segments {
+        match seg {
+            PhpRawSegment::Placeholder { id, .. } => {
+                let &(start, end) = span_iter.next().expect("placeholder span");
+                let owned = ranges.iter().any(|&(range_start, range_end)| {
+                    start >= range_start && end <= range_end
+                });
+                owned_by_segment.push(Some(owned));
+                if !owned {
+                    surviving_ids.push(*id);
+                }
+            }
+            PhpRawSegment::Literal { .. } => owned_by_segment.push(None),
+        }
+    }
+    surviving_ids.sort_unstable();
+    let module_count = ranges.len();
+    segments
+        .iter()
+        .zip(owned_by_segment.iter())
+        .filter_map(|(seg, owned)| match (seg, owned) {
+            (PhpRawSegment::Placeholder { .. }, Some(true)) => None,
+            (PhpRawSegment::Placeholder { orig_start, id }, Some(false)) => {
+                let rank = surviving_ids.iter().position(|other| other == id)? + 1;
+                Some(PhpRawSegment::Placeholder {
+                    orig_start: *orig_start,
+                    id: module_count + rank,
+                })
+            }
+            (PhpRawSegment::Literal { .. }, None) => Some(*seg),
+            _ => None,
+        })
+        .collect()
+}
+
+fn wikidot_module_match_ranges(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut ranges = Vec::new();
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        if let Some((head_end, end)) = wikidot_module_match_at(bytes, pos) {
+            ranges.push((pos, end));
+            pos = head_end;
+            continue;
+        }
+        match bytes[pos..].iter().position(|&byte| byte == b'\n') {
+            Some(rel) => pos += rel + 1,
+            None => break,
+        }
+    }
+    ranges
+}
+
+fn wikidot_module_match_at(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+    let rest = &bytes[start..];
+    if rest.len() < 8 || !rest[..8].eq_ignore_ascii_case(b"[[module") {
+        return None;
+    }
+    let mut i = start + 8;
+    let ws_start = i;
+    while i < bytes.len()
+        && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+    {
+        i += 1;
+    }
+    if i == ws_start {
+        return None;
+    }
+    let name_start = i;
+    while i < bytes.len()
+        && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-' | b'/'))
+    {
+        i += 1;
+    }
+    if i == name_start {
+        return None;
+    }
+    let head_close = if bytes[i..].starts_with(b"]]") {
+        i
+    } else if i < bytes.len()
+        && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+    {
+        find_bytes(&bytes[i..], b"]]")? + i
+    } else {
+        return None;
+    };
+    let mut j = head_close + 2;
+    while bytes.get(j) == Some(&b' ') {
+        j += 1;
+    }
+    if bytes.get(j) == Some(&b'\r') {
+        j += 1;
+    }
+    if bytes.get(j) != Some(&b'\n') {
+        return None;
+    }
+    let head_end = j + 1;
+    let mut line_start = head_end;
+    let end = loop {
+        if line_start > head_end
+            && bytes[line_start..].len() >= 11
+            && bytes[line_start..line_start + 11].eq_ignore_ascii_case(b"[[/module]]")
+        {
+            break line_start + 11;
+        }
+        match bytes[line_start..].iter().position(|&byte| byte == b'\n') {
+            Some(rel) => line_start += rel + 1,
+            None => break head_end,
+        }
+        if line_start >= bytes.len() {
+            break head_end;
+        }
+    };
+    Some((head_end, end))
 }
 
 fn placeholder_ranges(source: &str, segments: &[PhpRawSegment]) -> Vec<(usize, usize)> {
@@ -3989,6 +4120,44 @@ mod tests {
         let (sub, spans, _) = php_raw_substituted("@@a\nx@@");
         assert_eq!(sub, "@@a\nx@@");
         assert!(spans.is_empty());
+    }
+
+    #[test]
+    fn php_raw_substitution_module_body_raws_are_compacted() {
+        use super::php_raw_substituted;
+
+        // Live allocates the module token ahead of the surviving raw
+        // tokens and drops the raw tokens the module body owns, so the
+        // label after the module reads post = 2 and pre = 3 even though
+        // the raw passes allocated one = 1, post = 2, body = 3, pre = 4
+        // (refcorr354 bf14).
+        let (sub, spans, _) = php_raw_substituted(
+            "[[module EchoBox]]\n\n@@a @<one>@ b@@\n\n[[/module]]\n\n@@pre@@ @<post>@",
+        );
+        assert_eq!(
+            sub,
+            "[[module EchoBox]]\n\n\n\n[[/module]]\n\n\u{fffd}3\u{fffd} \u{fffd}2\u{fffd}",
+        );
+        assert_eq!(spans.len(), 2);
+
+        // A module whose body holds no raw still claims its token ahead
+        // of the raw family.
+        let (sub, spans, _) = php_raw_substituted(
+            "[[module EchoBox]]\nbody\n[[/module]]\n\n@@pre@@ @<post>@",
+        );
+        assert_eq!(
+            sub,
+            "[[module EchoBox]]\nbody\n[[/module]]\n\n\u{fffd}3\u{fffd} \u{fffd}2\u{fffd}",
+        );
+        assert_eq!(spans.len(), 2);
+
+        // An unclosed module owns only the raw tokens inside its head.
+        let (sub, spans, _) = php_raw_substituted("[[module EchoBox]]\n@@pre@@ @<post>@");
+        assert_eq!(
+            sub,
+            "[[module EchoBox]]\n\u{fffd}3\u{fffd} \u{fffd}2\u{fffd}",
+        );
+        assert_eq!(spans.len(), 2);
     }
 
     use super::{WikidotLinkDisposition, valid_bounded_scheme, wikidot_link_disposition};

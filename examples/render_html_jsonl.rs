@@ -130,6 +130,8 @@ struct RenderResult {
     html: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tree: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     parse_errors: Vec<ParseError>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -152,6 +154,7 @@ impl RenderResult {
             status: Status::InputError,
             html: None,
             text: None,
+            tree: None,
             parse_errors: Vec::new(),
             error: Some(error.into()),
         }
@@ -230,6 +233,7 @@ fn render_case(case: SyntaxCase, html_only: bool) -> RenderResult {
         status: Status::Rendered,
         html: Some(html),
         text,
+        tree: serde_json::to_string(&tree).ok(),
         parse_errors,
         error: None,
     }

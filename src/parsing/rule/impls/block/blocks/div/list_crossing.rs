@@ -243,6 +243,14 @@ pub(super) fn wrap_wikidot_crossed_list_table_div_tail(element: &mut Element<'_>
     }
 }
 
+fn wikidot_li_open_is_attributed_or_scored(rest: &str) -> bool {
+    rest.get(..5).is_some_and(|head| {
+        head.eq_ignore_ascii_case("[[li ")
+            || head.eq_ignore_ascii_case("[[li\t")
+            || head.eq_ignore_ascii_case("[[li_")
+    })
+}
+
 pub(super) fn consume_wikidot_crossed_scored_list_nested_div_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
     body_start_byte: usize,
@@ -379,11 +387,7 @@ where
         if !sibling_li_items.is_empty()
             && scan.current().token == Token::LeftBlock
             && SourceCursor::new(source, scan.current().span.start).is_some_and(
-                |cursor| {
-                    cursor.starts_with_ci("[[li ")
-                        || cursor.starts_with_ci("[[li\t")
-                        || cursor.starts_with_ci("[[li_")
-                },
+                |cursor| wikidot_li_open_is_attributed_or_scored(cursor.rest()),
             )
         {
             return Ok(None);
@@ -416,9 +420,9 @@ where
                 if !div_closer_ahead && !sibling_li_items.is_empty() {
                     let mut siblings = std::mem::take(&mut sibling_li_items);
                     let tail = std::mem::take(&mut tail_after_sibling_li);
-                    if let Some(last_li) = siblings.last_mut() {
-                        last_li.extend(tail);
-                    }
+                    let mut last_li = siblings.pop().expect("siblings is non-empty here");
+                    last_li.extend(tail);
+                    siblings.push(last_li);
                     let list_items = siblings
                         .into_iter()
                         .map(|li_elems| crate::tree::ListItem::Elements {
@@ -492,9 +496,11 @@ where
                                 }
                             } else if !sibling_li_items.is_empty() {
                                 let mut list_items = Vec::new();
-                                if let Some(last_li) = sibling_li_items.last_mut() {
-                                    last_li.extend(tail_after_sibling_li);
-                                }
+                                let mut last_li = sibling_li_items
+                                    .pop()
+                                    .expect("sibling items are non-empty here");
+                                last_li.extend(tail_after_sibling_li);
+                                sibling_li_items.push(last_li);
                                 for li_elems in sibling_li_items {
                                     list_items.push(crate::tree::ListItem::Elements {
                                         elements: li_elems,
@@ -798,5 +804,30 @@ where
             parser.cache_block_end_scan_outcomes(CACHE_NAME, &seen_openers, false);
             return false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wikidot_li_open_is_attributed_or_scored;
+
+    #[test]
+    fn li_open_with_attributes_or_a_score_marker_is_recognized() {
+        assert!(wikidot_li_open_is_attributed_or_scored(
+            "[[li class=\"x\"]]"
+        ));
+        assert!(wikidot_li_open_is_attributed_or_scored(
+            "[[li\tclass=\"x\"]]"
+        ));
+        assert!(wikidot_li_open_is_attributed_or_scored("[[li_]]"));
+        assert!(wikidot_li_open_is_attributed_or_scored("[[LI item"));
+    }
+
+    #[test]
+    fn plain_or_unrelated_li_open_is_rejected() {
+        assert!(!wikidot_li_open_is_attributed_or_scored("[[li]]"));
+        assert!(!wikidot_li_open_is_attributed_or_scored("[[li"));
+        assert!(!wikidot_li_open_is_attributed_or_scored("[[div]]"));
+        assert!(!wikidot_li_open_is_attributed_or_scored(""));
     }
 }

@@ -904,9 +904,8 @@ pub(super) fn parse_wikidot_scored_anchor_nested_scored_split<'r, 't>(
     }
     let _ = parser.get_end_block()?;
     let has_unscored_intermediate = openers
-        .iter()
-        .take(openers.len().saturating_sub(1))
-        .any(|&(_, _, is_scored)| !is_scored);
+        .split_last()
+        .is_some_and(|(_, init)| init.iter().any(|&(_, _, is_scored)| !is_scored));
     for ci in 0..openers.len() {
         let close_start = closers[ci + 1].0;
         let prev_closed_scored = openers

@@ -454,9 +454,8 @@ fn wikidot_classify_scored_anchor_nested_scored_split(
         }
     }
     let mut needs_split = openers
-        .iter()
-        .take(openers.len().saturating_sub(1))
-        .any(|&(_, _, is_scored)| !is_scored);
+        .split_last()
+        .is_some_and(|(_, init)| init.iter().any(|&(_, _, is_scored)| !is_scored));
     let mut tail_ends_with_block = false;
     for ci in 0..openers.len() {
         let tail = &source[closers[ci].1..closers[ci + 1].0];

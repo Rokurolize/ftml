@@ -831,15 +831,15 @@ fn find_adjacent_preceding_scored_list_body(source: &str, before: usize) -> Opti
     let trimmed = prefix.trim_end_matches([' ', '\t', '\r', '\n']);
     let trimmed_bytes = trimmed.as_bytes();
     let kind = if trimmed_bytes.len() >= 7
-        && trimmed
-            .get(trimmed.len() - 7..)
-            .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/ul]]"))
+        && trimmed_bytes
+            .get(trimmed_bytes.len() - 7..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(b"[[/ul]]"))
     {
         "ul"
     } else if trimmed_bytes.len() >= 7
-        && trimmed
-            .get(trimmed.len() - 7..)
-            .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/ol]]"))
+        && trimmed_bytes
+            .get(trimmed_bytes.len() - 7..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(b"[[/ol]]"))
     {
         "ol"
     } else {

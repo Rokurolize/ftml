@@ -865,8 +865,8 @@ where
     if parser.settings().layout.legacy()
         && value_elements.len() >= 2
         && matches!(
-            value_elements.get(value_elements.len() - 2),
-            Some(Element::HorizontalRule | Element::ClearFloat(_))
+            value_elements.as_slice(),
+            [.., Element::HorizontalRule | Element::ClearFloat(_), _]
         )
         && matches!(
             value_elements.last(),
@@ -2395,10 +2395,7 @@ fn degrade_wikidot_deflist_post_hr_tail<'t>(
     value_elements: &mut Vec<Element<'t>>,
 ) {
     if value_elements.len() < 2
-        || !matches!(
-            value_elements.get(value_elements.len() - 2),
-            Some(Element::HorizontalRule)
-        )
+        || !matches!(value_elements.as_slice(), [.., Element::HorizontalRule, _])
         || !matches!(
             value_elements.last(),
             Some(
@@ -2432,9 +2429,9 @@ fn wikidot_heading_scored_anchor_close_suppresses_at(source: &str, pos: usize) -
     let trimmed = prefix.trim_end_matches([' ', '\t', '\r', '\n']);
     let trimmed_bytes = trimmed.as_bytes();
     if trimmed_bytes.len() < 6
-        || !trimmed
-            .get(trimmed.len() - 6..)
-            .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/a]]"))
+        || !trimmed_bytes
+            .get(trimmed_bytes.len() - 6..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(b"[[/a]]"))
     {
         return false;
     }

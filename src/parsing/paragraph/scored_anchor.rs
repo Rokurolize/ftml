@@ -163,9 +163,8 @@ pub(super) fn lower_wikidot_unsplit_and_distant_scored_anchors<'t>(
             } else if saw_distant_scored_close
                 && p_elems.last().is_some_and(is_anchor_close)
                 && !p_elems
-                    .iter()
-                    .take(p_elems.len().saturating_sub(1))
-                    .any(is_anchor_open)
+                    .split_last()
+                    .is_some_and(|(_, init)| init.iter().any(is_anchor_open))
             {
                 p_elems.pop();
                 if matches!(p_elems.last(), Some(Element::LineBreak)) {
@@ -283,7 +282,10 @@ pub(super) fn ends_with_wikidot_scored_anchor(elements: &[Element<'_>]) -> bool 
     else {
         return false;
     };
-    for elem in elements.iter().take(elements.len().saturating_sub(1)).rev() {
+    let Some((_, init)) = elements.split_last() else {
+        return false;
+    };
+    for elem in init.iter().rev() {
         if is_block_like_element(elem)
             || matches!(elem, Element::Partial(PartialElement::InlineAnchorClose(_)))
         {
@@ -1734,9 +1736,9 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
         && is_anchor_close(p.elements().last().unwrap())
         && !p
             .elements()
+            .get(c_idx + 1..p.elements().len().saturating_sub(1))
+            .unwrap_or(&[])
             .iter()
-            .skip(c_idx + 1)
-            .take(p.elements().len().saturating_sub(c_idx + 2))
             .any(|e| is_anchor_open(e) || is_anchor_close(e))
     {
         (true, c_idx, p.elements().len())
@@ -1744,9 +1746,9 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
         && c_idx + 2 <= bq_elems.len()
         && is_anchor_close(bq_elems.last().unwrap())
         && !bq_elems
+            .get(c_idx + 1..bq_elems.len().saturating_sub(1))
+            .unwrap_or(&[])
             .iter()
-            .skip(c_idx + 1)
-            .take(bq_elems.len().saturating_sub(c_idx + 2))
             .any(|e| is_anchor_open(e) || is_anchor_close(e))
     {
         (false, c_idx, bq_elems.len())

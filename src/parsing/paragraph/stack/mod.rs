@@ -1151,9 +1151,9 @@ impl<'t> ParagraphStack<'t> {
             return false;
         }
         !rest
+            .get(1..rest.len().saturating_sub(1))
+            .unwrap_or(&[])
             .iter()
-            .skip(1)
-            .take(rest.len().saturating_sub(2))
             .any(|element| {
                 matches!(
                     element,

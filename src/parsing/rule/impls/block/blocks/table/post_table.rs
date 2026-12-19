@@ -173,8 +173,9 @@ pub(super) fn strip_trailing_block_closer<'a>(slice: &'a str, closer: &str) -> &
     let trimmed = slice.trim_end_matches([' ', '\t', '\n', '\r']);
     if trimmed.len() >= closer.len()
         && trimmed
+            .as_bytes()
             .get(trimmed.len() - closer.len()..)
-            .is_some_and(|tail| tail.eq_ignore_ascii_case(closer))
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(closer.as_bytes()))
     {
         trimmed
             .get(..trimmed.len() - closer.len())

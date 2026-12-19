@@ -1486,13 +1486,12 @@ pub(crate) fn wikidot_current_explicit_list_is_scored(parser: &Parser<'_, '_>) -
 }
 
 fn guard_wikidot_cell_trailing_inline_delimiter<'t>(elements: &mut [Element<'t>]) {
-    let preceded_by_non_ws = elements.len() >= 2
-        && match elements.get(elements.len() - 2) {
-            Some(Element::Text(prev)) => !prev.ends_with(char::is_whitespace),
-            Some(Element::LineBreak) => false,
-            Some(_) => true,
-            None => false,
-        };
+    let preceded_by_non_ws = match elements {
+        [.., Element::Text(prev), _] => !prev.ends_with(char::is_whitespace),
+        [.., Element::LineBreak, _] => false,
+        [.., _, _] => true,
+        _ => false,
+    };
     if preceded_by_non_ws {
         return;
     }

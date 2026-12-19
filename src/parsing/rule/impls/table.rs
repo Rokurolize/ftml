@@ -26,6 +26,7 @@ use crate::parsing::collect::{
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
 use crate::parsing::parser::{RowSuffixCut, WikidotMidListSwallow};
 use crate::parsing::result::ParagraphSplitKind;
+use crate::parsing::wikidot_scored::ScoredConstruct;
 use crate::tree::{
     Alignment, AttributeMap, ClearFloat, Container, ContainerType, PartialElement, Table,
     TableCell, TableRow, TableType, WikidotBlockShell,
@@ -1453,6 +1454,45 @@ fn wikidot_leading_pipe_row_is_literal_in_unscored_item(parser: &Parser<'_, '_>)
         })
 }
 
+pub(crate) fn wikidot_pipe_row_span_crossed_list_end(
+    parser: &Parser<'_, '_>,
+    start: usize,
+) -> Option<usize> {
+    static LIST_CLOSE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i-u:\[\[/li\]\][ \t]*\[\[/(?:ul|ol)\]\])").unwrap()
+    });
+    let source = parser.full_text().inner();
+    let row = source[start..]
+        .split(['\r', '\n'])
+        .next()?
+        .strip_prefix("||")?;
+    let list_close = LIST_CLOSE.find(row)?;
+    let body_start = start + 2;
+    let list_end = body_start + list_close.end();
+    row[..list_close.start()]
+        .match_indices("[[")
+        .any(|(offset, _)| {
+            let opener = body_start + offset;
+            ScoredConstruct::Span
+                .match_opener_at(source, opener)
+                .is_some_and(|(scored, body)| {
+                    scored
+                        && !parser.wikidot_anchor_shielded_region_contains(opener)
+                        && find_balanced_closer(source, body, "span").is_some_and(
+                            |closer| {
+                                closer >= list_end
+                                    && ScoredConstruct::Span
+                                        .match_closer_at(source, closer)
+                                        .is_some()
+                                    && !parser
+                                        .wikidot_anchor_shielded_region_contains(closer)
+                            },
+                        )
+                })
+        })
+        .then_some(list_end)
+}
+
 pub(crate) fn push_wikidot_explicit_list_scored(parser: &Parser<'_, '_>, scored: bool) {
     parser
         .shared
@@ -2074,7 +2114,7 @@ fn split_wikidot_quote_prefix(line: &str) -> (usize, &str) {
     }
 }
 
-pub(crate) fn wikidot_simple_table_markers_literal_on_line_after_explicit_li(
+pub(crate) fn wikidot_simple_table_markers_are_literal(
     parser: &Parser<'_, '_>,
     table_token_start: usize,
 ) -> bool {
@@ -2101,10 +2141,12 @@ pub(crate) fn wikidot_simple_table_markers_literal_on_line_after_explicit_li(
     if !line.starts_with("||") {
         return false;
     }
+    let pipe_start = line_end - line.len();
     if parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem
-        && parser.wikidot_li_collect_head().is_none()
-        && wikidot_current_explicit_list_is_scored(parser)
-        && wikidot_is_trailing_scored_loose_pipe_run(text, line_start)
+        && (wikidot_pipe_row_span_crossed_list_end(parser, pipe_start).is_some()
+            || (parser.wikidot_li_collect_head().is_none()
+                && wikidot_current_explicit_list_is_scored(parser)
+                && wikidot_is_trailing_scored_loose_pipe_run(text, line_start)))
     {
         return true;
     }
@@ -3703,7 +3745,7 @@ fn try_consume_inner_with<'r, 't>(
     if parser.settings().layout.legacy()
         && ((!ignore_explicit_list_follow
             && parser.wikidot_line_follows_explicit_list(parser.current().span.start))
-            || wikidot_simple_table_markers_literal_on_line_after_explicit_li(
+            || wikidot_simple_table_markers_are_literal(
                 parser,
                 parser.current().span.start,
             ))
@@ -5123,6 +5165,27 @@ mod tests {
             .expect("first token should follow input start");
         parser.set_rule(RULE_TABLE);
         run(&mut parser)
+    }
+
+    #[test]
+    fn pipe_row_span_must_cross_the_list_close_to_suppress_the_table() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "||[[span]]||[[/li]][[/ul]]\n||[[/span]]",
+            "||[[span_]]b[[/span]]||[[/li]][[/ul]]",
+            "||[[span_]]||[[/li]][[/ul]]",
+            "||@@[[span_]]@@||[[/li]][[/ul]]\n||[[/span]]",
+            "||[[span_]]||\n[[/li]][[/ul]]\n||[[/span]]",
+        ] {
+            with_parser(source, &page_info, &settings, |parser| {
+                assert_eq!(
+                    wikidot_pipe_row_span_crossed_list_end(parser, 0),
+                    None,
+                    "{source}"
+                );
+            });
+        }
     }
 
     #[test]

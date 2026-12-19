@@ -2601,6 +2601,23 @@ fn emit_explicit_list_result<'r, 't>(
         }
         return ok!(false; output, errors);
     }
+    if wikidot
+        && parser.in_wikidot_scored_span_body()
+        && let Element::List { attributes, .. } = &mut element
+    {
+        let source = parser.full_text().inner();
+        let through_close = source[..list_end].trim_end_matches([' ', '\t', '\r', '\n']);
+        let line_start = through_close.rfind('\n').map_or(0, |index| index + 1);
+        if crate::parsing::rule::impls::table::wikidot_pipe_row_span_crossed_list_end(
+            parser, line_start,
+        ) == Some(through_close.len())
+        {
+            attributes.insert(
+                crate::tree::WIKIDOT_LIST_PIPE_ROW_SPAN_MARKER,
+                Cow::Borrowed(""),
+            );
+        }
+    }
     maybe_stamp_post_list_blank_gap(parser, &mut element, list_end);
     if never_close_outcome.close_upper_in_cell_blank
         && let Some(trailing) = split_wikidot_upper_cell_blank_paragraph(&mut element)

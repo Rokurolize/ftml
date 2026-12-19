@@ -5396,6 +5396,7 @@ where
         let mut paragraph_safe = true;
         let mut first = true;
         let span_depth_at_start = self.wikidot_span_body_depth();
+        let scored_span_depth_at_start = self.wikidot_scored_span_body_depth();
 
         loop {
             if block_rule.is_list_item()
@@ -5552,9 +5553,12 @@ where
 
             if self.current().token == Token::ParagraphBreak
                 && !self.discarding_hidden_body()
-                && !self.in_wikidot_literal_alias_body()
+                && (!self.in_wikidot_literal_alias_body()
+                    || (self.in_wikidot_scored_span_body()
+                        && !self.in_wikidot_scored_div_body()
+                        && self.wikidot_li_opener_shares_list_line()))
             {
-                if self.in_wikidot_span_body() {
+                if self.in_wikidot_span_body() || self.in_wikidot_scored_span_body() {
                     let start = self.current().span.start;
                     let end = self.current().span.end;
                     let text = self.full_text().inner();
@@ -5578,8 +5582,12 @@ where
                             _ => index += 1,
                         }
                     }
-                    let ancestor_span =
-                        self.wikidot_span_body_depth() == span_depth_at_start;
+                    let ancestor_span = if self.in_wikidot_scored_span_body() {
+                        self.wikidot_scored_span_body_depth()
+                            == scored_span_depth_at_start
+                    } else {
+                        self.wikidot_span_body_depth() == span_depth_at_start
+                    };
                     let trailing_blank = self.wikidot_li_blank_is_trailing(block_rule);
                     let segment = segments
                         .last_mut()

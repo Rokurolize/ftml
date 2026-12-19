@@ -7169,8 +7169,22 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
             neutralize_wikidot_unmatched_double_dash(&mut segment);
         }
         if wrapped {
+            let previous_is_paragraph = elements
+                .iter()
+                .rev()
+                .find(|element| {
+                    !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+                })
+                .is_some_and(|element| {
+                    matches!(
+                        element,
+                        Element::Container(container)
+                            if container.ctype() == ContainerType::Paragraph
+                    )
+                });
             if flags.in_size
                 && !flags.in_span
+                && !previous_is_paragraph
                 && !matches!(
                     elements.as_slice(),
                     [.., Element::LineBreak, Element::LineBreak]

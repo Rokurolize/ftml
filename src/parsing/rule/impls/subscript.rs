@@ -159,7 +159,7 @@ fn try_consume_fn<'r, 't>(
     ok!(paragraph_safe; elements, errors)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;

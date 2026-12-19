@@ -1137,6 +1137,17 @@ impl<'t> ActiveScopes<'t> {
         self.active_tail.is_some()
     }
 
+    fn has_size_scope(&self) -> bool {
+        let mut position = self.active_tail;
+        while let Some(current) = position {
+            if self.scopes[current].kind == ScopeKind::Size {
+                return true;
+            }
+            position = self.scopes[current].previous_active;
+        }
+        false
+    }
+
     /// Whether a span or size scope is open (sptail: post-list blank tails
     /// keep their breaks inside those scopes; other scope kinds alone do
     /// not take the blank-tail path).
@@ -2543,19 +2554,48 @@ fn pending_tail_has_content(pending: &[Element<'_>]) -> bool {
     })
 }
 
-fn pending_tail_has_prose_beyond_format_close(pending: &[Element<'_>]) -> bool {
-    pending.iter().any(|element| match element {
-        Element::LineBreak | Element::LineBreaks(_) => false,
-        Element::Text(text) => {
-            let text = text.trim();
-            !text.is_empty()
-                && !matches!(
-                    text,
-                    "**" | "//" | "__" | "^^" | ",," | "--" | "—" | "{{" | "}}"
-                )
+#[derive(Default)]
+struct PendingTailScan {
+    has_content: bool,
+    has_tail_prose: bool,
+    has_visible_size_content: bool,
+    has_scope_close: bool,
+}
+
+fn scan_pending_tail(pending: &[Element<'_>]) -> PendingTailScan {
+    let mut scan = PendingTailScan::default();
+    for element in pending {
+        match element {
+            Element::LineBreak | Element::LineBreaks(_) => {}
+            Element::Text(text) => {
+                let text = text.trim();
+                if !text.is_empty() {
+                    scan.has_content = true;
+                    if !matches!(
+                        text,
+                        "**" | "//" | "__" | "^^" | ",," | "--" | "—" | "{{" | "}}"
+                    ) {
+                        scan.has_tail_prose = true;
+                    }
+                }
+            }
+            _ => scan.has_content = true,
         }
-        _ => false,
-    })
+        if !scan.has_visible_size_content && element_has_visible_size_content(element) {
+            scan.has_visible_size_content = true;
+        }
+        if !scan.has_scope_close && is_scope_close_partial(element) {
+            scan.has_scope_close = true;
+        }
+        if scan.has_content
+            && scan.has_tail_prose
+            && scan.has_visible_size_content
+            && scan.has_scope_close
+        {
+            break;
+        }
+    }
+    scan
 }
 
 /// Keep a post-list blank-line break inside the tail scope (sptail): the
@@ -4268,17 +4308,33 @@ fn lower_root_sequence<'t>(
             state.pending.push(element);
             continue;
         }
-        let pending_had_content = pending_tail_has_content(state.pending.as_slice());
-        let pending_has_tail_prose =
-            pending_tail_has_prose_beyond_format_close(state.pending.as_slice());
-        let pending_has_visible_size_content =
-            state.pending.iter().any(element_has_visible_size_content);
-        let pending_has_no_scope_close =
-            !state.pending.iter().any(is_scope_close_partial);
+        let post_list_position = output_ends_with_explicit_list(&state.output);
+        let scan_content_tail = post_list_position
+            || matches!(
+                element,
+                Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                }
+            );
+        let scan_size_tail = active.has_size_scope();
+        let pending_scan = (!state.pending.is_empty()
+            && (scan_content_tail || scan_size_tail))
+            .then(|| scan_pending_tail(state.pending.as_slice()));
+        let pending_had_content =
+            pending_scan.as_ref().is_some_and(|scan| scan.has_content);
+        let pending_has_tail_prose = pending_scan
+            .as_ref()
+            .is_some_and(|scan| scan.has_tail_prose);
+        let pending_has_visible_size_content = pending_scan
+            .as_ref()
+            .is_some_and(|scan| scan.has_visible_size_content);
+        let pending_has_no_scope_close = pending_scan
+            .as_ref()
+            .is_some_and(|scan| !scan.has_scope_close);
         let pending_trailing_blank = state.pending.last().is_some_and(|tail| {
             matches!(tail, Element::Text(text) if text.trim().is_empty() && text.contains('\n'))
         });
-        let post_list_position = output_ends_with_explicit_list(&state.output);
         let tail_scope_open = active.has_span_or_size_scope();
         let pending_closes_scored_span_after_list = post_list_position
             && state.pending.iter().all(|el| {

@@ -22,6 +22,7 @@ use super::{Test, TestResult, TestStats, TestUniverse};
 use crate::data::{PageInfo, ScoreValue};
 use crate::layout::Layout;
 use crate::render::Render;
+#[cfg(feature = "html")]
 use crate::render::html::HtmlRender;
 use crate::render::text::TextRender;
 use crate::settings::{WikitextMode, WikitextSettings};
@@ -180,6 +181,7 @@ impl Test {
             eprintln!("Actual:   {}", json(&actual_errors));
         }
 
+        #[cfg(feature = "html")]
         if let Some(expected_html) = &self.wikidot_output {
             let settings = &*WIKIDOT_PAGE_SETTINGS;
             let (mut wikidot_text, _pages) =
@@ -198,11 +200,18 @@ impl Test {
             }
         }
 
+        #[cfg(feature = "html")]
         if let Some(expected_html) = &self.html_output {
             let settings = &*WIKIJUMP_PAGE_SETTINGS;
             let actual_output = HtmlRender.render(&tree, &page_info, settings);
             let expected_html = harden_expected_new_tab_links(expected_html);
-            if actual_output.body != expected_html {
+            if !cfg!(feature = "mathml") && wikijump_html_requires_mathml(&expected_html)
+            {
+                eprintln!(
+                    "Skipping Wikijump HTML comparison for {}: fixture output requires the mathml feature",
+                    self.name,
+                );
+            } else if actual_output.body != expected_html {
                 result = TestResult::Fail;
                 eprintln!("Wikijump HTML did not match:");
                 eprintln!("Expected: {:?}", expected_html);
@@ -277,6 +286,7 @@ impl Test {
             update!(write_json, errors, "errors.json");
         }
 
+        #[cfg(feature = "html")]
         if let Some(expected_html) = &self.wikidot_output {
             let settings = &*WIKIDOT_PAGE_SETTINGS;
             let (mut wikidot_text, _pages) =
@@ -292,6 +302,7 @@ impl Test {
             }
         }
 
+        #[cfg(feature = "html")]
         if let Some(expected_html) = &self.html_output {
             let settings = &*WIKIJUMP_PAGE_SETTINGS;
             let html_output = HtmlRender.render(&tree, &page_info, settings);
@@ -324,6 +335,12 @@ fn test_applies(test_name: &str, patterns: &[String]) -> bool {
     false
 }
 
+fn wikijump_html_requires_mathml(html: &str) -> bool {
+    html.contains("<wj-math-ml")
+        || html.contains("</code><span class=\"wj-error-inline\">")
+        || html.contains("</code><span class=\"wj-error-block\">")
+}
+
 fn harden_expected_new_tab_links(html: &str) -> Cow<'_, str> {
     const TARGET: &str = r#"target="_blank""#;
     const REL: &str = r#" rel="noopener noreferrer""#;
@@ -345,6 +362,23 @@ fn harden_expected_new_tab_links(html: &str) -> Cow<'_, str> {
     }
     output.push_str(remaining);
     Cow::Owned(output)
+}
+
+#[test]
+fn wikijump_html_mathml_detection() {
+    assert!(wikijump_html_requires_mathml(
+        r#"<wj-math-ml class="wj-math-ml"><math><mi>x</mi></math></wj-math-ml>"#,
+    ));
+    assert!(wikijump_html_requires_mathml(
+        r#"<code class="wj-math-source">x</code><span class="wj-error-inline">error</span>"#,
+    ));
+    assert!(wikijump_html_requires_mathml(
+        r#"<code class="wj-math-source">x</code><span class="wj-error-block">error</span>"#,
+    ));
+    assert!(!wikijump_html_requires_mathml(
+        r#"<p><code class="wj-math-source">x</code></p>"#,
+    ));
+    assert!(!wikijump_html_requires_mathml("<p>&lt;wj-math-ml&gt;</p>",));
 }
 
 #[test]

@@ -1323,6 +1323,19 @@ where
                     if explicit_list_deflist_dissolves_lead(&elements) {
                         stack.mark_wikidot_scored_explicit_list_lead();
                     }
+                    // Inside a block body the lead is dissolved by the
+                    // generic candidate machinery, which knows nothing
+                    // of the scored-lead suppress conditions; evaluate
+                    // them here too so a scored list with an internal
+                    // blank, rule or trailing prose keeps its lead
+                    // wrapped in bodies as well (refcorr363 dj16).
+                    if wikidot_scored_explicit_list_should_suppress_pre_dissolve(
+                        parser.full_text().inner(),
+                        rule_start,
+                        parser.current().span.start,
+                    ) {
+                        stack.suppress_wikidot_explicit_pre_dissolve();
+                    }
                 }
                 if close_condition_fn.is_some()
                     && explicit_list_opener
@@ -1338,11 +1351,12 @@ where
                     && ends_with_explicit_list
                     && close_condition_fn.is_none()
                 {
-                    if (wikidot_scored_explicit_list_should_suppress_pre_dissolve(
-                        parser.full_text().inner(),
-                        rule_start,
-                        parser.current().span.start,
-                    ) && !explicit_list_deflist_dissolves_lead(&elements))
+                    if stack.drop_wikidot_scored_empty_scope_lead()
+                        || (wikidot_scored_explicit_list_should_suppress_pre_dissolve(
+                            parser.full_text().inner(),
+                            rule_start,
+                            parser.current().span.start,
+                        ) && !explicit_list_deflist_dissolves_lead(&elements))
                         || (explicit_list_begins_with_loose_item(&elements)
                             && stack.wikidot_current_run_is_plain_prose())
                     {
@@ -1350,6 +1364,29 @@ where
                     } else {
                         stack.mark_wikidot_scored_explicit_list_lead();
                     }
+                }
+                if scored_explicit_list_opener
+                    && !paragraph_safe
+                    && ends_with_explicit_list_break
+                    && close_condition_fn.is_none()
+                    && (stack.drop_wikidot_scored_empty_scope_lead()
+                        || wikidot_scored_explicit_list_should_suppress_pre_dissolve(
+                            parser.full_text().inner(),
+                            rule_start,
+                            parser.current().span.start,
+                        ))
+                {
+                    // A scored list batch that ends in a break element
+                    // (the list's trailing newline stays in the batch)
+                    // never reaches the lead branch above, so its lead
+                    // falls to the generic candidate dissolve even when
+                    // the scored suppress conditions hold (refcorr363
+                    // dj16), and an empty inline-scope lead that live
+                    // consumes outright is materialized instead
+                    // (refcorr363 cz30). Suppress or drop only; the
+                    // bare-lead marking for this batch shape is
+                    // unchanged.
+                    stack.suppress_wikidot_explicit_pre_dissolve();
                 } else if explicit_list_opener
                     && !scored_explicit_list_opener
                     && !paragraph_safe

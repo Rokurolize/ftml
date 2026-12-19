@@ -707,3 +707,42 @@ fn deflist_break_leaves_a_wrapped_run_alone() {
     assert_eq!(stack.wikidot_deflist_break_at(), None);
     assert_eq!(stack.into_elements(), vec![paragraph(vec![text!("tail")])],);
 }
+
+#[test]
+fn scored_list_break_batch_keeps_paragraph_separated_lead() {
+    // A lead separated from a scored list by a paragraph break is not
+    // an empty-scope lead: the break-ended batch path must leave it
+    // wrapped (the drop only consumes scope-open runs).
+    let html = render_wikidot("one\n\n[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]\n+ after");
+    assert!(html.contains("<p>one</p>"), "{html}");
+}
+
+#[test]
+fn scored_list_break_batch_keeps_text_lead() {
+    // A plain text lead before a break-ended scored list batch is not
+    // dropped either; live leaves it bare against the list.
+    let html = render_wikidot("one\n[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]\n+ after");
+    assert!(html.contains("one<ol>"), "{html}");
+}
+
+#[test]
+fn refcorr363_cz30_scored_list_drops_empty_span_lead() {
+    let html = render_wikidot(
+        "[[span]]\n[[ol_]]\n[[li]]a\n> q\n> next[[/li]]\n[[/ol]]\n[[/span]]\n\n[reader@example.org [[$scopeL$]]]",
+    );
+    assert!(
+        html.starts_with("<ol>\n<li><span>a<br />\n<br /></span>"),
+        "{html}",
+    );
+}
+
+#[test]
+fn refcorr363_dh09_scored_list_keeps_textual_span_lead() {
+    let html = render_wikidot(
+        "[[span]]\ngamma212\n[[ol_]]\n\n[[li]]\na\n\nb[[/li]]\n[[/ol]]\n[[/span]]\n\n[reader@example.org [[$lcB$]]]",
+    );
+    assert!(
+        html.starts_with("<p><span><br />\ngamma212</span></p>"),
+        "{html}",
+    );
+}

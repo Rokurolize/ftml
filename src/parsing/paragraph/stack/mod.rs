@@ -600,6 +600,46 @@ impl<'t> ParagraphStack<'t> {
             })
     }
 
+    /// A run holding only inline-scope opens (span/size/anchor) and
+    /// breaks before a scored explicit list is consumed by the list:
+    /// live allocates no paragraph for the empty scope lead
+    /// (refcorr363 cz30), while the scope itself still applies inside
+    /// the list items. Returns true when the run was consumed.
+    pub(crate) fn drop_wikidot_scored_empty_scope_lead(&mut self) -> bool {
+        if !self.wikidot || self.paragraph_break_since_element {
+            return false;
+        }
+        let mut saw_open = false;
+        for element in &self.current {
+            match element {
+                Element::Partial(
+                    PartialElement::InlineSizeOpen(..)
+                    | PartialElement::InlineSpanOpen(..)
+                    | PartialElement::InlineAnchorOpen(..),
+                ) => {
+                    saw_open = true;
+                }
+                Element::Text(text) if text.trim().is_empty() => {}
+                Element::LineBreak | Element::LineBreaks(_) => {}
+                _ => return false,
+            }
+        }
+        if !saw_open {
+            return false;
+        }
+        self.current.retain(|element| {
+            matches!(
+                element,
+                Element::Partial(
+                    PartialElement::InlineSizeOpen(..)
+                        | PartialElement::InlineSpanOpen(..)
+                        | PartialElement::InlineAnchorOpen(..),
+                )
+            )
+        });
+        true
+    }
+
     pub(crate) fn mark_wikidot_scored_explicit_list_lead(&mut self) {
         if !self.wikidot {
             return;

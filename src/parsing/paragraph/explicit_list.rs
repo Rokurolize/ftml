@@ -787,6 +787,8 @@ pub(super) fn wikidot_scored_explicit_list_should_suppress_pre_dissolve(
         None => {
             wikidot_scored_explicit_list_has_internal_blank(
                 full_text.get(rule_start..after_start).unwrap_or(""),
+            ) || wikidot_scored_explicit_list_has_horizontal_rule(
+                full_text.get(rule_start..after_start).unwrap_or(""),
             ) || wikidot_scored_explicit_list_has_trailing_prose(
                 full_text,
                 rule_start,
@@ -794,6 +796,28 @@ pub(super) fn wikidot_scored_explicit_list_should_suppress_pre_dissolve(
             )
         }
     }
+}
+
+/// A horizontal rule inside a scored list's item splits the item into
+/// paragraph segments on live, which leaves a paragraph boundary in
+/// the enclosing run: the pre-list lead stays wrapped, like the
+/// internal-blank case (refcorr363 cq04).
+pub(super) fn wikidot_scored_explicit_list_has_horizontal_rule(
+    list_source: &str,
+) -> bool {
+    let Some(head_close) = list_source.find("]]") else {
+        return false;
+    };
+    let rest = &list_source[head_close + 2..];
+    let lower = rest.to_ascii_lowercase();
+    let body_end = lower
+        .rfind("[[/ul]]")
+        .or_else(|| lower.rfind("[[/ol]]"))
+        .unwrap_or(rest.len());
+    rest[..body_end].split('\n').any(|line| {
+        let trimmed = line.trim_matches([' ', '\t', '\r']);
+        trimmed.len() >= 4 && trimmed.bytes().all(|b| b == b'-')
+    })
 }
 
 /// REFCORR274 (#764) & REFCORR278 (#781): when a scored explicit list
@@ -1117,5 +1141,34 @@ mod tests {
                 loose_multiple,
             ]
         )));
+    }
+
+    #[test]
+    fn scored_list_horizontal_rule_detection() {
+        // A rule line inside the list body counts.
+        assert!(wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ol_]]\n[[li]]a\n----\nb[[/li]]\n[[/ol]]"
+        ));
+        // Longer rules and surrounding whitespace count too.
+        assert!(wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ul_]]\n[[li]]a\n  ------  \nb[[/li]]\n[[/ul]]"
+        ));
+        // No rule line: plain items, a strikethrough-looking line, and
+        // a short dash run do not count.
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ol_]]\n[[li]]a\nb[[/li]]\n[[/ol]]"
+        ));
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ol_]]\n[[li]]a -- b[[/li]]\n[[/ol]]"
+        ));
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ol_]]\n[[li]]a\n---\nb[[/li]]\n[[/ol]]"
+        ));
+        // A rule after the list close is outside the body.
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]\n----"
+        ));
+        // A source with no block head at all is rejected.
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule("----"));
     }
 }

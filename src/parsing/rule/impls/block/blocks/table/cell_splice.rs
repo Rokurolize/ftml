@@ -217,6 +217,14 @@ pub(super) fn extract_table_cells<'r, 't>(
                                 wikidot_unclosed,
                             },
                         ) if head_type == ltype => {
+                            for item in &mut head_items {
+                                if let crate::tree::ListItem::Elements {
+                                    elements, ..
+                                } = item
+                                {
+                                    crate::delayed::trim_trailing_ascii_space(elements);
+                                }
+                            }
                             head_items.extend(items);
                             let merged = Element::List {
                                 ltype,

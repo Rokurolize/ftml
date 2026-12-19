@@ -2744,6 +2744,28 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         &mut assembled.items,
     )?;
 
+    if wikidot
+        && !collected.never_close_outcome.unclosed
+        && !fused_close
+        && parser.current().token == Token::Bold
+        && parser
+            .full_text()
+            .inner()
+            .get(..opener_start)
+            .and_then(|lead| lead.strip_suffix("**"))
+            .is_some_and(|lead| !lead.ends_with('*'))
+    {
+        for item in &mut assembled.items {
+            if let ListItem::Elements { elements, .. } = item
+                && elements
+                    .iter()
+                    .any(|element| matches!(element, Element::HorizontalRule))
+            {
+                wrap_rule_tails(elements);
+            }
+        }
+    }
+
     let mut element = Element::List {
         ltype: list_type,
         items: assembled.items,
@@ -7828,6 +7850,40 @@ pub(super) fn wrap_post_heading_segments<'t>(
         Flush::End,
     );
     *elements = out;
+}
+
+fn wrap_rule_tails(elements: &mut Vec<Element<'_>>) {
+    let mut output = Vec::with_capacity(elements.len());
+    let mut run = Vec::new();
+    let mut after_rule = false;
+    for element in std::mem::take(elements) {
+        if after_rule && element.paragraph_safe() {
+            run.push(element);
+            continue;
+        }
+        if matches!(element, Element::HorizontalRule) {
+            push_rule_tail(&mut output, &mut run);
+            after_rule = true;
+        } else {
+            output.append(&mut run);
+            after_rule = false;
+        }
+        output.push(element);
+    }
+    push_rule_tail(&mut output, &mut run);
+    *elements = output;
+}
+
+fn push_rule_tail<'t>(output: &mut Vec<Element<'t>>, run: &mut Vec<Element<'t>>) {
+    if run.iter().any(|element| !element.is_whitespace()) {
+        output.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            std::mem::take(run),
+            AttributeMap::new(),
+        )));
+    } else {
+        output.append(run);
+    }
 }
 
 pub(super) fn trim_wikidot_block_gaps(elements: &mut Vec<Element<'_>>) {

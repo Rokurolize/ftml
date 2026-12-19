@@ -816,6 +816,27 @@
         "test--div--scored-div-unscored-list-table-splice-empty-first-row-unclosed",
         "test--div--scored-div-unscored-list-table-clean-closed"
       ]
+    },
+    {
+      "id": "refcorr352-359-list-probes",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "wpr-261215-yrbf-ae-01 page ID 1470336298",
+          "wpr-261215-yrbf-af-14 page ID 1470336370",
+          "wpr-261215-yrbf-bs-02 page ID 1470337040"
+        ]
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering-with-php-corroboration",
+      "cases": [
+        "test--list--refcorr352-ae01-crossed-bold-rule",
+        "test--list--refcorr352-af14-crossed-bold-rule",
+        "test--table--cell-li-div-splice-transfer"
+      ]
     }
   ]
 }

@@ -5105,6 +5105,85 @@ mod tests {
             render("[reader@example.org [[$c$]]]\n\n[[$ a"),
             "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p><p>[[$ a</p>",
         );
+        // wpr-t15-01 (live capture, 2026-12-20, page ID 1470365968): a math block alone before the claim; the block is paragraph-neutral and its trailing break is consumed, so the claim is token 4.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+        );
+        // wpr-t15-02 (live capture, 2026-12-20, page ID 1470365970): a math block and a blank line before the claim; the claim is token 4.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\n\n[reader@example.org [[$a$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+        );
+        // wpr-t15-03 (live capture, 2026-12-20, page ID 1470365971): a text line right after a math block joins the block's segment; the claim is token 5.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\ntext\n[reader@example.org [[$a$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p>text<br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        // wpr-t15-04 (live capture, 2026-12-20, page ID 1470365972): two text lines after a math block; the claim is token 6.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\ntext\nmore\n[reader@example.org [[$a$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p>text<br />\nmore<br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-t15-05 (live capture, 2026-12-20, page ID 1470365973): an equation reference after a math block counts one Equationreference token; the claim is token 7.
+        assert_eq!(
+            render(
+                "[[math]]\nx\n[[/math]]\n\n[[eref 1]]\n\n[reader@example.org [[$a$]]]"
+            ),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><a class=\"eref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('equation-')\"></a></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // wpr-t15-06 (live capture, 2026-12-20, page ID 1470365974): an equation reference on the line right after a math block; the claim is token 7.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\n[[eref 1]]\n\n[reader@example.org [[$a$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><a class=\"eref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('equation-')\"></a></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // wpr-t15-07 (live capture, 2026-12-20, page ID 1470365975): an equation reference alone before the claim counts one token the old census missed; the claim is token 6.
+        assert_eq!(
+            render("[[eref 1]]\n\n[reader@example.org [[$a$]]]"),
+            "<p><a class=\"eref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('equation-')\"></a></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-t15-08 (live capture, 2026-12-20, page ID 1470365976): an equation reference on the line right before the claim; the claim is token 5.
+        assert_eq!(
+            render("[[eref 1]]\n[reader@example.org [[$a$]]]"),
+            "<p><a class=\"eref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('equation-')\"></a><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        // wpr-t15-09 (live capture, 2026-12-20, page ID 1470365977): a math block after the claim allocates nothing before it; the claim is token 4.
+        assert_eq!(
+            render("[reader@example.org [[$a$]]]\n[[math]]\nx\n[[/math]]"),
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div>",
+        );
+        // wpr-t15-10 (live capture, 2026-12-20, page ID 1470365978): two math blocks before the claim; the claim is token 5.
+        assert_eq!(
+            render(
+                "[[math]]\nx\n[[/math]]\n[[math]]\ny\n[[/math]]\n[reader@example.org [[$a$]]]"
+            ),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div>\n<span class=\"equation-number\">(2)</span>\n<div class=\"math-equation\" id=\"equation-2\">\\begin{equation} y \\end{equation}</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        // wpr-t15-11 (live capture, 2026-12-20, page ID 1470365979): a math block after a text line still ends that paragraph segment; the claim is token 6.
+        assert_eq!(
+            render("before\n[[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]"),
+            "<p>before</p><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-t15-12 (live capture, 2026-12-20, page ID 1470365980): a trailing space after the math closer still lets the rule consume the break; the claim is token 4.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]] \n[reader@example.org [[$a$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+        );
+        // wpr-t15-13 (live capture, 2026-12-20, page ID 1470365981): a math block whose closer is not on its own line never forms, so the lines count as plain text; the claim is token 4.
+        assert_eq!(
+            render("[[math]] x [[/math]]\n[reader@example.org [[$a$]]]"),
+            "<p>[[math]] x [[/math]]<br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+        );
+        // wpr-t15-14 (live capture, 2026-12-20, page ID 1470365982): a comment line before a math block; the deleted comment tokens do not disturb the block boundary; the claim is token 4.
+        assert_eq!(
+            render("[!-- c --]\n[[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+        );
+        // wpr-t15-16 (live capture, 2026-12-20, page ID 1470365985): an equation reference inside a raw span allocates nothing; the claim is token 6.
+        assert_eq!(
+            render("@@[[eref 1]]@@\n\n[reader@example.org [[$a$]]]"),
+            "<p><span style=\"white-space: pre-wrap;\">[[eref&#32;1]]</span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
     }
 
     #[test]

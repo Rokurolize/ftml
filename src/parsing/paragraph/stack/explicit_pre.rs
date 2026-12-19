@@ -49,6 +49,10 @@ impl ExplicitPreState {
         self.suppress_dissolve = true;
     }
 
+    pub(crate) fn clear_suppression(&mut self) {
+        self.suppress_dissolve = false;
+    }
+
     pub(crate) fn arm_formed(&mut self, started_line: bool) {
         self.candidate = true;
         self.started_line = started_line;

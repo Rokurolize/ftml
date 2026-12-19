@@ -660,6 +660,8 @@ where
             && parser.current().token == Token::LeftBlock
             && wikidot_iftags_head_followed_by_underscore_break(parser);
         let comment = parser.current().token == Token::LeftComment;
+        let crossed_tail_comment = (comment && parser.settings().layout.legacy())
+            .then(|| &parser.full_text().inner()[parser.current().span.start..]);
         let comment_started_line = comment && parser.start_of_line();
         let empty_quote_control =
             parser.current().token == Token::Quote && parser.start_of_line();
@@ -1323,6 +1325,19 @@ where
                     if explicit_list_deflist_dissolves_lead(&elements) {
                         stack.mark_wikidot_scored_explicit_list_lead();
                     }
+                    // Inside a block body the lead is dissolved by the
+                    // generic candidate machinery, which knows nothing
+                    // of the scored-lead suppress conditions; evaluate
+                    // them here too so a scored list with an internal
+                    // blank, rule or trailing prose keeps its lead
+                    // wrapped in bodies as well (refcorr363 dj16).
+                    if wikidot_scored_explicit_list_should_suppress_pre_dissolve(
+                        parser.full_text().inner(),
+                        rule_start,
+                        parser.current().span.start,
+                    ) {
+                        stack.suppress_wikidot_explicit_pre_dissolve();
+                    }
                 }
                 if close_condition_fn.is_some()
                     && explicit_list_opener
@@ -1338,17 +1353,46 @@ where
                     && ends_with_explicit_list
                     && close_condition_fn.is_none()
                 {
-                    if (wikidot_scored_explicit_list_should_suppress_pre_dissolve(
-                        parser.full_text().inner(),
-                        rule_start,
-                        parser.current().span.start,
-                    ) && !explicit_list_deflist_dissolves_lead(&elements))
+                    if stack.drop_wikidot_scored_empty_scope_lead()
+                        || (wikidot_scored_explicit_list_should_suppress_pre_dissolve(
+                            parser.full_text().inner(),
+                            rule_start,
+                            parser.current().span.start,
+                        ) && !explicit_list_deflist_dissolves_lead(&elements))
                         || (explicit_list_begins_with_loose_item(&elements)
                             && stack.wikidot_current_run_is_plain_prose())
                     {
                         stack.suppress_wikidot_explicit_pre_dissolve();
                     } else {
+                        stack.clear_wikidot_explicit_pre_suppression();
                         stack.mark_wikidot_scored_explicit_list_lead();
+                    }
+                }
+                if scored_explicit_list_opener
+                    && !paragraph_safe
+                    && ends_with_explicit_list_break
+                    && close_condition_fn.is_none()
+                {
+                    if stack.drop_wikidot_scored_empty_scope_lead()
+                        || wikidot_scored_explicit_list_should_suppress_pre_dissolve(
+                            parser.full_text().inner(),
+                            rule_start,
+                            parser.current().span.start,
+                        )
+                    {
+                        // A scored list batch that ends in a break element
+                        // (the list's trailing newline stays in the batch)
+                        // never reaches the lead branch above, so its lead
+                        // falls to the generic candidate dissolve even when
+                        // the scored suppress conditions hold (refcorr363
+                        // dj16), and an empty inline-scope lead that live
+                        // consumes outright is materialized instead
+                        // (refcorr363 cz30). Suppress or drop only; the
+                        // bare-lead marking for this batch shape is
+                        // unchanged.
+                        stack.suppress_wikidot_explicit_pre_dissolve();
+                    } else {
+                        stack.clear_wikidot_explicit_pre_suppression();
                     }
                 } else if explicit_list_opener
                     && !scored_explicit_list_opener
@@ -1389,6 +1433,7 @@ where
                         after_start,
                     ) || explicit_list_deflist_dissolves_lead(&elements)
                     {
+                        stack.clear_wikidot_explicit_pre_suppression();
                         stack.mark_current_unwrapped();
                     } else if wikidot_unscored_explicit_list_has_internal_blank_at_eof(
                         full_text,
@@ -1568,7 +1613,11 @@ where
                 stack.mark_crossed_collapsible_tail();
             }
 
-            if parser.take_wikidot_bare_div_literal() {
+            if parser.take_wikidot_bare_div_literal()
+                || crossed_tail_comment.is_some_and(|source| {
+                    source.starts_with(crate::preproc::WIKIDOT_CROSSED_BARE_TAIL_SENTINEL)
+                })
+            {
                 stack.mark_next_unwrapped();
             }
             if parser.take_wikidot_rawold_empty_owner() {
@@ -1577,7 +1626,11 @@ where
             // BRIEF-RMRES u2r-ol: the crossed ol tail's open anchor list keeps
             // the remaining tail as a bare run inside its open item, so mark
             // after the batch flushed (the anchor push is a block push).
-            if parser.take_wikidot_crossed_ol_anchor_bare() {
+            if parser.take_wikidot_crossed_ol_anchor_bare()
+                || crossed_tail_comment.is_some_and(|source| {
+                    source.starts_with(crate::preproc::WIKIDOT_CROSSED_OL_OPEN_SENTINEL)
+                })
+            {
                 stack.mark_next_unwrapped_after_block();
             }
             if colon_line_vanished && parser.settings().layout.legacy() {

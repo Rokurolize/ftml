@@ -19,6 +19,7 @@
  */
 
 use super::RULE_COMMENT;
+use super::block::blocks::WikidotListRowTail;
 use super::math::wikidot_date_block_opens;
 use super::prelude::*;
 use super::rawold::{backtick_starts_rawold, contains_wikidot_code_token};
@@ -1092,6 +1093,7 @@ impl<'t> WikidotEmailCensus<'t> {
         }
 
         let tokens = self.tokens;
+        let source = self.source;
         let raw_total = self.raw_total;
         let math_total = self.math_total;
         let eref_total = self.eref_total;
@@ -1107,6 +1109,7 @@ impl<'t> WikidotEmailCensus<'t> {
         let mut on_simple_table_line = false;
         let mut line_start = true;
         let mut raw_state = 0u8;
+        let mut skip_until = 0usize;
         let mut had_content_on_line = false;
         let mut had_content_in_para = false;
         let mut paragraph_blocks = 0usize;
@@ -1118,6 +1121,10 @@ impl<'t> WikidotEmailCensus<'t> {
         let mut i = 0usize;
         while i < tokens.len() {
             let token = &tokens[i];
+            if token.span.start < skip_until {
+                i += 1;
+                continue;
+            }
             if self.math_boundary[i] {
                 if had_content_in_para {
                     let block_standalone = wikidot_block_is_standalone(
@@ -1152,6 +1159,20 @@ impl<'t> WikidotEmailCensus<'t> {
             if raw_state == 0 && line_start {
                 line_start = false;
                 if is_table_column_token(kind) {
+                    if let Some(tail) =
+                        WikidotListRowTail::at_row(source, token.span.start)
+                    {
+                        table_total += tail.list_and_table_tokens;
+                        had_content_in_para = false;
+                        block_first_content = None;
+                        block_outside_pair = false;
+                        in_simple_table = false;
+                        on_simple_table_line = false;
+                        line_start = true;
+                        skip_until = tail.paragraph_start;
+                        i += 1;
+                        continue;
+                    }
                     let mut delim_count = 0usize;
                     let mut last_non_ws_is_delim = false;
                     let mut j = i;

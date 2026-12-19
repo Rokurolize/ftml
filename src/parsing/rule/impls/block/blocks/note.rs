@@ -730,15 +730,18 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
         output.push(Element::LineBreak);
         output.extend(current);
         output.extend(tail_elements);
-        let closer_element = Element::Text(std::borrow::Cow::Borrowed(closer_text));
-        if matches!(output.last(), Some(Element::Table(_))) {
+        let closer = Element::Text(std::borrow::Cow::Borrowed(closer_text));
+        if output
+            .last()
+            .is_some_and(|element| !element.paragraph_safe())
+        {
             output.push(Element::Container(Container::new(
                 ContainerType::Paragraph,
-                vec![closer_element],
+                vec![closer],
                 AttributeMap::new(),
             )));
         } else {
-            output.push(closer_element);
+            output.push(closer);
         }
         Ok(Some((output, errors)))
     }

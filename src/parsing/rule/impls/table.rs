@@ -1529,10 +1529,12 @@ fn wikidot_mid_list_table_swallow_target(
         idx
     };
     let mut pos = skip_ws(start);
+    let mut has_li_close = false;
     let mut had_nl_before_li_close = false;
     if let Some((inner, after_li_close)) = bracket_inner(source, pos)
         && tag_word(inner).eq_ignore_ascii_case("/li")
     {
+        has_li_close = true;
         had_nl_before_li_close =
             source[..start].ends_with('\n') || source[start..pos].contains('\n');
         pos = skip_ws(after_li_close);
@@ -1557,7 +1559,7 @@ fn wikidot_mid_list_table_swallow_target(
     if !next_word.eq_ignore_ascii_case("li") {
         return None;
     }
-    if !allow_missing_li_close
+    if has_li_close
         && had_nl_before_li_close
         && enclosing_lists_closed == 0
         && raw_next_word.eq_ignore_ascii_case("li")

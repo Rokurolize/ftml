@@ -1615,14 +1615,24 @@ pub(super) fn wrap_inline_line_after_list(
         // `[[/hidden]]` line, or a plain continuation line after a list).
         // Inside an advanced table cell, live paragraph-wraps every
         // post-list text run (LP42: tail/zzz/pre**/midlexer shapes).
-        let mut paragraph =
-            Container::new(ContainerType::Paragraph, run, AttributeMap::new());
+        segment.insert(
+            start,
+            Element::Container(Container::new(
+                ContainerType::Paragraph,
+                run,
+                AttributeMap::new(),
+            )),
+        );
         if after_deflist && run_followed_by_blank {
-            paragraph
-                .set_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH);
+            stamp_wikidot_deflist_tail_blank(&mut segment[start]);
         }
-        segment.insert(start, Element::Container(paragraph));
         index = start + 1;
+    }
+}
+
+fn stamp_wikidot_deflist_tail_blank(element: &mut Element<'_>) {
+    if let Element::Container(container) = element {
+        container.set_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH);
     }
 }
 

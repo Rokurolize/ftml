@@ -589,10 +589,9 @@ fn dissolve_deflist_trailing_paragraph_in_item(elements: &mut Vec<Element<'_>>) 
     ) {
         return;
     }
-    let Some(Element::Container(container)) = elements.pop() else {
-        return;
-    };
-    elements.extend(Vec::from(container));
+    if let Some(Element::Container(container)) = elements.pop() {
+        elements.extend(Vec::from(container));
+    }
 }
 
 fn wikidot_paragraph_is_lone_block_close(elements: &[Element<'_>]) -> bool {

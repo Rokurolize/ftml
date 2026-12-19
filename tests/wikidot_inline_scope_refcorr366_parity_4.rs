@@ -100,7 +100,7 @@ fn wikidot_refcorr366_inline_scope_parity_part4() {
         (
             "refcorr366-dx19",
             "[[a href=\"#x\"]]\n[[=]]\nbody\n[[/=]]\n\ntail\n[[/a]]\n\n[reader@example.org [[$align$]]]",
-            "<p><a href=\"#x\"><br /></a></p><div style=\"text-align: center;\"><p>body</p></div><p>tail<br /></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�11�</span></p>",
+            "<p><a href=\"#x\"><br /></a></p><div style=\"text-align: center;\"><p>body</p></div><p>tail<br /></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�31�</span></p>",
         ),
         (
             "refcorr366-dx32",

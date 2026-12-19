@@ -686,6 +686,7 @@ fn extract_table_rows<'r, 't>(
                         foster.truncate(post_row_foster_start);
                         push_wikidot_trailing_gap_lines(
                             &gap[..ejection.head_offset],
+                            gap_preceding_source,
                             &mut foster,
                             &mut foster_has_inter_row,
                             None,

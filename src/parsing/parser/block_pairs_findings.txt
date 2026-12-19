@@ -222,3 +222,5 @@ corpus-test/note/refcorr149-crossed-note-scored-ol-li/input.ftml	Note@0..43 scan
 corpus-test/note/refcorr149-crossed-note-scored-ol-li/input.ftml	Note@0..70 descent-only
 corpus-test/note/refcorr149-crossed-note-scored-ol-eof/input.ftml	Note@0..43 scan-only
 corpus-test/note/refcorr149-crossed-note-scored-ol-eof/input.ftml	Note@0..60 descent-only
+corpus-test/note/refcorr352-crossed-note-unscored-ul-li/input.ftml	Note@0..47 scan-only
+corpus-test/note/refcorr352-crossed-note-unscored-ul-li/input.ftml	Note@0..73 descent-only

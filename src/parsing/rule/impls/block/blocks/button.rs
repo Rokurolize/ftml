@@ -968,7 +968,7 @@ pub(crate) fn lower_wikidot_button_error_blocks<'t>(elements: &mut Vec<Element<'
     *elements = output;
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;

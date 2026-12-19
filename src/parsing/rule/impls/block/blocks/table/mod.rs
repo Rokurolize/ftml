@@ -392,9 +392,13 @@ fn extract_table_rows<'r, 't>(
                     trim_inter_row_gap(&mut straddle_tail);
                     if !straddle_tail.is_empty() {
                         let gap_source = if rows.len() < row_spans.len() {
-                            let start = row_spans[rows.len() - 1].1;
-                            let end = row_spans[rows.len()].0;
-                            parser.full_text().inner().get(start..end)
+                            let start = row_spans
+                                .get(rows.len().saturating_sub(1))
+                                .map(|span| span.1);
+                            let end = row_spans.get(rows.len()).map(|span| span.0);
+                            start.zip(end).and_then(|(start, end)| {
+                                parser.full_text().inner().get(start..end)
+                            })
                         } else {
                             None
                         };

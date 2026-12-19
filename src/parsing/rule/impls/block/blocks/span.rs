@@ -392,8 +392,8 @@ fn parse_fn<'r, 't>(
             let bytes = trimmed.as_bytes();
             if prefix.len() > trimmed.len()
                 && bytes.len() >= 2
-                && bytes[bytes.len() - 1] == b'_'
-                && matches!(bytes[bytes.len() - 2], b' ' | b'\t')
+                && bytes.last().copied() == Some(b'_')
+                && matches!(bytes.iter().rev().nth(1).copied(), Some(b' ' | b'\t'))
             {
                 attributes.insert(WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE, cow!(""));
             }

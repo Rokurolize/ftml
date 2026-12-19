@@ -1802,7 +1802,7 @@ pub(crate) fn resolve_wikidot_footnote_trailing_spans<'t>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
 

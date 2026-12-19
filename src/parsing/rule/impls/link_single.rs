@@ -1049,13 +1049,12 @@ impl<'t> WikidotEmailCensus<'t> {
                     if delim_count >= 2 && last_non_ws_is_delim {
                         if !in_simple_table {
                             if had_content_in_para {
-                                let block_standalone =
-                                    block_first_content.is_some_and(|first| {
-                                        standalone_ends.get(&first).is_some_and(|&end| {
-                                            !block_outside_pair
-                                                && block_last_content <= end
-                                        })
-                                    });
+                                let block_standalone = wikidot_block_is_standalone(
+                                    &standalone_ends,
+                                    block_first_content,
+                                    block_last_content,
+                                    block_outside_pair,
+                                );
                                 if !block_standalone {
                                     paragraph_blocks += 1;
                                 }
@@ -1142,12 +1141,12 @@ impl<'t> WikidotEmailCensus<'t> {
                     Token::ParagraphBreak => {
                         raw_state = 0;
                         if had_content_in_para {
-                            let block_standalone =
-                                block_first_content.is_some_and(|first| {
-                                    standalone_ends.get(&first).is_some_and(|&end| {
-                                        !block_outside_pair && block_last_content <= end
-                                    })
-                                });
+                            let block_standalone = wikidot_block_is_standalone(
+                                &standalone_ends,
+                                block_first_content,
+                                block_last_content,
+                                block_outside_pair,
+                            );
                             if !block_standalone {
                                 paragraph_blocks += 1;
                             }
@@ -1243,12 +1242,12 @@ impl<'t> WikidotEmailCensus<'t> {
                     }
                     Token::ParagraphBreak => {
                         if had_content_in_para {
-                            let block_standalone =
-                                block_first_content.is_some_and(|first| {
-                                    standalone_ends.get(&first).is_some_and(|&end| {
-                                        !block_outside_pair && block_last_content <= end
-                                    })
-                                });
+                            let block_standalone = wikidot_block_is_standalone(
+                                &standalone_ends,
+                                block_first_content,
+                                block_last_content,
+                                block_outside_pair,
+                            );
                             if !block_standalone {
                                 paragraph_blocks += 1;
                             }
@@ -1266,12 +1265,12 @@ impl<'t> WikidotEmailCensus<'t> {
                     }
                     Token::InputEnd => {
                         if had_content_in_para {
-                            let block_standalone =
-                                block_first_content.is_some_and(|first| {
-                                    standalone_ends.get(&first).is_some_and(|&end| {
-                                        !block_outside_pair && block_last_content <= end
-                                    })
-                                });
+                            let block_standalone = wikidot_block_is_standalone(
+                                &standalone_ends,
+                                block_first_content,
+                                block_last_content,
+                                block_outside_pair,
+                            );
                             if !block_standalone {
                                 paragraph_blocks += 1;
                             }
@@ -1316,6 +1315,19 @@ impl<'t> WikidotEmailCensus<'t> {
             })
             .collect()
     }
+}
+
+fn wikidot_block_is_standalone(
+    standalone_ends: &std::collections::HashMap<usize, usize>,
+    first_content: Option<usize>,
+    last_content: usize,
+    outside_pair: bool,
+) -> bool {
+    first_content.is_some_and(|first| {
+        standalone_ends
+            .get(&first)
+            .is_some_and(|&end| !outside_pair && last_content <= end)
+    })
 }
 
 fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
@@ -4810,6 +4822,97 @@ mod tests {
             "<p>a[[/span</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
         );
     }
+    #[test]
+    fn wikidot_email_placeholder_counter_census_families() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // refcorr354 bc04 (live capture): the angle raw nested in the
+        // double-at span allocates its own token, so the claim is 7.
+        assert_eq!(
+            render("@@@<one>@@@\n\n[reader@example.org [[$r$]]]"),
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // refcorr354 bh12 (live capture): the double-at span may end with
+        // one line feed before its closer; that feed allocates nothing.
+        assert_eq!(
+            render("L@@ @<x>@ \n@@R\n\n[reader@example.org [[$i$]]]"),
+            "<p>LR</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // refcorr354 br02 (live capture): cross-line double-at spans.
+        assert_eq!(
+            render("left\n\n@@\n@@ @@\n@@\n\nright\n\n[reader@example.org [[$p$]]]"),
+            "<p>left</p><p></p><p>right</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span></p>",
+        );
+        // refcorr354 bg21 (live capture): an angle opener abandoned at a
+        // line feed is literal text and the feed counts as a newline.
+        assert_eq!(
+            render("a@<q\ntext>@b\n\n[reader@example.org [[$c$]]]"),
+            "<p>a@&lt;q<br />\ntext&gt;@b</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // refcorr354 bg22 (live capture): a line feed inside a double-at
+        // span that is not its trailing feed leaves the span.
+        assert_eq!(
+            render("a@@x\ny@@b\n\n[reader@example.org [[$c$]]]"),
+            "<p>a@@x<br />\ny@@b</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // refcorr357 cg24 (live capture): the comment allocates nothing
+        // and absorbs the line feed before it.
+        assert_eq!(
+            render("a\n[!--gap--]   \nb\n\n[reader@example.org [[$c$]]]"),
+            "<p>a<br />\nb</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // refcorr357 ci01 (live capture): a run holding only a scored
+        // span pair takes no paragraph tokens.
+        assert_eq!(
+            render(
+                "[[span_]]\n   [!-- in s --]\ns\n   [!-- end s --]\n[[/span]]\n\n[reader@example.org [[$c1$]]]"
+            ),
+            "<p><span>s</span><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        // refcorr357 cj29 (live capture): the comment line splits the
+        // table into two tables without adding paragraph content.
+        assert_eq!(
+            render("||A||B||\n [!-- gap --]\n||C||D||\n\n[reader@example.org [[$cm$]]]"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>A</td>\n<td>B</td>\n</tr>\n</table><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>C</td>\n<td>D</td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}02\u{fffd}</span></p>",
+        );
+        // refcorr354 bd16 (live capture): a top-level math block is one
+        // token with an opaque interior, eref included.
+        assert_eq!(
+            render(
+                "[[math eq]]\n@@aa @<x>@ bb@@\n[[/math]]\n[[eref eq]]\n\n[reader@example.org [[$q$]]]"
+            ),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\"></div><p><a class=\"eref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('equation-1')\">1</a></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}9\u{fffd}</span></p>",
+        );
+        // refcorr368 ee09 (live capture): a math block nested inside an
+        // anchor pair is not a census math block.
+        assert_eq!(
+            render(
+                "[[a_ href=\"#outer\"]]\n+ H\n[[a href=\"#inner\"]]\nIn\n[[/a]]\n[[math]]\nx = 1\n[[/math]]\n[[/a]]\nAfter\n\n[reader@example.org [[$at$]]]"
+            ),
+            "<h1 id=\"toc0\"><a href=\"#outer\"><span>H</span></a></h1><a href=\"#outer\"></a><a href=\"#inner\"><br />\nIn</a><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\\\begin{equation} x = 1 \\\\end{equation}</div><p><br />\nAfter</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}41\u{fffd}</span></p>",
+        );
+        // refcorr354 bc17 (live capture): a raw span inside an unscored
+        // span body shields nothing outside the span pair count.
+        assert_eq!(
+            render("[[span]]@@@<a>@@@[[/span]]\n\n[reader@example.org [[$r$]]]"),
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}9\u{fffd}</span></p>",
+        );
+        // refcorr366 ec12 (live capture): a scored span pair holding a
+        // foreign block delimiter keeps the baseline count.
+        assert_eq!(
+            render(
+                "[[span]]\n[[=]]\nX\n[[/=]]\n[[/span]]\n[[span_]]\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]\n[[/span]]\n\n[reader@example.org [[$asm$]]]"
+            ),
+            "<p><span><br /></span></p><div style=\"text-align: center;\"><span><br />\n<br /></span><p><span>X</span></p></div><span><br /></span><br />\n<div class=\"bibitems\"><div class=\"title\"><span>Bibliography</span></div><div class=\"bibitem\" id=\"bibitem-1\"><span>1. Ref</span></div></div><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}81\u{fffd}</span>",
+        );
+    }
+
     #[test]
     fn wikidot_email_placeholder_counter_counts_anchor_tokens() {
         let page_info = PageInfo::dummy();

@@ -7196,10 +7196,7 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
                 .iter()
                 .rev()
                 .find(|element| {
-                    !matches!(
-                        element,
-                        Element::LineBreak | Element::LineBreaks(_)
-                    )
+                    !matches!(element, Element::LineBreak | Element::LineBreaks(_))
                 })
                 .is_some_and(|element| {
                     matches!(

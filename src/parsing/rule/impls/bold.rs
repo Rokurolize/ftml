@@ -1284,7 +1284,7 @@ fn find_stop_at_list_container_mut<'e, 't>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;

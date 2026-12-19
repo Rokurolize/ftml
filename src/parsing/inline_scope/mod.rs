@@ -3650,6 +3650,7 @@ fn lower_root_paragraph_element<'t>(
                     ContainerType::Header(_)
                         | ContainerType::Blockquote
                         | ContainerType::Align(_)
+                        | ContainerType::Div
                         | ContainerType::Note
                 )
         );

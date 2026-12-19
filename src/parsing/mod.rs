@@ -2443,7 +2443,7 @@ fn wikidot_empty_reopened_anchor(element: &Element<'_>) -> bool {
     }
 }
 
-fn wikidot_break_only_scope(element: &Element<'_>) -> Option<AttributeMap<'_>> {
+fn wikidot_break_only_scope<'a>(element: &Element<'a>) -> Option<AttributeMap<'a>> {
     let Element::Container(container) = element else {
         return None;
     };
@@ -2494,9 +2494,9 @@ fn wikidot_collapsible_crossed_by(
         || wikidot_subtree_has_scope(&collapsible.elements, ctype, attributes)
 }
 
-fn wikidot_align_crossed_scope(
-    element: &Element<'_>,
-) -> Option<(ContainerType, AttributeMap<'_>)> {
+fn wikidot_align_crossed_scope<'a>(
+    element: &Element<'a>,
+) -> Option<(ContainerType, AttributeMap<'a>)> {
     let Element::Container(container) = element else {
         return None;
     };
@@ -2528,9 +2528,9 @@ fn wikidot_align_crossed_scope(
     None
 }
 
-fn wikidot_block_lead_scope(
-    element: &Element<'_>,
-) -> Option<(ContainerType, AttributeMap<'_>)> {
+fn wikidot_block_lead_scope<'a>(
+    element: &Element<'a>,
+) -> Option<(ContainerType, AttributeMap<'a>)> {
     let Element::Container(container) = element else {
         return None;
     };

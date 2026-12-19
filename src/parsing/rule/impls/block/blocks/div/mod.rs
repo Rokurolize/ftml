@@ -856,9 +856,7 @@ where
                 parser.mark_wikidot_div_literal_recovered();
             }
         }
-        if paragraph_safe
-            && !li_body
-            && wikidot_div_body_opens_breached_list(&body_text)
+        if paragraph_safe && !li_body && wikidot_div_body_opens_breached_list(&body_text)
         {
             let literal = Element::Text(discard_wikidot_controls(
                 elide_comments_from_literal(&source[literal_start..body_start]),

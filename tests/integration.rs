@@ -166,6 +166,15 @@ mod wikidot_anchor_block;
 #[path = "wikidot_block_argument_grammar.rs"]
 mod wikidot_block_argument_grammar;
 
+#[path = "wikidot_blockquote_flat_gate_parity.rs"]
+mod wikidot_blockquote_flat_gate_parity;
+
+#[path = "wikidot_blockquote_tail_parity.rs"]
+mod wikidot_blockquote_tail_parity;
+
+#[path = "wikidot_blockquote_hoisted_parity.rs"]
+mod wikidot_blockquote_hoisted_parity;
+
 #[path = "wikidot_bibliography.rs"]
 mod wikidot_bibliography;
 

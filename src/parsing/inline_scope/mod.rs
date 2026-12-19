@@ -3092,6 +3092,17 @@ fn crossed_pre_list_head_should_wrap(list: &Element<'_>, has_inline_scope: bool)
     {
         return true;
     }
+    if items.iter().any(|item| match item {
+        ListItem::Elements { elements, .. } => {
+            items_opens_with_visible_text(elements)
+                && elements.iter().any(|element| {
+                    matches!(element, Element::Code(_) | Element::Math { .. })
+                })
+        }
+        ListItem::SubList { .. } => false,
+    }) {
+        return true;
+    }
     items.iter().any(|item| match item {
         ListItem::Elements { elements, .. } => {
             item_pre_list_head_wraps(elements, has_inline_scope)

@@ -460,19 +460,6 @@ impl<'t> ActiveScopes<'t> {
         }
     }
 
-    fn all_span_or_size_crossed_enclosing_block(&self) -> bool {
-        let mut found = false;
-        for scope in self.iter_active_rev() {
-            if matches!(scope.kind, ScopeKind::Span | ScopeKind::Size) {
-                found = true;
-                if !scope.crossed_enclosing_block {
-                    return false;
-                }
-            }
-        }
-        found
-    }
-
     fn unlink(&mut self, position: usize) {
         let below = self.scopes[position].previous_active;
         let above = self.scopes[position].next_active;
@@ -11247,16 +11234,6 @@ fn lower_children<'t>(
         }
         _ => outer_drop_empty_inline_owner_paragraph,
     };
-    if let Element::Container(container) = element
-        && container.ctype() == ContainerType::Align(Alignment::Center)
-        && active.all_span_or_size_crossed_enclosing_block()
-        && matches!(
-            container.elements().first(),
-            Some(Element::LineBreaks(count)) if count.get() == 2
-        )
-    {
-        container.elements_mut().remove(0);
-    }
     let is_enclosing_block = matches!(element, Element::Collapsible(_))
         || matches!(
             element,

@@ -844,7 +844,7 @@ fn concat_tail_text(tail: &[Element<'_>]) -> Option<String> {
     let mut text = String::new();
     for element in tail {
         match element {
-            Element::Text(text) => text.push_str(text),
+            Element::Text(fragment) => text.push_str(fragment),
             Element::LineBreak => text.push('\n'),
             _ => return None,
         }

@@ -163,6 +163,14 @@ impl WikidotBlockPairs {
         &self.pairs
     }
 
+    pub(crate) fn encloses_table_pair(&self, head_byte: usize, closer_byte: usize) -> bool {
+        self.pairs.iter().any(|pair| {
+            pair.kind == WikidotBlockKind::Table
+                && pair.head_byte < head_byte
+                && pair.closer_byte > closer_byte
+        })
+    }
+
     pub(crate) fn ws_body_pair_covers(&self, source: &str, byte: usize) -> bool {
         self.pairs.iter().any(|pair| {
             pair.kind == WikidotBlockKind::Div

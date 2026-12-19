@@ -3670,13 +3670,7 @@ impl<'r, 't> Parser<'r, 't> {
             .memos
             .borrow()
             .wikidot_block_pairs
-            .pairs()
-            .iter()
-            .any(|pair| {
-                pair.kind == block_pairs::WikidotBlockKind::Table
-                    && pair.head_byte < head_byte
-                    && pair.closer_byte > closer_byte
-            })
+            .encloses_table_pair(head_byte, closer_byte)
     }
 
     pub(crate) fn set_wikidot_list_cut_by_cell_end(&self) {

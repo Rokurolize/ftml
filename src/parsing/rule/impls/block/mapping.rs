@@ -273,6 +273,7 @@ fn wikidot_layout_rejects_ftml_only_block_names() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn unmatched_case_variant_closers_preserve_source_for_every_block_name() {
     use crate::data::PageInfo;

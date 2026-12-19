@@ -65,3 +65,19 @@ jobs:
         with:
           files: lcov.info
           fail_ci_if_error: false
+
+      - name: Generate coverage receipt
+        if: always()
+        run: |
+          set -euo pipefail
+          version="$(cargo llvm-cov --version | awk '{print $NF}')"
+          python3 scripts/coverage_receipt.py --lane ftml-native-workspace --report lcov.info --selector "cargo llvm-cov nextest --workspace --tests -E 'not test(super_linear_families)'" --runner cargo-nextest --tool cargo-llvm-cov --tool-version "$version" --config-file .github/workflows/codecov.yml --config-file codecov.yml --exclude "test_selector:not test(super_linear_families):Whole-family nextest exclusion declared in this workflow" --out coverage-receipt.json
+
+      - name: Upload coverage receipt artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-receipt-${{ github.job }}
+          path: coverage-receipt.json
+          retention-days: 14
+          if-no-files-found: error

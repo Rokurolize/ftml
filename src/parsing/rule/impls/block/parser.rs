@@ -5343,12 +5343,13 @@ where
     pub(crate) fn get_wikidot_li_body_segments(
         &mut self,
         block_rule: &BlockRule,
+        row_tail: Option<super::blocks::WikidotListRowTail>,
     ) -> ParseResult<'r, 't, Vec<Vec<Element<'t>>>> {
         self.push_body_end_boundary(
             block_rule_end_names(block_rule, self.settings().layout.legacy()),
             block_rule.kind == BlockKind::Footnote,
         );
-        let result = self.consume_wikidot_li_body_segments(block_rule);
+        let result = self.consume_wikidot_li_body_segments(block_rule, row_tail);
         self.pop_body_end_boundary();
         result
     }
@@ -5412,6 +5413,7 @@ where
     fn consume_wikidot_li_body_segments(
         &mut self,
         block_rule: &BlockRule,
+        row_tail: Option<super::blocks::WikidotListRowTail>,
     ) -> ParseResult<'r, 't, Vec<Vec<Element<'t>>>> {
         let mut segments: Vec<Vec<Element<'t>>> = vec![Vec::new()];
         let mut all_errors = Vec::new();
@@ -5902,6 +5904,14 @@ where
                 Ok(consumed) => {
                     self.take_wikidot_mixed_paragraph_ownership();
                     let elements = consumed.chain(&mut all_errors, &mut paragraph_safe);
+                    if let Some(tail) = row_tail
+                        && self.current().span.start == tail.row_end
+                        && matches!(elements.as_ref().last(), Some(Element::Table(table)) if table.table_type == crate::tree::TableType::Simple)
+                    {
+                        while self.current().span.start < tail.discard_until {
+                            self.step()?;
+                        }
+                    }
                     segments
                         .last_mut()
                         .expect("segments always has a current segment")

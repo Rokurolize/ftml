@@ -181,13 +181,21 @@ pub fn render_list(
                                 Element::Container(container)
                                     if container.ctype() == ContainerType::Paragraph
                             );
+                            let paragraph_after_table_list = omit_item_tail_newline
+                                && is_last
+                                && matches!(
+                                    &elements[..index],
+                                    [.., Element::Table(_), Element::List {
+                                        wikidot_explicit_block: false, ..
+                                    }]
+                                );
                             let aligned_image = matches!(
                                 element,
                                 Element::Image(image) if image.alignment.is_some()
                             );
                             if ctx.layout().legacy()
                                 && (nested_list
-                                    || (paragraph && !prev_was_aligned_image)
+                                    || (paragraph && !prev_was_aligned_image && !paragraph_after_table_list)
                                     || (aligned_image && !prev_was_paragraph))
                             {
                                 ctx.push_raw('\n');

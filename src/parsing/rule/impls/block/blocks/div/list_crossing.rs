@@ -408,6 +408,33 @@ where
                 while matches!(collected.last(), Some(Element::LineBreak)) {
                     collected.pop();
                 }
+                let div_closer_ahead = scan.current().token == Token::LeftBlockEnd
+                    && scan
+                        .clone()
+                        .get_end_block()
+                        .is_ok_and(|name| name.eq_ignore_ascii_case("div"));
+                if !div_closer_ahead && !sibling_li_items.is_empty() {
+                    let mut siblings = std::mem::take(&mut sibling_li_items);
+                    let tail = std::mem::take(&mut tail_after_sibling_li);
+                    if let Some(last_li) = siblings.last_mut() {
+                        last_li.extend(tail);
+                    }
+                    let list_items = siblings
+                        .into_iter()
+                        .map(|li_elems| crate::tree::ListItem::Elements {
+                            elements: li_elems,
+                            attributes: AttributeMap::new(),
+                        })
+                        .collect();
+                    collected.push(Element::List {
+                        ltype: crate::tree::ListType::Bullet,
+                        items: list_items,
+                        attributes: AttributeMap::new(),
+                        wikidot_explicit_block: false,
+                        wikidot_marker_head_spawn: false,
+                        wikidot_unclosed: false,
+                    });
+                }
                 if scan.current().token == Token::LeftBlockEnd {
                     let closer_start = scan.current().span.start;
                     let mut trailing_close = scan.clone();

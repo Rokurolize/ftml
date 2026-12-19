@@ -512,3 +512,17 @@ fn refcorr359_literal_table_lead_wraps_before_scored_list() {
         "[[table]]<ul>\n<li>a<br />\n<dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n</li>\n</ul>\n[[/table]]",
     );
 }
+
+#[test]
+fn refcorr365_scored_table_tail_swallow_stays_within_the_owning_list() {
+    assert_eq!(
+        render_wikidot(
+            "[[ul_]]\n[[li]]one\n|| A ||\n[[/li]]\n[[/ul]]\n\nMiddle paragraph.\n\n[[ul_]]\n[[li]]two\n|| B ||[[/ul]]\n\nFinal paragraph."
+        ),
+        "<ul>\n<li>one<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>A</td>\n</tr>\n</table></li>\n</ul>\nMiddle paragraph.<ul>\n<li style=\"list-style: none\">[[li]]two<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>B</td>\n</tr>\n</table>\n",
+    );
+    assert_eq!(
+        render_wikidot("[[ul_]][[li]]x\n|| h ||[[/ul]]\n\n+ Heading"),
+        "<ul>\n<li style=\"list-style: none\">[[li]]x<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>h</td>\n</tr>\n</table></li>\n</ul><h1 id=\"toc0\"><span>Heading</span></h1>",
+    );
+}

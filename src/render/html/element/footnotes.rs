@@ -413,8 +413,9 @@ fn render_wikidot_footnote_tier(
                 }
                 has_content |= !run.is_empty();
                 prev_is_block = false;
-                prev_text_printable =
-                    run.chars().any(|character| !matches!(character as u32, 0x00..=0x20));
+                prev_text_printable = run
+                    .chars()
+                    .any(|character| !matches!(character as u32, 0x00..=0x20));
             }
             element => {
                 let is_block = wikidot_footnote_block(element);
@@ -426,9 +427,7 @@ fn render_wikidot_footnote_tier(
                 if (is_block && has_content) || paragraph {
                     ctx.push_raw('\n');
                 }
-                if prev_text_printable
-                    && matches!(element, Element::DefinitionList(_))
-                {
+                if prev_text_printable && matches!(element, Element::DefinitionList(_)) {
                     ctx.push_raw('\n');
                 }
                 render_element(ctx, element);

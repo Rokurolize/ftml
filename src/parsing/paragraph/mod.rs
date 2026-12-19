@@ -1162,6 +1162,8 @@ where
                     Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
                 );
             let list_follower_wrap = parser.take_wikidot_post_list_follower_wrap();
+            let table_tail_unclosed_follower =
+                parser.take_wikidot_table_tail_unclosed_follower();
             if ends_with_explicit_list {
                 stack.set_wikidot_post_list_follower_wrap_armed(
                     list_follower_wrap.is_some(),
@@ -1560,6 +1562,11 @@ where
             // blank lines). Block pushes happen above.
             if list_follower_wrap == Some(PostListFollowerWrap::Stash) {
                 stack.arm_wikidot_stash_br();
+            }
+            if table_tail_unclosed_follower
+                && (ends_with_explicit_list || ends_with_explicit_list_break)
+            {
+                stack.mark_wikidot_table_tail_unclosed_follower();
             }
             if let Some(capture) = parser.take_wikidot_anchor_capture() {
                 stack.arm_wikidot_anchor_capture(capture);

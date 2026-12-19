@@ -2313,6 +2313,7 @@ pub(super) fn apply_wikidot_crossed_tail_flags<'t>(
         );
     if simple_table_tail_unclosed {
         consume_wikidot_simple_table_tail_plain_line(parser, list_end)?;
+        parser.record_wikidot_table_tail_unclosed_follower();
     }
     let mid_list_table_unclosed = if wikidot {
         crate::parsing::rule::impls::table::wikidot_mid_list_swallow_on_list_close(

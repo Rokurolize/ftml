@@ -761,6 +761,7 @@ impl<'t> WikidotEmailCensus<'t> {
         let tokens = self.tokens;
         let source = self.source;
         let mut raw_state = 0u8;
+        let mut depth = 0usize;
         let mut open: Option<usize> = None;
         let mut i = 0usize;
         while i < tokens.len() {
@@ -784,25 +785,29 @@ impl<'t> WikidotEmailCensus<'t> {
                     Token::Raw => raw_state = 1,
                     Token::LeftRaw => raw_state = 2,
                     Token::LeftBlock => {
-                        if open.is_none()
-                            && let Some(delim) =
-                                wikidot_block_delimiter_parts(tokens, i - 1, source)
-                            && delim.name == "math"
+                        if let Some(delim) =
+                            wikidot_block_delimiter_parts(tokens, i - 1, source)
                         {
-                            open = Some(delim.end);
+                            if delim.name == "math" && open.is_none() && depth == 0 {
+                                open = Some(delim.end);
+                            } else {
+                                depth += 1;
+                            }
                         }
                     }
                     Token::LeftBlockEnd => {
-                        if let Some(body_start) = open
-                            && let Some(delim) =
-                                wikidot_block_delimiter_parts(tokens, i - 1, source)
-                            && delim.name == "math"
+                        if let Some(delim) =
+                            wikidot_block_delimiter_parts(tokens, i - 1, source)
                         {
-                            for k in body_start + 1..=delim.end {
-                                self.block_interior[k] = true;
+                            if delim.name == "math" && open.is_some() {
+                                let body_start = open.take().unwrap();
+                                for k in body_start + 1..=delim.end {
+                                    self.block_interior[k] = true;
+                                }
+                                self.math_total += 1;
+                            } else if depth > 0 {
+                                depth -= 1;
                             }
-                            self.math_total += 1;
-                            open = None;
                         }
                     }
                     _ => {}

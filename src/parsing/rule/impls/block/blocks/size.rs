@@ -619,6 +619,34 @@ fn wikidot_steps_to_scored_explicit_list<'r: 't, 't>(
         .then_some(steps)
 }
 
+fn find_ascii_case_insensitive(haystack: &str, needle: &[u8]) -> Option<usize> {
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle))
+}
+
+fn wikidot_footnote_size_has_post_footnoteblock_close(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+) -> bool {
+    let source = parser.full_text().inner();
+    let Some(footnote_close) =
+        find_ascii_case_insensitive(&source[opener_start..], b"[[/footnote]]")
+            .map(|position| opener_start + position + "[[/footnote]]".len())
+    else {
+        return false;
+    };
+    let Some(size_close) =
+        find_ascii_case_insensitive(&source[footnote_close..], b"[[/size]]")
+            .map(|position| footnote_close + position)
+    else {
+        return false;
+    };
+    find_ascii_case_insensitive(source, b"[[footnoteblock")
+        .is_some_and(|footnoteblock| footnoteblock < size_close)
+}
+
 fn wikidot_blank_separated_from_explicit_list(
     parser: &Parser<'_, '_>,
     opener_start: usize,
@@ -704,7 +732,11 @@ fn parse_fn<'r, 't>(
     let size = size_result?;
 
     if parser.settings().layout.legacy() {
-        if !parser.has_body_end_block(&BLOCK_SIZE) {
+        let has_close = parser.has_body_end_block(&BLOCK_SIZE);
+        let post_footnoteblock_close = !has_close
+            && parser.in_footnote()
+            && wikidot_footnote_size_has_post_footnoteblock_close(parser, opener_start);
+        if !has_close && !post_footnoteblock_close {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
         if let Some(block_end) = parser.wikidot_size_opener_scan(opener_start).block_end()

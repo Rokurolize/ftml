@@ -1,0 +1,204 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {
+                    "class": "case-p05_crossed_ul_tadv"
+                },
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "[["
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "ul"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "]]"
+                                },
+                                {
+                                    "element": "line-break"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "[["
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "li"
+                                },
+                                {
+                                    "element": "text",
+                                    "data": "]]"
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "element": "table",
+                        "data": {
+                            "type": "advanced",
+                            "attributes": {},
+                            "rows": [
+                                {
+                                    "attributes": {},
+                                    "cells": [
+                                        {
+                                            "header": false,
+                                            "column-span": 1,
+                                            "align": null,
+                                            "attributes": {},
+                                            "elements": [
+                                                {
+                                                    "element": "text",
+                                                    "data": "X"
+                                                },
+                                                {
+                                                    "element": "text",
+                                                    "data": "[[/"
+                                                },
+                                                {
+                                                    "element": "text",
+                                                    "data": "li"
+                                                },
+                                                {
+                                                    "element": "text",
+                                                    "data": "]]"
+                                                },
+                                                {
+                                                    "element": "line-break"
+                                                },
+                                                {
+                                                    "element": "text",
+                                                    "data": "[[/"
+                                                },
+                                                {
+                                                    "element": "text",
+                                                    "data": "ul"
+                                                },
+                                                {
+                                                    "element": "text",
+                                                    "data": "]]"
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {
+                    "class": "case-p06_simple_table_in_tadv_cell"
+                },
+                "elements": [
+                    {
+                        "element": "table",
+                        "data": {
+                            "type": "advanced",
+                            "attributes": {},
+                            "rows": [
+                                {
+                                    "attributes": {},
+                                    "cells": [
+                                        {
+                                            "header": false,
+                                            "column-span": 1,
+                                            "align": null,
+                                            "attributes": {},
+                                            "elements": [
+                                                {
+                                                    "element": "table",
+                                                    "data": {
+                                                        "type": "simple",
+                                                        "attributes": {},
+                                                        "rows": [
+                                                            {
+                                                                "attributes": {},
+                                                                "cells": [
+                                                                    {
+                                                                        "header": true,
+                                                                        "column-span": 1,
+                                                                        "align": null,
+                                                                        "attributes": {},
+                                                                        "elements": [
+                                                                            {
+                                                                                "element": "text",
+                                                                                "data": "H1"
+                                                                            }
+                                                                        ]
+                                                                    },
+                                                                    {
+                                                                        "header": true,
+                                                                        "column-span": 1,
+                                                                        "align": null,
+                                                                        "attributes": {},
+                                                                        "elements": [
+                                                                            {
+                                                                                "element": "text",
+                                                                                "data": "H2"
+                                                                            }
+                                                                        ]
+                                                                    }
+                                                                ]
+                                                            },
+                                                            {
+                                                                "attributes": {},
+                                                                "cells": [
+                                                                    {
+                                                                        "header": false,
+                                                                        "column-span": 1,
+                                                                        "align": null,
+                                                                        "attributes": {},
+                                                                        "elements": [
+                                                                            {
+                                                                                "element": "text",
+                                                                                "data": "A"
+                                                                            }
+                                                                        ]
+                                                                    },
+                                                                    {
+                                                                        "header": false,
+                                                                        "column-span": 1,
+                                                                        "align": null,
+                                                                        "attributes": {},
+                                                                        "elements": [
+                                                                            {
+                                                                                "element": "text",
+                                                                                "data": "B"
+                                                                            }
+                                                                        ]
+                                                                    }
+                                                                ]
+                                                            }
+                                                        ]
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

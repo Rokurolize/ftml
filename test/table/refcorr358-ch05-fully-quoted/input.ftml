@@ -1,0 +1,23 @@
+[[div class="case-p10_tadv_in_blockquote_unprefixed_close"]]
+> [[table]]
+> [[row]]
+> [[cell]]A[[/cell]]
+> [[/row]]
+> [[/table]]
+[[/div]]
+
+[[div class="case-p30_nested_tadv_with_bq_and_list_in_cell"]]
+[[table]]
+[[row]]
+[[cell]]
+> q
+[[table]]
+[[row]]
+[[cell]]inner[[/cell]]
+[[/row]]
+[[/table]]
+* li1
+[[/cell]]
+[[/row]]
+[[/table]]
+[[/div]]

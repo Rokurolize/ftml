@@ -3587,11 +3587,44 @@ where
                 .contains(&self.current().span.start)
     }
 
+    pub(crate) fn at_wikidot_crossed_table_div_end(&self) -> bool {
+        if self.current().token != Token::LineBreak
+            || !self.in_wikidot_div_body()
+            || !self
+                .look_ahead(0)
+                .is_some_and(|next| next.token == Token::LeftBlockEnd)
+        {
+            return false;
+        }
+        let (before, after) =
+            self.full_text().inner().split_at(self.current().span.start);
+        let mut lines = before.rsplit('\n');
+        after.trim_start().starts_with("[[/div]]")
+            && ["[[/table]]", "[[/row]]", "[[/cell]]", "[[/ul]]"]
+                .iter()
+                .all(|tag| {
+                    lines
+                        .next()
+                        .is_some_and(|line| line.eq_ignore_ascii_case(tag))
+                })
+            && lines.next().is_some_and(|line| line.ends_with("[[/li]]"))
+    }
+
     pub(crate) fn terminate_at_wikidot_list_close(
         &mut self,
         block_rule: &BlockRule,
         first_iteration: bool,
     ) -> bool {
+        if self.settings().layout.legacy()
+            && !self.discarding_hidden_body()
+            && matches!(
+                block_rule.kind,
+                BlockKind::ListItem | BlockKind::ListUnordered
+            )
+            && self.at_wikidot_crossed_table_div_end()
+        {
+            return true;
+        }
         if !self.settings().layout.legacy()
             || self.discarding_hidden_body()
             || block_rule.is_list_container()

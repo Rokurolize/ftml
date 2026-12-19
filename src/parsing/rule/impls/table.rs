@@ -4146,9 +4146,8 @@ fn try_consume_inner_with<'r, 't>(
                                         &mut pending_inline_scopes,
                                     );
                                     parser.step()?;
-                                    parser.step()?;
                                     join_tail_list_close_row = false;
-                                    continue 'cell;
+                                    continue 'row;
                                 }
                                 parser.step()?;
                                 break 'row;

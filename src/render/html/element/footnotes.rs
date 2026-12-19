@@ -230,6 +230,10 @@ pub fn render_footnote_block(
                                         })
                                         .is_some_and(|(element, _)| {
                                             wikidot_footnote_block(element)
+                                                || matches!(
+                                                    element,
+                                                    Element::Collapsible(_)
+                                                )
                                         });
                                     if first_is_block {
                                         ctx.push_raw('\n');
@@ -322,7 +326,6 @@ fn wikidot_footnote_block(element: &Element) -> bool {
     match element {
         Element::Image(image) if image.alignment.is_some() => true,
         Element::Code(_)
-        | Element::Collapsible(_)
         | Element::List { .. }
         | Element::Table(_)
         | Element::TabView(_)

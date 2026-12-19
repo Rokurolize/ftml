@@ -2606,24 +2606,25 @@ fn drop_scope_only_lead_paragraphs_before_scored_lists<'t>(
 ) {
     let mut index = 0;
     while index + 1 < elements.len() {
-        let tagged = matches!(
-            &elements[index + 1],
+        let tagged = match &mut elements[index + 1] {
             Element::List {
                 wikidot_explicit_block: true,
                 attributes,
                 ..
-            } if attributes
-                .get()
-                .contains_key(crate::parsing::inline_format::WIKIDOT_LIST_SCORED_LEAD_DROP_MARKER)
-        );
+            } if attributes.get().contains_key(
+                crate::parsing::inline_format::WIKIDOT_LIST_SCORED_LEAD_DROP_MARKER,
+            ) =>
+            {
+                attributes.remove(
+                    crate::parsing::inline_format::WIKIDOT_LIST_SCORED_LEAD_DROP_MARKER,
+                );
+                true
+            }
+            _ => false,
+        };
         if !tagged {
             index += 1;
             continue;
-        }
-        if let Element::List { attributes, .. } = &mut elements[index + 1] {
-            attributes.remove(
-                crate::parsing::inline_format::WIKIDOT_LIST_SCORED_LEAD_DROP_MARKER,
-            );
         }
         if matches!(
             &elements[index],

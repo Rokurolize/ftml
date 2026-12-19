@@ -997,11 +997,11 @@ fn tag_scored_lists_with_scope_only_lead(elements: &mut [Element<'_>]) {
                 _ => break,
             }
         }
-        if saw_open && run_start < index {
-            if let Element::List { attributes, .. } = &mut elements[index] {
-                attributes
-                    .insert(WIKIDOT_LIST_SCORED_LEAD_DROP_MARKER, Cow::Borrowed(""));
-            }
+        if saw_open
+            && run_start < index
+            && let Element::List { attributes, .. } = &mut elements[index]
+        {
+            attributes.insert(WIKIDOT_LIST_SCORED_LEAD_DROP_MARKER, Cow::Borrowed(""));
         }
     }
 }

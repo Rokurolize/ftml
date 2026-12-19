@@ -3884,13 +3884,14 @@ where
     /// l-ul-li-closein, l-ul-li-closein-c.
     fn wikidot_li_cross_head_scored(&self, byte: usize) -> bool {
         let text = self.full_text().inner();
-        let Some(rest) = text.get(byte..).and_then(|t| t.strip_prefix("[[")) else {
-            return false;
-        };
-        let name_end = rest
-            .find(|c: char| c == ']' || c.is_whitespace())
-            .unwrap_or(rest.len());
-        rest[..name_end].ends_with('_')
+        text.get(byte..)
+            .and_then(|rest| rest.strip_prefix("[["))
+            .is_some_and(|rest| {
+                let name_end = rest
+                    .find(|c: char| c == ']' || c.is_whitespace())
+                    .unwrap_or(rest.len());
+                rest[..name_end].ends_with('_')
+            })
     }
 
     pub(crate) fn compute_wikidot_li_cross_scan(&self) {
@@ -4250,10 +4251,11 @@ where
                             borrowed_lists_owed -= 1;
                             borrowed_allocated = true;
                             li_events.insert(close_pos);
-                            if let Some(pos) =
-                                sat.iter().position(|kind| *kind == CrossFrame::List)
-                            {
-                                sat.remove(pos);
+                            for (pos, kind) in sat.iter().enumerate() {
+                                if *kind == CrossFrame::List {
+                                    sat.remove(pos);
+                                    break;
+                                }
                             }
                             redundant.insert(close_pos);
                         } else if !opaque {
@@ -4377,9 +4379,9 @@ where
                                         tail_pending_list = sat
                                             .iter()
                                             .any(|kind| *kind == CrossFrame::List);
-                                        if tail_pending_li || tail_pending_list {
-                                            tail_breach = Some(close_pos);
-                                        }
+                                        tail_breach = (tail_pending_li
+                                            || tail_pending_list)
+                                            .then_some(close_pos);
                                     }
                                 }
                             } else if sat.front().is_some_and(|k| frame_matches(*k)) {

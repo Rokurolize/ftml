@@ -962,7 +962,9 @@ where
     // muse-probe-exhibit-d2-*).
     let paired_multiline_head = match body_start {
         BlockBodyStart::NextPhysicalLine => {
-            parser.wikidot_block_pair_at_head_byte(owner_start).is_some()
+            parser
+                .wikidot_block_pair_at_head_byte(owner_start)
+                .is_some()
                 && (!parser.in_wikidot_literal_alias_body()
                     || parser.wikidot_li_pairing_depth() > 0)
         }

@@ -732,6 +732,202 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(
     needs_separator && in_blockquote
 }
 
+fn hoist_wikidot_native_item_loose_explicit_list(
+    elements: &mut Vec<Element<'_>>,
+    source: &str,
+) {
+    let Some(loose) = wikidot_native_item_loose_explicit_body(elements) else {
+        return;
+    };
+    let Some(hoisted) = wikidot_hoisted_loose_segments(source, loose) else {
+        return;
+    };
+    let Some(Element::List {
+        items,
+        wikidot_unclosed,
+        ..
+    }) = elements.last_mut()
+    else {
+        return;
+    };
+    let mut attributes = AttributeMap::new();
+    attributes.insert("style", Cow::Borrowed("list-style: none"));
+    *items = vec![ListItem::Elements {
+        elements: vec![Element::LineBreak],
+        attributes,
+    }];
+    *wikidot_unclosed = true;
+    let at = elements.len() - 1;
+    elements.splice(at..at, hoisted);
+}
+
+fn wikidot_native_item_loose_explicit_body(
+    elements: &[Element<'_>],
+) -> Option<Vec<Element<'_>>> {
+    let Element::List {
+        ltype: ListType::Bullet,
+        items,
+        wikidot_explicit_block: false,
+        wikidot_unclosed: false,
+        ..
+    } = elements.last()?
+    else {
+        return None;
+    };
+    if items.len() != 1 {
+        return None;
+    }
+    let ListItem::Elements {
+        elements: item_elements,
+        attributes: item_attributes,
+    } = &items[0]
+    else {
+        return None;
+    };
+    if item_attributes.get().get("style").is_some() {
+        return None;
+    }
+    let mut inner = None;
+    for element in item_elements {
+        if element.is_whitespace()
+            || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        {
+            continue;
+        }
+        if inner.is_some() {
+            return None;
+        }
+        inner = Some(element);
+    }
+    let Element::List {
+        ltype: ListType::Numbered,
+        items: inner_items,
+        attributes: inner_attributes,
+        wikidot_explicit_block: true,
+        wikidot_unclosed: false,
+        ..
+    } = inner?
+    else {
+        return None;
+    };
+    if !inner_attributes.get().is_empty() || inner_items.is_empty() {
+        return None;
+    }
+    let mut loose = Vec::new();
+    for item in inner_items {
+        let ListItem::Elements {
+            elements: loose_elements,
+            attributes,
+        } = item
+        else {
+            return None;
+        };
+        if !attributes
+            .get()
+            .get("style")
+            .is_some_and(|style| style == "list-style: none")
+        {
+            return None;
+        }
+        loose.extend(loose_elements.iter().cloned());
+    }
+    if loose.iter().all(|element| {
+        element.is_whitespace()
+            || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+    }) {
+        return None;
+    }
+    Some(loose)
+}
+
+fn wikidot_hoisted_loose_segments(
+    source: &str,
+    loose: Vec<Element<'_>>,
+) -> Option<Vec<Element<'_>>> {
+    let mut segments: Vec<Vec<Element<'_>>> = Vec::new();
+    let mut run: Vec<Element<'_>> = Vec::new();
+    let mut cluster: Vec<Element<'_>> = Vec::new();
+    for element in loose {
+        if element.is_whitespace()
+            || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        {
+            cluster.push(element);
+            continue;
+        }
+        if matches!(
+            element,
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+        ) {
+            if !run.is_empty() {
+                segments.push(std::mem::take(&mut run));
+            }
+            cluster.clear();
+            segments.push(vec![element]);
+            continue;
+        }
+        if !element.paragraph_safe() {
+            return None;
+        }
+        if !cluster.is_empty() {
+            let start =
+                rule::impls::block::blocks::element_source_offset(source, &element)?;
+            if wikidot_blank_line_before_at(source, start) {
+                if !run.is_empty() {
+                    segments.push(std::mem::take(&mut run));
+                }
+                cluster.clear();
+            } else {
+                run.append(&mut cluster);
+            }
+        }
+        run.push(element);
+    }
+    if !run.is_empty() {
+        segments.push(run);
+    }
+    if segments.is_empty() {
+        return None;
+    }
+    let last = segments.len() - 1;
+    let mut hoisted = Vec::new();
+    for (index, segment) in segments.into_iter().enumerate() {
+        let already_paragraph = matches!(
+            segment.as_slice(),
+            [Element::Container(container)]
+                if container.ctype() == ContainerType::Paragraph
+        );
+        if index == last || already_paragraph {
+            hoisted.extend(segment);
+        } else {
+            hoisted.push(Element::Container(crate::tree::Container::new(
+                ContainerType::Paragraph,
+                segment,
+                AttributeMap::new(),
+            )));
+        }
+    }
+    Some(hoisted)
+}
+
+fn wikidot_blank_line_before_at(source: &str, start: usize) -> bool {
+    let bytes = source.as_bytes();
+    let mut index = start.min(bytes.len());
+    let mut newlines = 0;
+    while index > 0 {
+        match bytes[index - 1] {
+            b'\n' => {
+                newlines += 1;
+                index -= 1;
+            }
+            b' ' | b'\t' | b'\r' => index -= 1,
+            _ => break,
+        }
+    }
+    newlines >= 2
+}
+
+
 fn add_wikidot_midline_list_trailing_break(elements: &mut Vec<Element<'_>>, text: &str) {
     let Some(Element::List { ltype, .. }) = elements.last() else {
         return;
@@ -1238,6 +1434,10 @@ where
                     tokenization.full_text().inner(),
                 );
                 dissolve_wikidot_deflist_trailing_paragraph(
+                    &mut elements,
+                    tokenization.full_text().inner(),
+                );
+                hoist_wikidot_native_item_loose_explicit_list(
                     &mut elements,
                     tokenization.full_text().inner(),
                 );

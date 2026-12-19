@@ -622,8 +622,8 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
         return Ok(None);
     }
     if !starts_with_blank
-        && !wikidot_source_has_table_row(before_li)
         && !wikidot_crossed_item_has_literal_block_opener(tail_items, block_name)
+        && !wikidot_source_has_table_row(before_li)
     {
         return Ok(None);
     }

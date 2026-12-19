@@ -70,6 +70,12 @@ enum EmptyInlineUnitKind {
     Size,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScoredSpanBlockTail {
+    FootnoteBlock,
+    ContainerBlock,
+}
+
 fn wikidot_empty_inline_open(
     element: &Element<'_>,
 ) -> Option<(EmptyInlineUnitKind, bool)> {
@@ -256,6 +262,8 @@ pub struct ParagraphStack<'t> {
     wikidot_advanced_table_cell: bool,
     wikidot_reopen_for_footnote: bool,
     wikidot_bare_after_explicit_list: bool,
+    wikidot_bare_after_scored_span_block: bool,
+    wikidot_bare_after_scored_span_finished_len: usize,
     wikidot_deflist_break_at: Option<usize>,
     wikidot_scored_post_list_break: bool,
     wikidot_scored_list_lead: (u32, u32),
@@ -568,6 +576,28 @@ impl<'t> ParagraphStack<'t> {
             }
         }
         false
+    }
+
+    pub(crate) fn wikidot_current_run_is_plain_prose(&self) -> bool {
+        !self.current.is_empty()
+            && self.current.iter().any(|element| {
+                matches!(element, Element::Text(text) if !text.trim().is_empty())
+            })
+            && self.current.iter().all(|element| match element {
+                Element::Text(text) => {
+                    !text.trim_start().starts_with('[')
+                        && !text.contains("**")
+                        && !text.contains("//")
+                        && !text.contains("__")
+                        && !text.contains("--")
+                        && !text.contains("{{")
+                        && !text.contains("^^")
+                        && !text.contains(",,")
+                        && !text.contains('|')
+                }
+                Element::LineBreak | Element::LineBreaks(_) => true,
+                _ => false,
+            })
     }
 
     pub(crate) fn mark_wikidot_scored_explicit_list_lead(&mut self) {
@@ -959,6 +989,33 @@ impl<'t> ParagraphStack<'t> {
             }
         }
         false
+    }
+
+    fn wikidot_scored_span_block_tail(&self) -> Option<ScoredSpanBlockTail> {
+        let (last, rest) = self.finished.split_last()?;
+        let kind = match last {
+            Element::FootnoteBlock { .. } => ScoredSpanBlockTail::FootnoteBlock,
+            Element::Collapsible { .. } => ScoredSpanBlockTail::ContainerBlock,
+            Element::Container(container)
+                if matches!(
+                    container.ctype(),
+                    ContainerType::Note | ContainerType::Div
+                ) =>
+            {
+                ScoredSpanBlockTail::ContainerBlock
+            }
+            _ => return None,
+        };
+        let (last, _) = rest.split_last()?;
+        match last {
+            Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) => {
+                attributes
+                    .get()
+                    .contains_key("data-ftml-score-span")
+                    .then_some(kind)
+            }
+            _ => None,
+        }
     }
 
     fn wikidot_list_items_have_paragraph(items: &[ListItem<'_>]) -> bool {
@@ -3488,6 +3545,16 @@ impl<'t> ParagraphStack<'t> {
             self.wikidot_bare_after_explicit_list = false;
             self.current_run.trim_unwrapped_trailing_line_break = false;
         }
+        if self.wikidot_bare_after_scored_span_block
+            && !self.current.is_empty()
+            && !wrap_paragraph
+            && self.finished.len() == self.wikidot_bare_after_scored_span_finished_len
+        {
+            self.current_run.unwrapped = true;
+            self.current_run.unwrapped_after_block_line = true;
+            self.wikidot_bare_after_scored_span_block = false;
+            self.current_run.trim_unwrapped_trailing_line_break = false;
+        }
         let finished_before = self.finished.len();
         if self.pending_aligned_image_separator.is_some() && !self.current.is_empty() {
             if self.current_run.unwrapped {
@@ -3650,7 +3717,21 @@ impl<'t> ParagraphStack<'t> {
             && self.current.is_empty()
             && self.pending_aligned_image_separator.is_none()
             && last_is_aligned_image;
+        let scored_span_container_block = self.wikidot
+            && self.current.iter().any(|element| {
+                matches!(
+                    element,
+                    Element::Partial(PartialElement::InlineSpanClose(_))
+                )
+            })
+            && matches!(
+                self.wikidot_scored_span_block_tail(),
+                Some(ScoredSpanBlockTail::ContainerBlock)
+            );
         self.end_paragraph();
+        if scored_span_container_block {
+            self.wikidot_bare_after_scored_span_block = true;
+        }
         self.wikidot_reopen_for_footnote = self.wikidot
             && matches!(
                 self.finished.last(),
@@ -3668,6 +3749,9 @@ impl<'t> ParagraphStack<'t> {
         } else if aligned_image_boundary {
             self.finished.push(text!("\n"));
             self.pending_aligned_image_separator = Some(self.finished.len() - 1);
+        }
+        if scored_span_container_block {
+            self.wikidot_bare_after_scored_span_finished_len = self.finished.len();
         }
         self.paragraph_break_since_element = true;
     }
@@ -3877,5 +3961,25 @@ mod tests {
             text!("a|b"),
             Element::LineBreak,
         ]));
+    }
+
+    #[test]
+    fn current_run_is_plain_prose_shapes() {
+        let mut stack = ParagraphStack::new_wikidot();
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("intro")];
+        assert!(stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("line one"), Element::LineBreak, text!("line two")];
+        assert!(stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("   ")];
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("a **bold** lead")];
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("[bracket lead")];
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![text!("intro"), Element::Raw(cow!("x"))];
+        assert!(!stack.wikidot_current_run_is_plain_prose());
+        stack.current = vec![Element::LineBreak];
+        assert!(!stack.wikidot_current_run_is_plain_prose());
     }
 }

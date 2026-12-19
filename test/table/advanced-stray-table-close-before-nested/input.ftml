@@ -1,0 +1,4 @@
+[[table]][[row]][[cell]]first[[/cell]][[/row]]bad[[/table]]
+[[table]][[row]][[cell]][[table]][[row]][[cell]]N[[/cell]][[/row]][[/table]][[/cell]][[/row]][[/table]]
+
+[reader@example.org [[$N$]]]

@@ -1529,10 +1529,12 @@ fn wikidot_mid_list_table_swallow_target(
         idx
     };
     let mut pos = skip_ws(start);
+    let mut has_li_close = false;
     let mut had_nl_before_li_close = false;
     if let Some((inner, after_li_close)) = bracket_inner(source, pos)
         && tag_word(inner).eq_ignore_ascii_case("/li")
     {
+        has_li_close = true;
         had_nl_before_li_close =
             source[..start].ends_with('\n') || source[start..pos].contains('\n');
         pos = skip_ws(after_li_close);
@@ -1557,7 +1559,7 @@ fn wikidot_mid_list_table_swallow_target(
     if !next_word.eq_ignore_ascii_case("li") {
         return None;
     }
-    if !allow_missing_li_close
+    if has_li_close
         && had_nl_before_li_close
         && enclosing_lists_closed == 0
         && raw_next_word.eq_ignore_ascii_case("li")
@@ -1838,6 +1840,57 @@ pub(crate) fn keep_wikidot_row_suffix<'r, 't>(
     }
     parser.clear_wikidot_row_suffix_at();
     Some(index)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WikidotRowTailListCloseAction {
+    Ignore,
+    JoinRows,
+}
+
+fn wikidot_row_tail_list_close_action(
+    parser: &Parser<'_, '_>,
+) -> Option<WikidotRowTailListCloseAction> {
+    if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlockEnd
+    {
+        return None;
+    }
+    let start = parser.current().span.start;
+    let source = parser.full_text().inner();
+    let li_end = start.checked_add("[[/li]]".len())?;
+    let close_end = li_end.checked_add("[[/ul]]".len())?;
+    if !source
+        .get(start..li_end)
+        .is_some_and(|text| text.eq_ignore_ascii_case("[[/li]]"))
+    {
+        return None;
+    }
+    let list_close = source.get(li_end..close_end)?;
+    if !list_close.eq_ignore_ascii_case("[[/ul]]")
+        && !list_close.eq_ignore_ascii_case("[[/ol]]")
+    {
+        return None;
+    }
+    let line_start = source[..start]
+        .rfind('\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let before = &source[line_start..start];
+    let pipe = before.rfind("||")?;
+    let first_pipe = before.find("||")?;
+    let valid_row_tail = first_pipe != pipe
+        && before
+            .get(first_pipe + 2..pipe)
+            .is_some_and(|cell| !cell.trim().is_empty())
+        && before[pipe + 2..].trim_matches([' ', '\t']).is_empty();
+    valid_row_tail.then(|| {
+        let after = &source[close_end..];
+        if after.starts_with("\n||") || after.starts_with("\r\n||") {
+            WikidotRowTailListCloseAction::JoinRows
+        } else {
+            WikidotRowTailListCloseAction::Ignore
+        }
+    })
 }
 
 fn take_simple_row_line_suffix<'r, 't>(
@@ -3599,6 +3652,7 @@ fn try_consume_inner_with<'r, 't>(
         }
         let mut cells = Vec::new();
         let mut saw_open = false;
+        let mut join_tail_list_close_row = false;
 
         'row: loop {
             let mut elements = Vec::new();
@@ -3717,6 +3771,23 @@ fn try_consume_inner_with<'r, 't>(
                     break;
                 }
                 if swallowed_split {
+                    continue;
+                }
+
+                if let Some(action) = wikidot_row_tail_list_close_action(parser) {
+                    let start = parser.current().span.start;
+                    let end = start + "[[/li]][[/ul]]".len();
+                    let li_close =
+                        &parser.full_text().inner()[start..start + "[[/li]]".len()];
+                    while parser.current().token != Token::InputEnd
+                        && parser.current().span.start < end
+                    {
+                        parser.step()?;
+                    }
+                    if action == WikidotRowTailListCloseAction::JoinRows {
+                        elements.push(text!(li_close));
+                        join_tail_list_close_row = true;
+                    }
                     continue;
                 }
 
@@ -4062,6 +4133,22 @@ fn try_consume_inner_with<'r, 't>(
                                     parser.set_wikidot_table_cut_boundary();
                                     push_row(&mut rows, &mut cells);
                                     return finish_simple_table(rows, errors);
+                                }
+                                if join_tail_list_close_row {
+                                    push_cell(
+                                        &mut cells,
+                                        &mut elements,
+                                        TableCellStart {
+                                            align: None,
+                                            header: false,
+                                            column_span: NonZeroU32::new(1).unwrap(),
+                                            literal_prefix: None,
+                                        },
+                                        &mut pending_inline_scopes,
+                                    );
+                                    parser.step()?;
+                                    join_tail_list_close_row = false;
+                                    continue 'row;
                                 }
                                 parser.step()?;
                                 break 'row;

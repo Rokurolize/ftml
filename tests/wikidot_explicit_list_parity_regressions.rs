@@ -468,3 +468,37 @@ fn refcorr359_literal_table_lead_wraps_before_scored_list() {
         "[[table]]<ul>\n<li>a<br />\n<dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n</li>\n</ul>\n[[/table]]",
     );
 }
+
+#[test]
+fn refcorr359_deflist_item_tail_gets_own_paragraph() {
+    // Live captures refcorr359-bo23 and refcorr359-bo26 (wikidot-php-reference
+    // conformance/refcorr359/captures.json): a prose tail after a definition
+    // list inside an explicit item is allocated its own paragraph, with or
+    // without a blank line before the tail.
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul_]]\n[[li]]k\n: a : b\nz[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
+        ),
+        "<table>\n<tr>\n<td>\n<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n\n<p>z</p>\n</li>\n</ul>\n</td>\n</tr>\n</table>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[table]]\n[[row]][[cell]]\n[[ul_]]\n[[li]]k\n: a : b\n\ntext[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
+        ),
+        "<table>\n<tr>\n<td>\n<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n\n<p>text</p>\n</li>\n</ul>\n</td>\n</tr>\n</table>",
+    );
+    // Live captures refcorr359-bw05 and refcorr359-bw10: the same allocation
+    // at page root and after a literal cell line.
+    assert_eq!(
+        render_wikidot(
+            "text\n[[ul_]]\n[[li]]k\n: t : v\n\nq[[/li]]\n[[/ul]]\ntail\n\n[reader@example.org [[$s$]]]",
+        ),
+        "text<ul>\n<li>k<br />\n<dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n\n<p>q</p>\n</li>\n</ul>\ntail\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}21\u{fffd}</span></p>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[cell]]\n[[ul_]]\n[[li]]k\n: t : v\n\nq[[/li]]\n[[/ul]]\n[[/cell]]\n\n[reader@example.org [[$s$]]]",
+        ),
+        "[[cell]]\n<ul>\n<li>k<br />\n<dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n\n<p>q</p>\n</li>\n</ul>\n[[/cell]]<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}21\u{fffd}</span></p>",
+    );
+}

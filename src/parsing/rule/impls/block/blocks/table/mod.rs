@@ -330,7 +330,12 @@ fn wikidot_table_cell_depth(parser: &Parser<'_, '_>) -> usize {
         .get()
 }
 
-type ExtractedTableRows<'t> = (Vec<TableRow<'t>>, Vec<Cow<'t, str>>, Vec<Element<'t>>);
+type ExtractedTableRows<'t> = (
+    Vec<TableRow<'t>>,
+    Vec<Cow<'t, str>>,
+    Vec<Element<'t>>,
+    Vec<(usize, Vec<Element<'t>>)>,
+);
 
 type ExtractedTableCells<'t> = (Vec<TableCell<'t>>, Vec<Cow<'t, str>>, Vec<Element<'t>>);
 
@@ -428,6 +433,7 @@ fn extract_table_rows<'r, 't>(
     let mut rows = Vec::new();
     let mut residuals = Vec::new();
     let mut foster = Vec::new();
+    let mut breaks: Vec<(usize, Vec<Element<'t>>)> = Vec::new();
     let mut foster_has_splice = false;
     let mut foster_has_inter_row = false;
     let mut post_row_foster_start = 0usize;
@@ -514,8 +520,18 @@ fn extract_table_rows<'r, 't>(
                         if gap_source.is_some_and(gap_starts_with_blank_line) {
                             straddle_tail.insert(0, Element::LineBreak);
                         }
+                        let gap_start = foster.len();
                         foster.append(&mut straddle_tail);
                         foster_has_inter_row = true;
+                        if pending_nested_row_closes == 0
+                            && let Some(split_at) = foster[gap_start..]
+                                .iter()
+                                .position(|el| matches!(el, Element::Table(_)))
+                        {
+                            let mid: Vec<Element<'t>> =
+                                foster.drain(gap_start + split_at..).collect();
+                            breaks.push((rows.len(), mid));
+                        }
                     }
                 }
                 foster_has_splice = false;
@@ -863,7 +879,7 @@ fn extract_table_rows<'r, 't>(
         }));
     }
 
-    Ok((rows, residuals, foster))
+    Ok((rows, residuals, foster, breaks))
 }
 
 enum TableRegionScanStep {
@@ -1645,7 +1661,7 @@ where
         return None;
     }
     let flat_source_end = fallback.current().span.start;
-    let Ok((mut rows, residuals, foster)) = extract_table_rows(
+    let Ok((mut rows, residuals, mut foster, breaks)) = extract_table_rows(
         &fallback,
         elements,
         &row_spans,
@@ -1654,6 +1670,9 @@ where
     ) else {
         return None;
     };
+    for (_, mid) in breaks {
+        foster.extend(mid);
+    }
     if rows.is_empty() {
         return None;
     }
@@ -2117,47 +2136,57 @@ fn parse_table_inner<'r, 't>(
         }
     }
     let mut post_table_ejected = Vec::new();
-    let (attributes, mut rows, residuals, foster, mut errors) = match extract_table_rows(
-        parser,
-        parsed.elements,
-        &row_spans,
-        Some((opener_start, source_end)),
-        Some(&mut post_table_ejected),
-    ) {
-        Ok((rows, residuals, foster)) => {
-            (parsed.attributes, rows, residuals, foster, parsed.errors)
-        }
-        Err(error) => {
-            if legacy
-                && let Some(recovered) = try_recover_legacy_table_via_head_backtracking(
-                    parser,
-                    &probe,
-                    opener_start,
-                    name.len(),
-                    in_head,
-                    source_end,
-                )
-            {
-                recovered
-            } else {
+    let (attributes, mut rows, residuals, foster, breaks, mut errors) =
+        match extract_table_rows(
+            parser,
+            parsed.elements,
+            &row_spans,
+            Some((opener_start, source_end)),
+            Some(&mut post_table_ejected),
+        ) {
+            Ok((rows, residuals, foster, breaks)) => (
+                parsed.attributes,
+                rows,
+                residuals,
+                foster,
+                breaks,
+                parsed.errors,
+            ),
+            Err(error) => {
                 if legacy
-                    && let Some(result) = try_recover_legacy_table_flat_to_first_close(
-                        parser,
-                        &probe,
-                        opener_start,
-                        in_head,
-                        source_end,
-                    )
+                    && let Some((attributes, rows, residuals, foster, errors)) =
+                        try_recover_legacy_table_via_head_backtracking(
+                            parser,
+                            &probe,
+                            opener_start,
+                            name.len(),
+                            in_head,
+                            source_end,
+                        )
                 {
-                    return result;
+                    (attributes, rows, residuals, foster, Vec::new(), errors)
+                } else {
+                    if legacy
+                        && let Some(result) = try_recover_legacy_table_flat_to_first_close(
+                            parser,
+                            &probe,
+                            opener_start,
+                            in_head,
+                            source_end,
+                        )
+                    {
+                        return result;
+                    }
+                    if let Some(owner_start) = owner_start {
+                        parser.cache_underclosed_block_failure(
+                            BLOCK_TABLE.name,
+                            owner_start,
+                        );
+                    }
+                    return Err(error);
                 }
-                if let Some(owner_start) = owner_start {
-                    parser.cache_underclosed_block_failure(BLOCK_TABLE.name, owner_start);
-                }
-                return Err(error);
             }
-        }
-    };
+        };
     if rows.is_empty()
         && parsed.has_arguments
         && parser.settings().layout.legacy()
@@ -2187,12 +2216,6 @@ fn parse_table_inner<'r, 't>(
     }
 
     let table_type = TableType::Advanced;
-    let table = Table {
-        rows,
-        attributes,
-        table_type,
-    };
-    let element = Element::Table(table);
     let fused_close = parser.wikidot_body_closed_with_fused_close(&BLOCK_TABLE);
     if legacy
         && !fused_close
@@ -2237,11 +2260,40 @@ fn parse_table_inner<'r, 't>(
         post_table_ejected.push(paragraph);
         errors.append(&mut tail_errors);
     }
+    let mut table_elements: Vec<Element<'_>> = Vec::new();
+    if breaks.is_empty() {
+        table_elements.push(Element::Table(Table {
+            rows,
+            attributes,
+            table_type,
+        }));
+    } else {
+        let mut segment_start = 0usize;
+        for (row_index, mid) in breaks {
+            let segment: Vec<_> = rows.drain(..row_index - segment_start).collect();
+            table_elements.push(Element::Table(Table {
+                rows: segment,
+                attributes: attributes.clone(),
+                table_type,
+            }));
+            table_elements.extend(mid);
+            segment_start = row_index;
+        }
+        table_elements.push(Element::Table(Table {
+            rows,
+            attributes,
+            table_type,
+        }));
+    }
     if residuals.is_empty() && foster.is_empty() && post_table_ejected.is_empty() {
         if fused_close {
-            ok!(false; vec![element, text!("]")], errors)
-        } else {
+            table_elements.push(text!("]"));
+        }
+        if table_elements.len() == 1 {
+            let element = table_elements.pop().unwrap();
             ok!(false; element, errors)
+        } else {
+            ok!(false; Elements::Multiple(table_elements), errors)
         }
     } else {
         let mut elements = Vec::with_capacity(
@@ -2274,7 +2326,7 @@ fn parse_table_inner<'r, 't>(
             }
             elements.push(Element::Partial(PartialElement::WikidotFoster(fostered)));
         }
-        elements.push(element);
+        elements.extend(table_elements);
         if fused_close {
             elements.push(text!("]"));
         }
@@ -2462,14 +2514,19 @@ where
                                 )
                             {
                                 let (elements, errors, _) = body.into();
-                                if let Ok((rows, residuals, foster)) = extract_table_rows(
-                                    &candidate,
-                                    elements,
-                                    &[],
-                                    None,
-                                    None,
-                                ) && !rows.is_empty()
+                                if let Ok((rows, residuals, mut foster, breaks)) =
+                                    extract_table_rows(
+                                        &candidate,
+                                        elements,
+                                        &[],
+                                        None,
+                                        None,
+                                    )
+                                    && !rows.is_empty()
                                 {
+                                    for (_, mid) in breaks {
+                                        foster.extend(mid);
+                                    }
                                     let folded_head =
                                         &full_source[head_start..skipped_end - 2];
                                     let attributes =

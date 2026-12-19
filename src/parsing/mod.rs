@@ -869,6 +869,13 @@ fn wikidot_hoisted_loose_segments<'t>(
         if !element.paragraph_safe() {
             return None;
         }
+        if cluster.is_empty() && !run.is_empty() {
+            let start =
+                rule::impls::block::blocks::element_source_offset(source, &element)?;
+            if wikidot_blank_line_before_at(source, start) {
+                segments.push(std::mem::take(&mut run));
+            }
+        }
         if !cluster.is_empty() {
             let start =
                 rule::impls::block::blocks::element_source_offset(source, &element)?;

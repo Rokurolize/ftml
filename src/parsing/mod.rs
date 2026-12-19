@@ -2951,16 +2951,16 @@ mod deflist_span_tests {
 
     #[test]
     fn paragraph_is_lone_block_close_shapes() {
-        assert!(wikidot_paragraph_is_lone_block_close(&[
-            Element::Text(Cow::Borrowed("[[/li]]")),
-        ]));
+        assert!(wikidot_paragraph_is_lone_block_close(&[Element::Text(
+            Cow::Borrowed("[[/li]]")
+        ),]));
         assert!(wikidot_paragraph_is_lone_block_close(&[
             Element::Text(Cow::Borrowed("[[/li]]")),
             Element::LineBreak,
         ]));
-        assert!(!wikidot_paragraph_is_lone_block_close(&[
-            Element::Text(Cow::Borrowed("continued")),
-        ]));
+        assert!(!wikidot_paragraph_is_lone_block_close(&[Element::Text(
+            Cow::Borrowed("continued")
+        ),]));
         assert!(!wikidot_paragraph_is_lone_block_close(&[
             Element::Text(Cow::Borrowed("[[/li]]")),
             Element::HorizontalRule,

@@ -1083,6 +1083,48 @@ pub(super) fn wikidot_scored_li_crosses_list_close(
     false
 }
 
+fn wikidot_line_is_only_table_closes(line: &str) -> bool {
+    let mut rest = line;
+    let mut saw_close = false;
+    while !rest.is_empty() {
+        let Some(inner) = rest.strip_prefix("[[/") else {
+            return false;
+        };
+        let Some(end) = inner.find("]]") else {
+            return false;
+        };
+        let name = &inner[..end];
+        if !matches!(
+            name.to_ascii_lowercase().as_str(),
+            "cell" | "hcell" | "row" | "table"
+        ) {
+            return false;
+        }
+        saw_close = true;
+        rest = &inner[end + 2..];
+    }
+    saw_close
+}
+
+pub(super) fn wikidot_after_scored_close_skip_enclosing_closes(after: &str) -> &str {
+    let mut rest = after;
+    loop {
+        let after_ws = rest.trim_start_matches([' ', '\t']);
+        let Some(after_nl) = after_ws
+            .strip_prefix("\r\n")
+            .or_else(|| after_ws.strip_prefix('\n'))
+        else {
+            return rest;
+        };
+        let raw_line = after_nl.split('\n').next().unwrap_or("");
+        let line = raw_line.trim_matches([' ', '\t', '\r']);
+        if line.is_empty() || !wikidot_line_is_only_table_closes(line) {
+            return rest;
+        }
+        rest = &after_nl[raw_line.len()..];
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_wikidot_scored_trailing_unwrap(
     parser: &Parser<'_, '_>,
@@ -1098,40 +1140,32 @@ pub(super) fn apply_wikidot_scored_trailing_unwrap(
     partial_item_indices: &[usize],
     _top_li_leading_nl_flags: &[bool],
 ) {
+    let after_close = parser.full_text().inner().get(list_end..).unwrap_or("");
+    let follower = wikidot_after_scored_close_skip_enclosing_closes(after_close);
     let scored_trailing_prose = wikidot
         && flag_score
         && !parser.in_wikidot_span_body()
         && !parser.in_wikidot_size_body()
-        && wikidot_after_scored_close_has_trailing_prose(
-            parser.full_text().inner().get(list_end..).unwrap_or(""),
-        );
+        && wikidot_after_scored_close_has_trailing_prose(follower);
     let scored_trailing_pipe_blank = wikidot
         && flag_score
         && !parser.in_wikidot_span_body()
         && !parser.in_wikidot_size_body()
-        && wikidot_after_scored_close_has_blank_pipe(
-            parser.full_text().inner().get(list_end..).unwrap_or(""),
-        );
+        && wikidot_after_scored_close_has_blank_pipe(follower);
     let scored_trailing_footnote_blank = wikidot
         && flag_score
         && parser.in_footnote()
         && !parser.in_wikidot_span_body()
         && !parser.in_wikidot_size_body()
-        && wikidot_after_scored_close_has_footnote_blank_content(
-            parser.full_text().inner().get(list_end..).unwrap_or(""),
-        );
+        && wikidot_after_scored_close_has_footnote_blank_content(follower);
     let scored_trailing_blank_prose = wikidot
         && flag_score
         && !parser.in_wikidot_span_body()
         && !parser.in_wikidot_size_body()
-        && wikidot_after_scored_close_has_blank_line_prose(
-            parser.full_text().inner().get(list_end..).unwrap_or(""),
-        );
+        && wikidot_after_scored_close_has_blank_line_prose(follower);
     let scored_trailing_inline_prose = wikidot
         && flag_score
-        && super::parse::wikidot_after_close_has_inline_prose(
-            parser.full_text().inner().get(list_end..).unwrap_or(""),
-        );
+        && super::parse::wikidot_after_close_has_inline_prose(follower);
     if wikidot
         && flag_score
         && !scored_trailing_space_blank

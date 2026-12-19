@@ -280,6 +280,15 @@ mod wikidot_unicode_entity_parity;
 #[path = "wikidot_explicit_list_parity_regressions.rs"]
 mod wikidot_explicit_list_parity_regressions;
 
+#[path = "wikidot_scored_anchor_parity_regressions.rs"]
+mod wikidot_scored_anchor_parity_regressions;
+
+#[path = "wikidot_scored_anchor_joins_parity.rs"]
+mod wikidot_scored_anchor_joins_parity;
+
+#[path = "wikidot_scored_anchor_tree_parity.rs"]
+mod wikidot_scored_anchor_tree_parity;
+
 mod wikidot_wave36_div_tabview_embed_headings {
     use ftml::data::{PageInfo, ScoreValue};
     use ftml::layout::Layout;

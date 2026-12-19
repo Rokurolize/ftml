@@ -63,5 +63,5 @@ jobs:
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
-          files: lcov.info
+          files: cov-v1-junk.lcov
           fail_ci_if_error: false

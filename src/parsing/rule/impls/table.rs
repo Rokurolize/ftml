@@ -4924,6 +4924,22 @@ mod tests {
     }
 
     #[test]
+    fn clear_float_line_reads_direction_suffixes() {
+        assert_eq!(
+            wikidot_parse_clear_float_line("~~~~<"),
+            Some(ClearFloat::Left)
+        );
+        assert_eq!(
+            wikidot_parse_clear_float_line("~~~~>"),
+            Some(ClearFloat::Right)
+        );
+        assert_eq!(
+            wikidot_parse_clear_float_line("~~~~"),
+            Some(ClearFloat::Both)
+        );
+    }
+
+    #[test]
     fn table_cell_start_parses_alignment_headers_and_colspan() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);

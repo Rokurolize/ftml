@@ -3866,3 +3866,16 @@ fn element_shields_leading_bold(element: &Element<'_>) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_line_pipe_scan_ignores_terminal_linebreak() {
+        assert!(ParagraphStack::wikidot_last_line_has_pipe(&[
+            text!("a|b"),
+            Element::LineBreak,
+        ]));
+    }
+}

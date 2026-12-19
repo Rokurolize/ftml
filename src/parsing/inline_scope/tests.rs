@@ -272,3 +272,40 @@ fn hoist_inside_scope_uses_first_element_separator_run() {
     };
     assert_eq!(container.elements(), &[text!("x")]);
 }
+
+#[test]
+fn frame_scored_anchor_block_wrap_normalizes_preceding_text_and_break() {
+    fn scored_open() -> Element<'static> {
+        let mut attributes = AttributeMap::new();
+        attributes.insert(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE, cow!(""));
+        Element::Partial(PartialElement::InlineAnchorOpen(attributes, None))
+    }
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    let mut children = vec![
+        paragraph(vec![text!("break"), Element::LineBreak, scored_open()]),
+        Element::HorizontalRule,
+        paragraph(vec![text!("text"), scored_open()]),
+        Element::HorizontalRule,
+    ];
+
+    assert!(prepare_frame_scored_anchor_block_wrap(&mut children));
+    let [
+        Element::Container(break_paragraph),
+        _,
+        Element::Container(text_paragraph),
+        _,
+    ] = &children[..]
+    else {
+        panic!("expected paragraph and horizontal-rule pairs: {children:#?}");
+    };
+    assert_eq!(break_paragraph.elements()[1], text!(" "));
+    assert_eq!(text_paragraph.elements()[1], text!(" "));
+}

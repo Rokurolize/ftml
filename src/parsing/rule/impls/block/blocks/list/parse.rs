@@ -1970,6 +1970,10 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
                 let idx = partial_item_indices[pos];
                 if let Some(ListItem::Elements { elements, .. }) = items.get_mut(idx)
                     && elements.len() >= 2
+                    && elements
+                        .iter()
+                        .take(elements.len().saturating_sub(1))
+                        .all(Element::paragraph_safe)
                     && matches!(
                         elements.last(),
                         Some(Element::Container(c))
@@ -1977,10 +1981,6 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
                                 && c.elements().iter().all(Element::paragraph_safe)
                                 && !matches!(c.elements().last(), Some(Element::LineBreak))
                     )
-                    && elements
-                        .iter()
-                        .take(elements.len().saturating_sub(1))
-                        .all(Element::paragraph_safe)
                 {
                     unwrap_wikidot_scored_li_paragraphs(elements);
                 }

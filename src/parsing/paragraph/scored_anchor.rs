@@ -278,11 +278,11 @@ pub(super) fn find_wikidot_scored_anchor_close(
 }
 
 pub(super) fn ends_with_wikidot_scored_anchor(elements: &[Element<'_>]) -> bool {
-    let Some(Element::Partial(PartialElement::InlineAnchorClose(_))) = elements.last()
+    let [
+        init @ ..,
+        Element::Partial(PartialElement::InlineAnchorClose(_)),
+    ] = elements
     else {
-        return false;
-    };
-    let Some((_, init)) = elements.split_last() else {
         return false;
     };
     for elem in init.iter().rev() {
@@ -1655,17 +1655,14 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
 
     // Case A (rc328-16 / rc328-17):
     // `[..., inner scored anchor, Blockquote([Paragraph([..., InlineAnchorClose])])]`
-    if bq_elems.len() >= 2
-        && let Some(Element::Container(child_bq)) = bq_elems.last()
+    if let [lead_slice @ .., Element::Container(child_bq)] = bq_elems
+        && !lead_slice.is_empty()
         && child_bq.ctype() == ContainerType::Blockquote
         && child_bq.elements().len() == 1
         && let Some(Element::Container(child_p)) = child_bq.elements().first()
         && child_p.ctype() == ContainerType::Paragraph
         && para_ends_with_single_anchor_close(child_p.elements())
     {
-        let Some((_, lead_slice)) = bq_elems.split_last() else {
-            return false;
-        };
         let scored_inner_range: Option<(bool, usize)> = if lead_slice.len() == 1
             && let Element::Container(lp) = &lead_slice[0]
             && lp.ctype() == ContainerType::Paragraph
@@ -2510,4 +2507,71 @@ where
     }
     let lead = raw.len() - raw.trim_start_matches([' ', '\t']).len();
     Some(line_start + lead + line.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn anchor_close() -> Element<'static> {
+        Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]")))
+    }
+
+    #[test]
+    fn distant_scored_close_lowering_scans_trailing_close_paragraphs() {
+        let mut distant_attributes = AttributeMap::new();
+        distant_attributes.insert_raw(cow!("data-ftml-distant-scored-close"), cow!(""));
+        let distant_open =
+            Element::Partial(PartialElement::InlineAnchorOpen(distant_attributes, None));
+        let mut elements = vec![
+            paragraph(vec![distant_open, anchor_close()]),
+            paragraph(vec![text!("para"), anchor_close()]),
+        ];
+
+        lower_wikidot_unsplit_and_distant_scored_anchors(&mut elements);
+
+        assert_eq!(elements.len(), 2);
+        assert!(matches!(elements[0], Element::Container(_)));
+        assert_eq!(elements[1], text!("para"));
+    }
+
+    #[test]
+    fn unscored_outer_blockquote_inner_scored_lowers_paragraph_shape() {
+        let mut scored_attributes = AttributeMap::new();
+        scored_attributes.insert(
+            crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+            cow!(""),
+        );
+        let scored_open =
+            Element::Partial(PartialElement::InlineAnchorOpen(scored_attributes, None));
+        let inner_paragraph = paragraph(vec![
+            scored_open,
+            text!("inner"),
+            anchor_close(),
+            text!("continuation"),
+            anchor_close(),
+        ]);
+        let mut pair = vec![
+            paragraph(Vec::new()),
+            Element::Container(Container::new(
+                ContainerType::Blockquote,
+                vec![inner_paragraph],
+                AttributeMap::new(),
+            )),
+        ];
+
+        assert!(lower_wikidot_unscored_outer_bq_inner_scored(
+            &mut pair,
+            &AttributeMap::new(),
+            None,
+        ));
+    }
 }

@@ -1314,6 +1314,11 @@ mod tests {
                 "<div><ol>\n<li>[[div]]d1</li>\n</ol></div>\ntail1<ul>\n<li style=\"list-style: none\">[[/div]]</li>\n</ul><p>para</p>",
             ),
             (
+                "div-ol-own-closer-crossed-text-tail",
+                "[[div]]\n[[ol]][[li]]A\n[[/div]]\nnext[[/li]]\n[[/ol]]\n[[/div]]\n\npara",
+                "<div><ol>\n<li>A</li>\n</ol></div><br />\nnext<ul>\n<li style=\"list-style: none\">[[/div]]</li>\n</ul><p>para</p>",
+            ),
+            (
                 "div-scored-literal-li-blank",
                 "[[div_]]\n[[ol]]\n[[li_]][[div]]d[[/div]]\n\n[[/li]]\n[[/ol]]\n[[/div]]",
                 "<div><ol>\n<li style=\"list-style: none\">[[li_]][[div]]d</li>\n</ol></div><p>[[/li]] [[/div]]</p>",

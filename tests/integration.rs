@@ -64,6 +64,27 @@ mod wikidot_color;
 #[path = "wikidot_c04_inline_scope.rs"]
 mod wikidot_c04_inline_scope;
 
+#[path = "wikidot_inline_scope_refcorr362_parity_1.rs"]
+mod wikidot_inline_scope_refcorr362_parity_1;
+#[path = "wikidot_inline_scope_refcorr362_parity_2.rs"]
+mod wikidot_inline_scope_refcorr362_parity_2;
+#[path = "wikidot_inline_scope_refcorr365_parity_1.rs"]
+mod wikidot_inline_scope_refcorr365_parity_1;
+#[path = "wikidot_inline_scope_refcorr365_parity_2.rs"]
+mod wikidot_inline_scope_refcorr365_parity_2;
+#[path = "wikidot_inline_scope_refcorr365_parity_3.rs"]
+mod wikidot_inline_scope_refcorr365_parity_3;
+#[path = "wikidot_inline_scope_refcorr366_parity_1.rs"]
+mod wikidot_inline_scope_refcorr366_parity_1;
+#[path = "wikidot_inline_scope_refcorr366_parity_2.rs"]
+mod wikidot_inline_scope_refcorr366_parity_2;
+#[path = "wikidot_inline_scope_refcorr366_parity_3.rs"]
+mod wikidot_inline_scope_refcorr366_parity_3;
+#[path = "wikidot_inline_scope_refcorr366_parity_4.rs"]
+mod wikidot_inline_scope_refcorr366_parity_4;
+#[path = "wikidot_inline_scope_refcorr366_parity_5.rs"]
+mod wikidot_inline_scope_refcorr366_parity_5;
+
 #[path = "wikidot_simple_table_precedence.rs"]
 mod wikidot_simple_table_precedence;
 

@@ -270,6 +270,28 @@ fn paragraph_break_after_unwrapped_image_preserves_wikidot_separator() {
 }
 
 #[test]
+fn paragraph_break_after_lone_literal_div_closer_uses_newline_separator() {
+    let mut stack = ParagraphStack::new_wikidot();
+    stack.push_element(text!("[[/"), true);
+    stack.push_element(text!("div"), true);
+    stack.push_element(text!("]]"), true);
+    stack.current_run.unwrapped = true;
+    stack.end_paragraph_at_break();
+    stack.push_element(text!("post"), true);
+
+    assert_eq!(
+        stack.into_elements(),
+        vec![
+            text!("[[/"),
+            text!("div"),
+            text!("]]"),
+            text!("\n"),
+            paragraph(vec![text!("post")]),
+        ],
+    );
+}
+
+#[test]
 fn wikidot_definition_list_unwraps_adjacent_prose_with_a_break() {
     let mut stack = ParagraphStack::new_wikidot();
     stack.push_element(text!("alpha"), true);

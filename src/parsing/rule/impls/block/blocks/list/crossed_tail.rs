@@ -1182,6 +1182,44 @@ pub(super) fn wikidot_scored_table_tail_swallows_page_tail(
         && (!tail_line.starts_with(':') || tail_line.contains(" : "))
 }
 
+pub(super) fn wikidot_crossed_table_tail_has_following_pipe_row(
+    source: &str,
+    opener_start: usize,
+    list_end: usize,
+    list_type: ListType,
+) -> bool {
+    let closer = match list_type {
+        ListType::Bullet => "[[/ul]]",
+        ListType::Numbered => "[[/ol]]",
+        ListType::Generic => return false,
+    };
+    let Some(region) = source.get(opener_start..list_end) else {
+        return false;
+    };
+    let region = region.trim_end_matches([' ', '\t', '\r', '\n']);
+    let line_start = region.rfind('\n').map_or(0, |idx| idx + 1);
+    let last_line = region[line_start..].trim_start_matches([' ', '\t']);
+    if !last_line.starts_with("||") {
+        return false;
+    }
+    let Some(last_pipes) = last_line.rfind("||") else {
+        return false;
+    };
+    let tail = last_line[last_pipes + 2..].trim().to_ascii_lowercase();
+    if tail != format!("[[/li]]{closer}") {
+        return false;
+    }
+    let Some(rest) = source.get(list_end..) else {
+        return false;
+    };
+    let rest = rest.trim_start_matches([' ', '\t']);
+    let rest = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'))
+        .unwrap_or(rest);
+    rest.starts_with("||")
+}
+
 pub(super) fn wikidot_explicit_list_crossed_explicit_table(
     source: &str,
     opener_start: usize,

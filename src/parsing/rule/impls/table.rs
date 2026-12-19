@@ -1150,6 +1150,20 @@ fn wikidot_pipe_table_scored_anchor_swallow(
     })
 }
 
+pub(crate) fn wikidot_consume_pipe_table_at_current<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<(Table<'t>, Vec<ParseError>)> {
+    if parser.current().token != Token::TableColumn {
+        return None;
+    }
+    let success = try_consume_inner_with(parser, true).ok()?;
+    let (elements, errors, _) = success.into();
+    match elements {
+        Elements::Single(Element::Table(table)) => Some((table, errors)),
+        _ => None,
+    }
+}
+
 fn finish_simple_table<'r, 't>(
     rows: Vec<TableRow<'t>>,
     errors: Vec<ParseError>,

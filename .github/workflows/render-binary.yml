@@ -32,12 +32,12 @@ jobs:
       - name: Build render_html_jsonl (probe profile)
         env:
           CARGO_INCREMENTAL: "0"
-        run: cargo build --profile probe --example render_html_jsonl
+        run: cargo build --profile probe --example dump_json
 
       - name: Upload renderer binary
         uses: actions/upload-artifact@v7
         with:
           name: render_html_jsonl-${{ github.sha }}
-          path: target/probe/examples/render_html_jsonl
+          path: target/probe/examples/dump_json
           if-no-files-found: error
           retention-days: 7

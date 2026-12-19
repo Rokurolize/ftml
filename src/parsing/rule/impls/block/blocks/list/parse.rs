@@ -2014,10 +2014,8 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
                 continue;
             };
             let tail_slice = &elements[table_idx + 1..];
-            if !tail_slice.is_empty() && wikidot_item_subtree_has_footnote(elements) {
-                continue;
-            }
             if !tail_slice.is_empty()
+                && !wikidot_item_subtree_has_footnote(elements)
                 && tail_slice.iter().all(|el| {
                     el.paragraph_safe()
                         || matches!(el, Element::LineBreak | Element::LineBreaks(_))
@@ -7347,11 +7345,7 @@ fn wikidot_item_subtree_has_footnote(elements: &[Element<'_>]) -> bool {
         matches!(element, Element::Footnote(_)) || {
             let mut found = false;
             crate::parsing::inline_scope::visit_children(element, &mut |children| {
-                for child in children {
-                    if !found && visit(child) {
-                        found = true;
-                    }
-                }
+                found = found || children.iter().any(visit);
             });
             found
         }

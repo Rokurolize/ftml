@@ -578,6 +578,17 @@ mod tests {
     fn partials() -> Vec<(PartialElement<'static>, &'static str, ParseErrorKind)> {
         vec![
             (
+                PartialElement::WikidotBlockClose(WikidotBlockCloseKind::Div {
+                    head: 0,
+                    scored: true,
+                    keep_trailing_break: false,
+                    trailing_raw: WikidotTrailingRawShape::Other,
+                    pipe_suffix_spaced: true,
+                }),
+                "WikidotBlockClose",
+                ParseErrorKind::NoRulesMatch,
+            ),
+            (
                 PartialElement::ListItem(ListItem::Elements {
                     attributes: AttributeMap::new(),
                     elements: vec![text!("item")],

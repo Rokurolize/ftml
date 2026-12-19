@@ -1,0 +1,7 @@
+This file is a deliberate cov-v1 evidence fixture. It is not an LCOV report.
+TN:bogus
+SF:this/path/does/not/exist.rs
+FN:not-a-number,not_a_function
+DA:banana,orange
+garbage line with no record type at all
+end_of_record

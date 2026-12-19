@@ -733,82 +733,51 @@ fn wikidot_email_placeholder_indices(
         }
 
         match raw_state {
-            1 => match token.token {
-                Token::Raw => {
+            1 | 2 => {
+                let closes_raw = (raw_state == 1 && matches!(token.token, Token::Raw))
+                    || (raw_state == 2 && matches!(token.token, Token::RightRaw));
+                if closes_raw {
                     raw_state = 0;
                     raw_total += 1;
                     had_content_on_line = true;
                     if !on_simple_table_line {
                         had_content_in_para = true;
                     }
-                }
-                Token::LineBreak => {
-                    raw_state = 0;
-                    if !on_simple_table_line && had_content_on_line {
-                        newline_count += 1;
-                        while target_idx < placeholders.len()
-                            && placeholders[target_idx]
-                                == WikidotEmailPlaceholder::Newline(token.span.start)
-                        {
-                            ranks.push(PlaceholderRank::Newline(newline_count));
-                            target_idx += 1;
+                } else {
+                    match token.token {
+                        Token::LineBreak => {
+                            raw_state = 0;
+                            if !on_simple_table_line && had_content_on_line {
+                                newline_count += 1;
+                                while target_idx < placeholders.len()
+                                    && placeholders[target_idx]
+                                        == WikidotEmailPlaceholder::Newline(
+                                            token.span.start,
+                                        )
+                                {
+                                    ranks.push(PlaceholderRank::Newline(newline_count));
+                                    target_idx += 1;
+                                }
+                            }
+                            had_content_on_line = false;
+                            on_simple_table_line = false;
+                            line_start = true;
                         }
-                    }
-                    had_content_on_line = false;
-                    on_simple_table_line = false;
-                    line_start = true;
-                }
-                Token::ParagraphBreak => {
-                    raw_state = 0;
-                    if had_content_in_para {
-                        paragraph_blocks += 1;
-                        had_content_in_para = false;
-                    }
-                    had_content_on_line = false;
-                    in_simple_table = false;
-                    on_simple_table_line = false;
-                    line_start = true;
-                }
-                _ => {}
-            },
-            2 => match token.token {
-                Token::RightRaw => {
-                    raw_state = 0;
-                    raw_total += 1;
-                    had_content_on_line = true;
-                    if !on_simple_table_line {
-                        had_content_in_para = true;
-                    }
-                }
-                Token::LineBreak => {
-                    raw_state = 0;
-                    if !on_simple_table_line && had_content_on_line {
-                        newline_count += 1;
-                        while target_idx < placeholders.len()
-                            && placeholders[target_idx]
-                                == WikidotEmailPlaceholder::Newline(token.span.start)
-                        {
-                            ranks.push(PlaceholderRank::Newline(newline_count));
-                            target_idx += 1;
+                        Token::ParagraphBreak => {
+                            raw_state = 0;
+                            if had_content_in_para {
+                                paragraph_blocks += 1;
+                                had_content_in_para = false;
+                            }
+                            had_content_on_line = false;
+                            in_simple_table = false;
+                            on_simple_table_line = false;
+                            line_start = true;
                         }
+                        _ => {}
                     }
-                    had_content_on_line = false;
-                    on_simple_table_line = false;
-                    line_start = true;
                 }
-                Token::ParagraphBreak => {
-                    raw_state = 0;
-                    if had_content_in_para {
-                        paragraph_blocks += 1;
-                        had_content_in_para = false;
-                    }
-                    had_content_on_line = false;
-                    in_simple_table = false;
-                    on_simple_table_line = false;
-                    line_start = true;
-                }
-                _ => {}
-            },
+            }
             _ => match token.token {
                 Token::LeftComment => {
                     if let Some(rel) = source[token.span.end..].find("--]") {

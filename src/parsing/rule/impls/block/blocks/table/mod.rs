@@ -691,20 +691,25 @@ fn extract_table_rows<'r, 't>(
                             &mut foster_has_inter_row,
                             None,
                         );
-                        let mut table_element =
-                            straddle_tail.remove(ejection.table_index);
-                        if let Element::Table(table) = &mut table_element {
-                            resplice_demoted_row_cells(&mut table.rows);
-                        }
-                        if let Some(ejected) = post_table_ejected.as_deref_mut() {
-                            ejected.push(table_element);
-                            if let Some(post_text) = ejection.post_text {
-                                ejected.push(Element::Container(Container::new(
-                                    ContainerType::Paragraph,
-                                    vec![Element::Text(Cow::Owned(post_text))],
-                                    AttributeMap::new(),
-                                )));
-                            }
+                        let mut table = straddle_tail
+                            .into_iter()
+                            .find_map(|element| match element {
+                                Element::Table(table) => Some(table),
+                                _ => None,
+                            })
+                            .expect(
+                                "trailing_gap_table_ejection verified Element::Table",
+                            );
+                        resplice_demoted_row_cells(&mut table.rows);
+                        let ejected =
+                            post_table_ejected.as_deref_mut().expect("checked above");
+                        ejected.push(Element::Table(table));
+                        if let Some(post_text) = ejection.post_text {
+                            ejected.push(Element::Container(Container::new(
+                                ContainerType::Paragraph,
+                                vec![Element::Text(Cow::Owned(post_text))],
+                                AttributeMap::new(),
+                            )));
                         }
                     } else if let Some(gap) = gap_source
                         && !parser.in_wikidot_advanced_table_cell_body()
@@ -2637,6 +2642,7 @@ fn parse_row<'r, 't>(
     }
 
     if legacy {
+        parser.clear_wikidot_borrowed_table_closers();
         parser.clear_wikidot_list_cut_by_cell_end();
         parser.clear_wikidot_li_tail_transfer();
         parser.clear_wikidot_explicit_list_yield_tail();
@@ -2771,11 +2777,13 @@ fn parse_row<'r, 't>(
             source_end,
         );
     }
-    if legacy && parser.take_wikidot_borrowed_row_closer_for_cell() {
-        append_borrowed_table_row_closer(parser, &mut cells, &cell_spans, source_end);
-    }
-    if cells.is_empty() && parser.settings().layout.legacy() {
+    let borrowed_row_closer =
+        legacy && parser.take_wikidot_borrowed_row_closer_for_cell();
+    if cells.is_empty() && legacy {
         return Err(parser.make_err(ParseErrorKind::TableRowContainsNonCell));
+    }
+    if borrowed_row_closer {
+        append_borrowed_table_row_closer(parser, &mut cells, &cell_spans, source_end);
     }
     let attributes = parsed.attributes;
     let errors = parsed.errors;

@@ -1429,11 +1429,10 @@ pub(super) fn unwrap_cell_paragraph_before_dissolved_break(
 pub(super) fn resplice_demoted_row_cells<'t>(rows: &mut Vec<TableRow<'t>>) {
     let mut idx = 0;
     while idx < rows.len() {
-        let split = rows[idx].cells.last().and_then(demoted_row_split);
-        if let Some((prefix, header, content)) = split {
-            if let Some(cell) = rows[idx].cells.last_mut() {
-                cell.elements = vec![Element::Text(Cow::Owned(prefix))];
-            }
+        if let Some(cell) = rows[idx].cells.last_mut()
+            && let Some((prefix, header, content)) = demoted_row_split(cell)
+        {
+            cell.elements = vec![Element::Text(Cow::Owned(prefix))];
             let new_cell = TableCell {
                 header,
                 column_span: NonZeroU32::MIN,
@@ -1454,19 +1453,12 @@ pub(super) fn resplice_demoted_row_cells<'t>(rows: &mut Vec<TableRow<'t>>) {
 }
 
 fn demoted_row_split(cell: &TableCell<'_>) -> Option<(String, bool, String)> {
-    if cell.elements.is_empty()
-        || !cell
-            .elements
-            .iter()
-            .all(|element| matches!(element, Element::Text(_)))
-    {
-        return None;
-    }
     let mut text = String::new();
     for element in &cell.elements {
-        if let Element::Text(fragment) = element {
-            text.push_str(fragment);
-        }
+        let Element::Text(fragment) = element else {
+            return None;
+        };
+        text.push_str(fragment);
     }
     let mut cursor = 0usize;
     while let Some(rel) = find_ignore_ascii_case(&text[cursor..], "[[row") {
@@ -1537,40 +1529,40 @@ pub(super) fn append_borrowed_table_cell_closer<'t>(
         .iter()
         .rposition(|element| matches!(element, Element::Table(_)))
         .expect("trailing shape checked");
-    if elements.len() == table_idx + 2
-        && matches!(&elements[table_idx + 1], Element::Container(_))
-    {
-        let Element::Container(container) = elements.remove(table_idx + 1) else {
-            return;
-        };
-        let children: Vec<Element<'t>> = container.into();
-        elements.push(Element::Text(Cow::Borrowed("\n")));
-        elements.extend(children);
-    } else {
-        elements.insert(table_idx + 1, Element::Text(Cow::Borrowed("\n")));
+    let trailing = elements.split_off(table_idx + 1);
+    elements.push(Element::Text(Cow::Borrowed("\n")));
+    for element in trailing {
+        if let Element::Container(container) = element {
+            let children: Vec<Element<'t>> = container.into();
+            elements.extend(children);
+        } else {
+            elements.push(element);
+        }
     }
     elements.push(Element::Text(Cow::Owned(closer.to_owned())));
 }
 
 pub(super) fn append_borrowed_table_row_closer<'r, 't>(
     parser: &Parser<'r, 't>,
-    cells: &mut Vec<TableCell<'t>>,
+    cells: &mut [TableCell<'t>],
     cell_spans: &[(usize, usize)],
     row_source_end: usize,
 ) {
-    let Some((_, cell_end)) = cell_spans.last() else {
-        return;
-    };
-    let Some(between) = parser.full_text().inner().get(*cell_end..row_source_end) else {
-        return;
-    };
+    let &(_, cell_end) = cell_spans
+        .last()
+        .expect("borrowed row closer requires a completed cell span");
+    let between = parser
+        .full_text()
+        .inner()
+        .get(cell_end..row_source_end)
+        .expect("cell span within row source");
     let closer = between.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
     if !closer.eq_ignore_ascii_case("[[/row]]") {
         return;
     }
-    let Some(cell) = cells.last_mut() else {
-        return;
-    };
+    let cell = cells
+        .last_mut()
+        .expect("non-empty cells checked before borrowed row closer");
     let ends_with_cell_closer = matches!(
         cell.elements.last(),
         Some(Element::Text(text))

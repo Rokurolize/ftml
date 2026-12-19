@@ -770,21 +770,16 @@ pub(super) fn straddle_tail_surplus_closers(
         {
             cells += 1;
             rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
-        } else if let Some(after) = strip_ascii_prefix_ignore_case(rest, "[[/row]]") {
+        } else {
+            let after = strip_ascii_prefix_ignore_case(rest, "[[/row]]")?;
             rows += 1;
             rest = after.trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
-        } else {
-            return None;
         }
-    }
-    if cells == 0 || rows == 0 {
-        return None;
     }
     Some((cells, rows))
 }
 
 pub(super) struct TrailingGapTableEjection {
-    pub(super) table_index: usize,
     pub(super) head_offset: usize,
     pub(super) post_text: Option<String>,
 }
@@ -819,7 +814,6 @@ pub(super) fn trailing_gap_table_ejection(
         Some(post_core.to_owned())
     };
     Some(TrailingGapTableEjection {
-        table_index,
         head_offset,
         post_text,
     })

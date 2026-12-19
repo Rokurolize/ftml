@@ -41,7 +41,7 @@ icu_calendar = "2.4"
 icu_decimal = "2.4"
 icu_datetime = { version = "2.4", features = ["compiled_data"] }
 icu_experimental = { version = "0.7", features = ["compiled_data"] }
-icu_locale = "2.4"
+icu_locale = "2.4.1"
 log = "0.4"
 maplit = "1"
 pest = "2"

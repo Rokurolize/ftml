@@ -42,10 +42,7 @@ fn crossed_unscored_list_table_tail_closer_forms_paragraph() {
         html.contains("<div><ul>\n<li>x</li>\n</ul></div>"),
         "html: {html}"
     );
-    assert!(
-        html.contains("</table><p>[[/div]]</p>"),
-        "html: {html}"
-    );
+    assert!(html.contains("</table><p>[[/div]]</p>"), "html: {html}");
     assert!(
         html.contains("<p><span class=\"wiki-email\">"),
         "html: {html}"
@@ -67,10 +64,7 @@ fn crossed_scored_list_table_tail_closer_forms_paragraph() {
         html.contains("<div><ol>\n<li>x</li>\n</ol></div>"),
         "html: {html}"
     );
-    assert!(
-        html.contains("</table><p>[[/div]]</p>"),
-        "html: {html}"
-    );
+    assert!(html.contains("</table><p>[[/div]]</p>"), "html: {html}");
     assert!(
         html.contains("<p><span class=\"wiki-email\">"),
         "html: {html}"

@@ -63,12 +63,13 @@ jobs:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           event_class="push"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
             event_class="workflow_dispatch"
-          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+          elif [ "${EVENT_NAME}" = "pull_request" ]; then
             if [ "${PR_AUTHOR}" = "dependabot[bot]" ]; then
               event_class="dependabot_pull_request"
             elif [ -n "${HEAD_REPO}" ] && [ "${HEAD_REPO}" != "${{ github.repository }}" ]; then

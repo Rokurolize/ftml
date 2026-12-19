@@ -452,20 +452,18 @@ fn wikidot_footnote_empty_raw_shadow(
     if container.ctype() != ContainerType::Paragraph || !container.elements().is_empty() {
         return false;
     }
-    let Some(next) = contents.get(index + 1) else {
-        return false;
-    };
-    if tiers[index + 1] != tier {
-        return false;
-    }
-    let Element::Container(next) = next else {
-        return false;
-    };
-    next.ctype() == ContainerType::Paragraph
-        && next
-            .attributes()
-            .get()
-            .contains_key(crate::tree::WIKIDOT_AFTER_EMPTY_RAW_MARKER)
+    let next = contents.get(index + 1);
+    let next_tier = tiers.get(index + 1);
+    matches!(
+        (next, next_tier),
+        (Some(Element::Container(next)), Some(next_tier))
+            if *next_tier == tier
+                && next.ctype() == ContainerType::Paragraph
+                && next
+                    .attributes()
+                    .get()
+                    .contains_key(crate::tree::WIKIDOT_AFTER_EMPTY_RAW_MARKER)
+    )
 }
 
 fn wikidot_footnote_separator_space(

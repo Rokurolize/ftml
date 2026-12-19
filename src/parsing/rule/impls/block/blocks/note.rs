@@ -559,6 +559,12 @@ fn wikidot_crossed_item_text(elements: &[Element<'_>], out: &mut String) {
     }
 }
 
+fn wikidot_source_has_table_row(source: &str) -> bool {
+    source
+        .lines()
+        .any(|line| line.trim_start().starts_with("||"))
+}
+
 fn wikidot_crossed_item_has_literal_block_opener(
     items: &[ListItem<'_>],
     block_name: &str,
@@ -598,12 +604,6 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
         _ => return Ok(None),
     };
 
-    if !starts_with_blank
-        && !wikidot_crossed_item_has_literal_block_opener(tail_items, block_name)
-    {
-        return Ok(None);
-    }
-
     // Side-effect-free raw pre-check so non-crossed blocks never speculatively
     // run `consume` on subsequent blocks.
     let source = parser.full_text().inner();
@@ -618,6 +618,12 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
         || before_li.contains("[[li")
         || before_li.contains("[[ul")
         || before_li.contains("[[ol")
+    {
+        return Ok(None);
+    }
+    if !starts_with_blank
+        && !wikidot_source_has_table_row(before_li)
+        && !wikidot_crossed_item_has_literal_block_opener(tail_items, block_name)
     {
         return Ok(None);
     }

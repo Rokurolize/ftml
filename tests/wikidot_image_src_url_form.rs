@@ -162,7 +162,9 @@ fn wikidot_image_crossline_empty_raw_stays_literal() {
         "<p>[[image foo.png<br />\n]]</p>",
     );
     assert_eq!(
-        render_literal("[[image http://e/a.png alt=\"x@@\n@@y\" link=\"http://e/x@@\n@@y\"]]"),
+        render_literal(
+            "[[image http://e/a.png alt=\"x@@\n@@y\" link=\"http://e/x@@\n@@y\"]]"
+        ),
         "<p>[[image <a href=\"http://e/a.png\">http://e/a.png</a> alt=&quot;x y&quot; link=&quot;<a href=\"http://e/x\">http://e/x</a> y&quot;]]</p>",
     );
 }

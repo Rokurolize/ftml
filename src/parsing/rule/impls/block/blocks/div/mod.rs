@@ -628,10 +628,8 @@ fn wikidot_div_body_opens_breached_list(body: &str) -> bool {
         return false;
     };
     let after_open = &rest[2 + name.len()..];
-    if !after_open.starts_with([']', ' ', '\t', '_']) {
-        return false;
-    }
-    !lower.contains(&format!("[[/{name}]]"))
+    after_open.starts_with([']', ' ', '\t', '_'])
+        && !lower.contains(&format!("[[/{name}]]"))
 }
 
 fn try_recover_wikidot_div_literal<'r, 't>(

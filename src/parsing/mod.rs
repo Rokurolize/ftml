@@ -855,7 +855,7 @@ fn wikidot_hoisted_loose_segments<'t>(
             continue;
         }
         if matches!(
-            element,
+            &element,
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph
         ) {

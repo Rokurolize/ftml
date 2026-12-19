@@ -3882,6 +3882,18 @@ where
     /// over div/collapsible/ul/ol/li events from after the `[[ul]]`/`[[ol]]`
     /// head to its closer. Live evidence: l-ul-li-cross, l-ul-li-closeout,
     /// l-ul-li-closein, l-ul-li-closein-c.
+    fn wikidot_li_cross_head_scored(&self, byte: usize) -> bool {
+        let text = self.full_text().inner();
+        text.get(byte..)
+            .and_then(|rest| rest.strip_prefix("[["))
+            .is_some_and(|rest| {
+                let name_end = rest
+                    .find(|c: char| c == ']' || c.is_whitespace())
+                    .unwrap_or(rest.len());
+                rest[..name_end].ends_with('_')
+            })
+    }
+
     pub(crate) fn compute_wikidot_li_cross_scan(&self) {
         use crate::parsing::parser::block_pairs::{
             WikidotLiCrossKind, WikidotLiCrossScan,
@@ -3915,6 +3927,7 @@ where
         // keep the tail closer live consumes for each kind (LAST `[[/li]]`,
         // FIRST `[[/ul]]`/`[[/ol]]`).
         let mut tail_breach: Option<usize> = None;
+        let mut borrowed_lists_owed = 0usize;
         let mut tail_pending_li = false;
         let mut tail_pending_list = false;
         let mut tail_li_close: Option<usize> = None;
@@ -4227,7 +4240,25 @@ where
                             break;
                         }
                         depth -= 1;
-                        if !opaque {
+                        let mut borrowed_allocated = false;
+                        if borrowed_lists_owed > 0
+                            && !opaque
+                            && stack
+                                .iter()
+                                .rposition(|(kind, _, _)| *kind == CrossFrame::List)
+                                == Some(0)
+                        {
+                            borrowed_lists_owed -= 1;
+                            borrowed_allocated = true;
+                            li_events.insert(close_pos);
+                            for (pos, kind) in sat.iter().enumerate() {
+                                if *kind == CrossFrame::List {
+                                    sat.remove(pos);
+                                    break;
+                                }
+                            }
+                            redundant.insert(close_pos);
+                        } else if !opaque {
                             li_events.insert(close_pos);
                             if let Some(index) = stack
                                 .iter()
@@ -4242,7 +4273,7 @@ where
                         // L85: the region ends at its own list's closer;
                         // later blocks belong to later scans (a following
                         // `[[div]]` is not this region's breach).
-                        if depth == 0 {
+                        if depth == 0 && !borrowed_allocated {
                             break;
                         }
                         if clean {
@@ -4321,15 +4352,36 @@ where
                                     .range(open_byte + 1..close_pos)
                                     .next()
                                     .is_some();
+                                let crossed_borrow_only =
+                                    matches!(frame, CrossFrame::Div | CrossFrame::Note)
+                                        && stack[index + 1..]
+                                            .iter()
+                                            .any(|(k, _, _)| *k == CrossFrame::List)
+                                        && stack[index + 1..].iter().all(
+                                            |(k, byte, _)| {
+                                                *k == CrossFrame::List
+                                                    || (*k == CrossFrame::Li
+                                                        && self
+                                                            .wikidot_li_cross_head_scored(
+                                                                *byte,
+                                                            ))
+                                            },
+                                        );
                                 pop_through!(index);
                                 pairs.insert(close_pos, (kind, crossed));
                                 if crossed && tail_breach.is_none() {
-                                    tail_pending_li =
-                                        sat.iter().any(|kind| *kind == CrossFrame::Li);
-                                    tail_pending_list =
-                                        sat.iter().any(|kind| *kind == CrossFrame::List);
-                                    if tail_pending_li || tail_pending_list {
-                                        tail_breach = Some(close_pos);
+                                    if crossed_borrow_only {
+                                        borrowed_lists_owed += 1;
+                                    } else {
+                                        tail_pending_li = sat
+                                            .iter()
+                                            .any(|kind| *kind == CrossFrame::Li);
+                                        tail_pending_list = sat
+                                            .iter()
+                                            .any(|kind| *kind == CrossFrame::List);
+                                        tail_breach = (tail_pending_li
+                                            || tail_pending_list)
+                                            .then_some(close_pos);
                                     }
                                 }
                             } else if sat.front().is_some_and(|k| frame_matches(*k)) {

@@ -578,17 +578,6 @@ mod tests {
     fn partials() -> Vec<(PartialElement<'static>, &'static str, ParseErrorKind)> {
         vec![
             (
-                PartialElement::WikidotBlockClose(WikidotBlockCloseKind::Div {
-                    head: 0,
-                    scored: true,
-                    keep_trailing_break: false,
-                    trailing_raw: WikidotTrailingRawShape::Other,
-                    pipe_suffix_spaced: true,
-                }),
-                "WikidotBlockClose",
-                ParseErrorKind::NoRulesMatch,
-            ),
-            (
                 PartialElement::ListItem(ListItem::Elements {
                     attributes: AttributeMap::new(),
                     elements: vec![text!("item")],
@@ -658,6 +647,20 @@ mod tests {
             assert!(partial.is_inline_format_control());
             assert_eq!(partial.to_owned(), partial);
         }
+    }
+
+    #[test]
+    fn wikidot_block_close_partial_copies_to_owned() {
+        let partial = PartialElement::WikidotBlockClose(WikidotBlockCloseKind::Div {
+            head: 0,
+            scored: true,
+            keep_trailing_break: false,
+            trailing_raw: WikidotTrailingRawShape::Other,
+            pipe_suffix_spaced: true,
+        });
+        assert_eq!(partial.name(), "WikidotBlockClose");
+        assert_eq!(partial.parse_error_kind(), ParseErrorKind::NoRulesMatch);
+        assert_eq!(partial.to_owned(), partial);
     }
 
     #[test]

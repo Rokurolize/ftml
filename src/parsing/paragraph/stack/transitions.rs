@@ -206,7 +206,6 @@ pub(crate) struct CurrentRunLifecycle {
     pub(crate) trim_unwrapped_trailing_line_break: bool,
     pub(crate) suppress_next_line_break: bool,
     pub(crate) underscore_break_before_pre_break_line: bool,
-    pub(crate) leading_underscore_break: bool,
 }
 
 impl CurrentRunLifecycle {

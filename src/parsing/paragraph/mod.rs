@@ -2705,9 +2705,6 @@ fn push_element<'t>(
             }
             stack.clear_wikidot_row_suffix_break();
         }
-        if element == Element::LineBreak && underscore_break && stack.current_empty() {
-            stack.mark_leading_underscore_break();
-        }
         stack.push_element(element, paragraph_safe);
     }
 }

@@ -313,13 +313,6 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
-    #[inline]
-    pub(crate) fn mark_leading_underscore_break(&mut self) {
-        if self.wikidot {
-            self.current_run.leading_underscore_break = true;
-        }
-    }
-
     pub(crate) fn wikidot_row_suffix_break_pending(&self) -> bool {
         self.wikidot_row_suffix_break
     }
@@ -977,10 +970,7 @@ impl<'t> ParagraphStack<'t> {
     }
 
     fn wikidot_scored_span_block_tail(&self) -> Option<ScoredSpanBlockTail> {
-        if !self.wikidot {
-            return None;
-        }
-        let (last, mut rest) = self.finished.split_last()?;
+        let (last, rest) = self.finished.split_last()?;
         let kind = match last {
             Element::FootnoteBlock { .. } => ScoredSpanBlockTail::FootnoteBlock,
             Element::Collapsible { .. } => ScoredSpanBlockTail::ContainerBlock,
@@ -994,43 +984,29 @@ impl<'t> ParagraphStack<'t> {
             }
             _ => return None,
         };
-        loop {
-            let (last, head) = rest.split_last()?;
-            match last {
-                Element::LineBreak | Element::LineBreaks(_) => {
-                    rest = head;
-                }
-                Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) => {
-                    return attributes
-                        .get()
-                        .contains_key("data-ftml-score-span")
-                        .then_some(kind);
-                }
-                Element::Container(container)
-                    if container.ctype() == ContainerType::Paragraph =>
-                {
-                    let mut inner = container.elements();
-                    loop {
-                        let (ilast, ihead) = inner.split_last()?;
-                        match ilast {
-                            Element::LineBreak | Element::LineBreaks(_) => {
-                                inner = ihead;
-                            }
-                            Element::Partial(PartialElement::InlineSpanOpen(
-                                attributes,
-                                ..,
-                            )) => {
-                                return attributes
-                                    .get()
-                                    .contains_key("data-ftml-score-span")
-                                    .then_some(kind);
-                            }
-                            _ => return None,
-                        }
-                    }
-                }
-                _ => return None,
+        let (last, _) = rest.split_last()?;
+        match last {
+            Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) => {
+                attributes
+                    .get()
+                    .contains_key("data-ftml-score-span")
+                    .then_some(kind)
             }
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph =>
+            {
+                let (ilast, _) = container.elements().split_last()?;
+                match ilast {
+                    Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) => {
+                        attributes
+                            .get()
+                            .contains_key("data-ftml-score-span")
+                            .then_some(kind)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
         }
     }
 
@@ -3552,22 +3528,6 @@ impl<'t> ParagraphStack<'t> {
             return;
         }
         let wrap_paragraph = self.suppression_seams.take_wrap_paragraph();
-        if self.wikidot
-            && !self.current_run.leading_underscore_break
-            && matches!(self.current.first(), Some(Element::LineBreak))
-            && self.current.iter().any(|element| {
-                matches!(
-                    element,
-                    Element::Partial(PartialElement::InlineSpanClose(_))
-                )
-            })
-            && matches!(
-                self.wikidot_scored_span_block_tail(),
-                Some(ScoredSpanBlockTail::FootnoteBlock)
-            )
-        {
-            self.current.remove(0);
-        }
         if self.wikidot_bare_after_explicit_list
             && !self.current.is_empty()
             && !wrap_paragraph
@@ -3577,19 +3537,13 @@ impl<'t> ParagraphStack<'t> {
             self.wikidot_bare_after_explicit_list = false;
             self.current_run.trim_unwrapped_trailing_line_break = false;
         }
-        if self.wikidot_bare_after_scored_span_block {
-            let armed_len = self.wikidot_bare_after_scored_span_finished_len;
-            let intervening_block = self.finished.len() < armed_len
-                || self.finished[armed_len..]
-                    .iter()
-                    .any(|element| !element.paragraph_safe());
-            if intervening_block {
-                self.wikidot_bare_after_scored_span_block = false;
-            }
-        }
         if self.wikidot_bare_after_scored_span_block
             && !self.current.is_empty()
             && !wrap_paragraph
+            && self.finished.len() >= self.wikidot_bare_after_scored_span_finished_len
+            && self.finished[self.wikidot_bare_after_scored_span_finished_len..]
+                .iter()
+                .all(|element| element.paragraph_safe())
         {
             self.current_run.unwrapped = true;
             self.current_run.unwrapped_after_block_line = true;

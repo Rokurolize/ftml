@@ -2182,6 +2182,7 @@ fn try_splice_pipe_row_after_crossed_table<'r, 't>(
     *wikidot_unclosed = true;
     errors.extend(next_errors);
     parser.update(&sub);
+    parser.record_wikidot_post_list_follower_wrap(false);
 }
 
 #[allow(clippy::too_many_arguments)]

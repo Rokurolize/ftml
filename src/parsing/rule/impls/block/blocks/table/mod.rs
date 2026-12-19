@@ -356,46 +356,56 @@ fn straddle_text_run_only(elements: &[Element<'_>]) -> bool {
 }
 
 fn straddle_closer_run_only(elements: &[Element<'_>]) -> bool {
-    let mut text = String::new();
-    for element in elements {
-        match element {
-            Element::Text(piece) => text.push_str(piece),
-            Element::LineBreak => text.push('\n'),
-            _ => return false,
+    elements
+        .iter()
+        .all(|element| matches!(element, Element::Text(_)))
+        && {
+            let mut text = String::new();
+            for element in elements {
+                text.push_str(
+                    &straddle_tail_text(element).expect("closer elements are text"),
+                );
+            }
+            text.chars()
+                .filter(|character| !character.is_whitespace())
+                .collect::<String>()
+                .eq_ignore_ascii_case("[[/cell]][[/row]]")
         }
-    }
-    let compact = text
-        .chars()
-        .filter(|character| !character.is_whitespace())
-        .collect::<String>()
-        .to_ascii_lowercase();
-    let mut rest = compact.as_str();
-    while !rest.is_empty() {
-        if let Some(tail) = rest
-            .strip_prefix("[[/cell]]")
-            .or_else(|| rest.strip_prefix("[[/hcell]]"))
-            .or_else(|| rest.strip_prefix("[[/row]]"))
-            .or_else(|| rest.strip_prefix("[[/table]]"))
-        {
-            rest = tail;
-        } else {
-            return false;
-        }
-    }
-    true
 }
 
-fn supported_straddle_table_split(elements: &[Element<'_>]) -> Option<usize> {
-    let table_pos = elements.iter().position(|element| {
-        matches!(element, Element::Table(table) if straddle_table_shape_ok(table))
-    })?;
-    if straddle_text_run_only(&elements[..table_pos])
-        && straddle_closer_run_only(&elements[table_pos + 1..])
-    {
-        Some(table_pos)
-    } else {
-        None
-    }
+fn supported_straddle_table_split(elements: &[Element<'_>]) -> Option<Table<'static>> {
+    let (table_pos, table) =
+        elements
+            .iter()
+            .enumerate()
+            .find_map(|(pos, element)| match element {
+                Element::Table(table) if straddle_table_shape_ok(table) => {
+                    Some((pos, table))
+                }
+                _ => None,
+            })?;
+    (straddle_text_run_only(&elements[..table_pos])
+        && straddle_closer_run_only(&elements[table_pos + 1..]))
+    .then(|| table.to_owned())
+}
+
+fn straddle_row_split_region(
+    parser: &Parser<'_, '_>,
+    row_spans: &[(usize, usize)],
+    row_count: usize,
+    table_source_span: Option<(usize, usize)>,
+) -> Option<(String, String)> {
+    let source = parser.full_text().inner();
+    table_source_span.and_then(|(_, table_end)| {
+        let start = row_spans.get(row_count.saturating_sub(1))?.1;
+        let end = row_spans
+            .get(row_count)
+            .map(|span| span.0)
+            .unwrap_or(table_end);
+        let slice = source.get(start..end)?;
+        split_gap_at_table_opener(slice)
+            .map(|(foster_text, opener)| (foster_text.to_owned(), opener.to_owned()))
+    })
 }
 
 fn extract_table_rows<'r, 't>(
@@ -416,44 +426,35 @@ fn extract_table_rows<'r, 't>(
     let mut pending_nested_row_closes = 0usize;
     let mut after_seam = false;
     let mut split_ejected_rows: Vec<TableRow<'t>> = Vec::new();
-    let mut split_done = false;
 
     for element in elements {
         let was_seam = after_seam;
         after_seam = false;
         match element {
-            Element::Partial(PartialElement::TableRow(row)) if split_done => {
-                split_ejected_rows.push(row);
-                post_row_foster_start = foster.len();
-            }
-
             Element::Partial(PartialElement::TableRow(row))
                 if legacy
                     && pending_nested_row_closes == 0
                     && !straddle_tail.is_empty()
+                    && !rows.is_empty()
                     && post_table_ejected.is_some()
-                    && supported_straddle_table_split(&straddle_tail).is_some() =>
+                    && supported_straddle_table_split(&straddle_tail).is_some()
+                    && straddle_row_split_region(
+                        parser,
+                        row_spans,
+                        rows.len(),
+                        table_source_span,
+                    )
+                    .is_some() =>
             {
-                let source = parser.full_text().inner();
-                let region = table_source_span.and_then(|(_, table_end)| {
-                    let start = row_spans.get(rows.len().saturating_sub(1))?.1;
-                    let end = row_spans
-                        .get(rows.len())
-                        .map(|span| span.0)
-                        .unwrap_or(table_end);
-                    let slice = source.get(start..end)?;
-                    split_gap_at_table_opener(slice).map(|(foster_text, opener)| {
-                        (foster_text.to_owned(), opener.to_owned())
-                    })
-                });
-                let Some((foster_text, opener_text)) = region else {
-                    return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
-                };
-                let table_pos = supported_straddle_table_split(&straddle_tail)
+                let (foster_text, opener_text) = straddle_row_split_region(
+                    parser,
+                    row_spans,
+                    rows.len(),
+                    table_source_span,
+                )
+                .expect("shape checked in guard");
+                let nested = supported_straddle_table_split(&straddle_tail)
                     .expect("shape checked in guard");
-                let Element::Table(nested) = straddle_tail.remove(table_pos) else {
-                    unreachable!()
-                };
                 let mangled = mangle_straddle_nested_table(nested, &opener_text);
                 straddle_tail.clear();
                 foster.extend(text_gap_elements(&foster_text));
@@ -462,7 +463,6 @@ fn extract_table_rows<'r, 't>(
                     .as_deref_mut()
                     .expect("checked in guard")
                     .push(Element::Table(mangled));
-                split_done = true;
                 split_ejected_rows.push(row);
                 post_row_foster_start = foster.len();
             }
@@ -626,15 +626,11 @@ fn extract_table_rows<'r, 't>(
                     let mut split_handled = false;
                     if post_table_ejected.is_some()
                         && let Some(gap) = gap_source
-                        && let Some(table_pos) =
+                        && let Some(nested) =
                             supported_straddle_table_split(&straddle_tail)
                         && let Some((foster_text, opener_text)) =
                             split_gap_at_table_opener(gap)
                     {
-                        let Element::Table(nested) = straddle_tail.remove(table_pos)
-                        else {
-                            unreachable!()
-                        };
                         let mangled = mangle_straddle_nested_table(nested, opener_text);
                         residuals.clear();
                         foster.truncate(post_row_foster_start);

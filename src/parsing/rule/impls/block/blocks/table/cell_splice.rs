@@ -1032,42 +1032,24 @@ pub(super) fn consume_nested_table_stray_cell_closer<'t>(
 }
 
 fn trailing_closer_pair_cut(text: &str) -> Option<(usize, String)> {
+    const PAIR: &str = "[[/cell]][[/row]]";
+
     let trimmed = text.trim_end();
-    let pair_len = ["[[/cell]][[/row]]", "[[/hcell]][[/row]]"]
-        .iter()
-        .find(|pair| {
-            trimmed
-                .len()
-                .checked_sub(pair.len())
-                .and_then(|start| trimmed.get(start..))
-                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(pair))
-        })
-        .map(|pair| pair.len())?;
-    let pair_start = trimmed.len() - pair_len;
-    if trimmed[..pair_start].trim().is_empty() {
-        return None;
-    }
+    let pair_start = trimmed.len().checked_sub(PAIR.len())?;
+    let suffix = trimmed.get(pair_start..)?;
     let cut = trimmed[..pair_start].trim_end().len();
-    Some((cut, trimmed[pair_start..].to_owned()))
+    (suffix.eq_ignore_ascii_case(PAIR) && !trimmed[..pair_start].trim().is_empty())
+        .then_some((cut, trimmed[pair_start..].to_owned()))
 }
 
 fn truncate_text_run<'t>(run: Vec<Element<'t>>, cut: usize) -> Vec<Element<'t>> {
     let mut kept: Vec<Element<'t>> = Vec::new();
     let mut cursor = 0usize;
     for element in run {
-        let len = match &element {
-            Element::Text(piece) => piece.len(),
-            Element::LineBreak => 1,
-            _ => 0,
-        };
-        let start = cursor;
-        cursor += len;
+        let piece = straddle_tail_text(&element).expect("run elements are text");
+        cursor += piece.len();
         if cursor <= cut {
             kept.push(element);
-        } else if start < cut
-            && let Element::Text(piece) = element
-        {
-            kept.push(Element::Text(Cow::Owned(piece[..cut - start].to_owned())));
         }
     }
     kept
@@ -1076,71 +1058,6 @@ fn truncate_text_run<'t>(run: Vec<Element<'t>>, cut: usize) -> Vec<Element<'t>> 
 pub(super) fn repair_nested_table_foster_trailing_closers<'t>(
     elements: &mut Vec<Element<'t>>,
 ) {
-    let mut foster_idx = None;
-    for idx in 0..elements.len() {
-        if matches!(
-            elements[idx],
-            Element::Partial(PartialElement::WikidotFoster(_))
-        ) && followed_by_table(elements, idx)
-        {
-            foster_idx = Some(idx);
-            break;
-        }
-    }
-    if let Some(idx) = foster_idx {
-        let Some(table_idx) = elements[idx + 1..]
-            .iter()
-            .position(|element| !element.is_whitespace())
-            .map(|offset| idx + 1 + offset)
-            .filter(|&pos| matches!(elements[pos], Element::Table(_)))
-        else {
-            return;
-        };
-        if elements.len() != table_idx + 2 {
-            return;
-        }
-        let is_paragraph = matches!(
-            &elements[table_idx + 1],
-            Element::Container(container) if container.ctype() == ContainerType::Paragraph
-        );
-        if !is_paragraph {
-            return;
-        }
-        let Element::Partial(PartialElement::WikidotFoster(fostered)) = &elements[idx]
-        else {
-            return;
-        };
-        let mut text = String::new();
-        for element in fostered {
-            match element {
-                Element::Text(piece) => text.push_str(piece),
-                Element::LineBreak => text.push('\n'),
-                _ => return,
-            }
-        }
-        let Some((cut, pair_text)) = trailing_closer_pair_cut(&text) else {
-            return;
-        };
-        if let Some(Element::Text(first)) = fostered.first()
-            && is_cell_closer(first.trim_matches(['\n', '\r', ' ', '\t']))
-        {
-            return;
-        }
-        let Element::Partial(PartialElement::WikidotFoster(ref mut fostered)) =
-            elements[idx]
-        else {
-            return;
-        };
-        let old: Vec<Element<'t>> = std::mem::take(fostered);
-        *fostered = truncate_text_run(old, cut);
-        let Element::Container(container) = elements.remove(table_idx + 1) else {
-            return;
-        };
-        let children: Vec<Element<'t>> = container.into();
-        elements.extend(children);
-        elements.push(Element::Text(Cow::Owned(pair_text)));
-        return;
-    }
     let Some(table_idx) = elements
         .iter()
         .position(|element| matches!(element, Element::Table(_)))
@@ -1150,20 +1067,25 @@ pub(super) fn repair_nested_table_foster_trailing_closers<'t>(
     if elements.len() != table_idx + 2 {
         return;
     }
-    let is_paragraph = matches!(
-        &elements[table_idx + 1],
-        Element::Container(container) if container.ctype() == ContainerType::Paragraph
-    );
-    if !is_paragraph {
+    let paragraph_children = match &elements[table_idx + 1] {
+        Element::Container(container)
+            if container.ctype() == ContainerType::Paragraph =>
+        {
+            Some(
+                container
+                    .elements()
+                    .iter()
+                    .map(Element::to_owned)
+                    .collect::<Vec<_>>(),
+            )
+        }
+        _ => None,
+    };
+    let Some(children) = paragraph_children else {
         return;
-    }
+    };
     let mut run_start = table_idx;
-    while run_start > 0
-        && matches!(
-            elements[run_start - 1],
-            Element::Text(_) | Element::LineBreak
-        )
-    {
+    while run_start > 0 && matches!(elements[run_start - 1], Element::Text(_)) {
         run_start -= 1;
     }
     if run_start == table_idx {
@@ -1171,11 +1093,7 @@ pub(super) fn repair_nested_table_foster_trailing_closers<'t>(
     }
     let mut text = String::new();
     for element in &elements[run_start..table_idx] {
-        match element {
-            Element::Text(piece) => text.push_str(piece),
-            Element::LineBreak => text.push('\n'),
-            _ => return,
-        }
+        text.push_str(&straddle_tail_text(element).expect("run elements are text"));
     }
     let Some((cut, pair_text)) = trailing_closer_pair_cut(&text) else {
         return;
@@ -1185,10 +1103,7 @@ pub(super) fn repair_nested_table_foster_trailing_closers<'t>(
     let kept_len = kept.len();
     elements.splice(run_start..run_start, kept);
     let new_table_idx = run_start + kept_len;
-    let Element::Container(container) = elements.remove(new_table_idx + 1) else {
-        return;
-    };
-    let children: Vec<Element<'t>> = container.into();
+    elements.remove(new_table_idx + 1);
     elements.extend(children);
     elements.push(Element::Text(Cow::Owned(pair_text)));
 }

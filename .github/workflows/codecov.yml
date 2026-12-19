@@ -116,6 +116,7 @@ jobs:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
           files: lcov.info
+          flags: ftml
           fail_ci_if_error: true
 
       - name: Record the coverage upload states

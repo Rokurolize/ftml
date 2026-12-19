@@ -2031,6 +2031,57 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
             }
         }
     }
+
+    if wikidot
+        && !nested
+        && !never_close
+        && (parser.body_end_boundaries_is_empty()
+            || parser.body_end_boundary_accepts("div")
+            || parser.body_end_boundary_accepts("tab")
+            || parser.body_end_boundary_accepts("cell"))
+        && parser
+            .full_text()
+            .inner()
+            .get(list_end..)
+            .is_some_and(|rest| rest.bytes().any(|b| !b.is_ascii_whitespace()))
+    {
+        for item in items.iter_mut() {
+            let ListItem::Elements { elements, .. } = item else {
+                continue;
+            };
+            let Some(deflist_idx) = elements
+                .iter()
+                .rposition(|el| matches!(el, Element::DefinitionList(_)))
+            else {
+                continue;
+            };
+            let tail_slice = &elements[deflist_idx + 1..];
+            if !tail_slice.is_empty()
+                && tail_slice.iter().all(|el| {
+                    el.paragraph_safe()
+                        || matches!(el, Element::LineBreak | Element::LineBreaks(_))
+                })
+                && !tail_slice.iter().any(|el| {
+                    matches!(
+                        el,
+                        Element::Container(container)
+                            if container.ctype() == ContainerType::Paragraph
+                    )
+                })
+                && tail_slice.iter().any(|el| {
+                    !el.is_whitespace()
+                        && !matches!(el, Element::LineBreak | Element::LineBreaks(_))
+                })
+            {
+                let tail = elements.split_off(deflist_idx + 1);
+                elements.push(Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    tail,
+                    AttributeMap::new(),
+                )));
+            }
+        }
+    }
 }
 
 fn stamp_scored_list_bibliography_cross_segments<'t>(

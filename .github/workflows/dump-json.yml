@@ -1,0 +1,43 @@
+name: Build dump_json binary
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref to build"
+        required: false
+        default: "main"
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+permissions:
+  contents: read
+
+jobs:
+  build-renderer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out FTML
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Install mold linker
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes mold
+
+      - name: Build dump_json (probe profile)
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: cargo build --profile probe --example dump_json
+
+      - name: Upload renderer binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: dump_json-${{ github.sha }}
+          path: target/probe/examples/dump_json
+          if-no-files-found: error
+          retention-days: 7

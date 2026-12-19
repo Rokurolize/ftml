@@ -623,6 +623,7 @@ fn date_block_builds_element_with_format_and_ago_hover() {
     assert!(*hover);
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_date_block_accepts_only_unix_timestamps() {
     let page_info = PageInfo::dummy();
@@ -662,6 +663,7 @@ fn date_block_rejects_conflicting_parsed_and_argument_timezones() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_date_head_distinguishes_single_vs_double_leading_whitespace() {
     let page_info = PageInfo::dummy();
@@ -715,6 +717,7 @@ fn wikidot_date_head_distinguishes_single_vs_double_leading_whitespace() {
     }
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn date_block_rejects_newlines_in_or_between_attributes() {
     let page_info = PageInfo::dummy();
@@ -744,6 +747,7 @@ fn date_block_rejects_newlines_in_or_between_attributes() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn date_block_handles_vertical_tab_and_form_feed_separators() {
     let page_info = PageInfo::dummy();

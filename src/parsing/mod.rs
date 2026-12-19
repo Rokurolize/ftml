@@ -549,6 +549,46 @@ fn push_list_into_last_deflist<'a>(
     true
 }
 
+fn dissolve_wikidot_deflist_trailing_paragraph(elements: &mut Vec<Element<'_>>) {
+    for element in elements.iter_mut() {
+        inline_scope::visit_children_mut(
+            element,
+            &mut dissolve_wikidot_deflist_trailing_paragraph,
+        );
+        if let Element::List { items, .. } = element {
+            for item in items.iter_mut() {
+                if let ListItem::Elements { elements, .. } = item {
+                    dissolve_deflist_trailing_paragraph_in_item(elements);
+                }
+            }
+        }
+    }
+}
+
+fn dissolve_deflist_trailing_paragraph_in_item(elements: &mut Vec<Element<'_>>) {
+    if elements.len() < 2 {
+        return;
+    }
+    let is_paragraph = matches!(
+        elements.last(),
+        Some(Element::Container(container))
+            if container.ctype() == ContainerType::Paragraph
+    );
+    if !is_paragraph {
+        return;
+    }
+    if !matches!(
+        elements.get(elements.len() - 2),
+        Some(Element::DefinitionList(_))
+    ) {
+        return;
+    }
+    let Some(Element::Container(container)) = elements.pop() else {
+        return;
+    };
+    elements.extend(Vec::from(container));
+}
+
 fn add_wikidot_midline_list_trailing_break(elements: &mut Vec<Element<'_>>, text: &str) {
     let Some(Element::List { ltype, .. }) = elements.last() else {
         return;
@@ -1045,6 +1085,7 @@ where
                     !has_footnote_block && !footnotes.is_empty(),
                 );
                 absorb_wikidot_deflist_following_items(&mut elements);
+                dissolve_wikidot_deflist_trailing_paragraph(&mut elements);
                 drop_wikidot_deflist_span_trailing_break(
                     &mut elements,
                     tokenization.full_text().inner(),

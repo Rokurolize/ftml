@@ -2761,6 +2761,19 @@ pub(super) fn parse_list_block_impl<'r, 't>(
             || crossed_flags.crossed_explicit_table_unclosed
             || crossed_flags.crossed_blockquote_ul_unclosed,
     };
+    if wikidot
+        && !nested
+        && !flag_score
+        && parser.current().token == Token::InputEnd
+        && WikidotListRowTail::after_list_head(parser.full_text().inner(), opener_start)
+            .is_some()
+        && let Element::List {
+            wikidot_unclosed, ..
+        } = &mut element
+    {
+        *wikidot_unclosed = true;
+        return ok!(false; element, collected.errors);
+    }
     let never_close_prefix_output: Vec<Element<'t>> =
         if !assembled.never_close_loose_prefix.is_empty() {
             if collected.never_close_outcome.had_post_close_tail {
@@ -4994,7 +5007,13 @@ pub(super) fn parse_list_item<'r, 't>(
         } else {
             false
         };
-        let body = parser.get_wikidot_li_body_segments(&BLOCK_LI);
+        let source = parser.full_text().inner();
+        let row_tail = parser
+            .wikidot_li_body_end_by_head(opener_start)
+            .and_then(|close| source[..close].rfind('\n'))
+            .and_then(|newline| WikidotListRowTail::at_row(source, newline + 1))
+            .filter(|tail| tail.item_start == opener_start);
+        let body = parser.get_wikidot_li_body_segments(&BLOCK_LI, row_tail);
         if installed {
             parser.set_quote_body_cursor(previous_cursor);
         }
@@ -5002,7 +5021,35 @@ pub(super) fn parse_list_item<'r, 't>(
         let body = body?;
         let source_end = parser.current().span.start;
         let fused_close = parser.wikidot_body_closed_with_fused_close(&BLOCK_LI);
-        let (segments, errors, _) = body.into();
+        let (mut segments, errors, _) = body.into();
+        let row_tail_pair =
+            if row_tail.is_some() && parser.current().token == Token::InputEnd {
+                WikidotListRowTail::split_follower_paragraph(&mut segments)
+            } else {
+                None
+            };
+        if let Some((mut body, mut paragraph)) = row_tail_pair {
+            let keep = body
+                .iter()
+                .rposition(|element| !matches!(element, Element::LineBreak))
+                .map_or(0, |index| index + 1);
+            body.truncate(keep);
+            strip_newlines(&mut paragraph);
+            body.push(Element::Container(Container::new(
+                ContainerType::Paragraph,
+                paragraph,
+                AttributeMap::new(),
+            )));
+            let item = ListItem::Elements {
+                elements: body,
+                attributes,
+            };
+            return success_elements_with_paragraph_safety(
+                false,
+                Element::Partial(PartialElement::ListItem(item)),
+                errors,
+            );
+        }
         if wikidot
             && parser.in_wikidot_advanced_table_cell_body()
             && parser.wikidot_cell_div_li_opener().is_none()
@@ -7844,7 +7891,7 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
         }
         let body_start = parser.current().span.start;
         parser.push_wikidot_li_collect(Some(head_pos));
-        let body = parser.get_wikidot_li_body_segments(&BLOCK_LI);
+        let body = parser.get_wikidot_li_body_segments(&BLOCK_LI, None);
         parser.pop_wikidot_li_collect();
         let body = body?;
         let source_end = parser.current().span.start;

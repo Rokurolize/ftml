@@ -667,11 +667,10 @@ impl<'t> ParagraphStack<'t> {
     }
 
     /// A run holding only inline-scope opens (span/size/anchor) and
-    /// breaks before a scored explicit list is consumed by the list
-    /// when the list batch ends in a break: live allocates no
-    /// paragraph for the empty scope lead (refcorr363 cz30), while
-    /// the scope itself still applies inside the list items through
-    /// their own gathers. Returns true when the run was dropped.
+    /// breaks before a scored explicit list is consumed by the list:
+    /// live allocates no paragraph for the empty scope lead
+    /// (refcorr363 cz30), while the scope itself still applies inside
+    /// the list items. Returns true when the run was consumed.
     pub(crate) fn drop_wikidot_scored_empty_scope_lead(&mut self) -> bool {
         if !self.wikidot || self.paragraph_break_since_element {
             return false;
@@ -694,7 +693,16 @@ impl<'t> ParagraphStack<'t> {
         if !saw_open {
             return false;
         }
-        self.current.clear();
+        self.current.retain(|element| {
+            matches!(
+                element,
+                Element::Partial(
+                    PartialElement::InlineSizeOpen(..)
+                        | PartialElement::InlineSpanOpen(..)
+                        | PartialElement::InlineAnchorOpen(..),
+                )
+            )
+        });
         true
     }
 

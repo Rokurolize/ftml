@@ -826,3 +826,25 @@ fn scored_list_break_batch_keeps_text_lead() {
     let html = render_wikidot("one\n[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]\n+ after");
     assert!(html.contains("one<ol>"), "{html}");
 }
+
+#[test]
+fn refcorr363_cz30_scored_list_drops_empty_span_lead() {
+    let html = render_wikidot(
+        "[[span]]\n[[ol_]]\n[[li]]a\n> q\n> next[[/li]]\n[[/ol]]\n[[/span]]\n\n[reader@example.org [[$scopeL$]]]",
+    );
+    assert!(
+        html.starts_with("<ol>\n<li><span>a<br />\n<br /></span>"),
+        "{html}",
+    );
+}
+
+#[test]
+fn refcorr363_dh09_scored_list_keeps_textual_span_lead() {
+    let html = render_wikidot(
+        "[[span]]\ngamma212\n[[ol_]]\n\n[[li]]\na\n\nb[[/li]]\n[[/ol]]\n[[/span]]\n\n[reader@example.org [[$lcB$]]]",
+    );
+    assert!(
+        html.starts_with("<p><span><br />\ngamma212</span></p>"),
+        "{html}",
+    );
+}

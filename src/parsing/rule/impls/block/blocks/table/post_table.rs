@@ -22,6 +22,204 @@ use super::*;
 use crate::parsing::wikidot_scan::SourceCursor;
 use crate::parsing::wikidot_scored::ScoredConstruct;
 
+pub(super) fn split_gap_at_table_opener(gap: &str) -> Option<(&str, &str)> {
+    let pos = find_table_opener_in_cell(gap)?;
+    let after = pos + "[[table".len();
+    let end = gap[after..].find("]]").map(|idx| after + idx + 2)?;
+    Some((&gap[..pos], &gap[pos..end]))
+}
+
+pub(super) fn straddle_table_shape_ok(table: &Table<'_>) -> bool {
+    if table.rows.len() != 1 || table.rows[0].cells.len() != 1 {
+        return false;
+    }
+    let mut inner_count = 0;
+    let mut text = String::new();
+    for element in &table.rows[0].cells[0].elements {
+        match element {
+            Element::Table(_) => inner_count += 1,
+            Element::Text(piece) => text.push_str(piece),
+            Element::LineBreak => text.push('\n'),
+            _ => return false,
+        }
+    }
+    (inner_count == 1 && text.trim().is_empty())
+        || (inner_count == 0 && split_text_cell_triple_opener(&text).is_some())
+}
+
+fn split_text_cell_triple_opener(
+    text: &str,
+) -> Option<(usize, usize, usize, bool)> {
+    let trimmed = text.trim_start_matches([' ', '\t', '\n', '\r']);
+    let base = text.len() - trimmed.len();
+    let lower = trimmed.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    let mut ends = [0usize; 3];
+    for (idx, name) in ["table", "row", "cell"].iter().enumerate() {
+        let rest = &lower[cursor..];
+        if !rest.starts_with("[[") {
+            return None;
+        }
+        let name_start = cursor + 2;
+        let after_name = name_start + name.len();
+        let is_header = if idx == 2 && lower[name_start..].starts_with("hcell") {
+            true
+        } else if lower[name_start..].starts_with(name) {
+            false
+        } else {
+            return None;
+        };
+        let name_end = if is_header { after_name + 1 } else { after_name };
+        match lower.as_bytes().get(name_end) {
+            Some(b']' | b' ' | b'\t' | b'\n' | b'\r') => {}
+            _ => return None,
+        }
+        let close_rel = lower[name_end..].find("]]")?;
+        let end = name_end + close_rel + 2;
+        ends[idx] = base + end;
+        cursor = end;
+        while cursor < lower.len()
+            && matches!(lower.as_bytes()[cursor], b' ' | b'\t' | b'\n' | b'\r')
+        {
+            cursor += 1;
+        }
+        if idx == 2 {
+            return Some((ends[0], ends[1], ends[2], is_header));
+        }
+    }
+    None
+}
+
+pub(super) fn mangle_straddle_nested_table<'t>(
+    table: Table<'t>,
+    opener_text: &str,
+) -> Table<'t> {
+    let Table {
+        table_type,
+        attributes,
+        mut rows,
+    } = table;
+    let row = rows.remove(0);
+    let mut cells = row.cells;
+    let cell = cells.remove(0);
+    let mut inner = None;
+    let mut has_table = false;
+    for element in &cell.elements {
+        if let Element::Table(nested) = element {
+            inner = Some(nested);
+            has_table = true;
+        }
+    }
+    if has_table {
+        let inner = inner.expect("shape checked by straddle_table_shape_ok");
+        let mut mangled_rows = Vec::with_capacity(inner.rows.len() + 1);
+        mangled_rows.push(TableRow {
+            attributes: AttributeMap::new(),
+            cells: vec![TableCell {
+                header: cell.header,
+                column_span: std::num::NonZeroU32::MIN,
+                align: None,
+                attributes: AttributeMap::new(),
+                elements: vec![Element::Text(Cow::Owned(opener_text.to_owned()))],
+            }],
+        });
+        mangled_rows.extend(inner.rows.iter().map(|row| row.to_owned()));
+        return Table {
+            table_type,
+            attributes,
+            rows: mangled_rows,
+        };
+    }
+    let mut text = String::new();
+    for element in &cell.elements {
+        match element {
+            Element::Text(piece) => text.push_str(piece),
+            Element::LineBreak => text.push('\n'),
+            _ => {}
+        }
+    }
+    let (opener_end, _, third_end, third_is_header) =
+        split_text_cell_triple_opener(&text)
+            .expect("shape checked by straddle_table_shape_ok");
+    let opener = text[..opener_end].trim().to_owned();
+    let mut rest: Vec<Element<'t>> = Vec::new();
+    let mut cursor = 0usize;
+    for element in cell.elements {
+        let len = match &element {
+            Element::Text(piece) => piece.len(),
+            Element::LineBreak => 1,
+            _ => 0,
+        };
+        let start = cursor;
+        cursor += len;
+        if cursor <= third_end {
+            continue;
+        }
+        if start >= third_end {
+            rest.push(element);
+        } else if let Element::Text(piece) = element {
+            rest.push(Element::Text(Cow::Owned(
+                piece[third_end - start..].to_owned(),
+            )));
+        }
+    }
+    while matches!(rest.first(), Some(Element::Text(piece)) if piece.trim().is_empty())
+        || matches!(rest.first(), Some(Element::LineBreak))
+    {
+        rest.remove(0);
+    }
+    while matches!(rest.last(), Some(Element::Text(piece)) if piece.trim().is_empty())
+        || matches!(rest.last(), Some(Element::LineBreak))
+    {
+        rest.pop();
+    }
+    let mut mangled_rows = vec![TableRow {
+        attributes: AttributeMap::new(),
+        cells: vec![TableCell {
+            header: cell.header,
+            column_span: std::num::NonZeroU32::MIN,
+            align: None,
+            attributes: AttributeMap::new(),
+            elements: vec![Element::Text(Cow::Owned(opener))],
+        }],
+    }];
+    if !rest.is_empty() {
+        mangled_rows.push(TableRow {
+            attributes: AttributeMap::new(),
+            cells: vec![TableCell {
+                header: third_is_header,
+                column_span: std::num::NonZeroU32::MIN,
+                align: None,
+                attributes: AttributeMap::new(),
+                elements: rest,
+            }],
+        });
+    }
+    Table {
+        table_type,
+        attributes,
+        rows: mangled_rows,
+    }
+}
+
+pub(super) fn text_gap_elements<'t>(gap: &str) -> Vec<Element<'t>> {
+    let trimmed = gap.trim_matches(['\n', '\r', ' ', '\t']);
+    let mut elements = Vec::new();
+    if trimmed.is_empty() {
+        return elements;
+    }
+    for (index, segment) in trimmed.split('\n').enumerate() {
+        if index > 0 {
+            elements.push(Element::LineBreak);
+        }
+        let segment = segment.trim_end_matches('\r');
+        if !segment.is_empty() {
+            elements.push(Element::Text(Cow::Owned(segment.to_owned())));
+        }
+    }
+    elements
+}
+
 pub(super) fn straddle_tail_text(element: &Element<'_>) -> Option<String> {
     match element {
         Element::Text(piece) => Some(piece.to_string()),

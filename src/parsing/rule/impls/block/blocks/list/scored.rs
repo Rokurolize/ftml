@@ -1233,13 +1233,14 @@ pub(super) fn apply_wikidot_scored_trailing_unwrap(
                 }
                 if wikidot_li_after_table_line_para(elements)
                     || (nested
-                        && elements.len() >= 2
-                        && elements[..elements.len() - 1].iter().any(|element| {
-                            matches!(
-                                element,
-                                Element::Container(container)
-                                    if container.ctype() == ContainerType::Paragraph
-                            )
+                        && elements.split_last().is_some_and(|(_, head)| {
+                            head.iter().any(|element| {
+                                matches!(
+                                    element,
+                                    Element::Container(container)
+                                        if container.ctype() == ContainerType::Paragraph
+                                )
+                            })
                         }))
                 {
                     continue;

@@ -560,3 +560,19 @@ fn refcorr365_mid_list_table_tail_keeps_enclosing_sibling() {
         "<ul>\n<li>outer1\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}12\u{fffd}</span>",
     );
 }
+
+#[test]
+fn refcorr352_crossed_bold_head_wraps_before_code_or_math_item() {
+    assert_eq!(
+        render_wikidot(
+            "**[[ul]]\n[[li]]\nalpha\n\n[[code]]\nbody\n[[/code]]\n[[/li]]\n[[/ul]]**",
+        ),
+        "<p>**</p><ul>\n<li>alpha<div class=\"code\">\n<pre><code>body</code></pre></div><br /></li>\n</ul>\n**",
+    );
+    assert_eq!(
+        render_wikidot(
+            "**[[ul]]\n[[li]]\nalpha\n\n[[math]]\nbody\n[[/math]]\n[[/li]]\n[[/ul]]**",
+        ),
+        "<p>**</p><ul>\n<li>alpha<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} body \\end{equation}</div></li>\n</ul>\n**",
+    );
+}

@@ -2880,6 +2880,7 @@ pub(super) fn parse_list_block_impl<'r, 't>(
             &element,
             parser.full_text().inner(),
             opener_start,
+            list_end,
             list_type,
         )
     {

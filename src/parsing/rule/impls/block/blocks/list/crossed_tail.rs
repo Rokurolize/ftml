@@ -1112,6 +1112,7 @@ pub(super) fn wikidot_scored_table_tail_swallows_page_tail(
     element: &Element<'_>,
     source: &str,
     opener_start: usize,
+    list_end: usize,
     list_type: ListType,
 ) -> bool {
     let Element::List { items, .. } = element else {
@@ -1131,7 +1132,7 @@ pub(super) fn wikidot_scored_table_tail_swallows_page_tail(
         ListType::Numbered => "[[/ol]]",
         _ => return false,
     };
-    let Some(region) = source.get(opener_start..) else {
+    let Some(region) = source.get(opener_start..list_end) else {
         return false;
     };
     let mut row_line: Option<&str> = None;
@@ -1158,9 +1159,15 @@ pub(super) fn wikidot_scored_table_tail_swallows_page_tail(
     if tail != closer && tail != format!("[[/li]]{closer}") {
         return false;
     }
-    let Some(rest) = region.get(row_line_end..) else {
+    let Some(rest) = source.get(opener_start + row_line_end..) else {
         return false;
     };
+    if !rest[..list_end - opener_start - row_line_end]
+        .chars()
+        .all(|c| c.is_whitespace())
+    {
+        return false;
+    }
     let Some(first_content) = rest.find(|c: char| !c.is_whitespace()) else {
         return false;
     };
@@ -1168,7 +1175,16 @@ pub(super) fn wikidot_scored_table_tail_swallows_page_tail(
         return false;
     }
     let tail_line = rest[first_content..].trim_end();
-    !tail_line.is_empty() && !tail_line.contains('\n') && !tail_line.starts_with("[[")
+    !tail_line.is_empty()
+        && !tail_line.contains('\n')
+        && !tail_line.starts_with("[[")
+        && !tail_line.starts_with('>')
+        && !tail_line.starts_with('*')
+        && !tail_line.starts_with('#')
+        && !tail_line.starts_with("||")
+        && !tail_line.starts_with('+')
+        && !tail_line.starts_with("----")
+        && (!tail_line.starts_with(':') || tail_line.contains(" : "))
 }
 
 pub(super) fn wikidot_explicit_list_crossed_explicit_table(

@@ -1157,15 +1157,12 @@ pub(super) fn wikidot_scored_table_tail_swallows_page_tail(
     if tail != closer && tail != format!("[[/li]]{closer}") {
         return false;
     }
-    let Some(rest) = source.get(opener_start + row_line_end..) else {
-        return false;
-    };
-    if !rest[..list_end - opener_start - row_line_end]
-        .chars()
-        .all(|c| c.is_whitespace())
-    {
+    if !region[row_line_end..].chars().all(|c| c.is_whitespace()) {
         return false;
     }
+    let rest = source
+        .get(opener_start + row_line_end..)
+        .unwrap_or_default();
     let Some(first_content) = rest.find(|c: char| !c.is_whitespace()) else {
         return false;
     };

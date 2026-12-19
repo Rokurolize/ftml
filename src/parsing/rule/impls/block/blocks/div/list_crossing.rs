@@ -376,6 +376,18 @@ where
                 }
             }
         }
+        if !sibling_li_items.is_empty()
+            && scan.current().token == Token::LeftBlock
+            && SourceCursor::new(source, scan.current().span.start).is_some_and(
+                |cursor| {
+                    cursor.starts_with_ci("[[li ")
+                        || cursor.starts_with_ci("[[li\t")
+                        || cursor.starts_with_ci("[[li_")
+                },
+            )
+        {
+            return Ok(None);
+        }
         if scan.current().token == Token::LeftBlockEnd {
             let mut close = scan.clone();
             if close

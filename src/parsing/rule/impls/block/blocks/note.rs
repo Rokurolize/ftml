@@ -911,18 +911,16 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
     }
 
     if !closed_ol {
+        parser.update(&probe);
         return Ok(Some((
-            vec![
-                Element::List {
-                    ltype: ListType::Bullet,
-                    attributes: AttributeMap::new(),
-                    items,
-                    wikidot_explicit_block: true,
-                    wikidot_marker_head_spawn: false,
-                    wikidot_unclosed: false,
-                },
-                text!(closer_text),
-            ],
+            vec![Element::List {
+                ltype: ListType::Bullet,
+                attributes: AttributeMap::new(),
+                items,
+                wikidot_explicit_block: true,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            }],
             errors,
         )));
     }

@@ -1072,8 +1072,8 @@ pub(super) fn nested_table_surplus_closer_header(source: &str) -> Option<bool> {
     let mut cursor = 0usize;
     while let Some(rel) = find_ignore_ascii_case(&source[cursor..], "[[/table]]") {
         let close_pos = cursor + rel;
-        if let Some(found) = surplus_closer_header_at(source, close_pos) {
-            return found;
+        if let Some(Some(is_header)) = surplus_closer_header_at(source, close_pos) {
+            return Some(is_header);
         }
         cursor = close_pos + 1;
     }
@@ -1603,7 +1603,7 @@ fn demoted_row_split<'t>(
                 _ => {
                     if idx < marker_idx {
                         prefix.push(element.clone());
-                    } else if in_content {
+                    } else if in_content || acc >= content_start {
                         content_elements.push(element.clone());
                     } else {
                         return None;

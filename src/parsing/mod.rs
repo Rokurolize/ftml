@@ -1006,7 +1006,8 @@ fn wikidot_hoisted_loose_segments<'t>(
     if !run.is_empty() {
         segments.push(run);
     }
-    let last = segments.len().checked_sub(1)?;
+    debug_assert!(!segments.is_empty());
+    let last = segments.len() - 1;
     let mut hoisted = Vec::new();
     for (index, segment) in segments.into_iter().enumerate() {
         let already_paragraph = matches!(

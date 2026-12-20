@@ -636,9 +636,9 @@ fn push_list_into_last_deflist<'a>(
     push_list_into_deflist_elements(elements, moved)
 }
 
-fn push_list_into_deflist_elements(
-    elements: &mut Vec<Element<'_>>,
-    moved: Vec<ListItem<'_>>,
+fn push_list_into_deflist_elements<'a>(
+    elements: &mut Vec<Element<'a>>,
+    moved: Vec<ListItem<'a>>,
 ) -> bool {
     let Some(Element::DefinitionList(deflist)) = elements.last_mut() else {
         return false;

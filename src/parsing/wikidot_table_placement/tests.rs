@@ -119,6 +119,64 @@ const CAP3215_B2_LIVE_HTML: &str = r#"<div class="case-p10_tadv_in_blockquote_un
 </blockquote>
 </div>"#;
 
+const CAP3215_SPEC178_SOURCE: &str = r#"[[div class="case-p10_tadv_in_blockquote_unprefixed_close"]]
+> [[table]]
+> [[row]]
+> [[cell]]A[[/cell]]
+> [[/row]]
+[[/table]]
+[[/div]]
+
+[[div class="case-p30_nested_tadv_with_bq_and_list_in_cell"]]
+[[table]]
+[[row]]
+[[cell]]y
+> q
+[[table]]
+[[row]]
+[[cell]]inner[[/cell]]
+[[cell]]second[[/cell]]
+[[cell]]third[[/cell]]
+[[/row]]
+[[/table]]
+* li1
+[[/cell]]
+[[/row]]
+[[row]]
+[[cell]]r2[[/cell]]
+[[/row]]
+[[/table]]
+[[/div]]"#;
+
+const CAP3215_SPEC191_SOURCE: &str = r#"[[div class="case-p10_tadv_in_blockquote_unprefixed_close"]]
+> [[table]]
+> [[row]]
+> [[cell]]A[[/cell]]
+> [[/row]]
+[[/table]]
+[[/div]]
+
+[[div class="case-p30_nested_tadv_with_bq_and_list_in_cell"]]
+[[table]]
+[[row]]
+[[cell]]
+> q
+[[table]]
+[[row]]
+[[cell]]inner[[/cell]]
+[[cell]]second[[/cell]]
+[[cell]]third[[/cell]]
+[[/row]]
+[[/table]]
+* li1
+[[/cell]]
+[[/row]]
+[[row]]
+[[cell]]r]2[[/cell]]
+[[/row]]
+[[/table]]
+[[/div]]"#;
+
 const CAP3215_C1_SOURCE: &str = "[[div class=\"case-p09_tadv_in_blockquote_prefixed\"]]\n> [[table]]\n> [[row]]\n> [[cell]]A[[/cell]]\n> [[cell]]B[[/cell]]\n> [[/row]]\n> [[/table]]\n[[/div]]\n\n[[div class=\"case-p30_nested_tadv_with_bq_and_list_in_cell\"]]\n[[table]]\n[[row]]\n[[cell]]\n> q\n[[table]]\n[[row]]\n[[cell]]inner[[/cell]]\n[[/row]]\n[[/table]]\n* li1\n[[/cell]]\n[[/row]]\n[[/table]]\n[[/div]]";
 
 const CAP3215_D1_SOURCE: &str = "[[div class=\"case-p10_tadv_in_blockquote_unprefixed_close\"]]\n> [[table]]\n> [[row]]\n> [[cell]]A[[/cell]]\n> [[/row]]\nmid\n[[/table]]\n[[/div]]";
@@ -252,6 +310,34 @@ fn literal_split_rejects_a_third_inner_cell_without_consuming_the_outer_row() {
         "[[cell]]inner[[/cell]]\n[[cell]]second[[/cell]]\n[[cell]]third[[/cell]]",
     );
     with_parsed_wikidot(&source, |elements| {
+        let (mut pending, _) =
+            quoted_table(nth_block(elements, 0)).expect("quoted table");
+        let children = nth_block(elements, 1);
+        let original_children = children.clone();
+        let original_table = pending.clone();
+        assert!(split_literal(children, &mut pending).is_none());
+        assert_eq!(*children, original_children);
+        assert_eq!(pending, original_table);
+    });
+}
+
+#[test]
+fn cap3215_spec178_head_guard_declines_the_split() {
+    with_parsed_wikidot(CAP3215_SPEC178_SOURCE, |elements| {
+        let (mut pending, _) =
+            quoted_table(nth_block(elements, 0)).expect("quoted table");
+        let children = nth_block(elements, 1);
+        let original_children = children.clone();
+        let original_table = pending.clone();
+        assert!(split_literal(children, &mut pending).is_none());
+        assert_eq!(*children, original_children);
+        assert_eq!(pending, original_table);
+    });
+}
+
+#[test]
+fn cap3215_spec191_outer_literal_cell_rejected() {
+    with_parsed_wikidot(CAP3215_SPEC191_SOURCE, |elements| {
         let (mut pending, _) =
             quoted_table(nth_block(elements, 0)).expect("quoted table");
         let children = nth_block(elements, 1);

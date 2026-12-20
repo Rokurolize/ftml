@@ -644,7 +644,13 @@ fn unwrap_wikidot_crossed_tail_div(
         return;
     }
     tail.remove(0);
-    for (offset, child) in Vec::from(container).into_iter().enumerate() {
+    for (offset, mut child) in Vec::from(container).into_iter().enumerate() {
+        if let Element::Container(child_container) = &mut child
+            && child_container.ctype() == ContainerType::Paragraph
+        {
+            child_container
+                .set_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH);
+        }
         tail.insert(offset, child);
     }
 }
@@ -1113,7 +1119,7 @@ fn wikidot_wrap_crossed_tail_paragraphs<'t>(
     if entries.is_empty() {
         return;
     }
-    let mut wrap_ranges: Vec<(usize, usize)> = Vec::new();
+    let mut wrap_ranges: Vec<(usize, usize, bool)> = Vec::new();
     if let Some(&(first_index, first_start, _)) = entries.first()
         && first_index > 0
         && matches!(
@@ -1137,7 +1143,7 @@ fn wikidot_wrap_crossed_tail_paragraphs<'t>(
         if let Some((blank_start, _)) = wikidot_blank_line_span(span) {
             let after_blank = &span[blank_start..];
             if !after_blank.lines().any(wikidot_line_ends_with_break_marker) {
-                wrap_ranges.push((0, first_index - 1));
+                wrap_ranges.push((0, first_index - 1, false));
             }
         }
     }
@@ -1156,29 +1162,31 @@ fn wikidot_wrap_crossed_tail_paragraphs<'t>(
     }
     chunks.push((chunk_first, chunk_subs));
     for (chunk_index, (first, subs)) in chunks.iter().enumerate() {
-        if chunk_index + 1 == chunks.len()
-            && !subs
-                .last()
-                .is_some_and(|last| wikidot_crossed_tail_blank_terminated(source, last.2))
-        {
+        let blank_terminated = chunk_index + 1 == chunks.len()
+            && subs.last().is_some_and(|last| {
+                wikidot_crossed_tail_blank_terminated(source, last.2)
+            });
+        if chunk_index + 1 == chunks.len() && !blank_terminated {
             continue;
         }
         if let Some(range) = wikidot_crossed_chunk_wrap_range(source, tail, *first, subs)
         {
-            wrap_ranges.push(range);
+            wrap_ranges.push((range.0, range.1, blank_terminated));
         }
     }
     wrap_ranges.sort_unstable();
-    for (start, end) in wrap_ranges.into_iter().rev() {
+    for (start, end, blank_terminated) in wrap_ranges.into_iter().rev() {
         let chunk: Vec<Element<'t>> = tail.drain(start..=end).collect();
-        tail.insert(
-            start,
-            Element::Container(crate::tree::Container::new(
-                ContainerType::Paragraph,
-                chunk,
-                AttributeMap::new(),
-            )),
+        let mut container = crate::tree::Container::new(
+            ContainerType::Paragraph,
+            chunk,
+            AttributeMap::new(),
         );
+        if blank_terminated {
+            container
+                .set_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH);
+        }
+        tail.insert(start, Element::Container(container));
     }
 }
 
@@ -6282,6 +6290,17 @@ mod deflist_span_tests {
             &tail[0],
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph
+                    && container.has_internal_flag(
+                        WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH,
+                    )
+        ));
+        let mut tail = vec![div_container(vec![div_container(vec![])])];
+        unwrap_wikidot_crossed_tail_div(source, &head, &mut tail);
+        assert!(matches!(
+            &tail[0],
+            Element::Container(container)
+                if container.ctype() == ContainerType::Div
+                    && container.elements().is_empty()
         ));
         let plain_source: &'static str = "item\n[[div]]\nx\n[[/div]]";
         let head = vec![Element::Text(Cow::Borrowed(&plain_source[0..4]))];

@@ -6284,6 +6284,61 @@ mod deflist_span_tests {
     }
 
     #[test]
+    fn crossed_helper_decline_shapes() {
+        let source: &'static str = "item _\n[[div]]\nx\n[[/div]]";
+        let mut tail = vec![div_container(vec![paragraph(vec![Element::Text(
+            Cow::Borrowed("x"),
+        )])])];
+        unwrap_wikidot_crossed_tail_div(source, &[], &mut tail);
+        assert_eq!(tail.len(), 1);
+        let inner_head = vec![Element::Text(Cow::Borrowed(&source[15..16]))];
+        let mut tail = vec![div_container(vec![paragraph(vec![Element::Text(
+            Cow::Borrowed("x"),
+        )])])];
+        unwrap_wikidot_crossed_tail_div(source, &inner_head, &mut tail);
+        assert_eq!(tail.len(), 1);
+        let no_div_source: &'static str = "item _\nplain\n";
+        let head = vec![Element::Text(Cow::Borrowed(&no_div_source[0..6]))];
+        let mut tail = vec![div_container(vec![paragraph(vec![Element::Text(
+            Cow::Borrowed("x"),
+        )])])];
+        unwrap_wikidot_crossed_tail_div(no_div_source, &head, &mut tail);
+        assert_eq!(tail.len(), 1);
+        let empty_deflist = list_element(vec![elements_item(
+            vec![
+                Element::Text(Cow::Borrowed("x")),
+                Element::DefinitionList(vec![]),
+            ],
+            true,
+        )]);
+        assert!(!wikidot_absorbed_deflist_narr_crosses(
+            "src",
+            &empty_deflist,
+        ));
+        let item =
+            elements_item(vec![Element::Text(Cow::Owned("next".to_string()))], false);
+        assert!(!wikidot_absorbed_item_body_crosses(
+            "[[li next[[/li]]",
+            "[[li next[[/li]]",
+            &item,
+        ));
+        let head = vec![Element::Text(Cow::Borrowed("item"))];
+        let mut tail = vec![Element::LineBreak];
+        wikidot_wrap_crossed_tail_paragraphs("item\nmore", &head, &mut tail);
+        assert_eq!(tail.len(), 1);
+        let mut tail = vec![Element::Text(Cow::Owned("absent".to_string()))];
+        wikidot_wrap_crossed_tail_paragraphs("item\nmore", &head, &mut tail);
+        assert_eq!(tail.len(), 1);
+        let mut bearer = vec![
+            Element::HorizontalRule,
+            Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+            deflist_element(),
+        ];
+        drop_wikidot_crossed_bearer_pre_deflist_breaks("intro\n\n: K : V\n", &mut bearer);
+        assert_eq!(bearer.len(), 3);
+    }
+
+    #[test]
     fn crossed_tail_blank_terminated_wrap() {
         assert!(wikidot_crossed_tail_blank_terminated(
             "more\n\n[[/li]]\n",

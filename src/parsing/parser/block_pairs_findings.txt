@@ -334,3 +334,5 @@ corpus-test/div/cap3121r2-ul-otherend/input.ftml	Div@0..40 scan-only
 corpus-test/div/cap3121r2-ul-otherend/input.ftml	Div@0..66 descent-only
 corpus-test/div/cap3121r2-ul-pbreak/input.ftml	Div@0..40 scan-only
 corpus-test/div/cap3121r2-ul-pbreak/input.ftml	Div@0..61 descent-only
+corpus-test/table/advanced-table-cellsplice-split-content-leading-element/input.ftml: Row@94..136
+corpus-test/table/advanced-table-cellsplice-split-content-leading-element/input.ftml: Cell@101..128

@@ -217,7 +217,7 @@ fn wikidot_refcorr352_deflist_trailing_line_in_item_parity() {
         render_wikidot(
             "[[ul]]\n[[li]] one\n> quoted\n: term : def\ncontinued\n[[/li]]\n[[/ul]]\n",
         ),
-        "<ul>\n<li>one<blockquote><p>quoted</p></blockquote><dl>\n<dt>term</dt>\n<dd>def</dd>\n</dl>\n\n<p>continued<br /></p>\n</li>\n</ul><br />\n",
+        "<ul>\n<li>one<blockquote><p>quoted</p></blockquote><dl>\n<dt>term</dt>\n<dd>def</dd>\n</dl>\ncontinued<br /></li>\n</ul><br />\n",
     );
     assert_eq!(
         render_wikidot(

@@ -4290,7 +4290,7 @@ fn wikidot_scored_div_loose_tail_heading_break_and_deflist_tail() {
         "[[ul]]\n[[li]] one\n> quoted\n: term : def\ncontinued\n[[/li]]\n[[/ul]]\n",
     );
     assert!(
-        deflist_tail.contains("<p>continued<br /></p>\n</li>"),
+        deflist_tail.contains("</dl>\ncontinued<br /></li>"),
         "deflist_tail={deflist_tail}"
     );
 }

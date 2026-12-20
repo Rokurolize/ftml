@@ -4035,28 +4035,26 @@ where
                                                 scan.update(&walk);
                                                 return true;
                                             }
-                                            if walk.current().token == Token::LeftBlockEnd
-                                            {
-                                                let mut end_probe = walk.clone();
-                                                if let Ok(end_name) =
+                                            let end_probe = (walk.current().token
+                                                == Token::LeftBlockEnd)
+                                                .then(|| walk.clone());
+                                            if let Some(mut end_probe) = end_probe
+                                                && let Ok(end_name) =
                                                     end_probe.get_end_block()
+                                            {
+                                                let end_name = end_name
+                                                    .strip_suffix('_')
+                                                    .unwrap_or(&end_name);
+                                                if end_name.eq_ignore_ascii_case("li")
+                                                    || end_name.eq_ignore_ascii_case("ul")
+                                                    || end_name.eq_ignore_ascii_case("ol")
                                                 {
-                                                    let end_name = end_name
-                                                        .strip_suffix('_')
-                                                        .unwrap_or(&end_name);
-                                                    if end_name.eq_ignore_ascii_case("li")
-                                                        || end_name
-                                                            .eq_ignore_ascii_case("ul")
-                                                        || end_name
-                                                            .eq_ignore_ascii_case("ol")
-                                                    {
-                                                        return false;
-                                                    }
-                                                    walk.update(&end_probe);
-                                                    continue;
+                                                    return false;
                                                 }
+                                                walk.update(&end_probe);
+                                            } else {
+                                                walk.step_to_remaining(0);
                                             }
-                                            walk.step_to_remaining(0);
                                         }
                                     },
                                 );

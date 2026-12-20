@@ -81,3 +81,8 @@ class AgentTextTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProtectionProbe(unittest.TestCase):
+    def test_disposable_branch_failure(self):
+        self.fail("Intentional A1 demonstration failure. Close this PR without merging.")

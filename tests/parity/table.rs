@@ -3595,3 +3595,259 @@ fn wikidot_trailing_gap_blank_line_start_yields_leading_break() {
         "{rendered}"
     );
 }
+
+#[test]
+fn wikidot_email_placeholder_counter_tableadv() {
+    let page_info = page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let counter = |source: &str| {
+        let mut source = source.to_owned();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        let start = html.find('#').expect("email placeholder") + 1;
+        let rest = &html[start..];
+        let first = rest.find('\u{fffd}').expect("opening fffd") + "\u{fffd}".len();
+        let digits = &rest[first..];
+        let second = digits.find('\u{fffd}').expect("closing fffd");
+        let reversed: String = digits[..second].chars().rev().collect();
+        reversed.parse::<usize>().expect("numeric token index")
+    };
+
+    let cases: &[(&str, &str, usize)] = &[
+        (
+            "basic",
+            "[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[cell]]b[[/cell]]\n[[/row]]\n[[/table]]\n\n[reader@example.org [[$x$]]]",
+            11,
+        ),
+        (
+            "hcell_attrs",
+            "[[table class=\"t\"]]\n[[row style=\"color:red\"]]\n[[hcell colspan=\"2\"]]h[[/hcell]]\n[[/row]]\n[[/table]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "multi_para_cell",
+            "[[table]]\n[[row]]\n[[cell]]\na\n\nb\n[[/cell]]\n[[/row]]\n[[/table]]\n\n[reader@example.org [[$x$]]]",
+            13,
+        ),
+        (
+            "adjacent_tables",
+            "[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\n[[table]]\n[[row]]\n[[cell]]b[[/cell]]\n[[/row]]\n[[/table]]\n\n[reader@example.org [[$x$]]]",
+            15,
+        ),
+        (
+            "nested_and_lit",
+            "[[table]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]n[[/cell]]\n[[/row]]\n[[/table]]\n[[/cell]]\n[[/row]]\n[[/table]]\n[[table]]\n[[row]]\n[[cell]]bad\n\n[reader@example.org [[$x$]]]",
+            19,
+        ),
+        (
+            "nested_demote",
+            "[[table]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]n[[/cell]]\n[[/row]]\n[[/table]]\n[[/table]]\n[[/cell]]\n[[/row]]\n[[/table]]\n\n[reader@example.org [[$x$]]]",
+            17,
+        ),
+        (
+            "nested_swallow_row",
+            "[[table]]\n[[row]]\n[[cell]]a[[row]]oops[[table]]\n[[row]]\n[[cell]]n[[/cell]]\n[[/row]]\n[[/table]]b[[/cell]]\n[[/row]]\n[[/table]]\n\n[reader@example.org [[$x$]]]",
+            19,
+        ),
+        (
+            "bq_table",
+            "> [[table]]\n> [[row]]\n> [[cell]]a[[/cell]]\n> [[/row]]\n> [[/table]]\n\n[reader@example.org [[$x$]]]",
+            11,
+        ),
+        (
+            "prot_table",
+            "@@[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]@@\n\n[reader@example.org [[$x$]]]",
+            13,
+        ),
+        (
+            "bad_heads",
+            "[[tablex]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\n[[table]]\n[[rowx]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\n\n[reader@example.org [[$x$]]]",
+            14,
+        ),
+        (
+            "unclosed_cell_row",
+            "[[table]]\n[[row]]\n[[cell]]a[[/row]]\n[[/table]]\n[[table]]\n[[row]]\n[[cell]]b[[/cell]]\n[[/table]]\n\n[reader@example.org [[$x$]]]",
+            12,
+        ),
+        (
+            "outer_nl",
+            "before\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\nafter\n\n[reader@example.org [[$x$]]]",
+            13,
+        ),
+        (
+            "inline_wrap",
+            "before[[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]]after\n\n[reader@example.org [[$x$]]]",
+            13,
+        ),
+        (
+            "unmatched_cell_close",
+            "[[table]]\n[[row]]\n[[cell]]a[[/hcell]][[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "nested_no_close_backtrack",
+            "[[table]]\n[[row]]\n[[cell]][[table]][[row]][[cell]]n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "table_open_no_row",
+            "[[table]]no row[[/table]]\n\n[reader@example.org [[$x$]]]",
+            5,
+        ),
+        (
+            "table_eof_after_sub",
+            "[[table]][[row]][[cell]][[table]][[row]][[cell]]n[[/cell]][[/row]][[/table]][[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            15,
+        ),
+        (
+            "table_in_math",
+            "[[math]]\n[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\n[[/math]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "row_bad_cell",
+            "[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[row]]text[[/row]]\n[[row]]\n[[cell]]b[[/cell]]\n[[/row]]\n[[/table]]\n\n[reader@example.org [[$x$]]]",
+            13,
+        ),
+        (
+            "cell_no_close_in_row",
+            "[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[cell]]b\n[[/row]]\n[[/table]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "table_attr_no_rb",
+            "[[table class=\"x\"]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "case_insensitive_end",
+            "[[TABLE]]\n[[ROW]]\n[[HCELL]]a[[/HCELL]]\n[[/ROW]]\n[[/TABLE]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "trailing_eof_table",
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]]\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "prot_cell_close",
+            "[[table]][[row]][[cell]]@@[[/cell]]@@[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "prot_table_close",
+            "[[table]][[row]][[cell]]@@[[/table]]@@[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "prot_row_open",
+            "[[table]]@@[[row]]@@[[row]][[cell]]a[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            6,
+        ),
+        (
+            "row_whitespace_prefix",
+            "[[table]]\n  [[row]]\n  [[cell]]a[[/cell]]\n  [[/row]]\n[[/table]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "nested_table_no_close",
+            "[[table]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]x\n[[/cell]]\n[[/row]]\n[[/table]]\n\n[reader@example.org [[$x$]]]",
+            11,
+        ),
+        (
+            "cell_bracket_skip",
+            "[[table]][[row]][[cell]]a[[b]]c[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "row_slash_skip",
+            "[[table]][[row]][[cell]]a[[/b]]c[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "cell_no_slash_row",
+            "[[table]][[row]][[cell]]a[[/cell]]x[[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            5,
+        ),
+        (
+            "table_open_no_close_tag",
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]]\n\n[reader@example.org [[$x$]]]",
+            5,
+        ),
+        (
+            "table_head_ws_after",
+            "[[table ]] [[row ]] [[cell ]]a[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "tag_end_no_rb",
+            "[[table]][[row]][[cell x[[/table]]\n\n[reader@example.org [[$x$]]]",
+            5,
+        ),
+        (
+            "row_no_cell_open",
+            "[[table]][[row]]x[[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            5,
+        ),
+        (
+            "cell_ws_gap",
+            "[[table]][[row]][[cell]]a[[/cell]]  [[cell]]b[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            11,
+        ),
+        (
+            "row_bad_mid",
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]][[rowx]][[row]][[cell]]b[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            13,
+        ),
+        (
+            "row_eats_close",
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]][[row x[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "memo_body_hit",
+            "[[table]][[row]][[cell]][[table]][[row]][[cell]]n[[/cell]][[/row]][[/table]][[table]][[row]][[cell]]m[[/cell]][[/row]][[/table]][[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            21,
+        ),
+        (
+            "memo_body_fail",
+            "[[table]][[row]][[cell]][[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]]  [[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            17,
+        ),
+        (
+            "memo_body_nested",
+            "[[table]][[row]][[cell]][[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]][[table]][[row]][[cell]][[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            17,
+        ),
+        (
+            "memo_body_two_outer",
+            "[[table]][[row]][[cell]][[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]][[row]][[cell]]b\n\n[[table]][[row]][[cell]]c[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            19,
+        ),
+        (
+            "email_before_eof_nested",
+            "[reader@example.org [[$x$]]]\n\n[[table]][[row]][[cell]][[table]][[row]][[cell]]n[[/cell]][[/row]][[/table]]",
+            9,
+        ),
+        (
+            "email_before_eof_simple",
+            "[reader@example.org [[$x$]]]\n\n[[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]]",
+            9,
+        ),
+        (
+            "eof_tag_no_rb",
+            "[reader@example.org [[$x$]]]\n[[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]]\n[[table]][[row]][[cell x",
+            11,
+        ),
+        (
+            "cell_eats_last_close",
+            "[[table]][[row]][[cell]]a[[/cell]][[cell x[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+    ];
+    for &(id, source, expected) in cases {
+        assert_eq!(counter(source), expected, "case {id}");
+    }
+}

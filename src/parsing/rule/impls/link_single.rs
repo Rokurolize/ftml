@@ -1323,6 +1323,422 @@ fn rewrite_note(buf: &mut RewriteBuf) -> usize {
     total
 }
 
+fn is_php_ws(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'\x0b' | b'\x0c')
+}
+
+fn trim_php_ws(bytes: &[u8], mut lo: usize, mut hi: usize) -> (usize, usize) {
+    while lo < hi && is_php_ws(bytes[lo]) {
+        lo += 1;
+    }
+    while hi > lo && is_php_ws(bytes[hi - 1]) {
+        hi -= 1;
+    }
+    (lo, hi)
+}
+
+fn skip_php_ws(bytes: &[u8], mut pos: usize, end: usize) -> usize {
+    while pos < end && is_php_ws(bytes[pos]) {
+        pos += 1;
+    }
+    pos
+}
+
+fn tableadv_tag_end(
+    bytes: &[u8],
+    flags: &[u8],
+    pos: usize,
+    end: usize,
+    name: &[u8],
+) -> Option<usize> {
+    let tag_end = pos + 2 + name.len();
+    if tag_end + 2 > end
+        || (flags[pos] & FLAG_PROT) != 0
+        || &bytes[pos..pos + 2] != b"[["
+        || !bytes[pos + 2..tag_end].eq_ignore_ascii_case(name)
+    {
+        return None;
+    }
+    if &bytes[tag_end..tag_end + 2] == b"]]" {
+        return Some(tag_end + 2);
+    }
+    if !is_php_ws(bytes[tag_end]) {
+        return None;
+    }
+    let mut i = tag_end + 1;
+    while i + 1 < end {
+        if bytes[i] == b']' {
+            return (bytes[i + 1] == b']').then_some(i + 2);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn tableadv_cell_open_end(
+    bytes: &[u8],
+    flags: &[u8],
+    pos: usize,
+    end: usize,
+) -> Option<usize> {
+    tableadv_tag_end(bytes, flags, pos, end, b"hcell")
+        .or_else(|| tableadv_tag_end(bytes, flags, pos, end, b"cell"))
+}
+
+fn tableadv_cell_close_end(
+    bytes: &[u8],
+    flags: &[u8],
+    pos: usize,
+    end: usize,
+) -> Option<usize> {
+    if (flags[pos] & FLAG_PROT) != 0 {
+        return None;
+    }
+    if pos + 9 <= end && bytes[pos..pos + 9].eq_ignore_ascii_case(b"[[/cell]]") {
+        Some(pos + 9)
+    } else if pos + 10 <= end && bytes[pos..pos + 10].eq_ignore_ascii_case(b"[[/hcell]]")
+    {
+        Some(pos + 10)
+    } else {
+        None
+    }
+}
+
+fn tableadv_open_match(
+    bytes: &[u8],
+    flags: &[u8],
+    pos: usize,
+    end: usize,
+) -> Option<(usize, usize)> {
+    if pos + 9 > end
+        || (flags[pos] & FLAG_PROT) != 0
+        || !bytes[pos..pos + 7].eq_ignore_ascii_case(b"[[table")
+    {
+        return None;
+    }
+    let after_name = pos + 7;
+    let has_attr = is_php_ws(bytes[after_name]);
+    if !has_attr && &bytes[after_name..after_name + 2] != b"]]" {
+        return None;
+    }
+    let mut scan = after_name;
+    while let Some(rb_rel) = find_bytes(&bytes[scan..end], b"]]") {
+        let open_end = scan + rb_rel + 2;
+        let row_pos = skip_php_ws(bytes, open_end, end);
+        if let Some(row_end) = tableadv_tag_end(bytes, flags, row_pos, end, b"row")
+            && let Some(cell_end) = tableadv_cell_open_end(
+                bytes,
+                flags,
+                skip_php_ws(bytes, row_end, end),
+                end,
+            )
+        {
+            return Some((open_end, cell_end));
+        }
+        if !has_attr {
+            break;
+        }
+        scan = open_end;
+    }
+    None
+}
+
+fn tableadv_close_match(
+    bytes: &[u8],
+    flags: &[u8],
+    pos: usize,
+    end: usize,
+) -> Option<(usize, usize)> {
+    let after_cell = tableadv_cell_close_end(bytes, flags, pos, end)?;
+    let row_pos = skip_php_ws(bytes, after_cell, end);
+    if row_pos + 8 > end
+        || (flags[row_pos] & FLAG_PROT) != 0
+        || !bytes[row_pos..row_pos + 8].eq_ignore_ascii_case(b"[[/row]]")
+    {
+        return None;
+    }
+    let tbl_pos = skip_php_ws(bytes, row_pos + 8, end);
+    if tbl_pos + 10 > end
+        || (flags[tbl_pos] & FLAG_PROT) != 0
+        || !bytes[tbl_pos..tbl_pos + 10].eq_ignore_ascii_case(b"[[/table]]")
+    {
+        return None;
+    }
+    Some((tbl_pos, tbl_pos + 10))
+}
+
+type TableadvMemo =
+    std::collections::HashMap<(usize, bool), Option<(usize, usize, usize)>>;
+
+fn tableadv_scan_block(
+    bytes: &[u8],
+    flags: &[u8],
+    pos: usize,
+    end: usize,
+    memo: &mut TableadvMemo,
+) -> Option<(usize, usize, usize)> {
+    if let Some(&cached) = memo.get(&(pos, true)) {
+        return cached;
+    }
+    crate::work::record_work(1);
+    let (open_end, body_start) = tableadv_open_match(bytes, flags, pos, end)?;
+    if find_ascii_ci(&bytes[body_start..end], b"[[/table]]").is_none() {
+        memo.insert((pos, true), None);
+        return None;
+    }
+    let found = tableadv_scan_body(bytes, flags, body_start, end, memo)
+        .map(|(_, close_start, close_end)| (open_end, close_start, close_end));
+    memo.insert((pos, true), found);
+    found
+}
+
+fn tableadv_scan_body(
+    bytes: &[u8],
+    flags: &[u8],
+    start: usize,
+    end: usize,
+    memo: &mut TableadvMemo,
+) -> Option<(usize, usize, usize)> {
+    if start >= end {
+        return None;
+    }
+    if let Some(&cached) = memo.get(&(start, false)) {
+        return cached;
+    }
+    let mut pos = start;
+    let mut visited = Vec::new();
+    let found = loop {
+        crate::work::record_work(1);
+        if pos != start
+            && let Some(&cached) = memo.get(&(pos, false))
+        {
+            break cached;
+        }
+        visited.push((pos, false));
+        if let Some((tbl_pos, tbl_end)) = tableadv_close_match(bytes, flags, pos, end) {
+            break Some((0, tbl_pos, tbl_end));
+        }
+        if pos + 7 <= end
+            && bytes[pos..pos + 7].eq_ignore_ascii_case(b"[[table")
+            && let Some((_, _, sub_end)) =
+                tableadv_scan_block(bytes, flags, pos, end, memo)
+            && let Some(rest) = tableadv_scan_body(bytes, flags, sub_end, end, memo)
+        {
+            break Some(rest);
+        }
+        match bytes
+            .get(pos + 1..end)
+            .and_then(|tail| find_bytes(tail, b"[["))
+        {
+            Some(rel) => pos = pos + 1 + rel,
+            None => break None,
+        }
+    };
+    for key in visited {
+        memo.insert(key, found);
+    }
+    found
+}
+
+fn tableadv_rewrite_cells(
+    buf: &RewriteBuf,
+    start: usize,
+    end: usize,
+) -> (RewriteBuf, usize) {
+    let bytes = buf.cur.as_bytes();
+    let mut out = RewriteBuf {
+        cur: String::with_capacity(end - start + 16),
+        orig: Vec::with_capacity(end - start + 16),
+        flags: Vec::with_capacity(end - start + 16),
+    };
+    let mut total = 0usize;
+    let mut last = start;
+    let mut pos = start;
+    while pos < end {
+        let Some(rel) = find_bytes(&bytes[pos..end], b"[[") else {
+            break;
+        };
+        let cand = pos + rel;
+        let Some(open_end) = tableadv_cell_open_end(bytes, &buf.flags, cand, end) else {
+            pos = cand + 1;
+            continue;
+        };
+        let mut close_scan = open_end;
+        let mut close = None;
+        while let Some(crel) = find_bytes(&bytes[close_scan..end], b"[[/") {
+            let cp = close_scan + crel;
+            if let Some(ce) = tableadv_cell_close_end(bytes, &buf.flags, cp, end) {
+                close = Some((cp, ce));
+                break;
+            }
+            close_scan = cp + 1;
+        }
+        let Some((close_start, mut close_end)) = close else {
+            pos = cand + 1;
+            continue;
+        };
+        if close_end < end && bytes[close_end] == b'\n' {
+            close_end += 1;
+        }
+        let mut match_start = cand;
+        while match_start > last && is_php_ws(bytes[match_start - 1]) {
+            match_start -= 1;
+        }
+        out.push_slice(buf, last, match_start);
+        out.push_boundary();
+        if find_bytes(&bytes[open_end..close_start], b"\n\n").is_some() {
+            out.push_newlines(2);
+            out.push_slice(buf, open_end, close_start);
+            out.push_newlines(2);
+        } else {
+            let (lo, hi) = trim_php_ws(bytes, open_end, close_start);
+            out.push_slice(buf, lo, hi);
+        }
+        out.push_boundary();
+        total += 2;
+        last = close_end;
+        pos = close_end;
+    }
+    out.push_slice(buf, last, end);
+    (out, total)
+}
+
+fn tableadv_row_match(
+    bytes: &[u8],
+    flags: &[u8],
+    cand: usize,
+    end: usize,
+) -> Option<(usize, usize, usize)> {
+    let row_open_end = tableadv_tag_end(bytes, flags, cand, end, b"row")?;
+    let cell_start = skip_php_ws(bytes, row_open_end, end);
+    tableadv_cell_open_end(bytes, flags, cell_start, end)?;
+    let mut close_scan = cell_start;
+    loop {
+        let crel = find_bytes(&bytes[close_scan..end], b"[[/")?;
+        let cp = close_scan + crel;
+        if let Some(after_cell) = tableadv_cell_close_end(bytes, flags, cp, end) {
+            let rp = skip_php_ws(bytes, after_cell, end);
+            if rp + 8 <= end
+                && (flags[rp] & FLAG_PROT) == 0
+                && bytes[rp..rp + 8].eq_ignore_ascii_case(b"[[/row]]")
+            {
+                return Some((cell_start, rp, rp + 8));
+            }
+        }
+        close_scan = cp + 1;
+    }
+}
+
+fn tableadv_rewrite_rows(buf: &RewriteBuf) -> (RewriteBuf, usize) {
+    let bytes = buf.cur.as_bytes();
+    let end = bytes.len();
+    let mut out = buf.empty_like(16);
+    let mut total = 0usize;
+    let mut last = 0usize;
+    let mut pos = 0usize;
+    while pos < end {
+        let Some(rel) = find_ascii_ci(&bytes[pos..end], b"[[row") else {
+            break;
+        };
+        let cand = pos + rel;
+        let Some((cell_start, row_close_start, mut row_close_end)) =
+            tableadv_row_match(bytes, &buf.flags, cand, end)
+        else {
+            pos = cand + 1;
+            continue;
+        };
+        if row_close_end < end && bytes[row_close_end] == b'\n' {
+            row_close_end += 1;
+        }
+        let mut match_start = cand;
+        while match_start > last && is_php_ws(bytes[match_start - 1]) {
+            match_start -= 1;
+        }
+        let (cells_lo, cells_hi) = trim_php_ws(bytes, cell_start, row_close_start);
+        let (cells_buf, cells_total) = tableadv_rewrite_cells(buf, cells_lo, cells_hi);
+        out.push_slice(buf, last, match_start);
+        out.push_boundary();
+        out.push_slice(&cells_buf, 0, cells_buf.cur.len());
+        out.push_boundary();
+        total += 2 + cells_total;
+        last = row_close_end;
+        pos = row_close_end;
+    }
+    out.push_slice(buf, last, end);
+    (out, total)
+}
+
+fn tableadv_rewrite_tables(
+    buf: &RewriteBuf,
+    start: usize,
+    end: usize,
+    inside: bool,
+) -> (RewriteBuf, usize) {
+    let bytes = buf.cur.as_bytes();
+    let mut memo = TableadvMemo::new();
+    let mut out = RewriteBuf {
+        cur: String::with_capacity(end - start + 16),
+        orig: Vec::with_capacity(end - start + 16),
+        flags: Vec::with_capacity(end - start + 16),
+    };
+    let mut total = 0usize;
+    let mut last = start;
+    let mut pos = start;
+    while pos < end {
+        let Some(rel) = find_ascii_ci(&bytes[pos..end], b"[[table") else {
+            break;
+        };
+        let cand = pos + rel;
+        let Some((open_end, close_start, close_end)) =
+            tableadv_scan_block(bytes, &buf.flags, cand, end, &mut memo)
+        else {
+            pos = cand + 1;
+            continue;
+        };
+        let (inner_lo, inner_hi) = trim_php_ws(bytes, open_end, close_start);
+        let (nested, nested_total) =
+            tableadv_rewrite_tables(buf, inner_lo, inner_hi, true);
+        let (rows, rows_total) = tableadv_rewrite_rows(&nested);
+        out.push_slice(buf, last, cand);
+        if inside {
+            out.push_newlines(2);
+        } else if cand > start && bytes[cand - 1] == b'\n' {
+            out.push_newlines(1);
+        } else if cand > start {
+            out.push_newlines(2);
+        }
+        out.push_boundary();
+        out.push_slice(&rows, 0, rows.cur.len());
+        out.push_boundary();
+        if inside {
+            out.push_newlines(2);
+        } else if close_end < end && bytes[close_end] == b'\n' {
+            out.push_newlines(1);
+        } else if close_end < end {
+            out.push_newlines(2);
+        }
+        total += 2 + nested_total + rows_total;
+        last = close_end;
+        pos = close_end;
+    }
+    out.push_slice(buf, last, end);
+    (out, total)
+}
+
+fn rewrite_tableadv(buf: &mut RewriteBuf) -> usize {
+    if find_ascii_ci(buf.cur.as_bytes(), b"[[table").is_none()
+        || find_ascii_ci(buf.cur.as_bytes(), b"[[/table]]").is_none()
+    {
+        return 0;
+    }
+    let (out, total) = tableadv_rewrite_tables(buf, 0, buf.cur.len(), false);
+    if total == 0 {
+        return 0;
+    }
+    *buf = out;
+    total
+}
+
 fn divalign_opener_at(bytes: &[u8], flags: &[u8], pos: usize) -> Option<(u8, usize)> {
     if pos + 6 > bytes.len() || bytes[pos] != b'[' || bytes[pos + 1] != b'[' {
         return None;
@@ -1431,6 +1847,16 @@ fn divalign_find_body(
     found
 }
 
+fn is_blockquote_pre_rule_line(rest: &[u8]) -> bool {
+    matches!(rest, b"[[=]]" | b"[[<]]" | b"[[>]]" | b"[[==]]")
+        || (rest.len() >= 7 && rest[..7].eq_ignore_ascii_case(b"[[table"))
+        || (rest.len() >= 5 && rest[..5].eq_ignore_ascii_case(b"[[row"))
+        || (rest.len() >= 6 && rest[..6].eq_ignore_ascii_case(b"[[cell"))
+        || (rest.len() >= 7 && rest[..7].eq_ignore_ascii_case(b"[[hcell"))
+        || rest.eq_ignore_ascii_case(b"[[/table]]")
+        || rest.eq_ignore_ascii_case(b"[[/row]]")
+}
+
 fn rewrite_blockquotes_for_divalign(buf: &mut RewriteBuf) -> usize {
     let bytes = buf.cur.as_bytes();
     let mut needs = false;
@@ -1443,10 +1869,7 @@ fn rewrite_blockquotes_for_divalign(buf: &mut RewriteBuf) -> usize {
             let depth = line.iter().take_while(|&&b| b == b'>').count();
             if depth > 0
                 && line.get(depth) == Some(&b' ')
-                && matches!(
-                    &line[depth + 1..],
-                    b"[[=]]" | b"[[<]]" | b"[[>]]" | b"[[==]]"
-                )
+                && is_blockquote_pre_rule_line(&line[depth + 1..])
             {
                 needs = true;
                 break;
@@ -1482,10 +1905,7 @@ fn rewrite_blockquotes_for_divalign(buf: &mut RewriteBuf) -> usize {
             if line.get(depth) != Some(&b' ') {
                 break;
             }
-            if matches!(
-                &line[depth + 1..],
-                b"[[=]]" | b"[[<]]" | b"[[>]]" | b"[[==]]"
-            ) {
+            if is_blockquote_pre_rule_line(&line[depth + 1..]) {
                 run_has_divalign = true;
             }
             let next = line_end + usize::from(line_end < bytes.len());
@@ -2206,6 +2626,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             || find_ascii_ci(src_bytes, b"[[div").is_some()
             || find_ascii_ci(src_bytes, b"[[collapsible").is_some()
             || find_ascii_ci(src_bytes, b"[[note]]\n").is_some()
+            || find_ascii_ci(src_bytes, b"[[table").is_some()
             || self.source.contains("[[=]]")
             || self.source.contains("[[<]]")
             || self.source.contains("[[>]]")
@@ -2221,6 +2642,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         pre_list_block_total += rewrite_divalign(&mut buf);
         pre_list_block_total += rewrite_collapsible(&mut buf);
         pre_list_block_total += rewrite_note(&mut buf);
+        pre_list_block_total += rewrite_tableadv(&mut buf);
         if pre_list_block_total == 0 && blockquote_total == 0 {
             return None;
         }

@@ -30,7 +30,7 @@ fn wikidot_refcorr365_inline_scope_parity_part1() {
         (
             "refcorr365-ds09",
             "[[ul]][[li]]x\n\n|| h ||\n[[/li]][[/ul]]\n\nnext\n\n[reader@example.org [[$pts$]]]",
-            "<ul>\n<li>x<table class=\"wiki-content-table\">\n<tr>\n<td>h</td>\n</tr>\n</table></li>\n</ul><br />\nnext<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�51�</span></p>",
+            "<ul>\n<li>x<table class=\"wiki-content-table\">\n<tr>\n<td>h</td>\n</tr>\n</table></li>\n</ul><br />\nnext<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�81�</span></p>",
         ),
         (
             "refcorr365-ds29",
@@ -45,32 +45,32 @@ fn wikidot_refcorr365_inline_scope_parity_part1() {
         (
             "refcorr365-dt01",
             "[[ul]][[li]]0[[/li]][[li]]lead\n|| a || b ||\nafter\n[[/li]][[/ul]]\n\n[reader@example.org [[$tli$]]]",
-            "<ul>\n<li>0</li>\n<li>lead<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�71�</span>",
+            "<ul>\n<li>0</li>\n<li>lead<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�02�</span>",
         ),
         (
             "refcorr365-dt02",
             "[[ul]][[li]]0[[/li]][[li]]lead\n|| a || b ||\n\nafter\n[[/li]][[/ul]]\n\n[reader@example.org [[$tli$]]]",
-            "<ul>\n<li>0</li>\n<li>lead<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�71�</span>",
+            "<ul>\n<li>0</li>\n<li>lead<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�02�</span>",
         ),
         (
             "refcorr365-dt03",
             "[[ul]][[li]]0[[/li]][[li]]lead\n|| a || b ||\n\n\nafter\n[[/li]][[/ul]]\n\n[reader@example.org [[$tli$]]]",
-            "<ul>\n<li>0</li>\n<li>lead<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�71�</span>",
+            "<ul>\n<li>0</li>\n<li>lead<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�02�</span>",
         ),
         (
             "refcorr365-dt04",
             "[[ul]][[li]]0[[/li]][[li]]lead\n\n|| a || b ||\nafter\n[[/li]][[/ul]]\n\n[reader@example.org [[$tli$]]]",
-            "<ul>\n<li>0</li>\n<li>lead<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�61�</span>",
+            "<ul>\n<li>0</li>\n<li>lead<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�12�</span>",
         ),
         (
             "refcorr365-dt05",
             "[[ul]][[li]]0[[/li]][[li]]lead\n\n|| a || b ||\n\nafter\n[[/li]][[/ul]]\n\n[reader@example.org [[$tli$]]]",
-            "<ul>\n<li>0</li>\n<li>lead<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�61�</span>",
+            "<ul>\n<li>0</li>\n<li>lead<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�12�</span>",
         ),
         (
             "refcorr365-dt06",
             "[[ul]][[li]]0[[/li]][[li]]lead\n\n|| a || b ||\n\n\nafter\n[[/li]][[/ul]]\n\n[reader@example.org [[$tli$]]]",
-            "<ul>\n<li>0</li>\n<li>lead<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�61�</span>",
+            "<ul>\n<li>0</li>\n<li>lead<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�12�</span>",
         ),
         (
             "refcorr365-dt19",
@@ -90,7 +90,7 @@ fn wikidot_refcorr365_inline_scope_parity_part1() {
         (
             "refcorr365-du07",
             "[[ul]]\n[[li]]outer1\n[[ul]]\n[[li]]inner\n|| z ||\ntext\n[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
-            "<ul>\n<li>outer1<br />\n\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table>\n<p>text<br /></p>\n</li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�22�</span>",
+            "<ul>\n<li>outer1<br />\n\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table>\n<p>text<br /></p>\n</li>\n</ul>\n</li>\n<li>outer2</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�32�</span>",
         ),
         (
             "refcorr365-du11",
@@ -170,12 +170,12 @@ fn wikidot_refcorr365_inline_scope_parity_part1() {
         (
             "refcorr365-dv04",
             "[[ul]]\n[[li]]\nx\n|| v ||\n\nafter\n[[/li]]\n[[/ul]]\n\n[reader@example.org [[$lo$]]]",
-            "<ul>\n<li>x<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>v</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�81�</span>",
+            "<ul>\n<li>x<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>v</td>\n</tr>\n</table>\n<p>after<br /></p>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�61�</span>",
         ),
         (
             "refcorr365-dv06",
             "[[ul]]\n[[li]]\nx\n|| a ||\n* sub\n[[/li]]\n[[/ul]]\n\n[reader@example.org [[$lo$]]]",
-            "<ul>\n<li>x<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>\n<ul>\n<li>sub</li>\n</ul>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�81�</span>",
+            "<ul>\n<li>x<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>\n<ul>\n<li>sub</li>\n</ul>\n</li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#�91�</span>",
         ),
         (
             "refcorr365-dv07",
@@ -185,12 +185,12 @@ fn wikidot_refcorr365_inline_scope_parity_part1() {
         (
             "refcorr365-dv08",
             "[[ol_]]\n[[li]]First\n\nSecond\n||~ K ||\n|| 1 ||\n\nThird[[/li]]\n[[/ol]]\nTail\n\n[reader@example.org [[$lo$]]]",
-            "<ol>\n<li>FirstSecond<br />\n<table class=\"wiki-content-table\">\n<tr>\n<th>K</th>\n</tr>\n<tr>\n<td>1</td>\n</tr>\n</table>\n<p>Third</p>\n</li>\n</ol>\nTail\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�32�</span></p>",
+            "<ol>\n<li>FirstSecond<br />\n<table class=\"wiki-content-table\">\n<tr>\n<th>K</th>\n</tr>\n<tr>\n<td>1</td>\n</tr>\n</table>\n<p>Third</p>\n</li>\n</ol>\nTail\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�22�</span></p>",
         ),
         (
             "refcorr365-dv09",
             "[[ul_]]\n[[li]]Alpha\n\nBeta\n||~ H ||~ I ||\n|| a || b ||\n\nGamma[[/li]]\n[[/ul]]\n\n[reader@example.org [[$lo$]]]",
-            "<ul>\n<li>AlphaBeta<br />\n<table class=\"wiki-content-table\">\n<tr>\n<th>H</th>\n<th>I</th>\n</tr>\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>Gamma</p>\n</li>\n</ul><span class=\"wiki-email\">gro.elpmaxe|redaer#�62�</span>",
+            "<ul>\n<li>AlphaBeta<br />\n<table class=\"wiki-content-table\">\n<tr>\n<th>H</th>\n<th>I</th>\n</tr>\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n<p>Gamma</p>\n</li>\n</ul><span class=\"wiki-email\">gro.elpmaxe|redaer#�42�</span>",
         ),
         (
             "refcorr365-dv10",

@@ -34,6 +34,13 @@ EXECUTABLE_EXTENSIONS = {
 EXCEPTION_KINDS = {"declarative", "generated", "non-executable", "target-gated"}
 UNINSTRUMENTABLE_KINDS = {"generated", "target-gated"}
 DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
+RUST_VISIBILITY = r"(?:pub(?:\s*\(\s*[\w:\s]+\))?\s+)?"
+RUST_MODULE = RUST_VISIBILITY + r"mod\s+(?:r#)?\w+\s*"
+RUST_DECLARATION = re.compile(
+    r"\s+|//[^\n]*|/\*(?:[^*/]|/(?!\*)|\*(?!/))*\*/|"
+    rf"{RUST_VISIBILITY}use\b[\w\s:#{{}},*]+;|{RUST_MODULE};|"
+    rf"(?P<open_module>{RUST_MODULE}\{{)|(?P<close_module>\}})"
+)
 
 
 class FileCoverage:
@@ -314,6 +321,26 @@ def validate_lane(lane, repo_root, repo_root_posix, validation, freshness, chang
     return summary
 
 
+def is_rust_declaration_only(path):
+    try:
+        source = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    offset = depth = 0
+    while offset < len(source):
+        item = RUST_DECLARATION.match(source, offset)
+        if item is None:
+            return False
+        if item.lastgroup == "open_module":
+            depth += 1
+        elif item.lastgroup == "close_module":
+            depth -= 1
+            if depth < 0:
+                return False
+        offset = item.end()
+    return depth == 0
+
+
 def reconcile_changed(lane, report_files, changed_files, repo_root, validation, summary):
     summary["changed_checked"] = 0
     summary["changed_test_only"] = 0
@@ -345,7 +372,8 @@ def reconcile_changed(lane, report_files, changed_files, repo_root, validation, 
         summary["changed_checked"] += 1
         if any(candidate in report_files for candidate in report_path_candidates(normalized, declared_prefixes)):
             continue
-        if not (repo_root / normalized).is_file():
+        source = repo_root / normalized
+        if not source.is_file():
             summary["changed_deleted"] += 1
             continue
         exception = matching_exception(exceptions, normalized)
@@ -362,6 +390,17 @@ def reconcile_changed(lane, report_files, changed_files, repo_root, validation, 
                     "exception-covers-executable",
                     f"lane {lane['name']}: exception {exception['glob']} cannot excuse executable source {normalized}; only a scoped generated or target-gated exception (literal path segments with an optional trailing **) can excuse an uninstrumentable file",
                 )
+                continue
+            if (
+                lane.get("allow_rust_declaration_only", False)
+                and source.suffix == ".rs"
+                and is_rust_declaration_only(source)
+            ):
+                summary["changed_excepted"].append({
+                    "path": normalized,
+                    "kind": "declaration-only",
+                    "reason": "Rust source contains only imports, module declarations, or comments.",
+                })
                 continue
             summary["changed_unmapped"].append(normalized)
             validation.error(
@@ -407,6 +446,9 @@ def load_config(path, validation):
             return None
         if "changed_path_prefixes" in lane and not isinstance(lane["changed_path_prefixes"], list):
             validation.error("invalid-config", f"lane {lane['name']}: changed_path_prefixes must be a list of path prefixes")
+            return None
+        if not isinstance(lane.get("allow_rust_declaration_only", False), bool):
+            validation.error("invalid-config", f"lane {lane['name']}: allow_rust_declaration_only must be a boolean")
             return None
     return config
 

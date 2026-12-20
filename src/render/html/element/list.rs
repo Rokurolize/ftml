@@ -23,6 +23,7 @@ use super::math::{render_math_block, wikidot_math_number_will_render};
 use super::prelude::*;
 use crate::tree::{
     AttributeMap, Container, ContainerType, ListItem, ListType, PartialElement,
+    WIKIDOT_LIST_OPEN_ITEM_NO_NEWLINE, WikidotInternalFlags,
 };
 
 fn render_scope_math_pair(
@@ -193,9 +194,18 @@ pub fn render_list(
                                 element,
                                 Element::Image(image) if image.alignment.is_some()
                             );
+                            let quoted_definition_tail = matches!(
+                                element,
+                                Element::Container(container) if container.has_internal_flag(
+                                    WikidotInternalFlags::QUOTED_DEFLIST_TAIL_PARAGRAPH
+                                )
+                            );
                             if ctx.layout().legacy()
                                 && (nested_list
-                                    || (paragraph && !prev_was_aligned_image && !paragraph_after_table_list)
+                                    || (paragraph
+                                        && !prev_was_aligned_image
+                                        && !paragraph_after_table_list
+                                        && !quoted_definition_tail)
                                     || (aligned_image && !prev_was_paragraph))
                             {
                                 ctx.push_raw('\n');
@@ -213,7 +223,10 @@ pub fn render_list(
                         }
                     });
                   }
-                    if ctx.layout().legacy() && !omit_item_tail_newline {
+                    if ctx.layout().legacy()
+                        && !omit_item_tail_newline
+                        && !attributes.get().contains_key(WIKIDOT_LIST_OPEN_ITEM_NO_NEWLINE)
+                    {
                         ctx.push_raw('\n');
                     }
                 }

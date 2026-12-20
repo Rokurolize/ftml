@@ -253,4 +253,22 @@ pub fn render_list(
             }
         }
     });
+    drop(tag);
+    if unclosed
+        && ctx.layout().legacy()
+        && let Some(ListItem::Elements { elements, .. }) = list_items.last()
+        && let Some(Element::DefinitionList(definition)) = elements.last()
+        && let Some(item) = definition.last()
+        && let [
+            ..,
+            Element::List { .. },
+            Element::Text(separator),
+            Element::Email(_) | Element::EmailDescribed { .. } | Element::Raw(_),
+        ] = item.value_elements.as_slice()
+        && separator == "\n"
+    {
+        let buffer = ctx.buffer();
+        let end = buffer.trim_end_matches('\n').len();
+        buffer.truncate(end);
+    }
 }

@@ -5484,7 +5484,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         }
         let mut regions: Vec<ListRegion> = Vec::new();
         let mut stack: Vec<ListFrame> = Vec::new();
-        let mut blocks: Vec<(String, usize)> = Vec::new();
+        let mut blocks: Vec<(String, bool, usize)> = Vec::new();
         let mut block_ranges: Vec<(String, usize, usize)> = Vec::new();
         let mut i = 0usize;
         while i < tokens.len() {
@@ -5528,7 +5528,10 @@ impl<'t> WikidotTokenNumbering<'t> {
                                     end: usize::MAX,
                                     upper,
                                     scored: delim.scored,
-                                    in_block: !blocks.is_empty(),
+                                    in_block: blocks.iter().any(|(name, scored, _)| {
+                                        *scored
+                                            || !matches!(name.as_str(), "span" | "size")
+                                    }),
                                     modeled: false,
                                     parent,
                                     items: Vec::new(),
@@ -5575,7 +5578,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                                 })
                                 .unwrap_or(i);
                         } else {
-                            blocks.push((delim.name.clone(), idx));
+                            blocks.push((delim.name.clone(), delim.scored, idx));
                         }
                     }
                 }
@@ -5649,9 +5652,9 @@ impl<'t> WikidotTokenNumbering<'t> {
                                     .unwrap_or(i);
                             }
                         } else if let Some(pos) =
-                            blocks.iter().rposition(|(name, _)| name == &delim.name)
+                            blocks.iter().rposition(|(name, _, _)| name == &delim.name)
                         {
-                            let (name, start) = blocks[pos].clone();
+                            let (name, _, start) = blocks[pos].clone();
                             block_ranges.push((name, start, idx));
                             blocks.truncate(pos);
                         }
@@ -5660,7 +5663,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                 _ => {}
             }
         }
-        for (name, start) in blocks {
+        for (name, _, start) in blocks {
             block_ranges.push((name, start, tokens.len().saturating_sub(1)));
         }
         (regions, block_ranges)
@@ -6112,6 +6115,25 @@ impl<'t> WikidotTokenNumbering<'t> {
             ) {
                 self.mark_trail_block(lines, regions, region);
             }
+            for item in &region.items {
+                let item_lines: Vec<usize> = lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, line)| {
+                        line.end > item.opener_end + 1 && line.start < item.closer_start
+                    })
+                    .map(|(n, _)| n)
+                    .collect();
+                if self.charge_explicit_item_quotes_and_deflists(
+                    lines,
+                    regions,
+                    region,
+                    item,
+                    &item_lines,
+                ) {
+                    self.mark_trail_block(lines, regions, region);
+                }
+            }
             for item in &region.pseudo_items {
                 let item_lines: Vec<usize> = lines
                     .iter()
@@ -6165,6 +6187,244 @@ impl<'t> WikidotTokenNumbering<'t> {
                 pos = end.max(pos + 1);
             }
         }
+    }
+
+    fn charge_explicit_item_quotes_and_deflists(
+        &mut self,
+        lines: &[NumberingLine],
+        regions: &[ListRegion],
+        region: &ListRegion,
+        item: &ListRegionItem,
+        item_lines: &[usize],
+    ) -> bool {
+        let is_child_covered = |line: &NumberingLine| {
+            region.children.iter().any(|&child| {
+                line.start >= regions[child].start && line.start <= regions[child].end
+            })
+        };
+        let can_quote = |line: &NumberingLine| {
+            !is_child_covered(line)
+                && line.start > item.opener_end
+                && matches!(
+                    self.tokens[line.start - 1].token,
+                    Token::LineBreak | Token::ParagraphBreak
+                )
+        };
+        let first_non_empty = item_lines.iter().position(|&n| {
+            let line = &lines[n];
+            let content_start = line.start.max(item.opener_end + 1);
+            let content_end = line.break_idx.unwrap_or(line.end).min(item.closer_start);
+            if content_start >= content_end {
+                return false;
+            }
+            let s = self.tokens[content_start].span.start;
+            let e = self.tokens[content_end - 1].span.end;
+            !self.source[s..e].trim().is_empty()
+        });
+        let mut quoted_marks = vec![false; lines.len()];
+        let mut saw_raw_deflist = false;
+        let mut pos = 0usize;
+        while pos < item_lines.len() {
+            let n = item_lines[pos];
+            let line = &lines[n];
+            if is_child_covered(line) {
+                pos += 1;
+                continue;
+            }
+            let text = self.numbering_line_text_masked_expanded(line);
+            let quote = can_quote(line) && self.numbering_line_is_quote(line);
+            if quote {
+                let content = quoted_deflist_content(&text)
+                    .map(|(content, _)| content)
+                    .unwrap_or("");
+                if !content.starts_with(": ") {
+                    pos += 1;
+                    continue;
+                }
+                let mut group = vec![n];
+                let mut contents = vec![content.to_owned()];
+                let mut last_deflist = 0usize;
+                let group_depth = quote_line_depth(text.trim_start()).unwrap_or(0);
+                let mut j = pos + 1;
+                while j < item_lines.len() {
+                    if lines[item_lines[j - 1]]
+                        .break_idx
+                        .is_some_and(|b| self.tokens[b].token == Token::ParagraphBreak)
+                    {
+                        break;
+                    }
+                    let next_n = item_lines[j];
+                    let next = &lines[next_n];
+                    if !can_quote(next) || !self.numbering_line_is_quote(next) {
+                        break;
+                    }
+                    let next_text = self.numbering_line_text_masked_expanded(next);
+                    match quoted_deflist_content(&next_text) {
+                        Some((next_content, false)) if next_content.starts_with(": ") => {
+                            if quote_line_depth(next_text.trim_start())
+                                != Some(group_depth)
+                            {
+                                break;
+                            }
+                            group.push(next_n);
+                            contents.push(next_content.to_owned());
+                            last_deflist = group.len() - 1;
+                            j += 1;
+                        }
+                        Some((_, true)) => {
+                            group.push(next_n);
+                            contents.push(String::new());
+                            j += 1;
+                        }
+                        _ => break,
+                    }
+                }
+                group.truncate(last_deflist + 1);
+                contents.truncate(last_deflist + 1);
+                let breaks: Vec<Option<usize>> =
+                    group.iter().map(|&idx| lines[idx].break_idx).collect();
+                let (tokens, term_breaks) =
+                    deflist_block_tokens(&contents, &breaks, self.tokens);
+                self.deflist_total += tokens;
+                for b in term_breaks {
+                    self.block_newline[b] = true;
+                }
+                for &idx in &group {
+                    quoted_marks[idx] = true;
+                }
+                pos += group.len();
+            } else if text.starts_with(": ")
+                && first_non_empty.is_some_and(|first| pos > first)
+            {
+                let mut group = vec![n];
+                let mut j = pos + 1;
+                while j < item_lines.len() {
+                    let next_n = item_lines[j];
+                    let next = &lines[next_n];
+                    if is_child_covered(next) {
+                        break;
+                    }
+                    let next_text = self.numbering_line_text_masked_expanded(next);
+                    if next_text.starts_with(": ") {
+                        group.push(next_n);
+                        j += 1;
+                    } else {
+                        break;
+                    }
+                }
+                let contents: Vec<String> = group
+                    .iter()
+                    .map(|&idx| self.numbering_line_text_masked_expanded(&lines[idx]))
+                    .collect();
+                let breaks: Vec<Option<usize>> =
+                    group.iter().map(|&idx| lines[idx].break_idx).collect();
+                let (tokens, term_breaks) =
+                    deflist_block_tokens(&contents, &breaks, self.tokens);
+                self.deflist_total += tokens;
+                for b in term_breaks {
+                    self.block_newline[b] = true;
+                }
+                for (gpos, &idx) in group.iter().enumerate() {
+                    let defline = &lines[idx];
+                    let content_end =
+                        self.deflist_content_end(defline).min(item.closer_start);
+                    self.block_interior[defline.start..content_end].fill(true);
+                    self.quote_interior[defline.start..content_end].fill(true);
+                    if gpos == 0 {
+                        self.block_boundary[defline.start] = true;
+                    }
+                }
+                saw_raw_deflist = true;
+                pos = j;
+            } else {
+                pos += 1;
+            }
+        }
+        let mut prev_depth: Option<usize> = None;
+        let mut prev_break: Option<usize> = None;
+        let mut prev_is_deflist = false;
+        let mut quote_from_lead = false;
+        let mut opens = 0usize;
+        for (idx, &n) in item_lines.iter().enumerate() {
+            let line = &lines[n];
+            let is_quote = can_quote(line) && self.numbering_line_is_quote(line);
+            let split_before = is_quote
+                && prev_depth.is_some()
+                && lines[item_lines[idx - 1]]
+                    .break_idx
+                    .is_some_and(|b| self.tokens[b].token == Token::ParagraphBreak);
+            if !is_quote {
+                prev_depth = None;
+                prev_break = None;
+                prev_is_deflist = false;
+                quote_from_lead = false;
+                continue;
+            }
+            if split_before {
+                prev_depth = None;
+                prev_break = None;
+                prev_is_deflist = false;
+                quote_from_lead = false;
+            }
+            let text = self.numbering_line_text(line).trim_start();
+            let Some(depth) = quote_line_depth(text) else {
+                continue;
+            };
+            let is_deflist = quoted_marks[n];
+            let content_end = line.end.min(item.closer_start);
+            self.block_interior[line.start..content_end].fill(true);
+            self.quote_interior[line.start..content_end].fill(true);
+            let next_is_para_break = line
+                .break_idx
+                .is_some_and(|b| self.tokens[b].token == Token::ParagraphBreak);
+            match prev_depth {
+                None => {
+                    opens += depth;
+                    quote_from_lead = first_non_empty == Some(idx);
+                    if next_is_para_break && !is_deflist {
+                        self.block_boundary[line.start] = true;
+                    }
+                    if idx > 0
+                        && let Some(b) = lines[item_lines[idx - 1]].break_idx
+                    {
+                        self.break_dead[b] = true;
+                    }
+                }
+                Some(prev) => {
+                    if depth > prev {
+                        opens += depth - prev;
+                    }
+                    if let Some(pb) = prev_break
+                        && !prev_is_deflist
+                    {
+                        if depth != prev {
+                            self.block_para[pb] = true;
+                        } else {
+                            self.block_newline[pb] = true;
+                        }
+                    }
+                }
+            }
+            if !is_deflist
+                && let Some(b) = line.break_idx
+                && b < item.closer_start
+                && (self.tokens[b].token == Token::ParagraphBreak
+                    || (quote_from_lead
+                        && self.tokens[b].token == Token::LineBreak
+                        && item_lines.get(idx + 1).is_none_or(|&nn| {
+                            lines[nn].start >= item.closer_start
+                                || !can_quote(&lines[nn])
+                                || !self.numbering_line_is_quote(&lines[nn])
+                        })))
+            {
+                self.block_para[b] = true;
+            }
+            prev_depth = Some(depth);
+            prev_break = line.break_idx;
+            prev_is_deflist = is_deflist;
+        }
+        self.blockquote_total += 2 * opens;
+        saw_raw_deflist
     }
 
     fn charge_quote_run(
@@ -6747,7 +7007,15 @@ impl<'t> WikidotTokenNumbering<'t> {
             line_start = line_start && !native;
             if native && kind != Token::LeftMath {
                 if self.native_entry[i] {
-                    close_block!(true);
+                    if self.in_explicit[i] {
+                        had_content_in_para = false;
+                        skip_current_para = false;
+                        block_first_content = None;
+                        block_outside_pair = false;
+                        run_list_events = 0;
+                    } else {
+                        close_block!(true);
+                    }
                     in_simple_table = false;
                     on_simple_table_line = false;
                 }

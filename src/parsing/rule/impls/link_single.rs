@@ -809,6 +809,7 @@ struct WikidotTokenNumbering<'t> {
     row_tail_follower: Vec<bool>,
     item_content: Vec<bool>,
     trail_block: Vec<bool>,
+    modeled_regions: Vec<(usize, usize)>,
 }
 
 impl<'t> WikidotTokenNumbering<'t> {
@@ -850,6 +851,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             row_tail_follower: vec![false; tokens.len()],
             item_content: vec![false; tokens.len()],
             trail_block: vec![false; tokens.len()],
+            modeled_regions: Vec::new(),
         }
     }
 
@@ -1267,6 +1269,11 @@ impl<'t> WikidotTokenNumbering<'t> {
             }
         }
         self.list_native_runs(&lines);
+        let closed_spans: Vec<(usize, usize)> = regions
+            .iter()
+            .filter(|r| r.end != usize::MAX)
+            .map(|r| (r.start, r.end))
+            .collect();
         if !regions.is_empty() {
             let mut regions = regions;
             for region in &mut regions {
@@ -1294,6 +1301,11 @@ impl<'t> WikidotTokenNumbering<'t> {
                     }
                 }
             }
+            self.modeled_regions = regions
+                .iter()
+                .filter(|r| r.modeled)
+                .map(|r| (r.start, r.end))
+                .collect();
             for region in &regions {
                 if region.modeled {
                     self.list_finalize_region(region, &regions);
@@ -1302,6 +1314,47 @@ impl<'t> WikidotTokenNumbering<'t> {
             self.list_table_lines(&lines, &regions);
             self.list_quote_deflist_charges(&lines, &regions);
         }
+        self.list_top_level_quote_charges(&lines, &closed_spans);
+    }
+
+    fn list_top_level_quote_charges(
+        &mut self,
+        lines: &[NumberingLine],
+        closed_spans: &[(usize, usize)],
+    ) {
+        let native_marks: Vec<bool> = self
+            .native_interior
+            .iter()
+            .zip(self.native_entry.iter())
+            .map(|(interior, entry)| *interior || *entry)
+            .collect();
+        let is_covered = |line: &NumberingLine| {
+            closed_spans
+                .iter()
+                .any(|&(s, e)| line.start >= s && line.start <= e)
+                || line.item.is_some()
+                || (line.start..line.end).any(|t| native_marks[t])
+        };
+        let zone_lines: Vec<usize> = (0..lines.len()).collect();
+        let last_quote = zone_lines.iter().rev().find(|&&n| {
+            !is_covered(&lines[n])
+                && self
+                    .numbering_line_text(&lines[n])
+                    .trim_start()
+                    .starts_with('>')
+        });
+        let last_deflist = zone_lines.iter().rev().find(|&&n| {
+            !is_covered(&lines[n])
+                && self
+                    .numbering_line_text_masked(&lines[n])
+                    .trim_start()
+                    .starts_with(": ")
+        });
+        let flush = match (last_quote, last_deflist) {
+            (Some(&q), Some(&d)) => d < q,
+            _ => true,
+        };
+        self.charge_zone_quote_runs(lines, &zone_lines, &is_covered, flush, true);
     }
 
     fn numbering_lines(&self) -> Vec<NumberingLine> {
@@ -1476,6 +1529,22 @@ impl<'t> WikidotTokenNumbering<'t> {
     fn list_explicit_regions(&self) -> (Vec<ListRegion>, Vec<(String, usize, usize)>) {
         let tokens = self.tokens;
         let source = self.source;
+        let mut list_closers: Vec<usize> = Vec::new();
+        for (idx, token) in tokens.iter().enumerate() {
+            if token.token != Token::LeftBlockEnd
+                || self.deleted[idx]
+                || self.block_interior[idx]
+                || self.raw_span_contains(token.span.start)
+            {
+                continue;
+            }
+            if let Some(delim) = wikidot_block_delimiter_parts(tokens, idx, source)
+                && (delim.name == "ul" || delim.name == "ol")
+                && !delim.scored
+            {
+                list_closers.push(idx);
+            }
+        }
         let mut regions: Vec<ListRegion> = Vec::new();
         let mut stack: Vec<ListFrame> = Vec::new();
         let mut blocks: Vec<(String, usize)> = Vec::new();
@@ -1498,27 +1567,40 @@ impl<'t> WikidotTokenNumbering<'t> {
                     {
                         if delim.name == "ul" || delim.name == "ol" {
                             let upper = wikidot_delimiter_is_upper(tokens, idx);
-                            let parent =
-                                stack.iter().rev().find_map(|frame| match frame {
-                                    ListFrame::List(r) => Some(*r),
-                                    _ => None,
+                            let open_lists = stack
+                                .iter()
+                                .filter(|frame| matches!(frame, ListFrame::List(_)))
+                                .count();
+                            let before = list_closers.partition_point(|&c| c < idx);
+                            let remaining = list_closers.len() - before;
+                            let has_later = list_closers
+                                .partition_point(|&c| c <= delim.end)
+                                < list_closers.len();
+                            let admitted = has_later
+                                && (upper || open_lists == 0 || remaining > open_lists);
+                            if admitted {
+                                let parent =
+                                    stack.iter().rev().find_map(|frame| match frame {
+                                        ListFrame::List(r) => Some(*r),
+                                        _ => None,
+                                    });
+                                regions.push(ListRegion {
+                                    start: idx,
+                                    opener_end: delim.end,
+                                    closer_start: usize::MAX,
+                                    end: usize::MAX,
+                                    upper,
+                                    scored: delim.scored,
+                                    in_block: !blocks.is_empty(),
+                                    modeled: false,
+                                    parent,
+                                    items: Vec::new(),
+                                    pseudo_items: Vec::new(),
+                                    children: Vec::new(),
                                 });
-                            regions.push(ListRegion {
-                                start: idx,
-                                opener_end: delim.end,
-                                closer_start: usize::MAX,
-                                end: usize::MAX,
-                                upper,
-                                scored: delim.scored,
-                                in_block: !blocks.is_empty(),
-                                modeled: false,
-                                parent,
-                                items: Vec::new(),
-                                pseudo_items: Vec::new(),
-                                children: Vec::new(),
-                            });
-                            stack.push(ListFrame::List(regions.len() - 1));
-                            i = delim.end + 1;
+                                stack.push(ListFrame::List(regions.len() - 1));
+                                i = delim.end + 1;
+                            }
                         } else if delim.name == "li" {
                             let drop_item = usize::from(matches!(
                                 stack.last(),
@@ -1592,29 +1674,33 @@ impl<'t> WikidotTokenNumbering<'t> {
                                 _ => {}
                             }
                         } else if delim.name == "ul" || delim.name == "ol" {
-                            let mut target = None;
-                            for (pos, frame) in stack.iter().enumerate().rev() {
-                                if let ListFrame::List(region) = frame {
-                                    target = Some((pos, *region));
-                                    break;
-                                }
-                            }
-                            i = target
-                                .map(|(pos, region)| {
-                                    stack.truncate(pos);
-                                    regions[region].closer_start = idx;
-                                    regions[region].end = delim.end;
-                                    if let Some(parent) =
-                                        stack.iter().rev().find_map(|frame| match frame {
-                                            ListFrame::List(r) => Some(*r),
-                                            _ => None,
-                                        })
-                                    {
-                                        regions[parent].children.push(region);
+                            if !delim.scored {
+                                let mut target = None;
+                                for (pos, frame) in stack.iter().enumerate().rev() {
+                                    if let ListFrame::List(region) = frame {
+                                        target = Some((pos, *region));
+                                        break;
                                     }
-                                    delim.end + 1
-                                })
-                                .unwrap_or(i);
+                                }
+                                i = target
+                                    .map(|(pos, region)| {
+                                        stack.truncate(pos);
+                                        regions[region].closer_start = idx;
+                                        regions[region].end = delim.end;
+                                        if let Some(parent) =
+                                            stack.iter().rev().find_map(|frame| {
+                                                match frame {
+                                                    ListFrame::List(r) => Some(*r),
+                                                    _ => None,
+                                                }
+                                            })
+                                        {
+                                            regions[parent].children.push(region);
+                                        }
+                                        delim.end + 1
+                                    })
+                                    .unwrap_or(i);
+                            }
                         } else if let Some(pos) =
                             blocks.iter().rposition(|(name, _)| name == &delim.name)
                         {
@@ -1846,6 +1932,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         zone_lines: &[usize],
         is_covered: &dyn Fn(&NumberingLine) -> bool,
         flush_pending: bool,
+        flush_eof: bool,
     ) -> bool {
         let mut run_start: Option<usize> = None;
         let mut run_end = 0usize;
@@ -1903,8 +1990,17 @@ impl<'t> WikidotTokenNumbering<'t> {
                 &mut prev_segment_break,
             );
         }
-        if flush_pending && let Some(b) = prev_segment_break {
-            self.block_para[b] = true;
+        if flush_pending {
+            if let Some(b) = prev_segment_break {
+                self.block_para[b] = true;
+            } else if flush_eof
+                && ends_with_quote
+                && trailing_real
+                && lines[zone_lines[run_end]].end > lines[zone_lines[run_end]].start
+            {
+                let last_line = &lines[zone_lines[run_end]];
+                self.block_para[last_line.end - 1] = true;
+            }
         }
         ends_with_quote && trailing_real
     }
@@ -1919,12 +2015,21 @@ impl<'t> WikidotTokenNumbering<'t> {
             if line.end <= region.end {
                 continue;
             }
-            if regions.iter().any(|other| {
-                !std::ptr::eq(other, region)
-                    && !(other.start <= region.start && region.end <= other.end)
-                    && line.start >= other.start
+            let mut blocked = false;
+            for other in regions {
+                if std::ptr::eq(other, region)
+                    || (other.start <= region.start && region.end <= other.end)
+                {
+                    continue;
+                }
+                if line.start >= other.start
                     && line.start < other.end
-            }) {
+                    && !(other.start > region.end && other.end != usize::MAX)
+                {
+                    blocked = true;
+                }
+            }
+            if blocked {
                 break;
             }
             let from = line.start.max(region.end);
@@ -1982,7 +2087,12 @@ impl<'t> WikidotTokenNumbering<'t> {
             for (idx, item) in region.pseudo_items.iter().enumerate() {
                 let followed = region.pseudo_items[idx + 1..]
                     .iter()
-                    .any(|next| next.opener_start > item.closer_start);
+                    .any(|next| next.opener_start > item.closer_start)
+                    || lines.iter().any(|line| {
+                        line.start > item.closer_start
+                            && line.start < region.closer_start
+                            && !self.numbering_line_text(line).trim().is_empty()
+                    });
                 if followed
                     && let Some(line) = lines.iter().find(|line| {
                         line.start <= item.closer_start && item.closer_start < line.end
@@ -2031,7 +2141,8 @@ impl<'t> WikidotTokenNumbering<'t> {
                 (Some(&q), Some(&d)) => d < q,
                 _ => true,
             };
-            if self.charge_zone_quote_runs(lines, &body_lines, &is_covered, flush) {
+            if self.charge_zone_quote_runs(lines, &body_lines, &is_covered, flush, false)
+            {
                 self.mark_trail_block(lines, regions, region);
             }
             for item in &region.pseudo_items {
@@ -2049,7 +2160,13 @@ impl<'t> WikidotTokenNumbering<'t> {
                             && line.start <= regions[child].end
                     })
                 };
-                self.charge_zone_quote_runs(lines, &item_lines, &child_covered, true);
+                self.charge_zone_quote_runs(
+                    lines,
+                    &item_lines,
+                    &child_covered,
+                    true,
+                    false,
+                );
             }
             let mut pos = 0usize;
             while pos < body_lines.len() {
@@ -2391,10 +2508,14 @@ impl<'t> WikidotTokenNumbering<'t> {
                         block_last_content,
                         block_outside_pair,
                     );
+                    let contains_region = block_first_content.is_some_and(|f| {
+                        self.modeled_regions.iter().any(|&(s, e)| s > f && e < i)
+                    });
                     let counts = !block_standalone
                         && !block_first_content.is_some_and(|f| self.trail_block[f])
                         && !(block_first_content.is_some_and(|f| self.item_content[f])
-                            && self.item_content[block_last_content]);
+                            && self.item_content[block_last_content])
+                        && !contains_region;
                     paragraph_blocks += usize::from(counts);
                     had_content_in_para = false;
                     block_first_content = None;
@@ -7323,29 +7444,28 @@ mod tests {
             .nth(1),
             Some("21"),
         );
-        // Reference probe token table: with a scored closer on an
-        // unscored opener the reference tokenizes no list pair at
-        // all and the trailing claim is token 17; this numbering
-        // models the region anyway, so the claim renders 15 until
-        // the region model learns the closer-scoring decline.
+        // Reference probe token table: a scored closer is not a
+        // list delimiter in the reference, so an opener with no
+        // unscored closer after it tokenizes no list at all; the
+        // body is plain text and its quote run charges as a
+        // top-level run, so the trailing claim is token 17.
         assert_eq!(
             render(
                 "[[ol_]]\n[[li_]]x[[/li_]]\n[[li_]]\n> [[$a$]]\n> [[$b$]]\n[[/li_]]\n[[/ol_]]\n\n[reader@example.org [[$k$]]]"
             )
             .split('\u{fffd}')
             .nth(1),
-            Some("51"),
+            Some("71"),
         );
         // Reference probe token table: the single-item variant of
-        // the same decline is token 14 in the reference and renders
-        // 12 here for the same reason.
+        // the same decline is token 14 in the reference.
         assert_eq!(
             render(
                 "[[ol_]]\n[[li_]]\n> [[$a$]]\n[[/li_]]\n[[/ol_]]\n\n[reader@example.org [[$k$]]]"
             )
             .split('\u{fffd}')
             .nth(1),
-            Some("21"),
+            Some("41"),
         );
         // Reference probe token table: a plain block between a
         // quote-terminated list and the claim is left unwrapped,
@@ -7381,6 +7501,32 @@ mod tests {
             .nth(1),
             Some("21"),
         );
+        // Reference probe token table: a sibling list whose
+        // only closer pairs with an inner list stays unclosed and
+        // blocks the trail run; both lists tokenize, so the
+        // claim is token 10.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n[[/ol]]\n[[ul]]\n[[ol]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("01"),
+        );
+        // Reference probe token table: a sibling list left
+        // unclosed (its inner uppercase list takes the only
+        // closer) blocks the trail run and the reference counts
+        // all three list pairs, so the claim is token 12; this
+        // numbering renders 11 until the unclosed-region
+        // accounting learns the missing token.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n[[/ol]]\n[[ul]]\n[[OL]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("11"),
+        );
         // Reference probe token table: a quote run in a child list
         // inside an item leaves the claim's block unwrapped,
         // because the trail run continues through the enclosing
@@ -7407,41 +7553,208 @@ mod tests {
         // Reference probe token table: when a second list follows
         // a quote-terminated list, the reference's trail run
         // continues through it and the claim stays unwrapped, so
-        // the claim is token 12; this numbering stops the trail at
-        // the second list, so the claim renders 14 until the
-        // trail model follows the run through sibling regions.
+        // the claim is token 12.
         assert_eq!(
             render(
                 "[[ol_]]\n> q\n[[/ol]]\n[[ol]]\n[[li]]x[[/li]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
             )
             .split('\u{fffd}')
             .nth(1),
-            Some("41"),
+            Some("21"),
         );
         // Reference probe token table: a quote line after a
         // quote-terminated list is a top-level quote run and the
         // reference charges its blockquote pair, so the claim is
-        // token 13; this numbering does not charge top-level quote
-        // runs, so the claim renders 11.
+        // token 13.
         assert_eq!(
             render("[[ol_]]\n> q\n[[/ol]]\n> after\n\n[reader@example.org [[$k$]]]")
                 .split('\u{fffd}')
                 .nth(1),
-            Some("11"),
+            Some("31"),
         );
         // Reference probe token table: a child list inside a
         // scored item body followed by a quote run is token 14 in
-        // the reference; this numbering also counts the child block
-        // at the quote run's boundary, so the claim renders 16
-        // until the item-zone boundary accounting learns child
-        // regions.
+        // the reference; the child block takes no pair at the
+        // quote run's boundary.
         assert_eq!(
             render(
                 "[[ol_]]\n[[li_]]\n[[ul]]\n[[li]]y[[/li]]\n[[/ul]]\n> q\n[[/li_]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
             )
             .split('\u{fffd}')
             .nth(1),
-            Some("61"),
+            Some("41"),
+        );
+        // Reference probe token table: a scored closer does not
+        // close the list, so the pair is the later unscored
+        // closer's, and the break after the item closer is a
+        // newline token, so the trailing claim is token 6.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li_]]x[[/li_]]\n[[/ol_]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("6"),
+        );
+        // Reference probe token table: a closer whose name
+        // mismatches the opener still closes the list, so both
+        // the item pair and the list pair count and the trailing
+        // claim is token 8.
+        assert_eq!(
+            render("[[ul]]\n[[li]]x[[/li]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("8"),
+        );
+        // Reference probe token table: a nested opener with no
+        // closer to spare stays literal text inside the outer
+        // list, so only the outer pair counts and the trailing
+        // claim is token 7.
+        assert_eq!(
+            render("[[ol]]\n[[ol_]]\n[[/ol]]\n[[/ol_]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("7"),
+        );
+        // Reference probe token table: a scored item inside an
+        // unscored list allocates no item tokens, so the
+        // trailing claim is token 6.
+        assert_eq!(
+            render("[[ol]]\n[[li_]]x\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("6"),
+        );
+        // Reference probe token table: a top-level quote run
+        // charges its blockquote pair and its segment pair before
+        // the claim's pair, so the claim is token 7.
+        assert_eq!(
+            render("> quote\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("7"),
+        );
+        // Reference probe token table: a claim on a top-level
+        // quote run's second line sits inside the run's single
+        // segment pair, so the claim is token 6.
+        assert_eq!(
+            render("> quote\n> [reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("6"),
+        );
+        // Reference probe token table: two top-level quote lines
+        // at one depth add a newline token between them, so the
+        // trailing claim is token 8.
+        assert_eq!(
+            render("> quote\n> more\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("8"),
+        );
+        // Reference probe token table: a depth-two top-level
+        // quote line opens two blockquote pairs, so the trailing
+        // claim is token 9.
+        assert_eq!(
+            render(">> deep\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: a top-level quote run
+        // that deepens and returns charges two blockquote pairs
+        // and three segment pairs, so the trailing claim is
+        // token 13.
+        assert_eq!(
+            render("> a\n>> b\n> c\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("31"),
+        );
+        // Reference probe token table: a top-level quote run
+        // after a text block charges its blockquote pair and
+        // segment pair after the text pair, so the trailing
+        // claim is token 9.
+        assert_eq!(
+            render("intro\n\n> q\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: a text block before a
+        // top-level quote run keeps its pair and the run charges
+        // its own, so the trailing claim is token 9.
+        assert_eq!(
+            render("text\n> q\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: a claim before a top-level
+        // quote run takes its own pair and the run's segment pair
+        // lands at the end of the input, so the claim is token 7.
+        assert_eq!(
+            render("[reader@example.org [[$k$]]]\n> quote")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("7"),
+        );
+        // Reference probe token table: a two-line top-level quote
+        // run after the claim charges its blockquote pair, one
+        // newline, and the end-of-input segment pair, so the
+        // claim is token 8.
+        assert_eq!(
+            render("[reader@example.org [[$k$]]]\n> q1\n> q2")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("8"),
+        );
+        // Reference probe token table: a top-level definition
+        // list beside a top-level quote run charges Deflist 6 and
+        // the claim is token 13 in the reference; this numbering
+        // does not model top-level definition lists, so the
+        // claims render 7 (quote first) and 9 (deflist first)
+        // until that modeling lands.
+        assert_eq!(
+            render("> q\n: K : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("7"),
+        );
+        assert_eq!(
+            render(": K : V\n> q\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: a top-level quote run
+        // before a text block charges its blockquote pair and
+        // segment pair first, so the trailing claim is token 9.
+        assert_eq!(
+            render("> q\ntext\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: two blank-separated
+        // top-level quote runs charge a blockquote pair and a
+        // segment pair each, so the trailing claim is token 11.
+        assert_eq!(
+            render("> a\n\n> b\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: a list after a top-level
+        // quote run counts its own pairs after the run's, so the
+        // trailing claim is token 12.
+        assert_eq!(
+            render(
+                "> q\n\n[[ol]]\n[[li]]x[[/li]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("21"),
         );
     }
 

@@ -152,6 +152,15 @@ where
     assert_block_name(block_rule, name);
 
     if parser.settings().layout.legacy()
+        && matches!(
+            attribute_owner,
+            AdvancedTableElement::Row | AdvancedTableElement::Cell
+        )
+    {
+        parser.clear_wikidot_borrowed_table_closers();
+    }
+
+    if parser.settings().layout.legacy()
         && in_head
         && std::iter::once(parser.current())
             .chain(parser.remaining())
@@ -630,7 +639,20 @@ fn extract_table_rows<'r, 't>(
                         parser.full_text().inner().get(..gap_start).unwrap_or("");
                     trim_inter_row_gap(&mut straddle_tail);
                     let mut split_handled = false;
-                    if post_table_ejected.is_some()
+                    if parser.in_wikidot_advanced_table_cell_body()
+                        && let Some((surplus_cells, surplus_rows)) =
+                            straddle_tail_surplus_closers(&straddle_tail)
+                    {
+                        residuals.clear();
+                        foster.truncate(post_row_foster_start);
+                        parser.record_wikidot_borrowed_table_closers(
+                            surplus_cells,
+                            surplus_rows,
+                        );
+                        split_handled = true;
+                    }
+                    if !split_handled
+                        && post_table_ejected.is_some()
                         && let Some(gap) = gap_source
                         && let Some(nested) =
                             supported_straddle_table_split(&straddle_tail)
@@ -654,6 +676,41 @@ fn extract_table_rows<'r, 't>(
                         split_handled = true;
                     }
                     if split_handled {
+                    } else if let Some(gap) = gap_source
+                        && !parser.in_wikidot_advanced_table_cell_body()
+                        && post_table_ejected.is_some()
+                        && let Some(ejection) =
+                            trailing_gap_table_ejection(gap, &straddle_tail)
+                    {
+                        residuals.clear();
+                        foster.truncate(post_row_foster_start);
+                        push_wikidot_trailing_gap_lines(
+                            &gap[..ejection.head_offset],
+                            gap_preceding_source,
+                            &mut foster,
+                            &mut foster_has_inter_row,
+                            None,
+                        );
+                        let mut table = straddle_tail
+                            .into_iter()
+                            .find_map(|element| match element {
+                                Element::Table(table) => Some(table),
+                                _ => None,
+                            })
+                            .expect(
+                                "trailing_gap_table_ejection verified Element::Table",
+                            );
+                        resplice_demoted_row_cells(&mut table.rows);
+                        let ejected =
+                            post_table_ejected.as_deref_mut().expect("checked above");
+                        ejected.push(Element::Table(table));
+                        if let Some(post_text) = ejection.post_text {
+                            ejected.push(Element::Container(Container::new(
+                                ContainerType::Paragraph,
+                                vec![Element::Text(Cow::Owned(post_text))],
+                                AttributeMap::new(),
+                            )));
+                        }
                     } else if let Some(gap) = gap_source
                         && !parser.in_wikidot_advanced_table_cell_body()
                         && (is_trailing_cell_row_closers(gap, table_preceding_source)
@@ -2585,6 +2642,7 @@ fn parse_row<'r, 't>(
     }
 
     if legacy {
+        parser.clear_wikidot_borrowed_table_closers();
         parser.clear_wikidot_list_cut_by_cell_end();
         parser.clear_wikidot_li_tail_transfer();
         parser.clear_wikidot_explicit_list_yield_tail();
@@ -2719,8 +2777,13 @@ fn parse_row<'r, 't>(
             source_end,
         );
     }
-    if cells.is_empty() && parser.settings().layout.legacy() {
+    let borrowed_row_closer =
+        legacy && parser.take_wikidot_borrowed_row_closer_for_cell();
+    if cells.is_empty() && legacy {
         return Err(parser.make_err(ParseErrorKind::TableRowContainsNonCell));
+    }
+    if borrowed_row_closer {
+        append_borrowed_table_row_closer(parser, &mut cells, &cell_spans, source_end);
     }
     let attributes = parsed.attributes;
     let errors = parsed.errors;
@@ -2949,6 +3012,16 @@ fn parse_cell_regular<'r, 't>(
     } else {
         None
     };
+    let borrowed_cell_closer = if legacy
+        && borrowed_table_trailing_shape(&cell_elements)
+        && find_table_opener_in_cell(source).is_some()
+        && parser.take_wikidot_borrowed_table_cell_closer()
+    {
+        parser.set_wikidot_borrowed_row_closer_for_cell();
+        last_cell_closer(source).map(|(pos, len)| source[pos..pos + len].to_owned())
+    } else {
+        None
+    };
     if legacy {
         record_active_span(parser, TableSpanKind::Cell, (opener_start, source_end));
     }
@@ -2963,7 +3036,10 @@ fn parse_cell_regular<'r, 't>(
             preserve_single_paragraph,
             legacy,
             cell_body_source: legacy.then(|| extract_cell_body_source(source, in_head)),
-            nested_stray_outer_closer,
+            nested_stray_outer_closer: Some(CellTrailingClosers {
+                stray_outer: nested_stray_outer_closer,
+                borrowed: borrowed_cell_closer,
+            }),
         },
         foster,
     )
@@ -3081,7 +3157,10 @@ fn parse_cell_header<'r, 't>(
             preserve_single_paragraph,
             legacy,
             cell_body_source: legacy.then(|| extract_cell_body_source(source, in_head)),
-            nested_stray_outer_closer,
+            nested_stray_outer_closer: Some(CellTrailingClosers {
+                stray_outer: nested_stray_outer_closer,
+                borrowed: None,
+            }),
         },
         foster,
     )
@@ -3200,13 +3279,18 @@ fn text_contains_wikidot_row_closer(text: &str) -> bool {
     find_ignore_ascii_case(text, "[[/row]]").is_some()
 }
 
+struct CellTrailingClosers {
+    stray_outer: Option<String>,
+    borrowed: Option<String>,
+}
+
 struct CellParseConfig<'t> {
     header: bool,
     wikidot_paragraphs: bool,
     preserve_single_paragraph: bool,
     legacy: bool,
     cell_body_source: Option<&'t str>,
-    nested_stray_outer_closer: Option<String>,
+    nested_stray_outer_closer: Option<CellTrailingClosers>,
 }
 
 fn parse_cell<'r, 't>(
@@ -3224,6 +3308,11 @@ fn parse_cell<'r, 't>(
         cell_body_source,
         nested_stray_outer_closer,
     } = config;
+    let (nested_stray_outer_closer, borrowed_cell_closer) =
+        match nested_stray_outer_closer {
+            Some(closers) => (closers.stray_outer, closers.borrowed),
+            None => (None, None),
+        };
     let dissolved_pre =
         wikidot_paragraphs && legacy && cell_starts_with_dissolved_pre(&elements);
     let dissolved_leading =
@@ -3258,6 +3347,9 @@ fn parse_cell<'r, 't>(
             }
             if let Some(outer_closer) = nested_stray_outer_closer {
                 append_nested_table_stray_outer_closer(&mut elements, outer_closer);
+            }
+            if let Some(closer) = borrowed_cell_closer {
+                append_borrowed_table_cell_closer(&mut elements, &closer);
             }
         }
     }

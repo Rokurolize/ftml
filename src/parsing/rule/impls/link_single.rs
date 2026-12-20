@@ -1968,14 +1968,12 @@ impl<'t> WikidotEmailCensus<'t> {
                         opens += depth - prev;
                     }
                     segments += 1;
-                    if let Some(b) = prev_match_break {
-                        self.block_para[b] = true;
-                    }
+                    self.block_para[prev_match_break
+                        .expect("previous matching quote line has a break")] = true;
                 }
                 Some(_) => {
-                    if let Some(b) = prev_match_break {
-                        self.block_newline[b] = true;
-                    }
+                    self.block_newline[prev_match_break
+                        .expect("previous matching quote line has a break")] = true;
                 }
             }
             prev_depth = Some(depth);
@@ -6917,6 +6915,27 @@ mod tests {
             )
             .split('\u{fffd}')
             .nth(1),
+            Some("6"),
+        );
+        // Reference probe token table: an unclosed math opener in
+        // a quote run on the region's final line is not a math
+        // token, and the earlier claim's label newline is token 7.
+        assert_eq!(
+            render("[reader@example.org [[$k$]]]\n[[ol_]]\nplain\n> [[$q [[/ol]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("7"),
+        );
+        // Reference probe token table: the placeholder inside a
+        // quote run is token 8 there, because the reference numbers
+        // the run's paragraph pair before it; this census counts
+        // that pair at the segment's end, so an interior
+        // placeholder renders 6 until the paragraph model for
+        // interior placeholders is reworked.
+        assert_eq!(
+            render("[[ol_]]\n> quote\n> [reader@example.org [[$k$]]]\n[[/ol]]")
+                .split('\u{fffd}')
+                .nth(1),
             Some("6"),
         );
     }

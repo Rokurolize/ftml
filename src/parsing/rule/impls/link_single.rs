@@ -674,6 +674,7 @@ struct WikidotEmailCensus<'t> {
     block_boundary: Vec<bool>,
     standalone_pairs: Vec<(usize, usize)>,
     raw_total: usize,
+    substituted_offsets: Vec<usize>,
     math_total: usize,
     eref_total: usize,
     horiz_total: usize,
@@ -692,6 +693,7 @@ impl<'t> WikidotEmailCensus<'t> {
             block_boundary: vec![false; tokens.len()],
             standalone_pairs: Vec::new(),
             raw_total: 0,
+            substituted_offsets: Vec::new(),
             math_total: 0,
             eref_total: 0,
             horiz_total: 0,
@@ -701,7 +703,8 @@ impl<'t> WikidotEmailCensus<'t> {
     }
 
     fn pass_raw(&mut self) {
-        let (_, _, _, allocated) = php_raw_substituted(self.source);
+        let (_, _, offsets, allocated) = php_raw_substituted(self.source);
+        self.substituted_offsets = offsets;
         self.raw_total = allocated;
     }
 
@@ -767,9 +770,8 @@ impl<'t> WikidotEmailCensus<'t> {
         let source = self.source;
         let mut raw_state = 0u8;
         let mut depth = 0usize;
-        let mut open: Option<usize> = None;
-        let mut open_start: Option<usize> = None;
-        let mut spans: Vec<(usize, usize, usize)> = Vec::new();
+        let mut open = None;
+        let mut spans = Vec::new();
         let mut i = 0usize;
         while i < tokens.len() {
             let token = &tokens[i];
@@ -796,8 +798,7 @@ impl<'t> WikidotEmailCensus<'t> {
                             wikidot_block_delimiter_parts(tokens, i - 1, source)
                         {
                             if delim.name == "math" && open.is_none() && depth == 0 {
-                                open = Some(delim.end);
-                                open_start = Some(i - 1);
+                                open = Some(i - 1);
                             } else {
                                 depth += 1;
                             }
@@ -807,12 +808,12 @@ impl<'t> WikidotEmailCensus<'t> {
                         if let Some(delim) =
                             wikidot_block_delimiter_parts(tokens, i - 1, source)
                         {
-                            if delim.name == "math" && open.is_some() {
-                                let body_start = open.take().unwrap();
-                                let start = open_start.take().unwrap();
-                                spans.push((start, body_start, delim.end));
-                            } else if depth > 0 {
-                                depth -= 1;
+                            if delim.name == "math"
+                                && let Some(start) = open.take()
+                            {
+                                spans.push((start, delim.end));
+                            } else {
+                                depth = depth.saturating_sub(1);
                             }
                         }
                     }
@@ -822,20 +823,15 @@ impl<'t> WikidotEmailCensus<'t> {
         }
         let eligible: Vec<bool> = spans
             .iter()
-            .map(|&(start, _, _)| self.math_block_at_line_start(start))
+            .map(|&(start, _)| self.math_block_at_line_start(start))
             .collect();
-        for (index, &(start, open_end, close_end)) in spans.iter().enumerate() {
+        for (index, &(start, close_end)) in spans.iter().enumerate() {
             if !eligible[index] {
                 continue;
             }
             self.math_total += 1;
-            for k in open_end + 1..=close_end {
-                self.block_interior[k] = true;
-            }
+            self.block_interior[start..=close_end].fill(true);
             self.block_boundary[start] = true;
-            for k in start..=open_end {
-                self.block_interior[k] = true;
-            }
             let mut j = start;
             while j > 0 {
                 j -= 1;
@@ -905,13 +901,11 @@ impl<'t> WikidotEmailCensus<'t> {
                     Token::LeftBlock => {
                         if let Some(delim) =
                             wikidot_block_delimiter_parts(tokens, i - 1, source)
+                            && delim.name == "eref"
+                            && !delim.scored
+                            && delim.attr.starts_with(' ')
                         {
-                            if delim.name == "eref"
-                                && !delim.scored
-                                && delim.attr.starts_with(' ')
-                            {
-                                self.eref_total += 1;
-                            }
+                            self.eref_total += 1;
                         }
                     }
                     _ => {}
@@ -1068,12 +1062,10 @@ impl<'t> WikidotEmailCensus<'t> {
                             wikidot_block_delimiter_parts(tokens, i - 1, source)
                             && delim.name == "span"
                             && let Some((open, open_end, scored)) = stack.pop()
+                            && scored
+                            && !self.body_has_foreign_delimiter(open_end + 1, i - 1)
                         {
-                            if scored
-                                && !self.body_has_foreign_delimiter(open_end + 1, i - 1)
-                            {
-                                pairs.push((open, open_end + 1, i - 1, delim.end));
-                            }
+                            pairs.push((open, open_end + 1, i - 1, delim.end));
                         }
                     }
                     _ => {}
@@ -1089,6 +1081,15 @@ impl<'t> WikidotEmailCensus<'t> {
         for &(open, body_start, close, close_end) in &pairs {
             self.strip_body_edge(body_start, close, true);
             self.strip_body_edge(body_start, close, false);
+            if matches!(
+                tokens[open - 1].token,
+                Token::InputStart | Token::LineBreak | Token::ParagraphBreak
+            ) {
+                self.strip_body_edge(0, open, false);
+                if tokens[close_end + 1].token != Token::Whitespace {
+                    self.strip_body_edge(close_end + 1, tokens.len(), true);
+                }
+            }
             self.standalone_pairs.push((open, close_end));
         }
     }
@@ -1116,14 +1117,16 @@ impl<'t> WikidotEmailCensus<'t> {
                 _ => match tokens[k].token {
                     Token::Raw => raw_state = 1,
                     Token::LeftRaw => raw_state = 2,
-                    Token::LeftBlock | Token::LeftBlockEnd => {
+                    Token::LeftBlock | Token::LeftBlockEnd
                         if wikidot_block_delimiter_parts(tokens, k, self.source)
                             .is_some_and(|delim| {
-                                !matches!(delim.name.as_str(), "a" | "span" | "size")
-                            })
-                        {
-                            return true;
-                        }
+                                !(matches!(delim.name.as_str(), "a" | "span" | "size")
+                                    || (delim.name == "eref"
+                                        && !delim.scored
+                                        && delim.attr.starts_with(' ')))
+                            }) =>
+                    {
+                        return true;
                     }
                     _ => {}
                 },
@@ -1440,7 +1443,12 @@ impl<'t> WikidotEmailCensus<'t> {
                         let mut j = i + 1;
                         while j < tokens.len() {
                             match tokens[j].token {
-                                Token::RightMath => {
+                                Token::RightMath
+                                    if self
+                                        .substituted_offsets
+                                        .binary_search(&tokens[j].span.start)
+                                        .is_ok() =>
+                                {
                                     close_idx = Some(j);
                                     break;
                                 }
@@ -5266,6 +5274,17 @@ mod tests {
             render("|| [[$ a ||\n\n[reader@example.org [[$c$]]]"),
             "<table class=\"wiki-content-table\">\n<tr>\n<td>[[$ a</td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}9\u{fffd}</span></p>",
         );
+        let captures: Vec<(u64, String, &str)> = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/email-census-live-20261220.json"
+        ))
+        .unwrap();
+        for (page_id, source, counter) in captures {
+            assert_eq!(
+                render(&source).split('\u{fffd}').nth(1),
+                Some(counter),
+                "saved page {page_id}",
+            );
+        }
         // wpr-t15-01 (live capture, 2026-12-20, page ID 1470365968): a math block alone before the claim; the block is paragraph-neutral and its trailing break is consumed, so the claim is token 4.
         assert_eq!(
             render("[[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]"),

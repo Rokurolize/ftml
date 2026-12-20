@@ -1018,3 +1018,159 @@ fn wikidot_refcorr289_827_crossed_collapsible_sibling_li_tail() {
         "rc289-09 html: {html}",
     );
 }
+
+#[test]
+fn wikidot_email_placeholder_counter_tabview() {
+    let page_info = dummy_page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let counter = |source: &str| {
+        let mut source = source.to_owned();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        let start = html.find('#').expect("email placeholder") + 1;
+        let rest = &html[start..];
+        let first = rest.find('\u{fffd}').expect("opening fffd") + "\u{fffd}".len();
+        let digits = &rest[first..];
+        let second = digits.find('\u{fffd}').expect("closing fffd");
+        let reversed: String = digits[..second].chars().rev().collect();
+        reversed.parse::<usize>().expect("numeric token index")
+    };
+
+    let cases: &[(&str, &str, usize)] = &[
+        (
+            "basic",
+            "[[tabview]]\n[[tab 1]]\nval\n[[/tab]]\n[[/tabview]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "two_tabs",
+            "[[tabview]]\n[[tab 1]]\na\n[[/tab]]\n[[tab 2]]\nb\n[[/tab]]\n[[/tabview]]\n\n[reader@example.org [[$x$]]]",
+            13,
+        ),
+        (
+            "tabs_alias",
+            "[[tabs]]\n[[tab 1]]\na\n[[/tab]]\n[[/tabs]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "mixed_alias",
+            "[[tabview]]\n[[tab 1]]\na\n[[/tab]]\n[[/tabs]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "case_ci",
+            "[[TaBvIeW]]\n[[TAB X]]\na\n[[/TAB]]\n[[/TaBvIeW]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "attrs",
+            "[[tabview class=\"w\"]]\n[[tab X]]\na\n[[/tab]]\n[[/tabview]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "trailing_spaces",
+            "[[tabview]]\n[[tab X]]\na\n[[/tab]]\n[[/tabview]]   \n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "empty_body",
+            "[[tabview]]\n[[tab X]]\n\n[[/tab]]\n[[/tabview]]\n\n[reader@example.org [[$x$]]]",
+            8,
+        ),
+        (
+            "adjacent",
+            "[[tabview]]\n[[tab 1]]\na\n[[/tab]]\n[[/tabview]]\n[[tabview]]\n[[tab 2]]\nb\n[[/tab]]\n[[/tabview]]\n\n[reader@example.org [[$x$]]]",
+            18,
+        ),
+        (
+            "with_list",
+            "[[tabview]]\n[[tab X]]\n* a\n* b\n[[/tab]]\n[[/tabview]]\n\n[reader@example.org [[$x$]]]",
+            14,
+        ),
+        (
+            "with_bq",
+            "[[tabview]]\n[[tab X]]\n> a\n> b\n[[/tab]]\n[[/tabview]]\n\n[reader@example.org [[$x$]]]",
+            13,
+        ),
+        (
+            "with_divalign",
+            "[[tabview]]\n[[tab X]]\n[[=]]\nY\n[[/=]]\n[[/tab]]\n[[/tabview]]\n\n[reader@example.org [[$x$]]]",
+            16,
+        ),
+        (
+            "email_before",
+            "[reader@example.org [[$first$]]]\n\n[[tabs]]\n[[tab X]]\nw\n[[/tab]]\n[[/tabs]]",
+            10,
+        ),
+        (
+            "prot_tabview",
+            "@@[[tabview]]\n[[tab X]]\nw\n[[/tab]]\n[[/tabview]]@@\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "prot_tab_close",
+            "[[tabview]]\n[[tab X]]\n@@[[/tab]]@@\nw\n[[/tab]]\n[[/tabview]]\n\n[reader@example.org [[$x$]]]",
+            12,
+        ),
+        (
+            "prot_closer",
+            "[[tabview]]\n[[tab X]]\nw\n[[/tab]]\n@@[[/tabview]]@@\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "bad_opener",
+            "[[tabviewx]]\n[[tab X]]\nw\n[[/tab]]\n[[/tabview]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "tab_bare",
+            "[[tabview]]\n[[tab]]\nw\n[[/tab]]\n[[/tabview]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "no_closer",
+            "[[tabview]]\n[[tab X]]\nw\n[[/tab]]\n\n[reader@example.org [[$x$]]]",
+            8,
+        ),
+        (
+            "closer_at_eof",
+            "[reader@example.org [[$x$]]]\n[[tabview]]\n[[tab X]]\nw\n[[/tab]]\n[[/tabview]]",
+            9,
+        ),
+        (
+            "no_tab_inside",
+            "[[tabview]]\nplain\n[[/tabview]]\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "mid_line_skip",
+            "x [[tabview]]\n[[tab X]]\nw\n[[/tab]]\n[[/tabview]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "tab_no_close",
+            "[[tabview]]\n[[tab X]]\nw\n[[/tabview]]\n\n[reader@example.org [[$x$]]]",
+            8,
+        ),
+        (
+            "closer_bad",
+            "[[tabview]]\n[[tab X]]\nw\n[[/tab]]\n[[/tabviewx]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "closer_eof_after_tab",
+            "[reader@example.org [[$x$]]]\n[[tabview]]\n[[tab X]]\nw\n[[/tab]]",
+            7,
+        ),
+        (
+            "tab_short_at_eof",
+            "[reader@example.org [[$x$]]]\n[[tabview]]\n[[tab",
+            5,
+        ),
+    ];
+    for &(id, source, expected) in cases {
+        assert_eq!(counter(source), expected, "case {id}");
+    }
+}

@@ -589,7 +589,10 @@ fn wikidot_crossed_item_split(source: &str, elements: &[Element<'_>]) -> Option<
         if seen_substantive {
             let start =
                 rule::impls::block::blocks::element_source_offset(source, element)?;
-            if wikidot_blank_line_before_at(source, start) {
+            if wikidot_blank_line_before_at(source, start)
+                || (cluster_start.is_some()
+                    && wikidot_blank_line_in_break_cluster(source, start))
+            {
                 return Some(cluster_start.unwrap_or(index));
             }
         }
@@ -597,6 +600,29 @@ fn wikidot_crossed_item_split(source: &str, elements: &[Element<'_>]) -> Option<
         cluster_start = None;
     }
     None
+}
+
+fn wikidot_blank_line_in_break_cluster(source: &str, start: usize) -> bool {
+    let bytes = source.as_bytes();
+    let end = start.min(bytes.len());
+    let mut index = end;
+    loop {
+        while index > 0 && matches!(bytes[index - 1], b'\n' | b' ' | b'\t' | b'\r') {
+            index -= 1;
+        }
+        if index == 0 || bytes[index - 1] != b'_' {
+            break;
+        }
+        let mut line_start = index - 1;
+        while line_start > 0 && matches!(bytes[line_start - 1], b' ' | b'\t') {
+            line_start -= 1;
+        }
+        if line_start == 0 || bytes[line_start - 1] != b'\n' {
+            break;
+        }
+        index = line_start - 1;
+    }
+    wikidot_blank_line_span(&source[index..end]).is_some()
 }
 
 fn wikidot_breaks_element<'t>(count: usize) -> Option<Element<'t>> {
@@ -4380,6 +4406,39 @@ mod deflist_span_tests {
             None,
         );
         assert_eq!(wikidot_crossed_item_split("", &[quote]), None);
+    }
+
+    #[test]
+    fn crossed_item_split_blank_line_inside_break_cluster() {
+        let v9: &'static str = "item _\n\n _\nmore";
+        let v9_elements = vec![
+            Element::Text(Cow::Borrowed(&v9[0..4])),
+            Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&v9[11..15])),
+        ];
+        assert_eq!(wikidot_crossed_item_split(v9, &v9_elements), Some(1));
+        let blank_first: &'static str = "item\n\n _\nmore";
+        let blank_first_elements = vec![
+            Element::Text(Cow::Borrowed(&blank_first[0..4])),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&blank_first[9..13])),
+        ];
+        assert_eq!(
+            wikidot_crossed_item_split(blank_first, &blank_first_elements),
+            Some(1),
+        );
+        let no_blank: &'static str = "item _\n _\nmore";
+        let no_blank_elements = vec![
+            Element::Text(Cow::Borrowed(&no_blank[0..4])),
+            Element::LineBreak,
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&no_blank[10..14])),
+        ];
+        assert_eq!(
+            wikidot_crossed_item_split(no_blank, &no_blank_elements),
+            None,
+        );
     }
 
     #[test]

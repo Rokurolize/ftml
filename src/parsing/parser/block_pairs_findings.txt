@@ -242,3 +242,6 @@ corpus-test/collapsible/refcorr364-dn26-crossed-collapsible-scored-ol-tail/input
 corpus-test/collapsible/refcorr364-dn26-crossed-collapsible-scored-ol-tail/input.ftml	Collapsible@0..95 descent-only
 corpus-test/note/refcorr364-crossed-note-ul-sibling-li/input.ftml	Note@0..42 scan-only
 corpus-test/note/refcorr364-crossed-note-ul-sibling-li/input.ftml	Note@0..73 descent-only
+corpus-test/div/refcorr364-crossed-div-nested-list-align-center-text-li-end/input.ftml	Div@0..119 scan-only
+corpus-test/div/refcorr364-crossed-div-nested-list-align-center-text-li-end/input.ftml	Div@0..171 descent-only
+corpus-test/div/cap3156-crossed-tail-bad-target/input.ftml	AlignCenter@120..140 scan-only

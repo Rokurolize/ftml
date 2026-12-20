@@ -2179,15 +2179,15 @@ impl<'t> WikidotTokenNumbering<'t> {
                 _ => match token.token {
                     Token::Raw => raw_state = 1,
                     Token::LeftRaw => raw_state = 2,
-                    Token::LeftComment => {
-                        if let Some(rel) = self.source[token.span.end..].find("--]") {
-                            let close_end = token.span.end + rel + "--]".len();
-                            skip_until = close_end;
-                            let lo = token.span.start.min(flags.len());
-                            let hi = close_end.min(flags.len());
-                            for flag in &mut flags[lo..hi] {
-                                *flag |= FLAG_PROT | FLAG_COMMENT;
-                            }
+                    Token::LeftComment
+                        if let Some(rel) = self.source[token.span.end..].find("--]") =>
+                    {
+                        let close_end = token.span.end + rel + "--]".len();
+                        skip_until = close_end;
+                        let lo = token.span.start.min(flags.len());
+                        let hi = close_end.min(flags.len());
+                        for flag in &mut flags[lo..hi] {
+                            *flag |= FLAG_PROT | FLAG_COMMENT;
                         }
                     }
                     _ => {}

@@ -796,36 +796,25 @@ fn drop_wikidot_deflist_span_trailing_break(elements: &mut Vec<Element<'_>>, tex
     if !wikidot_deflist_span_reaches_text_end(text, run_len, bearer - run_start) {
         return;
     }
-    if wikidot_deflist_span_item_has_text_separator(&elements[bearer]) {
+    if let Element::List { items, .. } = &elements[bearer]
+        && let Some(ListItem::Elements {
+            elements: item_elements,
+            ..
+        }) = items.last()
+        && wikidot_item_tail_has_text_separator(item_elements)
+    {
         return;
     }
     elements.pop();
 }
 
-fn wikidot_deflist_span_item_has_text_separator(element: &Element<'_>) -> bool {
-    let Element::List { items, .. } = element else {
-        return false;
-    };
-    let Some(ListItem::Elements { elements, .. }) = items.last() else {
-        return false;
-    };
-    let mut index = elements.len();
-    while index > 0 && matches!(elements[index - 1], Element::LineBreak) {
-        index -= 1;
-    }
-    if index > 0 && matches!(elements[index - 1], Element::DefinitionList(_)) {
-        return elements[..index - 1].iter().any(|element| {
-            matches!(element, Element::Text(text) if text.chars().all(|c| c.is_whitespace()))
-        });
-    }
-    let mut tail = elements.len();
-    while tail > 0 && matches!(elements[tail - 1], Element::Text(_) | Element::LineBreak)
-    {
-        tail -= 1;
-    }
-    tail > 0
-        && matches!(elements[tail - 1], Element::List { .. })
-        && wikidot_deflist_span_item_has_text_separator(&elements[tail - 1])
+fn wikidot_item_tail_has_text_separator(item_elements: &[Element<'_>]) -> bool {
+    item_elements.split_last().is_some_and(|(last, rest)| {
+        matches!(last, Element::DefinitionList(_))
+            && rest.iter().any(|element| {
+                matches!(element, Element::Text(text) if text.chars().all(|c| c.is_whitespace()))
+            })
+    })
 }
 
 fn wikidot_list_tail_spans_deflist(element: &Element<'_>) -> bool {

@@ -139,10 +139,10 @@ pub(super) fn split_crossed_quote_list<'t>(
             },
         ] = nested_items.as_mut_slice()
         && source.strip_suffix(tail.as_ref()).is_some_and(|prefix| {
-            prefix.ends_with(match nested_ltype {
-                ListType::Bullet => "[[/ul]][[/ol]]",
-                ListType::Numbered => "[[/ol]][[/ol]]",
-                _ => return false,
+            prefix.ends_with(if matches!(nested_ltype, ListType::Numbered) {
+                "[[/ol]][[/ol]]"
+            } else {
+                "[[/ul]][[/ol]]"
             })
         })
         && (*nested_unclosed || matches!(nested_ltype, ListType::Numbered))

@@ -148,6 +148,11 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                     );
                 let prev_is_collapsible =
                     legacy && matches!(prev_element, Some(Element::Collapsible { .. }));
+                let prev_is_break = legacy
+                    && matches!(
+                        prev_element,
+                        Some(Element::LineBreak | Element::LineBreaks(_))
+                    );
                 let mut run_end = index;
                 while matches!(elements.get(run_end + 1), Some(Element::Text(_))) {
                     run_end += 1;
@@ -182,7 +187,7 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                     } else {
                         ctx.push_escaped_text(&run);
                     }
-                } else if prev_is_paragraph || prev_is_collapsible {
+                } else if prev_is_paragraph || prev_is_collapsible || prev_is_break {
                     ctx.push_escaped_text(run.trim_start_matches([' ', '\t']));
                 } else {
                     ctx.push_escaped_text(&run);
@@ -316,6 +321,93 @@ fn wikidot_separates_adjacent_horizontal_rules_with_a_text_newline() {
     assert_eq!(
         HtmlRender.render(&tree, &page_info, &settings).body,
         "<hr>\n<hr>",
+    );
+}
+
+#[test]
+fn wikidot_break_edge_whitespace_matches_live_and_php() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, ListType, SyntaxTree, Table, TableCell, TableRow, TableType,
+    };
+    use std::borrow::Cow;
+    use std::num::NonZeroU32;
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let render = |source: &str| {
+        let mut source = source.to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    assert_eq!(
+        render("|| a [[ul]][[li]]x[[/li]][[/ul]] _\n _ ||\n|| c ||\n"),
+        "<table class=\"wiki-content-table\">\n<tr>\n<td>a\n<ul>\n<li>x</li>\n</ul>\n<br />\n_</td>\n</tr>\n<tr>\n<td>c</td>\n</tr>\n</table>",
+    );
+    assert_eq!(
+        render("|| a b _\n _ ||\n"),
+        "<table class=\"wiki-content-table\">\n<tr>\n<td>a b<br />\n_</td>\n</tr>\n</table>",
+    );
+    assert_eq!(
+        render("[[ul]]\n[[li]]a _\n b[[/li]]\n[[/ul]]\n"),
+        "<ul>\n<li>a<br />\nb</li>\n</ul><br />\n",
+    );
+    assert_eq!(render("* a _\n b\n"), "<ul>\n<li>a<br />\nb</li>\n</ul>",);
+    assert_eq!(
+        render("[[span]]a _\n[[/span]] b\n"),
+        "<p><span>a<br /></span> b</p>",
+    );
+    assert_eq!(render("a _\n\u{3000}b\n"), "<p>a<br />\n\u{3000}b</p>");
+
+    let list_el = Element::List {
+        ltype: ListType::Bullet,
+        items: vec![ListItem::Elements {
+            elements: vec![
+                Element::Text(Cow::Borrowed("a")),
+                Element::LineBreak,
+                Element::Text(Cow::Borrowed(" ")),
+                Element::Text(Cow::Borrowed(" b")),
+            ],
+            attributes: AttributeMap::new(),
+        }],
+        attributes: AttributeMap::new(),
+        wikidot_explicit_block: false,
+        wikidot_marker_head_spawn: false,
+        wikidot_unclosed: false,
+    };
+    let cell = TableCell {
+        header: false,
+        column_span: NonZeroU32::new(1).unwrap(),
+        align: None,
+        attributes: AttributeMap::new(),
+        elements: vec![
+            list_el.clone(),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(" ")),
+            Element::Text(Cow::Borrowed(" _")),
+        ],
+    };
+    let tree = SyntaxTree {
+        elements: vec![Element::Table(Table {
+            table_type: TableType::Simple,
+            rows: vec![TableRow {
+                attributes: AttributeMap::new(),
+                cells: vec![cell],
+            }],
+            attributes: AttributeMap::new(),
+        })],
+        ..SyntaxTree::default()
+    };
+    assert_eq!(
+        HtmlRender.render(&tree, &page_info, &settings).body,
+        "<table class=\"wiki-content-table\">\n<tr>\n<td><ul>\n<li>a<br />\nb</li>\n</ul>\n<br />\n_</td>\n</tr>\n</table>",
     );
 }
 

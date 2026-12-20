@@ -136,6 +136,7 @@ fn render_wikidot_simple_cell_elements(
     let mut index = 0;
     let mut rendered_any = false;
     let mut prev_was_list = false;
+    let mut prev_was_break = false;
     while index < rest.len() {
         let element = &rest[index];
         if element.is_whitespace()
@@ -146,6 +147,19 @@ fn render_wikidot_simple_cell_elements(
             index += 1;
             continue;
         }
+        if prev_was_break && let Element::Text(text) = element {
+            let trimmed = text.trim_start_matches([' ', '\t']);
+            if trimmed.is_empty() {
+                index += 1;
+                continue;
+            }
+            ctx.push_escaped_text(trimmed);
+            prev_was_list = false;
+            prev_was_break = false;
+            rendered_any = true;
+            index += 1;
+            continue;
+        }
         if matches!(element, Element::List { .. }) {
             if rendered_any {
                 ctx.push_raw('\n');
@@ -153,9 +167,12 @@ fn render_wikidot_simple_cell_elements(
             render_element(ctx, element);
             ctx.push_raw('\n');
             prev_was_list = true;
+            prev_was_break = false;
         } else {
             render_element(ctx, element);
             prev_was_list = false;
+            prev_was_break =
+                matches!(element, Element::LineBreak | Element::LineBreaks(_));
         }
         rendered_any = true;
         index += 1;

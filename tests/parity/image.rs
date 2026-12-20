@@ -1161,7 +1161,7 @@ fn wikidot_image_crossline_raw_stays_literal() {
     );
     assert_eq!(
         render("[[image http://e/\n@@\n@@@]]"),
-        "<p>[[image <a href=\"http://e/\">http://e/</a><br />\n @]]</p>",
+        "<p>[[image <a href=\"http://e/\">http://e/</a><br />\n@]]</p>",
     );
     assert_eq!(
         render("[[image http://e/\n@@@\n@@]]"),

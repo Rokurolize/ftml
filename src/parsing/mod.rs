@@ -6092,6 +6092,36 @@ mod deflist_span_tests {
         assert_eq!(list_shape(&elements[0]), (1, false));
         assert_eq!(absorbed_moved_item_len(&elements), Some(1));
         assert_eq!(absorbed_moved_item_len(&[]), None);
+        assert_eq!(
+            absorbed_moved_item_len(&[Element::Text(Cow::Borrowed("x"))]),
+            None,
+        );
+        let sublist_first = vec![list_element(vec![ListItem::SubList {
+            element: Box::new(list_element(vec![])),
+        }])];
+        assert_eq!(absorbed_moved_item_len(&sublist_first), None);
+        let no_deflist = vec![list_element(vec![elements_item(
+            vec![Element::Text(Cow::Borrowed("x"))],
+            true,
+        )])];
+        assert_eq!(absorbed_moved_item_len(&no_deflist), None);
+        let no_moved = vec![list_element(vec![elements_item(
+            vec![Element::Text(Cow::Borrowed("x")), deflist_element()],
+            true,
+        )])];
+        assert_eq!(absorbed_moved_item_len(&no_moved), None);
+        let sub_moved = Element::DefinitionList(vec![DefinitionListItem {
+            key_string: Cow::Borrowed("K"),
+            key_elements: vec![Element::Text(Cow::Borrowed("K"))],
+            value_elements: vec![list_element(vec![ListItem::SubList {
+                element: Box::new(list_element(vec![])),
+            }])],
+        }]);
+        let sub_moved_tree = vec![list_element(vec![elements_item(
+            vec![Element::Text(Cow::Borrowed("x")), sub_moved],
+            true,
+        )])];
+        assert_eq!(absorbed_moved_item_len(&sub_moved_tree), None);
         let source = "[[ul_]]\nx\n: K : V\n[[li]]fin[[/li]]\n[[/ul]]\n";
         let mut elements = vec![list_element(vec![
             elements_item(

@@ -615,7 +615,7 @@ fn unwrap_wikidot_crossed_tail_div(
     head: &[Element<'_>],
     tail: &mut Vec<Element<'_>>,
 ) {
-    let Some(Element::Container(container)) = tail.first() else {
+    let Some(Element::Container(container)) = tail.first().cloned() else {
         return;
     };
     if container.ctype() != ContainerType::Div {
@@ -643,9 +643,7 @@ fn unwrap_wikidot_crossed_tail_div(
     {
         return;
     }
-    let Element::Container(container) = tail.remove(0) else {
-        return;
-    };
+    tail.remove(0);
     for (offset, child) in Vec::from(container).into_iter().enumerate() {
         tail.insert(offset, child);
     }
@@ -1158,13 +1156,12 @@ fn wikidot_wrap_crossed_tail_paragraphs<'t>(
     }
     chunks.push((chunk_first, chunk_subs));
     for (chunk_index, (first, subs)) in chunks.iter().enumerate() {
-        if chunk_index + 1 == chunks.len() {
-            let Some(&last) = subs.last() else {
-                continue;
-            };
-            if !wikidot_crossed_tail_blank_terminated(source, last.2) {
-                continue;
-            }
+        if chunk_index + 1 == chunks.len()
+            && !subs
+                .last()
+                .is_some_and(|last| wikidot_crossed_tail_blank_terminated(source, last.2))
+        {
+            continue;
         }
         if let Some(range) = wikidot_crossed_chunk_wrap_range(source, tail, *first, subs)
         {
@@ -1252,18 +1249,15 @@ fn wikidot_absorbed_deflist_narr_crosses(source: &str, list: &Element<'_>) -> bo
     let Element::List { items, .. } = list else {
         return false;
     };
-    let Some(bearer) = items.iter().find(|item| {
+    let Some(deflist) = items.iter().find_map(|item| {
         let ListItem::Elements { elements, .. } = item else {
-            return false;
+            return None;
         };
-        matches!(elements.last(), Some(Element::DefinitionList(_)))
+        match elements.last() {
+            Some(Element::DefinitionList(deflist)) => Some(deflist),
+            _ => None,
+        }
     }) else {
-        return false;
-    };
-    let ListItem::Elements { elements, .. } = bearer else {
-        return false;
-    };
-    let Some(Element::DefinitionList(deflist)) = elements.last() else {
         return false;
     };
     let Some(deflist_item) = deflist.last() else {
@@ -4629,6 +4623,34 @@ mod deflist_span_tests {
         }
     }
 
+    fn absorbed_moved_item_len(elements: &[Element<'_>]) -> Option<usize> {
+        let Element::List { items, .. } = elements.first()? else {
+            return None;
+        };
+        let ListItem::Elements {
+            elements: bearer_elements,
+            ..
+        } = &items[0]
+        else {
+            return None;
+        };
+        let Some(Element::DefinitionList(deflist)) = bearer_elements.last() else {
+            return None;
+        };
+        let Some(Element::List { items: moved, .. }) = deflist[0].value_elements.last()
+        else {
+            return None;
+        };
+        let ListItem::Elements {
+            elements: moved_elements,
+            ..
+        } = &moved[0]
+        else {
+            return None;
+        };
+        Some(moved_elements.len())
+    }
+
     fn spanning_list() -> Element<'static> {
         list_element(vec![elements_item(
             vec![Element::Text(Cow::Borrowed("x")), deflist_element()],
@@ -6068,31 +6090,8 @@ mod deflist_span_tests {
         ])];
         absorb_wikidot_deflist_following_items(&mut elements, source);
         assert_eq!(list_shape(&elements[0]), (1, false));
-        let Element::List { items, .. } = &elements[0] else {
-            panic!("expected a list");
-        };
-        let ListItem::Elements {
-            elements: bearer_elements,
-            ..
-        } = &items[0]
-        else {
-            panic!("expected an elements item");
-        };
-        let Some(Element::DefinitionList(deflist)) = bearer_elements.last() else {
-            panic!("expected a deflist");
-        };
-        let Some(Element::List { items: moved, .. }) = deflist[0].value_elements.last()
-        else {
-            panic!("expected the absorbed list");
-        };
-        let ListItem::Elements {
-            elements: moved_elements,
-            ..
-        } = &moved[0]
-        else {
-            panic!("expected an elements item");
-        };
-        assert_eq!(moved_elements.len(), 1);
+        assert_eq!(absorbed_moved_item_len(&elements), Some(1));
+        assert_eq!(absorbed_moved_item_len(&[]), None);
         let source = "[[ul_]]\nx\n: K : V\n[[li]]fin[[/li]]\n[[/ul]]\n";
         let mut elements = vec![list_element(vec![
             elements_item(
@@ -6336,6 +6335,51 @@ mod deflist_span_tests {
         ];
         drop_wikidot_crossed_bearer_pre_deflist_breaks("intro\n\n: K : V\n", &mut bearer);
         assert_eq!(bearer.len(), 3);
+        let empty_head = vec![blockquote(vec![])];
+        let mut tail = vec![div_container(vec![paragraph(vec![Element::Text(
+            Cow::Borrowed("x"),
+        )])])];
+        unwrap_wikidot_crossed_tail_div(source, &empty_head, &mut tail);
+        assert_eq!(tail.len(), 1);
+        let lead_source: &'static str = "item\nmore";
+        let lead_elements = vec![
+            Element::Text(Cow::Owned("absent".to_string())),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&lead_source[5..9])),
+        ];
+        assert_eq!(
+            wikidot_crossed_item_first_line_split(lead_source, &lead_elements),
+            None,
+        );
+        let owned_item =
+            elements_item(vec![Element::Text(Cow::Owned("next".to_string()))], false);
+        assert!(!wikidot_absorbed_item_body_crosses(
+            "[[li next",
+            "[[li next",
+            &owned_item,
+        ));
+        let sublist = ListItem::SubList {
+            element: Box::new(list_element(vec![])),
+        };
+        assert!(!wikidot_absorbed_item_body_crosses("src", "src", &sublist));
+        let mixed = list_element(vec![
+            ListItem::SubList {
+                element: Box::new(list_element(vec![])),
+            },
+            elements_item(vec![Element::Text(Cow::Borrowed("x"))], true),
+        ]);
+        assert!(!wikidot_absorbed_deflist_narr_crosses("src", &mixed));
+        let mut elements = vec![list_element(vec![
+            elements_item(
+                vec![Element::Text(Cow::Borrowed("x")), deflist_element()],
+                true,
+            ),
+            ListItem::SubList {
+                element: Box::new(list_element(vec![])),
+            },
+        ])];
+        absorb_wikidot_deflist_following_items(&mut elements, "");
+        assert_eq!(list_shape(&elements[0]), (1, true));
     }
 
     #[test]

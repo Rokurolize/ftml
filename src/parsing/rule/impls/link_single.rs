@@ -1326,11 +1326,7 @@ fn rewrite_note(buf: &mut RewriteBuf) -> usize {
 }
 
 fn divalign_opener_at(bytes: &[u8], flags: &[u8], pos: usize) -> Option<(u8, usize)> {
-    if pos + 6 > bytes.len()
-        || (flags[pos] & FLAG_PROT) != 0
-        || bytes[pos] != b'['
-        || bytes[pos + 1] != b'['
-    {
+    if pos + 6 > bytes.len() || bytes[pos] != b'[' || bytes[pos + 1] != b'[' {
         return None;
     }
     let (marker, len) = if bytes[pos + 2..].starts_with(b"=]]\n") {
@@ -2240,10 +2236,11 @@ impl<'t> WikidotTokenNumbering<'t> {
                 ORIG_SCORED_DIV_START => scored_div_starts.push(new_idx),
                 ORIG_SCORED_DIV_END => scored_div_ends.push(new_idx),
                 ORIG_OPAQUE => {}
-                _ if orig_idx < orig_to_new.len() => {
-                    orig_to_new[orig_idx] = new_idx;
+                orig_idx => {
+                    if orig_idx < orig_to_new.len() {
+                        orig_to_new[orig_idx] = new_idx;
+                    }
                 }
-                _ => {}
             }
             if (flag & FLAG_BIB) != 0 {
                 bib_offsets.push(new_idx);
@@ -3999,10 +3996,10 @@ impl<'t> WikidotTokenNumbering<'t> {
             }
             if self.block_boundary[i] {
                 if on_simple_table_line && self.no_para_event[i] != 0 {
-                    match self.no_para_event[i] {
-                        1 => no_para_depth += 1,
-                        2 => no_para_depth = no_para_depth.saturating_sub(1),
-                        _ => {}
+                    if self.no_para_event[i] == 1 {
+                        no_para_depth += 1;
+                    } else {
+                        no_para_depth = no_para_depth.saturating_sub(1);
                     }
                     i += 1;
                     continue;

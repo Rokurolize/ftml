@@ -217,6 +217,14 @@ pub(super) fn extract_table_cells<'r, 't>(
                                 wikidot_unclosed,
                             },
                         ) if head_type == ltype => {
+                            for item in &mut head_items {
+                                if let crate::tree::ListItem::Elements {
+                                    elements, ..
+                                } = item
+                                {
+                                    crate::delayed::trim_trailing_ascii_space(elements);
+                                }
+                            }
                             head_items.extend(items);
                             let merged = Element::List {
                                 ltype,
@@ -1424,4 +1432,154 @@ pub(super) fn unwrap_cell_paragraph_before_dissolved_break(
     let at = contents.len();
     elements.splice(0..0, contents);
     elements.insert(at, Element::LineBreak);
+}
+
+pub(super) fn resplice_demoted_row_cells<'t>(rows: &mut Vec<TableRow<'t>>) {
+    let mut idx = 0;
+    while idx < rows.len() {
+        if let Some(cell) = rows[idx].cells.last_mut()
+            && let Some((prefix, header, content)) = demoted_row_split(cell)
+        {
+            cell.elements = vec![Element::Text(Cow::Owned(prefix))];
+            let new_cell = TableCell {
+                header,
+                column_span: NonZeroU32::MIN,
+                align: None,
+                attributes: AttributeMap::new(),
+                elements: vec![Element::Text(Cow::Owned(content))],
+            };
+            rows.insert(
+                idx + 1,
+                TableRow {
+                    attributes: AttributeMap::new(),
+                    cells: vec![new_cell],
+                },
+            );
+        }
+        idx += 1;
+    }
+}
+
+fn demoted_row_split(cell: &TableCell<'_>) -> Option<(String, bool, String)> {
+    let mut text = String::new();
+    for element in &cell.elements {
+        let Element::Text(fragment) = element else {
+            return None;
+        };
+        text.push_str(fragment);
+    }
+    let mut cursor = 0usize;
+    while let Some(rel) = find_ignore_ascii_case(&text[cursor..], "[[row") {
+        let pos = cursor + rel;
+        let after = pos + "[[row".len();
+        if !text[after..].starts_with("]]") {
+            cursor = after;
+            continue;
+        }
+        let prefix = &text[..pos];
+        if prefix.is_empty() {
+            return None;
+        }
+        let rest = text[after + 2..].trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+        let (header, content) = if let Some(content) =
+            strip_ascii_prefix_ignore_case(rest, "[[cell]]")
+        {
+            (false, content)
+        } else if let Some(content) = strip_ascii_prefix_ignore_case(rest, "[[hcell]]") {
+            (true, content)
+        } else {
+            cursor = after;
+            continue;
+        };
+        if content.is_empty()
+            || find_ignore_ascii_case(content, "[[/cell]]").is_some()
+            || find_ignore_ascii_case(content, "[[/hcell]]").is_some()
+            || find_ignore_ascii_case(content, "[[/row]]").is_some()
+        {
+            return None;
+        }
+        return Some((prefix.to_owned(), header, content.to_owned()));
+    }
+    None
+}
+
+pub(super) fn borrowed_table_trailing_shape(elements: &[Element<'_>]) -> bool {
+    let Some(table_idx) = elements
+        .iter()
+        .rposition(|element| matches!(element, Element::Table(_)))
+    else {
+        return false;
+    };
+    let trailing = &elements[table_idx + 1..];
+    match trailing {
+        [] => false,
+        [Element::Container(container)] => {
+            container.ctype() == ContainerType::Paragraph
+                && container
+                    .elements()
+                    .iter()
+                    .all(|element| matches!(element, Element::Text(_)))
+        }
+        _ => trailing
+            .iter()
+            .all(|element| matches!(element, Element::Text(_))),
+    }
+}
+
+pub(super) fn append_borrowed_table_cell_closer<'t>(
+    elements: &mut Vec<Element<'t>>,
+    closer: &str,
+) {
+    if !borrowed_table_trailing_shape(elements) {
+        return;
+    }
+    let table_idx = elements
+        .iter()
+        .rposition(|element| matches!(element, Element::Table(_)))
+        .expect("trailing shape checked");
+    let trailing = elements.split_off(table_idx + 1);
+    elements.push(Element::Text(Cow::Borrowed("\n")));
+    for element in trailing {
+        if let Element::Container(container) = element {
+            let children: Vec<Element<'t>> = container.into();
+            elements.extend(children);
+        } else {
+            elements.push(element);
+        }
+    }
+    elements.push(Element::Text(Cow::Owned(closer.to_owned())));
+}
+
+pub(super) fn append_borrowed_table_row_closer<'r, 't>(
+    parser: &Parser<'r, 't>,
+    cells: &mut [TableCell<'t>],
+    cell_spans: &[(usize, usize)],
+    row_source_end: usize,
+) {
+    let &(_, cell_end) = cell_spans
+        .last()
+        .expect("borrowed row closer requires a completed cell span");
+    let between = parser
+        .full_text()
+        .inner()
+        .get(cell_end..row_source_end)
+        .expect("cell span within row source");
+    let closer = between.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
+    if !closer.eq_ignore_ascii_case("[[/row]]") {
+        return;
+    }
+    let cell = cells
+        .last_mut()
+        .expect("non-empty cells checked before borrowed row closer");
+    let ends_with_cell_closer = matches!(
+        cell.elements.last(),
+        Some(Element::Text(text))
+            if strip_ascii_suffix_ignore_case(text, "[[/cell]]").is_some()
+                || strip_ascii_suffix_ignore_case(text, "[[/hcell]]").is_some()
+    );
+    if !ends_with_cell_closer || !parser.take_wikidot_borrowed_table_row_closer() {
+        return;
+    }
+    cell.elements
+        .push(Element::Text(Cow::Owned(closer.to_owned())));
 }

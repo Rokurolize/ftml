@@ -30,6 +30,7 @@ pub(crate) mod consume;
 mod depth;
 mod element_condition;
 mod error;
+mod explicit_list_repair;
 mod footnote;
 mod heading;
 mod hidden_body;
@@ -1090,6 +1091,10 @@ where
                     !has_footnote_block && !footnotes.is_empty(),
                 );
                 absorb_wikidot_deflist_following_items(&mut elements);
+                explicit_list_repair::split_crossed_quote_list(
+                    &mut elements,
+                    tokenization.full_text().inner(),
+                );
                 dissolve_wikidot_deflist_trailing_paragraph(
                     &mut elements,
                     tokenization.full_text().inner(),
@@ -1165,6 +1170,11 @@ where
                 wrap_wikidot_center_owned_div_close_trailer(&mut elements);
                 strip_wikidot_centered_list_item_close_breaks(&mut elements);
                 repair_wikidot_crossed_scope_boundaries(&mut elements);
+                explicit_list_repair::repair_quoted_definition_lists(&mut elements);
+                explicit_list_repair::unwrap_empty_crossed_list_tail(
+                    &mut elements,
+                    tokenization.full_text().inner(),
+                );
                 for footnote in &mut footnotes {
                     if inline_scope::scan_tree_features(footnote)
                         & inline_scope::TREE_FEAT_LIST

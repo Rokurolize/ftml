@@ -1,6 +1,7 @@
 {
   "lanes": [
     {
+      "allow_rust_declaration_only": true,
       "exceptions": [
         {
           "glob": "src/parsing/lexer.pest",

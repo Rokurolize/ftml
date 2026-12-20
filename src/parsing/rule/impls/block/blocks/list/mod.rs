@@ -20,6 +20,7 @@
 
 mod crossed_tail;
 mod parse;
+mod row_tail;
 mod scored;
 
 #[cfg(all(test, feature = "html"))]
@@ -42,6 +43,7 @@ use std::borrow::Cow;
 use self::crossed_tail::*;
 pub(crate) use self::parse::parse_wikidot_implicit_list_block;
 use self::parse::*;
+pub(crate) use self::row_tail::WikidotListRowTail;
 use self::scored::*;
 
 pub const BLOCK_UL: BlockRule = BlockRule {

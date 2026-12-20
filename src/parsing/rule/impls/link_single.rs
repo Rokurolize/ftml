@@ -19,6 +19,7 @@
  */
 
 use super::RULE_COMMENT;
+use super::block::blocks::WikidotListRowTail;
 use super::math::wikidot_date_block_opens;
 use super::prelude::*;
 use super::rawold::{backtick_starts_rawold, contains_wikidot_code_token};
@@ -684,6 +685,16 @@ fn wikidot_email_placeholder_indices(
         if raw_state == 0 && line_start {
             line_start = false;
             if is_table_column_token(token.token) {
+                if let Some(tail) = WikidotListRowTail::at_row(source, token.span.start) {
+                    table_total += tail.list_and_table_tokens;
+                    had_content_in_para = false;
+                    in_simple_table = false;
+                    on_simple_table_line = false;
+                    line_start = true;
+                    skip_until = tail.paragraph_start;
+                    i += 1;
+                    continue;
+                }
                 // Check if this line is a simple table row ending with a table column token.
                 let mut delim_count = 0usize;
                 let mut last_non_ws_is_delim = false;

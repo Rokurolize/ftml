@@ -790,6 +790,61 @@
         "test--list--refcorr365-dv27-dissolved-table-list-prose",
         "test--list--refcorr365-dw17-loose-table-discards-tail"
       ]
+    },
+    {
+      "id": "cap3208-scored-div-list-table-splice",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "wpr-cap3208-01",
+          "wpr-cap3208b-01",
+          "wpr-cap3208b-02",
+          "wpr-cap3208b-03"
+        ],
+        "source_sha256": "d86621cfa77d3a97da94ab448c3835b83138c0fe1a40f1f029c56f6057115cdd",
+        "captured_on": "2026-12-20"
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering-with-php-corroboration",
+      "qualification": "The fixtures retain the saved sources of wpr-cap3208-01 and wpr-cap3208b-01 through wpr-cap3208b-03 verbatim; the frozen PHP reference rendering agrees with each saved page byte for byte.",
+      "cases": [
+        "test--div--scored-div-unscored-list-table-splice-unclosed",
+        "test--div--scored-div-unscored-list-table-splice-last-row-unclosed",
+        "test--div--scored-div-unscored-list-table-splice-empty-first-row-unclosed",
+        "test--div--scored-div-unscored-list-table-clean-closed"
+      ]
+    },
+    {
+      "id": "refcorr352-359-list-probes",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "wpr-261215-yrbf-ae-01 page ID 1470336298",
+          "wpr-261215-yrbf-af-14 page ID 1470336370",
+          "wpr-261215-yrbf-bs-02 page ID 1470337040",
+          "wpr-cap3217-01 page ID 1470365726",
+          "wpr-cap3217-02 page ID 1470365727",
+          "wpr-cap3217-03 page ID 1470365728",
+          "wpr-cap3217r2-01 page ID 1470366029 revision 0 captured 2026-12-20T07:46:23+09:00"
+        ]
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering-with-php-corroboration",
+      "cases": [
+        "test--list--refcorr352-ae01-crossed-bold-rule",
+        "test--list--refcorr352-af14-crossed-bold-rule",
+        "test--table--cell-li-div-splice-transfer",
+        "test--table--cell-li-div-splice-transfer-plain-head",
+        "test--table--cell-li-div-splice-transfer-second-list",
+        "test--table--cell-li-div-splice-transfer-plain-second",
+        "test--table--cell-row-close-on-list-line"
+      ]
     }
   ]
 }

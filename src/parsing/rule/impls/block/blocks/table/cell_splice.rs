@@ -1056,38 +1056,42 @@ fn mask_literal_spans(source: &str) -> Option<String> {
             .windows(2)
             .position(|window| window == b"@@")
             .map_or(bytes.len(), |rel| content_start + rel + 2);
-        for slot in &mut masked[start..end] {
-            if slot.is_ascii() {
-                *slot = b' ';
-            }
-        }
+        mask_span(&mut masked, start, end);
         cursor = end;
     }
-    let mut cursor = 0usize;
-    while let Some(rel) = bytes[cursor..]
-        .windows(2)
-        .position(|window| window == b"@<")
-    {
-        let start = cursor + rel;
-        cursor = start + 2;
-        let line_end = bytes[start..]
+    let mut line_start = 0usize;
+    while line_start < bytes.len() {
+        let line_end = bytes[line_start..]
             .iter()
-            .position(|byte| *byte == b'\n')
-            .map_or(bytes.len(), |rel| start + rel);
-        if let Some(close_rel) = bytes[start + 2..line_end]
+            .position(|byte| matches!(byte, b'\n' | 0x1f))
+            .map_or(bytes.len(), |rel| line_start + rel);
+        let mut cursor = line_start;
+        while let Some(rel) = bytes[cursor..line_end]
             .windows(2)
-            .position(|window| window == b">@")
+            .position(|window| window == b"@<")
         {
-            let end = start + 2 + close_rel + 2;
-            for slot in &mut masked[start..end] {
-                if slot.is_ascii() {
-                    *slot = b' ';
-                }
+            let start = cursor + rel;
+            cursor = start + 2;
+            if let Some(close_rel) = bytes[cursor..line_end]
+                .windows(2)
+                .position(|window| window == b">@")
+            {
+                let end = cursor + close_rel + 2;
+                mask_span(&mut masked, start, end);
+                cursor = end;
             }
-            cursor = end;
         }
+        line_start = line_end + 1;
     }
     Some(String::from_utf8(masked).expect("masking ASCII bytes preserves UTF-8"))
+}
+
+fn mask_span(masked: &mut [u8], start: usize, end: usize) {
+    for slot in &mut masked[start..end] {
+        if slot.is_ascii() {
+            *slot = b'x';
+        }
+    }
 }
 
 pub(super) fn nested_table_surplus_closer_header(source: &str) -> Option<bool> {

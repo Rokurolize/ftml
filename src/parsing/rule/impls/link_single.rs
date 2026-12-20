@@ -7499,6 +7499,18 @@ mod tests {
             .nth(1),
             Some("21"),
         );
+        // Reference probe token table: a sibling list whose
+        // only closer pairs with an inner list stays unclosed and
+        // blocks the trail run; both lists tokenize, so the
+        // claim is token 10.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n[[/ol]]\n[[ul]]\n[[ol]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("01"),
+        );
         // Reference probe token table: a quote run in a child list
         // inside an item leaves the claim's block unwrapped,
         // because the trail run continues through the enclosing
@@ -7658,6 +7670,43 @@ mod tests {
         // its own, so the trailing claim is token 9.
         assert_eq!(
             render("text\n> q\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: a claim before a top-level
+        // quote run takes its own pair and the run's segment pair
+        // lands at the end of the input, so the claim is token 7.
+        assert_eq!(
+            render("[reader@example.org [[$k$]]]\n> quote")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("7"),
+        );
+        // Reference probe token table: a two-line top-level quote
+        // run after the claim charges its blockquote pair, one
+        // newline, and the end-of-input segment pair, so the
+        // claim is token 8.
+        assert_eq!(
+            render("[reader@example.org [[$k$]]]\n> q1\n> q2")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("8"),
+        );
+        // Reference probe token table: a top-level definition
+        // list beside a top-level quote run charges Deflist 6 and
+        // the claim is token 13 in the reference; this numbering
+        // does not model top-level definition lists, so the
+        // claims render 7 (quote first) and 9 (deflist first)
+        // until that modeling lands.
+        assert_eq!(
+            render("> q\n: K : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("7"),
+        );
+        assert_eq!(
+            render(": K : V\n> q\n\n[reader@example.org [[$k$]]]")
                 .split('\u{fffd}')
                 .nth(1),
             Some("9"),

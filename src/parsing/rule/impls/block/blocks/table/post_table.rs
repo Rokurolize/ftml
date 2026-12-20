@@ -794,13 +794,11 @@ fn post_core_has_blocked_brackets(post_core: &str) -> bool {
         let Some(close) = rest.find("]]") else {
             return false;
         };
-        let name = rest[..close].trim_start_matches('/');
+        let name = &rest[..close];
         let name_end = name
             .find(|ch: char| !ch.is_ascii_alphanumeric())
             .unwrap_or(name.len());
-        if matches!(&name[..name_end], "table" | "row" | "cell" | "hcell")
-            && !lower[pos..].starts_with("[[/table]]")
-        {
+        if matches!(&name[..name_end], "table" | "row" | "cell" | "hcell") {
             return true;
         }
         cursor = pos + 2 + close + 2;

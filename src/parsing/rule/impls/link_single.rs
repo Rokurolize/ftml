@@ -784,6 +784,7 @@ struct WikidotEmailCensus<'t> {
     quote_interior: Vec<bool>,
     standalone_pairs: Vec<(usize, usize)>,
     raw_total: usize,
+    raw_spans: Vec<(usize, usize)>,
     substituted_offsets: Vec<usize>,
     math_total: usize,
     eref_total: usize,
@@ -822,6 +823,7 @@ impl<'t> WikidotEmailCensus<'t> {
             quote_interior: vec![false; tokens.len()],
             standalone_pairs: Vec::new(),
             raw_total: 0,
+            raw_spans: Vec::new(),
             substituted_offsets: Vec::new(),
             math_total: 0,
             eref_total: 0,
@@ -848,7 +850,11 @@ impl<'t> WikidotEmailCensus<'t> {
     }
 
     fn pass_raw(&mut self) {
-        let (_, _, offsets, allocated) = php_raw_substituted(self.source);
+        let (_, spans, offsets, allocated) = php_raw_substituted(self.source);
+        self.raw_spans = spans
+            .iter()
+            .map(|&(start, end)| (offsets[start], offsets[end]))
+            .collect();
         self.substituted_offsets = offsets;
         self.raw_total = allocated;
     }
@@ -1471,6 +1477,17 @@ impl<'t> WikidotEmailCensus<'t> {
                 1 => {
                     if token.token == Token::Raw {
                         raw_state = 0;
+                        continue;
+                    }
+                    if matches!(token.token, Token::LineBreak | Token::ParagraphBreak) {
+                        raw_state = 0;
+                        if tokens
+                            .get(idx + 1)
+                            .is_some_and(|next| next.token == Token::Raw)
+                        {
+                            i = idx + 2;
+                        }
+                        continue;
                     }
                     continue;
                 }
@@ -1830,42 +1847,22 @@ impl<'t> WikidotEmailCensus<'t> {
     }
 
     fn census_line_text_masked(&self, line: &CensusLine) -> String {
-        let tokens = self.tokens;
-        let end = line.break_idx.unwrap_or(line.end);
-        let mut text = String::new();
-        let mut raw_state = 0u8;
-        for token in &tokens[line.start..end] {
-            match raw_state {
-                1 => {
-                    if token.token == Token::Raw {
-                        raw_state = 0;
-                        text.push_str(token.slice);
-                    } else {
-                        text.push('\u{1}');
-                    }
+        let text = self.census_line_text(line);
+        let base = self.tokens[line.start].span.start;
+        text.char_indices()
+            .map(|(off, ch)| {
+                let at = base + off;
+                if self
+                    .raw_spans
+                    .iter()
+                    .any(|&(start, end)| at >= start && at < end)
+                {
+                    '\u{1}'
+                } else {
+                    ch
                 }
-                2 => {
-                    if token.token == Token::RightRaw {
-                        raw_state = 0;
-                        text.push_str(token.slice);
-                    } else {
-                        text.push('\u{1}');
-                    }
-                }
-                _ => match token.token {
-                    Token::Raw => {
-                        raw_state = 1;
-                        text.push_str(token.slice);
-                    }
-                    Token::LeftRaw => {
-                        raw_state = 2;
-                        text.push_str(token.slice);
-                    }
-                    _ => text.push_str(token.slice),
-                },
-            }
-        }
-        text
+            })
+            .collect()
     }
 
     fn list_quote_deflist_charges(
@@ -6841,6 +6838,39 @@ mod tests {
         assert_eq!(
             render(
                 "[[ol_]]\n> q\n: @@x y@@\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("01"),
+        );
+        // Reference probe token table: an unclosed raw marker stays
+        // literal in the reference, so the separator after it charges
+        // the deflist item.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n: @@x : y\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("41"),
+        );
+        // Reference probe token table: a separator after a closed
+        // raw span sits outside the placeholder, so it charges the
+        // deflist item as well.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n: @@x@@ : y\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("41"),
+        );
+        // Reference probe token table: a raw span whose closer opens
+        // the next line still hides its separator, so the deflist
+        // charges its pair only.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n: @@x : y\n@@\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
             )
             .split('\u{fffd}')
             .nth(1),

@@ -1938,9 +1938,6 @@ enum WikidotRowTailListCloseAction {
 fn wikidot_row_tail_list_close_action(
     parser: &Parser<'_, '_>,
 ) -> Option<WikidotRowTailListCloseAction> {
-    if !wikidot_current_explicit_list_is_scored(parser) {
-        return None;
-    }
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlockEnd
     {
         return None;
@@ -1973,14 +1970,17 @@ fn wikidot_row_tail_list_close_action(
             .get(first_pipe + 2..pipe)
             .is_some_and(|cell| !cell.trim().is_empty())
         && before[pipe + 2..].trim_matches([' ', '\t']).is_empty();
-    valid_row_tail.then(|| {
-        let after = &source[close_end..];
-        if after.starts_with("\n||") || after.starts_with("\r\n||") {
-            WikidotRowTailListCloseAction::JoinRows
-        } else {
-            WikidotRowTailListCloseAction::Ignore
-        }
-    })
+    let after = &source[close_end..];
+    valid_row_tail
+        .then(|| {
+            if after.starts_with("\n||") || after.starts_with("\r\n||") {
+                wikidot_current_explicit_list_is_scored(parser)
+                    .then_some(WikidotRowTailListCloseAction::JoinRows)
+            } else {
+                Some(WikidotRowTailListCloseAction::Ignore)
+            }
+        })
+        .flatten()
 }
 
 fn take_simple_row_line_suffix<'r, 't>(

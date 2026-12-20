@@ -673,8 +673,11 @@ fn wikidot_email_placeholder_indices(
         rewritten_numbering.pass_horiz();
         rewritten_numbering.mark_rewritten_tokens(&rewritten);
         rewritten_numbering.pass_list();
-        rewritten_numbering.span_size_total = span_size_total;
-        rewritten_numbering.anchor_total = anchor_total;
+        let (eff_span, eff_anchor) = rewritten
+            .inline_pair_totals
+            .unwrap_or((span_size_total, anchor_total));
+        rewritten_numbering.span_size_total = eff_span;
+        rewritten_numbering.anchor_total = eff_anchor;
         rewritten_numbering.pass_span_structure();
         let mapped: Vec<WikidotEmailPlaceholder> = placeholders
             .iter()
@@ -712,9 +715,11 @@ const ORIG_OPAQUE: usize = usize::MAX;
 const ORIG_BOUNDARY: usize = usize::MAX - 1;
 const ORIG_SCORED_DIV_START: usize = usize::MAX - 2;
 const ORIG_SCORED_DIV_END: usize = usize::MAX - 3;
+const ORIG_FORM_LINE: usize = usize::MAX - 4;
 const FLAG_PROT: u8 = 1;
 const FLAG_COMMENT: u8 = 2;
 const FLAG_BIB: u8 = 4;
+const FLAG_CODE: u8 = 8;
 
 struct BlockRewrite {
     source: String,
@@ -725,6 +730,7 @@ struct BlockRewrite {
     bib_offsets: Vec<usize>,
     pre_list_block_total: usize,
     blockquote_total: usize,
+    inline_pair_totals: Option<(usize, usize)>,
 }
 
 struct RewriteBuf {
@@ -852,6 +858,413 @@ fn bib_def_value_range(
     }
     i += 1;
     Some((line_start + i, next_start))
+}
+
+fn is_pcre_ws(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'\x0c')
+}
+
+fn is_module_name_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'/')
+}
+
+fn code_open_end(bytes: &[u8], pos: usize) -> Option<usize> {
+    if pos + 8 > bytes.len() || !bytes[pos..pos + 6].eq_ignore_ascii_case(b"[[code") {
+        return None;
+    }
+    if &bytes[pos + 6..pos + 8] == b"]]" {
+        return Some(pos + 8);
+    }
+    if !is_pcre_ws(bytes[pos + 6]) {
+        return None;
+    }
+    let mut i = pos + 7;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b']' {
+            return (bytes[i + 1] == b']').then_some(i + 2);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn code_close_match(bytes: &[u8], pos: usize) -> Option<usize> {
+    if pos + 9 > bytes.len() || !bytes[pos..pos + 9].eq_ignore_ascii_case(b"[[/code]]") {
+        return None;
+    }
+    let after = pos + 9;
+    if after == bytes.len() {
+        return Some(after);
+    }
+    is_pcre_ws(bytes[after]).then_some(after + 1)
+}
+
+type CodeMemo = std::collections::HashMap<(usize, bool), Option<(usize, usize)>>;
+
+fn code_scan_block(
+    bytes: &[u8],
+    pos: usize,
+    memo: &mut CodeMemo,
+) -> Option<(usize, usize)> {
+    if let Some(&cached) = memo.get(&(pos, true)) {
+        return cached;
+    }
+    crate::work::record_work(1);
+    let body_start = code_open_end(bytes, pos)?;
+    if find_ascii_ci(&bytes[body_start..], b"[[/code]]").is_none() {
+        memo.insert((pos, true), None);
+        return None;
+    }
+    let found = code_scan_body(bytes, body_start, memo);
+    memo.insert((pos, true), found);
+    found
+}
+
+fn code_scan_body(
+    bytes: &[u8],
+    start: usize,
+    memo: &mut CodeMemo,
+) -> Option<(usize, usize)> {
+    if let Some(&cached) = memo.get(&(start, false)) {
+        return cached;
+    }
+    let mut pos = start;
+    let mut visited = Vec::new();
+    let found = loop {
+        crate::work::record_work(1);
+        if pos != start
+            && let Some(&cached) = memo.get(&(pos, false))
+        {
+            break cached;
+        }
+        visited.push((pos, false));
+        if let Some(close_end) = code_close_match(bytes, pos) {
+            break Some((pos, close_end));
+        }
+        if (pos == 0 || bytes[pos - 1] == b'\n')
+            && let Some((_, sub_end)) = code_scan_block(bytes, pos, memo)
+            && let Some(rest) = code_scan_body(bytes, sub_end, memo)
+        {
+            break Some(rest);
+        }
+        match bytes
+            .get(pos + 1..)
+            .and_then(|tail| find_bytes(tail, b"[["))
+        {
+            Some(rel) => pos = pos + 1 + rel,
+            None => break None,
+        }
+    };
+    for key in visited {
+        memo.insert(key, found);
+    }
+    found
+}
+
+fn rewrite_code(buf: &mut RewriteBuf) -> usize {
+    let bytes = buf.cur.as_bytes();
+    if find_ascii_ci(bytes, b"[[code").is_none()
+        || find_ascii_ci(bytes, b"[[/code]]").is_none()
+    {
+        return 0;
+    }
+    let mut memo = CodeMemo::new();
+    let mut out = buf.empty_like(16);
+    let mut total = 0usize;
+    let mut last = 0usize;
+    let mut pos = 0usize;
+    while let Some(rel) = find_ascii_ci(&bytes[pos..], b"[[code") {
+        let cand = pos + rel;
+        if cand > 0 && bytes[cand - 1] != b'\n' {
+            pos = cand + 1;
+            continue;
+        }
+        let Some((close_start, close_end)) = code_scan_block(bytes, cand, &mut memo)
+        else {
+            pos = cand + 1;
+            continue;
+        };
+        out.push_slice(buf, last, cand);
+        out.push_newlines(2);
+        out.cur.push('\x02');
+        out.orig.push(ORIG_BOUNDARY);
+        out.flags.push(FLAG_PROT | FLAG_CODE);
+        let trailer_start = close_start + 9;
+        if close_end > trailer_start {
+            out.push_slice(buf, trailer_start, close_end);
+        }
+        total += 1;
+        last = close_end;
+        pos = close_end;
+    }
+    if total == 0 {
+        return 0;
+    }
+    out.push_slice(buf, last, bytes.len());
+    *buf = out;
+    total
+}
+
+fn rewrite_form(buf: &mut RewriteBuf) -> bool {
+    let bytes = buf.cur.as_bytes();
+    if find_ascii_ci(bytes, b"[[form]]").is_none()
+        || find_ascii_ci(bytes, b"[[/form]]").is_none()
+    {
+        return false;
+    }
+    let mut out = buf.empty_like(16);
+    let mut changed = false;
+    let mut last = 0usize;
+    let mut pos = 0usize;
+    while let Some(rel) = find_ascii_ci(&bytes[pos..], b"[[form]]") {
+        let cand = pos + rel;
+        if cand > 0 && bytes[cand - 1] != b'\n' {
+            pos = cand + 1;
+            continue;
+        }
+        let mut after_open = cand + 8;
+        while after_open < bytes.len() && is_pcre_ws(bytes[after_open]) {
+            after_open += 1;
+        }
+        if after_open == cand + 8 && bytes.get(cand + 8) != Some(&b'\n') {
+            pos = cand + 1;
+            continue;
+        }
+        let has_nl = bytes[cand + 8..after_open].contains(&b'\n');
+        if !has_nl {
+            pos = cand + 1;
+            continue;
+        }
+        let mut close_scan = after_open;
+        let mut close_end = None;
+        while let Some(crel) = find_ascii_ci(&bytes[close_scan..], b"\n[[/form]]") {
+            let cp = close_scan + crel;
+            let ce = cp + 10;
+            if ce == bytes.len() || bytes[ce] == b'\n' {
+                close_end = Some(ce);
+                break;
+            }
+            close_scan = cp + 1;
+        }
+        let Some(close_end) = close_end else {
+            pos = cand + 1;
+            continue;
+        };
+        out.push_slice(buf, last, cand);
+        let nl_count = bytes[cand..close_end]
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count();
+        for idx in 0..=nl_count {
+            out.push_synthetic('\x01', ORIG_FORM_LINE, true);
+            if idx < nl_count {
+                out.push_synthetic('\n', ORIG_OPAQUE, false);
+            }
+        }
+        changed = true;
+        last = close_end;
+        pos = close_end;
+    }
+    if !changed {
+        return false;
+    }
+    out.push_slice(buf, last, bytes.len());
+    *buf = out;
+    true
+}
+
+fn module_opener_end(bytes: &[u8], pos: usize, tag: &[u8]) -> Option<usize> {
+    if pos + tag.len() + 4 > bytes.len()
+        || !bytes[pos..pos + tag.len()].eq_ignore_ascii_case(tag)
+    {
+        return None;
+    }
+    let after_tag = pos + tag.len();
+    if !is_pcre_ws(bytes[after_tag]) {
+        return None;
+    }
+    let mut i = after_tag + 1;
+    while i < bytes.len() && is_pcre_ws(bytes[i]) {
+        i += 1;
+    }
+    let name_start = i;
+    while i < bytes.len() && is_module_name_byte(bytes[i]) {
+        i += 1;
+    }
+    if i == name_start {
+        return None;
+    }
+    if bytes.get(i..i + 2) == Some(b"]]" as &[u8]) {
+        return Some(i + 2);
+    }
+    if !bytes.get(i).is_some_and(|&b| is_pcre_ws(b)) {
+        return None;
+    }
+    let rb = find_bytes(&bytes[i..], b"]]")?;
+    Some(i + rb + 2)
+}
+
+fn module_opener_line_end(bytes: &[u8], pos: usize, tag: &[u8]) -> Option<usize> {
+    let open_end = module_opener_end(bytes, pos, tag)?;
+    let mut i = open_end;
+    while i < bytes.len() && bytes[i] == b' ' {
+        i += 1;
+    }
+    (bytes.get(i) == Some(&b'\n')).then_some(i + 1)
+}
+
+fn module654_opener_line_end(bytes: &[u8], pos: usize) -> Option<usize> {
+    let open_end = module_opener_end(bytes, pos, b"[[module654")?;
+    let mut i = open_end;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    (bytes.get(i) == Some(&b'\n')).then_some(i + 1)
+}
+
+fn find_module_line_closer(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+    let mut pos = start;
+    while let Some(rel) = find_ascii_ci(&bytes[pos..], b"[[/module]]") {
+        let cp = pos + rel;
+        if cp > start && bytes[cp - 1] == b'\n' {
+            return Some((cp, cp + 11));
+        }
+        pos = cp + 1;
+    }
+    None
+}
+
+fn has_nested_module_opener(bytes: &[u8], start: usize, end: usize) -> bool {
+    let mut pos = start;
+    while pos < end {
+        let le = find_bytes(&bytes[pos..end], b"\n").map_or(end, |r| pos + r);
+        if module_opener_end(&bytes[..end], pos, b"[[module").is_some() {
+            return true;
+        }
+        pos = le + usize::from(le < end);
+    }
+    false
+}
+
+fn rewrite_module(buf: &mut RewriteBuf) -> usize {
+    if find_ascii_ci(buf.cur.as_bytes(), b"[[module").is_none() {
+        return 0;
+    }
+    let mut total = 0usize;
+    if find_ascii_ci(buf.cur.as_bytes(), b"[[module654").is_some() {
+        let bytes = buf.cur.as_bytes();
+        let mut out = buf.empty_like(0);
+        let mut last = 0usize;
+        let mut pos = 0usize;
+        let mut changed = false;
+        while pos < bytes.len() {
+            let le = find_bytes(&bytes[pos..], b"\n").map_or(bytes.len(), |r| pos + r);
+            if module_opener_end(bytes, pos, b"[[module654").is_some() {
+                out.push_slice(buf, last, pos);
+                out.cur.push_str("[[module");
+                out.orig.extend_from_slice(&buf.orig[pos..pos + 8]);
+                out.flags.extend_from_slice(&buf.flags[pos..pos + 8]);
+                last = pos + 11;
+                changed = true;
+            }
+            pos = le + usize::from(le < bytes.len());
+        }
+        if changed {
+            out.push_slice(buf, last, bytes.len());
+            *buf = out;
+        }
+    }
+    loop {
+        let bytes = buf.cur.as_bytes();
+        let mut out = buf.empty_like(16);
+        let mut last = 0usize;
+        let mut pos = 0usize;
+        let mut changed = false;
+        while pos < bytes.len() {
+            let le = find_bytes(&bytes[pos..], b"\n").map_or(bytes.len(), |r| pos + r);
+            if let Some(body_start) = module_opener_line_end(bytes, pos, b"[[module") {
+                if let Some((close_start, close_end)) =
+                    find_module_line_closer(bytes, body_start)
+                {
+                    let raw_body = &bytes[body_start..close_start];
+                    let has_code = buf.flags[body_start..close_start]
+                        .iter()
+                        .any(|&f| (f & FLAG_CODE) != 0);
+                    let ws_only = raw_body.iter().all(|&b| is_php_ws(b));
+                    if !ws_only && has_nested_module_opener(bytes, body_start, close_end)
+                    {
+                        out.push_slice(buf, last, pos);
+                        out.cur.push_str("[[module654");
+                        for _ in 0..11 {
+                            out.orig.push(ORIG_OPAQUE);
+                            out.flags.push(0);
+                        }
+                        out.push_slice(buf, pos + 8, close_end);
+                        last = close_end;
+                        pos = close_end;
+                        changed = true;
+                        continue;
+                    }
+                    out.push_slice(buf, last, pos);
+                    out.push_newlines(2);
+                    out.push_boundary();
+                    out.push_newlines(2);
+                    if ws_only || has_code {
+                        out.push_slice(buf, body_start, close_end);
+                    }
+                    total += 1;
+                    last = close_end;
+                    pos = close_end;
+                    changed = true;
+                    continue;
+                }
+                out.push_slice(buf, last, pos);
+                out.push_newlines(2);
+                out.push_boundary();
+                out.push_newlines(2);
+                total += 1;
+                last = body_start;
+                pos = body_start;
+                changed = true;
+                continue;
+            }
+            pos = le + usize::from(le < bytes.len());
+        }
+        if !changed {
+            break;
+        }
+        out.push_slice(buf, last, bytes.len());
+        *buf = out;
+    }
+    if find_ascii_ci(buf.cur.as_bytes(), b"[[module654").is_some() {
+        let bytes = buf.cur.as_bytes();
+        let mut out = buf.empty_like(16);
+        let mut last = 0usize;
+        let mut pos = 0usize;
+        let mut changed = false;
+        while pos < bytes.len() {
+            let le = find_bytes(&bytes[pos..], b"\n").map_or(bytes.len(), |r| pos + r);
+            if let Some(body_start) = module654_opener_line_end(bytes, pos) {
+                let end = find_ascii_ci(&bytes[body_start..], b"[[/module]]")
+                    .map_or(body_start, |r| body_start + r + 11);
+                out.push_slice(buf, last, pos);
+                out.push_newlines(2);
+                out.push_boundary();
+                out.push_newlines(2);
+                total += 1;
+                last = end;
+                pos = end;
+                changed = true;
+                continue;
+            }
+            pos = le + usize::from(le < bytes.len());
+        }
+        if changed {
+            out.push_slice(buf, last, bytes.len());
+            *buf = out;
+        }
+    }
+    total
 }
 
 fn is_footnoteblock_ws_nl(bytes: &[u8]) -> bool {
@@ -2805,7 +3218,10 @@ impl<'t> WikidotTokenNumbering<'t> {
 
     fn block_rewrite(&self) -> Option<BlockRewrite> {
         let src_bytes = self.source.as_bytes();
-        if !(find_bytes(src_bytes, b"[[footnote").is_some()
+        if !(find_ascii_ci(src_bytes, b"[[code").is_some()
+            || find_ascii_ci(src_bytes, b"[[form]]").is_some()
+            || find_ascii_ci(src_bytes, b"[[module").is_some()
+            || find_bytes(src_bytes, b"[[footnote").is_some()
             || find_ascii_ci(src_bytes, b"[[bibliography").is_some()
             || find_ascii_ci(src_bytes, b"[[div").is_some()
             || find_ascii_ci(src_bytes, b"[[collapsible").is_some()
@@ -2819,16 +3235,33 @@ impl<'t> WikidotTokenNumbering<'t> {
             return None;
         }
         let mut buf = RewriteBuf::new(self.source, self.block_rewrite_flags());
+        let code_total = rewrite_code(&mut buf);
+        let form_changed = rewrite_form(&mut buf);
+        let module_total = rewrite_module(&mut buf);
         let (footnote_total, footnote_changed) = rewrite_footnotes(&mut buf);
-        let mut pre_list_block_total = footnote_total;
+        let mut pre_list_block_total = code_total + module_total + footnote_total;
         pre_list_block_total += rewrite_bibliography(&mut buf);
         let blockquote_total = rewrite_blockquotes_for_divalign(&mut buf);
+        let inline_pair_totals =
+            (code_total > 0 || form_changed || module_total > 0 || footnote_changed)
+                .then(|| {
+                    let pre_inline_tokens = crate::tokenize(&buf.cur);
+                    let pt = pre_inline_tokens.tokens();
+                    (
+                        wikidot_span_size_token_total(pt, &buf.cur),
+                        wikidot_anchor_token_total(pt, &buf.cur),
+                    )
+                });
         pre_list_block_total += rewrite_div(&mut buf);
         pre_list_block_total += rewrite_divalign(&mut buf);
         pre_list_block_total += rewrite_collapsible(&mut buf);
         pre_list_block_total += rewrite_note(&mut buf);
         pre_list_block_total += rewrite_tableadv(&mut buf);
-        if pre_list_block_total == 0 && blockquote_total == 0 && !footnote_changed {
+        if pre_list_block_total == 0
+            && blockquote_total == 0
+            && !footnote_changed
+            && !form_changed
+        {
             return None;
         }
         let mut orig_to_new = vec![usize::MAX; self.source.len() + 1];
@@ -2843,6 +3276,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                 ORIG_BOUNDARY => boundary_offsets.push(new_idx),
                 ORIG_SCORED_DIV_START => scored_div_starts.push(new_idx),
                 ORIG_SCORED_DIV_END => scored_div_ends.push(new_idx),
+                ORIG_FORM_LINE => pre_list_block_total += 1,
                 ORIG_OPAQUE => {}
                 orig_idx => {
                     debug_assert!(orig_idx < orig_to_new.len());
@@ -2862,6 +3296,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             bib_offsets,
             pre_list_block_total,
             blockquote_total,
+            inline_pair_totals,
         })
     }
 

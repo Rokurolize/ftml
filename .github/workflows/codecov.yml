@@ -22,19 +22,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  coverage:
-    name: Codecov coverage
+  coverage-shard:
+    name: Coverage shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        shard:
+          - unit
+          - integration-1
+          - integration-2
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Record coverage job start
-        run: touch coverage-job-start.marker
-
-      - name: Run coverage report validator tests
-        run: python3 -m unittest scripts.validate_coverage_report_test scripts.coverage_receipt_test
 
       - name: Install the pinned Rust toolchain
         id: toolchain
@@ -54,17 +55,45 @@ jobs:
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: coverage
+          save-if: ${{ matrix.shard == 'unit' }}
 
       - name: Install mold, cargo-llvm-cov, and cargo-nextest
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: mold,cargo-llvm-cov,cargo-nextest
 
-      - name: Generate workspace LCOV coverage report
+      - name: Verify workspace test-target partition completeness
+        if: ${{ matrix.shard == 'unit' }}
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.toolchain.outputs.channel }}
+        run: |
+          set -euo pipefail
+          meta_file="$(mktemp)"
+          trap 'rm -f "${meta_file}"' EXIT
+          cargo metadata --no-deps --format-version 1 > "${meta_file}"
+          python3 - "${meta_file}" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              metadata = json.load(handle)
+          bins = [
+              f"{pkg['name']}:{target['name']}"
+              for pkg in metadata["packages"]
+              for target in pkg["targets"]
+              if "bin" in target["kind"]
+          ]
+          if bins:
+              print(f"workspace bin targets are not covered by --lib and --test '*': {bins}", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Generate shard LCOV coverage report
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.toolchain.outputs.channel }}
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/llvm-cov-target
+          SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
           eval "$(cargo llvm-cov show-env --sh)"
@@ -72,8 +101,72 @@ jobs:
           test "${pooled}" != "${LLVM_PROFILE_FILE}"
           export LLVM_PROFILE_FILE="${pooled}"
           cargo llvm-cov clean --profraw-only
-          cargo nextest run --workspace --tests -E 'not test(super_linear_families)'
-          cargo llvm-cov report --workspace --lcov --output-path lcov.info
+          case "${SHARD}" in
+            unit)
+              cargo nextest run --workspace --lib -E 'not test(super_linear_families)'
+              ;;
+            integration-1)
+              cargo nextest run --workspace --test '*' -E '(not test(super_linear_families)) and ((not binary(integration)) or test(/^[a-v]/) or test(/^wikidot_unicode_robustness::/))'
+              ;;
+            integration-2)
+              cargo nextest run --workspace --test '*' -E '(not test(super_linear_families)) and (binary(integration) and (not test(/^[a-v]/)) and (not test(/^wikidot_unicode_robustness::/)))'
+              ;;
+            *)
+              echo "unknown coverage shard: ${SHARD}" >&2
+              exit 1
+              ;;
+          esac
+          mkdir -p shard-out
+          cargo llvm-cov report --workspace --lcov --output-path "shard-out/${SHARD}.lcov"
+          cargo llvm-cov --version | awk '{print $NF}' > shard-out/llvm-cov-version.txt
+          cargo llvm-cov clean --profraw-only
+
+      - name: Upload shard coverage report
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: shard-out
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  coverage:
+    name: Codecov coverage
+    needs: coverage-shard
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Verify all coverage shards succeeded
+        if: ${{ needs.coverage-shard.result != 'success' }}
+        run: |
+          echo "::error title=Coverage shard failed::One or more coverage shards finished with result '${{ needs.coverage-shard.result }}'."
+          exit 1
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Record coverage job start
+        run: touch coverage-job-start.marker
+
+      - name: Run coverage report validator tests
+        run: python3 -m unittest scripts.validate_coverage_report_test scripts.coverage_receipt_test scripts.merge_lcov_test
+
+      - name: Download shard coverage reports
+        uses: actions/download-artifact@v7
+        with:
+          pattern: coverage-shard-*
+          path: coverage-shards
+
+      - name: Merge shard coverage reports
+        run: |
+          set -euo pipefail
+          python3 scripts/merge_lcov.py \
+            --repo-root . \
+            --output lcov.info \
+            coverage-shards/coverage-shard-unit/unit.lcov \
+            coverage-shards/coverage-shard-integration-1/integration-1.lcov \
+            coverage-shards/coverage-shard-integration-2/integration-2.lcov
 
       - name: Classify the coverage upload
         id: codecov-classify
@@ -120,6 +213,7 @@ jobs:
           grep -q '^SF:' lcov.info
           grep -q '^end_of_record' lcov.info
           echo "payload_state=verified" >> "${GITHUB_OUTPUT}"
+
       - name: Collect changed files for coverage reconciliation
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
         env:
@@ -154,20 +248,69 @@ jobs:
           flags: ftml
           fail_ci_if_error: true
 
-      - name: Generate Cobertura report from the same coverage data
-        if: ${{ success() && steps.codecov-payload.outputs.payload_state == 'verified' }}
-        env:
-          RUSTUP_TOOLCHAIN: ${{ steps.toolchain.outputs.channel }}
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target/llvm-cov-target
+      - name: Generate Cobertura report from merged LCOV
+        if: ${{ !cancelled() && needs.coverage-shard.result == 'success' && steps.codecov-payload.outputs.payload_state == 'verified' }}
         run: |
           set -euo pipefail
-          eval "$(cargo llvm-cov show-env --sh)"
-          cargo llvm-cov report --workspace --cobertura --output-path cobertura.xml
-          cargo llvm-cov clean --profraw-only
+          python3 scripts/merge_lcov.py --repo-root . --cobertura-out cobertura.xml lcov.info
+
+      - name: Generate the native coverage measurement
+        if: ${{ !cancelled() && needs.coverage-shard.result == 'success' && steps.codecov-payload.outputs.payload_state == 'verified' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/coverage_measurement.py \
+            --lane ftml-native-coverage \
+            --lane-inventory-ref .github/coverage-lane-inventory.yaml \
+            --report lcov.info \
+            --selector "cargo nextest run --workspace --lib -E 'not test(super_linear_families)' + --workspace --test '*' split by (not binary(integration)) or test(/^[a-v]/) or test(/^wikidot_unicode_robustness::/) vs complement" \
+            --runner cargo-nextest --tool cargo-llvm-cov \
+            --tool-version "$(cat coverage-shards/coverage-shard-unit/llvm-cov-version.txt)" \
+            --config-file .github/workflows/codecov.yml --config-file codecov.yml \
+            --nextest-config .config/nextest.toml \
+            --exclude "test_selector:not test(super_linear_families):Whole-family exclusion in the coverage workflow" \
+            --out coverage-receipt.json
+
+      - name: Publish the native coverage measurement
+        if: ${{ !cancelled() && needs.coverage-shard.result == 'success' && steps.codecov-payload.outputs.payload_state == 'verified' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-receipt-ftml-native-coverage
+          path: coverage-receipt.json
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Stage coverage artifacts and measurement receipt
+        if: ${{ !cancelled() && needs.coverage-shard.result == 'success' }}
+        env:
+          UPLOADER_OUTCOME: ${{ steps.codecov-upload.outcome }}
+          UPLOADER_CONCLUSION: ${{ steps.codecov-upload.conclusion }}
+        run: |
+          python3 scripts/coverage_receipt.py stage \
+            --lane ftml-workspace \
+            --out coverage-artifacts \
+            --report lcov.info:lcov \
+            --report cobertura.xml:cobertura \
+            --checkout-sha "$(git rev-parse HEAD)" \
+            --event-sha "${{ github.sha }}" \
+            --base-sha "${{ github.event.pull_request.base.sha || github.event.before || '' }}" \
+            --pr-number "${{ github.event.pull_request.number || '' }}" \
+            --uploader-outcome "$UPLOADER_OUTCOME" \
+            --uploader-conclusion "$UPLOADER_CONCLUSION"
+
+      - name: Publish raw coverage artifacts
+        if: ${{ !cancelled() && needs.coverage-shard.result == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-raw-ftml-workspace
+          path: coverage-artifacts/ftml-workspace
+          retention-days: 14
+          if-no-files-found: warn
+          overwrite: true
 
       - name: Record the coverage upload states
         id: codecov-report
-        if: ${{ always() }}
+        if: ${{ always() && needs.coverage-shard.result == 'success' }}
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           PAYLOAD_STATE: ${{ steps.codecov-payload.outputs.payload_state || 'unverified' }}
@@ -177,9 +320,11 @@ jobs:
           ingest_state="unavailable"
           attempt=0
           code="none"
+          delays=(2 2 2 2 2 3 3 5 5 10 10 15 15 15 15 15 15 15 15 15 15 15 15 15 15 15)
+          max_attempts=$(( ${#delays[@]} + 1 ))
           if [ "${UPLOAD_OUTCOME}" = "success" ]; then
             ingest_state="not_yet_ingested"
-            for attempt in $(seq 1 20); do
+            for attempt in $(seq 1 "${max_attempts}"); do
               body_file="$(mktemp)"
               code="$(curl -s --max-time 20 --connect-timeout 10 --compressed -o "${body_file}" -w '%{http_code}' "https://codecov.io/api/v2/github/${{ github.repository_owner }}/repos/${{ github.event.repository.name }}/commits/${HEAD_SHA}/" || true)"
               if [ "${code}" = "200" ]; then
@@ -193,8 +338,8 @@ jobs:
               case "${ingest_state}" in
                 ingested|ingested_not_applicable) break ;;
               esac
-              if [ "${attempt}" -lt 20 ]; then
-                sleep 15
+              if [ "${attempt}" -lt "${max_attempts}" ]; then
+                sleep "${delays[$((attempt - 1))]}"
               fi
             done
           fi
@@ -211,7 +356,7 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Enforce the coverage upload outcome
-        if: ${{ always() }}
+        if: ${{ always() && needs.coverage-shard.result == 'success' }}
         env:
           EVENT_CLASS: ${{ steps.codecov-classify.outputs.event_class }}
           CREDENTIAL_MODE: ${{ steps.codecov-classify.outputs.credential_mode }}
@@ -253,60 +398,6 @@ jobs:
             exit 1
           fi
           echo "Coverage upload confirmed: payload, uploader, and ingestion states all verified at the head SHA."
-
-      - name: Generate the native coverage measurement
-        if: ${{ !cancelled() && steps.codecov-payload.outputs.payload_state == 'verified' }}
-        run: |
-          set -euo pipefail
-          python3 scripts/coverage_measurement.py \
-            --lane ftml-native-coverage \
-            --lane-inventory-ref .github/coverage-lane-inventory.yaml \
-            --report lcov.info \
-            --selector "cargo nextest run --workspace --tests -E 'not test(super_linear_families)'" \
-            --runner cargo-nextest --tool cargo-llvm-cov \
-            --tool-version "$(cargo llvm-cov --version | awk '{print $NF}')" \
-            --config-file .github/workflows/codecov.yml --config-file codecov.yml \
-            --nextest-config .config/nextest.toml \
-            --exclude "test_selector:not test(super_linear_families):Whole-family exclusion in the coverage workflow" \
-            --out coverage-receipt.json
-
-      - name: Publish the native coverage measurement
-        if: ${{ !cancelled() && steps.codecov-payload.outputs.payload_state == 'verified' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-receipt-ftml-native-coverage
-          path: coverage-receipt.json
-          retention-days: 14
-          if-no-files-found: error
-          overwrite: true
-
-      - name: Stage coverage artifacts and measurement receipt
-        if: ${{ !cancelled() }}
-        env:
-          UPLOADER_OUTCOME: ${{ steps.codecov-upload.outcome }}
-          UPLOADER_CONCLUSION: ${{ steps.codecov-upload.conclusion }}
-        run: |
-          python3 scripts/coverage_receipt.py stage \
-            --lane ftml-workspace \
-            --out coverage-artifacts \
-            --report lcov.info:lcov \
-            --report cobertura.xml:cobertura \
-            --checkout-sha "$(git rev-parse HEAD)" \
-            --event-sha "${{ github.sha }}" \
-            --base-sha "${{ github.event.pull_request.base.sha || github.event.before || '' }}" \
-            --pr-number "${{ github.event.pull_request.number || '' }}" \
-            --uploader-outcome "$UPLOADER_OUTCOME" \
-            --uploader-conclusion "$UPLOADER_CONCLUSION"
-
-      - name: Publish raw coverage artifacts
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-raw-ftml-workspace
-          path: coverage-artifacts/ftml-workspace
-          retention-days: 14
-          if-no-files-found: warn
-          overwrite: true
 
   coverage-review:
     name: Coverage review summary

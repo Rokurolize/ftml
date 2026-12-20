@@ -67,7 +67,7 @@ jobs:
           test "${pooled}" != "${LLVM_PROFILE_FILE}"
           export LLVM_PROFILE_FILE="${pooled}"
           cargo llvm-cov clean --profraw-only
-          cargo nextest run --workspace --tests --status-level pass 2>&1 | tee nextest.log
+          cargo nextest run --workspace --tests --no-fail-fast --status-level pass --color never 2>&1 | tee nextest.log
           cargo llvm-cov report --workspace --lcov --output-path lcov.info
 
       - name: Validate the workspace report and summarize the additional tests

@@ -1274,6 +1274,16 @@ impl<'t> WikidotTokenNumbering<'t> {
             .filter(|r| r.end != usize::MAX)
             .map(|r| (r.start, r.end))
             .collect();
+        let scored_spans: Vec<(usize, usize)> = regions
+            .iter()
+            .filter(|r| r.scored && r.end != usize::MAX)
+            .map(|r| (r.start, r.end))
+            .collect();
+        let unscored_spans: Vec<(usize, usize)> = regions
+            .iter()
+            .filter(|r| !r.scored && r.end != usize::MAX)
+            .map(|r| (r.start, r.end))
+            .collect();
         if !regions.is_empty() {
             let mut regions = regions;
             for region in &mut regions {
@@ -1314,13 +1324,20 @@ impl<'t> WikidotTokenNumbering<'t> {
             self.list_table_lines(&lines, &regions);
             self.list_quote_deflist_charges(&lines, &regions);
         }
-        self.list_top_level_quote_charges(&lines, &closed_spans);
+        self.list_top_level_quote_charges(
+            &lines,
+            &closed_spans,
+            &scored_spans,
+            &unscored_spans,
+        );
     }
 
     fn list_top_level_quote_charges(
         &mut self,
         lines: &[NumberingLine],
         closed_spans: &[(usize, usize)],
+        scored_spans: &[(usize, usize)],
+        unscored_spans: &[(usize, usize)],
     ) {
         let native_marks: Vec<bool> = self
             .native_interior
@@ -1335,26 +1352,250 @@ impl<'t> WikidotTokenNumbering<'t> {
                 || line.item.is_some()
                 || (line.start..line.end).any(|t| native_marks[t])
         };
+        let quoted_deflist =
+            self.list_top_level_deflist_charges(lines, &is_covered, scored_spans);
+        self.list_top_level_unscored_quote_boundaries(lines, &is_covered, unscored_spans);
         let zone_lines: Vec<usize> = (0..lines.len()).collect();
-        let last_quote = zone_lines.iter().rev().find(|&&n| {
-            !is_covered(&lines[n])
-                && self
-                    .numbering_line_text(&lines[n])
-                    .trim_start()
-                    .starts_with('>')
-        });
-        let last_deflist = zone_lines.iter().rev().find(|&&n| {
-            !is_covered(&lines[n])
-                && self
-                    .numbering_line_text_masked(&lines[n])
-                    .trim_start()
-                    .starts_with(": ")
-        });
-        let flush = match (last_quote, last_deflist) {
-            (Some(&q), Some(&d)) => d < q,
-            _ => true,
+        self.charge_zone_quote_runs(
+            lines,
+            &zone_lines,
+            &is_covered,
+            true,
+            true,
+            Some(&quoted_deflist),
+        );
+    }
+
+    fn list_top_level_unscored_quote_boundaries(
+        &mut self,
+        lines: &[NumberingLine],
+        is_covered: &dyn Fn(&NumberingLine) -> bool,
+        unscored_spans: &[(usize, usize)],
+    ) {
+        for index in 1..lines.len() {
+            let line = &lines[index];
+            if is_covered(line) || !self.numbering_line_is_quote(line) {
+                continue;
+            }
+            let prev = &lines[index - 1];
+            if !unscored_spans
+                .iter()
+                .any(|&(_, end)| prev.start <= end && end < prev.end)
+            {
+                continue;
+            }
+            let b = prev.break_idx.expect("previous line has a break");
+            if self.tokens[b].token == Token::LineBreak {
+                self.block_newline[b] = true;
+            } else {
+                self.block_para[b] = true;
+            }
+        }
+    }
+
+    fn list_top_level_deflist_charges(
+        &mut self,
+        lines: &[NumberingLine],
+        is_covered: &dyn Fn(&NumberingLine) -> bool,
+        scored_spans: &[(usize, usize)],
+    ) -> Vec<bool> {
+        let mut quoted_marks = vec![false; lines.len()];
+        let mut i = 0usize;
+        while i < lines.len() {
+            let line = &lines[i];
+            if is_covered(line) {
+                i += 1;
+                continue;
+            }
+            let text = self.numbering_line_text_masked_expanded(line);
+            let quote = self.numbering_line_is_quote(line);
+            if quote {
+                let content = quoted_deflist_content(&text)
+                    .map(|(content, _)| content)
+                    .unwrap_or("");
+                if !content.starts_with(": ") {
+                    i += 1;
+                    continue;
+                }
+                let mut group = vec![i];
+                let mut contents = vec![content.to_owned()];
+                let mut last_deflist = 0usize;
+                let group_depth = quote_line_depth(text.trim_start()).unwrap_or(0);
+                let mut j = i + 1;
+                while j < lines.len() {
+                    if lines[j - 1]
+                        .break_idx
+                        .is_some_and(|b| self.tokens[b].token == Token::ParagraphBreak)
+                    {
+                        break;
+                    }
+                    let next = &lines[j];
+                    if is_covered(next) || !self.numbering_line_is_quote(next) {
+                        break;
+                    }
+                    let next_text = self.numbering_line_text_masked_expanded(next);
+                    match quoted_deflist_content(&next_text) {
+                        Some((next_content, false)) if next_content.starts_with(": ") => {
+                            let next_depth = quote_line_depth(next_text.trim_start());
+                            if next_depth != Some(group_depth) {
+                                break;
+                            }
+                            group.push(j);
+                            contents.push(next_content.to_owned());
+                            last_deflist = group.len() - 1;
+                            j += 1;
+                        }
+                        Some((_, true)) => {
+                            group.push(j);
+                            contents.push(String::new());
+                            j += 1;
+                        }
+                        _ => break,
+                    }
+                }
+                group.truncate(last_deflist + 1);
+                contents.truncate(last_deflist + 1);
+                j = i + group.len();
+                let breaks: Vec<Option<usize>> =
+                    group.iter().map(|&n| lines[n].break_idx).collect();
+                let (tokens, term_breaks) =
+                    deflist_block_tokens(&contents, &breaks, self.tokens);
+                self.deflist_total += tokens;
+                for b in term_breaks {
+                    self.block_newline[b] = true;
+                }
+                for &n in &group {
+                    quoted_marks[n] = true;
+                }
+                i = j;
+            } else if text.starts_with(": ") && self.raw_deflist_can_start(lines, i) {
+                let mut group = vec![i];
+                let mut j = i + 1;
+                while j < lines.len() {
+                    let next = &lines[j];
+                    if is_covered(next) {
+                        break;
+                    }
+                    let next_text = self.numbering_line_text_masked_expanded(next);
+                    if next_text.starts_with(": ") {
+                        group.push(j);
+                        j += 1;
+                    } else {
+                        break;
+                    }
+                }
+                let contents: Vec<String> = group
+                    .iter()
+                    .map(|&n| self.numbering_line_text_masked_expanded(&lines[n]))
+                    .collect();
+                let breaks: Vec<Option<usize>> =
+                    group.iter().map(|&n| lines[n].break_idx).collect();
+                let (tokens, term_breaks) =
+                    deflist_block_tokens(&contents, &breaks, self.tokens);
+                self.deflist_total += tokens;
+                for b in term_breaks {
+                    self.block_newline[b] = true;
+                }
+                let suppress_trail = self.deflist_preceding_trail(lines, i, is_covered);
+                for (pos, &n) in group.iter().enumerate() {
+                    let defline = &lines[n];
+                    let content_end = self.deflist_content_end(defline);
+                    self.block_interior[defline.start..content_end].fill(true);
+                    self.quote_interior[defline.start..content_end].fill(true);
+                    if pos == 0 {
+                        self.block_boundary[defline.start] = true;
+                        self.trail_block[defline.start] = suppress_trail;
+                    }
+                }
+                self.mark_scored_list_swallow(lines, j, scored_spans);
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+        quoted_marks
+    }
+
+    fn numbering_line_is_quote(&self, line: &NumberingLine) -> bool {
+        self.numbering_line_text(line).trim_start().starts_with('>')
+    }
+
+    fn mark_scored_list_swallow(
+        &mut self,
+        lines: &[NumberingLine],
+        index: usize,
+        scored_spans: &[(usize, usize)],
+    ) {
+        let Some(opener) = lines.get(index) else {
+            return;
         };
-        self.charge_zone_quote_runs(lines, &zone_lines, &is_covered, flush, true);
+        let Some(&(start, end)) = scored_spans
+            .iter()
+            .find(|&&(s, _)| opener.start <= s && s < opener.end)
+        else {
+            return;
+        };
+        self.block_interior[start..=end].fill(true);
+        self.quote_interior[start..=end].fill(true);
+        let end_line = lines
+            .iter()
+            .position(|line| line.start <= end && end < line.end)
+            .expect("scored region closer line");
+        for next in lines.iter().skip(end_line + 1).take(1) {
+            let content_end = self.deflist_content_end(next);
+            self.block_interior[next.start..content_end].fill(true);
+            self.quote_interior[next.start..content_end].fill(true);
+        }
+    }
+
+    fn numbering_line_text_masked_expanded(&self, line: &NumberingLine) -> String {
+        self.numbering_line_text_masked(line).replace('\t', "    ")
+    }
+
+    fn deflist_content_end(&self, line: &NumberingLine) -> usize {
+        let input_tail = usize::from(
+            self.tokens
+                .last()
+                .is_some_and(|token| token.token == Token::InputEnd),
+        );
+        line.break_idx
+            .unwrap_or_else(|| line.end.saturating_sub(input_tail))
+    }
+
+    fn raw_deflist_can_start(&self, lines: &[NumberingLine], index: usize) -> bool {
+        if index == 0 {
+            return true;
+        }
+        let prev = &lines[index - 1];
+        prev.break_idx.is_none_or(|b| {
+            !self.break_dead[b] || !(prev.start..prev.end).any(|k| self.explicit_delim[k])
+        })
+    }
+
+    fn deflist_preceding_trail(
+        &self,
+        lines: &[NumberingLine],
+        index: usize,
+        is_covered: &dyn Fn(&NumberingLine) -> bool,
+    ) -> bool {
+        if index == 0 {
+            return false;
+        }
+        let prev = &lines[index - 1];
+        if is_covered(prev)
+            || self.numbering_line_is_quote(prev)
+            || self
+                .numbering_line_text_masked_expanded(prev)
+                .starts_with(": ")
+        {
+            return false;
+        }
+        prev.break_idx.is_some_and(|b| {
+            self.tokens[b].token == Token::LineBreak
+                && !self.break_dead[b]
+                && !self.break_boundary[b]
+                && !self.break_trail_single[b]
+        })
     }
 
     fn numbering_lines(&self) -> Vec<NumberingLine> {
@@ -1933,6 +2174,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         is_covered: &dyn Fn(&NumberingLine) -> bool,
         flush_pending: bool,
         flush_eof: bool,
+        deflist_lines: Option<&[bool]>,
     ) -> bool {
         let mut run_start: Option<usize> = None;
         let mut run_end = 0usize;
@@ -1973,6 +2215,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                     start_pos,
                     run_end,
                     &mut prev_segment_break,
+                    deflist_lines,
                 );
             }
             if is_quote {
@@ -1988,6 +2231,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                 start_pos,
                 run_end,
                 &mut prev_segment_break,
+                deflist_lines,
             );
         }
         if flush_pending {
@@ -2141,8 +2385,14 @@ impl<'t> WikidotTokenNumbering<'t> {
                 (Some(&q), Some(&d)) => d < q,
                 _ => true,
             };
-            if self.charge_zone_quote_runs(lines, &body_lines, &is_covered, flush, false)
-            {
+            if self.charge_zone_quote_runs(
+                lines,
+                &body_lines,
+                &is_covered,
+                flush,
+                false,
+                None,
+            ) {
                 self.mark_trail_block(lines, regions, region);
             }
             for item in &region.pseudo_items {
@@ -2166,6 +2416,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                     &child_covered,
                     true,
                     false,
+                    None,
                 );
             }
             let mut pos = 0usize;
@@ -2206,6 +2457,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         start_pos: usize,
         end_pos: usize,
         prev_segment_break: &mut Option<usize>,
+        deflist_lines: Option<&[bool]>,
     ) -> bool {
         let first = &lines[body_lines[start_pos]];
         let last = &lines[body_lines[end_pos]];
@@ -2213,44 +2465,92 @@ impl<'t> WikidotTokenNumbering<'t> {
         self.block_interior[first.start..last.end].fill(true);
         self.quote_interior[first.start..last.end].fill(true);
         let mut opens = 0usize;
-        let mut segments = 0usize;
+        if deflist_lines.is_none() {
+            let mut segments = 0usize;
+            let mut prev_depth: Option<usize> = None;
+            let mut prev_match_break: Option<usize> = None;
+            for &n in &body_lines[start_pos..=end_pos] {
+                let line = &lines[n];
+                let text = self.numbering_line_text(line).trim_start();
+                let Some(depth) = quote_line_depth(text) else {
+                    continue;
+                };
+                match prev_depth {
+                    None => {
+                        opens += depth;
+                        segments += 1;
+                    }
+                    Some(prev) if depth != prev => {
+                        if depth > prev {
+                            opens += depth - prev;
+                        }
+                        segments += 1;
+                        self.block_para[prev_match_break
+                            .expect("previous matching quote line has a break")] = true;
+                    }
+                    Some(_) => {
+                        self.block_newline[prev_match_break
+                            .expect("previous matching quote line has a break")] = true;
+                    }
+                }
+                prev_depth = Some(depth);
+                prev_match_break = line.break_idx;
+            }
+            self.blockquote_total += 2 * opens;
+            if segments > 0 {
+                if let Some(b) = *prev_segment_break {
+                    self.block_para[b] = true;
+                }
+                *prev_segment_break = last.break_idx;
+            }
+            return segments > 0;
+        }
+        let marks = deflist_lines.unwrap();
         let mut prev_depth: Option<usize> = None;
-        let mut prev_match_break: Option<usize> = None;
+        let mut prev_break: Option<usize> = None;
+        let mut prev_is_deflist = false;
+        let mut last_is_normal = false;
+        let mut last_normal_break: Option<usize> = None;
         for &n in &body_lines[start_pos..=end_pos] {
             let line = &lines[n];
             let text = self.numbering_line_text(line).trim_start();
             let Some(depth) = quote_line_depth(text) else {
                 continue;
             };
+            let is_deflist = marks.get(n).copied().unwrap_or(false);
             match prev_depth {
                 None => {
                     opens += depth;
-                    segments += 1;
                 }
-                Some(prev) if depth != prev => {
+                Some(prev) => {
                     if depth > prev {
                         opens += depth - prev;
                     }
-                    segments += 1;
-                    self.block_para[prev_match_break
-                        .expect("previous matching quote line has a break")] = true;
-                }
-                Some(_) => {
-                    self.block_newline[prev_match_break
-                        .expect("previous matching quote line has a break")] = true;
+                    if let Some(pb) = prev_break
+                        && !prev_is_deflist
+                    {
+                        if depth != prev {
+                            self.block_para[pb] = true;
+                        } else {
+                            self.block_newline[pb] = true;
+                        }
+                    }
                 }
             }
             prev_depth = Some(depth);
-            prev_match_break = line.break_idx;
+            prev_break = line.break_idx;
+            prev_is_deflist = is_deflist;
+            last_is_normal = !is_deflist;
+            last_normal_break = line.break_idx;
         }
         self.blockquote_total += 2 * opens;
-        if segments > 0 {
+        if last_is_normal {
             if let Some(b) = *prev_segment_break {
                 self.block_para[b] = true;
             }
-            *prev_segment_break = last.break_idx;
+            *prev_segment_break = last_normal_break;
         }
-        segments > 0
+        last_is_normal
     }
 
     fn pass_span_structure(&mut self) {
@@ -2513,6 +2813,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                     });
                     let counts = !block_standalone
                         && !block_first_content.is_some_and(|f| self.trail_block[f])
+                        && !self.trail_block[i]
                         && !(block_first_content.is_some_and(|f| self.item_content[f])
                             && self.item_content[block_last_content])
                         && !contains_region;
@@ -2947,6 +3248,52 @@ fn quote_line_depth(text: &str) -> Option<usize> {
     } else {
         None
     }
+}
+
+fn quoted_deflist_content(text: &str) -> Option<(&str, bool)> {
+    let trimmed = text.trim_start();
+    if let Some(depth) = quote_line_depth(trimmed) {
+        let content = &trimmed[depth + 1..];
+        let blank = content.trim().is_empty();
+        return (blank || content.starts_with(": ")).then_some((content, blank));
+    }
+    (!trimmed.is_empty() && trimmed.bytes().all(|b| b == b'>')).then_some(("", true))
+}
+
+fn deflist_block_tokens(
+    contents: &[String],
+    breaks: &[Option<usize>],
+    tokens: &[ExtractedToken<'_>],
+) -> (usize, Vec<usize>) {
+    let mut items = 0usize;
+    let mut term_breaks = Vec::new();
+    let mut i = 0usize;
+    while i < contents.len() {
+        let text = &contents[i];
+        if !text.starts_with(": ") {
+            i += 1;
+            continue;
+        }
+        let found = text[2..].find(" : ").map(|pos| (i, pos + 2)).or_else(|| {
+            contents
+                .iter()
+                .enumerate()
+                .skip(i + 1)
+                .find_map(|(j, line)| line.find(" : ").map(|pos| (j, pos)))
+        });
+        let Some((end_line, _)) = found else {
+            i += 1;
+            continue;
+        };
+        items += 1;
+        term_breaks.extend(breaks[i..end_line].iter().copied().flatten().filter(|&b| {
+            tokens
+                .get(b)
+                .is_some_and(|token| token.token == Token::LineBreak)
+        }));
+        i = end_line + 1;
+    }
+    (2 + 4 * items, term_breaks)
 }
 
 fn wikidot_block_is_standalone(
@@ -7710,22 +8057,512 @@ mod tests {
             Some("8"),
         );
         // Reference probe token table: a top-level definition
+        // list charges its list and item tokens and leaves the
+        // adjacent claim in its own paragraph, so the claim is
+        // token 9 with or without a blank line.
+        assert_eq!(
+            render(": K : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("9"),
+        );
+        assert_eq!(
+            render(": K : V\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: a top-level definition
+        // list before a claim adds a newline token without a blank
+        // line and a paragraph pair with one, so the claim is
+        // token 8 and token 9 respectively.
+        assert_eq!(
+            render("[reader@example.org [[$k$]]]\n: K : V")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("8"),
+        );
+        assert_eq!(
+            render("[reader@example.org [[$k$]]]\n\n: K : V")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: a text line before a
+        // definition list is unwrapped with a newline token when
+        // adjacent, and wraps with a paragraph pair after a blank
+        // line, so the claim is token 10 and token 11.
+        assert_eq!(
+            render("plain\n: K : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("01"),
+        );
+        assert_eq!(
+            render("plain\n\n: K : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: two text lines before a
+        // definition list take two newline tokens without a
+        // paragraph pair, so the claim is token 11.
+        assert_eq!(
+            render("plain1\nplain2\n: K : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: a text line after a
+        // definition list takes its own paragraph pair and the
+        // claim's pair follows, so the claim is token 11.
+        assert_eq!(
+            render(": K : V\nplain\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: consecutive definition
+        // lines share one list with two item pairs; blank lines
+        // between them stay inside the same list, so the claim is
+        // token 13.
+        assert_eq!(
+            render(": K : V\n: A : B\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("31"),
+        );
+        assert_eq!(
+            render(": K : V\n\n: A : B\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("31"),
+        );
+        // Reference probe token table: two definition lists split
+        // by a paragraph charge two six-token lists plus the
+        // paragraph pair, so the claim is token 17; split only by
+        // an adjacent text line the text takes a newline token and
+        // the claim is token 16.
+        assert_eq!(
+            render(": K : V\n\nplain\n\n: A : B\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("71"),
+        );
+        assert_eq!(
+            render(": K : V\nplain\n: A : B\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("61"),
+        );
+        // Reference probe token table: a missing separator line is
+        // swallowed into the following item's term, adding one
+        // newline token inside the term, so the claim is token 10.
+        assert_eq!(
+            render(": bad\n: K : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("01"),
+        );
+        // Reference probe token table: a missing separator line
+        // between two items joins the second item's term and adds
+        // the same newline token, so the claim is token 14.
+        assert_eq!(
+            render(": K : V\n: bad\n: A : B\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("41"),
+        );
+        // Reference probe token table: a declaration line with no
+        // separator allocates the empty list pair, so the claim is
+        // token 5.
+        assert_eq!(
+            render(": K\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("5"),
+        );
+        // Reference probe token table: a definition list before an
+        // unscored explicit list keeps its list, deflist and
+        // newline tokens, so the claim is token 14 with or without
+        // a blank line.
+        assert_eq!(
+            render(
+                ": K : V\n[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("41"),
+        );
+        assert_eq!(
+            render(
+                ": K : V\n\n[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("41"),
+        );
+        // Reference probe token table: an unscored explicit list
+        // followed by a blank line and a definition list charges
+        // both list pairs and a newline token, so the claim is
+        // token 14; without the blank line the closer consumes the
+        // break and the line stays literal, so the claim is token
+        // 9.
+        assert_eq!(
+            render(
+                "[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n\n: K : V\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("41"),
+        );
+        assert_eq!(
+            render(
+                "[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n: K : V\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: a definition list before a
+        // scored explicit list is glued to its tokens by the list
+        // pass, so the claim is token 11 with no paragraph pair,
+        // and an intervening text line keeps the claim's pair, so
+        // the claim is token 13.
+        assert_eq!(
+            render(
+                ": K : V\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("11"),
+        );
+        assert_eq!(
+            render(
+                ": K : V\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]\n\ntext\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("31"),
+        );
+        // Reference probe token table: a definition list adjacent
+        // to a native list keeps both pairs and the claim's
+        // paragraph pair, so the claim is token 13 in either order.
+        assert_eq!(
+            render(": K : V\n* x\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("31"),
+        );
+        assert_eq!(
+            render("* x\n: K : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("31"),
+        );
+        // Reference probe token table: an unscored explicit list
+        // before a quoted definition list charges the list pairs,
+        // blockquote pair and deflist tokens; the blank-line form
+        // adds the list's paragraph pair instead of a newline, so
+        // the claim is token 16 and token 17.
+        assert_eq!(
+            render(
+                "[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n> : K : V\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("61"),
+        );
+        assert_eq!(
+            render(
+                "[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n\n> : K : V\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("71"),
+        );
+        // Reference probe token table: an unscored explicit list
+        // before a top-level quote run adds a newline token when
+        // adjacent and a list paragraph pair across a blank line,
+        // so the claim is token 12 and token 13.
+        assert_eq!(
+            render(
+                "[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n> q\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("21"),
+        );
+        assert_eq!(
+            render(
+                "[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n\n> q\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("31"),
+        );
+        // Reference probe token table: a top-level definition
         // list beside a top-level quote run charges Deflist 6 and
-        // the claim is token 13 in the reference; this numbering
-        // does not model top-level definition lists, so the
-        // claims render 7 (quote first) and 9 (deflist first)
-        // until that modeling lands.
+        // both paragraph pairs, so the claim is token 13 in either
+        // order.
         assert_eq!(
             render("> q\n: K : V\n\n[reader@example.org [[$k$]]]")
                 .split('\u{fffd}')
                 .nth(1),
-            Some("7"),
+            Some("31"),
         );
         assert_eq!(
             render(": K : V\n> q\n\n[reader@example.org [[$k$]]]")
                 .split('\u{fffd}')
                 .nth(1),
+            Some("31"),
+        );
+        // Reference probe token table: a quoted definition line is
+        // tokenized by the deflist pass inside the blockquote pair,
+        // so the claim is token 11; a preceding quote line adds a
+        // newline token, making the claim token 12, and a following
+        // quote line takes its own paragraph pair, making the claim
+        // token 13.
+        assert_eq!(
+            render("> : K : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        assert_eq!(
+            render("> q\n> : K : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("21"),
+        );
+        assert_eq!(
+            render("> : K : V\n> q\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("31"),
+        );
+        // Reference probe token table: quote lines on both sides of
+        // a quoted definition line keep the newline token before it
+        // and the paragraph pair after it, so the claim is token 14.
+        assert_eq!(
+            render("> q1\n> : K : V\n> q2\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("41"),
+        );
+        // Reference probe token table: a raw definition list
+        // before a quoted definition line charges two deflist
+        // lists and the blockquote pair, so the claim is token 17.
+        assert_eq!(
+            render(": K : V\n> : A : B\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("71"),
+        );
+        // Reference probe token table: a quoted definition line at
+        // depth two opens two blockquote pairs; a shallow quote
+        // line after it or a deep quote line after a shallow quote
+        // line each add a paragraph pair, so the claim is token 15.
+        assert_eq!(
+            render(">> : K : V\n> q\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("51"),
+        );
+        assert_eq!(
+            render("> q\n>> : K : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("51"),
+        );
+        // Reference probe token table: consecutive quoted
+        // definition lines at one depth form one two-item list,
+        // whether adjacent or separated by an empty quote line, so
+        // the claim is token 15.
+        assert_eq!(
+            render("> : K : V\n> : A : B\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("51"),
+        );
+        assert_eq!(
+            render("> : K : V\n>\n> : A : B\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("51"),
+        );
+        // Reference probe token table: blank lines split quote runs
+        // and depth changes split quoted definitions, so each form
+        // charges two blockquote pairs and two deflist lists, with
+        // the claim at token 19.
+        assert_eq!(
+            render("> : K : V\n\n> : A : B\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("91"),
+        );
+        assert_eq!(
+            render("> : K : V\n>> : A : B\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("91"),
+        );
+        // Reference probe token table: a claim inside a quoted
+        // definition line's narrative follows the deflist tokens,
+        // so the claim is token 12.
+        assert_eq!(
+            render("> : K : V [[$q$]]\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("21"),
+        );
+        // Reference probe token table: span, anchor and size pairs
+        // inside a top-level definition term precede its list
+        // tokens, so the claim is token 11 in each shape.
+        assert_eq!(
+            render(": [[span]]K[[/span]] : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        assert_eq!(
+            render(": [[a href=\"/x\"]]K[[/a]] : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        assert_eq!(
+            render(": [[size 120%]]K[[/size]] : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: a raw span in the definition
+        // term allocates its raw token before the list tokens, so
+        // the claim is token 10; a span containing the separator
+        // still forms one item, so the claim is token 11.
+        assert_eq!(
+            render(": @@**K**@@ : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("01"),
+        );
+        assert_eq!(
+            render(": [[span]]K : X[[/span]] : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: strong emphasis is allocated
+        // after the claim's math token, so the claim is token 9.
+        assert_eq!(
+            render(": **K** : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
             Some("9"),
+        );
+        // Reference probe token table: inline math in a definition
+        // term or narrative is counted before the claim's math
+        // token, so the single-math shapes put the claim at token
+        // 10 and the two-math shape at token 11.
+        assert_eq!(
+            render(": [[$q$]] : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("01"),
+        );
+        assert_eq!(
+            render(": K : [[$q$]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("01"),
+        );
+        assert_eq!(
+            render(": [[$q$]] : [[$r$]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: a claim inside a definition
+        // term or narrative follows the list tokens, so the claim
+        // is token 7 in both positions.
+        assert_eq!(
+            render(": [reader@example.org [[$k$]]] : V")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("7"),
+        );
+        assert_eq!(
+            render(": K : [reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("7"),
+        );
+        // Reference probe token table: a separator hidden inside a
+        // raw span forms no deflist item, leaving the empty list
+        // pair after the raw token, so the claim is token 6.
+        assert_eq!(
+            render(": K @@ : @@ V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("6"),
+        );
+        // Reference probe token table: a paragraph before an
+        // adjacent definition list leaves two newline tokens and
+        // the claim's paragraph pair, so the claim is token 12.
+        assert_eq!(
+            render("plain\n\nword\n: K : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("21"),
+        );
+        // Reference probe token table: a quote line, a text line and
+        // an adjacent definition list leave one newline token and
+        // two paragraph pairs, so the claim is token 14.
+        assert_eq!(
+            render("> q\nplain\n: K : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("41"),
+        );
+        // Reference probe token table: an unscored explicit list, a
+        // blank line and a text line before an adjacent definition
+        // list leave two newline tokens and the claim's paragraph
+        // pair, so the claim is token 15.
+        assert_eq!(
+            render(
+                "[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n\nplain\n: K : V\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("51"),
+        );
+        // Reference probe token table: a missing separator line
+        // followed by two more term lines allocates one newline
+        // token per swallowed line, so the claim is token 11.
+        assert_eq!(
+            render(": bad\n: bad2\n: K : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: a quoted missing separator
+        // line swallowed into the next quoted item adds one newline
+        // token inside the blockquote, so the claim is token 12.
+        assert_eq!(
+            render("> : bad\n> : K : V\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("21"),
+        );
+        // Reference probe token table: an empty quoted line with a
+        // space between quoted definition lines stays inside the
+        // same two-item list, so the claim is token 15.
+        assert_eq!(
+            render("> : K : V\n> \n> : A : B\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("51"),
         );
         // Reference probe token table: a top-level quote run
         // before a text block charges its blockquote pair and

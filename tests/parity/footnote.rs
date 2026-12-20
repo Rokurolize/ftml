@@ -996,6 +996,22 @@ fn wikidot_footnote_list_block_followers_wrap_last_segment() {
 }
 
 #[test]
+fn wikidot_crossed_note_tail_probe_does_not_duplicate_footnotes() {
+    let (html, _) = render_wikidot(
+        "[[note]]\n[[ol_]]\n[[li_]]\n[[note]]x[[/note]]\n[[/li]]\n[[/ol]]\n[[/note]]\n[[footnote]]One note[[/footnote]]",
+    );
+
+    assert!(html.contains("id=\"footnoteref-1\""), "{html}");
+    assert!(!html.contains("id=\"footnoteref-2\""), "{html}");
+    assert_eq!(
+        html.matches("class=\"footnote-footer\"").count(),
+        1,
+        "{html}"
+    );
+    assert!(html.contains(">1</a>. One note</div>"), "{html}");
+}
+
+#[test]
 fn wikidot_footnote_leading_collapsible_starts_on_its_own_line() {
     let html = render(
         "||n[[footnote]]\n****[[span]]\n[[collapsible]]\n[[tabview]]\n[[tab A]]\n**[[div]]\n[[/div]]**\n[[/tab]]\n[[/tabview]]\n[[/collapsible]]\n[[/span]]****\n[[/footnote]]||\n[[footnoteblock]]",

@@ -479,6 +479,25 @@ where
                 while matches!(collected.last(), Some(Element::LineBreak)) {
                     collected.pop();
                 }
+                if sibling_li_items.is_empty() && collected.is_empty() {
+                    let snapshot = scan.snapshot_shared_registries();
+                    let mut tail_scan = scan.clone();
+                    let trial = consume_wikidot_crossed_div_pure_tail(
+                        &mut tail_scan,
+                        list_name,
+                        scored_list,
+                        source,
+                    );
+                    let accepted = matches!(trial, Ok(Some(_)));
+                    if !accepted {
+                        scan.restore_shared_registries(snapshot);
+                    }
+                    if let Some(tail) = trial? {
+                        parser.update(&tail_scan);
+                        parser.wikidot_li_cross_clear();
+                        return Ok(Some(tail));
+                    }
+                }
                 let div_closer_ahead = scan.current().token == Token::LeftBlockEnd
                     && scan
                         .clone()
@@ -872,6 +891,203 @@ where
             return false;
         }
     }
+}
+
+/// Builds the tail of a crossed div/list construct whose list body held no
+/// sibling items: a line break, the bare `[[/li]]` for scored lists, and then
+/// the post-list remainder. Ordered lists shell the remainder like the
+/// crossed-note tail (an empty remainder at EOF leaves an item-less shell
+/// for scored lists and a break-only shell item otherwise); unordered lists
+/// leave the remainder bare. Returns `None` when the remainder belongs to a
+/// table-cell tail, or when a paragraph break follows a consumed `[[/div]]`
+/// (content after a blank line means the closer ended the div normally);
+/// the caller's existing handling owns both shapes.
+fn consume_wikidot_crossed_div_pure_tail<'r, 't>(
+    scan: &mut Parser<'r, 't>,
+    list_name: &str,
+    scored: bool,
+    source: &'t str,
+) -> Result<Option<Vec<Element<'t>>>, ParseError>
+where
+    'r: 't,
+{
+    let mut tail = vec![Element::LineBreak];
+    if scored {
+        tail.push(text!("[[/li]]"));
+    }
+    if list_name == "ul" {
+        if scan.current().token == Token::LineBreak {
+            scan.step()?;
+        }
+        let prefix_len = tail.len();
+        let mut consumed_div_close = false;
+        let mut progressed = true;
+        while progressed {
+            match scan.current().token {
+                Token::ParagraphBreak => {
+                    if consumed_div_close {
+                        return Ok(None);
+                    }
+                    break;
+                }
+                Token::InputEnd => break,
+                Token::LineBreak => {
+                    tail.push(Element::LineBreak);
+                    scan.step()?;
+                }
+                Token::LeftBlockEnd => {
+                    let mut close_probe = scan.clone();
+                    let close_name = close_probe.get_end_block().ok();
+                    match close_name.as_deref() {
+                        Some(name) if name.eq_ignore_ascii_case("div") => {
+                            let closer_start = scan.current().span.start;
+                            let closer_end = close_probe.current().span.start;
+                            let raw_closer = &source[closer_start..closer_end];
+                            tail.push(Element::Text(Cow::Borrowed(raw_closer)));
+                            scan.update(&close_probe);
+                            consumed_div_close = true;
+                        }
+                        Some(name)
+                            if name.eq_ignore_ascii_case("cell")
+                                || name.eq_ignore_ascii_case("hcell") =>
+                        {
+                            return Ok(
+                                (scored && tail.len() == prefix_len).then_some(tail)
+                            );
+                        }
+                        _ => {
+                            let closable =
+                                close_name.is_some() && !scan.at_body_end_boundary();
+                            closable.then(|| {
+                                let closer_start = scan.current().span.start;
+                                let closer_end = close_probe.current().span.start;
+                                let raw_closer = &source[closer_start..closer_end];
+                                tail.push(Element::Text(Cow::Borrowed(raw_closer)));
+                                scan.update(&close_probe);
+                            });
+                            progressed = closable;
+                        }
+                    }
+                }
+                _ => {
+                    if scan.start_of_line()
+                        && super::super::note::wikidot_crossed_tail_line_starts_block(
+                            scan,
+                        )
+                    {
+                        break;
+                    }
+                    let before = scan.current().span.start;
+                    let (part, _, _) = consume(scan)?.into();
+                    tail.extend(part);
+                    progressed = scan.current().span.start != before;
+                }
+            }
+        }
+        while tail.len() > prefix_len && matches!(tail.last(), Some(Element::LineBreak)) {
+            tail.pop();
+        }
+        return Ok(Some(tail));
+    }
+    if scan.current().token == Token::LineBreak {
+        scan.step()?;
+    }
+    let mut remainder: Vec<Element<'t>> = Vec::new();
+    if scan.current().token == Token::ParagraphBreak {
+        let mut probe = scan.clone();
+        probe.step()?;
+        if probe.current().token == Token::InputEnd {
+            scan.step()?;
+        } else if super::super::note::wikidot_crossed_tail_line_starts_block(&probe) {
+            return Ok(Some(tail));
+        } else {
+            scan.step()?;
+        }
+    }
+    let mut ended_at_block_start = false;
+    let mut consumed_div_close = false;
+    let mut progressed = true;
+    while progressed {
+        match scan.current().token {
+            Token::ParagraphBreak => {
+                if consumed_div_close {
+                    return Ok(None);
+                }
+                break;
+            }
+            Token::InputEnd => break,
+            Token::LineBreak => {
+                remainder.push(Element::LineBreak);
+                scan.step()?;
+            }
+            Token::LeftBlockEnd => {
+                let mut close_probe = scan.clone();
+                let close_name = close_probe.get_end_block().ok();
+                match close_name.as_deref() {
+                    Some(name) if name.eq_ignore_ascii_case("div") => {
+                        let closer_start = scan.current().span.start;
+                        let closer_end = close_probe.current().span.start;
+                        let raw_closer = &source[closer_start..closer_end];
+                        remainder.push(Element::Text(Cow::Borrowed(raw_closer)));
+                        scan.update(&close_probe);
+                        consumed_div_close = true;
+                    }
+                    Some(name)
+                        if name.eq_ignore_ascii_case("cell")
+                            || name.eq_ignore_ascii_case("hcell") =>
+                    {
+                        return Ok((scored && remainder.is_empty()).then_some(tail));
+                    }
+                    _ => {
+                        let before = scan.current().span.start;
+                        let (part, _, _) = consume(scan)?.into();
+                        remainder.extend(part);
+                        progressed = scan.current().span.start != before;
+                    }
+                }
+            }
+            _ => {
+                if scan.start_of_line()
+                    && super::super::note::wikidot_crossed_tail_line_starts_block(scan)
+                {
+                    ended_at_block_start = true;
+                    break;
+                }
+                let before = scan.current().span.start;
+                let (part, _, _) = consume(scan)?.into();
+                remainder.extend(part);
+                progressed = scan.current().span.start != before;
+            }
+        }
+    }
+    if ended_at_block_start {
+        while matches!(remainder.last(), Some(Element::LineBreak)) {
+            remainder.pop();
+        }
+    }
+    let at_eof = scan.current().token == Token::InputEnd;
+    if remainder.is_empty() && at_eof {
+        if scored {
+            tail.push(Element::List {
+                ltype: crate::tree::ListType::Bullet,
+                items: Vec::new(),
+                attributes: AttributeMap::new(),
+                wikidot_explicit_block: false,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: true,
+            });
+        } else {
+            tail.push(crate::parsing::consume::wikidot_crossed_ol_tail_shell(
+                Vec::new(),
+                true,
+            ));
+        }
+    } else if !remainder.is_empty() {
+        tail.push(crate::parsing::consume::wikidot_crossed_ol_tail_shell(
+            remainder, at_eof,
+        ));
+    }
+    Ok(Some(tail))
 }
 
 #[cfg(test)]

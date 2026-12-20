@@ -1,0 +1,17 @@
+{
+    "elements": [
+        {
+            "element": "table",
+            "data": {
+                "type": "advanced",
+                "attributes": {},
+                "rows": [
+                    {
+                        "attributes": {},
+                        "cells": []
+                    }
+                ]
+            }
+        }
+    ]
+}

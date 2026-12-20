@@ -2632,7 +2632,8 @@ where
     while foster
         .last()
         .is_some_and(|element| matches!(element, Element::LineBreak))
-        && (foster.len() == 1 || matches!(foster[foster.len() - 2], Element::Text(_)))
+        && (foster.len() == 1
+            || matches!(foster.iter().nth_back(1), Some(Element::Text(_))))
     {
         foster.pop();
     }

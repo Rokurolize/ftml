@@ -641,13 +641,13 @@ fn wikidot_email_placeholder_indices(
     let tokenization = crate::tokenize(source);
     let tokens = tokenization.tokens();
 
-    let mut census = WikidotEmailCensus::new(tokens, source);
-    census.pass_raw();
-    census.pass_comment();
-    census.pass_math_block();
-    census.pass_equation_reference();
-    census.pass_horiz();
-    census.pass_list();
+    let mut numbering = WikidotTokenNumbering::new(tokens, source);
+    numbering.pass_raw();
+    numbering.pass_comment();
+    numbering.pass_math_block();
+    numbering.pass_equation_reference();
+    numbering.pass_horiz();
+    numbering.pass_list();
     let (span_size_total, anchor_total) =
         parser.wikidot_email_pair_token_totals().unwrap_or_else(|| {
             #[cfg(test)]
@@ -660,13 +660,13 @@ fn wikidot_email_placeholder_indices(
             parser.cache_wikidot_email_pair_token_totals(totals);
             totals
         });
-    census.span_size_total = span_size_total;
-    census.anchor_total = anchor_total;
-    census.pass_span_structure();
-    census.finish(placeholders)
+    numbering.span_size_total = span_size_total;
+    numbering.anchor_total = anchor_total;
+    numbering.pass_span_structure();
+    numbering.finish(placeholders)
 }
 
-struct CensusLine {
+struct NumberingLine {
     start: usize,
     end: usize,
     break_idx: Option<usize>,
@@ -675,7 +675,7 @@ struct CensusLine {
     comment_space: bool,
 }
 
-fn census_line_item(text: &str) -> Option<(usize, char)> {
+fn numbering_line_item(text: &str) -> Option<(usize, char)> {
     let bytes = text.as_bytes();
     let mut i = 0usize;
     let mut depth = 0usize;
@@ -772,7 +772,7 @@ fn wikidot_delimiter_is_upper(tokens: &[ExtractedToken<'_>], index: usize) -> bo
     upper
 }
 
-struct WikidotEmailCensus<'t> {
+struct WikidotTokenNumbering<'t> {
     tokens: &'t [ExtractedToken<'t>],
     source: &'t str,
     deleted: Vec<bool>,
@@ -811,9 +811,9 @@ struct WikidotEmailCensus<'t> {
     trail_block: Vec<bool>,
 }
 
-impl<'t> WikidotEmailCensus<'t> {
+impl<'t> WikidotTokenNumbering<'t> {
     fn new(tokens: &'t [ExtractedToken<'t>], source: &'t str) -> Self {
-        WikidotEmailCensus {
+        WikidotTokenNumbering {
             tokens,
             source,
             deleted: vec![false; tokens.len()],
@@ -1185,7 +1185,7 @@ impl<'t> WikidotEmailCensus<'t> {
         {
             return;
         }
-        let lines = self.census_lines();
+        let lines = self.numbering_lines();
         let (regions, block_ranges) = self.list_explicit_regions();
         let has_non_inline_block =
             block_ranges.iter().any(|(name, _, _)| {
@@ -1304,9 +1304,9 @@ impl<'t> WikidotEmailCensus<'t> {
         }
     }
 
-    fn census_lines(&self) -> Vec<CensusLine> {
+    fn numbering_lines(&self) -> Vec<NumberingLine> {
         let tokens = self.tokens;
-        let mut lines: Vec<CensusLine> = Vec::new();
+        let mut lines: Vec<NumberingLine> = Vec::new();
         let mut start = 0usize;
         let mut text = String::new();
         let mut first_content: Option<usize> = None;
@@ -1378,12 +1378,12 @@ impl<'t> WikidotEmailCensus<'t> {
                 },
             }
             if is_break {
-                lines.push(CensusLine {
+                lines.push(NumberingLine {
                     start,
                     end: idx + 1,
                     break_idx: Some(idx),
                     first_content,
-                    item: census_line_item(&text),
+                    item: numbering_line_item(&text),
                     comment_space: text.trim().is_empty() && has_comment,
                 });
                 start = idx + 1;
@@ -1401,18 +1401,18 @@ impl<'t> WikidotEmailCensus<'t> {
                 first_content = Some(idx);
             }
         }
-        lines.push(CensusLine {
+        lines.push(NumberingLine {
             start,
             end: tokens.len(),
             break_idx: None,
             first_content,
-            item: census_line_item(&text),
+            item: numbering_line_item(&text),
             comment_space: text.trim().is_empty() && has_comment,
         });
         lines
     }
 
-    fn list_native_runs(&mut self, lines: &[CensusLine]) {
+    fn list_native_runs(&mut self, lines: &[NumberingLine]) {
         let tokens = self.tokens;
         let mut li = 0usize;
         while li < lines.len() {
@@ -1746,7 +1746,7 @@ impl<'t> WikidotEmailCensus<'t> {
         }
     }
 
-    fn list_table_lines(&mut self, lines: &[CensusLine], regions: &[ListRegion]) {
+    fn list_table_lines(&mut self, lines: &[NumberingLine], regions: &[ListRegion]) {
         let mut body_of: Vec<i64> = vec![-1; self.tokens.len()];
         let mut items: Vec<&ListRegionItem> = regions
             .iter()
@@ -1817,7 +1817,7 @@ impl<'t> WikidotEmailCensus<'t> {
         }
     }
 
-    fn census_line_text(&self, line: &CensusLine) -> &str {
+    fn numbering_line_text(&self, line: &NumberingLine) -> &str {
         let start = self.tokens[line.start].span.start;
         let end = match line.break_idx {
             Some(b) => self.tokens[b].span.start,
@@ -1826,8 +1826,8 @@ impl<'t> WikidotEmailCensus<'t> {
         &self.source[start..end]
     }
 
-    fn census_line_text_masked(&self, line: &CensusLine) -> String {
-        let text = self.census_line_text(line);
+    fn numbering_line_text_masked(&self, line: &NumberingLine) -> String {
+        let text = self.numbering_line_text(line);
         let base = self.tokens[line.start].span.start;
         text.char_indices()
             .map(|(off, ch)| {
@@ -1842,9 +1842,9 @@ impl<'t> WikidotEmailCensus<'t> {
 
     fn charge_zone_quote_runs(
         &mut self,
-        lines: &[CensusLine],
+        lines: &[NumberingLine],
         zone_lines: &[usize],
-        is_covered: &dyn Fn(&CensusLine) -> bool,
+        is_covered: &dyn Fn(&NumberingLine) -> bool,
         flush_pending: bool,
     ) -> bool {
         let mut run_start: Option<usize> = None;
@@ -1854,7 +1854,7 @@ impl<'t> WikidotEmailCensus<'t> {
         for (pos, &n) in zone_lines.iter().enumerate() {
             let line = &lines[n];
             let is_quote = !is_covered(line)
-                && self.census_line_text(line).trim_start().starts_with('>');
+                && self.numbering_line_text(line).trim_start().starts_with('>');
             let split_before = is_quote
                 && run_start.is_some()
                 && lines[zone_lines[pos - 1]]
@@ -1866,7 +1866,10 @@ impl<'t> WikidotEmailCensus<'t> {
                     if pos > 0 {
                         let prev = &lines[zone_lines[pos - 1]];
                         if !is_covered(prev)
-                            && !self.census_line_text(prev).trim_start().starts_with('>')
+                            && !self
+                                .numbering_line_text(prev)
+                                .trim_start()
+                                .starts_with('>')
                             && let Some(b) = prev.break_idx
                         {
                             self.break_dead[b] = true;
@@ -1908,7 +1911,7 @@ impl<'t> WikidotEmailCensus<'t> {
 
     fn mark_trail_block(
         &mut self,
-        lines: &[CensusLine],
+        lines: &[NumberingLine],
         regions: &[ListRegion],
         region: &ListRegion,
     ) {
@@ -1926,7 +1929,7 @@ impl<'t> WikidotEmailCensus<'t> {
             }
             let from = line.start.max(region.end);
             if from == line.start
-                && self.census_line_text(line).trim_start().starts_with('>')
+                && self.numbering_line_text(line).trim_start().starts_with('>')
             {
                 break;
             }
@@ -1948,7 +1951,7 @@ impl<'t> WikidotEmailCensus<'t> {
 
     fn list_quote_deflist_charges(
         &mut self,
-        lines: &[CensusLine],
+        lines: &[NumberingLine],
         regions: &[ListRegion],
     ) {
         for region in regions.iter().filter(|r| r.modeled) {
@@ -1962,9 +1965,12 @@ impl<'t> WikidotEmailCensus<'t> {
                     .filter(|line| {
                         line.start > item.opener_end && line.start < item.closer_start
                     })
-                    .find(|line| !self.census_line_text(line).trim().is_empty());
+                    .find(|line| !self.numbering_line_text(line).trim().is_empty());
                 if let Some(first) = first_body
-                    && self.census_line_text(first).trim_start().starts_with('>')
+                    && self
+                        .numbering_line_text(first)
+                        .trim_start()
+                        .starts_with('>')
                     && let Some(line) = lines.iter().find(|line| {
                         line.start <= item.opener_end && item.opener_end < line.end
                     })
@@ -1994,7 +2000,7 @@ impl<'t> WikidotEmailCensus<'t> {
             for &child in &region.children {
                 covered.push((regions[child].start, regions[child].end));
             }
-            let is_covered = |line: &CensusLine| {
+            let is_covered = |line: &NumberingLine| {
                 covered
                     .iter()
                     .any(|&(s, e)| line.start >= s && line.start <= e)
@@ -2010,14 +2016,14 @@ impl<'t> WikidotEmailCensus<'t> {
             let last_quote = body_lines.iter().rev().find(|&&n| {
                 !is_covered(&lines[n])
                     && self
-                        .census_line_text(&lines[n])
+                        .numbering_line_text(&lines[n])
                         .trim_start()
                         .starts_with('>')
             });
             let last_deflist = body_lines.iter().rev().find(|&&n| {
                 !is_covered(&lines[n])
                     && self
-                        .census_line_text_masked(&lines[n])
+                        .numbering_line_text_masked(&lines[n])
                         .trim_start()
                         .starts_with(": ")
             });
@@ -2037,7 +2043,7 @@ impl<'t> WikidotEmailCensus<'t> {
                     })
                     .map(|(n, _)| n)
                     .collect();
-                let child_covered = |line: &CensusLine| {
+                let child_covered = |line: &NumberingLine| {
                     region.children.iter().any(|&child| {
                         line.start >= regions[child].start
                             && line.start <= regions[child].end
@@ -2048,7 +2054,7 @@ impl<'t> WikidotEmailCensus<'t> {
             let mut pos = 0usize;
             while pos < body_lines.len() {
                 let line = &lines[body_lines[pos]];
-                let masked = self.census_line_text_masked(line);
+                let masked = self.numbering_line_text_masked(line);
                 let text = masked.trim_start();
                 if is_covered(line) || !text.starts_with(": ") {
                     pos += 1;
@@ -2058,7 +2064,7 @@ impl<'t> WikidotEmailCensus<'t> {
                 let mut end = pos;
                 while end < body_lines.len() {
                     let run_line = &lines[body_lines[end]];
-                    let run_masked = self.census_line_text_masked(run_line);
+                    let run_masked = self.numbering_line_text_masked(run_line);
                     let run_text = run_masked.trim_start();
                     if is_covered(run_line) || !run_text.starts_with(": ") {
                         break;
@@ -2078,7 +2084,7 @@ impl<'t> WikidotEmailCensus<'t> {
 
     fn charge_quote_run(
         &mut self,
-        lines: &[CensusLine],
+        lines: &[NumberingLine],
         body_lines: &[usize],
         start_pos: usize,
         end_pos: usize,
@@ -2095,7 +2101,7 @@ impl<'t> WikidotEmailCensus<'t> {
         let mut prev_match_break: Option<usize> = None;
         for &n in &body_lines[start_pos..=end_pos] {
             let line = &lines[n];
-            let text = self.census_line_text(line).trim_start();
+            let text = self.numbering_line_text(line).trim_start();
             let Some(depth) = quote_line_depth(text) else {
                 continue;
             };
@@ -6329,7 +6335,7 @@ mod tests {
         );
     }
     #[test]
-    fn wikidot_email_placeholder_counter_census_families() {
+    fn wikidot_email_placeholder_counter_numbering_families() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let render = |source: &str| {
@@ -6404,7 +6410,7 @@ mod tests {
             "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\"></div><p><a class=\"eref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('equation-1')\">1</a></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}9\u{fffd}</span></p>",
         );
         // refcorr368 ee09 (live capture): a math block nested inside an
-        // anchor pair is not a census math block.
+        // anchor pair is not a numbering math block.
         assert_eq!(
             render(
                 "[[a_ href=\"#outer\"]]\n+ H\n[[a href=\"#inner\"]]\nIn\n[[/a]]\n[[math]]\nx = 1\n[[/math]]\n[[/a]]\nAfter\n\n[reader@example.org [[$at$]]]"
@@ -6429,7 +6435,7 @@ mod tests {
         // paragraph break demotes the break, so the claim is 6. Only the
         // counter is asserted: the main render keeps the two paragraphs
         // apart where live joins them with a break, a separate
-        // paragraph-stack difference from the census count.
+        // paragraph-stack difference from the numbering count.
         assert_eq!(
             render("alpha\n\n[!-- c --] beta\n\n[reader@example.org [[$c$]]]")
                 .split('\u{fffd}')
@@ -6560,7 +6566,7 @@ mod tests {
             render("[[math]]\nx\n[[/math]]\n[[eref 1]]\n\n[reader@example.org [[$a$]]]"),
             "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><a class=\"eref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('equation-')\"></a></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
         );
-        // wpr-t15-07 (live capture, 2026-12-20, page ID 1470365975): an equation reference alone before the claim counts one token the old census missed; the claim is token 6.
+        // wpr-t15-07 (live capture, 2026-12-20, page ID 1470365975): an equation reference alone before the claim counts one token the old numbering missed; the claim is token 6.
         assert_eq!(
             render("[[eref 1]]\n\n[reader@example.org [[$a$]]]"),
             "<p><a class=\"eref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('equation-')\"></a></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
@@ -6627,7 +6633,7 @@ mod tests {
             render("[!-- c --] [[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]"),
             "<p>[[math]]<br />\nx<br />\n[[/math]]<br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
         );
-        // wpr-t15b-04 (live capture, 2026-12-20, page ID 1470366051): a horizontal rule before a math block takes its own token after the Math token and forms no paragraph of its own; the claim is token 5. Only the counter is asserted: the main render serializes the rule as <hr> where live has <hr /> and a following newline, a separate serialization difference from the census count.
+        // wpr-t15b-04 (live capture, 2026-12-20, page ID 1470366051): a horizontal rule before a math block takes its own token after the Math token and forms no paragraph of its own; the claim is token 5. Only the counter is asserted: the main render serializes the rule as <hr> where live has <hr /> and a following newline, a separate serialization difference from the numbering count.
         assert_eq!(
             render("----\n[[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]")
                 .split('\u{fffd}')
@@ -6658,7 +6664,7 @@ mod tests {
     }
 
     #[test]
-    fn wikidot_email_placeholder_counter_census_list() {
+    fn wikidot_email_placeholder_counter_numbering_list() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let render = |source: &str| {
@@ -6756,7 +6762,7 @@ mod tests {
             Some("6"),
         );
         // refcorr365-dw18 (live capture, page ID 1470342125): a simple
-        // table in the lead of a scored list is counted by the census,
+        // table in the lead of a scored list is counted by the numbering,
         // and the break before it stays a newline token, so the claim
         // is token 12. Only the counter is asserted; the shape's list
         // render carries a separate divergence pinned on PR #3208.
@@ -7075,7 +7081,7 @@ mod tests {
         );
         // Reference probe token table: the placeholder inside a
         // quote run is token 8 there, because the reference numbers
-        // the run's paragraph pair before it; the census counts the
+        // the run's paragraph pair before it; the numbering counts the
         // segment's pair when the segment opens, so the interior
         // placeholder renders 8 as well.
         assert_eq!(
@@ -7196,7 +7202,7 @@ mod tests {
         // Reference probe token table: a quote run inside an
         // unscored item body charges its blockquote pair and
         // segment pair there, so the claim is token 11; this
-        // census charges item-body quote runs for scored pseudo
+        // numbering charges item-body quote runs for scored pseudo
         // items only, so the claim renders 8 until the unscored
         // item zone accounting is reworked.
         assert_eq!(
@@ -7319,7 +7325,7 @@ mod tests {
         );
         // Reference probe token table: with a scored closer on an
         // unscored opener the reference tokenizes no list pair at
-        // all and the trailing claim is token 17; this census
+        // all and the trailing claim is token 17; this numbering
         // models the region anyway, so the claim renders 15 until
         // the region model learns the closer-scoring decline.
         assert_eq!(
@@ -7401,7 +7407,7 @@ mod tests {
         // Reference probe token table: when a second list follows
         // a quote-terminated list, the reference's trail run
         // continues through it and the claim stays unwrapped, so
-        // the claim is token 12; this census stops the trail at
+        // the claim is token 12; this numbering stops the trail at
         // the second list, so the claim renders 14 until the
         // trail model follows the run through sibling regions.
         assert_eq!(
@@ -7415,7 +7421,7 @@ mod tests {
         // Reference probe token table: a quote line after a
         // quote-terminated list is a top-level quote run and the
         // reference charges its blockquote pair, so the claim is
-        // token 13; this census does not charge top-level quote
+        // token 13; this numbering does not charge top-level quote
         // runs, so the claim renders 11.
         assert_eq!(
             render("[[ol_]]\n> q\n[[/ol]]\n> after\n\n[reader@example.org [[$k$]]]")
@@ -7425,7 +7431,7 @@ mod tests {
         );
         // Reference probe token table: a child list inside a
         // scored item body followed by a quote run is token 14 in
-        // the reference; this census also counts the child block
+        // the reference; this numbering also counts the child block
         // at the quote run's boundary, so the claim renders 16
         // until the item-zone boundary accounting learns child
         // regions.

@@ -1021,3 +1021,221 @@ fn wikidot_footnote_leading_collapsible_starts_on_its_own_line() {
         "{html}",
     );
 }
+
+#[test]
+fn wikidot_email_placeholder_counter_footnotes() {
+    let page_info = dummy_page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let counter = |source: &str| {
+        let mut source = source.to_owned();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        let start = html.find('#').expect("email placeholder") + 1;
+        let rest = &html[start..];
+        let first = rest.find('\u{fffd}').expect("opening fffd") + "\u{fffd}".len();
+        let digits = &rest[first..];
+        let second = digits.find('\u{fffd}').expect("closing fffd");
+        let reversed: String = digits[..second].chars().rev().collect();
+        reversed.parse::<usize>().expect("numeric token index")
+    };
+
+    let cases: &[(&str, &str, usize)] = &[
+        (
+            "basic_eof",
+            "a[[footnote]]b[[/footnote]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "empty_body",
+            "a[[footnote]][[/footnote]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "para_break",
+            "W[[footnote]]a\n\nb[[/footnote]]\n\n[reader@example.org [[$x$]]]",
+            12,
+        ),
+        (
+            "comment_space",
+            "[[footnote]]a\n [!-- gap --]\nb[[/footnote]]\n\n[reader@example.org [[$x$]]]",
+            12,
+        ),
+        (
+            "with_div",
+            "W[[footnote]]a\n\n[[div]]\nq\n[[/div]][[/footnote]]\n\n[reader@example.org [[$x$]]]",
+            14,
+        ),
+        (
+            "with_list",
+            "W[[footnote]]a\n\n* one[[/footnote]]\n\n[reader@example.org [[$x$]]]",
+            14,
+        ),
+        (
+            "with_bq",
+            "W[[footnote]]a\n\n> q[[/footnote]]\n\n[reader@example.org [[$x$]]]",
+            14,
+        ),
+        (
+            "with_horiz",
+            "W[[footnote]]a\n\n----\nb[[/footnote]]\n\n[reader@example.org [[$x$]]]",
+            13,
+        ),
+        (
+            "explicit_fnb_before",
+            "a[[footnote]]b[[/footnote]]\n[[footnoteblock]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "explicit_fnb_args_ws",
+            "a[[footnote]]b[[/footnote]]\n[[footnoteblock title=\"N\"]] \n\n[reader@example.org [[$x$]]]",
+            11,
+        ),
+        (
+            "explicit_fnb_trail_text",
+            "a[[footnote]]b[[/footnote]]\n[[footnoteblock]]  x\n\n[reader@example.org [[$x$]]]",
+            11,
+        ),
+        (
+            "empty_fnb_mid_ws",
+            "a\n[[footnoteblock]]  \nb\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "empty_fnb_bof_scored",
+            "[[footnoteblock]] \n[[ul_]]\n[[li]]i[[/li]]\n[[/ul]]\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "empty_fnb_before_ul_bad_attr",
+            "[[footnoteblock]] \n[[ul_x]]\n\n[reader@example.org [[$x$]]]",
+            6,
+        ),
+        (
+            "empty_fnb_before_ul_bad_rb",
+            "[[footnoteblock]] \n[[ul_ a]b]]\n\n[reader@example.org [[$x$]]]",
+            6,
+        ),
+        (
+            "empty_fnb_before_short",
+            "[[footnoteblock]] \n[[x]]\n\n[reader@example.org [[$x$]]]",
+            6,
+        ),
+        (
+            "empty_fnb_before_text",
+            "[[footnoteblock]] \nhello\n\n[reader@example.org [[$x$]]]",
+            6,
+        ),
+        (
+            "empty_fnb_at_eof_text",
+            "[reader@example.org [[$x$]]]\n[[footnoteblock]] x",
+            4,
+        ),
+        (
+            "prot_footnote_and_close",
+            "@@[[footnote]]a[[/footnote]]@@\n[[footnote]]@@[[/footnote]]@@b[[/footnote]]\n\n[reader@example.org [[$x$]]]",
+            12,
+        ),
+        (
+            "unclosed_footnote",
+            "a[[footnote]]b\n\n[reader@example.org [[$x$]]]",
+            5,
+        ),
+        (
+            "fnb_inside_fn",
+            "a[[footnote]][[footnoteblock]][[/footnote]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "fnb_prot_then_real",
+            "@@[[footnoteblock]]@@\na[[footnote]]b[[/footnote]]\n[[footnoteblock]]\n\n[reader@example.org [[$x$]]]",
+            12,
+        ),
+        (
+            "empty_fnb_before_ul_ws_attr",
+            "[[footnoteblock]] \n[[ul_ ]]\n[[li]]i[[/li]]\n[[/ul]]\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "empty_fnb_before_plain_line",
+            "[[footnoteblock]] \n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "empty_fnb_before_non_nl",
+            "[[footnoteblock]][[ul_]]\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "empty_fnb_before_other_tag",
+            "[[footnoteblock]] \n[[div]]a[[/div]]\n\n[reader@example.org [[$x$]]]",
+            6,
+        ),
+        (
+            "empty_fnb_ws_only_after_nl",
+            "[[footnoteblock]] \n   \n[[ul_]]\n[[li]]i[[/li]]\n[[/ul]]\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "fn_leading_ws_eat",
+            "a [[footnote]]b[[/footnote]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "empty_fnb_x_tag",
+            "a\n[[footnoteblockx]]\n\n[reader@example.org [[$x$]]]",
+            6,
+        ),
+        (
+            "two_footnotes",
+            "a[[footnote]]1[[/footnote]] b[[footnote]]2[[/footnote]]\n\n[reader@example.org [[$x$]]]",
+            13,
+        ),
+        (
+            "fnb_unclosed_before_eof",
+            "[reader@example.org [[$x$]]]\n[[footnoteblock a",
+            4,
+        ),
+        (
+            "fnb_ul_no_rb_eof",
+            "[reader@example.org [[$x$]]]\n[[footnoteblock]] \n[[ul_ a",
+            5,
+        ),
+        (
+            "empty_fnb_no_fnb_at_all",
+            "[[footnote]]unclosed\n\n[reader@example.org [[$x$]]]",
+            5,
+        ),
+        (
+            "empty_fnb_eof_fn",
+            "a[[footnote]]b[[/footnote]]\n\n[[footnoteblock]]\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+    ];
+    for &(id, source, expected) in cases {
+        assert_eq!(counter(source), expected, "case {id}");
+    }
+    let counter_raw = |source: &str| {
+        let tokenization = ftml::tokenize(source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        let start = html.find('#').expect("email placeholder") + 1;
+        let rest = &html[start..];
+        let first = rest.find('\u{fffd}').expect("opening fffd") + "\u{fffd}".len();
+        let digits = &rest[first..];
+        let second = digits.find('\u{fffd}').expect("closing fffd");
+        let reversed: String = digits[..second].chars().rev().collect();
+        reversed.parse::<usize>().expect("numeric token index")
+    };
+    assert_eq!(
+        counter_raw("a [[footnote]]b[[/footnote]]\n\n[reader@example.org [[$x$]]]"),
+        10,
+    );
+    assert_eq!(
+        counter_raw(
+            "[[footnoteblock]] \n   \n[[ul_]]\n[[li]]i[[/li]]\n[[/ul]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        7,
+    );
+}

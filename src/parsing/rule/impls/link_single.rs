@@ -854,6 +854,189 @@ fn bib_def_value_range(
     Some((line_start + i, next_start))
 }
 
+fn is_footnoteblock_ws_nl(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .all(|&b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+}
+
+fn starts_with_scored_list_after_blank_lines(bytes: &[u8]) -> bool {
+    let Some(&b'\n') = bytes.first() else {
+        return false;
+    };
+    let mut i = 1usize;
+    while i < bytes.len() {
+        let mut j = i;
+        while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+            j += 1;
+        }
+        if bytes.get(j) == Some(&b'\n') {
+            i = j + 1;
+            continue;
+        }
+        break;
+    }
+    let rest = &bytes[i..];
+    if rest.len() < 7 || !rest.starts_with(b"[[") {
+        return false;
+    }
+    let tag = &rest[2..5];
+    if !tag.eq_ignore_ascii_case(b"ul_") && !tag.eq_ignore_ascii_case(b"ol_") {
+        return false;
+    }
+    if rest[5..].starts_with(b"]]") {
+        return true;
+    }
+    if !is_php_ws(rest[5]) {
+        return false;
+    }
+    let mut k = 6usize;
+    while k + 1 < rest.len() {
+        if rest[k] == b']' {
+            return rest[k + 1] == b']';
+        }
+        k += 1;
+    }
+    false
+}
+
+fn find_footnoteblock(buf: &RewriteBuf) -> Option<(usize, usize, usize)> {
+    let bytes = buf.cur.as_bytes();
+    let mut pos = 0usize;
+    while let Some(rel) = find_bytes(&bytes[pos..], b"[[footnoteblock") {
+        let cand = pos + rel;
+        let after_name = cand + "[[footnoteblock".len();
+        if (buf.flags[cand] & FLAG_PROT) == 0 && after_name + 2 <= bytes.len() {
+            let fb_end = if &bytes[after_name..after_name + 2] == b"]]" {
+                Some(after_name + 2)
+            } else if is_php_ws(bytes[after_name]) {
+                let mut i = after_name + 1;
+                let mut found = None;
+                while i + 1 < bytes.len() {
+                    if bytes[i] == b']' {
+                        found = (bytes[i + 1] == b']').then_some(i + 2);
+                        break;
+                    }
+                    i += 1;
+                }
+                found
+            } else {
+                None
+            };
+            if let Some(fb_end) = fb_end {
+                let mut trail_end = fb_end;
+                while trail_end < bytes.len() && matches!(bytes[trail_end], b' ' | b'\t')
+                {
+                    trail_end += 1;
+                }
+                if trail_end < bytes.len() && bytes[trail_end] != b'\n' {
+                    trail_end = fb_end;
+                }
+                return Some((cand, fb_end, trail_end));
+            }
+        }
+        pos = cand + 1;
+    }
+    None
+}
+
+fn rewrite_footnotes(buf: &mut RewriteBuf) -> (usize, bool) {
+    if find_bytes(buf.cur.as_bytes(), b"[[footnote").is_none() {
+        return (0, false);
+    }
+    let bytes = buf.cur.as_bytes();
+    let mut body_slices: Vec<(usize, usize)> = Vec::new();
+    let mut out = buf.empty_like(16);
+    let mut last = 0usize;
+    let mut pos = 0usize;
+    while let Some(rel) = find_bytes(&bytes[pos..], b"[[footnote]]") {
+        let cand = pos + rel;
+        if (buf.flags[cand] & FLAG_PROT) != 0 {
+            pos = cand + 1;
+            continue;
+        }
+        let body_start = cand + "[[footnote]]".len();
+        let mut close_scan = body_start;
+        let mut close_pos = None;
+        while let Some(crel) = find_bytes(&bytes[close_scan..], b"[[/footnote]]") {
+            let cp = close_scan + crel;
+            if (buf.flags[cp] & FLAG_PROT) == 0 {
+                close_pos = Some(cp);
+                break;
+            }
+            close_scan = cp + 1;
+        }
+        let Some(close_pos) = close_pos else {
+            break;
+        };
+        let mut match_start = cand;
+        while match_start > last && is_php_ws(bytes[match_start - 1]) {
+            match_start -= 1;
+        }
+        let (blo, bhi) = trim_php_ws(bytes, body_start, close_pos);
+        body_slices.push((blo, bhi));
+        out.push_slice(buf, last, match_start);
+        out.push_synthetic('\x01', ORIG_OPAQUE, true);
+        last = close_pos + "[[/footnote]]".len();
+        pos = last;
+    }
+    let src_after: &RewriteBuf = if body_slices.is_empty() {
+        buf
+    } else {
+        out.push_slice(buf, last, bytes.len());
+        &out
+    };
+    let after_bytes = src_after.cur.as_bytes();
+    let fb = find_footnoteblock(src_after);
+    if body_slices.is_empty() {
+        let Some((fb_start, fb_end, trail_end)) = fb else {
+            return (0, false);
+        };
+        let at_eof = is_footnoteblock_ws_nl(&after_bytes[trail_end..]);
+        let before_scored =
+            starts_with_scored_list_after_blank_lines(&after_bytes[trail_end..]);
+        let bof_before_scored =
+            before_scored && is_footnoteblock_ws_nl(&after_bytes[..fb_start]);
+        let mut final_out = src_after.empty_like(0);
+        final_out.push_slice(src_after, 0, fb_start);
+        if trail_end > fb_end && !at_eof && !bof_before_scored {
+            final_out.push_slice(src_after, fb_end, trail_end);
+        }
+        final_out.push_slice(src_after, trail_end, after_bytes.len());
+        *buf = final_out;
+        return (0, true);
+    }
+    let (splice_start, splice_end, keep_trail) = match fb {
+        Some((fb_start, fb_end, trail_end)) => {
+            let at_eof = is_footnoteblock_ws_nl(&after_bytes[trail_end..]);
+            let before_scored =
+                starts_with_scored_list_after_blank_lines(&after_bytes[trail_end..]);
+            let keep = (trail_end > fb_end && !at_eof && !before_scored)
+                .then_some((fb_end, trail_end));
+            (fb_start, trail_end, keep)
+        }
+        None => (after_bytes.len(), after_bytes.len(), None),
+    };
+    let mut final_out = src_after.empty_like(16 + body_slices.len() * 8);
+    final_out.push_slice(src_after, 0, splice_start);
+    final_out.push_newlines(1);
+    final_out.push_boundary();
+    for (blo, bhi) in &body_slices {
+        final_out.push_boundary();
+        final_out.push_slice(buf, *blo, *bhi);
+        final_out.push_newlines(2);
+        final_out.push_boundary();
+    }
+    final_out.push_boundary();
+    final_out.push_newlines(1);
+    if let Some((tlo, thi)) = keep_trail {
+        final_out.push_slice(src_after, tlo, thi);
+    }
+    final_out.push_slice(src_after, splice_end, after_bytes.len());
+    *buf = final_out;
+    (2 + 3 * body_slices.len(), true)
+}
+
 fn rewrite_bibliography(buf: &mut RewriteBuf) -> usize {
     if find_ascii_ci(buf.cur.as_bytes(), b"[[bibliography").is_none() {
         return 0;
@@ -2622,7 +2805,8 @@ impl<'t> WikidotTokenNumbering<'t> {
 
     fn block_rewrite(&self) -> Option<BlockRewrite> {
         let src_bytes = self.source.as_bytes();
-        if !(find_ascii_ci(src_bytes, b"[[bibliography").is_some()
+        if !(find_bytes(src_bytes, b"[[footnote").is_some()
+            || find_ascii_ci(src_bytes, b"[[bibliography").is_some()
             || find_ascii_ci(src_bytes, b"[[div").is_some()
             || find_ascii_ci(src_bytes, b"[[collapsible").is_some()
             || find_ascii_ci(src_bytes, b"[[note]]\n").is_some()
@@ -2635,7 +2819,8 @@ impl<'t> WikidotTokenNumbering<'t> {
             return None;
         }
         let mut buf = RewriteBuf::new(self.source, self.block_rewrite_flags());
-        let mut pre_list_block_total = 0usize;
+        let (footnote_total, footnote_changed) = rewrite_footnotes(&mut buf);
+        let mut pre_list_block_total = footnote_total;
         pre_list_block_total += rewrite_bibliography(&mut buf);
         let blockquote_total = rewrite_blockquotes_for_divalign(&mut buf);
         pre_list_block_total += rewrite_div(&mut buf);
@@ -2643,7 +2828,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         pre_list_block_total += rewrite_collapsible(&mut buf);
         pre_list_block_total += rewrite_note(&mut buf);
         pre_list_block_total += rewrite_tableadv(&mut buf);
-        if pre_list_block_total == 0 && blockquote_total == 0 {
+        if pre_list_block_total == 0 && blockquote_total == 0 && !footnote_changed {
             return None;
         }
         let mut orig_to_new = vec![usize::MAX; self.source.len() + 1];

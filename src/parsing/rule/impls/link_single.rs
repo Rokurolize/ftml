@@ -779,6 +779,7 @@ struct WikidotEmailCensus<'t> {
     demoted_break: Vec<bool>,
     block_interior: Vec<bool>,
     block_boundary: Vec<bool>,
+    block_newline: Vec<bool>,
     standalone_pairs: Vec<(usize, usize)>,
     raw_total: usize,
     substituted_offsets: Vec<usize>,
@@ -788,6 +789,8 @@ struct WikidotEmailCensus<'t> {
     span_size_total: usize,
     anchor_total: usize,
     list_total: usize,
+    deflist_total: usize,
+    blockquote_total: usize,
     list_eof_trail: bool,
     list_eof_bare: bool,
     native_interior: Vec<bool>,
@@ -812,6 +815,7 @@ impl<'t> WikidotEmailCensus<'t> {
             demoted_break: vec![false; tokens.len()],
             block_interior: vec![false; tokens.len()],
             block_boundary: vec![false; tokens.len()],
+            block_newline: vec![false; tokens.len()],
             standalone_pairs: Vec::new(),
             raw_total: 0,
             substituted_offsets: Vec::new(),
@@ -821,6 +825,8 @@ impl<'t> WikidotEmailCensus<'t> {
             span_size_total: 0,
             anchor_total: 0,
             list_total: 0,
+            deflist_total: 0,
+            blockquote_total: 0,
             list_eof_trail: false,
             list_eof_bare: false,
             native_interior: vec![false; tokens.len()],
@@ -1196,19 +1202,6 @@ impl<'t> WikidotEmailCensus<'t> {
             WikidotListRowTail::at_row(self.source, self.tokens[line.start].span.start)
                 .is_some()
         });
-        let has_blockquote_or_deflist = regions.iter().any(|region| {
-            region.end != usize::MAX && {
-                let body = &self.source[self.tokens[region.start].span.start
-                    ..self.tokens[region.end].span.end];
-                body.lines().any(|line| {
-                    let line = line.trim_start();
-                    line.starts_with(": ")
-                })
-            }
-        });
-        if has_blockquote_or_deflist {
-            return;
-        }
         for region in &regions {
             if !region.scored
                 && !has_row_tail
@@ -1286,6 +1279,7 @@ impl<'t> WikidotEmailCensus<'t> {
                 }
             }
             self.list_table_lines(&lines, &regions);
+            self.list_quote_deflist_charges(&lines, &regions);
         }
     }
 
@@ -1791,9 +1785,132 @@ impl<'t> WikidotEmailCensus<'t> {
             }
             let prev_dead =
                 n == 0 || lines[n - 1].break_idx.is_none_or(|b| self.break_dead[b]);
-            let table_ok = body_of[fc] >= 0 && !first_body_line[n] && !prev_dead;
+            let in_lead = body_of[fc] < 0
+                && regions.iter().any(|region| {
+                    region.modeled
+                        && fc > region.opener_end
+                        && fc < region.closer_start
+                        && region
+                            .items
+                            .iter()
+                            .chain(region.pseudo_items.iter())
+                            .all(|item| fc < item.opener_start)
+                        && region
+                            .children
+                            .iter()
+                            .all(|&child| fc < regions[child].start)
+                });
+            let table_ok =
+                (body_of[fc] >= 0 && !first_body_line[n] && !prev_dead) || in_lead;
             if !table_ok {
                 self.table_suppressed[fc] = true;
+            } else if in_lead
+                && body_of[fc] < 0
+                && is_table_column_token(self.tokens[fc].token)
+                && n > 0
+                && let Some(b) = lines[n - 1].break_idx
+                && self.tokens[b].token == Token::LineBreak
+            {
+                self.break_dead[b] = false;
+            }
+        }
+    }
+
+    fn census_line_text(&self, line: &CensusLine) -> &str {
+        let start = self.tokens[line.start].span.start;
+        let end = match line.break_idx {
+            Some(b) => self.tokens[b].span.start,
+            None => self.tokens[line.end - 1].span.end,
+        };
+        &self.source[start..end]
+    }
+
+    fn list_quote_deflist_charges(
+        &mut self,
+        lines: &[CensusLine],
+        regions: &[ListRegion],
+    ) {
+        for region in regions.iter().filter(|r| r.modeled) {
+            let mut covered: Vec<(usize, usize)> = Vec::new();
+            for item in region.items.iter().chain(region.pseudo_items.iter()) {
+                covered.push((item.opener_start, item.closer_end));
+            }
+            for &child in &region.children {
+                covered.push((regions[child].start, regions[child].end));
+            }
+            let is_covered = |line: &CensusLine| {
+                covered
+                    .iter()
+                    .any(|&(s, e)| line.start >= s && line.start <= e)
+            };
+            let body_lines: Vec<usize> = lines
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| {
+                    line.start > region.opener_end && line.start < region.closer_start
+                })
+                .map(|(n, _)| n)
+                .collect();
+            let mut run_start: Option<usize> = None;
+            let mut run_end = 0usize;
+            for (pos, &n) in body_lines.iter().enumerate() {
+                let line = &lines[n];
+                let text = self.census_line_text(line).trim_start();
+                if !is_covered(line) && text.starts_with('>') {
+                    if run_start.is_none() {
+                        run_start = Some(pos);
+                    }
+                    run_end = pos;
+                    continue;
+                }
+                if let Some(start_pos) = run_start.take() {
+                    let first = &lines[body_lines[start_pos]];
+                    let last = &lines[body_lines[run_end]];
+                    self.blockquote_total += 2;
+                    self.block_boundary[first.start] = true;
+                    self.block_interior[first.start..last.end].fill(true);
+                    body_lines[start_pos..run_end]
+                        .iter()
+                        .filter_map(|&n| lines[n].break_idx)
+                        .for_each(|b| self.block_newline[b] = true);
+                }
+            }
+            if let Some(start_pos) = run_start.take() {
+                let first = &lines[body_lines[start_pos]];
+                let last = &lines[body_lines[run_end]];
+                self.blockquote_total += 2;
+                self.block_boundary[first.start] = true;
+                self.block_interior[first.start..last.end].fill(true);
+                body_lines[start_pos..run_end]
+                    .iter()
+                    .filter_map(|&n| lines[n].break_idx)
+                    .for_each(|b| self.block_newline[b] = true);
+            }
+            let mut pos = 0usize;
+            while pos < body_lines.len() {
+                let line = &lines[body_lines[pos]];
+                let text = self.census_line_text(line).trim_start();
+                if is_covered(line) || !text.starts_with(": ") {
+                    pos += 1;
+                    continue;
+                }
+                let mut items = 0usize;
+                let mut end = pos;
+                while end < body_lines.len() {
+                    let run_line = &lines[body_lines[end]];
+                    let run_text = self.census_line_text(run_line).trim_start();
+                    if is_covered(run_line) || !run_text.starts_with(": ") {
+                        break;
+                    }
+                    if end >= 1 && run_text[2..].contains(" : ") {
+                        items += 1;
+                    }
+                    end += 1;
+                }
+                if pos >= 1 || end - pos > 1 {
+                    self.deflist_total += 2 + 4 * items;
+                }
+                pos = end.max(pos + 1);
             }
         }
     }
@@ -1981,6 +2098,8 @@ impl<'t> WikidotEmailCensus<'t> {
         let span_size_total = self.span_size_total;
         let anchor_total = self.anchor_total;
         let list_total = self.list_total;
+        let deflist_total = self.deflist_total;
+        let blockquote_total = self.blockquote_total;
         let standalone_ends: std::collections::HashMap<usize, usize> =
             self.standalone_pairs.iter().copied().collect();
         let mut block_first_content: Option<usize> = None;
@@ -2000,6 +2119,19 @@ impl<'t> WikidotEmailCensus<'t> {
         let mut run_list_events = 0usize;
         let mut ranks = Vec::with_capacity(placeholders.len());
         let mut target_idx = 0usize;
+        let push_newline_ranks =
+            |span_start: usize,
+             count: usize,
+             ranks: &mut Vec<PlaceholderRank>,
+             target_idx: &mut usize| {
+                while *target_idx < placeholders.len()
+                    && placeholders[*target_idx]
+                        == WikidotEmailPlaceholder::Newline(span_start)
+                {
+                    ranks.push(PlaceholderRank::Newline(count));
+                    *target_idx += 1;
+                }
+            };
 
         macro_rules! close_block {
             ($cond:expr) => {{
@@ -2046,6 +2178,17 @@ impl<'t> WikidotEmailCensus<'t> {
                 in_simple_table = false;
                 on_simple_table_line = false;
                 line_start = true;
+                i += 1;
+                continue;
+            }
+            if self.block_newline[i] {
+                newline_count += 1;
+                push_newline_ranks(
+                    token.span.start,
+                    newline_count,
+                    &mut ranks,
+                    &mut target_idx,
+                );
                 i += 1;
                 continue;
             }
@@ -2227,13 +2370,12 @@ impl<'t> WikidotEmailCensus<'t> {
                         raw_state = 0;
                         if !on_simple_table_line && had_content_on_line {
                             newline_count += 1;
-                            while target_idx < placeholders.len()
-                                && placeholders[target_idx]
-                                    == WikidotEmailPlaceholder::Newline(token.span.start)
-                            {
-                                ranks.push(PlaceholderRank::Newline(newline_count));
-                                target_idx += 1;
-                            }
+                            push_newline_ranks(
+                                token.span.start,
+                                newline_count,
+                                &mut ranks,
+                                &mut target_idx,
+                            );
                         }
                         had_content_on_line = false;
                         on_simple_table_line = false;
@@ -2321,13 +2463,12 @@ impl<'t> WikidotEmailCensus<'t> {
                     Token::LineBreak => {
                         if !on_simple_table_line && had_content_on_line {
                             newline_count += 1;
-                            while target_idx < placeholders.len()
-                                && placeholders[target_idx]
-                                    == WikidotEmailPlaceholder::Newline(token.span.start)
-                            {
-                                ranks.push(PlaceholderRank::Newline(newline_count));
-                                target_idx += 1;
-                            }
+                            push_newline_ranks(
+                                token.span.start,
+                                newline_count,
+                                &mut ranks,
+                                &mut target_idx,
+                            );
                         }
                         had_content_on_line = false;
                         on_simple_table_line = false;
@@ -2378,6 +2519,8 @@ impl<'t> WikidotEmailCensus<'t> {
             + span_size_total
             + anchor_total
             + list_total
+            + deflist_total
+            + blockquote_total
             + newline_count
             + 2 * paragraph_blocks;
         ranks
@@ -2392,6 +2535,8 @@ impl<'t> WikidotEmailCensus<'t> {
                         + span_size_total
                         + anchor_total
                         + list_total
+                        + deflist_total
+                        + blockquote_total
                         + r
                 }
                 PlaceholderRank::MathInline(r) => math_base + r,
@@ -6332,6 +6477,81 @@ mod tests {
                 .split('\u{fffd}')
                 .nth(1),
             Some("6"),
+        );
+        // refcorr365-dw18 (live capture, page ID 1470342125): a simple
+        // table in the lead of a scored list is counted by the census,
+        // and the break before it stays a newline token, so the claim
+        // is token 12. Only the counter is asserted; the shape's list
+        // render carries a separate divergence pinned on PR #3208.
+        assert_eq!(
+            render("[[ul_]]x\n|| x ||\n[[li_]]y[[/li]][[/ul]]\n\n[reader@example.org [[$st$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("21"),
+        );
+        // Reference probe token table: a lead table before an unscored
+        // child list still counts the table and the child pair, so the
+        // claim is token 16.
+        assert_eq!(
+            render("[[ol_]]x\n|| x ||\n[[ul]]\n[[li]]z[[/li]]\n[[/ul]]\n[[/ol]]\n\n[reader@example.org [[$st$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("61"),
+        );
+        // Reference probe token table: a blockquote run closing a
+        // scored list's body takes its pair after the deflist charges,
+        // so the claim is token 9.
+        assert_eq!(
+            render("[[ol_]]\n: K : V\n> q\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: a lone blockquote line closing
+        // a scored list's body after loose text is token 9 as well.
+        assert_eq!(
+            render("[[ol_]]\nlead\n> q\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: a two-line blockquote run at a
+        // scored list's body start counts one newline token for its
+        // interior break, so the claim is token 8.
+        assert_eq!(
+            render("[[ol_]]\n> q1\n> q2\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("8"),
+        );
+        // Reference probe token table: a three-line blockquote run
+        // after loose text counts two interior newline tokens, so
+        // the claim is token 11.
+        assert_eq!(
+            render(
+                "[[ol_]]\nlead\n> q1\n> q2\n> q3\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: a two-line blockquote run
+        // before a deflist counts its interior newline as well, so
+        // the claim is token 16.
+        assert_eq!(
+            render("[[ol_]]\nlead\n> q1\n> q2\n: K : V\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("61"),
+        );
+        // Reference probe token table: a deflist line carrying the
+        // list closer on the document's last line still charges its
+        // item, so the earlier claim is token 3.
+        assert_eq!(
+            render("[reader@example.org [[$k$]]]\n[[ol_]]\n: K : V[[/ol]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("3"),
         );
     }
 

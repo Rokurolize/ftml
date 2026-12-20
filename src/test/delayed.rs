@@ -1953,3 +1953,67 @@ fn delayed_list_keeps_non_forming_css_openers_in_body_literal() {
         "<p>BEFORE lpuncprobe:ant<br />\n[[module CSS]].seg-u { color: rgb(5, 5, 5); }<br />\nAFTER lpuncprobe:ant</p>",
     );
 }
+
+fn linked_title_input(source: &str) -> DelayedInput<'_> {
+    let marker = "%%linked_title%%";
+    let start = source.find(marker).expect("fixture marker");
+    let end = start + marker.len();
+    DelayedInput::new(
+        source,
+        vec![
+            InputSegment::text(0..start, TextOrigin::Authored),
+            InputSegment::generated(GeneratedInput {
+                source_range: start..end,
+                id: SlotId::new(1),
+                kind: GeneratedKind::PageLink,
+                occurrence: 0,
+            }),
+            InputSegment::text(end..source.len(), TextOrigin::Authored),
+        ],
+    )
+    .expect("valid delayed fixture")
+}
+
+fn linked_title_bindings() -> SlotBindings<'static> {
+    page_bindings_for(
+        PageRef::page_only("wpr-cap3194-proof-target"),
+        "Scope lead target",
+    )
+}
+
+#[test]
+fn delayed_generated_page_link_lead_is_not_scope_only_before_scored_list() {
+    let input = linked_title_input(concat!(
+        "%%linked_title%%**y**[[span]]\n",
+        "[[ol_]]\n",
+        "[[li]]a[[/li]]\n",
+        "[[/ol]]\n",
+        "[[/span]]",
+    ));
+    assert_eq!(
+        render_input_with_bindings(&input, &linked_title_bindings()),
+        concat!(
+            "<p><a href=\"/wpr-cap3194-proof-target\">Scope lead target</a>",
+            "<strong>y</strong></p>",
+            "<ol>\n<li><span>a</span></li>\n</ol>",
+        ),
+    );
+}
+
+#[test]
+fn delayed_suppressed_page_link_lead_reaches_scope_only_classification() {
+    let input = linked_title_input(concat!(
+        "[!--%%linked_title%%--]**y**[[span]]\n",
+        "[[ol_]]\n",
+        "[[li]]a[[/li]]\n",
+        "[[/ol]]\n",
+        "[[/span]]",
+    ));
+    assert_eq!(
+        render_input_with_bindings(&input, &linked_title_bindings()),
+        concat!(
+            "<p><strong>y</strong></p>",
+            "<ol>\n<li><span>a</span></li>\n</ol>",
+        ),
+    );
+}

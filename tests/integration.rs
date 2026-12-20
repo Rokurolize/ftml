@@ -4,6 +4,9 @@ mod proptest_fixed_bugs;
 #[path = "wikidot_2568_crossed_closers.rs"]
 mod wikidot_2568_crossed_closers;
 
+#[path = "wikidot_refcorr365_crossed_tail.rs"]
+mod wikidot_refcorr365_crossed_tail;
+
 #[path = "coverage_parser_edges.rs"]
 mod coverage_parser_edges;
 
@@ -63,6 +66,27 @@ mod wikidot_color;
 
 #[path = "wikidot_c04_inline_scope.rs"]
 mod wikidot_c04_inline_scope;
+
+#[path = "wikidot_inline_scope_refcorr362_parity_1.rs"]
+mod wikidot_inline_scope_refcorr362_parity_1;
+#[path = "wikidot_inline_scope_refcorr362_parity_2.rs"]
+mod wikidot_inline_scope_refcorr362_parity_2;
+#[path = "wikidot_inline_scope_refcorr365_parity_1.rs"]
+mod wikidot_inline_scope_refcorr365_parity_1;
+#[path = "wikidot_inline_scope_refcorr365_parity_2.rs"]
+mod wikidot_inline_scope_refcorr365_parity_2;
+#[path = "wikidot_inline_scope_refcorr365_parity_3.rs"]
+mod wikidot_inline_scope_refcorr365_parity_3;
+#[path = "wikidot_inline_scope_refcorr366_parity_1.rs"]
+mod wikidot_inline_scope_refcorr366_parity_1;
+#[path = "wikidot_inline_scope_refcorr366_parity_2.rs"]
+mod wikidot_inline_scope_refcorr366_parity_2;
+#[path = "wikidot_inline_scope_refcorr366_parity_3.rs"]
+mod wikidot_inline_scope_refcorr366_parity_3;
+#[path = "wikidot_inline_scope_refcorr366_parity_4.rs"]
+mod wikidot_inline_scope_refcorr366_parity_4;
+#[path = "wikidot_inline_scope_refcorr366_parity_5.rs"]
+mod wikidot_inline_scope_refcorr366_parity_5;
 
 #[path = "wikidot_simple_table_precedence.rs"]
 mod wikidot_simple_table_precedence;
@@ -166,6 +190,15 @@ mod wikidot_anchor_block;
 #[path = "wikidot_block_argument_grammar.rs"]
 mod wikidot_block_argument_grammar;
 
+#[path = "wikidot_blockquote_flat_gate_parity.rs"]
+mod wikidot_blockquote_flat_gate_parity;
+
+#[path = "wikidot_blockquote_tail_parity.rs"]
+mod wikidot_blockquote_tail_parity;
+
+#[path = "wikidot_blockquote_hoisted_parity.rs"]
+mod wikidot_blockquote_hoisted_parity;
+
 #[path = "wikidot_bibliography.rs"]
 mod wikidot_bibliography;
 
@@ -219,6 +252,9 @@ mod iftags_trailing_space_closer;
 
 #[path = "collapsible_swapped_align_close.rs"]
 mod collapsible_swapped_align_close;
+
+#[path = "div_crossed_list_prose_tail.rs"]
+mod div_crossed_list_prose_tail;
 
 #[path = "wikidot_comment_rollback.rs"]
 mod wikidot_comment_rollback;
@@ -279,6 +315,15 @@ mod wikidot_unicode_entity_parity;
 
 #[path = "wikidot_explicit_list_parity_regressions.rs"]
 mod wikidot_explicit_list_parity_regressions;
+
+#[path = "wikidot_scored_anchor_parity_regressions.rs"]
+mod wikidot_scored_anchor_parity_regressions;
+
+#[path = "wikidot_scored_anchor_joins_parity.rs"]
+mod wikidot_scored_anchor_joins_parity;
+
+#[path = "wikidot_scored_anchor_tree_parity.rs"]
+mod wikidot_scored_anchor_tree_parity;
 
 mod wikidot_wave36_div_tabview_embed_headings {
     use ftml::data::{PageInfo, ScoreValue};

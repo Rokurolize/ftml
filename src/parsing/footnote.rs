@@ -1069,6 +1069,13 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
         if wikidot_inline_prefix
             && !output.is_empty()
             && !matches!(output.last(), Some(Element::LineBreak))
+            && !matches!(
+                output.last(),
+                Some(Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                })
+            )
         {
             output.push(Element::LineBreak);
             output_contains.push(false);
@@ -1802,7 +1809,7 @@ pub(crate) fn resolve_wikidot_footnote_trailing_spans<'t>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
 

@@ -21,7 +21,7 @@
 mod empty_inline;
 mod list_crossing;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests;
 
 use self::empty_inline::{
@@ -33,7 +33,8 @@ use self::list_crossing::{
     consume_wikidot_crossed_scored_div_unscored_list_tail,
     consume_wikidot_crossed_scored_list_nested_div_tail,
     consume_wikidot_crossed_scored_list_tail, flatten_wikidot_scored_div_breached_list,
-    wikidot_scored_div_has_close, wrap_wikidot_crossed_list_table_div_tail,
+    mark_wikidot_scored_div_crossed_list_table_tail, wikidot_scored_div_has_close,
+    wrap_wikidot_crossed_list_table_div_tail,
 };
 use super::BLOCK_ANCHOR;
 use super::BLOCK_SPAN;
@@ -614,6 +615,21 @@ struct DivLiteralRecoveryContext {
     inline_surplus: bool,
 }
 
+fn wikidot_div_body_opens_breached_list(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    let Some(first) = lower.find("[[") else {
+        return false;
+    };
+    let rest = &lower[first..];
+    if !rest.starts_with("[[ul") && !rest.starts_with("[[ol") {
+        return false;
+    }
+    let name = &rest[2..4];
+    let after_open = &rest[2 + name.len()..];
+    after_open.starts_with([']', ' ', '\t', '_'])
+        && !lower.contains(&format!("[[/{name}]]"))
+}
+
 fn try_recover_wikidot_div_literal<'r, 't>(
     parser: &mut Parser<'r, 't>,
     arguments: &mut Arguments<'t>,
@@ -836,6 +852,13 @@ where
                 parser.mark_wikidot_div_literal_recovered();
             }
         }
+        if paragraph_safe && !li_body && wikidot_div_body_opens_breached_list(&body_text)
+        {
+            let literal = Element::Text(discard_wikidot_controls(
+                elide_comments_from_literal(&source[literal_start..body_start]),
+            ));
+            return Ok(Some(ParseSuccess::new(literal.into(), Vec::new(), true)));
+        }
         let mut elements = vec![Element::Text(discard_wikidot_controls(
             elide_comments_from_literal(&source[literal_start..body_start]),
         ))];
@@ -960,20 +983,26 @@ where
     // surgery in block_pairs.rs), which is exactly the shape live forms
     // as a real (usually vanishing) nested div (probes
     // muse-probe-exhibit-d2-*).
-    let paired_multiline_head = !parser.in_wikidot_literal_alias_body()
-        && match body_start {
-            BlockBodyStart::NextPhysicalLine => parser
+    let paired_multiline_head = match body_start {
+        BlockBodyStart::NextPhysicalLine => {
+            parser
                 .wikidot_block_pair_at_head_byte(owner_start)
-                .is_some(),
-            BlockBodyStart::Inline => parser
-                .wikidot_block_pair_at_head_byte(owner_start)
-                .is_some_and(|pair| {
-                    !pair.exhibited
-                        && source[parser.current().span.start..pair.closer_byte]
-                            .chars()
-                            .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
-                }),
-        };
+                .is_some()
+                && (!parser.in_wikidot_literal_alias_body()
+                    || parser.wikidot_li_pairing_depth() > 0)
+        }
+        BlockBodyStart::Inline => {
+            !parser.in_wikidot_literal_alias_body()
+                && parser
+                    .wikidot_block_pair_at_head_byte(owner_start)
+                    .is_some_and(|pair| {
+                        !pair.exhibited
+                            && source[parser.current().span.start..pair.closer_byte]
+                                .chars()
+                                .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
+                    })
+        }
+    };
     if parser.in_wikidot_div_body()
         && (!head_started_physical_line
             || inline_scored_line_literal
@@ -3495,6 +3524,21 @@ where
             parser.full_text().inner(),
             opener_start,
         );
+    if parser.settings().layout.legacy()
+        && flag_score
+        && !fused_close
+        && hoisted.is_none()
+        && row_suffix.is_empty()
+        && parser
+            .full_text()
+            .inner()
+            .get(body_start_byte..closer_byte)
+            .is_some_and(|raw_body| {
+                mark_wikidot_scored_div_crossed_list_table_tail(&mut elements, raw_body)
+            })
+    {
+        attributes.insert(crate::tree::WIKIDOT_UNCLOSED_DIV_MARKER, Cow::Borrowed(""));
+    }
     let element =
         Element::Container(Container::new(ContainerType::Div, elements, attributes));
     if parser.take_wikidot_crossed_ol_tail_sentinel()? {

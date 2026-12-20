@@ -503,6 +503,9 @@ struct BlockBoundaryEjectionState<'t> {
     /// segment (Wikidot's cross-segment panel split).
     tabview_ejected: Cell<bool>,
     div_yielded_to_tab: Cell<bool>,
+    borrowed_table_cell_closers: Cell<usize>,
+    borrowed_table_row_closers: Cell<usize>,
+    borrowed_row_closer_for_cell: Cell<bool>,
     list_cut_by_cell_end: Cell<bool>,
     li_tail_transfer: Option<Element<'t>>,
     explicit_list_yield_tail: Cell<bool>,
@@ -583,6 +586,7 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_anchor_literal_region_index: Option<crate::preproc::LiteralRegionIndex>,
     comment_literal_region_index: Option<crate::preproc::LiteralRegionIndex>,
     raw_escapes_cache: Option<Vec<crate::wikidot_raw_escape::RawEscape>>,
+    wikidot_email_pair_token_totals: Option<(usize, usize)>,
     wikidot_collapsible_outer_div_memo: BTreeMap<(usize, usize), (bool, bool)>,
     wikidot_div_bounded_span: BTreeMap<usize, bool>,
     wikidot_cell_closer_reaches_row: RefCell<FastUsizeMap<bool>>,
@@ -611,6 +615,15 @@ pub(super) struct ScanMemoCache<'t> {
     close_target_whitespace_stop: Option<(usize, Option<usize>)>,
     closer_scan: CloserScanCache,
     wikidot_size_scan: Option<WikidotSizeScan>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WikidotMidListSwallow {
+    pub(crate) source_len: usize,
+    pub(crate) close_start: usize,
+    pub(crate) close_end: usize,
+    pub(crate) remaining_enclosing: usize,
+    pub(crate) discard_page_tail: bool,
 }
 
 #[derive(Debug, Default)]
@@ -678,7 +691,7 @@ pub(crate) struct ParseCursorState<'t> {
     pub(crate) in_spaced_tail: Cell<bool>,
     pub(crate) tabview_yield_on_table_cell: Cell<bool>,
     pub(crate) tabview_yielded_on_table_cell: Cell<bool>,
-    pub(crate) wikidot_mid_list_swallow: Cell<Option<(usize, usize, usize, usize)>>,
+    pub(crate) wikidot_mid_list_swallow: Cell<Option<WikidotMidListSwallow>>,
     pub(crate) wikidot_explicit_list_scored_stack: Vec<bool>,
     pub(crate) wikidot_scored_list_literal_pipe_byte: Cell<Option<(usize, usize)>>,
 }
@@ -2412,6 +2425,23 @@ impl<'r, 't> Parser<'r, 't> {
             })
     }
 
+    pub(crate) fn wikidot_container_pair_encloses(&self, byte: usize) -> bool {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_block_pairs
+            .heads_between(0, byte)
+            .any(|pair| {
+                matches!(
+                    pair.kind,
+                    block_pairs::WikidotBlockKind::Div
+                        | block_pairs::WikidotBlockKind::Note
+                        | block_pairs::WikidotBlockKind::Collapsible
+                ) && pair.closer_byte > byte
+            })
+    }
+
     pub(crate) fn wikidot_flat_close_splits_quote_run(&self, head_byte: usize) -> bool {
         if !self.settings().layout.legacy() {
             return false;
@@ -3572,6 +3602,71 @@ impl<'r, 't> Parser<'r, 't> {
             .boundary_ejection
             .div_yielded_to_tab
             .get()
+    }
+
+    pub(crate) fn record_wikidot_borrowed_table_closers(
+        &self,
+        cells: usize,
+        rows: usize,
+    ) {
+        let cache = self.shared.store.cursor.borrow();
+        let state = &cache.boundary_ejection;
+        state
+            .borrowed_table_cell_closers
+            .set(state.borrowed_table_cell_closers.get() + cells);
+        state
+            .borrowed_table_row_closers
+            .set(state.borrowed_table_row_closers.get() + rows);
+    }
+
+    pub(crate) fn take_wikidot_borrowed_table_cell_closer(&self) -> bool {
+        let cache = self.shared.store.cursor.borrow();
+        let state = &cache.boundary_ejection;
+        let count = state.borrowed_table_cell_closers.get();
+        if count == 0 {
+            return false;
+        }
+        state.borrowed_table_cell_closers.set(count - 1);
+        true
+    }
+
+    pub(crate) fn take_wikidot_borrowed_table_row_closer(&self) -> bool {
+        let cache = self.shared.store.cursor.borrow();
+        let state = &cache.boundary_ejection;
+        let count = state.borrowed_table_row_closers.get();
+        if count == 0 {
+            return false;
+        }
+        state.borrowed_table_row_closers.set(count - 1);
+        true
+    }
+
+    pub(crate) fn clear_wikidot_borrowed_table_closers(&self) {
+        let cache = self.shared.store.cursor.borrow();
+        let state = &cache.boundary_ejection;
+        state.borrowed_table_cell_closers.set(0);
+        state.borrowed_table_row_closers.set(0);
+        state.borrowed_row_closer_for_cell.set(false);
+    }
+
+    pub(crate) fn set_wikidot_borrowed_row_closer_for_cell(&self) {
+        self.shared
+            .store
+            .cursor
+            .borrow()
+            .boundary_ejection
+            .borrowed_row_closer_for_cell
+            .set(true);
+    }
+
+    pub(crate) fn take_wikidot_borrowed_row_closer_for_cell(&self) -> bool {
+        let cache = self.shared.store.cursor.borrow();
+        let value = cache.boundary_ejection.borrowed_row_closer_for_cell.get();
+        cache
+            .boundary_ejection
+            .borrowed_row_closer_for_cell
+            .set(false);
+        value
     }
 
     pub(crate) fn set_wikidot_list_cut_by_cell_end(&self) {
@@ -5107,6 +5202,22 @@ impl<'r, 't> Parser<'r, 't> {
         let escapes = crate::wikidot_raw_escape::raw_escapes(source);
         self.shared.store.memos.borrow_mut().raw_escapes_cache = Some(escapes.clone());
         escapes
+    }
+
+    pub(crate) fn wikidot_email_pair_token_totals(&self) -> Option<(usize, usize)> {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_email_pair_token_totals
+    }
+
+    pub(crate) fn cache_wikidot_email_pair_token_totals(&self, totals: (usize, usize)) {
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_email_pair_token_totals = Some(totals);
     }
 
     pub(crate) fn wikidot_div_bounded_span_outcome(
@@ -6825,7 +6936,7 @@ fn parser_state_fits_the_bounded_deep_parse_stack_budget() {
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 fn render_at_recursion_limit_on_current_stack(
     input: &str,
     max_recursion_depth: usize,
@@ -6854,7 +6965,7 @@ fn render_at_recursion_limit_on_current_stack(
     (html, errors)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 fn assert_remembered_rule_cases_unchanged(cases: &[String], limits: &[usize]) {
     let pairs: Vec<(&str, usize)> = cases
         .iter()
@@ -6903,6 +7014,7 @@ fn assert_remembered_rule_cases_unchanged(cases: &[String], limits: &[usize]) {
     });
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn remembered_rule_failures_leave_every_parse_unchanged() {
     let stanza = |owner: &str, body: &str| {
@@ -6953,6 +7065,7 @@ fn remembered_rule_failures_leave_every_parse_unchanged() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn remembered_rule_successes_leave_every_parse_unchanged() {
     let soup = "##red|**a --b-- ^^c^^** @@x@@ ##blue|,,d,, __e__##";

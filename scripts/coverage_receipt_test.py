@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.coverage_receipt import (
+from scripts.coverage_measurement import (
     build_receipt,
     git_head,
     parse_cobertura,

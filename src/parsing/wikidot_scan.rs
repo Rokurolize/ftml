@@ -401,7 +401,13 @@ pub(crate) fn match_table_close(src: &str, pos: usize) -> Option<usize> {
     if !starts_with_ascii_ci(bytes, cur, b"[[/table]]") {
         return None;
     }
-    Some(cur + 10)
+    let end = cur + 10;
+    let line_start = src[..pos].rfind('\n').map_or(0, |at| at + 1);
+    let list_item = src[line_start..pos]
+        .trim_start_matches([' ', '\t'])
+        .strip_prefix(['*', '#'])
+        .is_some_and(|body| body.starts_with([' ', '\t']));
+    (!list_item || !src[pos..end].contains('\n')).then_some(end)
 }
 
 /// Whether the table close candidate at `close_start..close_end` is poisoned

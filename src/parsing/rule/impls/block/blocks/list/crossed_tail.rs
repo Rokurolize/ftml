@@ -135,6 +135,46 @@ pub(super) fn wikidot_in_borrowed_continuation(parser: &Parser<'_, '_>) -> bool 
         .any(|&(_, in_continuation)| in_continuation)
 }
 
+pub(super) fn wikidot_list_opener_survives_closer_accounting<'r, 't>(
+    parser: &Parser<'r, 't>,
+    opener_start: usize,
+) -> bool
+where
+    'r: 't,
+{
+    let source = parser.full_text().inner();
+    let lowered = source.to_ascii_lowercase();
+    let split = opener_start.min(lowered.len());
+    let before = &lowered[..split];
+    let after = &lowered[split..];
+    let closers_before = count_wikidot_list_closers(before);
+    let open_lists = count_wikidot_list_openers(before).saturating_sub(closers_before);
+    count_wikidot_list_closers(after) > open_lists
+}
+
+fn count_wikidot_list_closers(lowered: &str) -> usize {
+    lowered.matches("[[/ul]]").count() + lowered.matches("[[/ol]]").count()
+}
+
+fn count_wikidot_list_openers(lowered: &str) -> usize {
+    let bytes = lowered.as_bytes();
+    let mut count = 0usize;
+    let mut index = 0usize;
+    while index + 4 <= bytes.len() {
+        if &bytes[index..index + 2] == b"[["
+            && (&bytes[index + 2..index + 4] == b"ul"
+                || &bytes[index + 2..index + 4] == b"ol")
+            && matches!(bytes.get(index + 4), Some(b']' | b'_' | b' ' | b'\t'))
+        {
+            count += 1;
+            index += 4;
+        } else {
+            index += 1;
+        }
+    }
+    count
+}
+
 pub(super) fn wikidot_remaining_list_closers_ahead<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> usize
@@ -176,14 +216,25 @@ pub(super) fn wikidot_stopped_at_enclosing_collapsible_close<'r, 't>(
 where
     'r: 't,
 {
-    if parser.current().token != Token::LeftBlockEnd
-        || !parser.body_end_boundary_accepts("collapsible")
-    {
+    if parser.current().token != Token::LeftBlockEnd {
         return false;
     }
     let mut probe = parser.clone();
     probe.get_end_block().is_ok_and(|name| {
-        !name.ends_with('_') && name.eq_ignore_ascii_case("collapsible")
+        if name.ends_with('_')
+            || !(name.eq_ignore_ascii_case("collapsible")
+                || name.eq_ignore_ascii_case("div")
+                || name.eq_ignore_ascii_case("note"))
+        {
+            return false;
+        }
+        if parser.body_end_boundary_accepts(&name.to_ascii_lowercase()) {
+            return true;
+        }
+        let start = parser.current().span.start;
+        parser
+            .wikidot_block_pair_at_closer_byte(start)
+            .is_some_and(|pair| pair.head_byte < start && pair.closer_byte == start)
     })
 }
 
@@ -841,6 +892,88 @@ pub(super) fn wikidot_explicit_list_ends_with_simple_table(
     false
 }
 
+pub(super) fn wikidot_scored_row_tail_close_at_eof(
+    source: &str,
+    opener_start: usize,
+    list_end: usize,
+    list_type: ListType,
+) -> bool {
+    if list_end != source.len() {
+        return false;
+    }
+    let close = if list_type == ListType::Numbered {
+        "[[/ol]]"
+    } else {
+        "[[/ul]]"
+    };
+    let pattern = format!("[[/li]]{close}");
+    let body = &source[opener_start..list_end];
+    body.lines().any(|line| {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if !line.starts_with("||") {
+            return false;
+        }
+        let lower = line.to_ascii_lowercase();
+        let pipe = lower.rfind("||").unwrap_or(0);
+        pipe != 0
+            && lower
+                .get(2..pipe)
+                .is_some_and(|cell| !cell.trim().is_empty())
+            && lower[pipe + 2..] == pattern
+    })
+}
+pub(super) fn reshape_wikidot_scored_row_tail_close(element: &mut Element<'_>) -> bool {
+    let mut reshaped = false;
+    if let Element::List {
+        items,
+        wikidot_unclosed,
+        ..
+    } = element
+        && let [ListItem::Elements { elements, .. }] = items.as_mut_slice()
+        && let Some((table_idx, joined_rows)) = elements.iter().enumerate().rev().find_map(
+            |(index, element)| match element {
+                Element::Table(table) if table.table_type == TableType::Simple => Some((
+                    index,
+                    table.rows.iter().any(|row| {
+                        row.cells.iter().any(|cell| {
+                            matches!(
+                                cell.elements.as_slice(),
+                                [Element::Text(text)] if text.eq_ignore_ascii_case("[[/li]]")
+                            )
+                        })
+                    }),
+                )),
+                _ => None,
+            },
+        )
+    {
+        let tail_slice = &elements[table_idx + 1..];
+        if let Some(email_idx) = tail_slice
+            .iter()
+            .rposition(|element| matches!(element, Element::EmailDescribed { .. }))
+            && !tail_slice[email_idx + 1..]
+                .iter()
+                .any(|element| !element.is_whitespace())
+        {
+            let has_intermediate = tail_slice[..email_idx]
+                .iter()
+                .any(|element| !element.is_whitespace());
+            let mut tail = elements.split_off(table_idx + 1);
+            *wikidot_unclosed = true;
+            if joined_rows || has_intermediate {
+                let email = tail.swap_remove(email_idx);
+                elements.push(Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    vec![email],
+                    AttributeMap::new(),
+                )));
+            }
+            reshaped = true;
+        }
+    }
+    reshaped
+}
+
 pub(super) fn wikidot_remainder_after_list_close(remainder: &str) -> Option<&str> {
     let mut probe = remainder.trim_start_matches([' ', '\t']);
     if probe
@@ -864,6 +997,84 @@ pub(super) fn wikidot_remainder_after_list_close(remainder: &str) -> Option<&str
     } else {
         None
     }
+}
+
+/// Byte offset just past the advanced-table close tail when the source
+/// line at `pos` consists solely of `[[/cell]]` (or `[[/hcell]]`) followed
+/// by `[[/row]]`, with only spaces and tabs around or between them.
+fn wikidot_table_close_tail_line_end(source: &str, pos: usize) -> Option<usize> {
+    let rest = source.get(pos..)?;
+    let line = rest.split('\n').next()?;
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    let trimmed = line.trim_end_matches([' ', '\t']);
+    let mut probe = trimmed.trim_start_matches([' ', '\t']);
+    if probe
+        .get(..9)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/cell]]"))
+    {
+        probe = &probe[9..];
+    } else if probe
+        .get(..10)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/hcell]]"))
+    {
+        probe = &probe[10..];
+    } else {
+        return None;
+    }
+    probe = probe.trim_start_matches([' ', '\t']);
+    if !probe
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/row]]"))
+    {
+        return None;
+    }
+    if !probe[8..].trim_start_matches([' ', '\t']).is_empty() {
+        return None;
+    }
+    Some(pos + trimmed.len())
+}
+
+/// When an explicit list is closed by a closer on a native list item line
+/// and the rest of that line is exactly the advanced-table close tail
+/// (`[[/cell]]` then `[[/row]]`), live keeps the tail inside the list's
+/// last item: the table head stayed literal, so the closers are item text,
+/// and the following line forms its own paragraph. Consume the tail tokens
+/// and append them to the last item; returns whether the tail was absorbed.
+/// The caller keeps this out of advanced table cell bodies, where the same
+/// source text is a real close rather than literal text.
+pub(super) fn absorb_wikidot_table_close_tail_on_closer_line<'r, 't>(
+    parser: &mut ParserWrap<'_, 'r, 't>,
+    items: &mut [ListItem<'t>],
+) -> bool {
+    let Some(ListItem::Elements { elements, .. }) = items.last_mut() else {
+        return false;
+    };
+    let pos = parser.current().span.start;
+    let Some(content_end) =
+        wikidot_table_close_tail_line_end(parser.full_text().inner(), pos)
+    else {
+        return false;
+    };
+    // The line-end predicate has already established that the line holds
+    // only the two closers and spaces or tabs, so every token starting
+    // before `content_end` is a closer piece or whitespace, and stepping
+    // past them can only fail at the input end, which lies at or past
+    // `content_end`.
+    let mut tail: Vec<&ExtractedToken<'t>> = vec![parser.current()];
+    tail.extend(
+        parser
+            .remaining()
+            .iter()
+            .take_while(|token| token.span.start < content_end),
+    );
+    for _ in &tail {
+        let _ = parser.step();
+    }
+    elements.extend(
+        tail.iter()
+            .map(|token| Element::Text(Cow::Borrowed(token.slice))),
+    );
+    true
 }
 
 pub(super) fn restore_wikidot_pipe_table_swallowed_literal_li_tail<'t>(
@@ -1013,6 +1224,80 @@ pub(super) fn wikidot_next_list_close(
         pos += 1;
     }
     None
+}
+
+pub(super) fn wikidot_scored_table_tail_swallows_page_tail(
+    element: &Element<'_>,
+    source: &str,
+    opener_start: usize,
+    list_end: usize,
+    list_type: ListType,
+) -> bool {
+    let Element::List { items, .. } = element else {
+        return false;
+    };
+    let Some(ListItem::Elements { elements, .. }) = items.last() else {
+        return false;
+    };
+    if !matches!(
+        elements.last(),
+        Some(Element::Table(table)) if table.table_type == TableType::Simple
+    ) {
+        return false;
+    }
+    let closer = match list_type {
+        ListType::Bullet => "[[/ul]]",
+        ListType::Numbered => "[[/ol]]",
+        _ => return false,
+    };
+    let Some(region) = source.get(opener_start..list_end) else {
+        return false;
+    };
+    let mut row_line: Option<&str> = None;
+    let mut row_line_end = 0usize;
+    let mut offset = 0usize;
+    for line in region.split('\n') {
+        if line
+            .trim_end_matches(['\r'])
+            .trim_start_matches([' ', '\t'])
+            .starts_with("||")
+        {
+            row_line = Some(line.trim_end_matches(['\r']));
+            row_line_end = offset + line.len();
+        }
+        offset += line.len() + 1;
+    }
+    let Some(row) = row_line else {
+        return false;
+    };
+    let last_pipes = row.rfind("||").unwrap_or_default();
+    let tail = row[last_pipes + 2..].trim().to_ascii_lowercase();
+    if tail != closer && tail != format!("[[/li]]{closer}") {
+        return false;
+    }
+    if !region[row_line_end..].chars().all(|c| c.is_whitespace()) {
+        return false;
+    }
+    let rest = source
+        .get(opener_start + row_line_end..)
+        .unwrap_or_default();
+    let Some(first_content) = rest.find(|c: char| !c.is_whitespace()) else {
+        return false;
+    };
+    if rest[..first_content].matches('\n').count() < 2 {
+        return false;
+    }
+    let tail_line = rest[first_content..].trim_end();
+    !tail_line.is_empty()
+        && !tail_line.contains('\n')
+        && !tail_line.starts_with("[[")
+        && !tail_line.starts_with('>')
+        && !tail_line.starts_with('*')
+        && !tail_line.starts_with('#')
+        && !tail_line.starts_with("||")
+        && !tail_line.starts_with('+')
+        && !tail_line.starts_with("----")
+        && (!tail_line.starts_with(':') || tail_line.contains(" : "))
 }
 
 pub(super) fn wikidot_explicit_list_crossed_explicit_table(
@@ -1623,7 +1908,16 @@ pub(super) fn wrap_inline_line_after_list(
                 AttributeMap::new(),
             )),
         );
+        if after_deflist && run_followed_by_blank {
+            stamp_wikidot_deflist_tail_blank(&mut segment[start]);
+        }
         index = start + 1;
+    }
+}
+
+fn stamp_wikidot_deflist_tail_blank(element: &mut Element<'_>) {
+    if let Element::Container(container) = element {
+        container.set_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH);
     }
 }
 
@@ -2057,4 +2351,144 @@ pub(super) fn apply_wikidot_crossed_tail_flags<'t>(
         crossed_blockquote_ul_unclosed,
         opener_on_list_item_line,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scored_table_tail_swallow_shape_gates() {
+        let table_list = Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items: vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![Element::Table(crate::tree::Table {
+                    table_type: TableType::Simple,
+                    attributes: AttributeMap::new(),
+                    rows: Vec::new(),
+                })],
+            }],
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        };
+        let row_source = "|| x ||[[/ul]]";
+        assert!(wikidot_scored_table_tail_swallows_page_tail(
+            &table_list,
+            "|| x ||[[/ul]]\n\ntail",
+            0,
+            row_source.len(),
+            ListType::Bullet,
+        ));
+        assert!(!wikidot_scored_table_tail_swallows_page_tail(
+            &Element::LineBreak,
+            "|| x ||[[/ul]]\n\ntail",
+            0,
+            row_source.len(),
+            ListType::Bullet,
+        ));
+        let sub_list = Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items: vec![ListItem::SubList {
+                element: Box::new(Element::LineBreak),
+            }],
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        };
+        assert!(!wikidot_scored_table_tail_swallows_page_tail(
+            &sub_list,
+            "|| x ||[[/ul]]\n\ntail",
+            0,
+            row_source.len(),
+            ListType::Bullet,
+        ));
+        assert!(!wikidot_scored_table_tail_swallows_page_tail(
+            &table_list,
+            "|| x ||[[/ul]]\n\ntail",
+            0,
+            row_source.len(),
+            ListType::Generic,
+        ));
+        assert!(!wikidot_scored_table_tail_swallows_page_tail(
+            &table_list,
+            "abc",
+            10,
+            5,
+            ListType::Bullet,
+        ));
+        assert!(!wikidot_scored_table_tail_swallows_page_tail(
+            &table_list,
+            "[[li]]x[[/li]]",
+            0,
+            14,
+            ListType::Bullet,
+        ));
+        assert!(!wikidot_scored_table_tail_swallows_page_tail(
+            &table_list,
+            "|| x ||[[/ul]]\nzz\n",
+            0,
+            18,
+            ListType::Bullet,
+        ));
+        assert!(!wikidot_scored_table_tail_swallows_page_tail(
+            &table_list,
+            "|| x ||[[/ul]]\n\n",
+            0,
+            row_source.len(),
+            ListType::Bullet,
+        ));
+        assert!(!wikidot_scored_table_tail_swallows_page_tail(
+            &table_list,
+            "|| x ||[[/ul]]\ntail",
+            0,
+            row_source.len(),
+            ListType::Bullet,
+        ));
+    }
+
+    #[test]
+    fn table_close_tail_line_end_shapes() {
+        assert_eq!(
+            wikidot_table_close_tail_line_end("[[/cell]][[/row]]", 0),
+            Some(17)
+        );
+        assert_eq!(
+            wikidot_table_close_tail_line_end("[[/hcell]][[/row]]", 0),
+            Some(18)
+        );
+        assert_eq!(
+            wikidot_table_close_tail_line_end("[[/CELL]] [[/ROW]]", 0),
+            Some(18)
+        );
+        assert_eq!(
+            wikidot_table_close_tail_line_end("  [[/cell]]\t[[/row]]  ", 0),
+            Some(20)
+        );
+        assert_eq!(
+            wikidot_table_close_tail_line_end("[[/cell]][[/row]]\n[[/table]]", 0),
+            Some(17)
+        );
+        assert_eq!(
+            wikidot_table_close_tail_line_end("abc [[/cell]][[/row]]", 4),
+            Some(21)
+        );
+        assert_eq!(wikidot_table_close_tail_line_end("", 0), None);
+        assert_eq!(wikidot_table_close_tail_line_end("[[/cell]]", 0), None);
+        assert_eq!(wikidot_table_close_tail_line_end("[[/row]]", 0), None);
+        assert_eq!(
+            wikidot_table_close_tail_line_end("[[/row]][[/cell]]", 0),
+            None
+        );
+        assert_eq!(
+            wikidot_table_close_tail_line_end("[[/cell]]x[[/row]]", 0),
+            None
+        );
+        assert_eq!(
+            wikidot_table_close_tail_line_end("[[/cell]][[/row]] tail", 0),
+            None
+        );
+    }
 }

@@ -100,21 +100,21 @@ fn wikidot_crossed_note_no_li_list(
     source: &str,
     body_start_byte: usize,
     body_end_byte: usize,
-) -> Option<(&'static str, bool)> {
+) -> Option<&'static str> {
     let body = source.get(body_start_byte..body_end_byte)?;
     let trimmed_body = body.trim_start_matches([' ', '\t', '\r', '\n']);
-    let (list_name, scored, after_head) = [
-        ("[[ul_]]", "ul", true),
-        ("[[ol_]]", "ol", true),
-        ("[[ul]]", "ul", false),
-        ("[[ol]]", "ol", false),
+    let (list_name, after_head) = [
+        ("[[ul_]]", "ul"),
+        ("[[ol_]]", "ol"),
+        ("[[ul]]", "ul"),
+        ("[[ol]]", "ol"),
     ]
     .into_iter()
-    .find_map(|(prefix, name, scored)| {
+    .find_map(|(prefix, name)| {
         trimmed_body
             .get(..prefix.len())
             .filter(|s| s.eq_ignore_ascii_case(prefix))
-            .map(|_| (name, scored, &trimmed_body[prefix.len()..]))
+            .map(|_| (name, &trimmed_body[prefix.len()..]))
     })?;
     let lower_body = after_head.to_ascii_lowercase();
     if lower_body.contains("[[li]]")
@@ -134,7 +134,7 @@ fn wikidot_crossed_note_no_li_list(
     after_list_line
         .get(..expected_close.len())
         .filter(|s| s.eq_ignore_ascii_case(&expected_close))?;
-    Some((list_name, scored))
+    Some(list_name)
 }
 
 fn wikidot_crossed_note_scored_list_name(
@@ -334,7 +334,7 @@ fn parse_note_block<'r, 't>(
         return ok!(false; output, errors);
     }
 
-    if legacy && let Some((list_name, scored)) = crossed_no_li_list {
+    if legacy && let Some(list_name) = crossed_no_li_list {
         parser.wikidot_li_cross_clear();
         parser.set_pending_note_list_closer(false);
         if parser.current().token == Token::LineBreak {
@@ -359,15 +359,8 @@ fn parse_note_block<'r, 't>(
             {
                 parser.update(&list_probe);
                 if list_name != "ol" {
-                    let stepped_break = parser.current().token == Token::LineBreak;
-                    if stepped_break {
+                    if parser.current().token == Token::LineBreak {
                         let _ = parser.step();
-                    }
-                    if stepped_break
-                        && !scored
-                        && parser.current().token != Token::InputEnd
-                    {
-                        output.push(text!(" "));
                     }
                     let mut progressed = true;
                     while progressed
@@ -536,21 +529,74 @@ fn consume_wikidot_li_open_head(parser: &mut Parser<'_, '_>) -> bool {
 
 pub(super) type CrossedSiblingLiOutcome<'t> = (Vec<Element<'t>>, Vec<ParseError>);
 
+fn wikidot_crossed_item_text(elements: &[Element<'_>], out: &mut String) {
+    for element in elements {
+        match element {
+            Element::Text(text)
+            | Element::Raw(text)
+            | Element::LiteralText(text)
+            | Element::AngleRaw(text) => out.push_str(text),
+            Element::Container(container) => {
+                wikidot_crossed_item_text(container.elements(), out);
+            }
+            Element::List { items, .. } => {
+                for item in items {
+                    match item {
+                        ListItem::Elements { elements, .. } => {
+                            wikidot_crossed_item_text(elements, out);
+                        }
+                        ListItem::SubList { element } => {
+                            wikidot_crossed_item_text(
+                                std::slice::from_ref(&**element),
+                                out,
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn wikidot_source_has_table_row(source: &str) -> bool {
+    source
+        .lines()
+        .any(|line| line.trim_start().starts_with("||"))
+}
+
+fn wikidot_crossed_item_has_literal_block_opener(
+    items: &[ListItem<'_>],
+    block_name: &str,
+) -> bool {
+    let mut text = String::new();
+    if let Some(ListItem::Elements { elements, .. }) = items.last() {
+        wikidot_crossed_item_text(elements, &mut text);
+    }
+    let lower = text.to_ascii_lowercase();
+    let needle = format!("[[{}", block_name);
+    lower.match_indices(needle.as_str()).any(|(start, _)| {
+        matches!(
+            lower[start + needle.len()..].chars().next(),
+            None | Some(']' | '_' | ' ' | '\t' | '\r' | '\n' | '|')
+        )
+    })
+}
+
 pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
     parser: &mut Parser<'r, 't>,
     block_name: &'static str,
     closer_text: &'static str,
     body_elements: &[Element<'t>],
 ) -> Result<Option<CrossedSiblingLiOutcome<'t>>, ParseError> {
-    if !matches!(
-        body_elements.last(),
-        Some(Element::List {
-            wikidot_explicit_block: true,
-            ..
-        })
-    ) {
+    let Some(Element::List {
+        items: tail_items,
+        wikidot_explicit_block: true,
+        ..
+    }) = body_elements.last()
+    else {
         return Ok(None);
-    }
+    };
 
     let starts_with_blank = match parser.current().token {
         Token::ParagraphBreak => true,
@@ -572,6 +618,12 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
         || before_li.contains("[[li")
         || before_li.contains("[[ul")
         || before_li.contains("[[ol")
+    {
+        return Ok(None);
+    }
+    if !starts_with_blank
+        && !wikidot_crossed_item_has_literal_block_opener(tail_items, block_name)
+        && !wikidot_source_has_table_row(before_li)
     {
         return Ok(None);
     }
@@ -737,7 +789,19 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
         output.push(Element::LineBreak);
         output.extend(current);
         output.extend(tail_elements);
-        output.push(Element::Text(std::borrow::Cow::Borrowed(closer_text)));
+        let closer = Element::Text(std::borrow::Cow::Borrowed(closer_text));
+        if output
+            .last()
+            .is_some_and(|element| !element.paragraph_safe())
+        {
+            output.push(Element::Container(Container::new(
+                ContainerType::Paragraph,
+                vec![closer],
+                AttributeMap::new(),
+            )));
+        } else {
+            output.push(closer);
+        }
         Ok(Some((output, errors)))
     }
 }
@@ -808,8 +872,13 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
         });
     }
 
-    let blank_tail_without_siblings =
-        items.is_empty() && probe.current().token == Token::ParagraphBreak;
+    let no_sibling_list_close_tail = items.is_empty()
+        && probe.current().token == Token::LeftBlockEnd
+        && probe.clone().get_end_block().is_ok_and(|end| {
+            end.eq_ignore_ascii_case("ul") || end.eq_ignore_ascii_case("ol")
+        });
+    let blank_tail_without_siblings = items.is_empty()
+        && (probe.current().token == Token::ParagraphBreak || no_sibling_list_close_tail);
     if items.is_empty() && !blank_tail_without_siblings {
         return Ok(None);
     }
@@ -844,14 +913,18 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
     let Some(closed_ol) = matched_list_close else {
         return Ok(None);
     };
-    if blank_tail_without_siblings && tail_elements.is_empty() {
+    if blank_tail_without_siblings
+        && !no_sibling_list_close_tail
+        && tail_elements.is_empty()
+    {
         return Ok(None);
     }
 
     if probe.current().token == Token::LineBreak {
         probe.step()?;
     }
-    if !probe
+    let mut end_probe = probe.clone();
+    if !end_probe
         .get_end_block()
         .is_ok_and(|end| end.eq_ignore_ascii_case(block_name))
     {
@@ -863,7 +936,11 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
         "collapsible" => "[[/collapsible]]",
         _ => return Ok(None),
     };
-    parser.update(&probe);
+    if blank_tail_without_siblings && !closed_ol && tail_elements.is_empty() {
+        parser.update(&probe);
+        return Ok(Some((Vec::new(), errors)));
+    }
+    parser.update(&end_probe);
 
     if blank_tail_without_siblings {
         if !closed_ol {
@@ -895,6 +972,21 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
         elements.extend(tail_elements);
     }
 
+    if !closed_ol {
+        parser.update(&probe);
+        return Ok(Some((
+            vec![Element::List {
+                ltype: ListType::Bullet,
+                attributes: AttributeMap::new(),
+                items,
+                wikidot_explicit_block: true,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            }],
+            errors,
+        )));
+    }
+
     let mut none_attrs = AttributeMap::new();
     none_attrs.insert_raw(
         std::borrow::Cow::Borrowed("style"),
@@ -918,7 +1010,7 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
     )))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;
@@ -1041,7 +1133,7 @@ mod tests {
         );
         assert_eq!(
             html,
-            "<div class=\"wiki-note\"><ul>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ul></div><br />\n[[/li]] [[/note]]",
+            "<div class=\"wiki-note\"><ul>\n<li style=\"list-style: none\">[[li_]]<br />\n[[note]]x</li>\n</ul></div><br />\n[[/li]][[/note]]",
         );
     }
 
@@ -1217,6 +1309,11 @@ mod tests {
                 "<div><ol>\n<li>[[div]]d1</li>\n</ol></div>\ntail1<ul>\n<li style=\"list-style: none\">[[/div]]</li>\n</ul><p>para</p>",
             ),
             (
+                "div-ol-own-closer-crossed-text-tail",
+                "[[div]]\n[[ol]][[li]]A\n[[/div]]\nnext[[/li]]\n[[/ol]]\n[[/div]]\n\npara",
+                "<div><ol>\n<li>A</li>\n</ol></div><br />\nnext<ul>\n<li style=\"list-style: none\">[[/div]]</li>\n</ul><p>para</p>",
+            ),
+            (
                 "div-scored-literal-li-blank",
                 "[[div_]]\n[[ol]]\n[[li_]][[div]]d[[/div]]\n\n[[/li]]\n[[/ol]]\n[[/div]]",
                 "<div><ol>\n<li style=\"list-style: none\">[[li_]][[div]]d</li>\n</ol></div><p>[[/li]] [[/div]]</p>",
@@ -1240,5 +1337,74 @@ mod tests {
                 .ends_with("</div></div></div><br />\nb[[/collapsible]]<p>para</p>"),
             "{coll_no_blank}"
         );
+    }
+
+    #[test]
+    fn wikidot_crossed_item_text_collects_sublist_items() {
+        use crate::tree::{AttributeMap, Element, ListItem, ListType};
+        use std::borrow::Cow;
+
+        let nested = Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![Element::Text(Cow::Borrowed("b"))],
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let elements = vec![Element::List {
+            ltype: ListType::Bullet,
+            items: vec![
+                ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![Element::Text(Cow::Borrowed("a"))],
+                },
+                ListItem::SubList {
+                    element: Box::new(nested),
+                },
+            ],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }];
+        let mut text = String::new();
+        super::wikidot_crossed_item_text(&elements, &mut text);
+        assert_eq!(text, "ab");
+    }
+
+    #[test]
+    fn wikidot_crossed_opener_search_handles_sublist_last_item() {
+        use crate::tree::{AttributeMap, Element, ListItem, ListType};
+        use std::borrow::Cow;
+
+        let sublist_items = vec![ListItem::SubList {
+            element: Box::new(Element::List {
+                ltype: ListType::Bullet,
+                items: vec![ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![Element::Text(Cow::Borrowed("[[div]]"))],
+                }],
+                attributes: AttributeMap::new(),
+                wikidot_explicit_block: false,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            }),
+        }];
+        assert!(!super::wikidot_crossed_item_has_literal_block_opener(
+            &sublist_items,
+            "div"
+        ));
+        let opener_items = vec![ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements: vec![Element::Text(Cow::Borrowed("x [[div]] y"))],
+        }];
+        assert!(super::wikidot_crossed_item_has_literal_block_opener(
+            &opener_items,
+            "div"
+        ));
     }
 }

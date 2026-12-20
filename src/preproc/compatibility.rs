@@ -36,6 +36,9 @@ pub(crate) const WIKIDOT_CROSSED_LIST_BREAK_SENTINEL: &str =
     "[!--ftml-crossed-list-break--]";
 pub(crate) const WIKIDOT_CROSSED_OL_TAIL_SENTINEL: &str = "[!--ftml-crossed-ol-tail--]";
 pub(crate) const WIKIDOT_CROSSED_OL_OPEN_SENTINEL: &str = "[!--ftml-crossed-ol-open--]";
+pub(crate) const WIKIDOT_CROSSED_BARE_TAIL_SENTINEL: &str =
+    "[!--ftml-crossed-bare-tail--]";
+pub(crate) const WIKIDOT_CROSSED_BARE_CELL_PREFIX: &str = "[!--ftml-crossed-bare-cell:";
 pub(crate) const WIKIDOT_TABLE_SPLIT_FOOTNOTEBLOCK_SENTINEL: &str =
     "[!--ftml-table-split-footnoteblock--]";
 pub(crate) const WIKIDOT_CROSSED_HEADING_CLOSE_SENTINEL: &str =
@@ -44,10 +47,12 @@ pub(crate) const WIKIDOT_CROSSED_HEADING_CLOSE_SENTINEL: &str =
 /// The crossed-tail sentinel kinds the preprocessor may place after a flat
 /// crossed owner close (BRIEF-RM83 shapes 2/3, BRIEF-RMRES u2r-ol).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WikidotCrossedCloseSentinel {
+pub(crate) enum WikidotCrossedCloseSentinel<'t> {
     Break,
     OlTail,
     OlOpen,
+    Bare,
+    BareCell(&'t str),
 }
 
 #[inline]
@@ -2735,6 +2740,81 @@ fn canonicalize_list_cross_div_heading_close(
     }
 }
 
+fn crossed_close_joins_footnote(line: &str, owner: &str) -> bool {
+    split_line(line)
+        .0
+        .strip_prefix("[[/")
+        .and_then(|closer| closer.split_once("]]"))
+        .is_some_and(|(name, rest)| {
+            name.eq_ignore_ascii_case(owner) && rest.starts_with("[[footnote]]")
+        })
+}
+
+fn canonicalize_delayed_crossed_list_close(
+    lines: &mut [String],
+    literal_lines: &[bool],
+    owner_close: usize,
+    list: &str,
+    joins_footnote: bool,
+) -> Option<usize> {
+    let first = if joins_footnote {
+        owner_close
+    } else {
+        first_nonblank_line_after(lines, owner_close + 1)?
+    };
+    let list_close = (first.max(owner_close + 1)..lines.len())
+        .take_while(|&line| {
+            let (body, _) = split_line(&lines[line]);
+            !literal_lines[line]
+                && !crossed_tail_list_head(&lines[line], "")
+                && !body.trim_start().starts_with('>')
+                && !body
+                    .as_bytes()
+                    .windows(7)
+                    .any(|marker| marker.eq_ignore_ascii_case(b"[[/li]]"))
+        })
+        .find(|&line| {
+            standalone_named_block_marker(&lines[line], "", list) == Some(false)
+        })?;
+    let leading = split_line(&lines[first]).0;
+    let cell_close = ["cell", "hcell"]
+        .into_iter()
+        .any(|name| standalone_named_block_marker(&lines[first], "", name) == Some(false))
+        .then_some(leading.len());
+    let bare = !joins_footnote
+        && !blank_separated_follower_drops_break(leading)
+        && standalone_named_block_marker(leading, "", "note") != Some(false);
+    let tail_marker = if list == "ol" {
+        WIKIDOT_CROSSED_OL_OPEN_SENTINEL
+    } else if lines
+        .get(list_close + 1)
+        .is_some_and(|line| !crossed_tail_keeps_break(line))
+    {
+        ""
+    } else {
+        WIKIDOT_CROSSED_LIST_BREAK_SENTINEL
+    };
+    let tail_ending = if tail_marker.is_empty() {
+        ""
+    } else {
+        split_line(&lines[list_close]).1
+    };
+    let (last_body, _) = split_line(&lines[list_close - 1]);
+    lines[list_close - 1] = format!("{last_body}{tail_marker}{tail_ending}");
+    lines[owner_close].insert_str(0, &format!("[[/{list}]]"));
+    if bare {
+        if let Some(end) = cell_close {
+            let name = &lines[first][3..end - 2];
+            let marker = format!("{WIKIDOT_CROSSED_BARE_CELL_PREFIX}{name}--]");
+            lines[first].replace_range(..end, &marker);
+        } else {
+            lines[first].insert_str(0, WIKIDOT_CROSSED_BARE_TAIL_SENTINEL);
+        }
+    }
+    lines[list_close].clear();
+    Some(list_close)
+}
+
 fn canonicalize_crossed_outer_owner_closers(
     lines: &mut [String],
     literal_lines: &[bool],
@@ -2787,6 +2867,7 @@ fn canonicalize_crossed_outer_owner_closers(
 
             let mut outer_depth = 1usize;
             let mut inner_depth = 1usize;
+            let mut inner_already_closed = false;
             let mut cursor = index + 2;
             let mut rewritten = false;
             let mut next_index = index + 1;
@@ -2794,8 +2875,15 @@ fn canonicalize_crossed_outer_owner_closers(
                 if literal_lines[cursor] {
                     break;
                 }
-                if let Some(open) =
-                    standalone_named_block_marker(&lines[cursor], &prefix, outer)
+                let delayed_list_close = prefix.is_empty()
+                    && matches!(outer, "div" | "note")
+                    && retain_outer_break
+                    && !inner_already_closed;
+                let line = &lines[cursor];
+                let joins_footnote =
+                    delayed_list_close && crossed_close_joins_footnote(line, outer);
+                if let Some(open) = standalone_named_block_marker(line, &prefix, outer)
+                    .or(joins_footnote.then_some(false))
                 {
                     if open {
                         outer_depth += 1;
@@ -2811,7 +2899,19 @@ fn canonicalize_crossed_outer_owner_closers(
                                     inner,
                                 ) == Some(false)
                             });
-                        let Some(inner_at) = inner_at else {
+                        let Some(inner_at) = inner_at.filter(|_| !joins_footnote) else {
+                            if delayed_list_close
+                                && let Some(end) = canonicalize_delayed_crossed_list_close(
+                                    lines,
+                                    literal_lines,
+                                    cursor,
+                                    inner,
+                                    joins_footnote,
+                                )
+                            {
+                                rewritten = true;
+                                next_index = end + 1;
+                            }
                             break;
                         };
                         let follower_at = first_nonblank_line_after(lines, inner_at + 1)
@@ -2947,6 +3047,8 @@ fn canonicalize_crossed_outer_owner_closers(
                         inner_depth += 1;
                     } else if inner_depth > 1 {
                         inner_depth -= 1;
+                    } else {
+                        inner_already_closed = true;
                     }
                 }
                 cursor += 1;
@@ -3691,7 +3793,7 @@ fn is_wikidot_div_opener_at(text: &str, index: usize) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

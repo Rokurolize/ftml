@@ -31,6 +31,7 @@ pub(crate) use self::comments::{
     substitute_wikidot_after_iftags as substitute_wikidot_comments_after_iftags,
 };
 pub(crate) use self::compatibility::{
+    WIKIDOT_CROSSED_BARE_CELL_PREFIX, WIKIDOT_CROSSED_BARE_TAIL_SENTINEL,
     WIKIDOT_CROSSED_HEADING_CLOSE_SENTINEL, WIKIDOT_CROSSED_LIST_BREAK_SENTINEL,
     WIKIDOT_CROSSED_OL_OPEN_SENTINEL, WIKIDOT_CROSSED_OL_TAIL_SENTINEL,
     WIKIDOT_TABLE_SPLIT_FOOTNOTEBLOCK_SENTINEL, WikidotCrossedCloseSentinel,
@@ -300,6 +301,7 @@ fn replacement_marker_compatibility_is_wikidot_layout_only() {
     assert_eq!(wikidot_terminal, "a1\u{fffd}\\");
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_preproc_crlf_comments_and_parser_functions_match_php() {
     fn render_wikidot(source: &str) -> String {
@@ -351,6 +353,7 @@ fn wikidot_preproc_crlf_comments_and_parser_functions_match_php() {
     );
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn wikidot_exposed_raw_escape_ordinals_do_not_trigger_number_typography() {
     fn render_wikidot(source: &str) -> String {

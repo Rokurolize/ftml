@@ -19,6 +19,7 @@
  */
 
 use super::RULE_COMMENT;
+use super::block::blocks::WikidotListRowTail;
 use super::math::wikidot_date_block_opens;
 use super::prelude::*;
 use super::rawold::{backtick_starts_rawold, contains_wikidot_code_token};
@@ -626,6 +627,12 @@ where
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static WIKIDOT_EMAIL_PAIR_TOKEN_TOTAL_COMPUTATIONS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 fn wikidot_email_placeholder_indices(
     parser: &Parser<'_, '_>,
     placeholders: &[WikidotEmailPlaceholder],
@@ -640,7 +647,18 @@ fn wikidot_email_placeholder_indices(
     let tokenization = crate::tokenize(source);
     let tokens = tokenization.tokens();
 
-    let span_size_total = wikidot_span_size_token_total(tokens, source);
+    let (span_size_total, anchor_total) =
+        parser.wikidot_email_pair_token_totals().unwrap_or_else(|| {
+            #[cfg(test)]
+            WIKIDOT_EMAIL_PAIR_TOKEN_TOTAL_COMPUTATIONS
+                .with(|computations| computations.set(computations.get() + 1));
+            let totals = (
+                wikidot_span_size_token_total(tokens, source),
+                wikidot_anchor_token_total(tokens, source),
+            );
+            parser.cache_wikidot_email_pair_token_totals(totals);
+            totals
+        });
 
     let mut raw_total = 0usize;
     let mut table_total = 0usize;
@@ -667,6 +685,16 @@ fn wikidot_email_placeholder_indices(
         if raw_state == 0 && line_start {
             line_start = false;
             if is_table_column_token(token.token) {
+                if let Some(tail) = WikidotListRowTail::at_row(source, token.span.start) {
+                    table_total += tail.list_and_table_tokens;
+                    had_content_in_para = false;
+                    in_simple_table = false;
+                    on_simple_table_line = false;
+                    line_start = true;
+                    skip_until = tail.paragraph_start;
+                    i += 1;
+                    continue;
+                }
                 // Check if this line is a simple table row ending with a table column token.
                 let mut delim_count = 0usize;
                 let mut last_non_ws_is_delim = false;
@@ -715,53 +743,22 @@ fn wikidot_email_placeholder_indices(
             }
         }
 
+        let mut end_line = false;
         match raw_state {
-            1 => match token.token {
-                Token::Raw => {
+            1 | 2 => {
+                let closes_raw = (raw_state == 1 && matches!(token.token, Token::Raw))
+                    || (raw_state == 2 && matches!(token.token, Token::RightRaw));
+                if closes_raw {
                     raw_state = 0;
                     raw_total += 1;
                     had_content_on_line = true;
                     if !on_simple_table_line {
                         had_content_in_para = true;
                     }
-                }
-                Token::LineBreak => {
+                } else if matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
+                {
                     raw_state = 0;
-                    if !on_simple_table_line && had_content_on_line {
-                        newline_count += 1;
-                        while target_idx < placeholders.len()
-                            && placeholders[target_idx]
-                                == WikidotEmailPlaceholder::Newline(token.span.start)
-                        {
-                            ranks.push(PlaceholderRank::Newline(newline_count));
-                            target_idx += 1;
-                        }
-                    }
-                    had_content_on_line = false;
-                    on_simple_table_line = false;
-                    line_start = true;
-                }
-                Token::ParagraphBreak => {
-                    raw_state = 0;
-                    if had_content_in_para {
-                        paragraph_blocks += 1;
-                        had_content_in_para = false;
-                    }
-                    had_content_on_line = false;
-                    in_simple_table = false;
-                    on_simple_table_line = false;
-                    line_start = true;
-                }
-                _ => {}
-            },
-            2 => {
-                if token.token == Token::RightRaw {
-                    raw_state = 0;
-                    raw_total += 1;
-                    had_content_on_line = true;
-                    if !on_simple_table_line {
-                        had_content_in_para = true;
-                    }
+                    end_line = true;
                 }
             }
             _ => match token.token {
@@ -825,30 +822,8 @@ fn wikidot_email_placeholder_indices(
                         i = end_idx;
                     }
                 }
-                Token::LineBreak => {
-                    if !on_simple_table_line && had_content_on_line {
-                        newline_count += 1;
-                        while target_idx < placeholders.len()
-                            && placeholders[target_idx]
-                                == WikidotEmailPlaceholder::Newline(token.span.start)
-                        {
-                            ranks.push(PlaceholderRank::Newline(newline_count));
-                            target_idx += 1;
-                        }
-                    }
-                    had_content_on_line = false;
-                    on_simple_table_line = false;
-                    line_start = true;
-                }
-                Token::ParagraphBreak => {
-                    if had_content_in_para {
-                        paragraph_blocks += 1;
-                        had_content_in_para = false;
-                    }
-                    had_content_on_line = false;
-                    in_simple_table = false;
-                    on_simple_table_line = false;
-                    line_start = true;
+                Token::LineBreak | Token::ParagraphBreak => {
+                    end_line = true;
                 }
                 Token::InputStart => {
                     line_start = true;
@@ -867,15 +842,47 @@ fn wikidot_email_placeholder_indices(
                 }
             },
         }
+        if end_line {
+            if matches!(token.token, Token::LineBreak) {
+                if !on_simple_table_line && had_content_on_line {
+                    newline_count += 1;
+                    while target_idx < placeholders.len()
+                        && placeholders[target_idx]
+                            == WikidotEmailPlaceholder::Newline(token.span.start)
+                    {
+                        ranks.push(PlaceholderRank::Newline(newline_count));
+                        target_idx += 1;
+                    }
+                }
+                had_content_on_line = false;
+                on_simple_table_line = false;
+                line_start = true;
+            } else {
+                if had_content_in_para {
+                    paragraph_blocks += 1;
+                    had_content_in_para = false;
+                }
+                had_content_on_line = false;
+                in_simple_table = false;
+                on_simple_table_line = false;
+                line_start = true;
+            }
+        }
         i += 1;
     }
 
-    let math_base =
-        raw_total + table_total + span_size_total + newline_count + 2 * paragraph_blocks;
+    let math_base = raw_total
+        + table_total
+        + span_size_total
+        + anchor_total
+        + newline_count
+        + 2 * paragraph_blocks;
     ranks
         .into_iter()
         .map(|rank| match rank {
-            PlaceholderRank::Newline(r) => raw_total + table_total + span_size_total + r,
+            PlaceholderRank::Newline(r) => {
+                raw_total + table_total + span_size_total + anchor_total + r
+            }
             PlaceholderRank::MathInline(r) => math_base + r,
         })
         .collect()
@@ -1012,9 +1019,10 @@ fn php_raw_substituted(source: &str) -> (String, Vec<(usize, usize)>, Vec<usize>
     }
 
     if double_spans.is_empty() {
+        let segments = compact_module_owned_raw_placeholders(source, &segments);
         let spans = placeholder_ranges(source, &segments);
-        let (_, orig_of) = build_substituted(source, &segments);
-        return (stage, spans, orig_of);
+        let (text, orig_of) = build_substituted(source, &segments);
+        return (text, spans, orig_of);
     }
 
     // Replace each double-at span with its own placeholder segment. A span
@@ -1082,9 +1090,121 @@ fn php_raw_substituted(source: &str) -> (String, Vec<(usize, usize)>, Vec<usize>
         emitted_until = emitted_until.max(cur);
     }
 
+    let final_segments = compact_module_owned_raw_placeholders(source, &final_segments);
     let spans = placeholder_ranges(source, &final_segments);
     let (text, orig_of) = build_substituted(source, &final_segments);
     (text, spans, orig_of)
+}
+
+fn compact_module_owned_raw_placeholders(
+    source: &str,
+    segments: &[PhpRawSegment],
+) -> Vec<PhpRawSegment> {
+    let (text, _) = build_substituted(source, segments);
+    let ranges = wikidot_module_match_ranges(&text);
+    if ranges.is_empty() {
+        return segments.to_vec();
+    }
+    let spans = placeholder_ranges(source, segments);
+    let mut span_iter = spans.iter();
+    let mut owned_by_segment: Vec<bool> = Vec::with_capacity(segments.len());
+    let mut surviving_ids: Vec<usize> = Vec::new();
+    for seg in segments {
+        match seg {
+            PhpRawSegment::Placeholder { id, .. } => {
+                let &(start, end) = span_iter.next().expect("placeholder span");
+                let owned = ranges.iter().any(|&(range_start, range_end)| {
+                    start >= range_start && end <= range_end
+                });
+                owned_by_segment.push(owned);
+                if !owned {
+                    surviving_ids.push(*id);
+                }
+            }
+            PhpRawSegment::Literal { .. } => owned_by_segment.push(false),
+        }
+    }
+    surviving_ids.sort_unstable();
+    let module_count = ranges.len();
+    segments
+        .iter()
+        .zip(owned_by_segment.iter())
+        .filter_map(|(seg, owned)| match seg {
+            PhpRawSegment::Placeholder { .. } if *owned => None,
+            PhpRawSegment::Placeholder { orig_start, id } => {
+                let rank = surviving_ids.iter().position(|other| other == id)? + 1;
+                Some(PhpRawSegment::Placeholder {
+                    orig_start: *orig_start,
+                    id: module_count + rank,
+                })
+            }
+            PhpRawSegment::Literal { .. } => Some(*seg),
+        })
+        .collect()
+}
+
+fn wikidot_module_match_ranges(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut ranges = Vec::new();
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        if let Some((head_end, end)) = wikidot_module_match_at(bytes, pos) {
+            ranges.push((pos, end));
+            pos = head_end;
+            continue;
+        }
+        match bytes[pos..].iter().position(|&byte| byte == b'\n') {
+            Some(rel) => pos += rel + 1,
+            None => break,
+        }
+    }
+    ranges
+}
+
+fn wikidot_module_match_at(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+    let rest = &bytes[start..];
+    if rest.len() < 8 || !rest[..8].eq_ignore_ascii_case(b"[[module") {
+        return None;
+    }
+    let mut i = start + 8;
+    let ws_start = i;
+    while i < bytes.len()
+        && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+    {
+        i += 1;
+    }
+    (i != ws_start).then_some(())?;
+    let name_start = i;
+    while i < bytes.len()
+        && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-' | b'/'))
+    {
+        i += 1;
+    }
+    (i != name_start).then_some(())?;
+    let head_close = if bytes[i..].starts_with(b"]]") {
+        i
+    } else {
+        (i < bytes.len()
+            && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
+        .then_some(())?;
+        find_bytes(&bytes[i..], b"]]")? + i
+    };
+    (bytes.get(head_close + 2) == Some(&b'\n')).then_some(())?;
+    let head_end = head_close + 3;
+    let mut line_start = head_end;
+    let end = loop {
+        if line_start > head_end
+            && bytes[line_start..].len() >= 11
+            && bytes[line_start..line_start + 11].eq_ignore_ascii_case(b"[[/module]]")
+        {
+            break line_start + 11;
+        }
+        match bytes[line_start..].iter().position(|&byte| byte == b'\n') {
+            Some(rel) => line_start += rel + 1,
+            None => break head_end,
+        }
+    };
+    Some((head_end, end))
 }
 
 fn placeholder_ranges(source: &str, segments: &[PhpRawSegment]) -> Vec<(usize, usize)> {
@@ -1319,15 +1439,196 @@ fn wikidot_span_size_token_total(tokens: &[ExtractedToken<'_>], source: &str) ->
     total
 }
 
+/// Live's Anchorlink pass runs before the Span and Size passes and
+/// tokenizes every closed `[[a ...]]...[[/a]]` / `[[a_ ...]]...[[/a]]`
+/// pair into start and end Anchor tokens, so a pair the pass tokenizes
+/// in its simple form contributes two tokens to the same global
+/// counter (refcorr351 n01 and o05: FTML said 5 where live says 7, the
+/// difference being one anchor pair). Scored pairs are not simple: the
+/// pass rewrites the source around them, stripping line breaks beside
+/// the pair and splitting pairs whose body bears line breaks, which
+/// absorbs Newline and Paragraph tokens this counter's own newline and
+/// paragraph terms count separately. A scored pair with a line break
+/// in its body, or with a single line break immediately beside it,
+/// therefore has no fixed +2 contribution (refcorr350 g10, refcorr357
+/// cj14), and neither does a pair nested inside one (refcorr368 ee, ef
+/// and cm families). A pair whose body holds another block's
+/// delimiters wraps constructs owned by earlier passes whose
+/// allocation the other terms already model (refcorr350 g06's
+/// `[[code]]` body), so it is likewise left uncounted. Delimiters
+/// inside raw blocks or comments are shielded by earlier passes and
+/// allocate nothing.
+fn wikidot_anchor_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> usize {
+    #[derive(Debug)]
+    struct AnchorPair {
+        open: usize,
+        body_start: usize,
+        close: usize,
+        close_end: usize,
+        scored: bool,
+        parent_open: Option<usize>,
+    }
+
+    let mut pairs: Vec<AnchorPair> = Vec::new();
+    let mut stack: Vec<(usize, usize, bool)> = Vec::new();
+    let mut raw_state = 0u8;
+    let mut skip_until = 0usize;
+
+    let mut i = 0usize;
+    while i < tokens.len() {
+        crate::work::record_work(1);
+        let token = &tokens[i];
+        i += 1;
+        if token.span.start < skip_until {
+            continue;
+        }
+        match raw_state {
+            1 => {
+                if token.token == Token::Raw {
+                    raw_state = 0;
+                }
+            }
+            2 => {
+                if token.token == Token::RightRaw {
+                    raw_state = 0;
+                }
+            }
+            _ => match token.token {
+                Token::Raw => raw_state = 1,
+                Token::LeftRaw => raw_state = 2,
+                Token::LeftComment => {
+                    skip_until = source[token.span.end..]
+                        .find("--]")
+                        .map_or(skip_until, |rel| token.span.end + rel + "--]".len());
+                }
+                Token::LeftBlock => {
+                    if let Some(delim) =
+                        wikidot_block_delimiter_parts(tokens, i - 1, source)
+                        && delim.name == "a"
+                        && wikidot_span_opener_tokenized(delim.attr)
+                    {
+                        stack.push((i - 1, delim.end, delim.scored));
+                    }
+                }
+                Token::LeftBlockEnd => {
+                    if let Some(delim) =
+                        wikidot_anchor_close_delimiter_parts(tokens, i - 1, source)
+                        && delim.name == "a"
+                        && !delim.scored
+                        && let Some((open, open_end, scored)) = stack.pop()
+                    {
+                        let parent_open = stack.last().map(|(open, _, _)| *open);
+                        pairs.push(AnchorPair {
+                            open,
+                            body_start: open_end + 1,
+                            close: i - 1,
+                            close_end: delim.end,
+                            scored,
+                            parent_open,
+                        });
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+
+    if pairs.is_empty() {
+        return 0;
+    }
+
+    let mut break_prefix = vec![0usize; tokens.len() + 1];
+    let mut foreign_prefix = vec![0usize; tokens.len() + 1];
+    let mut previous_non_whitespace = vec![None::<usize>; tokens.len()];
+    let mut previous = None::<usize>;
+    for (index, token) in tokens.iter().enumerate() {
+        crate::work::record_work(1);
+        break_prefix[index + 1] = break_prefix[index]
+            + usize::from(matches!(
+                token.token,
+                Token::LineBreak | Token::ParagraphBreak
+            ));
+        let foreign = matches!(token.token, Token::LeftBlock | Token::LeftBlockEnd)
+            && wikidot_block_delimiter_parts(tokens, index, source).is_some_and(
+                |delim| !matches!(delim.name.as_str(), "a" | "span" | "size"),
+            );
+        foreign_prefix[index + 1] = foreign_prefix[index] + usize::from(foreign);
+        previous_non_whitespace[index] = previous;
+        if token.token != Token::Whitespace {
+            previous = Some(index);
+        }
+    }
+
+    let mut next_non_whitespace = vec![None::<usize>; tokens.len()];
+    let mut next = None::<usize>;
+    for index in (0..tokens.len()).rev() {
+        crate::work::record_work(1);
+        next_non_whitespace[index] = next;
+        if tokens[index].token != Token::Whitespace {
+            next = Some(index);
+        }
+    }
+
+    let body_has_break =
+        |pair: &AnchorPair| break_prefix[pair.close] > break_prefix[pair.body_start];
+    let body_has_foreign_delimiter =
+        |pair: &AnchorPair| foreign_prefix[pair.close] > foreign_prefix[pair.body_start];
+
+    let mut pair_by_open = vec![None::<usize>; tokens.len()];
+    for (index, pair) in pairs.iter().enumerate() {
+        pair_by_open[pair.open] = Some(index);
+    }
+
+    let mut inside_rewritten_scored = vec![false; pairs.len()];
+    for index in (0..pairs.len()).rev() {
+        crate::work::record_work(1);
+        let parent = pairs[index].parent_open.and_then(|open| pair_by_open[open]);
+        inside_rewritten_scored[index] = parent.is_some_and(|parent| {
+            inside_rewritten_scored[parent]
+                || (pairs[parent].scored && body_has_break(&pairs[parent]))
+        });
+    }
+
+    let mut total = 0usize;
+    for (index, pair) in pairs.iter().enumerate() {
+        crate::work::record_work(1);
+        if body_has_foreign_delimiter(pair) || inside_rewritten_scored[index] {
+            continue;
+        }
+        let adjacent_line_break_before = previous_non_whitespace[pair.open]
+            .is_some_and(|token_index| tokens[token_index].token == Token::LineBreak);
+        let adjacent_line_break_after = next_non_whitespace[pair.close_end]
+            .is_some_and(|token_index| tokens[token_index].token == Token::LineBreak);
+        if pair.scored
+            && (body_has_break(pair)
+                || adjacent_line_break_before
+                || adjacent_line_break_after)
+        {
+            continue;
+        }
+        total += 2;
+    }
+    total
+}
+
 /// Reads the block delimiter starting at `tokens[index]` (a `[[` or `[[/`
 /// opener): the block name (lowercased, one trailing underscore stripped,
 /// as in `block_name_at`) and the raw source text between the name and the
 /// closing `]]`. Returns `None` when the delimiter is malformed.
-fn wikidot_block_delimiter<'t>(
+#[derive(Debug)]
+struct WikidotBlockDelimiter<'t> {
+    name: String,
+    attr: &'t str,
+    scored: bool,
+    end: usize,
+}
+
+fn wikidot_block_delimiter_parts_with_fused<'t>(
     tokens: &[ExtractedToken<'t>],
     index: usize,
     source: &'t str,
-) -> Option<(String, &'t str)> {
+    allow_fused_right_link: bool,
+) -> Option<WikidotBlockDelimiter<'t>> {
     let mut name = String::new();
     let mut name_end = None;
     let mut pos = index + 1;
@@ -1342,10 +1643,11 @@ fn wikidot_block_delimiter<'t>(
     }
     let name_end = name_end?;
     let mut end = pos;
-    let right = loop {
+    let (right, right_index) = loop {
         let tok = tokens.get(end)?;
         match tok.token {
-            Token::RightBlock => break tok,
+            Token::RightBlock => break (tok, end),
+            Token::RightLink if allow_fused_right_link => break (tok, end),
             Token::LineBreak
             | Token::ParagraphBreak
             | Token::InputEnd
@@ -1355,8 +1657,39 @@ fn wikidot_block_delimiter<'t>(
         }
     };
     let attr = &source[name_end..right.span.start];
+    let scored = name.to_ascii_lowercase().ends_with('_');
     let name = name.strip_suffix('_').unwrap_or(&name).to_ascii_lowercase();
-    Some((name, attr))
+    Some(WikidotBlockDelimiter {
+        name,
+        attr,
+        scored,
+        end: right_index,
+    })
+}
+
+fn wikidot_block_delimiter_parts<'t>(
+    tokens: &[ExtractedToken<'t>],
+    index: usize,
+    source: &'t str,
+) -> Option<WikidotBlockDelimiter<'t>> {
+    wikidot_block_delimiter_parts_with_fused(tokens, index, source, false)
+}
+
+fn wikidot_anchor_close_delimiter_parts<'t>(
+    tokens: &[ExtractedToken<'t>],
+    index: usize,
+    source: &'t str,
+) -> Option<WikidotBlockDelimiter<'t>> {
+    wikidot_block_delimiter_parts_with_fused(tokens, index, source, true)
+}
+
+fn wikidot_block_delimiter<'t>(
+    tokens: &[ExtractedToken<'t>],
+    index: usize,
+    source: &'t str,
+) -> Option<(String, &'t str)> {
+    wikidot_block_delimiter_parts(tokens, index, source)
+        .map(|delim| (delim.name, delim.attr))
 }
 
 fn wikidot_span_opener_tokenized(attr: &str) -> bool {
@@ -3659,7 +3992,7 @@ fn url_valid(url: &str) -> bool {
     false
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     #[test]
     fn php_raw_substitution_allocates_angle_raws_first() {
@@ -3752,6 +4085,51 @@ mod tests {
         // A line feed not followed by the closer abandons the opener.
         let (sub, spans, _) = php_raw_substituted("@@a\nx@@");
         assert_eq!(sub, "@@a\nx@@");
+        assert!(spans.is_empty());
+    }
+
+    #[test]
+    fn php_raw_substitution_module_body_raws_are_compacted() {
+        use super::php_raw_substituted;
+
+        // Live allocates the module token ahead of the surviving raw
+        // tokens and drops the raw tokens the module body owns, so the
+        // label after the module reads post = 2 and pre = 3 even though
+        // the raw passes allocated one = 1, post = 2, body = 3, pre = 4
+        // (refcorr354 bf14).
+        let (sub, spans, _) = php_raw_substituted(
+            "[[module EchoBox]]\n\n@@a @<one>@ b@@\n\n[[/module]]\n\n@@pre@@ @<post>@",
+        );
+        assert_eq!(
+            sub,
+            "[[module EchoBox]]\n\n\n\n[[/module]]\n\n\u{fffd}3\u{fffd} \u{fffd}2\u{fffd}",
+        );
+        assert_eq!(spans.len(), 2);
+
+        // A module whose body holds no raw still claims its token ahead
+        // of the raw family.
+        let (sub, spans, _) = php_raw_substituted(
+            "[[module EchoBox]]\nbody\n[[/module]]\n\n@@pre@@ @<post>@",
+        );
+        assert_eq!(
+            sub,
+            "[[module EchoBox]]\nbody\n[[/module]]\n\n\u{fffd}3\u{fffd} \u{fffd}2\u{fffd}",
+        );
+        assert_eq!(spans.len(), 2);
+
+        // An unclosed module owns only the raw tokens inside its head.
+        let (sub, spans, _) = php_raw_substituted("[[module EchoBox]]\n@@pre@@ @<post>@");
+        assert_eq!(
+            sub,
+            "[[module EchoBox]]\n\u{fffd}3\u{fffd} \u{fffd}2\u{fffd}",
+        );
+        assert_eq!(spans.len(), 2);
+        // A raw inside the module head is owned just like a raw in its body
+        // (refcorr354 bf11), leaving no surviving placeholder outside the
+        // module.
+        let (_, spans, _) = php_raw_substituted(
+            "[[module EchoBox arg=\"@@@<key>@@@\"]]\n@@a @<one>@ b@@\n[[/module]]\n\n[reader@example.org [[$m$]]]",
+        );
         assert!(spans.is_empty());
     }
 
@@ -3987,6 +4365,178 @@ mod tests {
         assert_eq!(
             render("a[[/span\n\n[reader@example.org [[$w$]]]"),
             "<p>a[[/span</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+    }
+    #[test]
+    fn wikidot_email_placeholder_counter_counts_anchor_tokens() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+        let counter = |source: &str| {
+            let html = render(source);
+            let marker = html.find("#\u{fffd}").expect("placeholder marker");
+            let rest = &html[marker + "#\u{fffd}".len()..];
+            let end = rest.find('\u{fffd}').expect("placeholder end");
+            rest[..end].parse::<usize>().expect("placeholder counter")
+        };
+
+        // refcorr351 n01 (live capture): one anchor pair precedes the
+        // claim, so the math placeholder is token 7, not 5.
+        assert_eq!(
+            render("x[[a href=\"#one\"]][[/a]]\n\n[reader@example.org [[$w$]]]"),
+            "<p>x<a href=\"#one\"></a></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // refcorr351 o05 (live capture): the same pair inside a heading.
+        assert_eq!(
+            counter("+ title [[a href=\"#one\"]][[/a]]\n\n[reader@example.org [[$p$]]]"),
+            7,
+        );
+        // refcorr350 g01: an unscored pair spanning a paragraph break
+        // still allocates its two tokens.
+        assert_eq!(
+            counter("[[a href=\"/z\"]]L\n\nR[[/a]]\n\n[reader@example.org [[$x$]]]"),
+            9,
+        );
+        // refcorr350 g04: two anchor pairs allocate four tokens.
+        assert_eq!(
+            render(
+                "[[a href=\"/z\"]]L[[/a]]\n\n[[a href=\"/z\"]]R[[/a]]\n\n[reader@example.org [[$x$]]]"
+            ),
+            "<p><a href=\"/z\">L</a></p><p><a href=\"/z\">R</a></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span></p>",
+        );
+        // refcorr357 ck25: an unscored pair whose body is one paragraph
+        // break allocates its two tokens.
+        assert_eq!(
+            counter("x[[a href=\"#d\"]]\n\n[[/a]]\n\n[reader@example.org [[$blank$]]]"),
+            9,
+        );
+        // A scored pair with an inline body and no adjacent line break
+        // allocates its two tokens, as does a scored pair wrapping an
+        // unscored pair and a size pair (refcorr368 ei12).
+        assert_eq!(
+            counter("x[[a_ href=\"#c\"]]L[[/a]]\n\n[reader@example.org [[$w$]]]"),
+            7
+        );
+        // The same scored pair at the very start of the source counts
+        // exactly as it does behind a text token, which contributes
+        // nothing to the placeholder index.
+        assert_eq!(
+            counter("[[a_ href=\"#c\"]]L[[/a]]\n\n[reader@example.org [[$w$]]]"),
+            7
+        );
+        // A scored pair after the email counts toward the same index:
+        // the counter totals qualifying pairs across the whole token
+        // stream, so the pair adds its two tokens wherever it sits.
+        assert_eq!(
+            counter("[reader@example.org [[$w$]]]\n\n[[a_ href=\"#c\"]]L[[/a]]  "),
+            7
+        );
+        assert_eq!(
+            counter(
+                "[[a_ href=\"#out\"]]x [[a href=\"#in\"]]y[[/a]] [[size 90%]]value[[/size]][[/a]]\n\n[reader@example.org [[$ae$]]]"
+            ),
+            11,
+        );
+        assert_eq!(
+            counter(
+                "foo[[a_ href=\"https://example.com\"]] [[a href=\"https://example.com\"]]lk[[/a]][[/a]]\n\n[reader@example.org [[$at$]]]"
+            ),
+            9,
+        );
+        // refcorr350 g10: a scored pair whose body bears a paragraph
+        // break is rewritten by the Anchorlink pass and allocates no
+        // fixed +2 here.
+        assert_eq!(
+            counter("[[a_ href=\"/z\"]]L\n\nR[[/a]]\n\n[reader@example.org [[$x$]]]"),
+            7,
+        );
+        // refcorr357 cj14: a scored pair with single line breaks
+        // immediately beside it is likewise rewritten.
+        assert_eq!(
+            counter(
+                "alpha\n  [[a_ href=\"#c\"]]L[[/a]]\nomega\n\n[reader@example.org [[$cm$]]]"
+            ),
+            7,
+        );
+        // A pair nested inside a rewritten scored pair allocates
+        // nothing either.
+        assert_eq!(
+            counter(
+                "x[[a_ href=\"#o\"]]a\n[[a href=\"#i\"]]y[[/a]] b[[/a]]\n\n[reader@example.org [[$w$]]]"
+            ),
+            6,
+        );
+        // refcorr350 g06: a pair wrapping another block's delimiters
+        // belongs to that block's allocation family.
+        assert_eq!(
+            counter(
+                "[[a href=\"/z\"]]\n[[code]]\nT\n[[/code]]\n[[/a]]\n\n[reader@example.org [[$x$]]]"
+            ),
+            9,
+        );
+        // Anchor delimiters shielded inside a raw block or a comment
+        // allocate nothing; the raw block itself is the only extra
+        // token.
+        assert_eq!(
+            counter("@@[[a href=\"#one\"]][[/a]]@@ x\n\n[reader@example.org [[$w$]]]"),
+            6,
+        );
+        assert_eq!(
+            counter("@<[[a href=\"#one\"]][[/a]]>@ x\n\n[reader@example.org [[$w$]]]"),
+            6,
+        );
+        assert_eq!(
+            counter(
+                "[!-- [[a href=\"#one\"]][[/a]] --] x\n\n[reader@example.org [[$w$]]]"
+            ),
+            5,
+        );
+        // An opener whose whole attribute text is one space stays
+        // literal, `[[anchor]]` is not an Anchorlink pair, and an
+        // unclosed opener allocates nothing.
+        assert_eq!(counter("x[[a ]]y[[/a]]\n\n[reader@example.org [[$w$]]]"), 5);
+        assert_eq!(
+            counter(
+                "x[[anchor href=\"#one\"]]y[[/anchor]]\n\n[reader@example.org [[$w$]]]"
+            ),
+            5,
+        );
+        assert_eq!(
+            counter("x[[a href=\"#one\"]]y\n\n[reader@example.org [[$w$]]]"),
+            5
+        );
+        assert_eq!(
+            counter("x [[a href=\"/z\"]]txt[[/a]]] y\n\n[reader@example.org [[$w$]]]"),
+            7,
+        );
+        assert_eq!(
+            counter("x[[a href=\"/z\"]]y[[/a_]]\n\n[reader@example.org [[$w$]]]"),
+            5,
+        );
+        assert_eq!(
+            counter(
+                "[[a href=\"https://example.com\"]]x[[/a_]]y[[/a]]z\n\n[reader@example.org [[$w$]]]"
+            ),
+            7,
+        );
+    }
+
+    #[test]
+    fn wikidot_email_pair_token_totals_are_shared_across_described_emails() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[a href=\"#one\"]]x[[/a]]\n\n[reader@example.org [[$w$]]]\n\n[reader@example.org [[$x$]]]\n\n[reader@example.org [[$y$]]]";
+        let tokenization = crate::tokenize(source);
+        super::WIKIDOT_EMAIL_PAIR_TOKEN_TOTAL_COMPUTATIONS
+            .with(|computations| computations.set(0));
+        let _ = crate::parsing::parse_for_test(&tokenization, &page_info, &settings);
+        assert_eq!(
+            super::WIKIDOT_EMAIL_PAIR_TOKEN_TOTAL_COMPUTATIONS.with(std::cell::Cell::get),
+            1,
         );
     }
 }

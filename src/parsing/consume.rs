@@ -808,6 +808,16 @@ pub(crate) fn wikidot_trailing_raw_shape(
     }
 }
 
+fn wikidot_pipe_suffix_spaced(source: &str, closer_byte: usize) -> bool {
+    source[closer_byte.min(source.len())..]
+        .find("]]")
+        .is_some_and(|close_end| {
+            let rest = &source[closer_byte + close_end + 2..];
+            let trimmed = rest.trim_start_matches([' ', '\t']);
+            trimmed.len() < rest.len() && trimmed.starts_with("||")
+        })
+}
+
 pub(crate) fn wikidot_flat_close_kind_at_byte<'r, 't>(
     parser: &Parser<'r, 't>,
     closer_byte: usize,
@@ -841,6 +851,10 @@ where
             scored: pair.scored,
             keep_trailing_break,
             trailing_raw: wikidot_trailing_raw_shape(
+                parser.full_text().inner(),
+                closer_byte,
+            ),
+            pipe_suffix_spaced: wikidot_pipe_suffix_spaced(
                 parser.full_text().inner(),
                 closer_byte,
             ),
@@ -1854,15 +1868,28 @@ where
             Element::LineBreak
         });
     }
-    match crossed_tail {
+    output.extend(wikidot_crossed_tail_elements(parser, crossed_tail)?);
+    if crossed_tail == Some(crate::preproc::WikidotCrossedCloseSentinel::OlOpen) {
+        parser.record_wikidot_crossed_ol_anchor_bare();
+    }
+    Ok(Some(if output.len() == 1 {
+        output.pop().expect("one element").into()
+    } else {
+        Elements::Multiple(output)
+    }))
+}
+
+fn wikidot_crossed_tail_elements<'t>(
+    parser: &mut Parser<'_, 't>,
+    crossed_tail: Option<crate::preproc::WikidotCrossedCloseSentinel<'t>>,
+) -> Result<Option<Element<'t>>, ParseError> {
+    let element = match crossed_tail {
         Some(crate::preproc::WikidotCrossedCloseSentinel::Break) => {
-            output.push(Element::LineBreak);
+            Some(Element::LineBreak)
         }
-        Some(crate::preproc::WikidotCrossedCloseSentinel::OlTail) => {
-            output.push(
-                crate::parsing::rule::impls::block::blocks::wikidot_crossed_ol_tail_element(),
-            );
-        }
+        Some(crate::preproc::WikidotCrossedCloseSentinel::OlTail) => Some(
+            crate::parsing::rule::impls::block::blocks::wikidot_crossed_ol_tail_element(),
+        ),
         Some(crate::preproc::WikidotCrossedCloseSentinel::OlOpen) => {
             // EOF leaves live's anchor item holding the crossed tail's own
             // break; a blank line after the swallowed ol closer becomes the
@@ -1872,20 +1899,18 @@ where
                 parser.step()?;
                 with_break = true;
             }
-            output.push(
+            Some(
                 crate::parsing::rule::impls::block::blocks::wikidot_crossed_ol_open_element(
                     with_break,
                 ),
-            );
-            parser.record_wikidot_crossed_ol_anchor_bare();
+            )
         }
-        None => {}
-    }
-    Ok(Some(if output.len() == 1 {
-        output.pop().expect("one element").into()
-    } else {
-        Elements::Multiple(output)
-    }))
+        Some(crate::preproc::WikidotCrossedCloseSentinel::BareCell(name)) => {
+            Some(Element::Text(Cow::Owned(format!("[[/{name}]]"))))
+        }
+        Some(crate::preproc::WikidotCrossedCloseSentinel::Bare) | None => None,
+    };
+    Ok(element)
 }
 
 fn wikidot_adjacent_link_div_head_after(source: &str, from: usize) -> Option<usize> {
@@ -3467,7 +3492,7 @@ where
         match parser.current().token {
             Token::InputEnd => break,
             Token::ParagraphBreak => {
-                item.push(Element::LineBreak);
+                item.extend((!item.is_empty()).then_some(Element::LineBreak));
                 parser.step()?;
             }
             Token::LeftBlock => {
@@ -3711,7 +3736,7 @@ fn try_consume_wikidot_li_cross_redundant_close<'r, 't>(
             true,
         )));
     }
-    if is_tail_ol {
+    if is_tail_ol && !parser.wikidot_li_cross_tail_blank_before_list_close() {
         match wikidot_crossed_ol_tail_remainder(parser) {
             Ok((item, errors)) => {
                 // g10res: a remainder running to EOF stays unclosed (live
@@ -4146,6 +4171,15 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
         return Err(parser.make_err(ParseErrorKind::EndOfInput));
     }
 
+    if let Some(tail) = parser.take_wikidot_crossed_close_sentinel()? {
+        let paragraph_safe = matches!(
+            tail,
+            crate::preproc::WikidotCrossedCloseSentinel::BareCell(_)
+        );
+        let element = wikidot_crossed_tail_elements(parser, Some(tail))?;
+        return ok!(paragraph_safe; element.map_or(Elements::None, Elements::Single));
+    }
+
     if let Some(result) = try_consume_past_wikidot_designated_iftags_end(parser) {
         return result;
     }
@@ -4447,7 +4481,7 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
     ok!(element, all_errors)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;
@@ -4900,7 +4934,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod refcorr157_i300_tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;

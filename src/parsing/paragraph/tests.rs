@@ -20,7 +20,7 @@
 
 use super::stack::{
     CurrentRunLifecycle, ExplicitPreState, LiteralDivRunState, NextParagraphLeadingBr,
-    StashBrState, SuppressionSeamState,
+    StashBrState, SuppressionSeamState, wikidot_run_is_lone_literal_div_close,
 };
 use super::*;
 use crate::data::PageInfo;
@@ -267,6 +267,108 @@ fn paragraph_break_after_unwrapped_image_preserves_wikidot_separator() {
         stack.into_elements(),
         vec![text!("alpha"), text!(" "), paragraph(vec![text!("beta")])],
     );
+}
+
+#[test]
+fn paragraph_break_after_lone_literal_div_closer_uses_newline_separator() {
+    let mut stack = ParagraphStack::new_wikidot();
+    stack.push_element(text!("[[/"), true);
+    stack.push_element(text!("div"), true);
+    stack.push_element(text!("]]"), true);
+    stack.current_run.unwrapped = true;
+    stack.end_paragraph_at_break();
+    stack.push_element(text!("post"), true);
+
+    assert_eq!(
+        stack.into_elements(),
+        vec![
+            text!("[[/"),
+            text!("div"),
+            text!("]]"),
+            text!("\n"),
+            paragraph(vec![text!("post")]),
+        ],
+    );
+}
+
+#[test]
+fn paragraph_break_after_lone_literal_div_closer_keeps_space_separator_outside_wikidot() {
+    let mut stack = ParagraphStack::new();
+    stack.push_element(text!("[[/"), true);
+    stack.push_element(text!("div"), true);
+    stack.push_element(text!("]]"), true);
+    stack.current_run.unwrapped = true;
+    stack.end_paragraph_at_break();
+    stack.push_element(text!("post"), true);
+
+    assert_eq!(
+        stack.into_elements(),
+        vec![
+            text!("[[/"),
+            text!("div"),
+            text!("]]"),
+            text!(" "),
+            paragraph(vec![text!("post")]),
+        ],
+    );
+}
+
+#[test]
+fn paragraph_break_after_visible_text_before_literal_div_closer_keeps_space_separator() {
+    let mut stack = ParagraphStack::new_wikidot();
+    stack.push_element(Element::AngleRaw(cow!("caption")), true);
+    stack.push_element(text!("[[/"), true);
+    stack.push_element(text!("div"), true);
+    stack.push_element(text!("]]"), true);
+    stack.current_run.unwrapped = true;
+    stack.end_paragraph_at_break();
+    stack.push_element(text!("post"), true);
+
+    assert_eq!(
+        stack.into_elements(),
+        vec![
+            Element::AngleRaw(cow!("caption")),
+            text!("[[/"),
+            text!("div"),
+            text!("]]"),
+            text!(" "),
+            paragraph(vec![text!("post")]),
+        ],
+    );
+}
+
+#[test]
+fn lone_literal_div_close_run_tolerates_only_inert_prefix_and_trailing_breaks() {
+    let seam = || Element::Delayed(DelayedElement::typography_boundary());
+    assert!(wikidot_run_is_lone_literal_div_close(&[
+        text!("[[/"),
+        text!("div]]"),
+    ]));
+    assert!(wikidot_run_is_lone_literal_div_close(&[
+        Element::Raw(cow!(" ")),
+        text!("[[/div]]"),
+        Element::LineBreak,
+        seam(),
+    ]));
+    assert!(wikidot_run_is_lone_literal_div_close(&[
+        seam(),
+        text!("[[/div]]"),
+    ]));
+    assert!(!wikidot_run_is_lone_literal_div_close(&[
+        Element::AngleRaw(cow!("caption")),
+        text!("[[/div]]"),
+    ]));
+    assert!(!wikidot_run_is_lone_literal_div_close(&[
+        text!("alpha"),
+        text!("[[/div]]"),
+    ]));
+    assert!(!wikidot_run_is_lone_literal_div_close(&[
+        Element::LineBreak
+    ]));
+    assert!(!wikidot_run_is_lone_literal_div_close(&[
+        text!("[[/div]]"),
+        text!("post"),
+    ]));
 }
 
 #[test]
@@ -706,4 +808,43 @@ fn deflist_break_leaves_a_wrapped_run_alone() {
 
     assert_eq!(stack.wikidot_deflist_break_at(), None);
     assert_eq!(stack.into_elements(), vec![paragraph(vec![text!("tail")])],);
+}
+
+#[test]
+fn scored_list_break_batch_keeps_paragraph_separated_lead() {
+    // A lead separated from a scored list by a paragraph break is not
+    // an empty-scope lead: the break-ended batch path must leave it
+    // wrapped (the drop only consumes scope-open runs).
+    let html = render_wikidot("one\n\n[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]\n+ after");
+    assert!(html.contains("<p>one</p>"), "{html}");
+}
+
+#[test]
+fn scored_list_break_batch_keeps_text_lead() {
+    // A plain text lead before a break-ended scored list batch is not
+    // dropped either; live leaves it bare against the list.
+    let html = render_wikidot("one\n[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]\n+ after");
+    assert!(html.contains("one<ol>"), "{html}");
+}
+
+#[test]
+fn refcorr363_cz30_scored_list_drops_empty_span_lead() {
+    let html = render_wikidot(
+        "[[span]]\n[[ol_]]\n[[li]]a\n> q\n> next[[/li]]\n[[/ol]]\n[[/span]]\n\n[reader@example.org [[$scopeL$]]]",
+    );
+    assert!(
+        html.starts_with("<ol>\n<li><span>a<br />\n<br /></span>"),
+        "{html}",
+    );
+}
+
+#[test]
+fn refcorr363_dh09_scored_list_keeps_textual_span_lead() {
+    let html = render_wikidot(
+        "[[span]]\ngamma212\n[[ol_]]\n\n[[li]]\na\n\nb[[/li]]\n[[/ol]]\n[[/span]]\n\n[reader@example.org [[$lcB$]]]",
+    );
+    assert!(
+        html.starts_with("<p><span><br />\ngamma212</span></p>"),
+        "{html}",
+    );
 }

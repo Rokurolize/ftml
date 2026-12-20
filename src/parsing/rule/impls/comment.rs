@@ -342,7 +342,7 @@ fn indented_comment_followed_by_table_or_deflist(parser: &Parser<'_, '_>) -> boo
     false
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
     use crate::data::PageInfo;

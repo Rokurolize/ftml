@@ -221,6 +221,45 @@ pub(super) fn explicit_list_deflist_dissolves_lead(elements: &Elements<'_>) -> b
     list.is_some_and(explicit_list_element_deflist_dissolves_lead)
 }
 
+/// REFCORR352 (aa06): a scored explicit list whose first item is a
+/// loose markerless item holding content opens a fresh paragraph
+/// context on live Wikidot, so a prose lead before such a list keeps
+/// its own paragraph; a scored list opening directly with an explicit
+/// item leaves the lead glued (refcorr359 control).
+pub(super) fn explicit_list_begins_with_loose_item(elements: &Elements<'_>) -> bool {
+    let list = match elements {
+        Elements::Single(element) => Some(element),
+        Elements::Multiple(elements) => elements.iter().rev().find(|element| {
+            matches!(
+                element,
+                Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                }
+            )
+        }),
+        Elements::None => None,
+    };
+    let Some(Element::List { items, .. }) = list else {
+        return false;
+    };
+    match items.first() {
+        Some(ListItem::Elements {
+            elements,
+            attributes,
+        }) => {
+            attributes
+                .get()
+                .get("style")
+                .is_some_and(|style| style.starts_with("list-style: none"))
+                && elements.iter().any(|element| {
+                    !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+                })
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn explicit_list_element_deflist_dissolves_lead(
     element: &Element<'_>,
 ) -> bool {
@@ -748,6 +787,8 @@ pub(super) fn wikidot_scored_explicit_list_should_suppress_pre_dissolve(
         None => {
             wikidot_scored_explicit_list_has_internal_blank(
                 full_text.get(rule_start..after_start).unwrap_or(""),
+            ) || wikidot_scored_explicit_list_has_horizontal_rule(
+                full_text.get(rule_start..after_start).unwrap_or(""),
             ) || wikidot_scored_explicit_list_has_trailing_prose(
                 full_text,
                 rule_start,
@@ -755,6 +796,28 @@ pub(super) fn wikidot_scored_explicit_list_should_suppress_pre_dissolve(
             )
         }
     }
+}
+
+/// A horizontal rule inside a scored list's item splits the item into
+/// paragraph segments on live, which leaves a paragraph boundary in
+/// the enclosing run: the pre-list lead stays wrapped, like the
+/// internal-blank case (refcorr363 cq04).
+pub(super) fn wikidot_scored_explicit_list_has_horizontal_rule(
+    list_source: &str,
+) -> bool {
+    let Some(head_close) = list_source.find("]]") else {
+        return false;
+    };
+    let rest = &list_source[head_close + 2..];
+    let lower = rest.to_ascii_lowercase();
+    let body_end = lower
+        .rfind("[[/ul]]")
+        .or_else(|| lower.rfind("[[/ol]]"))
+        .unwrap_or(rest.len());
+    rest[..body_end].split('\n').any(|line| {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        line.len() >= 4 && line.bytes().all(|b| b == b'-')
+    })
 }
 
 /// REFCORR274 (#764) & REFCORR278 (#781): when a scored explicit list
@@ -1025,5 +1088,100 @@ mod tests {
             elements: vec![deflist_element()],
         }])]);
         assert!(explicit_list_element_deflist_dissolves_lead(&anchored));
+    }
+
+    fn loose_item_element(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        let mut attributes = AttributeMap::new();
+        attributes.insert("style", std::borrow::Cow::Borrowed("list-style: none"));
+        ListItem::Elements {
+            attributes,
+            elements,
+        }
+    }
+
+    #[test]
+    fn begins_with_loose_item_predicates() {
+        assert!(!explicit_list_begins_with_loose_item(&Elements::None));
+        assert!(!explicit_list_begins_with_loose_item(&Elements::Single(
+            Element::LineBreak
+        )));
+        assert!(!explicit_list_begins_with_loose_item(&Elements::Multiple(
+            vec![Element::LineBreak]
+        )));
+        let sub_first = explicit_list_element(vec![ListItem::SubList {
+            element: Box::new(div_container()),
+        }]);
+        assert!(!explicit_list_begins_with_loose_item(&Elements::Single(
+            sub_first
+        )));
+        let plain_first = explicit_list_element(vec![item_element(vec![Element::Text(
+            std::borrow::Cow::Borrowed("a"),
+        )])]);
+        assert!(!explicit_list_begins_with_loose_item(&Elements::Single(
+            plain_first
+        )));
+        let empty_loose =
+            explicit_list_element(vec![loose_item_element(vec![Element::LineBreak])]);
+        assert!(!explicit_list_begins_with_loose_item(&Elements::Single(
+            empty_loose
+        )));
+        let loose = explicit_list_element(vec![loose_item_element(vec![Element::Text(
+            std::borrow::Cow::Borrowed("plain"),
+        )])]);
+        assert!(explicit_list_begins_with_loose_item(&Elements::Single(
+            loose
+        )));
+        let loose_multiple =
+            explicit_list_element(vec![loose_item_element(vec![Element::Text(
+                std::borrow::Cow::Borrowed("plain"),
+            )])]);
+        assert!(explicit_list_begins_with_loose_item(&Elements::Multiple(
+            vec![
+                Element::Text(std::borrow::Cow::Borrowed("intro")),
+                loose_multiple,
+            ]
+        )));
+    }
+
+    #[test]
+    fn scored_list_horizontal_rule_detection() {
+        // A rule line inside the list body counts.
+        assert!(wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ol_]]\n[[li]]a\n----\nb[[/li]]\n[[/ol]]"
+        ));
+        // Longer rules count too.
+        assert!(wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ul_]]\n[[li]]a\n------\nb[[/li]]\n[[/ul]]"
+        ));
+        // The rule parser itself requires the dash token at a physical
+        // line start and rejects trailing whitespace in Wikidot layout,
+        // so an indented or trailing-spaced dash line is not a rule
+        // (live captures wpr-cap3119-02 and wpr-cap3119-03).
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ol_]]\n[[li]]a\n    ----\nb[[/li]]\n[[/ol]]"
+        ));
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ol_]]\n[[li]]a\n---- \nb[[/li]]\n[[/ol]]"
+        ));
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ul_]]\n[[li]]a\n  ------  \nb[[/li]]\n[[/ul]]"
+        ));
+        // No rule line: plain items, a strikethrough-looking line, and
+        // a short dash run do not count.
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ol_]]\n[[li]]a\nb[[/li]]\n[[/ol]]"
+        ));
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ol_]]\n[[li]]a -- b[[/li]]\n[[/ol]]"
+        ));
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ol_]]\n[[li]]a\n---\nb[[/li]]\n[[/ol]]"
+        ));
+        // A rule after the list close is outside the body.
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule(
+            "[[ol_]]\n[[li]]a[[/li]]\n[[/ol]]\n----"
+        ));
+        // A source with no block head at all is rejected.
+        assert!(!wikidot_scored_explicit_list_has_horizontal_rule("----"));
     }
 }

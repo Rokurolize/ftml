@@ -822,9 +822,9 @@ fn wikidot_gap_has_live_newline(source: &str, from: usize, to: usize) -> bool {
         let newline = position + found;
         let line_start = source[..newline].rfind('\n').map_or(0, |at| at + 1);
         let line = source[line_start..newline].trim_end_matches('\r');
-        let break_marker = line.len() >= 2
-            && line.ends_with('_')
-            && matches!(line.as_bytes()[line.len() - 2], b' ' | b'\t');
+        let break_marker = line
+            .strip_suffix('_')
+            .is_some_and(|head| head.ends_with([' ', '\t']));
         if !break_marker {
             return true;
         }

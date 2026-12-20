@@ -328,9 +328,9 @@ pub(crate) fn wikidot_li_body_crosses_deflist(body: &str) -> bool {
     let mut pos = 0usize;
     while let Some(nl) = rest[pos..].find('\n').map(|rel| pos + rel) {
         let line = rest[pos..nl].trim_end_matches('\r');
-        let break_marker = line.len() >= 2
-            && line.ends_with('_')
-            && matches!(line.as_bytes()[line.len() - 2], b' ' | b'\t');
+        let break_marker = line
+            .strip_suffix('_')
+            .is_some_and(|head| head.ends_with([' ', '\t']));
         if !break_marker {
             let after = &rest[nl + 1..];
             if after.is_empty() {

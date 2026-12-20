@@ -1,0 +1,48 @@
+{
+    "elements": [
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "list",
+                                "data": {
+                                    "type": "numbered",
+                                    "attributes": {},
+                                    "items": [
+                                        {
+                                            "item-type": "elements",
+                                            "attributes": {
+                                                "style": "list-style: none"
+                                            },
+                                            "elements": [
+                                                {
+                                                    "element": "text",
+                                                    "data": "loose"
+                                                },
+                                                {
+                                                    "element": "text",
+                                                    "data": "-"
+                                                },
+                                                {
+                                                    "element": "text",
+                                                    "data": "two"
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+    ]
+}

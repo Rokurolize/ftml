@@ -1039,7 +1039,37 @@ pub(super) fn consume_nested_table_stray_cell_closer<'t>(
     Some((stray_is_header, outer_closer))
 }
 
+fn mask_raw_spans(source: &str) -> Option<String> {
+    if !source.contains("@@") {
+        return None;
+    }
+    let bytes = source.as_bytes();
+    let mut masked = bytes.to_vec();
+    let mut cursor = 0usize;
+    while let Some(rel) = bytes[cursor..]
+        .windows(2)
+        .position(|window| window == b"@@")
+    {
+        let start = cursor + rel;
+        let content_start = start + 2;
+        let end = bytes[content_start..]
+            .windows(2)
+            .position(|window| window == b"@@")
+            .map(|rel| content_start + rel + 2)
+            .unwrap_or(bytes.len());
+        for slot in &mut masked[start..end] {
+            if slot.is_ascii() {
+                *slot = b' ';
+            }
+        }
+        cursor = end;
+    }
+    Some(String::from_utf8(masked).expect("masking ASCII bytes preserves UTF-8"))
+}
+
 pub(super) fn nested_table_surplus_closer_header(source: &str) -> Option<bool> {
+    let masked = mask_raw_spans(source);
+    let source = masked.as_deref().unwrap_or(source);
     let mut cursor = 0usize;
     while let Some(rel) = find_ignore_ascii_case(&source[cursor..], "[[/table]]") {
         let close_pos = cursor + rel;
@@ -1535,33 +1565,25 @@ fn demoted_row_split<'t>(
             return None;
         }
         let content_start = text.len() - content.len();
-        let mut marker_idx = None;
-        let mut marker_text_start = 0usize;
+        let mut marker = None;
         let mut text_index = 0usize;
         for (idx, element) in cell.elements.iter().enumerate() {
             if let Element::Text(fragment) = element {
                 if pos >= text_index && pos < text_index + fragment.len() {
-                    marker_idx = Some(idx);
-                    marker_text_start = text_index;
+                    marker = Some((idx, text_index, fragment));
                     break;
                 }
                 text_index += fragment.len();
             }
         }
-        let marker_idx = marker_idx?;
+        let (marker_idx, marker_text_start, marker_fragment) = marker?;
         if cell.elements[marker_idx..]
             .iter()
             .any(|element| !matches!(element, Element::Text(_)))
         {
             return None;
         }
-        let Element::Text(marker_fragment) = &cell.elements[marker_idx] else {
-            return None;
-        };
         let prefix_part = &marker_fragment[..pos - marker_text_start];
-        if prefix_part.is_empty() && marker_idx > 0 && text[..pos].is_empty() {
-            return None;
-        }
         let mut prefix: Vec<Element<'t>> = cell.elements[..marker_idx].to_vec();
         if !prefix_part.is_empty() {
             prefix.push(Element::Text(Cow::Owned(prefix_part.to_owned())));
@@ -1585,9 +1607,7 @@ fn demoted_row_split<'t>(
                 }
             }
         }
-        if content_elements.is_empty() {
-            return None;
-        }
+        debug_assert!(!content_elements.is_empty());
         return Some((prefix, cell.header, content_elements));
     }
     None

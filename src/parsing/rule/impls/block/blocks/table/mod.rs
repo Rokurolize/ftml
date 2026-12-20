@@ -3193,6 +3193,9 @@ fn parse_cell_regular<'r, 't>(
     };
     if legacy
         && nested_stray_outer_closer.is_none()
+        && cell_elements
+            .iter()
+            .any(|element| matches!(element, Element::Table(_)))
         && let Some(surplus_header) = nested_table_surplus_closer_header(source)
     {
         header = surplus_header;
@@ -3330,6 +3333,9 @@ fn parse_cell_header<'r, 't>(
     };
     if legacy
         && nested_stray_outer_closer.is_none()
+        && cell_elements
+            .iter()
+            .any(|element| matches!(element, Element::Table(_)))
         && let Some(surplus_header) = nested_table_surplus_closer_header(source)
     {
         header = surplus_header;

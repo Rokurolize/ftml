@@ -945,9 +945,9 @@ fn wikidot_native_item_inner_items<'e, 't>(
 }
 
 fn wikidot_empty_native_item_inner_list(elements: &mut [Element<'_>]) {
-    if let Some(inner_items) = wikidot_native_item_inner_items(elements) {
-        inner_items.clear();
-    }
+    wikidot_native_item_inner_items(elements)
+        .expect("attributed loose body holds an inner explicit list")
+        .clear();
 }
 
 fn wikidot_loose_decline_fallback(
@@ -1097,13 +1097,9 @@ fn wikidot_native_item_loose_explicit_body<'t>(
     if items.len() != 1 {
         return None;
     }
-    let ListItem::Elements {
-        elements: item_elements,
-        attributes: item_attributes,
-    } = &items[0]
-    else {
-        return None;
-    };
+    let item = &items[0];
+    #[rustfmt::skip]
+    let ListItem::Elements { elements: item_elements, attributes: item_attributes } = item else { return None; };
     if item_attributes.get().get("style").is_some() {
         return None;
     }
@@ -1219,9 +1215,7 @@ fn wikidot_hoisted_loose_segments<'t>(
             let start =
                 rule::impls::block::blocks::element_source_offset(source, &element)?;
             if wikidot_blank_line_before_at(source, start) {
-                if !run.is_empty() {
-                    segments.push(std::mem::take(&mut run));
-                }
+                segments.extend((!run.is_empty()).then(|| std::mem::take(&mut run)));
                 cluster.clear();
             } else {
                 run.append(&mut cluster);
@@ -4206,6 +4200,21 @@ mod deflist_span_tests {
             wikidot_native_item_inner_items(&mut happy).map(|items| items.len()),
             Some(1),
         );
+        let no_list = vec![Element::Text(Cow::Borrowed("x"))];
+        assert_eq!(first_inner_item_len(&no_list), 0);
+        let sub_item = vec![list_element(vec![ListItem::SubList {
+            element: Box::new(list_element(vec![])),
+        }])];
+        assert_eq!(first_inner_item_len(&sub_item), 0);
+        let no_inner_list = native_holding(vec![Element::Text(Cow::Borrowed("x"))]);
+        assert_eq!(first_inner_item_len(&no_inner_list), 0);
+        let sub_inner = native_holding(vec![inner_list_element(
+            vec![ListItem::SubList {
+                element: Box::new(Element::Text(Cow::Borrowed("x"))),
+            }],
+            AttributeMap::new(),
+        )]);
+        assert_eq!(first_inner_item_len(&sub_inner), 0);
     }
 
     #[test]
@@ -4268,12 +4277,14 @@ mod deflist_span_tests {
         let body = loose_body(vec![Element::Text(Cow::Borrowed("A")), quoted()], true);
         assert!(wikidot_eject_loose_blockquote_tail(&mut plain, &body));
         assert_eq!(plain.len(), 2);
-        match &plain[1] {
-            Element::Container(container) => {
-                assert_eq!(container.elements().len(), 2);
-            }
-            _ => panic!("expected an ejected blockquote"),
-        }
+        let container = plain
+            .iter()
+            .find_map(|element| match element {
+                Element::Container(container) => Some(container),
+                _ => None,
+            })
+            .expect("expected an ejected blockquote");
+        assert_eq!(container.elements().len(), 2);
     }
 
     #[test]

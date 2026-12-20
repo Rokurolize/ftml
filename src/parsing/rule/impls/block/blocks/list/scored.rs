@@ -369,15 +369,17 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
                 Some(b']' | b' ' | b'\t' | b'_')
             ) {
                 found = true;
-                if let Some(head_end_rel) = lower[start..].find("]]") {
-                    let body_start = start + head_end_rel + 2;
-                    let body_end = lower[body_start..]
-                        .find("[[/li]]")
-                        .map(|rel| body_start + rel)
-                        .unwrap_or(lower.len());
-                    crossed =
-                        wikidot_li_body_crosses_blank_line(&rest[body_start..body_end]);
-                }
+                crossed = lower[start..]
+                    .find("]]")
+                    .map(|head_end_rel| {
+                        let body_start = start + head_end_rel + 2;
+                        let body_end = lower[body_start..]
+                            .find("[[/li]]")
+                            .map(|rel| body_start + rel)
+                            .unwrap_or(lower.len());
+                        wikidot_li_body_crosses_blank_line(&rest[body_start..body_end])
+                    })
+                    .unwrap_or(false);
                 break;
             }
             from = start;

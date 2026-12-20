@@ -365,3 +365,33 @@ fn cap3209r2_triple_nested_borrowed_row_closers_exhausted() {
         assert!(cap3209r2_cell_text(outer).ends_with("d[[/cell]]"));
     });
 }
+
+const CAP3209R3_CAP01_SOURCE: &str = "[[table]][[row]][[cell]]first[[/cell]][[/row]]bad[[/table]]\n[[table]][[row]][[cell[[footnoteblock]]]]x[[table]][[row]][[cell]]N[[/cell]][[/row]][[/table]]y[[/cell]][[/row]][[/table]]";
+
+#[test]
+fn cap3209r3_gap_head_mismatch_declines_ejection() {
+    cap3209r2_with_elements(CAP3209R3_CAP01_SOURCE, |elements| {
+        let tables = cap3209r2_tables(elements);
+        assert_eq!(tables.len(), 1);
+        assert_eq!(cap3209r2_cell_text(&tables[0].rows[0].cells[0]), "first");
+        assert!(
+            cap3209r2_text(elements)
+                .contains("[[table]][[row]][[cell[[footnoteblock]]]]x[[table]]")
+        );
+    });
+}
+
+const CAP3209R2_CAP14_SOURCE: &str = "[[table]][[row]][[cell]]first[[/cell]][[/row]]bad[[/table]]\n[[table]][[row]][[cell]]pre[[/cell]][[/row]][[row]][[cell]][[table]][[row]][[cell]]N[[/cell]][[/row]][[/table]][[/cell]][[/row]][[/table]]";
+
+#[test]
+fn cap3209r2_ejection_with_empty_post_core() {
+    cap3209r2_with_elements(CAP3209R2_CAP14_SOURCE, |elements| {
+        let tables = cap3209r2_tables(elements);
+        assert_eq!(tables.len(), 2);
+        let table = tables[1];
+        assert_eq!(table.rows.len(), 3);
+        assert_eq!(cap3209r2_cell_text(&table.rows[0].cells[0]), "pre");
+        assert_eq!(cap3209r2_cell_text(&table.rows[1].cells[0]), "[[table]]");
+        assert_eq!(cap3209r2_cell_text(&table.rows[2].cells[0]), "N");
+    });
+}

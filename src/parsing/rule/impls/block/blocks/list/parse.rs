@@ -2505,7 +2505,7 @@ fn crossed_follower_candidate_pieces<'p>(
     if trailing_index <= row_index {
         return None;
     }
-    let input_end = tokens[tokens.len() - 1].clone();
+    let input_end = tokens.last().cloned()?;
     debug_assert_eq!(input_end.token, Token::InputEnd);
 
     let mut row_tokens: Vec<crate::parsing::ExtractedToken<'_>> =

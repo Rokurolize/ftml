@@ -1,0 +1,47 @@
+{
+  "flat-a": {
+    "source_url": "https://sandbox-for-codex.wikidot.com/wpr-cap3147-01",
+    "page_id": 1470365744,
+    "revision_id": 0,
+    "captured_at": "2026-12-20T05:39:37+09:00",
+    "source_sha256": "4d90aad9ebc517dca95b0a3f3066dc74919a4160a69ff935e05daec566c8f250",
+    "source": "[[table]][[row]][[cell]]a[[/cell]][[/row]]foster[[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]more[[/table]]",
+    "live_html": "foster[[table]]\n<table>\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>\n<p>more[[/table]]</p>"
+  },
+  "flat-b": {
+    "source_url": "https://sandbox-for-codex.wikidot.com/wpr-cap3147-02",
+    "page_id": 1470365745,
+    "revision_id": 0,
+    "captured_at": "2026-12-20T05:39:37+09:00",
+    "source_sha256": "53cfff6b30573ae43ba803837d9d1777fc14a9b4fc99b0335b385f193c0ddfc9",
+    "source": "[[table]][[row]][[cell]]a[[/cell]][[/row]][[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]\nx\n[[row]][[cell]]c[[/cell]][[/row]][[/table]]",
+    "live_html": "<br />\n<table>\n<tr>\n<td>a</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>b</td>\n</tr>\n</table>\nx\n<table>\n<tr>\n<td>c</td>\n</tr>\n</table>"
+  },
+  "line-541": {
+    "source_url": "https://sandbox-for-codex.wikidot.com/wpr-cap3147l541-01",
+    "page_id": 1470366009,
+    "revision_id": 0,
+    "captured_at": "2026-12-20T07:38:07+09:00",
+    "source_sha256": "6d1a6cba348935503eeb18543a5218d1e79a678e3904fc3d87738d09b1903d9a",
+    "source": "[[table]][[row]][[cell]]a[[/cell]][[/row]][[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]\nx\ny[[row]][[cell]]c[[/cell]][[/row]][[/table]]",
+    "live_html": "<br />\n<table>\n<tr>\n<td>a</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>b</td>\n</tr>\n</table>\nx<br />\ny\n<table>\n<tr>\n<td>c</td>\n</tr>\n</table>"
+  },
+  "v1-multiline-trims": {
+    "source_url": "https://sandbox-for-codex.wikidot.com/wpr-cap3147r9-01",
+    "page_id": 1470366184,
+    "revision_id": 0,
+    "captured_at": "2026-12-20T08:41:18+09:00",
+    "source_sha256": "66f5dece8cf6ad8cc661cdf67f28dc766106cd3021638a9b042fa4c4ed2332b1",
+    "source": "[[table ]][[row]][[cell]]a[[/cell]][[/row]]\n[[rowx]]\n[[row]][[cell]]b[[/cell]][[/row]][[/table]]",
+    "live_html": "[[rowx]]\n<table>\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>"
+  },
+  "v2-div-decline": {
+    "source_url": "https://sandbox-for-codex.wikidot.com/wpr-cap3147r9-02",
+    "page_id": 1470366185,
+    "revision_id": 0,
+    "captured_at": "2026-12-20T08:41:18+09:00",
+    "source_sha256": "17eb51ff0f7e479ca4c7884fa55953221096061a9926a705ca6282e72be6108a",
+    "source": "[[table ]][[row]][[cell]]a[[/cell]][[/row]]\n[[div]]\nx\n[[/div]]\n[[rowx]][[row]][[cell]]b[[/cell]][[/row]][[/table]]",
+    "live_html": "<br />\n<div>\n<p>x</p>\n</div>\n<br />\n[[rowx]]\n<table>\n<tr>\n<td>a</td>\n</tr>\n<tr>\n<td>b</td>\n</tr>\n</table>"
+  }
+}

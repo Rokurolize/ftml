@@ -552,6 +552,7 @@ fn split_wikidot_crossed_deflist_items(items: &mut Vec<ListItem<'_>>, source: &s
         tail.remove(0);
     }
     wikidot_redistribute_crossed_breaks(source, crossed_elements, &mut tail);
+    wikidot_wrap_crossed_tail_paragraphs(source, crossed_elements, &mut tail);
     let head_item = ListItem::Elements {
         elements: std::mem::take(crossed_elements),
         attributes: crossed_attributes.clone(),
@@ -562,9 +563,68 @@ fn split_wikidot_crossed_deflist_items(items: &mut Vec<ListItem<'_>>, source: &s
     items.truncate(1);
 }
 
+fn wikidot_crossed_text_source<'a>(element: &'a Element<'a>) -> Option<&'a str> {
+    match element {
+        Element::Text(text) => Some(text),
+        Element::Partial(crate::tree::PartialElement::InlineSpanOpen(_, marker, _))
+        | Element::Partial(crate::tree::PartialElement::InlineSpanClose(marker))
+        | Element::Partial(crate::tree::PartialElement::InlineSizeClose(marker))
+        | Element::Partial(crate::tree::PartialElement::InlineAnchorClose(marker)) => {
+            Some(marker)
+        }
+        Element::Partial(crate::tree::PartialElement::InlineSizeOpen(marker, _, _)) => {
+            Some(marker)
+        }
+        _ => None,
+    }
+}
+
+fn wikidot_crossed_element_offset(
+    source: &str,
+    element: &Element<'_>,
+    after: usize,
+) -> Option<usize> {
+    if let Some(offset) =
+        rule::impls::block::blocks::element_source_offset(source, element)
+    {
+        return Some(offset);
+    }
+    let needle = wikidot_crossed_text_source(element)?;
+    if needle.is_empty() {
+        return None;
+    }
+    source.get(after..)?.find(needle).map(|found| after + found)
+}
+
+fn wikidot_crossed_element_end(
+    source: &str,
+    element: &Element<'_>,
+    after: usize,
+) -> Option<usize> {
+    match element {
+        Element::Text(text) => {
+            let start = wikidot_crossed_element_offset(source, element, after)?;
+            Some(start + text.len())
+        }
+        Element::Container(container) => container
+            .elements()
+            .iter()
+            .rev()
+            .find_map(|child| wikidot_crossed_element_end(source, child, after)),
+        Element::Partial(_) => {
+            let text = wikidot_crossed_text_source(element)?;
+            let start = wikidot_crossed_element_offset(source, element, after)?;
+            Some(start + text.len())
+        }
+        _ => None,
+    }
+}
+
 fn wikidot_crossed_item_split(source: &str, elements: &[Element<'_>]) -> Option<usize> {
     let mut seen_substantive = false;
     let mut cluster_start: Option<usize> = None;
+    let mut search_after = 0usize;
+    let mut previous_end: Option<usize> = None;
     for (index, element) in elements.iter().enumerate() {
         if element.is_whitespace()
             || matches!(element, Element::LineBreak | Element::LineBreaks(_))
@@ -579,27 +639,120 @@ fn wikidot_crossed_item_split(source: &str, elements: &[Element<'_>]) -> Option<
                 && matches!(
                     element,
                     Element::Container(container)
-                        if container.ctype() == ContainerType::Blockquote
+                        if matches!(
+                            container.ctype(),
+                            ContainerType::Blockquote
+                                | ContainerType::Div
+                                | ContainerType::Note
+                        )
                 )
+            {
+                return Some(cluster_start.unwrap_or(index));
+            }
+            if seen_substantive
+                && matches!(
+                    element,
+                    Element::Container(container)
+                        if container.ctype() == ContainerType::Paragraph
+                )
+                && let Some(start) =
+                    wikidot_crossed_element_offset(source, element, search_after)
+                && (wikidot_blank_line_before_at(source, start)
+                    || (cluster_start.is_some()
+                        && wikidot_blank_line_in_break_cluster(source, start)))
             {
                 return Some(cluster_start.unwrap_or(index));
             }
             return None;
         }
+        let offset = wikidot_crossed_element_offset(source, element, search_after);
         if seen_substantive {
-            let start =
-                rule::impls::block::blocks::element_source_offset(source, element)?;
+            let start = offset?;
             if wikidot_blank_line_before_at(source, start)
                 || (cluster_start.is_some()
-                    && wikidot_blank_line_in_break_cluster(source, start))
+                    && (wikidot_blank_line_in_break_cluster(source, start)
+                        || previous_end.is_some_and(|end| {
+                            wikidot_crossed_tail_chunk_terminated(
+                                source, elements, index, start, end,
+                            )
+                        })))
             {
                 return Some(cluster_start.unwrap_or(index));
             }
+            search_after = start;
+        } else if let Some(start) = offset {
+            search_after = start;
         }
+        previous_end = wikidot_crossed_element_end(source, element, search_after);
         seen_substantive = true;
         cluster_start = None;
     }
     None
+}
+
+fn wikidot_crossed_tail_chunk_terminated(
+    source: &str,
+    elements: &[Element<'_>],
+    index: usize,
+    start: usize,
+    previous_end: usize,
+) -> bool {
+    if previous_end > start || !source[previous_end..start].contains('\n') {
+        return false;
+    }
+    if !elements[index + 1..].iter().all(|element| {
+        element.paragraph_safe()
+            || element.is_whitespace()
+            || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            || matches!(
+                element,
+                Element::Container(container)
+                    if matches!(
+                        container.ctype(),
+                        ContainerType::Blockquote
+                            | ContainerType::Paragraph
+                            | ContainerType::Div
+                            | ContainerType::Note
+                    )
+            )
+    }) {
+        return false;
+    }
+    let mut search_after = 0usize;
+    let mut last_end: Option<usize> = None;
+    for element in &elements[index..] {
+        if element.is_whitespace()
+            || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        {
+            continue;
+        }
+        let Some(start) = wikidot_crossed_element_offset(source, element, search_after)
+        else {
+            return false;
+        };
+        if let Some(previous_end) = last_end
+            && wikidot_blank_line_span(&source[previous_end..start]).is_some()
+        {
+            return true;
+        }
+        let Some(end) = wikidot_crossed_element_end(source, element, search_after) else {
+            return false;
+        };
+        last_end = Some(end);
+        search_after = start;
+    }
+    let Some(end) = last_end else {
+        return false;
+    };
+    let rest = &source[end..];
+    let lower = rest.to_ascii_lowercase();
+    let mut bound = source.len();
+    for needle in ["[[/li]]", "[[/ul]]", "[[/ol]]"] {
+        if let Some(position) = lower.find(needle) {
+            bound = bound.min(end + position);
+        }
+    }
+    wikidot_blank_line_span(&source[end..bound]).is_some()
 }
 
 fn wikidot_blank_line_in_break_cluster(source: &str, start: usize) -> bool {
@@ -681,7 +834,7 @@ fn wikidot_redistribute_crossed_breaks(
         return;
     };
     let Some(tail_offset) =
-        rule::impls::block::blocks::element_source_offset(source, tail_first)
+        wikidot_crossed_element_offset(source, tail_first, head_offset)
     else {
         return;
     };
@@ -689,6 +842,58 @@ fn wikidot_redistribute_crossed_breaks(
         return;
     }
     let span = &source[head_offset..tail_offset];
+    if matches!(
+        tail_first,
+        Element::Container(container)
+            if container.ctype() == ContainerType::Blockquote
+    ) {
+        let lines: Vec<&str> = span.split('\n').collect();
+        if lines.len() >= 2 {
+            let head_breaks = usize::from(wikidot_line_ends_with_break_marker(lines[0]));
+            let mut tail_breaks = lines
+                .iter()
+                .skip(1)
+                .rev()
+                .skip(1)
+                .filter(|line| wikidot_line_ends_with_break_marker(line))
+                .count();
+            if lines
+                .iter()
+                .rev()
+                .nth(1)
+                .is_some_and(|line| wikidot_line_ends_with_break_marker(line))
+            {
+                tail_breaks += 1;
+            }
+            if let Some(element) = wikidot_breaks_element(head_breaks) {
+                head.push(element);
+            }
+            if let Some(element) = wikidot_breaks_element(tail_breaks) {
+                tail.insert(0, element);
+            }
+        }
+        return;
+    }
+    if wikidot_blank_line_span(span).is_none() {
+        let lines: Vec<&str> = span.split('\n').collect();
+        if lines.len() >= 2 {
+            let head_breaks = usize::from(wikidot_line_ends_with_break_marker(lines[0]));
+            let tail_breaks = lines
+                .iter()
+                .skip(1)
+                .rev()
+                .skip(1)
+                .filter(|line| wikidot_line_ends_with_break_marker(line))
+                .count();
+            if let Some(element) = wikidot_breaks_element(head_breaks) {
+                head.push(element);
+            }
+            if let Some(element) = wikidot_breaks_element(tail_breaks) {
+                tail.insert(0, element);
+            }
+        }
+        return;
+    }
     let Some((blank_start, blank_end)) = wikidot_blank_line_span(span) else {
         return;
     };
@@ -729,6 +934,137 @@ fn wikidot_redistribute_crossed_breaks(
     if let Some(element) = wikidot_breaks_element(tail_breaks) {
         tail.insert(0, element);
     }
+}
+
+fn wikidot_crossed_tail_line(source: &str, position: usize) -> &str {
+    let start = source[..position].rfind('\n').map_or(0, |found| found + 1);
+    let end = source[position..]
+        .find('\n')
+        .map_or(source.len(), |found| position + found);
+    &source[start..end]
+}
+
+type CrossedTailEntry = (usize, usize, usize);
+
+fn wikidot_wrap_crossed_tail_paragraphs<'t>(
+    source: &str,
+    head: &[Element<'t>],
+    tail: &mut Vec<Element<'t>>,
+) {
+    let mut entries: Vec<CrossedTailEntry> = Vec::new();
+    let mut search_after = 0usize;
+    for (index, element) in tail.iter().enumerate() {
+        if element.is_whitespace()
+            || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        {
+            continue;
+        }
+        let Some(start) = wikidot_crossed_element_offset(source, element, search_after)
+        else {
+            return;
+        };
+        let Some(end) = wikidot_crossed_element_end(source, element, search_after) else {
+            return;
+        };
+        entries.push((index, start, end));
+        search_after = start;
+    }
+    if entries.is_empty() {
+        return;
+    }
+    let mut wrap_ranges: Vec<(usize, usize)> = Vec::new();
+    if let Some(&(first_index, first_start, _)) = entries.first()
+        && first_index > 0
+        && matches!(
+            &tail[first_index],
+            Element::Container(container)
+                if matches!(
+                    container.ctype(),
+                    ContainerType::Blockquote
+                        | ContainerType::Div
+                        | ContainerType::Note
+                )
+        )
+        && let Some(head_last) = head.iter().rev().find(|element| {
+            !element.is_whitespace()
+                && !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        })
+        && let Some(head_end) = wikidot_crossed_element_end(source, head_last, 0)
+        && head_end <= first_start
+    {
+        let span = &source[head_end..first_start];
+        if let Some((blank_start, _)) = wikidot_blank_line_span(span) {
+            let after_blank = &span[blank_start..];
+            if !after_blank.lines().any(wikidot_line_ends_with_break_marker) {
+                wrap_ranges.push((0, first_index - 1));
+            }
+        }
+    }
+    let mut chunk_first = 0usize;
+    let mut chunk_subs: Vec<CrossedTailEntry> = Vec::new();
+    let mut chunks: Vec<(usize, Vec<CrossedTailEntry>)> = Vec::new();
+    for (position, entry) in entries.iter().enumerate() {
+        if position > 0 {
+            let previous = entries[position - 1];
+            if wikidot_blank_line_span(&source[previous.2..entry.1]).is_some() {
+                chunks.push((chunk_first, std::mem::take(&mut chunk_subs)));
+                chunk_first = previous.0 + 1;
+            }
+        }
+        chunk_subs.push(*entry);
+    }
+    chunks.push((chunk_first, chunk_subs));
+    for (chunk_index, (first, subs)) in chunks.iter().enumerate() {
+        if chunk_index + 1 == chunks.len() {
+            continue;
+        }
+        if let Some(range) = wikidot_crossed_chunk_wrap_range(source, tail, *first, subs)
+        {
+            wrap_ranges.push(range);
+        }
+    }
+    wrap_ranges.sort_unstable();
+    for (start, end) in wrap_ranges.into_iter().rev() {
+        let chunk: Vec<Element<'t>> = tail.drain(start..=end).collect();
+        tail.insert(
+            start,
+            Element::Container(crate::tree::Container::new(
+                ContainerType::Paragraph,
+                chunk,
+                AttributeMap::new(),
+            )),
+        );
+    }
+}
+
+fn wikidot_crossed_chunk_wrap_range(
+    source: &str,
+    tail: &[Element<'_>],
+    first: usize,
+    subs: &[CrossedTailEntry],
+) -> Option<(usize, usize)> {
+    let &last = subs.last()?;
+    if subs.len() == 1
+        && matches!(
+            &tail[last.0],
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+        )
+    {
+        return None;
+    }
+    if subs.iter().any(|entry| {
+        matches!(
+            &tail[entry.0],
+            Element::Container(container) if !container.ctype().paragraph_safe()
+        )
+    }) {
+        return None;
+    }
+    if wikidot_line_ends_with_break_marker(wikidot_crossed_tail_line(source, last.2)) {
+        return None;
+    }
+    Some((first, last.0))
 }
 
 fn absorb_wikidot_deflist_following_items(elements: &mut Vec<Element<'_>>) {
@@ -4356,6 +4692,12 @@ mod deflist_span_tests {
         ))
     }
 
+    const CROSSED_DIV_TAIL: &str = "item _\n\n _\n[[div]]x[[/div]]";
+
+    fn owned_div_text() -> Element<'static> {
+        Element::Text(Cow::Owned("[[div]]x[[/div]]".to_string()))
+    }
+
     fn loose_body(
         loose: Vec<Element<'static>>,
         single_item: bool,
@@ -4439,6 +4781,453 @@ mod deflist_span_tests {
             wikidot_crossed_item_split(no_blank, &no_blank_elements),
             None,
         );
+    }
+
+    #[test]
+    fn crossed_item_split_paragraph_and_block_tails() {
+        let para_source: &'static str = "item\n\nmore\n\n _\nevenmore";
+        let para_elements = vec![
+            Element::Text(Cow::Borrowed(&para_source[0..4])),
+            paragraph(vec![Element::Text(Cow::Borrowed(&para_source[6..10]))]),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&para_source[15..23])),
+        ];
+        assert_eq!(
+            wikidot_crossed_item_split(para_source, &para_elements),
+            Some(1),
+        );
+        let cluster_source: &'static str = "item _\n\n _\nmore";
+        let cluster_elements = vec![
+            Element::Text(Cow::Borrowed(&cluster_source[0..4])),
+            Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+            Element::LineBreak,
+            paragraph(vec![Element::Text(Cow::Borrowed(&cluster_source[11..15]))]),
+        ];
+        assert_eq!(
+            wikidot_crossed_item_split(cluster_source, &cluster_elements),
+            Some(1),
+        );
+        let glued_source: &'static str = "item\nmore";
+        let glued_elements = vec![
+            Element::Text(Cow::Borrowed(&glued_source[0..4])),
+            paragraph(vec![Element::Text(Cow::Borrowed(&glued_source[5..9]))]),
+        ];
+        assert_eq!(
+            wikidot_crossed_item_split(glued_source, &glued_elements),
+            None
+        );
+        let div_source: &'static str = "item\n\n[[div]]\nx\n[[/div]]";
+        let div = Element::Container(crate::tree::Container::new(
+            ContainerType::Div,
+            vec![paragraph(vec![Element::Text(Cow::Borrowed(
+                &div_source[14..15],
+            ))])],
+            AttributeMap::new(),
+        ));
+        let div_elements =
+            vec![Element::Text(Cow::Borrowed(&div_source[0..4])), div.clone()];
+        assert_eq!(
+            wikidot_crossed_item_split(div_source, &div_elements),
+            Some(1)
+        );
+        assert_eq!(wikidot_crossed_item_split(div_source, &[div]), None);
+        let note = Element::Container(crate::tree::Container::new(
+            ContainerType::Note,
+            vec![paragraph(vec![Element::Text(Cow::Borrowed(
+                &div_source[14..15],
+            ))])],
+            AttributeMap::new(),
+        ));
+        let note_elements = vec![Element::Text(Cow::Borrowed(&div_source[0..4])), note];
+        assert_eq!(
+            wikidot_crossed_item_split(div_source, &note_elements),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn crossed_item_split_owned_text_and_span_tails() {
+        let div_elements = vec![
+            Element::Text(Cow::Borrowed(&CROSSED_DIV_TAIL[0..4])),
+            Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+            Element::LineBreak,
+            owned_div_text(),
+        ];
+        assert_eq!(
+            wikidot_crossed_item_split(CROSSED_DIV_TAIL, &div_elements),
+            Some(1),
+        );
+        let span_source: &'static str = "item _\n\n _\n[[span]]x[[/span]]";
+        let span_elements = vec![
+            Element::Text(Cow::Borrowed(&span_source[0..4])),
+            Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+            Element::LineBreak,
+            Element::Partial(crate::tree::PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                Cow::Borrowed(&span_source[11..19]),
+                false,
+            )),
+            Element::Text(Cow::Borrowed(&span_source[19..20])),
+            Element::Partial(crate::tree::PartialElement::InlineSpanClose(
+                Cow::Borrowed("[[/span]]"),
+            )),
+        ];
+        assert_eq!(
+            wikidot_crossed_item_split(span_source, &span_elements),
+            Some(1),
+        );
+    }
+
+    #[test]
+    fn crossed_item_split_chunk_terminated_tail() {
+        let source: &'static str = "item\n _\nmore\n\nlast";
+        let elements = vec![
+            Element::Text(Cow::Borrowed(&source[0..4])),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&source[8..12])),
+            Element::Text(Cow::Borrowed(&source[14..18])),
+        ];
+        assert_eq!(wikidot_crossed_item_split(source, &elements), Some(1));
+        let div_head: &'static str = "[[div]]a\n\nb[[/div]]";
+        let div_head_elements = vec![
+            Element::Text(Cow::Borrowed(&div_head[0..2])),
+            Element::Text(Cow::Borrowed(&div_head[2..5])),
+            Element::Text(Cow::Borrowed(&div_head[5..7])),
+            Element::Text(Cow::Borrowed(&div_head[7..8])),
+            paragraph(vec![Element::Text(Cow::Borrowed(&div_head[10..11]))]),
+        ];
+        assert_eq!(
+            wikidot_crossed_item_split(div_head, &div_head_elements),
+            Some(4),
+        );
+        let no_blank: &'static str = "item\n _\nmore";
+        let no_blank_elements = vec![
+            Element::Text(Cow::Borrowed(&no_blank[0..4])),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&no_blank[8..12])),
+        ];
+        assert_eq!(
+            wikidot_crossed_item_split(no_blank, &no_blank_elements),
+            None
+        );
+        let glued: &'static str = "item [[div]]x[[/div]]\n\nmore";
+        let glued_elements = vec![
+            Element::Text(Cow::Borrowed(&glued[0..4])),
+            Element::Text(Cow::Borrowed(&glued[4..5])),
+            Element::Text(Cow::Owned(glued[5..21].to_string())),
+            Element::Text(Cow::Borrowed(&glued[23..27])),
+        ];
+        assert_eq!(wikidot_crossed_item_split(glued, &glued_elements), Some(3));
+    }
+
+    #[test]
+    fn redistribute_crossed_breaks_blockquote_and_no_blank_shapes() {
+        let quoted = "item _\n\n _\n> quote";
+        let mut head = vec![Element::Text(Cow::Borrowed(&quoted[0..4]))];
+        let mut tail = vec![blockquote(vec![paragraph(vec![Element::Text(
+            Cow::Borrowed(&quoted[13..18]),
+        )])])];
+        wikidot_redistribute_crossed_breaks(quoted, &mut head, &mut tail);
+        assert_eq!(head.len(), 2);
+        assert!(matches!(head[1], Element::LineBreak));
+        assert_eq!(tail.len(), 2);
+        assert!(matches!(tail[0], Element::LineBreaks(_)));
+        let glued_quote = "item\n _\n> quote";
+        let mut head = vec![Element::Text(Cow::Borrowed(&glued_quote[0..4]))];
+        let mut tail = vec![blockquote(vec![paragraph(vec![Element::Text(
+            Cow::Borrowed(&glued_quote[10..15]),
+        )])])];
+        wikidot_redistribute_crossed_breaks(glued_quote, &mut head, &mut tail);
+        assert_eq!(head.len(), 1);
+        assert_eq!(tail.len(), 2);
+        assert!(matches!(tail[0], Element::LineBreaks(_)));
+        let marked = "item\n _\nmore";
+        let mut head = vec![Element::Text(Cow::Borrowed(&marked[0..4]))];
+        let mut tail = vec![Element::Text(Cow::Borrowed(&marked[8..12]))];
+        wikidot_redistribute_crossed_breaks(marked, &mut head, &mut tail);
+        assert_eq!(head.len(), 1);
+        assert_eq!(tail.len(), 2);
+        assert!(matches!(tail[0], Element::LineBreak));
+        let mut head = vec![Element::Text(Cow::Borrowed(&CROSSED_DIV_TAIL[0..4]))];
+        let mut tail = vec![owned_div_text()];
+        wikidot_redistribute_crossed_breaks(CROSSED_DIV_TAIL, &mut head, &mut tail);
+        assert_eq!(head.len(), 2);
+        assert!(matches!(head[1], Element::LineBreak));
+        assert_eq!(tail.len(), 2);
+        assert!(matches!(tail[0], Element::LineBreak));
+        let head_marked = "item _\nmore";
+        let mut head = vec![Element::Text(Cow::Borrowed(&head_marked[0..4]))];
+        let mut tail = vec![Element::Text(Cow::Borrowed(&head_marked[7..11]))];
+        wikidot_redistribute_crossed_breaks(head_marked, &mut head, &mut tail);
+        assert_eq!(head.len(), 2);
+        assert!(matches!(head[1], Element::LineBreak));
+        assert_eq!(tail.len(), 1);
+        let same_line = "item quote";
+        let mut head = vec![Element::Text(Cow::Borrowed(&same_line[0..4]))];
+        let mut tail = vec![blockquote(vec![paragraph(vec![Element::Text(
+            Cow::Borrowed(&same_line[5..10]),
+        )])])];
+        wikidot_redistribute_crossed_breaks(same_line, &mut head, &mut tail);
+        assert_eq!(head.len(), 1);
+        assert_eq!(tail.len(), 1);
+        let glued_text = "item more";
+        let mut head = vec![Element::Text(Cow::Borrowed(&glued_text[0..4]))];
+        let mut tail = vec![Element::Text(Cow::Borrowed(&glued_text[5..9]))];
+        wikidot_redistribute_crossed_breaks(glued_text, &mut head, &mut tail);
+        assert_eq!(head.len(), 1);
+        assert_eq!(tail.len(), 1);
+    }
+
+    #[test]
+    fn crossed_tail_paragraph_formation_shapes() {
+        let source: &'static str = "item _\n\n _\nmore\n\n _\nlast";
+        let head = vec![Element::Text(Cow::Borrowed(&source[0..4]))];
+        let mut tail: Vec<Element<'static>> = vec![
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&source[11..15])),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&source[20..24])),
+        ];
+        wikidot_wrap_crossed_tail_paragraphs(source, &head, &mut tail);
+        assert_eq!(tail.len(), 3);
+        assert!(matches!(
+            &tail[0],
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+                    && container.elements().len() == 2
+        ));
+        assert!(matches!(&tail[2], Element::Text(text) if text.as_ref() == "last"));
+        let marked: &'static str = "item _\n\n _\nmore _\n\nlast";
+        let marked_head = vec![Element::Text(Cow::Borrowed(&marked[0..4]))];
+        let mut marked_tail: Vec<Element<'static>> = vec![
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&marked[11..15])),
+            Element::Text(Cow::Borrowed(&marked[19..23])),
+        ];
+        wikidot_wrap_crossed_tail_paragraphs(marked, &marked_head, &mut marked_tail);
+        assert_eq!(marked_tail.len(), 3);
+        assert!(!matches!(marked_tail[0], Element::Container(_)));
+        let glued: &'static str = "item _\n\n _\nmore\n\nlast";
+        let glued_head = vec![Element::Text(Cow::Borrowed(&glued[0..4]))];
+        let mut glued_tail: Vec<Element<'static>> = vec![
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&glued[11..15])),
+            Element::Text(Cow::Borrowed(&glued[17..21])),
+        ];
+        wikidot_wrap_crossed_tail_paragraphs(glued, &glued_head, &mut glued_tail);
+        assert_eq!(glued_tail.len(), 2);
+        assert!(matches!(
+            &glued_tail[0],
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+        ));
+        let bail_source: &'static str = "item more";
+        let bail_head = vec![Element::Text(Cow::Borrowed(&bail_source[0..4]))];
+        let mut missing_tail: Vec<Element<'static>> =
+            vec![Element::Text(Cow::Owned("zz".to_string()))];
+        wikidot_wrap_crossed_tail_paragraphs(bail_source, &bail_head, &mut missing_tail);
+        assert_eq!(missing_tail.len(), 1);
+        let mut foster_tail: Vec<Element<'static>> = vec![Element::Partial(
+            crate::tree::PartialElement::WikidotFoster(vec![Element::Text(
+                Cow::Borrowed(&bail_source[5..9]),
+            )]),
+        )];
+        wikidot_wrap_crossed_tail_paragraphs(bail_source, &bail_head, &mut foster_tail);
+        assert_eq!(foster_tail.len(), 1);
+        let mut break_tail: Vec<Element<'static>> = vec![Element::LineBreak];
+        wikidot_wrap_crossed_tail_paragraphs(bail_source, &bail_head, &mut break_tail);
+        assert_eq!(break_tail.len(), 1);
+        let mut raw_tail: Vec<Element<'static>> =
+            vec![Element::Raw(Cow::Borrowed(&bail_source[5..9]))];
+        wikidot_wrap_crossed_tail_paragraphs(bail_source, &bail_head, &mut raw_tail);
+        assert_eq!(raw_tail.len(), 1);
+        let quote_source: &'static str = "item\n _\n\n> quote";
+        let quote_head = vec![Element::Text(Cow::Borrowed(&quote_source[0..4]))];
+        let mut quote_tail: Vec<Element<'static>> = vec![
+            Element::LineBreak,
+            blockquote(vec![paragraph(vec![Element::Text(Cow::Borrowed(
+                &quote_source[11..16],
+            ))])]),
+        ];
+        wikidot_wrap_crossed_tail_paragraphs(quote_source, &quote_head, &mut quote_tail);
+        assert_eq!(quote_tail.len(), 2);
+        assert!(matches!(
+            &quote_tail[0],
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+                    && container.elements().len() == 1
+        ));
+        let single_source: &'static str = "item\n\nmore\n\nlast";
+        let single_head = vec![Element::Text(Cow::Borrowed(&single_source[0..4]))];
+        let mut single_tail: Vec<Element<'static>> = vec![
+            paragraph(vec![Element::Text(Cow::Borrowed(&single_source[6..10]))]),
+            Element::Text(Cow::Borrowed(&single_source[12..16])),
+        ];
+        wikidot_wrap_crossed_tail_paragraphs(
+            single_source,
+            &single_head,
+            &mut single_tail,
+        );
+        assert_eq!(single_tail.len(), 2);
+        assert!(matches!(
+            &single_tail[0],
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+                    && matches!(container.elements()[0], Element::Text(_))
+        ));
+        let marked_source: &'static str = "item _\n\n _\n> quote";
+        let marked_head = vec![Element::Text(Cow::Borrowed(&marked_source[0..4]))];
+        let mut marked_tail: Vec<Element<'static>> = vec![
+            Element::LineBreak,
+            blockquote(vec![paragraph(vec![Element::Text(Cow::Borrowed(
+                &marked_source[13..18],
+            ))])]),
+        ];
+        wikidot_wrap_crossed_tail_paragraphs(
+            marked_source,
+            &marked_head,
+            &mut marked_tail,
+        );
+        assert_eq!(marked_tail.len(), 2);
+        assert!(matches!(marked_tail[0], Element::LineBreak));
+        let tight_source: &'static str = "item> quote";
+        let tight_head = vec![Element::Text(Cow::Borrowed(&tight_source[0..4]))];
+        let mut tight_tail: Vec<Element<'static>> = vec![
+            Element::LineBreak,
+            blockquote(vec![paragraph(vec![Element::Text(Cow::Borrowed(
+                &tight_source[6..11],
+            ))])]),
+        ];
+        wikidot_wrap_crossed_tail_paragraphs(tight_source, &tight_head, &mut tight_tail);
+        assert_eq!(tight_tail.len(), 2);
+        assert!(matches!(tight_tail[0], Element::LineBreak));
+        let flow_source: &'static str = "item\n\nmore last";
+        let flow_head = vec![Element::Text(Cow::Borrowed(&flow_source[0..4]))];
+        let mut flow_tail: Vec<Element<'static>> = vec![
+            Element::Text(Cow::Borrowed(&flow_source[6..10])),
+            Element::Text(Cow::Borrowed(&flow_source[11..15])),
+        ];
+        wikidot_wrap_crossed_tail_paragraphs(flow_source, &flow_head, &mut flow_tail);
+        assert_eq!(flow_tail.len(), 2);
+        assert!(matches!(flow_tail[0], Element::Text(_)));
+    }
+
+    #[test]
+    fn crossed_element_offset_and_end_shapes() {
+        let size_open = Element::Partial(crate::tree::PartialElement::InlineSizeOpen(
+            Cow::Borrowed("[[size]]"),
+            Cow::Borrowed("120%"),
+            None,
+        ));
+        assert_eq!(wikidot_crossed_text_source(&size_open), Some("[[size]]"));
+        assert_eq!(wikidot_crossed_text_source(&Element::HorizontalRule), None);
+        assert_eq!(
+            wikidot_crossed_element_offset(
+                "abc",
+                &Element::Text(Cow::Owned(String::new())),
+                0,
+            ),
+            None,
+        );
+        let span_source: &'static str = "x[[span]]y";
+        let span_open = Element::Partial(crate::tree::PartialElement::InlineSpanOpen(
+            AttributeMap::new(),
+            Cow::Borrowed(&span_source[1..9]),
+            false,
+        ));
+        assert_eq!(
+            wikidot_crossed_element_end(span_source, &span_open, 0),
+            Some(9),
+        );
+        assert_eq!(
+            wikidot_crossed_element_end("abc", &Element::HorizontalRule, 0),
+            None,
+        );
+    }
+
+    #[test]
+    fn crossed_tail_chunk_terminated_shapes() {
+        let quoted: &'static str = "item\n _\nmore\n\n> quote";
+        let quoted_elements = vec![
+            Element::Text(Cow::Borrowed(&quoted[0..4])),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&quoted[8..12])),
+            blockquote(vec![paragraph(vec![Element::Text(Cow::Borrowed(
+                &quoted[16..21],
+            ))])]),
+        ];
+        assert!(wikidot_crossed_tail_chunk_terminated(
+            quoted,
+            &quoted_elements,
+            2,
+            8,
+            4,
+        ));
+        let spaced: &'static str = "item\n _\nmore\n\nlast";
+        let spaced_elements = vec![
+            Element::Text(Cow::Borrowed(&spaced[0..4])),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&spaced[8..12])),
+            Element::Text(Cow::Borrowed(&spaced[12..13])),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&spaced[14..18])),
+        ];
+        assert!(wikidot_crossed_tail_chunk_terminated(
+            spaced,
+            &spaced_elements,
+            2,
+            8,
+            4,
+        ));
+        let separated = vec![
+            Element::Text(Cow::Borrowed(&spaced[0..4])),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&spaced[8..12])),
+            Element::ContentSeparator,
+        ];
+        assert!(!wikidot_crossed_tail_chunk_terminated(
+            spaced, &separated, 2, 8, 4,
+        ));
+        let missing = vec![
+            Element::Text(Cow::Borrowed(&spaced[0..4])),
+            Element::LineBreak,
+            Element::Text(Cow::Owned("zz".to_string())),
+        ];
+        assert!(!wikidot_crossed_tail_chunk_terminated(
+            spaced, &missing, 2, 8, 4,
+        ));
+        let raw_tail = vec![
+            Element::Text(Cow::Borrowed(&spaced[0..4])),
+            Element::LineBreak,
+            Element::Raw(Cow::Borrowed(&spaced[8..12])),
+        ];
+        assert!(!wikidot_crossed_tail_chunk_terminated(
+            spaced, &raw_tail, 2, 8, 4,
+        ));
+        let break_only = vec![
+            Element::Text(Cow::Borrowed(&spaced[0..4])),
+            Element::LineBreak,
+        ];
+        assert!(!wikidot_crossed_tail_chunk_terminated(
+            spaced,
+            &break_only,
+            1,
+            5,
+            4,
+        ));
+        let closed: &'static str = "item\n _\nmore\n\n[[/li]]";
+        let closed_elements = vec![
+            Element::Text(Cow::Borrowed(&closed[0..4])),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&closed[8..12])),
+        ];
+        assert!(wikidot_crossed_tail_chunk_terminated(
+            closed,
+            &closed_elements,
+            2,
+            8,
+            4,
+        ));
     }
 
     #[test]

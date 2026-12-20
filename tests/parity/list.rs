@@ -4632,9 +4632,26 @@ fn wikidot_email_placeholder_counter_expl_list_table_and_heading() {
             "Text[[footnote]]n\n\n[[ul]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n+ An H[[/footnote]]",
             19,
         ),
+        (
+            "tbl_cmt_ul",
+            "|| [!--c--] a ||\n[[ul_]][[li]]x\n\ny[[/li]][[/ul]]",
+            13,
+        ),
+        (
+            "ul_ws_nat",
+            "[[ul]][[li]]x\n|| z ||\n[[/li]][[/ul]] \n* x",
+            20,
+        ),
+        ("q_li_gap_ws", "[[ul]]\n[[li]]a\n> q[[/li]]\n \n[[/ul]]", 10),
     ];
     for (id, body, expected) in cases {
         let input = format!("{body}{tail}");
         assert_eq!(counter(&input), expected, "{id}");
     }
+    assert!(
+        render_wikidot(
+            "|| a ||\n[[ul_]][[li]][reader@example.org [[$x$]]][[/li]][[/ul]]"
+        )
+        .contains("a")
+    );
 }

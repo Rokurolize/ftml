@@ -1759,9 +1759,6 @@ fn anchor_line_starts_pre_block(
     if orig[pos] == ORIG_BOUNDARY || (flags[pos] & FLAG_BIB) != 0 {
         return true;
     }
-    if early && (flags[pos] & FLAG_CODE) != 0 {
-        return true;
-    }
     let rest = &bytes[pos..];
     if early && (anchor_is_math_open(rest) || anchor_is_html_open(rest)) {
         return true;
@@ -2054,9 +2051,6 @@ fn rewrite_anchorlink(buf: &mut RewriteBuf) -> (usize, bool) {
     for pass in 0..16usize {
         let bytes = buf.cur.as_bytes();
         let src_len = bytes.len();
-        if !has_anchor_pair(bytes) {
-            break;
-        }
         let mut out = buf.empty_like(16);
         let mut cursor = 0usize;
         let mut has_nested_siblings = false;
@@ -2075,14 +2069,6 @@ fn rewrite_anchorlink(buf: &mut RewriteBuf) -> (usize, bool) {
             let full_end = body_end + 6;
             out.push_slice(buf, cursor, full_start);
             let body_start = op_end;
-
-            if pass > 0
-                && (body_start..body_end).any(|k| (buf.flags[k] & FLAG_ANCHOR) != 0)
-            {
-                out.push_slice(buf, full_start, op_end);
-                cursor = op_end;
-                continue;
-            }
 
             let mut inner_ms: Vec<(usize, usize, bool)> = Vec::new();
             let mut scan = body_start;
@@ -2155,13 +2141,14 @@ fn rewrite_anchorlink(buf: &mut RewriteBuf) -> (usize, bool) {
                     pass_changed = true;
                     if scored {
                         anchor_strip_comment_only_lines_tail(&mut out);
-                        if !anchor_strip_preceding_indentation(&mut out) {
-                            let strip =
-                                anchor_trailing_nl_after_non_nl(out.cur.as_bytes(), None);
-                            if strip > 0 {
-                                let new_len = out.cur.len() - strip;
-                                out.truncate_to(new_len);
-                            }
+                        let strip = if !anchor_strip_preceding_indentation(&mut out) {
+                            anchor_trailing_nl_after_non_nl(out.cur.as_bytes(), None)
+                        } else {
+                            0
+                        };
+                        if strip > 0 {
+                            let new_len = out.cur.len() - strip;
+                            out.truncate_to(new_len);
                         }
                     }
                     let mut segments: Vec<(usize, usize)> =
@@ -2244,17 +2231,15 @@ fn rewrite_anchorlink(buf: &mut RewriteBuf) -> (usize, bool) {
                             seg_trail_range = (ts, se);
                             se = ts;
                             if sb == se {
-                                if seg_is_scored {
-                                    seg_trail_range = (se, se);
-                                } else if idx == 0 {
+                                if !seg_is_scored && idx == 0 {
                                     let prev = out.cur.as_bytes().last().copied();
                                     if prev.is_some_and(|b| {
                                         !matches!(b, b'\n' | b' ' | b'\t')
                                     }) {
                                         seg_lead_space = true;
                                     }
-                                    seg_trail_range = (se, se);
                                 }
+                                seg_trail_range = (se, se);
                             }
                         }
                         if seg_lead_space {
@@ -2783,10 +2768,7 @@ fn div_opener_closes_inline_span_or_size(
     if (flags[lb] & FLAG_PROT) != 0 {
         return false;
     }
-    let tag = &bytes[lb..attr_end];
-    let Some(body) = tag.strip_prefix(b"[[") else {
-        return false;
-    };
+    let body = &bytes[lb + 2..attr_end];
     if let Some(close_name) = body.strip_prefix(b"/") {
         if close_name.eq_ignore_ascii_case(b"span") {
             return find_ascii_ci(&bytes[..lb], b"[[span").is_some();
@@ -12588,5 +12570,65 @@ mod tests {
             super::WIKIDOT_EMAIL_PAIR_TOKEN_TOTAL_COMPUTATIONS.with(std::cell::Cell::get),
             1,
         );
+    }
+
+    #[test]
+    fn anchor_rewrite_helper_edges() {
+        assert_eq!(super::anchor_opener_at(b"[[a x]y]]", &[0; 9], 0), None);
+        assert_eq!(super::anchor_opener_at(b"[[a xyz", &[0; 7], 0), None);
+        assert_eq!(
+            super::anchor_find_close(b"[[/a]]", &[super::FLAG_PROT; 6], 0, 6),
+            None,
+        );
+        assert_eq!(
+            super::anchor_trailing_nl_after_non_nl(b"o\n\n\n", Some(2)),
+            0
+        );
+        for line in [
+            b"[[math]]".as_slice(),
+            b"[[math x]]".as_slice(),
+            b"[[html]]".as_slice(),
+            b"[[toc]]".as_slice(),
+            b"[[f<toc]]".as_slice(),
+            b"[[f>toc]]".as_slice(),
+            b"+ H".as_slice(),
+            b"> q".as_slice(),
+            b"----".as_slice(),
+            b"~~~~<".as_slice(),
+        ] {
+            let orig: Vec<usize> = (0..line.len()).collect();
+            let flags = vec![0; line.len()];
+            assert!(
+                super::anchor_line_starts_pre_block(line, &orig, &flags, 0, true),
+                "{line:?}",
+            );
+        }
+        let pre = super::RewriteBuf::new("+ H\n", vec![0; 4]);
+        assert_eq!(super::anchor_prev_pre_block_nl(&pre), Some(1));
+        assert!(!super::anchor_starts_scored_inline(b"[[a_ "));
+        assert!(super::anchor_buf_ends_list_line(b"  * "));
+        assert!(!super::div_opener_closes_inline_span_or_size(
+            b"[[span]]",
+            &[super::FLAG_PROT; 8],
+            0,
+            8,
+        ));
+        for src in [
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]]\n[[/a]]",
+            "[[a href=\"#1\"]] [[a href=\"#2\"]]i[[/a]][[/a]]",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a href=\"#3\"]]x [[a href=\"#4\"]]y[[/a]][[/a]]",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a href=\"#3\"]]s[[/a]]\n----\n[[/a]]\n\n[[/a]]",
+            "[[a_ href=\"#1\"]]o [[a_ href=\"#2\"]]i[[/a]][[/a]]\n\n\n[[html]]y[[/html]]",
+            "\n  [[a_ href=\"#1\"]]o [[a_ href=\"#2\"]]i[[/a]][[/a]]",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i [[a href=\"#3\"]]j[[/a]]\n----\n[[/a]]\n[[div]]\nz\n[[/div]][[/a]]",
+        ] {
+            let mut buf = super::RewriteBuf::new(src, vec![0; src.len()]);
+            let (_, changed) = super::rewrite_anchorlink(&mut buf);
+            assert!(changed, "{src}");
+        }
+        let p1_src = "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a href=\"#3\"]]s[[/a]] [[a href=\"#4\"]]u[[/a]][[/a]]";
+        let mut p1 = super::RewriteBuf::new(p1_src, vec![0; p1_src.len()]);
+        let (_, changed) = super::rewrite_anchorlink(&mut p1);
+        assert!(changed);
     }
 }

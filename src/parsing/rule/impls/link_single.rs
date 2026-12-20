@@ -742,16 +742,10 @@ impl<'t> WikidotEmailCensus<'t> {
                                 && i >= 2
                             {
                                 let prev = i - 2;
-                                if tokens[prev].span.end == token.span.start
-                                    && !self.deleted[prev]
-                                {
-                                    match tokens[prev].token {
-                                        Token::LineBreak => self.deleted[prev] = true,
-                                        Token::ParagraphBreak => {
-                                            self.demoted_break[prev] = true;
-                                        }
-                                        _ => {}
-                                    }
+                                if tokens[prev].token == Token::LineBreak {
+                                    self.deleted[prev] = true;
+                                } else {
+                                    self.demoted_break[prev] = true;
                                 }
                             }
                         }
@@ -4986,6 +4980,14 @@ mod tests {
             let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
             HtmlRender.render(&tree, &page_info, &settings).body
         };
+
+        // refcorr354-bc11 pins the email counter for double-at raw inside a table cell.
+        assert_eq!(
+            render("|| @@left @<inside>@ tail@@ || @@bar@@ ||\n\n[reader@example.org [[$r$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("41"),
+        );
 
         // refcorr354 bc04 (live capture): the angle raw nested in the
         // double-at span allocates its own token, so the claim is 7.

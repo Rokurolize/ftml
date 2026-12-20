@@ -150,10 +150,12 @@ pub fn render_list(
                         let mut index = 0;
                         let mut prev_was_aligned_image = false;
                         let mut prev_was_paragraph = false;
+                        let mut prev_was_break = false;
                         while index < elements.len() {
                             if ctx.layout().legacy()
                                 && render_scope_math_pair(ctx, elements, index)
                             {
+                                prev_was_break = false;
                                 index += 2;
                                 continue;
                             }
@@ -175,6 +177,22 @@ pub fn render_list(
                                     &elements[index..],
                                 );
                                 break;
+                            }
+                            if ctx.layout().legacy()
+                                && prev_was_break
+                                && let Element::Text(text) = element
+                            {
+                                let trimmed = text.trim_start_matches([' ', '\t']);
+                                if trimmed.is_empty() {
+                                    index += 1;
+                                    continue;
+                                }
+                                ctx.push_escaped_text(trimmed);
+                                prev_was_aligned_image = false;
+                                prev_was_paragraph = false;
+                                prev_was_break = false;
+                                index += 1;
+                                continue;
                             }
                             let nested_list = matches!(element, Element::List { .. });
                             let paragraph = matches!(
@@ -219,6 +237,10 @@ pub fn render_list(
                             }
                             prev_was_aligned_image = aligned_image;
                             prev_was_paragraph = paragraph;
+                            prev_was_break = matches!(
+                                element,
+                                Element::LineBreak | Element::LineBreaks(_)
+                            );
                             index += 1;
                         }
                     });

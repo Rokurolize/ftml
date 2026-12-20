@@ -93,6 +93,41 @@ pub(super) fn wikidot_explicit_list_ends_with_same_line_heading(
     last_line.starts_with('+')
 }
 
+pub(super) fn wikidot_explicit_list_ends_with_unterminated_deflist(
+    element: &Element<'_>,
+    list_source: &str,
+    after_close: &str,
+) -> bool {
+    if !after_close
+        .bytes()
+        .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+    {
+        return false;
+    }
+    let Element::List { items, .. } = element else {
+        return false;
+    };
+    let Some(ListItem::Elements { elements, .. }) = items.last() else {
+        return false;
+    };
+    if !matches!(
+        elements.iter().rev().find(|el| !el.is_whitespace()),
+        Some(Element::DefinitionList(_))
+    ) {
+        return false;
+    }
+    let lower = list_source.to_ascii_lowercase();
+    let Some(close_pos) = lower.rfind("[[/li]]") else {
+        return false;
+    };
+    let last_line = list_source[..close_pos]
+        .rsplit('\n')
+        .next()
+        .unwrap_or("")
+        .trim_matches([' ', '\t', '\r']);
+    last_line.starts_with(':') && last_line.contains(" : ")
+}
+
 struct ExplicitListContext<'a> {
     block_rule: &'a BlockRule,
     list_type: ListType,
@@ -3123,6 +3158,15 @@ fn emit_explicit_list_result<'r, 't>(
                         .inner()
                         .get(opener_start..list_end)
                         .unwrap_or(""),
+                )
+                && !wikidot_explicit_list_ends_with_unterminated_deflist(
+                    &output[0],
+                    parser
+                        .full_text()
+                        .inner()
+                        .get(opener_start..list_end)
+                        .unwrap_or(""),
+                    parser.full_text().inner().get(list_end..).unwrap_or(""),
                 )
                 && !wikidot_closer_on_native_list_item_line(
                     parser.full_text().inner(),

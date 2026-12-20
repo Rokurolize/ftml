@@ -1577,12 +1577,6 @@ fn demoted_row_split<'t>(
             }
         }
         let (marker_idx, marker_text_start, marker_fragment) = marker?;
-        if cell.elements[marker_idx..]
-            .iter()
-            .any(|element| !matches!(element, Element::Text(_)))
-        {
-            return None;
-        }
         let prefix_part = &marker_fragment[..pos - marker_text_start];
         let mut prefix: Vec<Element<'t>> = cell.elements[..marker_idx].to_vec();
         if !prefix_part.is_empty() {
@@ -1590,20 +1584,30 @@ fn demoted_row_split<'t>(
         }
         let mut content_elements: Vec<Element<'t>> = Vec::new();
         let mut acc = 0usize;
+        let mut in_content = false;
         for element in &cell.elements {
-            if let Element::Text(fragment) = element {
-                let span_start = acc;
-                acc += fragment.len();
-                if acc <= content_start {
-                    continue;
+            match element {
+                Element::Text(fragment) => {
+                    let span_start = acc;
+                    acc += fragment.len();
+                    if acc <= content_start {
+                        continue;
+                    }
+                    in_content = true;
+                    let piece = if span_start < content_start {
+                        &fragment[content_start - span_start..]
+                    } else {
+                        fragment.as_ref()
+                    };
+                    if !piece.is_empty() {
+                        content_elements
+                            .push(Element::Text(Cow::Owned(piece.to_owned())));
+                    }
                 }
-                let piece = if span_start < content_start {
-                    &fragment[content_start - span_start..]
-                } else {
-                    fragment.as_ref()
-                };
-                if !piece.is_empty() {
-                    content_elements.push(Element::Text(Cow::Owned(piece.to_owned())));
+                _ => {
+                    if in_content {
+                        content_elements.push(element.clone());
+                    }
                 }
             }
         }

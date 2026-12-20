@@ -790,14 +790,20 @@ fn post_core_has_blocked_brackets(post_core: &str) -> bool {
     let mut cursor = 0usize;
     while let Some(rel) = lower[cursor..].find("[[") {
         let pos = cursor + rel;
-        if lower[pos..].starts_with("[[/table]]") {
-            cursor = pos + 2;
-            continue;
-        }
-        if !lower[pos + 2..].contains("]]") {
+        let rest = &lower[pos + 2..];
+        let Some(close) = rest.find("]]") else {
             return false;
+        };
+        let name = rest[..close].trim_start_matches('/');
+        let name_end = name
+            .find(|ch: char| !ch.is_ascii_alphanumeric())
+            .unwrap_or(name.len());
+        if matches!(&name[..name_end], "table" | "row" | "cell" | "hcell")
+            && !lower[pos..].starts_with("[[/table]]")
+        {
+            return true;
         }
-        return true;
+        cursor = pos + 2 + close + 2;
     }
     false
 }

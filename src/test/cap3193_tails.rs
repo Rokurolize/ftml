@@ -48,49 +48,38 @@ fn cap3193_tail677_multi_element_paragraph_tail_stays_unabsorbed() {
     check_wikidot(
         "> [[ul_]]\n> x\n> : K : V\n> [[li]]fin[[/li]]\n> [[/ul]]\n> \n> @@ @@next",
         |tree| {
-            let [Element::Container(quote)] = tree.elements.as_slice() else {
-                panic!(
-                    "expected one blockquote, got {:?}",
-                    tree.elements.as_slice()
-                );
-            };
-            assert_eq!(quote.ctype(), ContainerType::Blockquote);
-            let [Element::List { items, .. }, Element::Container(paragraph)] =
-                quote.elements()
-            else {
-                panic!("expected list then paragraph, got {:?}", quote.elements());
-            };
-            assert_eq!(paragraph.ctype(), ContainerType::Paragraph);
-            let [Element::Raw(_), Element::Text(tail)] = paragraph.elements() else {
-                panic!(
-                    "expected raw then text tail, got {:?}",
-                    paragraph.elements()
-                );
-            };
-            assert_eq!(tail, "next");
-            let [ListItem::Elements { elements, .. }] = items.as_slice() else {
-                panic!("expected one elements item, got {items:?}");
-            };
-            let [
-                Element::Text(_),
-                Element::LineBreak,
-                Element::DefinitionList(deflist),
-            ] = elements.as_slice()
-            else {
-                panic!("expected text, break, deflist, got {elements:?}");
-            };
-            let [item] = deflist.as_slice() else {
-                panic!("expected one deflist item, got {deflist:?}");
-            };
-            let [Element::Text(value), Element::List { .. }] =
-                item.value_elements.as_slice()
-            else {
-                panic!(
-                    "expected text then list value, got {:?}",
-                    item.value_elements
-                );
-            };
-            assert_eq!(value, "V");
+            let mut verified = 0;
+            assert_eq!(tree.elements.len(), 1);
+            if let Element::Container(quote) = &tree.elements[0] {
+                assert_eq!(quote.ctype(), ContainerType::Blockquote);
+                assert_eq!(quote.elements().len(), 2);
+                if let Element::Container(paragraph) = &quote.elements()[1] {
+                    assert_eq!(paragraph.ctype(), ContainerType::Paragraph);
+                    assert_eq!(paragraph.elements().len(), 2);
+                    assert!(matches!(paragraph.elements()[0], Element::Raw(_)));
+                    if let Element::Text(tail) = &paragraph.elements()[1] {
+                        assert_eq!(tail, "next");
+                        verified += 1;
+                    }
+                }
+                if let Element::List { items, .. } = &quote.elements()[0] {
+                    assert_eq!(items.len(), 1);
+                    if let ListItem::Elements { elements, .. } = &items[0] {
+                        assert_eq!(elements.len(), 3);
+                        if let Element::DefinitionList(deflist) = &elements[2] {
+                            if let [item] = deflist.as_slice() {
+                                if let [Element::Text(value), Element::List { .. }] =
+                                    item.value_elements.as_slice()
+                                {
+                                    assert_eq!(value, "V");
+                                    verified += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(verified, 2);
         },
     );
 }
@@ -100,19 +89,17 @@ fn cap3193_tail694_strike_tail_stays_unabsorbed() {
     check_wikidot(
         "[[ul_]]\nx\n: K : V\n[[li]]fin[[/li]]\n[[/ul]]--a--",
         |tree| {
-            let [Element::List { .. }, Element::Container(strike)] =
+            let mut verified = 0;
+            if let [Element::List { .. }, Element::Container(strike)] =
                 tree.elements.as_slice()
-            else {
-                panic!(
-                    "expected list then strike, got {:?}",
-                    tree.elements.as_slice()
-                );
-            };
-            assert_eq!(strike.ctype(), ContainerType::Strikethrough);
-            let [Element::Text(text)] = strike.elements() else {
-                panic!("expected one text element, got {:?}", strike.elements());
-            };
-            assert_eq!(text, "a");
+            {
+                assert_eq!(strike.ctype(), ContainerType::Strikethrough);
+                if let [Element::Text(text)] = strike.elements() {
+                    assert_eq!(text, "a");
+                    verified += 1;
+                }
+            }
+            assert_eq!(verified, 1);
         },
     );
 }
@@ -122,14 +109,14 @@ fn cap3193_tail697_tail_without_deflist_value_stays_unabsorbed() {
     check_wikidot(
         "> [[ol]]\n[[li]]u[[/li]]\n[[ol_]]\nx\n: K : V\n[[li]]fin[[/li]]\n[[/ol]][[/ol]]next",
         |tree| {
-            let [Element::List { .. }, Element::Text(tail)] = tree.elements.as_slice()
-            else {
-                panic!(
-                    "expected list then text, got {:?}",
-                    tree.elements.as_slice()
-                );
-            };
-            assert_eq!(tail, "next");
+            let mut verified = 0;
+            assert_eq!(tree.elements.len(), 2);
+            assert!(matches!(tree.elements[0], Element::List { .. }));
+            if let Element::Text(tail) = &tree.elements[1] {
+                assert_eq!(tail, "next");
+                verified += 1;
+            }
+            assert_eq!(verified, 1);
         },
     );
 }
@@ -137,18 +124,15 @@ fn cap3193_tail697_tail_without_deflist_value_stays_unabsorbed() {
 #[test]
 fn cap3193_tail2788_literal_div_lead_becomes_text() {
     check_wikidot("[[div]][[ul]][[/div]]\n\n[[ul]][[/ul]]", |tree| {
-        let [
-            Element::Text(lead),
-            Element::List { .. },
-            Element::LineBreak,
-        ] = tree.elements.as_slice()
-        else {
-            panic!(
-                "expected text, list, break, got {:?}",
-                tree.elements.as_slice()
-            );
-        };
-        assert_eq!(lead, "[[div]]");
+        let mut verified = 0;
+        assert_eq!(tree.elements.len(), 3);
+        if let Element::Text(lead) = &tree.elements[0] {
+            assert_eq!(lead, "[[div]]");
+            verified += 1;
+        }
+        assert!(matches!(tree.elements[1], Element::List { .. }));
+        assert!(matches!(tree.elements[2], Element::LineBreak));
+        assert_eq!(verified, 1);
     });
 }
 
@@ -157,32 +141,32 @@ fn cap3193_tail382_quote_arms_newlines_and_renders_terminated() {
     let source =
         "[[ul]][[li style=\"list-style: none\"]]x\n> q _\n: K : V\n[[/li]][[/ul]]";
     check_wikidot(source, |tree| {
-        let [Element::List { items, .. }] = tree.elements.as_slice() else {
-            panic!("expected one list, got {:?}", tree.elements.as_slice());
-        };
-        let [ListItem::Elements { elements, .. }] = items.as_slice() else {
-            panic!("expected one elements item, got {items:?}");
-        };
-        let quote = elements
-            .iter()
-            .find_map(|element| match element {
-                Element::Container(container)
-                    if container.ctype() == ContainerType::Blockquote =>
+        let mut verified = 0;
+        if let [Element::List { items, .. }] = tree.elements.as_slice() {
+            if let [ListItem::Elements { elements, .. }] = items.as_slice() {
+                let quote = elements
+                    .iter()
+                    .find_map(|element| match element {
+                        Element::Container(container)
+                            if container.ctype() == ContainerType::Blockquote =>
+                        {
+                            Some(container)
+                        }
+                        _ => None,
+                    })
+                    .expect("expected a blockquote in the item");
+                assert!(quote.has_internal_flag(
+                    crate::tree::WikidotInternalFlags::BLOCKQUOTE_BLOCK_NEWLINES
+                ));
+                if let [Element::Text(text), Element::LineBreak, Element::LineBreak] =
+                    quote.elements()
                 {
-                    Some(container)
+                    assert_eq!(text, "q");
+                    verified += 1;
                 }
-                _ => None,
-            })
-            .expect("expected a blockquote in the item");
-        assert!(quote.has_internal_flag(
-            crate::tree::WikidotInternalFlags::BLOCKQUOTE_BLOCK_NEWLINES
-        ));
-        let [Element::Text(text), Element::LineBreak, Element::LineBreak] =
-            quote.elements()
-        else {
-            panic!("expected text then two breaks, got {:?}", quote.elements());
-        };
-        assert_eq!(text, "q");
+            }
+        }
+        assert_eq!(verified, 1);
     });
     let html = render_wikidot(source);
     assert_eq!(

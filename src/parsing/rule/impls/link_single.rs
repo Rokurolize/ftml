@@ -1234,9 +1234,7 @@ impl<'t> WikidotEmailCensus<'t> {
                         block_last_content,
                         block_outside_pair,
                     );
-                    if !block_standalone {
-                        paragraph_blocks += 1;
-                    }
+                    paragraph_blocks += usize::from(!block_standalone);
                     had_content_in_para = false;
                     block_first_content = None;
                     block_outside_pair = false;
@@ -1308,9 +1306,7 @@ impl<'t> WikidotEmailCensus<'t> {
                                     block_last_content,
                                     block_outside_pair,
                                 );
-                                if !block_standalone {
-                                    paragraph_blocks += 1;
-                                }
+                                paragraph_blocks += usize::from(!block_standalone);
                                 had_content_in_para = false;
                                 block_first_content = None;
                                 block_outside_pair = false;
@@ -1400,9 +1396,7 @@ impl<'t> WikidotEmailCensus<'t> {
                                 block_last_content,
                                 block_outside_pair,
                             );
-                            if !block_standalone {
-                                paragraph_blocks += 1;
-                            }
+                            paragraph_blocks += usize::from(!block_standalone);
                             had_content_in_para = false;
                             block_first_content = None;
                             block_outside_pair = false;
@@ -1506,9 +1500,7 @@ impl<'t> WikidotEmailCensus<'t> {
                                 block_last_content,
                                 block_outside_pair,
                             );
-                            if !block_standalone {
-                                paragraph_blocks += 1;
-                            }
+                            paragraph_blocks += usize::from(!block_standalone);
                             had_content_in_para = false;
                             block_first_content = None;
                             block_outside_pair = false;
@@ -1529,9 +1521,7 @@ impl<'t> WikidotEmailCensus<'t> {
                                 block_last_content,
                                 block_outside_pair,
                             );
-                            if !block_standalone {
-                                paragraph_blocks += 1;
-                            }
+                            paragraph_blocks += usize::from(!block_standalone);
                             had_content_in_para = false;
                             block_first_content = None;
                             block_outside_pair = false;

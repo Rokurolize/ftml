@@ -6381,12 +6381,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                     if next_is_para_break && !is_deflist {
                         self.block_boundary[line.start] = true;
                     }
-                    let prev_break_idx = idx
-                        .checked_sub(1)
-                        .and_then(|p| lines[item_lines[p]].break_idx);
-                    if let Some(b) = prev_break_idx {
-                        self.break_dead[b] = true;
-                    }
+                    self.break_dead[line.start - 1] = true;
                 }
                 Some(prev) => {
                     if depth > prev {

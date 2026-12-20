@@ -1055,8 +1055,7 @@ fn mask_raw_spans(source: &str) -> Option<String> {
         let end = bytes[content_start..]
             .windows(2)
             .position(|window| window == b"@@")
-            .map(|rel| content_start + rel + 2)
-            .unwrap_or(bytes.len());
+            .map_or(bytes.len(), |rel| content_start + rel + 2);
         for slot in &mut masked[start..end] {
             if slot.is_ascii() {
                 *slot = b' ';
@@ -1565,47 +1564,48 @@ fn demoted_row_split<'t>(
             return None;
         }
         let content_start = text.len() - content.len();
-        let mut marker = None;
+        let mut marker_idx = None;
         let mut text_index = 0usize;
         for (idx, element) in cell.elements.iter().enumerate() {
             if let Element::Text(fragment) = element {
                 if pos >= text_index && pos < text_index + fragment.len() {
-                    marker = Some((idx, text_index, fragment));
+                    marker_idx = Some(idx);
                     break;
                 }
                 text_index += fragment.len();
             }
         }
-        let (marker_idx, marker_text_start, marker_fragment) = marker?;
-        let prefix_part = &marker_fragment[..pos - marker_text_start];
-        let mut prefix: Vec<Element<'t>> = cell.elements[..marker_idx].to_vec();
-        if !prefix_part.is_empty() {
-            prefix.push(Element::Text(Cow::Owned(prefix_part.to_owned())));
-        }
+        let marker_idx = marker_idx?;
+        let mut prefix: Vec<Element<'t>> = Vec::new();
         let mut content_elements: Vec<Element<'t>> = Vec::new();
         let mut acc = 0usize;
         let mut in_content = false;
-        for element in &cell.elements {
+        for (idx, element) in cell.elements.iter().enumerate() {
             match element {
                 Element::Text(fragment) => {
                     let span_start = acc;
                     acc += fragment.len();
-                    if acc <= content_start {
-                        continue;
+                    if idx < marker_idx || span_start < pos {
+                        let take = (pos - span_start).min(fragment.len());
+                        if take > 0 {
+                            prefix.push(Element::Text(Cow::Owned(
+                                fragment[..take].to_owned(),
+                            )));
+                        }
                     }
-                    in_content = true;
-                    let piece = if span_start < content_start {
-                        &fragment[content_start - span_start..]
-                    } else {
-                        fragment.as_ref()
-                    };
-                    if !piece.is_empty() {
-                        content_elements
-                            .push(Element::Text(Cow::Owned(piece.to_owned())));
+                    if acc > content_start {
+                        in_content = true;
+                        let piece = &fragment[content_start.saturating_sub(span_start)..];
+                        if !piece.is_empty() {
+                            content_elements
+                                .push(Element::Text(Cow::Owned(piece.to_owned())));
+                        }
                     }
                 }
                 _ => {
-                    if in_content {
+                    if idx < marker_idx {
+                        prefix.push(element.clone());
+                    } else if in_content {
                         content_elements.push(element.clone());
                     }
                 }

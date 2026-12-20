@@ -612,6 +612,24 @@ fn dash_flatten_span_close_guard_witness_does_not_panic() {
     );
 }
 
+#[test]
+fn truncate_strike_deep_span_close_guard_witness_does_not_panic() {
+    let source = "[[/span]]--//--//[[html]]--[[/span]]0//";
+    for layout in [Layout::Wikidot, Layout::Wikijump] {
+        let (_, html, text) = render_parts(source, layout);
+        assert!(
+            !html.contains('\u{fffd}') && !text.contains('\u{fffd}'),
+            "replacement marker leaked in {layout:?}: html={html:?} text={text:?}",
+        );
+        assert!(
+            !html.contains('\u{2}') && !text.contains('\u{2}'),
+            "segment guard leaked in {layout:?}: html={html:?} text={text:?}",
+        );
+    }
+    let (_, html, _) = render_parts(source, Layout::Wikidot);
+    assert_eq!(html, "<p>[[/span]][[html]]&#8212;[[/span]]0//</p>");
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(192))]
 

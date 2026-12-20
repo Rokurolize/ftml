@@ -195,6 +195,7 @@ impl<'t> Bibliography<'t> {
             .insert(position, (Cow::Borrowed(RESIDUAL_LABEL), elements));
     }
 
+    #[cfg(any(feature = "html", test))]
     pub(crate) fn wikidot_block_open_elements(&self) -> &[Element<'t>] {
         &self.wikidot_block_open_elements
     }
@@ -296,6 +297,7 @@ impl<'t> Bibliography<'t> {
         self.wikidot_empty_title = value;
     }
 
+    #[cfg(any(feature = "html", test))]
     pub(crate) fn wikidot_empty_title(&self) -> bool {
         self.wikidot_empty_title
     }

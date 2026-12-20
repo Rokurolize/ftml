@@ -508,7 +508,7 @@ fn live_backed_mailto_variants_split_the_label_at_the_pipe() {
 }
 
 #[test]
-fn uppercase_opaque_scheme_triple_links_omit_newpage_unless_starred_or_spaced() {
+fn uppercase_opaque_scheme_triple_links_carry_newpage_like_missing_pages() {
     for (case_id, source, expected) in [
         (
             "mailto-upper",

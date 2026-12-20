@@ -17,13 +17,9 @@ and runs local differential comparison against:
 from __future__ import annotations
 
 import argparse
-import html as html_lib
 import itertools
 import json
-import os
-import re
 import subprocess
-import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any

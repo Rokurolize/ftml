@@ -8,7 +8,7 @@ from select_verification_checks import ROOT, load_manifest, read_paths, select
 
 def run(label, command):
     print(f"=== verification {label}", flush=True)
-    result = subprocess.run(command, cwd=ROOT)
+    result = subprocess.run(command, cwd=ROOT, check=False)
     if result.returncode:
         print(f"verification {label} failed: exit {result.returncode}", file=sys.stderr)
     return result.returncode

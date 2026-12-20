@@ -22,6 +22,7 @@ use crate::data::{KarmaLevel, PageInfo, UserInfo};
 use crate::render::messages;
 use crate::settings::WikitextSettings;
 use crate::tree::{FileSource, ImageSize, LinkLabel, LinkLocation, Module};
+#[cfg(any(feature = "html", test))]
 use crate::url::BuildSiteUrl;
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
@@ -403,6 +404,7 @@ impl Handle {
         self.post_html_bytes(info, html.as_bytes())
     }
 
+    #[cfg(any(feature = "html", test))]
     pub(crate) fn post_html_wikidot(
         &self,
         info: &PageInfo,
@@ -456,6 +458,7 @@ impl Handle {
     }
 }
 
+#[cfg(any(feature = "html", test))]
 impl BuildSiteUrl for Handle {
     fn build_url(&self, site: &str, path: &str, extra: Option<&str>) -> String {
         let extra = extra.unwrap_or("");

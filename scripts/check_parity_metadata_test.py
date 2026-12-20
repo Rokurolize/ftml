@@ -1,5 +1,4 @@
 import copy
-import json
 import unittest
 
 from scripts import wikidot_parity as parity
@@ -7,7 +6,6 @@ from scripts.check_parity_metadata import (
     ATTRIBUTION_SCHEMA,
     ROOT,
     check_repository,
-    load_json,
     needs_wikijump,
     validate_attribution,
     validate_feature_contracts,

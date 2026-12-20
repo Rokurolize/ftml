@@ -63,7 +63,7 @@ Do not narrow the alphabet to hide a class. When a class is fixed, delete its li
 | `src/preproc/typography.rs`: `substitute_wikidot_deferring_conditionals`, `conditional_deferral_spans` | via the harness's preprocess-path pass |
 | `src/parsing/rule/impls/double_angle.rs` (`<<` fallback under the Wikidot layout), `src/parsing/paragraph/mod.rs` (trailing-seam placement) | end-to-end layer only |
 
-Not exercised: `collect_dash_edits`, `range_crosses_seam` in `seam.rs` (dash path only), `native_seam_edits`, `resolve_bound_suppressions`.
+Not exercised: `collect_dash_edits`, `range_crosses_seam` (defined in `src/preproc/mod.rs`, dash path only), `native_seam_edits`, `resolve_bound_suppressions`.
 
 **Sync commit: `795781a58`** (`seam.rs`, `typography.rs`, `delayed.rs` and `seam_equivalence.rs`, including the #775 left-edge deferral and run expansion).
 

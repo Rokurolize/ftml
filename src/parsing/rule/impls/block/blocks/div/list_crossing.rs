@@ -951,9 +951,22 @@ where
                             if name.eq_ignore_ascii_case("cell")
                                 || name.eq_ignore_ascii_case("hcell") =>
                         {
-                            return Ok(None);
+                            return Ok(
+                                (scored && tail.len() == prefix_len).then_some(tail)
+                            );
                         }
-                        _ => break,
+                        _ => {
+                            let closable =
+                                close_name.is_some() && !scan.at_body_end_boundary();
+                            closable.then(|| {
+                                let closer_start = scan.current().span.start;
+                                let closer_end = close_probe.current().span.start;
+                                let raw_closer = &source[closer_start..closer_end];
+                                tail.push(Element::Text(Cow::Borrowed(raw_closer)));
+                                scan.update(&close_probe);
+                            });
+                            progressed = closable;
+                        }
                     }
                 }
                 _ => {
@@ -1023,7 +1036,7 @@ where
                         if name.eq_ignore_ascii_case("cell")
                             || name.eq_ignore_ascii_case("hcell") =>
                     {
-                        return Ok(None);
+                        return Ok((scored && remainder.is_empty()).then_some(tail));
                     }
                     _ => {
                         let before = scan.current().span.start;

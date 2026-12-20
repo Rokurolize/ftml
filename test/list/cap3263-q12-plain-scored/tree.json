@@ -1,0 +1,43 @@
+{
+  "elements": [
+    {
+      "element": "list",
+      "data": {
+        "type": "bullet",
+        "attributes": {},
+        "items": [
+          {
+            "item-type": "elements",
+            "attributes": {},
+            "elements": [
+              {
+                "element": "text",
+                "data": "next"
+              },
+              {
+                "element": "definition-list",
+                "data": [
+                  {
+                    "key_string": "a",
+                    "key": [
+                      {
+                        "element": "text",
+                        "data": "a"
+                      }
+                    ],
+                    "value": [
+                      {
+                        "element": "text",
+                        "data": "b"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

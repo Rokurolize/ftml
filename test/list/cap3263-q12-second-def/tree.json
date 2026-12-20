@@ -1,0 +1,97 @@
+{
+  "elements": [
+    {
+      "element": "list",
+      "data": {
+        "type": "bullet",
+        "attributes": {},
+        "items": [
+          {
+            "item-type": "elements",
+            "attributes": {
+              "style": "list-style: none"
+            },
+            "elements": [
+              {
+                "element": "text",
+                "data": "x"
+              },
+              {
+                "element": "container",
+                "data": {
+                  "type": "blockquote",
+                  "attributes": {},
+                  "elements": [
+                    {
+                      "element": "container",
+                      "data": {
+                        "type": "paragraph",
+                        "attributes": {},
+                        "elements": [
+                          {
+                            "element": "text",
+                            "data": "q"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "element": "definition-list",
+                "data": [
+                  {
+                    "key_string": "term",
+                    "key": [
+                      {
+                        "element": "text",
+                        "data": "term"
+                      }
+                    ],
+                    "value": [
+                      {
+                        "element": "text",
+                        "data": "desc"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "item-type": "elements",
+            "attributes": {},
+            "elements": [
+              {
+                "element": "text",
+                "data": "next"
+              },
+              {
+                "element": "definition-list",
+                "data": [
+                  {
+                    "key_string": "a",
+                    "key": [
+                      {
+                        "element": "text",
+                        "data": "a"
+                      }
+                    ],
+                    "value": [
+                      {
+                        "element": "text",
+                        "data": "b"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -345,6 +345,67 @@ pub(crate) fn wikidot_li_body_crosses_deflist(body: &str) -> bool {
     false
 }
 
+fn wikidot_tag_boundary(bytes: &[u8], pos: usize) -> bool {
+    matches!(
+        bytes.get(pos),
+        Some(b']' | b' ' | b'\t' | b'\r' | b'\n' | b'_')
+    )
+}
+
+fn wikidot_collect_top_li_bodies(list_source: &str) -> Vec<&str> {
+    let mut bodies = Vec::new();
+    let Some(open_end) = list_source.find("]]").map(|idx| idx + 2) else {
+        return bodies;
+    };
+    let lower = list_source.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut pos = open_end;
+    let mut list_depth = 0usize;
+    let mut li_body_start: Option<usize> = None;
+    while let Some(rel) = lower[pos..].find("[[") {
+        let start = pos + rel;
+        let rest = &lower[start..];
+        if rest.starts_with("[[/ul]]") || rest.starts_with("[[/ol]]") {
+            if list_depth == 0 {
+                break;
+            }
+            list_depth -= 1;
+            pos = start + 7;
+        } else if (rest.starts_with("[[ul") || rest.starts_with("[[ol"))
+            && wikidot_tag_boundary(bytes, start + 4)
+        {
+            list_depth += 1;
+            pos = start + 4;
+        } else if list_depth == 0
+            && rest.starts_with("[[li")
+            && wikidot_tag_boundary(bytes, start + 4)
+        {
+            if let Some(head_end) = rest.find("]]").map(|idx| start + idx + 2) {
+                if li_body_start.is_none() {
+                    li_body_start = Some(head_end);
+                }
+                pos = head_end;
+            } else {
+                break;
+            }
+        } else if list_depth == 0 && rest.starts_with("[[/li]]") {
+            if let Some(body_start) = li_body_start.take() {
+                bodies.push(&list_source[body_start..start]);
+            }
+            pos = start + 7;
+        } else {
+            pos = start + 2;
+        }
+    }
+    bodies
+}
+
+fn wikidot_li_body_ends_on_defline(body: &str) -> bool {
+    let last_line = body.rsplit('\n').next().unwrap_or("");
+    let trimmed = last_line.trim_matches([' ', '\t', '\r']);
+    trimmed.starts_with(':') && trimmed.contains(" : ")
+}
+
 pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
     items: &mut [ListItem<'t>],
     list_source: &str,
@@ -401,6 +462,22 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
     if !should_neutralize {
         return;
     }
+    let explicit_bodies = wikidot_collect_top_li_bodies(list_source);
+    let explicit_item_count = items
+        .iter()
+        .filter(|item| {
+            matches!(
+                item,
+                ListItem::Elements { attributes, .. }
+                    if !attributes
+                        .get()
+                        .get("style")
+                        .is_some_and(|style| style.starts_with("list-style: none"))
+            )
+        })
+        .count();
+    let explicit_aligned = explicit_bodies.len() == explicit_item_count;
+    let mut next_explicit_idx = 0usize;
     for item in items.iter_mut() {
         let ListItem::Elements {
             elements,
@@ -413,6 +490,13 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
             .get()
             .get("style")
             .is_some_and(|style| style.starts_with("list-style: none"));
+        let explicit_idx = if loose_none_item {
+            None
+        } else {
+            let idx = next_explicit_idx;
+            next_explicit_idx += 1;
+            Some(idx)
+        };
         let trailing_idx = elements.iter().rposition(|el| !el.is_whitespace());
         let Some(dl_idx) = trailing_idx else {
             continue;
@@ -431,13 +515,27 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
                         Element::Container(c) if c.ctype() == ContainerType::Blockquote
                     )
             });
-        if !loose_none_item && !preceded_by_block {
+        let boundary_item = loose_none_item || preceded_by_block;
+        let unterminated_explicit_item = !boundary_item
+            && after_is_padding
+            && explicit_aligned
+            && explicit_idx.is_some_and(|idx| {
+                wikidot_li_body_ends_on_defline(explicit_bodies[idx])
+                    && !explicit_bodies[idx + 1..]
+                        .iter()
+                        .any(|body| wikidot_li_body_crosses_deflist(body))
+            });
+        if !boundary_item && !unterminated_explicit_item {
             continue;
         }
-        if subsequent_li_crossed {
+        if boundary_item && subsequent_li_crossed {
             continue;
         }
-        let def_groups = wikidot_defline_groups(list_source);
+        let def_groups = if boundary_item {
+            wikidot_defline_groups(list_source)
+        } else {
+            Vec::new()
+        };
         let mut out = Vec::with_capacity(elements.len() + 4);
         for (idx, el) in elements.drain(..).enumerate() {
             if idx == dl_idx
@@ -1342,5 +1440,101 @@ pub(super) fn apply_wikidot_scored_trailing_unwrap(
                 unwrap_wikidot_scored_li_paragraphs(elements);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod scored_deflist_tests {
+    use super::*;
+    use crate::tree::DefinitionListItem;
+
+    fn dl_item(key: &'static str, val: &'static str) -> DefinitionListItem<'static> {
+        DefinitionListItem {
+            key_string: Cow::Borrowed(key),
+            key_elements: vec![text!(key)],
+            value_elements: vec![text!(val)],
+        }
+    }
+
+    #[test]
+    fn collect_top_li_bodies_tracks_nesting_and_malformed_tags() {
+        assert!(wikidot_collect_top_li_bodies("[[ul_").is_empty());
+        assert_eq!(
+            wikidot_collect_top_li_bodies(
+                "[[ul_]]\n[[li]]a\n[[ul]]\n[[li]]i[[/li]]\n[[/ul]]\n: x : y[[/li]]\n[[li]]b[[/li]]\n[[/ul]]\n"
+            ),
+            vec!["a\n[[ul]]\n[[li]]i[[/li]]\n[[/ul]]\n: x : y", "b"]
+        );
+        assert!(wikidot_collect_top_li_bodies("[[ul_]]\n[[li x").is_empty());
+        assert_eq!(
+            wikidot_collect_top_li_bodies("[[ul_]]\n[[x]][[li]]ok[[/li]]\n[[/ul]]"),
+            vec!["ok"]
+        );
+        assert_eq!(
+            wikidot_collect_top_li_bodies("[[ul_]]\n[[li]]a[[li]]b[[/li]]\n[[/ul]]"),
+            vec!["a[[li]]b"]
+        );
+        assert!(wikidot_collect_top_li_bodies("[[ul_]]\n[[/li]]\n[[/ul]]").is_empty());
+    }
+
+    #[test]
+    fn li_body_ends_on_defline_shapes() {
+        assert!(wikidot_li_body_ends_on_defline("next\n: a : b"));
+        assert!(wikidot_li_body_ends_on_defline("next\n: a : b  \r"));
+        assert!(!wikidot_li_body_ends_on_defline("next\n: a : b\n"));
+        assert!(!wikidot_li_body_ends_on_defline("next\nplain"));
+    }
+
+    #[test]
+    fn neutralize_unterminated_explicit_item_shapes() {
+        let mut items = vec![
+            ListItem::Elements {
+                elements: vec![
+                    text!("next"),
+                    Element::LineBreak,
+                    Element::DefinitionList(vec![dl_item("a", "b")]),
+                ],
+                attributes: AttributeMap::new(),
+            },
+            ListItem::Elements {
+                elements: vec![text!("tail")],
+                attributes: AttributeMap::new(),
+            },
+        ];
+        neutralize_wikidot_scored_block_boundary_deflist(
+            &mut items,
+            "[[ul_]]\n[[li]]next\n: a : b[[/li]]\n[[li]]tail[[/li]]\n[[/ul]]",
+            "\n",
+        );
+        assert!(matches!(
+            &items[0],
+            ListItem::Elements { elements, .. }
+                if !elements.iter().any(|el| matches!(el, Element::DefinitionList(_)))
+        ));
+
+        let mut crossed = vec![
+            ListItem::Elements {
+                elements: vec![
+                    text!("a"),
+                    Element::LineBreak,
+                    Element::DefinitionList(vec![dl_item("x", "y")]),
+                ],
+                attributes: AttributeMap::new(),
+            },
+            ListItem::Elements {
+                elements: vec![text!("b")],
+                attributes: AttributeMap::new(),
+            },
+        ];
+        neutralize_wikidot_scored_block_boundary_deflist(
+            &mut crossed,
+            "[[ul_]]\n[[li]]a\n: x : y[[/li]]\n[[li]]b\n[[/li]]\n[[/ul]]",
+            "\n",
+        );
+        assert!(matches!(
+            &crossed[0],
+            ListItem::Elements { elements, .. }
+                if elements.iter().any(|el| matches!(el, Element::DefinitionList(_)))
+        ));
     }
 }

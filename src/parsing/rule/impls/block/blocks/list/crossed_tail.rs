@@ -881,7 +881,7 @@ pub(super) fn wikidot_explicit_list_ends_with_simple_table(
         return matches!(
             elements.last(),
             Some(Element::Table(table)) if table.table_type == TableType::Simple
-        ) || matches!(elements.last(), Some(Element::DefinitionList(_)));
+        );
     }
     if items.len() == 1
         && elements.len() == 1

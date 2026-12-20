@@ -351,6 +351,7 @@ mod anchor;
 mod bibcite;
 mod bibliography;
 pub(crate) use bibliography::wikidot_split_tail_bibitems;
+pub(crate) use list::wikidot_li_body_crosses_deflist;
 mod blockquote;
 mod bold;
 mod button;

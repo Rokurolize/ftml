@@ -527,6 +527,7 @@ fn split_wikidot_crossed_deflist_items(items: &mut Vec<ListItem<'_>>, source: &s
     if !bearer_ok {
         return;
     }
+    drop_wikidot_crossed_bearer_pre_deflist_breaks(source, bearer_elements);
     let (crossed_elements, crossed_attributes) = match &mut crossed_slice[0] {
         ListItem::SubList { element } => {
             let Element::List { .. } = &**element else {
@@ -553,6 +554,7 @@ fn split_wikidot_crossed_deflist_items(items: &mut Vec<ListItem<'_>>, source: &s
     }
     wikidot_redistribute_crossed_breaks(source, crossed_elements, &mut tail);
     wikidot_wrap_crossed_tail_paragraphs(source, crossed_elements, &mut tail);
+    unwrap_wikidot_crossed_tail_div(source, crossed_elements, &mut tail);
     let head_item = ListItem::Elements {
         elements: std::mem::take(crossed_elements),
         attributes: crossed_attributes.clone(),
@@ -561,6 +563,92 @@ fn split_wikidot_crossed_deflist_items(items: &mut Vec<ListItem<'_>>, source: &s
     debug_assert!(pushed);
     bearer_elements.extend(tail);
     items.truncate(1);
+}
+
+fn drop_wikidot_crossed_bearer_pre_deflist_breaks(
+    source: &str,
+    bearer_elements: &mut Vec<Element<'_>>,
+) {
+    let deflist_index = bearer_elements.len() - 1;
+    let mut scan = deflist_index;
+    while scan > 0 {
+        let element = &bearer_elements[scan - 1];
+        if element.is_whitespace()
+            || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        {
+            scan -= 1;
+        } else {
+            break;
+        }
+    }
+    let Some(previous) = bearer_elements.get(scan.wrapping_sub(1)) else {
+        return;
+    };
+    let Some(previous_end) = wikidot_crossed_element_end(source, previous, 0) else {
+        return;
+    };
+    let mut deflist_line_start = None;
+    let mut cursor = previous_end;
+    for line in source[previous_end..].split_inclusive('\n') {
+        let trimmed = line.trim_start_matches([' ', '\t']);
+        if trimmed.starts_with(':') && trimmed.contains(" : ") {
+            deflist_line_start = Some(cursor);
+            break;
+        }
+        cursor += line.len();
+    }
+    let Some(deflist_line_start) = deflist_line_start else {
+        return;
+    };
+    let span = &source[previous_end..deflist_line_start];
+    if wikidot_blank_line_span(span).is_none()
+        || span.lines().any(wikidot_line_ends_with_break_marker)
+    {
+        return;
+    }
+    bearer_elements.drain(scan..deflist_index);
+    bearer_elements.insert(scan, Element::Text(Cow::Borrowed("\n")));
+}
+
+fn unwrap_wikidot_crossed_tail_div(
+    source: &str,
+    head: &[Element<'_>],
+    tail: &mut Vec<Element<'_>>,
+) {
+    let Some(Element::Container(container)) = tail.first() else {
+        return;
+    };
+    if container.ctype() != ContainerType::Div {
+        return;
+    }
+    let Some(head_last) = head.iter().rev().find(|element| {
+        !element.is_whitespace()
+            && !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+    }) else {
+        return;
+    };
+    let Some(head_end) = wikidot_crossed_element_end(source, head_last, 0) else {
+        return;
+    };
+    let region = source[head_end..].to_ascii_lowercase();
+    let Some(div_start) = region.find("[[div").map(|rel| head_end + rel) else {
+        return;
+    };
+    if div_start == 0
+        || source.as_bytes()[div_start - 1] != b'\n'
+        || !wikidot_line_ends_with_break_marker(wikidot_crossed_tail_line(
+            source,
+            div_start - 1,
+        ))
+    {
+        return;
+    }
+    let Element::Container(container) = tail.remove(0) else {
+        return;
+    };
+    for (offset, child) in Vec::from(container).into_iter().enumerate() {
+        tail.insert(offset, child);
+    }
 }
 
 fn wikidot_crossed_text_source<'a>(element: &'a Element<'a>) -> Option<&'a str> {
@@ -687,7 +775,62 @@ fn wikidot_crossed_item_split(source: &str, elements: &[Element<'_>]) -> Option<
         seen_substantive = true;
         cluster_start = None;
     }
+    wikidot_crossed_item_first_line_split(source, elements)
+}
+
+fn wikidot_crossed_item_first_line_split(
+    source: &str,
+    elements: &[Element<'_>],
+) -> Option<usize> {
+    let mut seen_substantive = false;
+    let mut cluster_start: Option<usize> = None;
+    let mut search_after = 0usize;
+    let mut previous_end: Option<usize> = None;
+    for (index, element) in elements.iter().enumerate() {
+        if element.is_whitespace()
+            || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        {
+            if seen_substantive && cluster_start.is_none() {
+                cluster_start = Some(index);
+            }
+            continue;
+        }
+        if !element.paragraph_safe() {
+            return None;
+        }
+        let offset = wikidot_crossed_element_offset(source, element, search_after);
+        if seen_substantive && cluster_start.is_some() {
+            let start = offset?;
+            let end = previous_end?;
+            if end <= start && wikidot_gap_has_live_newline(source, end, start) {
+                return cluster_start;
+            }
+        }
+        if let Some(start) = offset {
+            search_after = start;
+        }
+        previous_end = wikidot_crossed_element_end(source, element, search_after);
+        seen_substantive = true;
+        cluster_start = None;
+    }
     None
+}
+
+fn wikidot_gap_has_live_newline(source: &str, from: usize, to: usize) -> bool {
+    let mut position = from;
+    while let Some(found) = source[position..to].find('\n') {
+        let newline = position + found;
+        let line_start = source[..newline].rfind('\n').map_or(0, |at| at + 1);
+        let line = source[line_start..newline].trim_end_matches('\r');
+        let break_marker = line.len() >= 2
+            && line.ends_with('_')
+            && matches!(line.as_bytes()[line.len() - 2], b' ' | b'\t');
+        if !break_marker {
+            return true;
+        }
+        position = newline + 1;
+    }
+    false
 }
 
 fn wikidot_crossed_tail_chunk_terminated(
@@ -1016,7 +1159,12 @@ fn wikidot_wrap_crossed_tail_paragraphs<'t>(
     chunks.push((chunk_first, chunk_subs));
     for (chunk_index, (first, subs)) in chunks.iter().enumerate() {
         if chunk_index + 1 == chunks.len() {
-            continue;
+            let Some(&last) = subs.last() else {
+                continue;
+            };
+            if !wikidot_crossed_tail_blank_terminated(source, last.2) {
+                continue;
+            }
         }
         if let Some(range) = wikidot_crossed_chunk_wrap_range(source, tail, *first, subs)
         {
@@ -1035,6 +1183,15 @@ fn wikidot_wrap_crossed_tail_paragraphs<'t>(
             )),
         );
     }
+}
+
+fn wikidot_crossed_tail_blank_terminated(source: &str, end: usize) -> bool {
+    let rest = &source[end..];
+    let Some((_, blank_end)) = wikidot_blank_line_span(rest) else {
+        return false;
+    };
+    let after = rest[blank_end..].trim_start_matches([' ', '\t', '\r', '\n']);
+    after.len() >= 6 && after[..6].eq_ignore_ascii_case("[[/li]")
 }
 
 fn wikidot_crossed_chunk_wrap_range(
@@ -1067,24 +1224,100 @@ fn wikidot_crossed_chunk_wrap_range(
     Some((first, last.0))
 }
 
-fn absorb_wikidot_deflist_following_items(elements: &mut Vec<Element<'_>>) {
-    for element in elements.iter_mut() {
-        inline_scope::visit_children_mut(
-            element,
-            &mut absorb_wikidot_deflist_following_items,
-        );
-        if let Element::List {
-            ltype,
-            items,
-            wikidot_unclosed,
-            ..
-        } = element
-            && absorb_wikidot_deflist_items(items)
-            && *ltype == ListType::Bullet
+fn absorb_wikidot_deflist_following_items(elements: &mut [Element<'_>], source: &str) {
+    let mut index = 0;
+    while index < elements.len() {
+        inline_scope::visit_children_mut(&mut elements[index], &mut |children| {
+            absorb_wikidot_deflist_following_items(children, source)
+        });
+        let absorbed = match &mut elements[index] {
+            Element::List { ltype, items, .. } => {
+                absorb_wikidot_deflist_items(items) && *ltype == ListType::Bullet
+            }
+            _ => false,
+        };
+        if absorbed
+            && !wikidot_absorbed_deflist_narr_crosses(source, &elements[index])
+            && let Element::List {
+                wikidot_unclosed, ..
+            } = &mut elements[index]
         {
             *wikidot_unclosed = true;
         }
+        index += 1;
     }
+}
+
+fn wikidot_absorbed_deflist_narr_crosses(source: &str, list: &Element<'_>) -> bool {
+    let Element::List { items, .. } = list else {
+        return false;
+    };
+    let Some(bearer) = items.iter().find(|item| {
+        let ListItem::Elements { elements, .. } = item else {
+            return false;
+        };
+        matches!(elements.last(), Some(Element::DefinitionList(_)))
+    }) else {
+        return false;
+    };
+    let ListItem::Elements { elements, .. } = bearer else {
+        return false;
+    };
+    let Some(Element::DefinitionList(deflist)) = elements.last() else {
+        return false;
+    };
+    let Some(deflist_item) = deflist.last() else {
+        return false;
+    };
+    let Some(Element::List { items: moved, .. }) = deflist_item.value_elements.last()
+    else {
+        return false;
+    };
+    let lower = source.to_ascii_lowercase();
+    moved
+        .iter()
+        .any(|item| wikidot_absorbed_item_body_crosses(source, &lower, item))
+}
+
+fn wikidot_absorbed_item_body_crosses(
+    source: &str,
+    lower: &str,
+    item: &ListItem<'_>,
+) -> bool {
+    let ListItem::Elements { elements, .. } = item else {
+        return false;
+    };
+    let Some(offset) = elements
+        .iter()
+        .find_map(|element| wikidot_crossed_element_offset(source, element, 0))
+    else {
+        return false;
+    };
+    let mut search_end = offset;
+    let opener = loop {
+        let Some(found) = lower[..search_end].rfind("[[li") else {
+            return false;
+        };
+        if matches!(
+            lower.as_bytes().get(found + 4),
+            Some(b']' | b' ' | b'\t' | b'_')
+        ) {
+            break found;
+        }
+        search_end = found;
+    };
+    let Some(body_start) = lower[opener..].find("]]").map(|rel| opener + rel + 2) else {
+        return false;
+    };
+    let Some(body_end) = lower[body_start..]
+        .find("[[/li]]")
+        .map(|rel| body_start + rel)
+    else {
+        return false;
+    };
+    rule::impls::block::blocks::wikidot_li_body_crosses_deflist(
+        &source[body_start..body_end],
+    )
 }
 
 fn absorb_wikidot_deflist_items(items: &mut Vec<ListItem<'_>>) -> bool {
@@ -1108,7 +1341,17 @@ fn absorb_wikidot_deflist_items(items: &mut Vec<ListItem<'_>>) -> bool {
     if bearer + 1 >= items.len() {
         return false;
     }
-    let moved: Vec<ListItem<'_>> = items.drain(bearer + 1..).collect();
+    let mut moved: Vec<ListItem<'_>> = items.drain(bearer + 1..).collect();
+    for item in moved.iter_mut() {
+        if let ListItem::Elements { elements, .. } = item {
+            while matches!(
+                elements.last(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            ) {
+                elements.pop();
+            }
+        }
+    }
     push_list_into_last_deflist(&mut items[bearer], moved)
 }
 
@@ -2399,7 +2642,10 @@ where
                     &mut elements,
                     tokenization.full_text().inner(),
                 );
-                absorb_wikidot_deflist_following_items(&mut elements);
+                absorb_wikidot_deflist_following_items(
+                    &mut elements,
+                    tokenization.full_text().inner(),
+                );
                 explicit_list_repair::split_crossed_quote_list(
                     &mut elements,
                     tokenization.full_text().inner(),
@@ -4908,7 +5154,7 @@ mod deflist_span_tests {
         ];
         assert_eq!(
             wikidot_crossed_item_split(no_blank, &no_blank_elements),
-            None
+            Some(1)
         );
         let glued: &'static str = "item [[div]]x[[/div]]\n\nmore";
         let glued_elements = vec![
@@ -5792,18 +6038,18 @@ mod deflist_span_tests {
             elements_item(vec![deflist_element()], true),
             elements_item(vec![Element::Text(Cow::Borrowed("fin"))], false),
         ])];
-        absorb_wikidot_deflist_following_items(&mut elements);
+        absorb_wikidot_deflist_following_items(&mut elements, "");
         assert_eq!(list_shape(&elements[0]), (1, true));
         let numbered = numbered_list_element(vec![
             elements_item(vec![deflist_element()], true),
             elements_item(vec![Element::Text(Cow::Borrowed("fin"))], false),
         ]);
         let mut elements = vec![numbered];
-        absorb_wikidot_deflist_following_items(&mut elements);
+        absorb_wikidot_deflist_following_items(&mut elements, "");
         assert_eq!(list_shape(&elements[0]), (1, false));
         assert_eq!(list_shape(&Element::Text(Cow::Borrowed("x"))), (0, false));
         let mut plain = vec![Element::Text(Cow::Borrowed("x"))];
-        absorb_wikidot_deflist_following_items(&mut plain);
+        absorb_wikidot_deflist_following_items(&mut plain, "");
         assert_eq!(plain.len(), 1);
     }
 

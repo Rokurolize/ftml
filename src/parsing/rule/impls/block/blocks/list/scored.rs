@@ -317,20 +317,30 @@ fn wikidot_defline_groups(list_source: &str) -> Vec<usize> {
     groups
 }
 
-fn wikidot_li_body_crosses_blank_line(body: &str) -> bool {
-    let mut before = false;
-    let mut in_blank = false;
-    for line in body.split('\n') {
-        let trimmed = line.trim_matches([' ', '\t', '\r']);
-        if trimmed.is_empty() {
-            if before {
-                in_blank = true;
-            }
-        } else if in_blank {
-            return true;
-        } else {
-            before = true;
+pub(crate) fn wikidot_li_body_crosses_deflist(body: &str) -> bool {
+    let mut rest = body;
+    while let Some(nl) = rest.find('\n') {
+        if !rest[..nl].trim_matches([' ', '\t', '\r']).is_empty() {
+            break;
         }
+        rest = &rest[nl + 1..];
+    }
+    let mut pos = 0usize;
+    while let Some(nl) = rest[pos..].find('\n').map(|rel| pos + rel) {
+        let line = rest[pos..nl].trim_end_matches('\r');
+        let break_marker = line.len() >= 2
+            && line.ends_with('_')
+            && matches!(line.as_bytes()[line.len() - 2], b' ' | b'\t');
+        if !break_marker {
+            let after = &rest[nl + 1..];
+            if after.is_empty() {
+                return true;
+            }
+            if after.as_bytes()[0] != b'\n' && !after.starts_with(": ") {
+                return true;
+            }
+        }
+        pos = nl + 1;
     }
     false
 }
@@ -377,7 +387,7 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
                             .find("[[/li]]")
                             .map(|rel| body_start + rel)
                             .unwrap_or(lower.len());
-                        wikidot_li_body_crosses_blank_line(&rest[body_start..body_end])
+                        wikidot_li_body_crosses_deflist(&rest[body_start..body_end])
                     })
                     .unwrap_or(false);
                 break;

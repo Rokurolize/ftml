@@ -44,6 +44,7 @@ use self::crossed_tail::*;
 pub(crate) use self::parse::parse_wikidot_implicit_list_block;
 use self::parse::*;
 pub(crate) use self::row_tail::WikidotListRowTail;
+pub(crate) use self::scored::wikidot_li_body_crosses_deflist;
 use self::scored::*;
 
 pub const BLOCK_UL: BlockRule = BlockRule {

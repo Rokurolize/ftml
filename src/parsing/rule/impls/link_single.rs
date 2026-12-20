@@ -11754,19 +11754,13 @@ mod tests {
             .nth(1),
             Some("81"),
         );
-        // Reference probe token table: a quote run inside an
-        // unscored item body charges its blockquote pair and
-        // segment pair there, so the claim is token 11; this
-        // numbering charges item-body quote runs for scored pseudo
-        // items only, so the claim renders 8 until the unscored
-        // item zone accounting is reworked.
         assert_eq!(
             render(
                 "[[ol_]]\n[[li]]\n> q\n[[/li]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
             )
             .split('\u{fffd}')
             .nth(1),
-            Some("8"),
+            Some("11"),
         );
         // Reference probe token table: text before and after a
         // list whose scored pseudo item holds a quote run stays

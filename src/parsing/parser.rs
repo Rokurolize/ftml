@@ -3645,6 +3645,16 @@ impl<'r, 't> Parser<'r, 't> {
         true
     }
 
+    pub(crate) fn wikidot_borrowed_table_cell_closers_remaining(&self) -> usize {
+        self.shared
+            .store
+            .cursor
+            .borrow()
+            .boundary_ejection
+            .borrowed_table_cell_closers
+            .get()
+    }
+
     pub(crate) fn take_wikidot_borrowed_table_row_closer(&self) -> bool {
         let cache = self.shared.store.cursor.borrow();
         let state = &cache.boundary_ejection;

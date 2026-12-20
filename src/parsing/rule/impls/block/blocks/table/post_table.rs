@@ -782,41 +782,87 @@ pub(super) fn straddle_tail_surplus_closers(
 pub(super) struct TrailingGapTableEjection {
     pub(super) head_offset: usize,
     pub(super) post_text: Option<String>,
+    pub(super) post_tail: String,
+}
+
+fn post_core_has_blocked_brackets(post_core: &str) -> bool {
+    let lower = post_core.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("[[") {
+        let pos = cursor + rel;
+        if lower[pos..].starts_with("[[/table]]") {
+            cursor = pos + 2;
+            continue;
+        }
+        if !lower[pos + 2..].contains("]]") {
+            return false;
+        }
+        return true;
+    }
+    false
 }
 
 pub(super) fn trailing_gap_table_ejection(
     gap: &str,
     tail: &[Element<'_>],
 ) -> Option<TrailingGapTableEjection> {
-    let (pre_gap, post_tail) = split_nested_failed_table_trailing_gap(gap)?;
-    let head_offset = super::find_table_opener_in_cell(pre_gap)?;
     let table_index = tail
         .iter()
         .position(|element| matches!(element, Element::Table(_)))?;
     let before = concat_tail_text(&tail[..table_index])?;
-    if before.trim_matches(WIKIDOT_ROW_TRIM_CHARS)
-        != gap[..head_offset].trim_matches(WIKIDOT_ROW_TRIM_CHARS)
-    {
-        return None;
-    }
     let after = concat_tail_text(&tail[table_index + 1..])?;
-    if after.trim_matches(WIKIDOT_ROW_TRIM_CHARS)
-        != post_tail.trim_matches(WIKIDOT_ROW_TRIM_CHARS)
-    {
-        return None;
+    let after_trimmed = after.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let mut splits: Vec<(&str, &str)> = Vec::new();
+    if let Some(split) = split_nested_failed_table_trailing_gap(gap) {
+        splits.push(split);
     }
-    let post_core = strip_trailing_gap_closers(post_tail);
-    let post_text = if post_core.is_empty() {
-        None
-    } else if post_core.contains("[[") {
-        return None;
-    } else {
-        Some(post_core.to_owned())
-    };
-    Some(TrailingGapTableEjection {
-        head_offset,
-        post_text,
-    })
+    let lower = gap.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("[[/table]]") {
+        let pos = cursor + rel;
+        let split = (
+            &gap[..pos + "[[/table]]".len()],
+            &gap[pos + "[[/table]]".len()..],
+        );
+        if !splits.contains(&split) {
+            splits.push(split);
+        }
+        cursor = pos + 1;
+    }
+    for (pre_gap, post_tail) in splits {
+        let Some(head_offset) = super::find_table_opener_in_cell(pre_gap) else {
+            continue;
+        };
+        if before.trim_matches(WIKIDOT_ROW_TRIM_CHARS)
+            != gap[..head_offset].trim_matches(WIKIDOT_ROW_TRIM_CHARS)
+        {
+            continue;
+        }
+        let post_tail_trimmed = post_tail.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
+        if !post_tail_trimmed.to_ascii_lowercase().ends_with("[[/row]]") {
+            continue;
+        }
+        if after_trimmed != post_tail_trimmed
+            && (after_trimmed.is_empty() || !post_tail_trimmed.starts_with(after_trimmed))
+        {
+            continue;
+        }
+        let post_core = strip_trailing_gap_closers(post_tail);
+        if post_core_has_blocked_brackets(post_core) {
+            continue;
+        }
+        let post_text = if post_core.is_empty() {
+            None
+        } else {
+            Some(post_core.to_owned())
+        };
+        return Some(TrailingGapTableEjection {
+            head_offset,
+            post_text,
+            post_tail: post_tail_trimmed.to_owned(),
+        });
+    }
+    None
 }
 
 fn concat_tail_text(tail: &[Element<'_>]) -> Option<String> {

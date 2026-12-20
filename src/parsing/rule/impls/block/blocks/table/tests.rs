@@ -106,7 +106,7 @@ fn parse_cell_strips_whitespace_and_defaults_colspan() {
 fn splice_transfer_merge_evaluates_direct_sublist_item() {
     let page_info = PageInfo::dummy();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let source = "[[collapsible]][[table]][[row]][[cell]][[ul]][[li]]\n* [[div]]\n* [[/div]][[ul]][[ol]]a[[/li]][[/ol]][[/ul]][[/cell]]\n* [[/ul]][[/cell]][[/row]]\n[[/table]]";
+    let source = "[[collapsible]][[table]][[row]][[cell]][[ul]][[li]]\n* [[div]]\n* [[/div]][[ul]][[ol]]a[[/li]][[/ol]][[/ul]][[/cell]]\n* [[/ul]]\n[[/cell]][[/row]]\n[[/table]]";
     let mut input = str::to_owned(source);
     crate::preprocess_for_layout(&mut input, settings.layout);
     let tokenization = crate::tokenize(&input);

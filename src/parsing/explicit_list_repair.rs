@@ -122,15 +122,13 @@ pub(super) fn split_crossed_quote_list<'t>(
             .lines()
             .next()
             .is_some_and(|line| line.trim_end() == "> [[ol]]")
-        && source
-            .strip_suffix(tail.as_ref())
-            .is_some_and(|prefix| prefix.ends_with("[[/ul]][[/ol]]"))
         && let [ListItem::Elements { elements: item, .. }] = items.as_mut_slice()
         && let [
             Element::Text(_),
             Element::List {
+                ltype: nested_ltype,
                 items: nested_items,
-                wikidot_unclosed: true,
+                wikidot_unclosed: nested_unclosed,
                 ..
             },
         ] = item.as_mut_slice()
@@ -140,6 +138,14 @@ pub(super) fn split_crossed_quote_list<'t>(
                 ..
             },
         ] = nested_items.as_mut_slice()
+        && source.strip_suffix(tail.as_ref()).is_some_and(|prefix| {
+            prefix.ends_with(match nested_ltype {
+                ListType::Bullet => "[[/ul]][[/ol]]",
+                ListType::Numbered => "[[/ol]][[/ol]]",
+                _ => return false,
+            })
+        })
+        && (*nested_unclosed || matches!(nested_ltype, ListType::Numbered))
         && let Some(value) = absorbed_definition_value(nested_item)
     {
         value.insert(value.len() - 1, Element::Text(Cow::Borrowed("\n")));
@@ -150,15 +156,30 @@ pub(super) fn split_crossed_quote_list<'t>(
             Cow::Borrowed(WIKIDOT_LIST_OPEN_ITEM_NO_NEWLINE),
             Cow::Borrowed(""),
         );
-        nested_items.push(ListItem::Elements {
+        let tail_item = ListItem::Elements {
             attributes,
             elements: vec![Element::Text(tail.clone())],
-        });
+        };
+        let numbered_tail = matches!(nested_ltype, ListType::Numbered);
+        if !numbered_tail {
+            nested_items.push(tail_item.clone());
+        }
         let nested = item.pop().expect("nested list");
         *outer_unclosed = false;
         elements.truncate(1);
         elements.push(Element::Text(Cow::Borrowed("\n")));
         elements.push(nested);
+        if numbered_tail {
+            elements.push(Element::Text(Cow::Borrowed("\n")));
+            elements.push(Element::List {
+                ltype: ListType::Bullet,
+                attributes: AttributeMap::default(),
+                items: vec![tail_item],
+                wikidot_explicit_block: false,
+                wikidot_unclosed: true,
+                wikidot_marker_head_spawn: false,
+            });
+        }
     }
 }
 

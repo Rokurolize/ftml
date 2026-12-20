@@ -684,26 +684,33 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(
         return false;
     }
 
-    let inline = match tail {
+    let tail_elements: &[Element<'t>] = match tail {
         Element::Container(container)
             if container.ctype() == ContainerType::Paragraph =>
         {
-            match container.elements() {
-                [element] => element,
-                _ => return false,
-            }
+            container.elements()
         }
-        element => element,
+        element => std::slice::from_ref(element),
     };
-    let needs_separator = match inline {
-        Element::Text(text)
+    let needs_separator = match tail_elements {
+        [Element::Text(text)]
             if !text.trim().is_empty()
                 && !text.trim_matches([' ', '\t', '\r']).contains('\n') =>
         {
             false
         }
-        Element::Raw(_) | Element::Email(_) | Element::EmailDescribed { .. }
-            if absorbed =>
+        _
+            if absorbed
+                && tail_elements
+                    .iter()
+                    .any(|element| !matches!(element, Element::Text(text) if text.trim().is_empty()))
+                && (tail_elements.iter().all(|element| element.paragraph_safe())
+                    || matches!(tail_elements, [Element::List { .. }])
+                    || matches!(
+                        tail_elements,
+                        [Element::Container(container)]
+                            if matches!(container.ctype(), ContainerType::Header(_))
+                    )) =>
         {
             true
         }
@@ -717,7 +724,7 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(
         value.insert(list_index, Element::Text(Cow::Borrowed("\n")));
         value.push(Element::Text(Cow::Borrowed("\n")));
     }
-    value.push(inline.clone());
+    value.extend(tail_elements.iter().cloned());
     if needs_separator && in_blockquote {
         *wikidot_unclosed = false;
     }
@@ -789,7 +796,36 @@ fn drop_wikidot_deflist_span_trailing_break(elements: &mut Vec<Element<'_>>, tex
     if !wikidot_deflist_span_reaches_text_end(text, run_len, bearer - run_start) {
         return;
     }
+    if wikidot_deflist_span_item_has_text_separator(&elements[bearer]) {
+        return;
+    }
     elements.pop();
+}
+
+fn wikidot_deflist_span_item_has_text_separator(element: &Element<'_>) -> bool {
+    let Element::List { items, .. } = element else {
+        return false;
+    };
+    let Some(ListItem::Elements { elements, .. }) = items.last() else {
+        return false;
+    };
+    let mut index = elements.len();
+    while index > 0 && matches!(elements[index - 1], Element::LineBreak) {
+        index -= 1;
+    }
+    if index > 0 && matches!(elements[index - 1], Element::DefinitionList(_)) {
+        return elements[..index - 1].iter().any(|element| {
+            matches!(element, Element::Text(text) if text.chars().all(|c| c.is_whitespace()))
+        });
+    }
+    let mut tail = elements.len();
+    while tail > 0 && matches!(elements[tail - 1], Element::Text(_) | Element::LineBreak)
+    {
+        tail -= 1;
+    }
+    tail > 0
+        && matches!(elements[tail - 1], Element::List { .. })
+        && wikidot_deflist_span_item_has_text_separator(&elements[tail - 1])
 }
 
 fn wikidot_list_tail_spans_deflist(element: &Element<'_>) -> bool {
@@ -2758,6 +2794,7 @@ fn unwrap_wikidot_literal_div_lead_before_eof_list(
     if !(lower.starts_with("[[div]][[ul]]") || lower.starts_with("[[div]][[ol]]"))
         || !(lower.ends_with("[[/ul]]") || lower.ends_with("[[/ol]]"))
         || elements.len() < 2
+        || trimmed.lines().any(|line| line.trim().is_empty())
     {
         return;
     }

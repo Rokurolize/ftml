@@ -1993,11 +1993,13 @@ impl<'t> WikidotTokenNumbering<'t> {
         if flush_pending {
             if let Some(b) = prev_segment_break {
                 self.block_para[b] = true;
-            } else if flush_eof && ends_with_quote && trailing_real {
+            } else if flush_eof
+                && ends_with_quote
+                && trailing_real
+                && lines[zone_lines[run_end]].end > lines[zone_lines[run_end]].start
+            {
                 let last_line = &lines[zone_lines[run_end]];
-                if last_line.end > last_line.start {
-                    self.block_para[last_line.end - 1] = true;
-                }
+                self.block_para[last_line.end - 1] = true;
             }
         }
         ends_with_quote && trailing_real
@@ -7510,6 +7512,20 @@ mod tests {
             .split('\u{fffd}')
             .nth(1),
             Some("01"),
+        );
+        // Reference probe token table: a sibling list left
+        // unclosed (its inner uppercase list takes the only
+        // closer) blocks the trail run and the reference counts
+        // all three list pairs, so the claim is token 12; this
+        // numbering renders 11 until the unclosed-region
+        // accounting learns the missing token.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n[[/ol]]\n[[ul]]\n[[OL]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("11"),
         );
         // Reference probe token table: a quote run in a child list
         // inside an item leaves the claim's block unwrapped,

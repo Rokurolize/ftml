@@ -2949,6 +2949,17 @@ fn rewrite_heading_toc_for_anchor(buf: &mut RewriteBuf) -> usize {
     total
 }
 
+fn apply_no_para_event(stack: &mut Vec<bool>, event: u8) {
+    match event {
+        1 => stack.push(true),
+        3 => stack.push(false),
+        2 => {
+            stack.pop();
+        }
+        _ => {}
+    }
+}
+
 fn rewrite_div(buf: &mut RewriteBuf) -> usize {
     if find_ascii_ci(buf.cur.as_bytes(), b"[[div").is_none()
         || find_ascii_ci(buf.cur.as_bytes(), b"[[/div]]").is_none()
@@ -6588,14 +6599,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                     block_outside_pair = false;
                     run_list_events = 0;
                 }
-                match self.no_para_event[i] {
-                    1 => no_para_stack.push(true),
-                    3 => no_para_stack.push(false),
-                    2 => {
-                        no_para_stack.pop();
-                    }
-                    _ => {}
-                }
+                apply_no_para_event(&mut no_para_stack, self.no_para_event[i]);
                 had_content_on_line = true;
                 in_simple_table = false;
                 on_simple_table_line = false;
@@ -6604,14 +6608,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             }
             if self.block_boundary[i] {
                 if on_simple_table_line && self.no_para_event[i] != 0 {
-                    match self.no_para_event[i] {
-                        1 => no_para_stack.push(true),
-                        3 => no_para_stack.push(false),
-                        2 => {
-                            no_para_stack.pop();
-                        }
-                        _ => {}
-                    }
+                    apply_no_para_event(&mut no_para_stack, self.no_para_event[i]);
                     i += 1;
                     continue;
                 }
@@ -6638,14 +6635,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                 skip_current_para = false;
                 block_first_content = None;
                 block_outside_pair = false;
-                match self.no_para_event[i] {
-                    1 => no_para_stack.push(true),
-                    3 => no_para_stack.push(false),
-                    2 => {
-                        no_para_stack.pop();
-                    }
-                    _ => {}
-                }
+                apply_no_para_event(&mut no_para_stack, self.no_para_event[i]);
                 had_content_on_line = false;
                 in_simple_table = false;
                 on_simple_table_line = false;

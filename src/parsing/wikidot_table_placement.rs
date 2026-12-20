@@ -189,7 +189,8 @@ fn split_literal(
         return None;
     }
     let head = paragraph(head)?;
-    let head_lead = head.strip_prefix("[[table]]\n[[row]]\n[[cell]]")?;
+    let head = head.strip_prefix("[[table]]\n[[row]]\n[[cell]]")?;
+    let head_lead = Some(head).filter(|text| !text.contains('\n'))?;
     let tail = paragraph(tail)?;
     let outer_row = tail
         .strip_prefix("[[/cell]]\n[[/row]]\n")?

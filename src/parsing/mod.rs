@@ -629,18 +629,34 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(
     }
     let element_count = elements.len();
     let mut remaining = elements.iter_mut();
-    let Some((items, wikidot_unclosed)) = remaining.find_map(|element| match element {
-        Element::List {
+    let Some((value, absorbed, wikidot_unclosed)) = remaining.find_map(|element| {
+        let Element::List {
             items,
             wikidot_unclosed,
             ..
-        } if (*wikidot_unclosed
-            && items.last().is_some_and(wikidot_item_tail_spans_deflist))
-            || wikidot_list_tail_deflist_absorbed(items) =>
-        {
-            Some((items, wikidot_unclosed))
-        }
-        _ => None,
+        } = element
+        else {
+            return None;
+        };
+        let ListItem::Elements {
+            attributes,
+            elements,
+        } = items.last_mut()?
+        else {
+            return None;
+        };
+        let spans =
+            *wikidot_unclosed && wikidot_item_tail_spans_deflist(elements, attributes);
+        let value = match elements.last_mut() {
+            Some(Element::DefinitionList(deflist)) => {
+                deflist.last_mut().map(|item| &mut item.value_elements)
+            }
+            _ => None,
+        };
+        let absorbed = value
+            .as_ref()
+            .is_some_and(|value| matches!(value.last(), Some(Element::List { .. })));
+        (spans || absorbed).then_some((value, absorbed, wikidot_unclosed))
     }) else {
         return false;
     };
@@ -650,7 +666,6 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(
         [element] | [Element::LineBreak, element] => element,
         _ => return false,
     };
-    let absorbed = wikidot_list_tail_deflist_absorbed(items);
     if absorbed
         && !*wikidot_unclosed
         && matches!(tail, Element::Email(_) | Element::EmailDescribed { .. })
@@ -693,7 +708,7 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(
         }
         _ => return false,
     };
-    let Some(value) = wikidot_tail_definition_value(items) else {
+    let Some(value) = value else {
         return false;
     };
     if needs_separator {
@@ -707,30 +722,6 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(
     }
     elements.truncate(list_end);
     needs_separator && in_blockquote
-}
-
-fn wikidot_list_tail_deflist_absorbed(items: &[ListItem<'_>]) -> bool {
-    let Some(ListItem::Elements { elements, .. }) = items.last() else {
-        return false;
-    };
-    let Some(Element::DefinitionList(deflist)) = elements.last() else {
-        return false;
-    };
-    deflist.last().is_some_and(|item| {
-        matches!(item.value_elements.last(), Some(Element::List { .. }))
-    })
-}
-
-fn wikidot_tail_definition_value<'a, 't>(
-    items: &'a mut [ListItem<'t>],
-) -> Option<&'a mut Vec<Element<'t>>> {
-    let ListItem::Elements { elements, .. } = items.last_mut()? else {
-        return None;
-    };
-    let Element::DefinitionList(deflist) = elements.last_mut()? else {
-        return None;
-    };
-    Some(&mut deflist.last_mut()?.value_elements)
 }
 
 fn add_wikidot_midline_list_trailing_break(elements: &mut Vec<Element<'_>>, text: &str) {
@@ -804,17 +795,20 @@ fn wikidot_list_tail_spans_deflist(element: &Element<'_>) -> bool {
     let Element::List { items, .. } = element else {
         return false;
     };
-    items.last().is_some_and(wikidot_item_tail_spans_deflist)
-}
-
-fn wikidot_item_tail_spans_deflist(item: &ListItem<'_>) -> bool {
-    let ListItem::Elements {
+    let Some(ListItem::Elements {
         attributes,
         elements,
-    } = item
+    }) = items.last()
     else {
         return false;
     };
+    wikidot_item_tail_spans_deflist(elements, attributes)
+}
+
+fn wikidot_item_tail_spans_deflist(
+    elements: &[Element<'_>],
+    attributes: &AttributeMap<'_>,
+) -> bool {
     let mut index = elements.len();
     while index > 0 && matches!(elements[index - 1], Element::LineBreak) {
         index -= 1;

@@ -1562,9 +1562,6 @@ fn parse_wikidot_attribute_field<'t>(field: &CommentElidedText<'t>) -> Arguments
 
     let mut arguments = Arguments::new_case_sensitive();
     let trimmed_source = wikidot_trim_argument_fragment(source);
-    if !trimmed_source.is_empty() {
-        arguments.mark_source_present();
-    }
     if trimmed_source.starts_with('=') {
         arguments.mark_empty_key_present();
     }

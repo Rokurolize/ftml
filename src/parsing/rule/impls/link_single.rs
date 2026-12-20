@@ -1870,6 +1870,129 @@ fn rewrite_collapsible(buf: &mut RewriteBuf) -> usize {
     total
 }
 
+fn tabview_tag_end(bytes: &[u8], flags: &[u8], pos: usize, tag: &[u8]) -> Option<usize> {
+    let after = pos + tag.len();
+    if after + 2 > bytes.len()
+        || (flags[pos] & FLAG_PROT) != 0
+        || !bytes[pos..after].eq_ignore_ascii_case(tag)
+    {
+        return None;
+    }
+    if &bytes[after..after + 2] == b"]]" {
+        return Some(after + 2);
+    }
+    if !is_pcre_ws(bytes[after]) {
+        return None;
+    }
+    let rb = find_bytes(&bytes[after + 1..], b"]]")?;
+    Some(after + 1 + rb + 2)
+}
+
+fn tabview_opener_end(bytes: &[u8], flags: &[u8], pos: usize) -> Option<usize> {
+    tabview_tag_end(bytes, flags, pos, b"[[tabview")
+        .or_else(|| tabview_tag_end(bytes, flags, pos, b"[[tabs"))
+}
+
+fn tabview_closer_end(bytes: &[u8], flags: &[u8], pos: usize) -> Option<usize> {
+    if (flags.get(pos).copied().unwrap_or(FLAG_PROT) & FLAG_PROT) != 0 {
+        return None;
+    }
+    let len = if pos + 12 <= bytes.len()
+        && bytes[pos..pos + 12].eq_ignore_ascii_case(b"[[/tabview]]")
+    {
+        12
+    } else if pos + 9 <= bytes.len()
+        && bytes[pos..pos + 9].eq_ignore_ascii_case(b"[[/tabs]]")
+    {
+        9
+    } else {
+        return None;
+    };
+    let mut end = pos + len;
+    while end < bytes.len() && bytes[end] == b' ' {
+        end += 1;
+    }
+    Some(end)
+}
+
+fn tabview_match_at(
+    bytes: &[u8],
+    flags: &[u8],
+    pos: usize,
+) -> Option<(Vec<(usize, usize)>, usize)> {
+    let open_end = tabview_opener_end(bytes, flags, pos)?;
+    let mut tpos = open_end;
+    while tpos < bytes.len() && is_pcre_ws(bytes[tpos]) {
+        tpos += 1;
+    }
+    let mut tabs = Vec::new();
+    loop {
+        let tbody_start = tabview_tag_end(bytes, flags, tpos, b"[[tab")?;
+        let mut cscan = tbody_start;
+        let tbody_end = loop {
+            let crel = find_ascii_ci(&bytes[cscan..], b"[[/tab]]")?;
+            let cp = cscan + crel;
+            if (flags[cp] & FLAG_PROT) == 0 {
+                break cp;
+            }
+            cscan = cp + 1;
+        };
+        tabs.push((tbody_start, tbody_end));
+        tpos = tbody_end + 8;
+        while tpos < bytes.len() && is_pcre_ws(bytes[tpos]) {
+            tpos += 1;
+        }
+        if let Some(close_end) = tabview_closer_end(bytes, flags, tpos) {
+            return Some((tabs, close_end));
+        }
+    }
+}
+
+fn rewrite_tabview(buf: &mut RewriteBuf) -> usize {
+    if find_ascii_ci(buf.cur.as_bytes(), b"[[tabview").is_none()
+        && find_ascii_ci(buf.cur.as_bytes(), b"[[tabs").is_none()
+    {
+        return 0;
+    }
+    let mut total = 0usize;
+    loop {
+        let bytes = buf.cur.as_bytes();
+        let mut out = buf.empty_like(16);
+        let mut last = 0usize;
+        let mut pos = 0usize;
+        let mut changed = false;
+        while pos < bytes.len() {
+            let le = find_bytes(&bytes[pos..], b"\n").map_or(bytes.len(), |r| pos + r);
+            if let Some((tabs, close_end)) = tabview_match_at(bytes, &buf.flags, pos) {
+                out.push_slice(buf, last, pos);
+                out.push_boundary();
+                out.push_newlines(2);
+                for (blo, bhi) in &tabs {
+                    out.push_boundary();
+                    out.push_newlines(2);
+                    out.push_slice(buf, *blo, *bhi);
+                    out.push_newlines(2);
+                    out.push_boundary();
+                }
+                out.push_newlines(2);
+                out.push_boundary();
+                total += 4 + tabs.len();
+                last = close_end;
+                pos = close_end;
+                changed = true;
+                continue;
+            }
+            pos = le + usize::from(le < bytes.len());
+        }
+        if !changed {
+            break;
+        }
+        out.push_slice(buf, last, bytes.len());
+        *buf = out;
+    }
+    total
+}
+
 fn rewrite_note(buf: &mut RewriteBuf) -> usize {
     if find_ascii_ci(buf.cur.as_bytes(), b"[[note]]\n").is_none()
         || find_ascii_ci(buf.cur.as_bytes(), b"[[/note]]").is_none()
@@ -3225,6 +3348,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             || find_ascii_ci(src_bytes, b"[[bibliography").is_some()
             || find_ascii_ci(src_bytes, b"[[div").is_some()
             || find_ascii_ci(src_bytes, b"[[collapsible").is_some()
+            || find_ascii_ci(src_bytes, b"[[tab").is_some()
             || find_ascii_ci(src_bytes, b"[[note]]\n").is_some()
             || find_ascii_ci(src_bytes, b"[[table").is_some()
             || self.source.contains("[[=]]")
@@ -3255,6 +3379,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         pre_list_block_total += rewrite_div(&mut buf);
         pre_list_block_total += rewrite_divalign(&mut buf);
         pre_list_block_total += rewrite_collapsible(&mut buf);
+        pre_list_block_total += rewrite_tabview(&mut buf);
         pre_list_block_total += rewrite_note(&mut buf);
         pre_list_block_total += rewrite_tableadv(&mut buf);
         if pre_list_block_total == 0

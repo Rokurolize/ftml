@@ -144,6 +144,37 @@ class MergeLcovTest(unittest.TestCase):
             with self.subTest(bad=bad.name):
                 self.assertEqual(merge_lcov.main(["--output", str(out_lcov), str(bad)]), 1)
 
+    def test_cobertura_only_conversion_matches_full_merge(self):
+        repo_posix = self.dir.resolve().as_posix()
+        a = self.write(
+            "a.lcov",
+            f"SF:{repo_posix}/src/a.rs\nDA:1,2\nDA:2,0\nBRDA:2,0,0,-\nBRDA:2,0,1,1\nend_of_record\n",
+        )
+        b = self.write(
+            "b.lcov",
+            f"SF:{repo_posix}/src/b.rs\nDA:3,5\nend_of_record\n",
+        )
+        merged_lcov = self.dir / "merged.lcov"
+        direct_xml = self.dir / "direct.xml"
+        converted_xml = self.dir / "converted.xml"
+        self.assertEqual(merge_lcov.main([str(a)]), 1)
+        self.assertEqual(
+            merge_lcov.main(["--output", str(merged_lcov), "--cobertura-out", str(direct_xml), "--repo-root", str(self.dir), str(a), str(b)]),
+            0,
+        )
+        self.assertEqual(
+            merge_lcov.main(["--cobertura-out", str(converted_xml), "--repo-root", str(self.dir), str(merged_lcov)]),
+            0,
+        )
+        self.assertEqual(coverage_receipt.parse_cobertura(direct_xml), coverage_receipt.parse_cobertura(converted_xml))
+        direct_parsed = validate_coverage_report.parse_cobertura(direct_xml.read_text(encoding="utf-8"))
+        conv_parsed = validate_coverage_report.parse_cobertura(converted_xml.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(direct_parsed), sorted(conv_parsed))
+        for path in direct_parsed:
+            self.assertEqual(direct_parsed[path].lines_found, conv_parsed[path].lines_found)
+            self.assertEqual(direct_parsed[path].lines_hit, conv_parsed[path].lines_hit)
+            self.assertEqual(direct_parsed[path].branches_found, conv_parsed[path].branches_found)
+
     def test_codecov_enforce_step_fails_closed_on_non_success_states(self):
         script = extract_enforce_step_script(ROOT / ".github" / "workflows" / "codecov.yml")
         summary_file = self.dir / "summary.md"

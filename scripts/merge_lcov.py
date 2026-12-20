@@ -290,13 +290,16 @@ def format_cobertura(merged, repo_root):
     return "\n".join(out) + "\n"
 
 
-def merge_files(inputs, output, cobertura_out=None, repo_root=Path(".")):
+def merge_files(inputs, output=None, cobertura_out=None, repo_root=Path(".")):
+    if output is None and cobertura_out is None:
+        raise ValueError("at least one of --output or --cobertura-out is required")
     merged = {}
     for input_path in inputs:
         parse_and_merge_file(input_path, merged)
     if not merged:
         raise ValueError("no coverage records found across input files")
-    Path(output).write_text(format_lcov(merged), encoding="utf-8")
+    if output is not None:
+        Path(output).write_text(format_lcov(merged), encoding="utf-8")
     if cobertura_out is not None:
         Path(cobertura_out).write_text(format_cobertura(merged, repo_root), encoding="utf-8")
     return merged
@@ -304,11 +307,14 @@ def merge_files(inputs, output, cobertura_out=None, repo_root=Path(".")):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Merge shard LCOV reports and optionally emit Cobertura XML.")
-    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--cobertura-out", type=Path)
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument("inputs", nargs="+", type=Path)
     args = parser.parse_args(argv)
+    if args.output is None and args.cobertura_out is None:
+        print("merge_lcov: at least one of --output or --cobertura-out is required", file=sys.stderr)
+        return 1
     try:
         merged = merge_files(args.inputs, args.output, args.cobertura_out, args.repo_root)
     except (OSError, ValueError) as error:

@@ -68,5 +68,13 @@ filter = 'test(=super_linear_families::crossed_list_collapsible_prefix_stays_bou
 test-group = 'cpu-heavy'
 
 [[profile.default.overrides]]
-filter = 'test(=test::large::corpus_colmod_tree_parses_on_bounded_stack_worker) or test(=wikidot_bibliography::dense_valid_crossed_and_unclosed_candidates_stay_bounded) or test(=wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations) or test(=test::ast::ast) or test(=parsing::unmatched_close_scan::tests::unmatched_closer_scans_scale_linearly) or test(=wikidot_named_anchor_marker::dense_long_and_adversarial_anchor_inputs_stay_bounded) or test(=wikijump_underclosed_owners::unmatched_monospace_beside_spans_stays_within_budget) or test(=security_regressions::hostile_wikidot_lookahead_families_remain_bounded) or test(=raw_url_delimiter::repeated_nested_raw_url_delimiters_parse_in_bounded_time) or test(=wikidot_css_module_scope::repeated_literal_and_empty_css_recovery_stays_bounded) or test(=test::delayed::deep_delayed_binding_does_not_inherit_a_small_caller_stack) or test(=parsing::parser::block_pairs::tests::block_pairs_hostile_scanning_stays_bounded)'
+filter = 'test(=test::large::corpus_colmod_tree_parses_on_bounded_stack_worker) or test(=wikidot_bibliography::dense_valid_crossed_and_unclosed_candidates_stay_bounded)'
 priority = 100
+
+[[profile.default.overrides]]
+filter = 'test(=wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations) or test(=test::ast::ast) or test(=parsing::unmatched_close_scan::tests::unmatched_closer_scans_scale_linearly)'
+priority = 90
+
+[[profile.default.overrides]]
+filter = 'test(=wikidot_named_anchor_marker::dense_long_and_adversarial_anchor_inputs_stay_bounded) or test(=wikijump_underclosed_owners::unmatched_monospace_beside_spans_stays_within_budget) or test(=security_regressions::hostile_wikidot_lookahead_families_remain_bounded) or test(=raw_url_delimiter::repeated_nested_raw_url_delimiters_parse_in_bounded_time) or test(=wikidot_css_module_scope::repeated_literal_and_empty_css_recovery_stays_bounded) or test(=test::delayed::deep_delayed_binding_does_not_inherit_a_small_caller_stack) or test(=parsing::parser::block_pairs::tests::block_pairs_hostile_scanning_stays_bounded)'
+priority = 50

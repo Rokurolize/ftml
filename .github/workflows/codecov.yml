@@ -106,10 +106,10 @@ jobs:
               cargo nextest run --workspace --lib -E 'not test(super_linear_families)'
               ;;
             integration-1)
-              cargo nextest run --workspace --test '*' -E 'not test(super_linear_families)' --partition count:1/2
+              cargo nextest run --workspace --test '*' -E '(not test(super_linear_families)) and ((not binary(integration)) or test(/^[a-v]/) or test(/^wikidot_unicode_robustness::/))'
               ;;
             integration-2)
-              cargo nextest run --workspace --test '*' -E 'not test(super_linear_families)' --partition count:2/2
+              cargo nextest run --workspace --test '*' -E '(not test(super_linear_families)) and (binary(integration) and (not test(/^[a-v]/)) and (not test(/^wikidot_unicode_robustness::/)))'
               ;;
             *)
               echo "unknown coverage shard: ${SHARD}" >&2
@@ -164,7 +164,6 @@ jobs:
           python3 scripts/merge_lcov.py \
             --repo-root . \
             --output lcov.info \
-            --cobertura-out cobertura.xml \
             coverage-shards/coverage-shard-unit/unit.lcov \
             coverage-shards/coverage-shard-integration-1/integration-1.lcov \
             coverage-shards/coverage-shard-integration-2/integration-2.lcov
@@ -249,6 +248,12 @@ jobs:
           flags: ftml
           fail_ci_if_error: true
 
+      - name: Generate Cobertura report from merged LCOV
+        if: ${{ !cancelled() && needs.coverage-shard.result == 'success' && steps.codecov-payload.outputs.payload_state == 'verified' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/merge_lcov.py --repo-root . --cobertura-out cobertura.xml lcov.info
+
       - name: Generate the native coverage measurement
         if: ${{ !cancelled() && needs.coverage-shard.result == 'success' && steps.codecov-payload.outputs.payload_state == 'verified' }}
         run: |
@@ -257,7 +262,7 @@ jobs:
             --lane ftml-native-coverage \
             --lane-inventory-ref .github/coverage-lane-inventory.yaml \
             --report lcov.info \
-            --selector "cargo nextest run --workspace --lib -E 'not test(super_linear_families)' + --workspace --test '*' -E 'not test(super_linear_families)' --partition count:{1,2}/2" \
+            --selector "cargo nextest run --workspace --lib -E 'not test(super_linear_families)' + --workspace --test '*' split by (not binary(integration)) or test(/^[a-v]/) or test(/^wikidot_unicode_robustness::/) vs complement" \
             --runner cargo-nextest --tool cargo-llvm-cov \
             --tool-version "$(cat coverage-shards/coverage-shard-unit/llvm-cov-version.txt)" \
             --config-file .github/workflows/codecov.yml --config-file codecov.yml \
@@ -315,7 +320,7 @@ jobs:
           ingest_state="unavailable"
           attempt=0
           code="none"
-          delays=(2 3 5 5 10 10 15 15 15 15 15 15 15 15 15 15 15 15 15 15 15 15)
+          delays=(2 2 2 2 2 3 3 5 5 10 10 15 15 15 15 15 15 15 15 15 15 15 15 15 15 15)
           max_attempts=$(( ${#delays[@]} + 1 ))
           if [ "${UPLOAD_OUTCOME}" = "success" ]; then
             ingest_state="not_yet_ingested"

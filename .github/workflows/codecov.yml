@@ -30,32 +30,50 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install mold linker
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq mold
+      - name: Record coverage job start
+        run: touch coverage-job-start.marker
+
+      - name: Run coverage report validator tests
+        run: python3 -m unittest scripts.validate_coverage_report_test scripts.coverage_receipt_test
 
       - name: Install the pinned Rust toolchain
+        id: toolchain
         run: |
           set -euo pipefail
-          channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
+          channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
           test -n "$channel"
-          rustup toolchain install "$channel" --profile minimal --component llvm-tools-preview
+          rustup toolchain install "$channel" --profile minimal --component llvm-tools-preview --no-self-update
           rustup default "$channel"
-          rustup show active-toolchain
+          echo "channel=${channel}" >> "${GITHUB_OUTPUT}"
+          RUSTUP_TOOLCHAIN="${channel}" rustc -Vv
+
+      - name: Generate Cargo.lock for dependency cache keying
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.toolchain.outputs.channel }}
+        run: cargo generate-lockfile --quiet
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Install cargo-llvm-cov and cargo-nextest
+      - name: Install mold, cargo-llvm-cov, and cargo-nextest
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
-          tool: cargo-llvm-cov,cargo-nextest
+          tool: mold,cargo-llvm-cov,cargo-nextest
 
       - name: Generate workspace LCOV coverage report
         env:
+          RUSTUP_TOOLCHAIN: ${{ steps.toolchain.outputs.channel }}
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
-        run: cargo llvm-cov nextest --workspace --tests -E 'not test(super_linear_families)' --lcov --output-path lcov.info
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/llvm-cov-target
+        run: |
+          set -euo pipefail
+          eval "$(cargo llvm-cov show-env --sh)"
+          pooled="$(printf '%s' "${LLVM_PROFILE_FILE}" | sed -E 's/-%p-%[0-9]+m\.profraw$/-%8m.profraw/')"
+          test "${pooled}" != "${LLVM_PROFILE_FILE}"
+          export LLVM_PROFILE_FILE="${pooled}"
+          cargo llvm-cov clean --profraw-only
+          cargo nextest run --workspace --tests -E 'not test(super_linear_families)'
+          cargo llvm-cov report --workspace --lcov --output-path lcov.info
 
       - name: Classify the coverage upload
         id: codecov-classify
@@ -102,6 +120,26 @@ jobs:
           grep -q '^SF:' lcov.info
           grep -q '^end_of_record' lcov.info
           echo "payload_state=verified" >> "${GITHUB_OUTPUT}"
+      - name: Collect changed files for coverage reconciliation
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename' > coverage-changed-files.txt
+          else
+            gh api "repos/${{ github.repository }}/compare/${{ github.event.before }}...${{ github.sha }}" --jq '.files[].filename' > coverage-changed-files.txt
+          fi
+
+      - name: Validate coverage report before upload
+        run: |
+          set -euo pipefail
+          args=(--config scripts/coverage-report-lanes.json --repo-root . --job-start-file coverage-job-start.marker --json-out coverage-validation.json)
+          if [ -f coverage-changed-files.txt ]; then
+            args+=(--changed-files coverage-changed-files.txt)
+          fi
+          python3 scripts/validate_coverage_report.py "${args[@]}"
 
       - name: Upload coverage to Codecov
         id: codecov-upload
@@ -112,7 +150,20 @@ jobs:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
           files: lcov.info
+          disable_search: true
+          flags: ftml
           fail_ci_if_error: true
+
+      - name: Generate Cobertura report from the same coverage data
+        if: ${{ success() && steps.codecov-payload.outputs.payload_state == 'verified' }}
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.toolchain.outputs.channel }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/llvm-cov-target
+        run: |
+          set -euo pipefail
+          eval "$(cargo llvm-cov show-env --sh)"
+          cargo llvm-cov report --workspace --cobertura --output-path cobertura.xml
+          cargo llvm-cov clean --profraw-only
 
       - name: Record the coverage upload states
         id: codecov-report
@@ -124,11 +175,13 @@ jobs:
         run: |
           set -uo pipefail
           ingest_state="unavailable"
+          attempt=0
+          code="none"
           if [ "${UPLOAD_OUTCOME}" = "success" ]; then
             ingest_state="not_yet_ingested"
-            for attempt in $(seq 1 15); do
+            for attempt in $(seq 1 20); do
               body_file="$(mktemp)"
-              code="$(curl -s -o "${body_file}" -w '%{http_code}' "https://codecov.io/api/v2/github/${{ github.repository_owner }}/repos/${{ github.event.repository.name }}/commits/${HEAD_SHA}/" || true)"
+              code="$(curl -s --max-time 20 --connect-timeout 10 --compressed -o "${body_file}" -w '%{http_code}' "https://codecov.io/api/v2/github/${{ github.repository_owner }}/repos/${{ github.event.repository.name }}/commits/${HEAD_SHA}/" || true)"
               if [ "${code}" = "200" ]; then
                 ingest_state="$(python3 scripts/codecov_ingest_check.py --sha "${HEAD_SHA}" < "${body_file}")"
               elif [ "${code}" = "404" ]; then
@@ -140,11 +193,12 @@ jobs:
               case "${ingest_state}" in
                 ingested|ingested_not_applicable) break ;;
               esac
-              if [ "${attempt}" -lt 15 ]; then
-                sleep 20
+              if [ "${attempt}" -lt 20 ]; then
+                sleep 15
               fi
             done
           fi
+          echo "codecov ingest poll: attempts=${attempt} http=${code} state=${ingest_state}"
           echo "ingest_state=${ingest_state}" >> "${GITHUB_OUTPUT}"
           {
             echo ""
@@ -199,3 +253,104 @@ jobs:
             exit 1
           fi
           echo "Coverage upload confirmed: payload, uploader, and ingestion states all verified at the head SHA."
+
+      - name: Generate the native coverage measurement
+        if: ${{ !cancelled() && steps.codecov-payload.outputs.payload_state == 'verified' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/coverage_measurement.py \
+            --lane ftml-native-coverage \
+            --lane-inventory-ref .github/coverage-lane-inventory.yaml \
+            --report lcov.info \
+            --selector "cargo nextest run --workspace --tests -E 'not test(super_linear_families)'" \
+            --runner cargo-nextest --tool cargo-llvm-cov \
+            --tool-version "$(cargo llvm-cov --version | awk '{print $NF}')" \
+            --config-file .github/workflows/codecov.yml --config-file codecov.yml \
+            --nextest-config .config/nextest.toml \
+            --exclude "test_selector:not test(super_linear_families):Whole-family exclusion in the coverage workflow" \
+            --out coverage-receipt.json
+
+      - name: Publish the native coverage measurement
+        if: ${{ !cancelled() && steps.codecov-payload.outputs.payload_state == 'verified' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-receipt-ftml-native-coverage
+          path: coverage-receipt.json
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Stage coverage artifacts and measurement receipt
+        if: ${{ !cancelled() }}
+        env:
+          UPLOADER_OUTCOME: ${{ steps.codecov-upload.outcome }}
+          UPLOADER_CONCLUSION: ${{ steps.codecov-upload.conclusion }}
+        run: |
+          python3 scripts/coverage_receipt.py stage \
+            --lane ftml-workspace \
+            --out coverage-artifacts \
+            --report lcov.info:lcov \
+            --report cobertura.xml:cobertura \
+            --checkout-sha "$(git rev-parse HEAD)" \
+            --event-sha "${{ github.sha }}" \
+            --base-sha "${{ github.event.pull_request.base.sha || github.event.before || '' }}" \
+            --pr-number "${{ github.event.pull_request.number || '' }}" \
+            --uploader-outcome "$UPLOADER_OUTCOME" \
+            --uploader-conclusion "$UPLOADER_CONCLUSION"
+
+      - name: Publish raw coverage artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-raw-ftml-workspace
+          path: coverage-artifacts/ftml-workspace
+          retention-days: 14
+          if-no-files-found: warn
+          overwrite: true
+
+  coverage-review:
+    name: Coverage review summary
+    needs: coverage
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download staged coverage receipts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: coverage-raw-*
+          path: coverage-receipts
+
+      - name: Build the coverage review summary
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/coverage_receipt.py review \
+            --flags ftml-workspace=ftml \
+            --receipts-root coverage-receipts \
+            --expected ftml-workspace \
+            --job-results "ftml-workspace=${{ needs.coverage.result }}" \
+            --repo "${{ github.repository }}" \
+            --checkout-sha "$(git rev-parse HEAD)" \
+            --event-sha "${{ github.sha }}" \
+            --pr-head-sha "${{ github.event.pull_request.head.sha || '' }}" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --out coverage-review/summary.md \
+            --wait-seconds 240
+
+      - name: Publish the coverage review summary
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-review
+          path: coverage-review/summary.md
+          retention-days: 30
+          if-no-files-found: warn
+          overwrite: true

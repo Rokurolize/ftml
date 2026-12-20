@@ -22,7 +22,9 @@ mod loader;
 mod runner;
 
 use crate::parsing::ParseError;
-use crate::tree::{Element, ListItem, PartialElement, RubyText, SyntaxTree};
+use crate::tree::{
+    Element, ListItem, PartialElement, RubyText, SyntaxTree, WikidotBlockCloseKind,
+};
 use std::collections::BTreeMap;
 use std::env;
 use std::path::PathBuf;
@@ -285,6 +287,15 @@ fn partial_element_surface_helpers() {
 
     assert_eq!(partial.name(), "RubyText");
     let _owned_partial = partial.to_owned();
+
+    let align_close = Element::Partial(PartialElement::WikidotBlockClose(
+        WikidotBlockCloseKind::Align {
+            head: 0,
+            crossed_blockquote: false,
+            crossed_li_tail: true,
+        },
+    ));
+    let _owned_align_close = align_close.to_owned();
 }
 
 #[test]

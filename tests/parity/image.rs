@@ -1128,7 +1128,7 @@ fn wikidot_flickr_and_first_special_source_edges() {
 }
 
 #[test]
-fn wikidot_image_crossline_raw_flattening_and_rejection() {
+fn wikidot_image_crossline_raw_stays_literal() {
     let page_info = dummy_page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let render = |input: &str| {
@@ -1141,51 +1141,51 @@ fn wikidot_image_crossline_raw_flattening_and_rejection() {
 
     assert_eq!(
         render("[[image http://e/\n@@\n@@]]"),
-        r#"<img src="http://e/" alt=" " class="image">"#,
+        "<p>[[image <a href=\"http://e/\">http://e/</a><br />\n]]</p>",
     );
     assert_eq!(
         render("[[image http://e/\n@@\n@@ width=\"100\"]]"),
-        r#"<img src="http://e/" width="100" alt=" " class="image">"#,
+        "<p>[[image <a href=\"http://e/\">http://e/</a><br />\nwidth=&quot;100&quot;]]</p>",
     );
     assert_eq!(
         render("[[f<image http://e/\n@@\n@@]]"),
-        r#"<div class="image-container floatleft"><img src="http://e/" alt=" " class="image"></div>"#,
+        "<p>[[f&lt;image <a href=\"http://e/\">http://e/</a><br />\n]]</p>",
     );
     assert_eq!(
         render("[[image http://e/@@\n@@]]"),
-        r#"<img src="http://e/" alt=" " class="image">"#,
+        "<p>[[image <a href=\"http://e/\">http://e/</a> ]]</p>",
     );
     assert_eq!(
         render("[[image http://e/a@@\n@@b]]"),
-        r#"<img src="http://e/a%20b" alt="a b" class="image">"#,
+        "<p>[[image <a href=\"http://e/a\">http://e/a</a> b]]</p>",
     );
     assert_eq!(
         render("[[image http://e/\n@@\n@@@]]"),
-        r#"<img src="http://e/%20@" alt=" @" class="image">"#,
+        "<p>[[image <a href=\"http://e/\">http://e/</a><br />\n @]]</p>",
     );
     assert_eq!(
         render("[[image http://e/\n@@@\n@@]]"),
-        r#"<img src="http://e/" alt=" " class="image">"#,
+        "<p>[[image <a href=\"http://e/\">http://e/</a><br />\n<span style=\"white-space: pre-wrap;\">@</span> ]]</p>",
     );
     assert_eq!(
         render("[[image http://e/\n@@\n@@\n@@\n@@]]"),
-        r#"<img src="http://e/" alt=" " class="image">"#,
+        "<p>[[image <a href=\"http://e/\">http://e/</a><br />\n<br />\n]]</p>",
     );
     assert_eq!(
         render("[[image http://e/a.png\n@@\n@@]]"),
-        r#"<img src="http://e/a.png" alt="a.png " class="image">"#,
+        "<p>[[image <a href=\"http://e/a.png\">http://e/a.png</a><br />\n]]</p>",
     );
     assert_eq!(
         render("[[image http://e/a.png alt=\"x@@\n@@y\"]]"),
-        r#"<img src="http://e/a.png" alt="x y" class="image">"#,
+        "<p>[[image <a href=\"http://e/a.png\">http://e/a.png</a> alt=&quot;x y&quot;]]</p>",
     );
     assert_eq!(
         render("[[image http://e/a.png title=\"x@@\n@@y\"]]"),
-        r#"<img src="http://e/a.png" title="x y" alt="a.png" class="image">"#,
+        "<p>[[image <a href=\"http://e/a.png\">http://e/a.png</a> title=&quot;x y&quot;]]</p>",
     );
     assert_eq!(
         render("[[image http://e/a.png link=\"http://e/x@@\n@@y\"]]"),
-        r#"<a href="http://e/x%20y"><img src="http://e/a.png" alt="a.png" class="image"></a>"#,
+        "<p>[[image <a href=\"http://e/a.png\">http://e/a.png</a> link=&quot;<a href=\"http://e/x\">http://e/x</a> y&quot;]]</p>",
     );
     assert_eq!(
         render("[[image http://e/\n@@x\n@@]]"),
@@ -1193,7 +1193,7 @@ fn wikidot_image_crossline_raw_flattening_and_rejection() {
     );
     assert_eq!(
         render("[[image http://e/ @@\n@@]]"),
-        r#"<img src="http://e/" alt="e" class="image">"#,
+        "<p>[[image <a href=\"http://e/\">http://e/</a> ]]</p>",
     );
 }
 
@@ -1468,5 +1468,60 @@ fn wikidot_image_link_rejects_leading_newline_vt_and_ff() {
     assert_eq!(
         render("[[image a.jpg link=\" x\"]]"),
         "<a href=\"/%20x\"><img src=\"/local--files/some-page/a.jpg\" alt=\"a.jpg\" class=\"image\"></a>",
+    );
+}
+
+#[test]
+fn wikidot_image_head_with_complete_raw_stays_literal() {
+    for (source, expected) in [
+        (
+            "[[image http://e/\n@@\n@@]]",
+            "<p>[[image <a href=\"http://e/\">http://e/</a><br />\n]]</p>",
+        ),
+        (
+            "[[image https://example.org/a.png\n@@\n@@]]",
+            "<p>[[image <a href=\"https://example.org/a.png\">https://example.org/a.png</a><br />\n]]</p>",
+        ),
+        (
+            "[[image https://example.org/a.png\n@@@@]]",
+            "<p>[[image <a href=\"https://example.org/a.png\">https://example.org/a.png</a><br />\n]]</p>",
+        ),
+        (
+            "[[image https://example.org/photo.png @@\n@@]]",
+            "<p>[[image <a href=\"https://example.org/photo.png\">https://example.org/photo.png</a> ]]</p>",
+        ),
+    ] {
+        let (html, _) = render_image(source, Layout::Wikidot);
+        assert_eq!(html, expected, "{source}");
+    }
+}
+
+#[test]
+fn wikidot_image_head_trailing_break_run_alt_keeps_one_space() {
+    let (html, _) = render_image(
+        "[[image https://example.org/photo.png\n \n ]]",
+        Layout::Wikidot,
+    );
+    assert_eq!(
+        html,
+        "<img src=\"https://example.org/photo.png\" alt=\"photo.png \" class=\"image\">",
+    );
+}
+
+#[test]
+fn wikidot_image_unpaired_cross_line_raw_markers_in_alt_still_render() {
+    let (html, _) = render_image("[[image photo.png alt=\"@@x\ny@@\"]]", Layout::Wikidot);
+    assert_eq!(
+        html,
+        "<img src=\"/local--files/some-page/photo.png\" alt=\"@@x y@@\" class=\"image\">",
+    );
+}
+
+#[test]
+fn wikidot_image_break_before_closer_keeps_original_attachment() {
+    let (html, _) = render_image("[[image photo.png\n ]]", Layout::Wikidot);
+    assert_eq!(
+        html,
+        "<img src=\"/local--files/some-page/photo.png\" alt=\"photo.png \" class=\"image\">",
     );
 }

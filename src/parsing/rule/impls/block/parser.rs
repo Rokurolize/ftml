@@ -2239,7 +2239,7 @@ where
     /// sentinel was consumed.
     pub(crate) fn take_wikidot_crossed_close_sentinel(
         &mut self,
-    ) -> Result<Option<crate::preproc::WikidotCrossedCloseSentinel>, ParseError> {
+    ) -> Result<Option<crate::preproc::WikidotCrossedCloseSentinel<'t>>, ParseError> {
         if !self.settings().layout.legacy() || self.current().token != Token::LeftComment
         {
             return Ok(None);
@@ -2250,6 +2250,9 @@ where
             Err(_) => return Ok(None),
         };
         let kind = match &self.full_text().inner()[range] {
+            crate::preproc::WIKIDOT_CROSSED_BARE_TAIL_SENTINEL => {
+                crate::preproc::WikidotCrossedCloseSentinel::Bare
+            }
             crate::preproc::WIKIDOT_CROSSED_LIST_BREAK_SENTINEL => {
                 crate::preproc::WikidotCrossedCloseSentinel::Break
             }
@@ -2259,7 +2262,20 @@ where
             crate::preproc::WIKIDOT_CROSSED_OL_OPEN_SENTINEL => {
                 crate::preproc::WikidotCrossedCloseSentinel::OlOpen
             }
-            _ => return Ok(None),
+            marker => {
+                let Some(name) = marker
+                    .strip_prefix(crate::preproc::WIKIDOT_CROSSED_BARE_CELL_PREFIX)
+                    .and_then(|name| name.strip_suffix("--]"))
+                    .filter(|name| {
+                        ["cell", "hcell"]
+                            .iter()
+                            .any(|cell| name.eq_ignore_ascii_case(cell))
+                    })
+                else {
+                    return Ok(None);
+                };
+                crate::preproc::WikidotCrossedCloseSentinel::BareCell(name)
+            }
         };
         if candidate.current().token == Token::LineBreak {
             candidate.step()?;
@@ -3882,6 +3898,18 @@ where
     /// over div/collapsible/ul/ol/li events from after the `[[ul]]`/`[[ol]]`
     /// head to its closer. Live evidence: l-ul-li-cross, l-ul-li-closeout,
     /// l-ul-li-closein, l-ul-li-closein-c.
+    fn wikidot_li_cross_head_scored(&self, byte: usize) -> bool {
+        let text = self.full_text().inner();
+        text.get(byte..)
+            .and_then(|rest| rest.strip_prefix("[["))
+            .is_some_and(|rest| {
+                let name_end = rest
+                    .find(|c: char| c == ']' || c.is_whitespace())
+                    .unwrap_or(rest.len());
+                rest[..name_end].ends_with('_')
+            })
+    }
+
     pub(crate) fn compute_wikidot_li_cross_scan(&self) {
         use crate::parsing::parser::block_pairs::{
             WikidotLiCrossKind, WikidotLiCrossScan,
@@ -3915,6 +3943,7 @@ where
         // keep the tail closer live consumes for each kind (LAST `[[/li]]`,
         // FIRST `[[/ul]]`/`[[/ol]]`).
         let mut tail_breach: Option<usize> = None;
+        let mut borrowed_lists_owed = 0usize;
         let mut tail_pending_li = false;
         let mut tail_pending_list = false;
         let mut tail_li_close: Option<usize> = None;
@@ -3924,6 +3953,9 @@ where
         let mut tail_terminator: Option<usize> = None;
         let mut tail_region_end: Option<usize> = None;
         let mut tail_has_content = false;
+        let mut align_literal_closer: Option<usize> = None;
+        let mut tail_blank_before_list_close = false;
+        let mut structural_region_end: Option<usize> = None;
 
         macro_rules! pop_through {
             ($index:expr) => {{
@@ -3972,25 +4004,92 @@ where
                 match scan.current().token {
                     Token::LeftBlock | Token::LeftBlockStar => {
                         let mut probe = scan.clone();
-                        let is_li = match probe.get_block_name(false) {
-                            Ok(BlockHeadName { name, .. }) => name
-                                .strip_suffix('_')
-                                .unwrap_or(&name)
-                                .eq_ignore_ascii_case("li"),
-                            Err(_) => false,
+                        let head_name = match probe.get_block_name(false) {
+                            Ok(BlockHeadName { name, .. }) => {
+                                Some(name.strip_suffix('_').unwrap_or(&name).to_string())
+                            }
+                            Err(_) => None,
                         };
+                        let is_li = head_name
+                            .as_deref()
+                            .is_some_and(|name| name.eq_ignore_ascii_case("li"));
                         if !is_li {
-                            break;
-                        }
-                        tail_has_content = true;
-                        if scan.step().is_err() {
-                            break;
+                            let is_align = head_name.as_deref().is_some_and(|name| {
+                                matches!(name, "=" | ">" | "<" | "==")
+                            });
+                            let mut align_literal = false;
+                            let skipped_align = is_align
+                                && self.wikidot_block_pair_at_head_byte(pos).is_some_and(
+                                    |pair| {
+                                        let mut walk = scan.clone();
+                                        loop {
+                                            if walk.current().token == Token::InputEnd {
+                                                return false;
+                                            }
+                                            if walk.current().span.start
+                                                == pair.closer_byte
+                                            {
+                                                let mut end = walk.clone();
+                                                if end.get_end_block().is_err() {
+                                                    align_literal = true;
+                                                    align_literal_closer =
+                                                        Some(pair.closer_byte);
+                                                    return false;
+                                                }
+                                                walk.update(&end);
+                                                scan.update(&walk);
+                                                return true;
+                                            }
+                                            let end_probe = (walk.current().token
+                                                == Token::LeftBlockEnd)
+                                                .then(|| walk.clone());
+                                            if let Some(mut end_probe) = end_probe
+                                                && let Ok(end_name) =
+                                                    end_probe.get_end_block()
+                                            {
+                                                let end_name = end_name
+                                                    .strip_suffix('_')
+                                                    .unwrap_or(&end_name);
+                                                if end_name.eq_ignore_ascii_case("li")
+                                                    || end_name.eq_ignore_ascii_case("ul")
+                                                    || end_name.eq_ignore_ascii_case("ol")
+                                                {
+                                                    return false;
+                                                }
+                                                walk.update(&end_probe);
+                                            } else {
+                                                walk.step_to_remaining(0);
+                                            }
+                                        }
+                                    },
+                                );
+                            if !skipped_align {
+                                if align_literal {
+                                    tail_has_content = true;
+                                    scan.update(&probe);
+                                    continue;
+                                }
+                                break;
+                            }
+                        } else {
+                            tail_has_content = true;
+                            scan.step_to_remaining(0);
                         }
                     }
                     Token::LeftBlockEnd => {
                         let mut probe = scan.clone();
                         let Ok(raw_name) = probe.get_end_block() else {
-                            break;
+                            if align_literal_closer != Some(pos) {
+                                break;
+                            }
+                            for _ in 0..8 {
+                                let tok = scan.current().token;
+                                let _ = scan.step();
+                                if matches!(tok, Token::RightBlock | Token::RightLink) {
+                                    break;
+                                }
+                            }
+                            continue;
                         };
                         let scored_close = raw_name.ends_with('_');
                         let name = raw_name.strip_suffix('_').unwrap_or(&raw_name);
@@ -4027,8 +4126,9 @@ where
                                 }
                             }
                             scan.update(&probe);
-                        } else if name.eq_ignore_ascii_case("footnote")
-                            && !self.wikidot_li_cross_byte_opaque(pos)
+                        } else if (name.eq_ignore_ascii_case("footnote")
+                            && !self.wikidot_li_cross_byte_opaque(pos))
+                            || align_literal_closer == Some(pos)
                         {
                             scan.update(&probe);
                         } else {
@@ -4054,6 +4154,9 @@ where
                     Token::ParagraphBreak => {
                         if tail_pending_list && tail_list_close.is_some() {
                             tail_br_blanks.push(pos);
+                        }
+                        if tail_list_close.is_none() && !tail_has_content {
+                            tail_blank_before_list_close = true;
                         }
                         if scan.step().is_err() {
                             break;
@@ -4227,7 +4330,25 @@ where
                             break;
                         }
                         depth -= 1;
-                        if !opaque {
+                        let mut borrowed_allocated = false;
+                        if borrowed_lists_owed > 0
+                            && !opaque
+                            && stack
+                                .iter()
+                                .rposition(|(kind, _, _)| *kind == CrossFrame::List)
+                                == Some(0)
+                        {
+                            borrowed_lists_owed -= 1;
+                            borrowed_allocated = true;
+                            li_events.insert(close_pos);
+                            for (pos, kind) in sat.iter().enumerate() {
+                                if *kind == CrossFrame::List {
+                                    sat.remove(pos);
+                                    break;
+                                }
+                            }
+                            redundant.insert(close_pos);
+                        } else if !opaque {
                             li_events.insert(close_pos);
                             if let Some(index) = stack
                                 .iter()
@@ -4242,8 +4363,15 @@ where
                         // L85: the region ends at its own list's closer;
                         // later blocks belong to later scans (a following
                         // `[[div]]` is not this region's breach).
-                        if depth == 0 {
-                            break;
+                        if depth == 0 && !borrowed_allocated {
+                            if stack.iter().any(|(kind, _, _)| *kind == CrossFrame::List)
+                            {
+                                if structural_region_end.is_none() {
+                                    structural_region_end = Some(close_pos);
+                                }
+                            } else {
+                                break;
+                            }
                         }
                         if clean {
                             scan.update(&probe);
@@ -4311,25 +4439,52 @@ where
                                     stack_kind == frame
                                 }
                             };
-                            if let Some(index) =
-                                stack.iter().rposition(|(stack_kind, _, _)| {
-                                    frame_matches(*stack_kind)
-                                })
+                            let pair_head_before_region =
+                                matches!(frame, CrossFrame::Coll)
+                                    && self
+                                        .wikidot_block_pair_at_closer_byte(close_pos)
+                                        .is_some_and(|pair| pair.head_byte < scan_start);
+                            if !pair_head_before_region
+                                && let Some(index) =
+                                    stack.iter().rposition(|(stack_kind, _, _)| {
+                                        frame_matches(*stack_kind)
+                                    })
                             {
                                 let open_byte = stack[index].1;
                                 let crossed = li_events
                                     .range(open_byte + 1..close_pos)
                                     .next()
                                     .is_some();
+                                let crossed_borrow_only =
+                                    matches!(frame, CrossFrame::Div | CrossFrame::Note)
+                                        && stack[index + 1..]
+                                            .iter()
+                                            .any(|(k, _, _)| *k == CrossFrame::List)
+                                        && stack[index + 1..].iter().all(
+                                            |(k, byte, _)| {
+                                                *k == CrossFrame::List
+                                                    || (*k == CrossFrame::Li
+                                                        && self
+                                                            .wikidot_li_cross_head_scored(
+                                                                *byte,
+                                                            ))
+                                            },
+                                        );
                                 pop_through!(index);
                                 pairs.insert(close_pos, (kind, crossed));
                                 if crossed && tail_breach.is_none() {
-                                    tail_pending_li =
-                                        sat.iter().any(|kind| *kind == CrossFrame::Li);
-                                    tail_pending_list =
-                                        sat.iter().any(|kind| *kind == CrossFrame::List);
-                                    if tail_pending_li || tail_pending_list {
-                                        tail_breach = Some(close_pos);
+                                    if crossed_borrow_only {
+                                        borrowed_lists_owed += 1;
+                                    } else {
+                                        tail_pending_li = sat
+                                            .iter()
+                                            .any(|kind| *kind == CrossFrame::Li);
+                                        tail_pending_list = sat
+                                            .iter()
+                                            .any(|kind| *kind == CrossFrame::List);
+                                        tail_breach = (tail_pending_li
+                                            || tail_pending_list)
+                                            .then_some(close_pos);
                                     }
                                 }
                             } else if sat.front().is_some_and(|k| frame_matches(*k)) {
@@ -4417,8 +4572,12 @@ where
                     tail_br_blanks,
                     tail_terminator,
                     tail_has_content,
+                    tail_blank_before_list_close,
                 });
             return;
+        }
+        if let Some(end) = structural_region_end {
+            region_end = end;
         }
         self.shared.store.memos.borrow_mut().wikidot_li_cross_scan =
             Some(WikidotLiCrossScan {
@@ -4435,6 +4594,7 @@ where
                 tail_br_blanks: Vec::new(),
                 tail_terminator: None,
                 tail_has_content: false,
+                tail_blank_before_list_close: false,
             });
     }
 
@@ -4688,6 +4848,16 @@ where
             .wikidot_li_cross_scan
             .as_ref()
             .is_some_and(|scan| scan.tail_has_content)
+    }
+
+    pub(crate) fn wikidot_li_cross_tail_blank_before_list_close(&self) -> bool {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_li_cross_scan
+            .as_ref()
+            .is_some_and(|scan| scan.tail_blank_before_list_close)
     }
 
     pub(crate) fn wikidot_li_cross_clear(&self) {
@@ -5321,12 +5491,13 @@ where
     pub(crate) fn get_wikidot_li_body_segments(
         &mut self,
         block_rule: &BlockRule,
+        row_tail: Option<super::blocks::WikidotListRowTail>,
     ) -> ParseResult<'r, 't, Vec<Vec<Element<'t>>>> {
         self.push_body_end_boundary(
             block_rule_end_names(block_rule, self.settings().layout.legacy()),
             block_rule.kind == BlockKind::Footnote,
         );
-        let result = self.consume_wikidot_li_body_segments(block_rule);
+        let result = self.consume_wikidot_li_body_segments(block_rule, row_tail);
         self.pop_body_end_boundary();
         result
     }
@@ -5390,12 +5561,14 @@ where
     fn consume_wikidot_li_body_segments(
         &mut self,
         block_rule: &BlockRule,
+        row_tail: Option<super::blocks::WikidotListRowTail>,
     ) -> ParseResult<'r, 't, Vec<Vec<Element<'t>>>> {
         let mut segments: Vec<Vec<Element<'t>>> = vec![Vec::new()];
         let mut all_errors = Vec::new();
         let mut paragraph_safe = true;
         let mut first = true;
         let span_depth_at_start = self.wikidot_span_body_depth();
+        let scored_span_depth_at_start = self.wikidot_scored_span_body_depth();
 
         loop {
             if block_rule.is_list_item()
@@ -5552,9 +5725,12 @@ where
 
             if self.current().token == Token::ParagraphBreak
                 && !self.discarding_hidden_body()
-                && !self.in_wikidot_literal_alias_body()
+                && (!self.in_wikidot_literal_alias_body()
+                    || (self.in_wikidot_scored_span_body()
+                        && !self.in_wikidot_scored_div_body()
+                        && self.wikidot_li_opener_shares_list_line()))
             {
-                if self.in_wikidot_span_body() {
+                if self.in_wikidot_span_body() || self.in_wikidot_scored_span_body() {
                     let start = self.current().span.start;
                     let end = self.current().span.end;
                     let text = self.full_text().inner();
@@ -5578,8 +5754,12 @@ where
                             _ => index += 1,
                         }
                     }
-                    let ancestor_span =
-                        self.wikidot_span_body_depth() == span_depth_at_start;
+                    let ancestor_span = if self.in_wikidot_scored_span_body() {
+                        self.wikidot_scored_span_body_depth()
+                            == scored_span_depth_at_start
+                    } else {
+                        self.wikidot_span_body_depth() == span_depth_at_start
+                    };
                     let trailing_blank = self.wikidot_li_blank_is_trailing(block_rule);
                     let segment = segments
                         .last_mut()
@@ -5872,6 +6052,14 @@ where
                 Ok(consumed) => {
                     self.take_wikidot_mixed_paragraph_ownership();
                     let elements = consumed.chain(&mut all_errors, &mut paragraph_safe);
+                    if let Some(tail) = row_tail
+                        && self.current().span.start == tail.row_end
+                        && matches!(elements.as_ref().last(), Some(Element::Table(table)) if table.table_type == crate::tree::TableType::Simple)
+                    {
+                        while self.current().span.start < tail.discard_until {
+                            self.step()?;
+                        }
+                    }
                     segments
                         .last_mut()
                         .expect("segments always has a current segment")
@@ -8538,6 +8726,7 @@ where
         F: FnMut(crate::parsing::ParseSuccess<'r, 't, Elements<'t>>),
     {
         let mut first = true;
+        let body_start_byte = self.current().span.start;
 
         loop {
             // BRIEF-NI91 arm: at the first body line, a headless region
@@ -8832,6 +9021,13 @@ where
                 allow_inline_quote_close,
             );
             if result.is_some() {
+                return Ok(());
+            }
+
+            if block_rule.is_list_rule()
+                && !self.discarding_hidden_body()
+                && self.at_enclosing_flat_pair_closer(body_start_byte)
+            {
                 return Ok(());
             }
 

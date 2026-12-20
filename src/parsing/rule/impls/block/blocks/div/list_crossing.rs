@@ -175,7 +175,17 @@ where
                             let closer_end = trailing_close.current().span.start;
                             if let Some(raw_closer) = source.get(closer_start..closer_end)
                             {
-                                collected.push(Element::Text(Cow::Borrowed(raw_closer)));
+                                let closer_element =
+                                    Element::Text(Cow::Borrowed(raw_closer));
+                                if matches!(collected.last(), Some(Element::Table(_))) {
+                                    collected.push(Element::Container(Container::new(
+                                        ContainerType::Paragraph,
+                                        vec![closer_element],
+                                        AttributeMap::new(),
+                                    )));
+                                } else {
+                                    collected.push(closer_element);
+                                }
                                 scan.update(&trailing_close);
                             }
                         }
@@ -201,6 +211,73 @@ where
         }
     }
     Ok(None)
+}
+
+pub(super) fn mark_wikidot_scored_div_crossed_list_table_tail(
+    elements: &mut [Element<'_>],
+    body: &str,
+) -> bool {
+    let Some(Element::List {
+        items,
+        wikidot_unclosed,
+        ..
+    }) = elements.last_mut()
+    else {
+        return false;
+    };
+    let Some(ListItem::Elements {
+        elements: item_elements,
+        ..
+    }) = items.last_mut()
+    else {
+        return false;
+    };
+    let Some(Element::Table(table)) = item_elements.iter().rev().find(|element| {
+        !matches!(
+            element,
+            Element::Partial(crate::tree::PartialElement::WikidotBlockClose(_))
+        )
+    }) else {
+        return false;
+    };
+    if table.table_type != crate::tree::TableType::Simple
+        || table.rows.iter().any(|row| {
+            row.cells.iter().any(|cell| {
+                matches!(
+                    cell.elements.as_slice(),
+                    [Element::Text(text)] if text.eq_ignore_ascii_case("[[/li]]")
+                )
+            })
+        })
+        || !wikidot_body_has_row_tail_list_close(body)
+    {
+        return false;
+    }
+    *wikidot_unclosed = true;
+    true
+}
+
+fn wikidot_body_has_row_tail_list_close(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    let lines: Vec<&str> = lower.lines().collect();
+    lines.iter().enumerate().any(|(index, line)| {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if !line.starts_with("||") {
+            return false;
+        }
+        let pipe = line.rfind("||").unwrap_or(0);
+        if pipe == 0 || line[2..pipe].trim().is_empty() {
+            return false;
+        }
+        let tail = line[pipe + 2..].trim_start_matches([' ', '\t']);
+        if tail != "[[/li]][[/ul]]" && tail != "[[/li]][[/ol]]" {
+            return false;
+        }
+        lines[index + 1..].iter().all(|rest| {
+            let rest = rest.strip_suffix('\r').unwrap_or(rest);
+            rest.trim().is_empty() || rest.starts_with("||")
+        })
+    })
 }
 
 pub(super) fn wrap_wikidot_crossed_list_table_div_tail(element: &mut Element<'_>) {
@@ -231,6 +308,14 @@ pub(super) fn wrap_wikidot_crossed_list_table_div_tail(element: &mut Element<'_>
             }
         }
     }
+}
+
+fn wikidot_li_open_is_attributed_or_scored(rest: &str) -> bool {
+    rest.get(..5).is_some_and(|head| {
+        head.eq_ignore_ascii_case("[[li ")
+            || head.eq_ignore_ascii_case("[[li\t")
+            || head.eq_ignore_ascii_case("[[li_")
+    })
 }
 
 pub(super) fn consume_wikidot_crossed_scored_list_nested_div_tail<'r, 't>(
@@ -317,8 +402,7 @@ where
     while scan.current().token != Token::InputEnd
         && scan.current().span.start <= target_close
     {
-        if list_name == "ol"
-            && collected.is_empty()
+        if collected.is_empty()
             && scan.current().token == Token::LeftBlock
             && SourceCursor::new(source, scan.current().span.start)
                 .is_some_and(|cursor| cursor.starts_with_ci("[[li]]"))
@@ -367,6 +451,14 @@ where
                 }
             }
         }
+        if !sibling_li_items.is_empty()
+            && scan.current().token == Token::LeftBlock
+            && SourceCursor::new(source, scan.current().span.start).is_some_and(
+                |cursor| wikidot_li_open_is_attributed_or_scored(cursor.rest()),
+            )
+        {
+            return Ok(None);
+        }
         if scan.current().token == Token::LeftBlockEnd {
             let mut close = scan.clone();
             if close
@@ -386,6 +478,33 @@ where
                 }
                 while matches!(collected.last(), Some(Element::LineBreak)) {
                     collected.pop();
+                }
+                let div_closer_ahead = scan.current().token == Token::LeftBlockEnd
+                    && scan
+                        .clone()
+                        .get_end_block()
+                        .is_ok_and(|name| name.eq_ignore_ascii_case("div"));
+                if !div_closer_ahead && !sibling_li_items.is_empty() {
+                    let mut siblings = std::mem::take(&mut sibling_li_items);
+                    let tail = std::mem::take(&mut tail_after_sibling_li);
+                    let mut last_li = siblings.pop().expect("siblings is non-empty here");
+                    last_li.extend(tail);
+                    siblings.push(last_li);
+                    let list_items = siblings
+                        .into_iter()
+                        .map(|li_elems| crate::tree::ListItem::Elements {
+                            elements: li_elems,
+                            attributes: AttributeMap::new(),
+                        })
+                        .collect();
+                    collected.push(Element::List {
+                        ltype: crate::tree::ListType::Bullet,
+                        items: list_items,
+                        attributes: AttributeMap::new(),
+                        wikidot_explicit_block: false,
+                        wikidot_marker_head_spawn: false,
+                        wikidot_unclosed: false,
+                    });
                 }
                 if scan.current().token == Token::LeftBlockEnd {
                     let closer_start = scan.current().span.start;
@@ -442,6 +561,28 @@ where
                                         wikidot_unclosed: false,
                                     });
                                 }
+                            } else if !sibling_li_items.is_empty() {
+                                let mut list_items = Vec::new();
+                                let mut last_li = sibling_li_items
+                                    .pop()
+                                    .expect("sibling items are non-empty here");
+                                last_li.extend(tail_after_sibling_li);
+                                sibling_li_items.push(last_li);
+                                for li_elems in sibling_li_items {
+                                    list_items.push(crate::tree::ListItem::Elements {
+                                        elements: li_elems,
+                                        attributes: AttributeMap::new(),
+                                    });
+                                }
+                                collected.push(Element::List {
+                                    ltype: crate::tree::ListType::Bullet,
+                                    items: list_items,
+                                    attributes: AttributeMap::new(),
+                                    wikidot_explicit_block: false,
+                                    wikidot_marker_head_spawn: false,
+                                    wikidot_unclosed: false,
+                                });
+                                collected.push(Element::Text(Cow::Borrowed(raw_closer)));
                             } else {
                                 collected.push(Element::Text(Cow::Borrowed(raw_closer)));
                             }
@@ -730,5 +871,67 @@ where
             parser.cache_block_end_scan_outcomes(CACHE_NAME, &seen_openers, false);
             return false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        mark_wikidot_scored_div_crossed_list_table_tail,
+        wikidot_li_open_is_attributed_or_scored,
+    };
+    use crate::tree::{AttributeMap, Element, ListItem, ListType};
+    use std::borrow::Cow;
+
+    fn bullet_list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    #[test]
+    fn crossed_list_table_tail_rejects_sublist_and_empty_tails() {
+        let mut sublist_tail = vec![bullet_list(vec![ListItem::SubList {
+            element: Box::new(bullet_list(vec![])),
+        }])];
+        assert!(!mark_wikidot_scored_div_crossed_list_table_tail(
+            &mut sublist_tail,
+            "|| h ||[[/li]][[/ul]]",
+        ));
+        let mut empty_tail = vec![bullet_list(vec![])];
+        assert!(!mark_wikidot_scored_div_crossed_list_table_tail(
+            &mut empty_tail,
+            "|| h ||[[/li]][[/ul]]",
+        ));
+        let mut text_tail = vec![Element::Text(Cow::Borrowed("x"))];
+        assert!(!mark_wikidot_scored_div_crossed_list_table_tail(
+            &mut text_tail,
+            "|| h ||[[/li]][[/ul]]",
+        ));
+    }
+
+    #[test]
+    fn li_open_with_attributes_or_a_score_marker_is_recognized() {
+        assert!(wikidot_li_open_is_attributed_or_scored(
+            "[[li class=\"x\"]]"
+        ));
+        assert!(wikidot_li_open_is_attributed_or_scored(
+            "[[li\tclass=\"x\"]]"
+        ));
+        assert!(wikidot_li_open_is_attributed_or_scored("[[li_]]"));
+        assert!(wikidot_li_open_is_attributed_or_scored("[[LI item"));
+    }
+
+    #[test]
+    fn plain_or_unrelated_li_open_is_rejected() {
+        assert!(!wikidot_li_open_is_attributed_or_scored("[[li]]"));
+        assert!(!wikidot_li_open_is_attributed_or_scored("[[li"));
+        assert!(!wikidot_li_open_is_attributed_or_scored("[[div]]"));
+        assert!(!wikidot_li_open_is_attributed_or_scored(""));
     }
 }

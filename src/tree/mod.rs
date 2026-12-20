@@ -100,6 +100,10 @@ pub(crate) const WIKIDOT_EMPTY_QUOTE_MARKER: &str = "data-ftml-empty-quote";
 /// unclosed blockquote levels. Stripped when rendered.
 pub(crate) const WIKIDOT_UNCLOSED_BLOCKQUOTE_MARKER: &str =
     "data-ftml-unclosed-blockquote";
+/// Marks a scored div whose body ends in an unscored explicit list crossed by
+/// a pipe-table row-tail close, which live leaves unclosed along with the
+/// list. Stripped when rendered.
+pub(crate) const WIKIDOT_UNCLOSED_DIV_MARKER: &str = "data-ftml-unclosed-div";
 /// Marks a renderer-synthesized tabview panel div rendered outside its
 /// navset (Wikidot cross-segment tabview split). The attribute value is the
 /// tabview panel index. Never emitted to output; the Wikidot HTML renderer
@@ -247,6 +251,8 @@ pub(crate) const WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER: &str =
 /// never rendered.
 pub(crate) const WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER: &str =
     "data-ftml-format-stops-at-list";
+pub(crate) const WIKIDOT_LIST_OPEN_ITEM_NO_NEWLINE: &str =
+    "data-ftml-list-open-item-no-newline";
 /// Marks an explicit-list item whose authored body carried a blank line after
 /// the item's leading blank (which the list rule absorbs): live's stage-1
 /// inline pairing stops at that paragraph break, so any format pair that

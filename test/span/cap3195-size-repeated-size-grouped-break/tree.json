@@ -1,0 +1,56 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "size",
+                            "attributes": {
+                                "style": "font-size: 90%;"
+                            },
+                            "elements": [
+                                {
+                                    "element": "container",
+                                    "data": {
+                                        "type": "size",
+                                        "attributes": {
+                                            "style": "font-size: 90%;"
+                                        },
+                                        "elements": [
+                                            {
+                                                "element": "line-break"
+                                            },
+                                            {
+                                                "element": "line-break"
+                                            },
+                                            {
+                                                "element": "container",
+                                                "data": {
+                                                    "type": "size",
+                                                    "attributes": {
+                                                        "style": "font-size: 90%;"
+                                                    },
+                                                    "elements": [
+                                                        {
+                                                            "element": "text",
+                                                            "data": "z"
+                                                        }
+                                                    ]
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

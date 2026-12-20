@@ -1,0 +1,11 @@
+[[span]]
+[[==]]
+text
+[[/==]]
+[[/span]]
+[[span_]]
+[[footnoteblock]]
+x[[footnote]]text[[/footnote]]
+[[/span]]
+
+[reader@example.org [[$asm$]]]

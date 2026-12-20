@@ -30,6 +30,7 @@ pub(crate) mod consume;
 mod depth;
 mod element_condition;
 mod error;
+mod explicit_list_repair;
 mod footnote;
 mod heading;
 mod hidden_body;
@@ -81,7 +82,7 @@ use crate::settings::WikitextSettings;
 use crate::tokenizer::Tokenization;
 use crate::tree::{
     AttributeMap, BibliographyList, CodeBlock, ContainerType, Element, LinkLabel,
-    LinkLocation, LinkType, ListItem, ListType, SyntaxTree,
+    LinkLocation, LinkType, ListItem, ListType, SyntaxTree, WikidotInternalFlags,
 };
 use std::borrow::Cow;
 
@@ -547,6 +548,64 @@ fn push_list_into_last_deflist<'a>(
         wikidot_marker_head_spawn: false,
     });
     true
+}
+
+fn dissolve_wikidot_deflist_trailing_paragraph(
+    elements: &mut Vec<Element<'_>>,
+    text: &str,
+) {
+    if text.ends_with('\n') {
+        return;
+    }
+    for element in elements.iter_mut() {
+        inline_scope::visit_children_mut(element, &mut |children| {
+            dissolve_wikidot_deflist_trailing_paragraph(children, text)
+        });
+        if let Element::List { items, .. } = element {
+            for item in items.iter_mut() {
+                if let ListItem::Elements { elements, .. } = item {
+                    dissolve_deflist_trailing_paragraph_in_item(elements);
+                }
+            }
+        }
+    }
+}
+
+fn dissolve_deflist_trailing_paragraph_in_item(elements: &mut Vec<Element<'_>>) {
+    if elements.len() < 2 {
+        return;
+    }
+    if !matches!(
+        elements.get(elements.len() - 2),
+        Some(Element::DefinitionList(_))
+    ) {
+        return;
+    }
+    let element = elements.remove(elements.len() - 1);
+    let Element::Container(container) = element else {
+        elements.push(element);
+        return;
+    };
+    if container.ctype() != ContainerType::Paragraph
+        || container.has_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH)
+        || wikidot_paragraph_is_lone_block_close(container.elements())
+    {
+        elements.push(Element::Container(container));
+        return;
+    }
+    elements.extend(Vec::from(container));
+}
+
+fn wikidot_paragraph_is_lone_block_close(elements: &[Element<'_>]) -> bool {
+    let mut text = String::new();
+    for element in elements {
+        match element {
+            Element::Text(part) => text.push_str(part),
+            Element::LineBreak => {}
+            _ => return false,
+        }
+    }
+    text.trim().starts_with("[[/")
 }
 
 fn add_wikidot_midline_list_trailing_break(elements: &mut Vec<Element<'_>>, text: &str) {
@@ -1032,6 +1091,14 @@ where
                     !has_footnote_block && !footnotes.is_empty(),
                 );
                 absorb_wikidot_deflist_following_items(&mut elements);
+                explicit_list_repair::split_crossed_quote_list(
+                    &mut elements,
+                    tokenization.full_text().inner(),
+                );
+                dissolve_wikidot_deflist_trailing_paragraph(
+                    &mut elements,
+                    tokenization.full_text().inner(),
+                );
                 drop_wikidot_deflist_span_trailing_break(
                     &mut elements,
                     tokenization.full_text().inner(),
@@ -1106,6 +1173,12 @@ where
                 );
                 wrap_wikidot_center_owned_div_close_trailer(&mut elements);
                 strip_wikidot_centered_list_item_close_breaks(&mut elements);
+                repair_wikidot_crossed_scope_boundaries(&mut elements);
+                explicit_list_repair::repair_quoted_definition_lists(&mut elements);
+                explicit_list_repair::unwrap_empty_crossed_list_tail(
+                    &mut elements,
+                    tokenization.full_text().inner(),
+                );
                 for footnote in &mut footnotes {
                     if inline_scope::scan_tree_features(footnote)
                         & inline_scope::TREE_FEAT_LIST
@@ -2393,6 +2466,128 @@ fn strip_wikidot_centered_list_item_close_breaks<'t>(elements: &mut Vec<Element<
     }
 }
 
+fn wikidot_repair_element_lists<'t>(
+    elements: &mut Vec<Element<'t>>,
+    repair: &mut impl FnMut(&mut Vec<Element<'t>>),
+) {
+    for element in elements.iter_mut() {
+        match element {
+            Element::Container(container) => {
+                wikidot_repair_element_lists(container.elements_mut(), repair);
+            }
+            Element::Collapsible(collapsible) => {
+                wikidot_repair_element_lists(&mut collapsible.elements, repair);
+            }
+            Element::List { items, .. } => {
+                for item in items.iter_mut() {
+                    if let ListItem::Elements { elements, .. } = item {
+                        wikidot_repair_element_lists(elements, repair);
+                    }
+                }
+            }
+            Element::Anchor { elements, .. } => {
+                wikidot_repair_element_lists(elements, repair);
+            }
+            _ => {}
+        }
+    }
+    repair(elements);
+}
+
+fn wikidot_empty_reopened_anchor(element: &Element<'_>) -> bool {
+    match element {
+        Element::Anchor { elements, .. } => elements.iter().all(|item| {
+            matches!(
+                item,
+                Element::Partial(crate::tree::PartialElement::WikidotEmptyInlineOwner)
+            )
+        }),
+        _ => false,
+    }
+}
+
+fn wikidot_break_count(element: &Element<'_>) -> Option<usize> {
+    match element {
+        Element::LineBreak => Some(1),
+        Element::LineBreaks(count) => Some(count.get() as usize),
+        _ => None,
+    }
+}
+
+fn wikidot_break_only_scope<'a>(
+    element: &Element<'a>,
+) -> Option<(usize, AttributeMap<'a>)> {
+    let Element::Container(container) = element else {
+        return None;
+    };
+    if !matches!(container.ctype(), ContainerType::Span | ContainerType::Size)
+        || container.elements().is_empty()
+    {
+        return None;
+    }
+    let mut total = 0;
+    for item in container.elements() {
+        total += wikidot_break_count(item)?;
+    }
+    Some((total, container.attributes().clone()))
+}
+
+fn wikidot_collapsible_crossed_by(
+    element: &Element<'_>,
+    attributes: &AttributeMap<'_>,
+) -> bool {
+    let Element::Collapsible(collapsible) = element else {
+        return false;
+    };
+    collapsible
+        .wikidot_label_spans
+        .iter()
+        .any(|label| label == attributes)
+}
+
+fn repair_wikidot_crossed_scope_boundaries<'t>(elements: &mut Vec<Element<'t>>) {
+    wikidot_repair_element_lists(elements, &mut |list| {
+        let mut idx = 0;
+        while idx < list.len() {
+            if idx >= 1
+                && idx + 1 < list.len()
+                && wikidot_break_count(&list[idx - 1]) == Some(1)
+                && let Some((1, attributes)) = wikidot_break_only_scope(&list[idx])
+                && let Element::Container(_) = &list[idx]
+                && wikidot_collapsible_crossed_by(&list[idx + 1], &attributes)
+            {
+                list.remove(idx);
+                continue;
+            }
+            let hoisted = match &mut list[idx] {
+                Element::Container(container)
+                    if matches!(container.ctype(), ContainerType::Align(_)) =>
+                {
+                    let children = container.elements_mut();
+                    if children.first().is_some_and(wikidot_empty_reopened_anchor) {
+                        Some(children.remove(0))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some(anchor) = hoisted {
+                list.insert(
+                    idx,
+                    Element::Container(crate::tree::Container::new(
+                        ContainerType::Paragraph,
+                        vec![anchor],
+                        AttributeMap::new(),
+                    )),
+                );
+                idx += 1;
+            }
+            idx += 1;
+        }
+    });
+}
+
 fn wrap_wikidot_center_owned_div_close_trailer<'t>(elements: &mut Vec<Element<'t>>) {
     let mut index = 0;
     while index + 2 < elements.len() {
@@ -2889,6 +3084,25 @@ mod deflist_span_tests {
             wikidot_list_segment_ending_at(with_items, with_items.len()),
             Some((0, with_items.len(), false))
         );
+    }
+
+    #[test]
+    fn paragraph_is_lone_block_close_shapes() {
+        assert!(wikidot_paragraph_is_lone_block_close(&[Element::Text(
+            Cow::Borrowed("[[/li]]")
+        ),]));
+        assert!(wikidot_paragraph_is_lone_block_close(&[
+            Element::Text(Cow::Borrowed("[[/li]]")),
+            Element::LineBreak,
+        ]));
+        assert!(!wikidot_paragraph_is_lone_block_close(&[Element::Text(
+            Cow::Borrowed("continued")
+        ),]));
+        assert!(!wikidot_paragraph_is_lone_block_close(&[
+            Element::Text(Cow::Borrowed("[[/li]]")),
+            Element::HorizontalRule,
+        ]));
+        assert!(!wikidot_paragraph_is_lone_block_close(&[]));
     }
 
     #[test]

@@ -1,0 +1,20 @@
+[
+    {
+        "token": "table-column",
+        "rule": "block-list-item",
+        "span": [
+            31,
+            33
+        ],
+        "kind": "not-start-of-line"
+    },
+    {
+        "token": "table-column",
+        "rule": "fallback",
+        "span": [
+            31,
+            33
+        ],
+        "kind": "no-rules-match"
+    }
+]

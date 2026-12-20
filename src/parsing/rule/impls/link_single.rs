@@ -19,6 +19,7 @@
  */
 
 use super::RULE_COMMENT;
+use super::block::blocks::WikidotListRowTail;
 use super::math::wikidot_date_block_opens;
 use super::prelude::*;
 use super::rawold::{backtick_starts_rawold, contains_wikidot_code_token};
@@ -636,16 +637,16 @@ fn wikidot_email_placeholder_indices(
     parser: &Parser<'_, '_>,
     placeholders: &[WikidotEmailPlaceholder],
 ) -> Vec<usize> {
-    #[derive(Clone, Copy)]
-    enum PlaceholderRank {
-        Newline(usize),
-        MathInline(usize),
-    }
-
     let source = parser.full_text().inner();
     let tokenization = crate::tokenize(source);
     let tokens = tokenization.tokens();
 
+    let mut census = WikidotEmailCensus::new(tokens, source);
+    census.pass_raw();
+    census.pass_comment();
+    census.pass_math_block();
+    census.pass_equation_reference();
+    census.pass_horiz();
     let (span_size_total, anchor_total) =
         parser.wikidot_email_pair_token_totals().unwrap_or_else(|| {
             #[cfg(test)]
@@ -658,250 +659,937 @@ fn wikidot_email_placeholder_indices(
             parser.cache_wikidot_email_pair_token_totals(totals);
             totals
         });
+    census.span_size_total = span_size_total;
+    census.anchor_total = anchor_total;
+    census.pass_span_structure();
+    census.finish(placeholders)
+}
 
-    let mut raw_total = 0usize;
-    let mut table_total = 0usize;
-    let mut in_simple_table = false;
-    let mut on_simple_table_line = false;
-    let mut line_start = true;
-    let mut raw_state = 0u8;
-    let mut skip_until = 0usize;
-    let mut had_content_on_line = false;
-    let mut had_content_in_para = false;
-    let mut paragraph_blocks = 0usize;
-    let mut newline_count = 0usize;
-    let mut math_count = 0usize;
-    let mut ranks = Vec::with_capacity(placeholders.len());
-    let mut target_idx = 0usize;
+struct WikidotEmailCensus<'t> {
+    tokens: &'t [ExtractedToken<'t>],
+    source: &'t str,
+    deleted: Vec<bool>,
+    demoted_break: Vec<bool>,
+    block_interior: Vec<bool>,
+    block_boundary: Vec<bool>,
+    standalone_pairs: Vec<(usize, usize)>,
+    raw_total: usize,
+    substituted_offsets: Vec<usize>,
+    math_total: usize,
+    eref_total: usize,
+    horiz_total: usize,
+    span_size_total: usize,
+    anchor_total: usize,
+}
 
-    let mut i = 0usize;
-    while i < tokens.len() {
-        let token = &tokens[i];
-        if token.span.start < skip_until {
-            i += 1;
-            continue;
+impl<'t> WikidotEmailCensus<'t> {
+    fn new(tokens: &'t [ExtractedToken<'t>], source: &'t str) -> Self {
+        WikidotEmailCensus {
+            tokens,
+            source,
+            deleted: vec![false; tokens.len()],
+            demoted_break: vec![false; tokens.len()],
+            block_interior: vec![false; tokens.len()],
+            block_boundary: vec![false; tokens.len()],
+            standalone_pairs: Vec::new(),
+            raw_total: 0,
+            substituted_offsets: Vec::new(),
+            math_total: 0,
+            eref_total: 0,
+            horiz_total: 0,
+            span_size_total: 0,
+            anchor_total: 0,
         }
-        if raw_state == 0 && line_start {
-            line_start = false;
-            if is_table_column_token(token.token) {
-                // Check if this line is a simple table row ending with a table column token.
-                let mut delim_count = 0usize;
-                let mut last_non_ws_is_delim = false;
-                let mut j = i;
-                while j < tokens.len() {
-                    match tokens[j].token {
-                        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
-                            break;
-                        }
-                        Token::Whitespace => {}
-                        tok if is_table_column_token(tok) => {
-                            delim_count += 1;
-                            last_non_ws_is_delim = true;
-                        }
-                        _ => {
-                            last_non_ws_is_delim = false;
+    }
+
+    fn pass_raw(&mut self) {
+        let (_, _, offsets, allocated) = php_raw_substituted(self.source);
+        self.substituted_offsets = offsets;
+        self.raw_total = allocated;
+    }
+
+    fn pass_comment(&mut self) {
+        let tokens = self.tokens;
+        let source = self.source;
+        let mut raw_state = 0u8;
+        let mut skip_until = 0usize;
+        let mut i = 0usize;
+        while i < tokens.len() {
+            let token = &tokens[i];
+            i += 1;
+            if token.span.start < skip_until {
+                continue;
+            }
+            match raw_state {
+                1 => {
+                    if token.token == Token::Raw {
+                        raw_state = 0;
+                    }
+                }
+                2 => {
+                    if token.token == Token::RightRaw {
+                        raw_state = 0;
+                    }
+                }
+                _ => match token.token {
+                    Token::Raw => raw_state = 1,
+                    Token::LeftRaw => raw_state = 2,
+                    Token::LeftComment => {
+                        if let Some(rel) = source[token.span.end..].find("--]") {
+                            let close_end = token.span.end + rel + "--]".len();
+                            skip_until = close_end;
+                            let mut j = i - 1;
+                            while j < tokens.len() && tokens[j].span.start < close_end {
+                                self.deleted[j] = true;
+                                j += 1;
+                            }
+                            if token.span.start > 0
+                                && source.as_bytes()[token.span.start - 1] == b'\n'
+                                && i >= 2
+                            {
+                                let prev = i - 2;
+                                if tokens[prev].token == Token::LineBreak {
+                                    self.deleted[prev] = true;
+                                } else {
+                                    self.demoted_break[prev] = true;
+                                }
+                            }
                         }
                     }
+                    _ => {}
+                },
+            }
+        }
+    }
+
+    fn pass_math_block(&mut self) {
+        if !contains_ascii_case_insensitive(self.source, "[[math") {
+            return;
+        }
+        let tokens = self.tokens;
+        let source = self.source;
+        let mut raw_state = 0u8;
+        let mut depth = 0usize;
+        let mut open = None;
+        let mut spans = Vec::new();
+        let mut i = 0usize;
+        while i < tokens.len() {
+            let token = &tokens[i];
+            i += 1;
+            if self.deleted[i - 1] {
+                continue;
+            }
+            match raw_state {
+                1 => {
+                    if token.token == Token::Raw {
+                        raw_state = 0;
+                    }
+                }
+                2 => {
+                    if token.token == Token::RightRaw {
+                        raw_state = 0;
+                    }
+                }
+                _ => match token.token {
+                    Token::Raw => raw_state = 1,
+                    Token::LeftRaw => raw_state = 2,
+                    Token::LeftBlock => {
+                        if let Some(delim) =
+                            wikidot_block_delimiter_parts(tokens, i - 1, source)
+                        {
+                            if delim.name == "math" && open.is_none() && depth == 0 {
+                                open = Some(i - 1);
+                            } else {
+                                depth += 1;
+                            }
+                        }
+                    }
+                    Token::LeftBlockEnd => {
+                        if let Some(delim) =
+                            wikidot_block_delimiter_parts(tokens, i - 1, source)
+                        {
+                            if delim.name == "math"
+                                && let Some(start) = open.take()
+                            {
+                                spans.push((start, delim.end));
+                            } else {
+                                depth = depth.saturating_sub(1);
+                            }
+                        }
+                    }
+                    _ => {}
+                },
+            }
+        }
+        let eligible: Vec<bool> = spans
+            .iter()
+            .map(|&(start, _)| self.math_block_at_line_start(start))
+            .collect();
+        for (index, &(start, close_end)) in spans.iter().enumerate() {
+            if !eligible[index] {
+                continue;
+            }
+            self.math_total += 1;
+            self.block_interior[start..=close_end].fill(true);
+            self.block_boundary[start] = true;
+            let mut j = start;
+            while j > 0 {
+                j -= 1;
+                if self.deleted[j] || tokens[j].token == Token::Whitespace {
+                    continue;
+                }
+                if tokens[j].token == Token::LineBreak {
+                    self.deleted[j] = true;
+                }
+                break;
+            }
+            let mut j = close_end + 1;
+            while j < tokens.len() {
+                if self.deleted[j] || tokens[j].token == Token::Whitespace {
                     j += 1;
+                    continue;
                 }
-                if delim_count >= 2 && last_non_ws_is_delim {
-                    if !in_simple_table {
-                        if had_content_in_para {
-                            paragraph_blocks += 1;
-                            had_content_in_para = false;
-                        }
-                        in_simple_table = true;
-                        table_total += 2; // table_start + table_end
+                if tokens[j].token == Token::LineBreak {
+                    self.deleted[j] = true;
+                }
+                break;
+            }
+        }
+    }
+
+    fn math_block_at_line_start(&self, start: usize) -> bool {
+        let tokens = self.tokens;
+        let mut j = start;
+        while j > 0 {
+            j -= 1;
+            if self.deleted[j] || tokens[j].token == Token::InputStart {
+                continue;
+            }
+            return matches!(tokens[j].token, Token::LineBreak | Token::ParagraphBreak);
+        }
+        true
+    }
+
+    fn pass_equation_reference(&mut self) {
+        if !contains_ascii_case_insensitive(self.source, "[[eref") {
+            return;
+        }
+        let tokens = self.tokens;
+        let source = self.source;
+        let mut raw_state = 0u8;
+        let mut i = 0usize;
+        while i < tokens.len() {
+            let token = &tokens[i];
+            i += 1;
+            if self.deleted[i - 1] || self.block_interior[i - 1] {
+                continue;
+            }
+            match raw_state {
+                1 => {
+                    if token.token == Token::Raw {
+                        raw_state = 0;
                     }
-                    on_simple_table_line = true;
-                    // row_start + row_end + 2 tokens per cell
-                    table_total += 2 + 2 * (delim_count - 1);
-                } else {
-                    in_simple_table = false;
-                    on_simple_table_line = false;
                 }
-            } else if !matches!(
-                token.token,
-                Token::InputStart
-                    | Token::InputEnd
-                    | Token::LineBreak
-                    | Token::ParagraphBreak
+                2 => {
+                    if token.token == Token::RightRaw {
+                        raw_state = 0;
+                    }
+                }
+                _ => match token.token {
+                    Token::Raw => raw_state = 1,
+                    Token::LeftRaw => raw_state = 2,
+                    Token::LeftBlock => {
+                        if let Some(delim) =
+                            wikidot_block_delimiter_parts(tokens, i - 1, source)
+                            && delim.name == "eref"
+                            && !delim.scored
+                            && delim.attr.starts_with(' ')
+                        {
+                            self.eref_total += 1;
+                        }
+                    }
+                    _ => {}
+                },
+            }
+        }
+    }
+
+    fn pass_horiz(&mut self) {
+        let tokens = self.tokens;
+        let mut raw_state = 0u8;
+        let mut line: Vec<usize> = Vec::new();
+        let mut line_blocked = false;
+        let mut in_opaque = false;
+        let mut runs: Vec<Vec<usize>> = Vec::new();
+        let mut i = 0usize;
+        while i < tokens.len() {
+            let token = &tokens[i];
+            if self.block_boundary[i]
+                || (!self.deleted[i]
+                    && !self.block_interior[i]
+                    && matches!(token.token, Token::LineBreak | Token::ParagraphBreak))
+            {
+                if !line_blocked
+                    && raw_state == 0
+                    && line.iter().map(|&k| tokens[k].slice.len()).sum::<usize>() >= 4
+                {
+                    runs.push(std::mem::take(&mut line));
+                }
+                line.clear();
+                line_blocked = false;
+                in_opaque = false;
+                i += 1;
+                continue;
+            }
+            if self.deleted[i] {
+                i += 1;
+                continue;
+            }
+            if self.block_interior[i] {
+                line_blocked = true;
+                in_opaque = true;
+                i += 1;
+                continue;
+            }
+            if in_opaque {
+                line.clear();
+                line_blocked = false;
+                in_opaque = false;
+            }
+            match raw_state {
+                1 => {
+                    line_blocked = true;
+                    if token.token == Token::Raw {
+                        raw_state = 0;
+                    }
+                }
+                2 => {
+                    line_blocked = true;
+                    if token.token == Token::RightRaw {
+                        raw_state = 0;
+                    }
+                }
+                _ => match token.token {
+                    Token::Raw => {
+                        raw_state = 1;
+                        line_blocked = true;
+                    }
+                    Token::LeftRaw => {
+                        raw_state = 2;
+                        line_blocked = true;
+                    }
+                    _ => {
+                        if !token.slice.is_empty()
+                            && token.slice.bytes().all(|b| b == b'-')
+                        {
+                            line.push(i);
+                        } else if !token.slice.is_empty() {
+                            line_blocked = true;
+                        }
+                    }
+                },
+            }
+            i += 1;
+        }
+        if !line_blocked
+            && raw_state == 0
+            && line.iter().map(|&k| tokens[k].slice.len()).sum::<usize>() >= 4
+        {
+            runs.push(line);
+        }
+        for run in runs {
+            let start = run[0];
+            self.horiz_total += 1;
+            self.block_boundary[start] = true;
+            for k in run {
+                self.block_interior[k] = true;
+            }
+            let mut j = start;
+            while j > 0 {
+                j -= 1;
+                if self.deleted[j] || tokens[j].token == Token::Whitespace {
+                    continue;
+                }
+                if tokens[j].token == Token::LineBreak {
+                    self.deleted[j] = true;
+                }
+                break;
+            }
+        }
+    }
+
+    fn pass_span_structure(&mut self) {
+        if !contains_ascii_case_insensitive(self.source, "[[span") {
+            return;
+        }
+        let tokens = self.tokens;
+        let source = self.source;
+        let mut raw_state = 0u8;
+        let mut stack: Vec<(usize, usize, bool)> = Vec::new();
+        let mut pairs: Vec<(usize, usize, usize, usize)> = Vec::new();
+        let mut i = 0usize;
+        while i < tokens.len() {
+            let token = &tokens[i];
+            i += 1;
+            if self.deleted[i - 1] {
+                continue;
+            }
+            match raw_state {
+                1 => {
+                    if token.token == Token::Raw {
+                        raw_state = 0;
+                    }
+                }
+                2 => {
+                    if token.token == Token::RightRaw {
+                        raw_state = 0;
+                    }
+                }
+                _ => match token.token {
+                    Token::Raw => raw_state = 1,
+                    Token::LeftRaw => raw_state = 2,
+                    Token::LeftBlock => {
+                        if let Some(delim) =
+                            wikidot_block_delimiter_parts(tokens, i - 1, source)
+                            && delim.name == "span"
+                            && wikidot_span_opener_tokenized(delim.attr)
+                        {
+                            stack.push((i - 1, delim.end, delim.scored));
+                        }
+                    }
+                    Token::LeftBlockEnd => {
+                        if let Some(delim) =
+                            wikidot_block_delimiter_parts(tokens, i - 1, source)
+                            && delim.name == "span"
+                            && let Some((open, open_end, scored)) = stack.pop()
+                            && scored
+                            && !self.body_has_foreign_delimiter(open_end + 1, i - 1)
+                        {
+                            pairs.push((open, open_end + 1, i - 1, delim.end));
+                        }
+                    }
+                    _ => {}
+                },
+            }
+        }
+        pairs.sort_by_key(|&(_, body_start, close, _)| {
+            tokens[close]
+                .span
+                .start
+                .saturating_sub(tokens[body_start].span.start)
+        });
+        for &(open, body_start, close, close_end) in &pairs {
+            self.strip_body_edge(body_start, close, true);
+            self.strip_body_edge(body_start, close, false);
+            if matches!(
+                tokens[open - 1].token,
+                Token::InputStart | Token::LineBreak | Token::ParagraphBreak
             ) {
+                self.strip_body_edge(0, open, false);
+                if tokens[close_end + 1].token != Token::Whitespace {
+                    self.strip_body_edge(close_end + 1, tokens.len(), true);
+                }
+            }
+            self.standalone_pairs.push((open, close_end));
+        }
+    }
+
+    fn body_has_foreign_delimiter(&self, body_start: usize, close: usize) -> bool {
+        let tokens = self.tokens;
+        let mut raw_state = 0u8;
+        let mut k = body_start;
+        while k < close {
+            if self.deleted[k] {
+                k += 1;
+                continue;
+            }
+            match raw_state {
+                1 => {
+                    if tokens[k].token == Token::Raw {
+                        raw_state = 0;
+                    }
+                }
+                2 => {
+                    if tokens[k].token == Token::RightRaw {
+                        raw_state = 0;
+                    }
+                }
+                _ => match tokens[k].token {
+                    Token::Raw => raw_state = 1,
+                    Token::LeftRaw => raw_state = 2,
+                    Token::LeftBlock | Token::LeftBlockEnd
+                        if wikidot_block_delimiter_parts(tokens, k, self.source)
+                            .is_some_and(|delim| {
+                                !(matches!(delim.name.as_str(), "a" | "span" | "size")
+                                    || (delim.name == "eref"
+                                        && !delim.scored
+                                        && delim.attr.starts_with(' ')))
+                            }) =>
+                    {
+                        return true;
+                    }
+                    _ => {}
+                },
+            }
+            k += 1;
+        }
+        false
+    }
+
+    fn strip_body_edge(&mut self, body_start: usize, close: usize, leading: bool) {
+        let mut run: Vec<usize> = Vec::new();
+        if leading {
+            let mut k = body_start;
+            while k < close {
+                if self.deleted[k] {
+                    k += 1;
+                    continue;
+                }
+                match self.tokens[k].token {
+                    Token::Whitespace | Token::LineBreak | Token::ParagraphBreak => {
+                        run.push(k);
+                        k += 1;
+                    }
+                    _ => break,
+                }
+            }
+        } else {
+            let mut k = close;
+            while k > body_start {
+                k -= 1;
+                if self.deleted[k] {
+                    continue;
+                }
+                match self.tokens[k].token {
+                    Token::Whitespace | Token::LineBreak | Token::ParagraphBreak => {
+                        run.push(k);
+                    }
+                    _ => break,
+                }
+            }
+        }
+        if run.iter().any(|&k| {
+            matches!(
+                self.tokens[k].token,
+                Token::LineBreak | Token::ParagraphBreak
+            )
+        }) {
+            for k in run {
+                if matches!(
+                    self.tokens[k].token,
+                    Token::LineBreak | Token::ParagraphBreak
+                ) {
+                    self.deleted[k] = true;
+                }
+            }
+        }
+    }
+
+    fn finish(self, placeholders: &[WikidotEmailPlaceholder]) -> Vec<usize> {
+        #[derive(Clone, Copy)]
+        enum PlaceholderRank {
+            Newline(usize),
+            MathInline(usize),
+        }
+
+        let tokens = self.tokens;
+        let source = self.source;
+        let raw_total = self.raw_total;
+        let math_total = self.math_total;
+        let eref_total = self.eref_total;
+        let horiz_total = self.horiz_total;
+        let span_size_total = self.span_size_total;
+        let anchor_total = self.anchor_total;
+        let standalone_ends: std::collections::HashMap<usize, usize> =
+            self.standalone_pairs.iter().copied().collect();
+        let mut block_first_content: Option<usize> = None;
+        let mut block_last_content = 0usize;
+        let mut block_outside_pair = false;
+        let mut table_total = 0usize;
+        let mut in_simple_table = false;
+        let mut on_simple_table_line = false;
+        let mut line_start = true;
+        let mut raw_state = 0u8;
+        let mut skip_until = 0usize;
+        let mut had_content_on_line = false;
+        let mut had_content_in_para = false;
+        let mut paragraph_blocks = 0usize;
+        let mut newline_count = 0usize;
+        let mut math_count = 0usize;
+        let mut ranks = Vec::with_capacity(placeholders.len());
+        let mut target_idx = 0usize;
+
+        let mut i = 0usize;
+        while i < tokens.len() {
+            let token = &tokens[i];
+            if token.span.start < skip_until {
+                i += 1;
+                continue;
+            }
+            if self.block_boundary[i] {
+                if had_content_in_para {
+                    let block_standalone = wikidot_block_is_standalone(
+                        &standalone_ends,
+                        block_first_content,
+                        block_last_content,
+                        block_outside_pair,
+                    );
+                    paragraph_blocks += usize::from(!block_standalone);
+                    had_content_in_para = false;
+                    block_first_content = None;
+                    block_outside_pair = false;
+                }
+                had_content_on_line = false;
                 in_simple_table = false;
                 on_simple_table_line = false;
+                line_start = true;
+                i += 1;
+                continue;
             }
-        }
-
-        match raw_state {
-            1 => match token.token {
-                Token::Raw => {
-                    raw_state = 0;
-                    raw_total += 1;
-                    had_content_on_line = true;
-                    if !on_simple_table_line {
-                        had_content_in_para = true;
-                    }
-                }
-                Token::LineBreak => {
-                    raw_state = 0;
-                    if !on_simple_table_line && had_content_on_line {
-                        newline_count += 1;
-                        while target_idx < placeholders.len()
-                            && placeholders[target_idx]
-                                == WikidotEmailPlaceholder::Newline(token.span.start)
-                        {
-                            ranks.push(PlaceholderRank::Newline(newline_count));
-                            target_idx += 1;
-                        }
-                    }
-                    had_content_on_line = false;
-                    on_simple_table_line = false;
-                    line_start = true;
-                }
-                Token::ParagraphBreak => {
-                    raw_state = 0;
-                    if had_content_in_para {
-                        paragraph_blocks += 1;
+            if self.deleted[i] || self.block_interior[i] {
+                i += 1;
+                continue;
+            }
+            let kind = if token.token == Token::ParagraphBreak && self.demoted_break[i] {
+                Token::LineBreak
+            } else {
+                token.token
+            };
+            if raw_state == 0 && line_start {
+                line_start = false;
+                if is_table_column_token(kind) {
+                    if let Some(tail) =
+                        WikidotListRowTail::at_row(source, token.span.start)
+                    {
+                        table_total += tail.list_and_table_tokens;
                         had_content_in_para = false;
+                        block_first_content = None;
+                        block_outside_pair = false;
+                        in_simple_table = false;
+                        on_simple_table_line = false;
+                        line_start = true;
+                        skip_until = tail.paragraph_start;
+                        i += 1;
+                        continue;
                     }
-                    had_content_on_line = false;
+                    let mut delim_count = 0usize;
+                    let mut last_non_ws_is_delim = false;
+                    let mut j = i;
+                    while j < tokens.len() {
+                        if self.deleted[j] {
+                            j += 1;
+                            continue;
+                        }
+                        match tokens[j].token {
+                            Token::LineBreak
+                            | Token::ParagraphBreak
+                            | Token::InputEnd => {
+                                break;
+                            }
+                            Token::Whitespace => {}
+                            tok if is_table_column_token(tok) => {
+                                delim_count += 1;
+                                last_non_ws_is_delim = true;
+                            }
+                            _ => {
+                                last_non_ws_is_delim = false;
+                            }
+                        }
+                        j += 1;
+                    }
+                    if delim_count >= 2 && last_non_ws_is_delim {
+                        if !in_simple_table {
+                            if had_content_in_para {
+                                let block_standalone = wikidot_block_is_standalone(
+                                    &standalone_ends,
+                                    block_first_content,
+                                    block_last_content,
+                                    block_outside_pair,
+                                );
+                                paragraph_blocks += usize::from(!block_standalone);
+                                had_content_in_para = false;
+                                block_first_content = None;
+                                block_outside_pair = false;
+                            }
+                            in_simple_table = true;
+                            table_total += 2;
+                        }
+                        on_simple_table_line = true;
+                        table_total += 2 + 2 * (delim_count - 1);
+                    } else {
+                        in_simple_table = false;
+                        on_simple_table_line = false;
+                    }
+                } else if !matches!(
+                    kind,
+                    Token::InputStart
+                        | Token::InputEnd
+                        | Token::LineBreak
+                        | Token::ParagraphBreak
+                ) {
                     in_simple_table = false;
                     on_simple_table_line = false;
-                    line_start = true;
-                }
-                _ => {}
-            },
-            2 => {
-                if token.token == Token::RightRaw {
-                    raw_state = 0;
-                    raw_total += 1;
-                    had_content_on_line = true;
-                    if !on_simple_table_line {
-                        had_content_in_para = true;
-                    }
                 }
             }
-            _ => match token.token {
-                Token::LeftComment => {
-                    if let Some(rel) = source[token.span.end..].find("--]") {
-                        skip_until = token.span.end + rel + "--]".len();
-                    } else {
+
+            if raw_state == 2 && matches!(kind, Token::LineBreak | Token::ParagraphBreak)
+            {
+                raw_state = 0;
+            }
+            if raw_state == 0
+                && !matches!(
+                    kind,
+                    Token::Whitespace
+                        | Token::LineBreak
+                        | Token::ParagraphBreak
+                        | Token::InputStart
+                        | Token::InputEnd
+                )
+            {
+                if block_first_content.is_none() {
+                    block_first_content = Some(i);
+                }
+                block_last_content = i;
+                if let Some(first) = block_first_content
+                    && standalone_ends.get(&first).is_none_or(|&end| i > end)
+                {
+                    block_outside_pair = true;
+                }
+            }
+            match raw_state {
+                1 => match kind {
+                    Token::Raw => {
+                        raw_state = 0;
+                        had_content_on_line = true;
+                        if !on_simple_table_line {
+                            had_content_in_para = true;
+                        }
+                    }
+                    Token::LineBreak
+                        if tokens.get(i + 1).is_some_and(|next| {
+                            next.token == Token::Raw
+                                && next.span.start == token.span.end
+                                && !self.deleted[i + 1]
+                        }) => {}
+                    Token::LineBreak => {
+                        raw_state = 0;
+                        if !on_simple_table_line && had_content_on_line {
+                            newline_count += 1;
+                            while target_idx < placeholders.len()
+                                && placeholders[target_idx]
+                                    == WikidotEmailPlaceholder::Newline(token.span.start)
+                            {
+                                ranks.push(PlaceholderRank::Newline(newline_count));
+                                target_idx += 1;
+                            }
+                        }
+                        had_content_on_line = false;
+                        on_simple_table_line = false;
+                        line_start = true;
+                    }
+                    Token::ParagraphBreak => {
+                        raw_state = 0;
+                        if had_content_in_para {
+                            let block_standalone = wikidot_block_is_standalone(
+                                &standalone_ends,
+                                block_first_content,
+                                block_last_content,
+                                block_outside_pair,
+                            );
+                            paragraph_blocks += usize::from(!block_standalone);
+                            had_content_in_para = false;
+                            block_first_content = None;
+                            block_outside_pair = false;
+                        }
+                        had_content_on_line = false;
+                        in_simple_table = false;
+                        on_simple_table_line = false;
+                        line_start = true;
+                    }
+                    _ => {}
+                },
+                2 => {
+                    if kind == Token::RightRaw {
+                        raw_state = 0;
                         had_content_on_line = true;
                         if !on_simple_table_line {
                             had_content_in_para = true;
                         }
                     }
                 }
-                Token::Raw => {
-                    raw_state = 1;
-                    had_content_on_line = true;
-                    if !on_simple_table_line {
-                        had_content_in_para = true;
-                    }
-                }
-                Token::LeftRaw => {
-                    raw_state = 2;
-                    had_content_on_line = true;
-                    if !on_simple_table_line {
-                        had_content_in_para = true;
-                    }
-                }
-                Token::LeftMath => {
-                    let mut close_idx = None;
-                    let mut j = i + 1;
-                    while j < tokens.len() {
-                        match tokens[j].token {
-                            Token::RightMath => {
-                                close_idx = Some(j);
-                                break;
-                            }
-                            tok if on_simple_table_line && is_table_column_token(tok) => {
-                                break;
-                            }
-                            Token::LineBreak
-                            | Token::ParagraphBreak
-                            | Token::InputEnd => break,
-                            _ => {
-                                j += 1;
-                            }
+                _ => match kind {
+                    Token::Raw => {
+                        raw_state = 1;
+                        had_content_on_line = true;
+                        if !on_simple_table_line {
+                            had_content_in_para = true;
                         }
                     }
-                    had_content_on_line = true;
-                    if !on_simple_table_line {
-                        had_content_in_para = true;
-                    }
-                    if let Some(end_idx) = close_idx {
-                        math_count += 1;
-                        while target_idx < placeholders.len()
-                            && placeholders[target_idx]
-                                == WikidotEmailPlaceholder::MathInline(token.span.start)
-                        {
-                            ranks.push(PlaceholderRank::MathInline(math_count));
-                            target_idx += 1;
-                        }
-                        i = end_idx;
-                    }
-                }
-                Token::LineBreak => {
-                    if !on_simple_table_line && had_content_on_line {
-                        newline_count += 1;
-                        while target_idx < placeholders.len()
-                            && placeholders[target_idx]
-                                == WikidotEmailPlaceholder::Newline(token.span.start)
-                        {
-                            ranks.push(PlaceholderRank::Newline(newline_count));
-                            target_idx += 1;
+                    Token::LeftRaw => {
+                        raw_state = 2;
+                        had_content_on_line = true;
+                        if !on_simple_table_line {
+                            had_content_in_para = true;
                         }
                     }
-                    had_content_on_line = false;
-                    on_simple_table_line = false;
-                    line_start = true;
-                }
-                Token::ParagraphBreak => {
-                    if had_content_in_para {
-                        paragraph_blocks += 1;
-                        had_content_in_para = false;
+                    Token::LeftMath => {
+                        let mut close_idx = None;
+                        let mut j = i + 1;
+                        while j < tokens.len() {
+                            match tokens[j].token {
+                                Token::RightMath
+                                    if self
+                                        .substituted_offsets
+                                        .binary_search(&tokens[j].span.start)
+                                        .is_ok() =>
+                                {
+                                    close_idx = Some(j);
+                                    break;
+                                }
+                                tok if on_simple_table_line
+                                    && is_table_column_token(tok) =>
+                                {
+                                    break;
+                                }
+                                Token::LineBreak
+                                | Token::ParagraphBreak
+                                | Token::InputEnd => break,
+                                _ => {
+                                    j += 1;
+                                }
+                            }
+                        }
+                        had_content_on_line = true;
+                        if !on_simple_table_line {
+                            had_content_in_para = true;
+                        }
+                        if let Some(end_idx) = close_idx {
+                            math_count += 1;
+                            while target_idx < placeholders.len()
+                                && placeholders[target_idx]
+                                    == WikidotEmailPlaceholder::MathInline(
+                                        token.span.start,
+                                    )
+                            {
+                                ranks.push(PlaceholderRank::MathInline(math_count));
+                                target_idx += 1;
+                            }
+                            i = end_idx;
+                        }
                     }
-                    had_content_on_line = false;
-                    in_simple_table = false;
-                    on_simple_table_line = false;
-                    line_start = true;
-                }
-                Token::InputStart => {
-                    line_start = true;
-                }
-                Token::InputEnd => {
-                    if had_content_in_para {
-                        paragraph_blocks += 1;
-                        had_content_in_para = false;
+                    Token::LineBreak => {
+                        if !on_simple_table_line && had_content_on_line {
+                            newline_count += 1;
+                            while target_idx < placeholders.len()
+                                && placeholders[target_idx]
+                                    == WikidotEmailPlaceholder::Newline(token.span.start)
+                            {
+                                ranks.push(PlaceholderRank::Newline(newline_count));
+                                target_idx += 1;
+                            }
+                        }
+                        had_content_on_line = false;
+                        on_simple_table_line = false;
+                        line_start = true;
                     }
-                }
-                _ => {
-                    had_content_on_line = true;
-                    if !on_simple_table_line {
-                        had_content_in_para = true;
+                    Token::ParagraphBreak => {
+                        if had_content_in_para {
+                            let block_standalone = wikidot_block_is_standalone(
+                                &standalone_ends,
+                                block_first_content,
+                                block_last_content,
+                                block_outside_pair,
+                            );
+                            paragraph_blocks += usize::from(!block_standalone);
+                            had_content_in_para = false;
+                            block_first_content = None;
+                            block_outside_pair = false;
+                        }
+                        had_content_on_line = false;
+                        in_simple_table = false;
+                        on_simple_table_line = false;
+                        line_start = true;
                     }
-                }
-            },
-        }
-        i += 1;
-    }
-
-    let math_base = raw_total
-        + table_total
-        + span_size_total
-        + anchor_total
-        + newline_count
-        + 2 * paragraph_blocks;
-    ranks
-        .into_iter()
-        .map(|rank| match rank {
-            PlaceholderRank::Newline(r) => {
-                raw_total + table_total + span_size_total + anchor_total + r
+                    Token::InputStart => {
+                        line_start = true;
+                    }
+                    Token::InputEnd => {
+                        if had_content_in_para {
+                            let block_standalone = wikidot_block_is_standalone(
+                                &standalone_ends,
+                                block_first_content,
+                                block_last_content,
+                                block_outside_pair,
+                            );
+                            paragraph_blocks += usize::from(!block_standalone);
+                            had_content_in_para = false;
+                            block_first_content = None;
+                            block_outside_pair = false;
+                        }
+                    }
+                    Token::Whitespace => {
+                        had_content_on_line = true;
+                    }
+                    _ => {
+                        had_content_on_line = true;
+                        if !on_simple_table_line {
+                            had_content_in_para = true;
+                        }
+                    }
+                },
             }
-            PlaceholderRank::MathInline(r) => math_base + r,
-        })
-        .collect()
+            i += 1;
+        }
+
+        let math_base = raw_total
+            + math_total
+            + eref_total
+            + horiz_total
+            + table_total
+            + span_size_total
+            + anchor_total
+            + newline_count
+            + 2 * paragraph_blocks;
+        ranks
+            .into_iter()
+            .map(|rank| match rank {
+                PlaceholderRank::Newline(r) => {
+                    raw_total
+                        + math_total
+                        + eref_total
+                        + horiz_total
+                        + table_total
+                        + span_size_total
+                        + anchor_total
+                        + r
+                }
+                PlaceholderRank::MathInline(r) => math_base + r,
+            })
+            .collect()
+    }
+}
+
+fn wikidot_block_is_standalone(
+    standalone_ends: &std::collections::HashMap<usize, usize>,
+    first_content: Option<usize>,
+    last_content: usize,
+    outside_pair: bool,
+) -> bool {
+    first_content.is_some_and(|first| {
+        standalone_ends
+            .get(&first)
+            .is_some_and(|&end| !outside_pair && last_content <= end)
+    })
+}
+
+fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    let haystack = haystack.as_bytes();
+    let needle = needle.as_bytes();
+    !needle.is_empty()
+        && haystack.len() >= needle.len()
+        && haystack
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 struct WikidotRawLabelledEmail<'r, 't> {
@@ -927,9 +1615,12 @@ fn php_raw_placeholder(id: usize) -> String {
 /// every angle raw `@< ... >@` allocates a token first, in source order,
 /// then every double-at raw `@@ ... @@` allocates in source order over the
 /// angle-substituted text. Returns the substituted text, the byte range of
-/// each placeholder within it, and for every byte offset in the substituted
-/// text the corresponding offset in the original source.
-fn php_raw_substituted(source: &str) -> (String, Vec<(usize, usize)>, Vec<usize>) {
+/// each placeholder within it, for every byte offset in the substituted
+/// text the corresponding offset in the original source, and the total
+/// number of tokens the two passes allocate (an angle span swallowed by a
+/// double-at span still allocates, so the total can exceed the number of
+/// placeholders left in the text).
+fn php_raw_substituted(source: &str) -> (String, Vec<(usize, usize)>, Vec<usize>, usize) {
     let bytes = source.as_bytes();
 
     // Angle pass over the original source. An opener scans to the first
@@ -1035,9 +1726,10 @@ fn php_raw_substituted(source: &str) -> (String, Vec<(usize, usize)>, Vec<usize>
     }
 
     if double_spans.is_empty() {
+        let segments = compact_module_owned_raw_placeholders(source, &segments);
         let spans = placeholder_ranges(source, &segments);
-        let (_, orig_of) = build_substituted(source, &segments);
-        return (stage, spans, orig_of);
+        let (text, orig_of) = build_substituted(source, &segments);
+        return (text, spans, orig_of, angle_spans.len());
     }
 
     // Replace each double-at span with its own placeholder segment. A span
@@ -1105,9 +1797,121 @@ fn php_raw_substituted(source: &str) -> (String, Vec<(usize, usize)>, Vec<usize>
         emitted_until = emitted_until.max(cur);
     }
 
+    let final_segments = compact_module_owned_raw_placeholders(source, &final_segments);
     let spans = placeholder_ranges(source, &final_segments);
     let (text, orig_of) = build_substituted(source, &final_segments);
-    (text, spans, orig_of)
+    (text, spans, orig_of, angle_total + double_spans.len())
+}
+
+fn compact_module_owned_raw_placeholders(
+    source: &str,
+    segments: &[PhpRawSegment],
+) -> Vec<PhpRawSegment> {
+    let (text, _) = build_substituted(source, segments);
+    let ranges = wikidot_module_match_ranges(&text);
+    if ranges.is_empty() {
+        return segments.to_vec();
+    }
+    let spans = placeholder_ranges(source, segments);
+    let mut span_iter = spans.iter();
+    let mut owned_by_segment: Vec<bool> = Vec::with_capacity(segments.len());
+    let mut surviving_ids: Vec<usize> = Vec::new();
+    for seg in segments {
+        match seg {
+            PhpRawSegment::Placeholder { id, .. } => {
+                let &(start, end) = span_iter.next().expect("placeholder span");
+                let owned = ranges.iter().any(|&(range_start, range_end)| {
+                    start >= range_start && end <= range_end
+                });
+                owned_by_segment.push(owned);
+                if !owned {
+                    surviving_ids.push(*id);
+                }
+            }
+            PhpRawSegment::Literal { .. } => owned_by_segment.push(false),
+        }
+    }
+    surviving_ids.sort_unstable();
+    let module_count = ranges.len();
+    segments
+        .iter()
+        .zip(owned_by_segment.iter())
+        .filter_map(|(seg, owned)| match seg {
+            PhpRawSegment::Placeholder { .. } if *owned => None,
+            PhpRawSegment::Placeholder { orig_start, id } => {
+                let rank = surviving_ids.iter().position(|other| other == id)? + 1;
+                Some(PhpRawSegment::Placeholder {
+                    orig_start: *orig_start,
+                    id: module_count + rank,
+                })
+            }
+            PhpRawSegment::Literal { .. } => Some(*seg),
+        })
+        .collect()
+}
+
+fn wikidot_module_match_ranges(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut ranges = Vec::new();
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        if let Some((head_end, end)) = wikidot_module_match_at(bytes, pos) {
+            ranges.push((pos, end));
+            pos = head_end;
+            continue;
+        }
+        match bytes[pos..].iter().position(|&byte| byte == b'\n') {
+            Some(rel) => pos += rel + 1,
+            None => break,
+        }
+    }
+    ranges
+}
+
+fn wikidot_module_match_at(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+    let rest = &bytes[start..];
+    if rest.len() < 8 || !rest[..8].eq_ignore_ascii_case(b"[[module") {
+        return None;
+    }
+    let mut i = start + 8;
+    let ws_start = i;
+    while i < bytes.len()
+        && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+    {
+        i += 1;
+    }
+    (i != ws_start).then_some(())?;
+    let name_start = i;
+    while i < bytes.len()
+        && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-' | b'/'))
+    {
+        i += 1;
+    }
+    (i != name_start).then_some(())?;
+    let head_close = if bytes[i..].starts_with(b"]]") {
+        i
+    } else {
+        (i < bytes.len()
+            && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
+        .then_some(())?;
+        find_bytes(&bytes[i..], b"]]")? + i
+    };
+    (bytes.get(head_close + 2) == Some(&b'\n')).then_some(())?;
+    let head_end = head_close + 3;
+    let mut line_start = head_end;
+    let end = loop {
+        if line_start > head_end
+            && bytes[line_start..].len() >= 11
+            && bytes[line_start..line_start + 11].eq_ignore_ascii_case(b"[[/module]]")
+        {
+            break line_start + 11;
+        }
+        match bytes[line_start..].iter().position(|&byte| byte == b'\n') {
+            Some(rel) => line_start += rel + 1,
+            None => break head_end,
+        }
+    };
+    Some((head_end, end))
 }
 
 fn placeholder_ranges(source: &str, segments: &[PhpRawSegment]) -> Vec<(usize, usize)> {
@@ -1183,7 +1987,7 @@ where
     // Email rule runs), and the ordinary collector's owner scan reports a
     // closed angle raw as an owner.
     let source = parser.full_text().inner();
-    let (substituted, spans, orig_of) = php_raw_substituted(source);
+    let (substituted, spans, orig_of, _) = php_raw_substituted(source);
     if spans.is_empty() {
         return None;
     }
@@ -3903,7 +4707,7 @@ mod tests {
 
         // The double-at span appears first in the source, but the angle
         // raw still takes token id 1 (REFCORR354 be02 shape).
-        let (sub, spans, _) = php_raw_substituted("@@x@@@@<z>@");
+        let (sub, spans, _, _) = php_raw_substituted("@@x@@@@<z>@");
         assert_eq!(sub, "\u{fffd}2\u{fffd}@\u{fffd}1\u{fffd}");
         assert_eq!(spans.len(), 2);
     }
@@ -3914,7 +4718,7 @@ mod tests {
 
         // The double-at span swallows the angle placeholder; both tokens
         // still allocate (REFCORR354 be08 shape).
-        let (sub, spans, _) = php_raw_substituted("@@@<a>@@@ @@ok@@ @<b>@");
+        let (sub, spans, _, _) = php_raw_substituted("@@@<a>@@@ @@ok@@ @<b>@");
         assert_eq!(sub, "\u{fffd}3\u{fffd} \u{fffd}4\u{fffd} \u{fffd}2\u{fffd}");
         assert_eq!(spans.len(), 3);
     }
@@ -3924,12 +4728,12 @@ mod tests {
         use super::php_raw_substituted;
 
         // A line feed abandons the angle opener; the rest is plain text.
-        let (sub, spans, _) = php_raw_substituted("a@<\n>@b");
+        let (sub, spans, _, _) = php_raw_substituted("a@<\n>@b");
         assert_eq!(sub, "a@<\n>@b");
         assert!(spans.is_empty());
 
         // An unclosed double-at opener likewise allocates nothing.
-        let (sub, spans, _) = php_raw_substituted("@@abc");
+        let (sub, spans, _, _) = php_raw_substituted("@@abc");
         assert_eq!(sub, "@@abc");
         assert!(spans.is_empty());
     }
@@ -3940,7 +4744,7 @@ mod tests {
 
         // The `@@` immediately after a closer is preceded by `@`, so the
         // double-at pass skips it instead of opening a new span.
-        let (sub, spans, _) = php_raw_substituted("@@a@@@@b");
+        let (sub, spans, _, _) = php_raw_substituted("@@a@@@@b");
         assert_eq!(sub, "\u{fffd}1\u{fffd}@@b");
         assert_eq!(spans.len(), 1);
     }
@@ -3981,13 +4785,59 @@ mod tests {
     fn php_raw_substitution_double_at_body_may_hold_one_line_feed() {
         use super::php_raw_substituted;
 
-        let (sub, spans, _) = php_raw_substituted("@@a\n@@ @<x>@");
+        let (sub, spans, _, _) = php_raw_substituted("@@a\n@@ @<x>@");
         assert_eq!(sub, "\u{fffd}2\u{fffd} \u{fffd}1\u{fffd}");
         assert_eq!(spans.len(), 2);
 
         // A line feed not followed by the closer abandons the opener.
-        let (sub, spans, _) = php_raw_substituted("@@a\nx@@");
+        let (sub, spans, _, _) = php_raw_substituted("@@a\nx@@");
         assert_eq!(sub, "@@a\nx@@");
+        assert!(spans.is_empty());
+    }
+
+    #[test]
+    fn php_raw_substitution_module_body_raws_are_compacted() {
+        use super::php_raw_substituted;
+
+        // Live allocates the module token ahead of the surviving raw
+        // tokens and drops the raw tokens the module body owns, so the
+        // label after the module reads post = 2 and pre = 3 even though
+        // the raw passes allocated one = 1, post = 2, body = 3, pre = 4
+        // (refcorr354 bf14).
+        let (sub, spans, _, _) = php_raw_substituted(
+            "[[module EchoBox]]\n\n@@a @<one>@ b@@\n\n[[/module]]\n\n@@pre@@ @<post>@",
+        );
+        assert_eq!(
+            sub,
+            "[[module EchoBox]]\n\n\n\n[[/module]]\n\n\u{fffd}3\u{fffd} \u{fffd}2\u{fffd}",
+        );
+        assert_eq!(spans.len(), 2);
+
+        // A module whose body holds no raw still claims its token ahead
+        // of the raw family.
+        let (sub, spans, _, _) = php_raw_substituted(
+            "[[module EchoBox]]\nbody\n[[/module]]\n\n@@pre@@ @<post>@",
+        );
+        assert_eq!(
+            sub,
+            "[[module EchoBox]]\nbody\n[[/module]]\n\n\u{fffd}3\u{fffd} \u{fffd}2\u{fffd}",
+        );
+        assert_eq!(spans.len(), 2);
+
+        // An unclosed module owns only the raw tokens inside its head.
+        let (sub, spans, _, _) =
+            php_raw_substituted("[[module EchoBox]]\n@@pre@@ @<post>@");
+        assert_eq!(
+            sub,
+            "[[module EchoBox]]\n\u{fffd}3\u{fffd} \u{fffd}2\u{fffd}",
+        );
+        assert_eq!(spans.len(), 2);
+        // A raw inside the module head is owned just like a raw in its body
+        // (refcorr354 bf11), leaving no surviving placeholder outside the
+        // module.
+        let (_, spans, _, _) = php_raw_substituted(
+            "[[module EchoBox arg=\"@@@<key>@@@\"]]\n@@a @<one>@ b@@\n[[/module]]\n\n[reader@example.org [[$m$]]]",
+        );
         assert!(spans.is_empty());
     }
 
@@ -4225,6 +5075,335 @@ mod tests {
             "<p>a[[/span</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
         );
     }
+    #[test]
+    fn wikidot_email_placeholder_counter_census_families() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        // refcorr354-bc11 pins the email counter for double-at raw inside a table cell.
+        assert_eq!(
+            render("|| @@left @<inside>@ tail@@ || @@bar@@ ||\n\n[reader@example.org [[$r$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("41"),
+        );
+
+        // refcorr354 bc04 (live capture): the angle raw nested in the
+        // double-at span allocates its own token, so the claim is 7.
+        assert_eq!(
+            render("@@@<one>@@@\n\n[reader@example.org [[$r$]]]"),
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // refcorr354 bh12 (live capture): the double-at span may end with
+        // one line feed before its closer; that feed allocates nothing.
+        assert_eq!(
+            render("L@@ @<x>@ \n@@R\n\n[reader@example.org [[$i$]]]"),
+            "<p>LR</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // refcorr354 br02 (live capture): cross-line double-at spans.
+        assert_eq!(
+            render("left\n\n@@\n@@ @@\n@@\n\nright\n\n[reader@example.org [[$p$]]]"),
+            "<p>left</p><p></p><p>right</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span></p>",
+        );
+        // refcorr354 bg21 (live capture): an angle opener abandoned at a
+        // line feed is literal text and the feed counts as a newline.
+        assert_eq!(
+            render("a@<q\ntext>@b\n\n[reader@example.org [[$c$]]]"),
+            "<p>a@&lt;q<br />\ntext&gt;@b</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // refcorr354 bg22 (live capture): a line feed inside a double-at
+        // span that is not its trailing feed leaves the span.
+        assert_eq!(
+            render("a@@x\ny@@b\n\n[reader@example.org [[$c$]]]"),
+            "<p>a@@x<br />\ny@@b</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // refcorr357 cg24 (live capture): the comment allocates nothing
+        // and absorbs the line feed before it.
+        assert_eq!(
+            render("a\n[!--gap--]   \nb\n\n[reader@example.org [[$c$]]]"),
+            "<p>a<br />\nb</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // refcorr357 ci01 (live capture): a run holding only a scored
+        // span pair takes no paragraph tokens.
+        assert_eq!(
+            render(
+                "[[span_]]\n   [!-- in s --]\ns\n   [!-- end s --]\n[[/span]]\n\n[reader@example.org [[$c1$]]]"
+            ),
+            "<p><span>s</span><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        // refcorr357 cj29 (live capture): the comment line splits the
+        // table into two tables without adding paragraph content.
+        assert_eq!(
+            render("||A||B||\n [!-- gap --]\n||C||D||\n\n[reader@example.org [[$cm$]]]"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>A</td>\n<td>B</td>\n</tr>\n</table><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>C</td>\n<td>D</td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}02\u{fffd}</span></p>",
+        );
+        // refcorr354 bd16 (live capture): a top-level math block is one
+        // token with an opaque interior, eref included.
+        assert_eq!(
+            render(
+                "[[math eq]]\n@@aa @<x>@ bb@@\n[[/math]]\n[[eref eq]]\n\n[reader@example.org [[$q$]]]"
+            ),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\"></div><p><a class=\"eref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('equation-1')\">1</a></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}9\u{fffd}</span></p>",
+        );
+        // refcorr368 ee09 (live capture): a math block nested inside an
+        // anchor pair is not a census math block.
+        assert_eq!(
+            render(
+                "[[a_ href=\"#outer\"]]\n+ H\n[[a href=\"#inner\"]]\nIn\n[[/a]]\n[[math]]\nx = 1\n[[/math]]\n[[/a]]\nAfter\n\n[reader@example.org [[$at$]]]"
+            ),
+            "<h1 id=\"toc0\"><a href=\"#outer\"><span>H</span></a></h1><a href=\"#outer\"></a><a href=\"#inner\"><br />\nIn</a><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x = 1 \\end{equation}</div><p><br />\nAfter</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}41\u{fffd}</span></p>",
+        );
+        // refcorr354 bc17 (live capture): a raw span inside an unscored
+        // span body shields nothing outside the span pair count.
+        assert_eq!(
+            render("[[span]]@@@<a>@@@[[/span]]\n\n[reader@example.org [[$r$]]]"),
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}9\u{fffd}</span></p>",
+        );
+        // refcorr366 ec12 (live capture): a scored span pair holding a
+        // foreign block delimiter keeps the baseline count.
+        assert_eq!(
+            render(
+                "[[span]]\n[[=]]\nX\n[[/=]]\n[[/span]]\n[[span_]]\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]\n[[/span]]\n\n[reader@example.org [[$asm$]]]"
+            ),
+            "<p><span><br /></span></p><div style=\"text-align: center;\"><span><br />\n<br /></span><p><span>X</span></p></div><span><br /></span><br />\n<div class=\"bibitems\"><div class=\"title\"><span>Bibliography</span></div><div class=\"bibitem\" id=\"bibitem-1\"><span>1. Ref</span></div></div><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}81\u{fffd}</span>",
+        );
+        // wpr-cap3203-01 (live capture, 2026-12-20): a comment at a
+        // paragraph break demotes the break, so the claim is 6. Only the
+        // counter is asserted: the main render keeps the two paragraphs
+        // apart where live joins them with a break, a separate
+        // paragraph-stack difference from the census count.
+        assert_eq!(
+            render("alpha\n\n[!-- c --] beta\n\n[reader@example.org [[$c$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("6"),
+        );
+        // wpr-cap3203-02 (live capture, 2026-12-20): two unscored span
+        // paragraphs each allocate their pair tokens, so the claim is 11.
+        assert_eq!(
+            render(
+                "[[span]]a[[/span]]\n\n[[span]]b[[/span]]\n\n[reader@example.org [[$c$]]]"
+            ),
+            "<p><span>a</span></p><p><span>b</span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span></p>",
+        );
+        // wpr-cap3203-03 (live capture, 2026-12-20): a raw span inside an
+        // unscored span allocates its own token, so the claim is 8.
+        assert_eq!(
+            render("[[span]]@@raw@@[[/span]]\n\n[reader@example.org [[$c$]]]"),
+            "<p><span><span style=\"white-space: pre-wrap;\">raw</span></span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}8\u{fffd}</span></p>",
+        );
+        // wpr-cap3203-04 (live capture, 2026-12-20): a comment inside a
+        // table row is deleted without disturbing the row count, so the
+        // claim is 11.
+        assert_eq!(
+            render("|| a[!-- c --] || b ||\n\n[reader@example.org [[$c$]]]"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}11\u{fffd}</span></p>",
+        );
+        // wpr-cap3203-05 (live capture, 2026-12-20): a comment right
+        // after a math block; the block replaces its line's break, so
+        // the claim is token 4.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\n[!-- c --]\n[reader@example.org [[$c$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+        );
+        // wpr-cap3203-06 (live capture, 2026-12-20): a raw span right
+        // after a math block takes the surviving break as its newline,
+        // so the claim is token 6.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\n@@r@@\n[reader@example.org [[$c$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><span style=\"white-space: pre-wrap;\">r</span><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-cap3203-07 (live capture, 2026-12-20): the table scan
+        // counts the cell's own mathinline before the claim's, so the
+        // claim is token 10, rendered with its digits reversed as 01.
+        assert_eq!(
+            render("|| [[$ a $]] ||\n\n[reader@example.org [[$c$]]]"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td><span class=\"math-inline\">$a$</span></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}01\u{fffd}</span></p>",
+        );
+        // wpr-cap3203-08 (live capture, 2026-12-20): an unterminated
+        // mathinline opener after the claim allocates nothing more, so
+        // the claim is 5.
+        assert_eq!(
+            render("[reader@example.org [[$c$]]]\n\n[[$ a"),
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p><p>[[$ a</p>",
+        );
+        // wpr-cap3203r2-01 (live capture, 2026-12-20, page ID
+        // 1470366209): two scored span pairs of different body lengths;
+        // both pairs are recorded and sorted, so the claim is token 7.
+        assert_eq!(
+            render(
+                "[[span_]]a[[/span]]\n\n[[span_]]bb[[/span]]\n\n[reader@example.org [[$c$]]]"
+            ),
+            "<p><span>a</span><span>bb</span><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // wpr-cap3203r2-02 (live capture, 2026-12-20, page ID
+        // 1470366210): a double-at raw inside a scored span body is
+        // shielded by the foreign-delimiter scan, so the claim is
+        // token 6.
+        assert_eq!(
+            render("[[span_]]@@raw@@[[/span]]\n\n[reader@example.org [[$c$]]]"),
+            "<p><span><span style=\"white-space: pre-wrap;\">raw</span></span><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-cap3203r2-03 (live capture, 2026-12-20, page ID
+        // 1470366211): an angle raw inside a scored span body takes
+        // the scan's LeftRaw state instead, so the claim is token 6.
+        assert_eq!(
+            render("[[span_]]@<raw>@[[/span]]\n\n[reader@example.org [[$c$]]]"),
+            "<p><span><span style=\"white-space: pre-wrap;\">raw</span></span><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-cap3203r2-04 (live capture, 2026-12-20, page ID
+        // 1470366213): an unterminated mathinline on a simple table
+        // line breaks the label scan at the trailing delimiter, so
+        // the claim is token 9.
+        assert_eq!(
+            render("|| [[$ a ||\n\n[reader@example.org [[$c$]]]"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>[[$ a</td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}9\u{fffd}</span></p>",
+        );
+        let captures: Vec<(u64, String, &str)> = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/email-census-live-20261220.json"
+        ))
+        .unwrap();
+        for (page_id, source, counter) in captures {
+            assert_eq!(
+                render(&source).split('\u{fffd}').nth(1),
+                Some(counter),
+                "saved page {page_id}",
+            );
+        }
+        // wpr-t15-01 (live capture, 2026-12-20, page ID 1470365968): a math block alone before the claim; the block is paragraph-neutral and its trailing break is consumed, so the claim is token 4.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+        );
+        // wpr-t15-02 (live capture, 2026-12-20, page ID 1470365970): a math block and a blank line before the claim; the claim is token 4.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\n\n[reader@example.org [[$a$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+        );
+        // wpr-t15-03 (live capture, 2026-12-20, page ID 1470365971): a text line right after a math block joins the block's segment; the claim is token 5.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\ntext\n[reader@example.org [[$a$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p>text<br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        // wpr-t15-04 (live capture, 2026-12-20, page ID 1470365972): two text lines after a math block; the claim is token 6.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\ntext\nmore\n[reader@example.org [[$a$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p>text<br />\nmore<br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-t15-05 (live capture, 2026-12-20, page ID 1470365973): an equation reference after a math block counts one Equationreference token; the claim is token 7.
+        assert_eq!(
+            render(
+                "[[math]]\nx\n[[/math]]\n\n[[eref 1]]\n\n[reader@example.org [[$a$]]]"
+            ),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><a class=\"eref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('equation-')\"></a></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // wpr-t15-06 (live capture, 2026-12-20, page ID 1470365974): an equation reference on the line right after a math block; the claim is token 7.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\n[[eref 1]]\n\n[reader@example.org [[$a$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><a class=\"eref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('equation-')\"></a></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // wpr-t15-07 (live capture, 2026-12-20, page ID 1470365975): an equation reference alone before the claim counts one token the old census missed; the claim is token 6.
+        assert_eq!(
+            render("[[eref 1]]\n\n[reader@example.org [[$a$]]]"),
+            "<p><a class=\"eref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('equation-')\"></a></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-t15-08 (live capture, 2026-12-20, page ID 1470365976): an equation reference on the line right before the claim; the claim is token 5.
+        assert_eq!(
+            render("[[eref 1]]\n[reader@example.org [[$a$]]]"),
+            "<p><a class=\"eref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('equation-')\"></a><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        // wpr-t15-09 (live capture, 2026-12-20, page ID 1470365977): a math block after the claim allocates nothing before it; the claim is token 4.
+        assert_eq!(
+            render("[reader@example.org [[$a$]]]\n[[math]]\nx\n[[/math]]"),
+            "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div>",
+        );
+        // wpr-t15-10 (live capture, 2026-12-20, page ID 1470365978): two math blocks before the claim; the claim is token 5.
+        assert_eq!(
+            render(
+                "[[math]]\nx\n[[/math]]\n[[math]]\ny\n[[/math]]\n[reader@example.org [[$a$]]]"
+            ),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div>\n<span class=\"equation-number\">(2)</span>\n<div class=\"math-equation\" id=\"equation-2\">\\begin{equation} y \\end{equation}</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+        );
+        // wpr-t15-11 (live capture, 2026-12-20, page ID 1470365979): a math block after a text line still ends that paragraph segment; the claim is token 6.
+        assert_eq!(
+            render("before\n[[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]"),
+            "<p>before</p><span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-t15-12 (live capture, 2026-12-20, page ID 1470365980): a trailing space after the math closer still lets the rule consume the break; the claim is token 4.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]] \n[reader@example.org [[$a$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+        );
+        // wpr-t15-13 (live capture, 2026-12-20, page ID 1470365981): a math block whose closer is not on its own line never forms, so the lines count as plain text; the claim is token 4.
+        assert_eq!(
+            render("[[math]] x [[/math]]\n[reader@example.org [[$a$]]]"),
+            "<p>[[math]] x [[/math]]<br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+        );
+        // wpr-t15-14 (live capture, 2026-12-20, page ID 1470365982): a comment line before a math block; the deleted comment tokens do not disturb the block boundary; the claim is token 4.
+        assert_eq!(
+            render("[!-- c --]\n[[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]"),
+            "<span class=\"equation-number\">(1)</span>\n<div class=\"math-equation\" id=\"equation-1\">\\begin{equation} x \\end{equation}</div><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+        );
+        // wpr-t15-16 (live capture, 2026-12-20, page ID 1470365985): an equation reference inside a raw span allocates nothing; the claim is token 6.
+        assert_eq!(
+            render("@@[[eref 1]]@@\n\n[reader@example.org [[$a$]]]"),
+            "<p><span style=\"white-space: pre-wrap;\">[[eref&#32;1]]</span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-t15b-02 (live capture, 2026-12-20, page ID 1470366048): a comment glued to a math opener; the deleted comment tokens before the opener leave the block at line start; the claim is token 4.
+        assert_eq!(
+            render("[!-- c --][[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]"),
+            "<p>[[math]]<br />\nx<br />\n[[/math]]<br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+        );
+        // wpr-t15b-03 (live capture, 2026-12-20, page ID 1470366049): an equation reference inside a raw block allocates nothing; the claim is token 6.
+        assert_eq!(
+            render("@@ [[eref 1]] @@\n\n[reader@example.org [[$a$]]]"),
+            "<p><span style=\"white-space: pre-wrap;\">&#32;[[eref&#32;1]]&#32;</span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-t15-15 (live capture, 2026-12-20, page ID 1470365983): a math opener preceded by text on its line never forms a block, so the lines count as one plain paragraph; the claim is token 6.
+        assert_eq!(
+            render("pre [[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]"),
+            "<p>pre [[math]]<br />\nx<br />\n[[/math]]<br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-t15c-01 (live capture, 2026-12-20, page ID 1470366056): a comment and a space before the opener; the deleted comment leaves the space, which defeats the block anchor, so the claim is token 6.
+        assert_eq!(
+            render("[!-- c --] [[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]"),
+            "<p>[[math]]<br />\nx<br />\n[[/math]]<br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-t15b-04 (live capture, 2026-12-20, page ID 1470366051): a horizontal rule before a math block takes its own token after the Math token and forms no paragraph of its own; the claim is token 5. Only the counter is asserted: the main render serializes the rule as <hr> where live has <hr /> and a following newline, a separate serialization difference from the census count.
+        assert_eq!(
+            render("----\n[[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("5"),
+        );
+        // wpr-t3301 (live capture, 2026-12-20, page ID 1470366353): a horizontal rule after a text line still takes its own token and ends the text paragraph without a newline token; the claim is token 7. Only the counter is asserted, for the rule serialization difference above.
+        assert_eq!(
+            render("before\n----\n[[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("7"),
+        );
+        // wpr-t3302 (live capture, 2026-12-20, page ID 1470366354): a horizontal rule on the line after a math block takes the next token after the Math token; the claim is token 5. Only the counter is asserted, as above.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\n----\n[reader@example.org [[$a$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("5"),
+        );
+        // wpr-t3303 (live capture, 2026-12-20, page ID 1470366356): a horizontal rule after the claim still takes its token before the claim's in pass order, so the claim is token 4. Only the counter is asserted, as above.
+        assert_eq!(
+            render("[reader@example.org [[$a$]]]\n\n----")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("4"),
+        );
+    }
+
     #[test]
     fn wikidot_email_placeholder_counter_counts_anchor_tokens() {
         let page_info = PageInfo::dummy();

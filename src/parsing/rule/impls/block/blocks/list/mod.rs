@@ -20,6 +20,7 @@
 
 mod crossed_tail;
 mod parse;
+mod row_tail;
 mod scored;
 
 #[cfg(all(test, feature = "html"))]
@@ -35,13 +36,14 @@ use crate::tree::{
     AcceptsPartial, AttributeMap, Container, ContainerType, ListItem, ListType,
     PartialElement, TableType, WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER,
     WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER, WIKIDOT_POST_LIST_BLANK_GAP_MARKER,
-    WikidotBlockCloseKind,
+    WikidotBlockCloseKind, WikidotInternalFlags,
 };
 use std::borrow::Cow;
 
 use self::crossed_tail::*;
 pub(crate) use self::parse::parse_wikidot_implicit_list_block;
 use self::parse::*;
+pub(crate) use self::row_tail::WikidotListRowTail;
 use self::scored::*;
 
 pub const BLOCK_UL: BlockRule = BlockRule {

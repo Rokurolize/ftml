@@ -1,0 +1,87 @@
+{
+  "elements": [
+    {
+      "element": "container",
+      "data": {
+        "type": "paragraph",
+        "attributes": {},
+        "elements": [
+          {
+            "element": "text",
+            "data": "[["
+          },
+          {
+            "element": "text",
+            "data": "div"
+          },
+          {
+            "element": "text",
+            "data": "]]"
+          }
+        ]
+      }
+    },
+    {
+      "element": "list",
+      "data": {
+        "type": "numbered",
+        "attributes": {},
+        "items": [
+          {
+            "item-type": "elements",
+            "attributes": {},
+            "elements": [
+              {
+                "element": "text",
+                "data": "x"
+              },
+              {
+                "element": "text",
+                "data": "[[/"
+              },
+              {
+                "element": "text",
+                "data": "div"
+              },
+              {
+                "element": "text",
+                "data": "]]"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "element": "container",
+      "data": {
+        "type": "paragraph",
+        "attributes": {},
+        "elements": [
+          {
+            "element": "text",
+            "data": "["
+          },
+          {
+            "element": "email",
+            "data": "reader@example.org"
+          },
+          {
+            "element": "text",
+            "data": " "
+          },
+          {
+            "element": "math-inline",
+            "data": {
+              "latex-source": "pmd"
+            }
+          },
+          {
+            "element": "text",
+            "data": "]"
+          }
+        ]
+      }
+    }
+  ]
+}

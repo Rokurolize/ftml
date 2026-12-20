@@ -191,6 +191,17 @@ fn cap3209r2_surplus_scan_continues_past_an_ordinary_nested_close() {
 }
 
 #[test]
+fn cap3209r2_surplus_scan_stops_at_the_continuation_barrier() {
+    let source = "[[table]][[row]][[hcell]]a@<x \\\n[[table]][[row]][[cell]]n[[/cell]][[/row]][[/cell]][[/row]][[/table]]>@b[[/hcell]][[/row]][[/table]]";
+    cap3209r2_with_elements(source, |elements| {
+        let tables = cap3209r2_tables(elements);
+        assert_eq!(tables.len(), 1);
+        let cell = &tables[0].rows[0].cells[0];
+        assert!(!cell.header);
+    });
+}
+
+#[test]
 fn cap3209r2_surplus_pattern_with_text_before_surplus_closer_keeps_header() {
     let source = "[[table]][[row]][[cell]]a[[table]][[row]][[cell]]n[[/cell]][[/row]]q[[/cell]][[/row]][[/table]]b[[/cell]][[/row]][[/table]]";
     cap3209r2_with_elements(source, |elements| {

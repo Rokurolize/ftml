@@ -1039,8 +1039,8 @@ pub(super) fn consume_nested_table_stray_cell_closer<'t>(
     Some((stray_is_header, outer_closer))
 }
 
-fn mask_raw_spans(source: &str) -> Option<String> {
-    if !source.contains("@@") {
+fn mask_literal_spans(source: &str) -> Option<String> {
+    if !source.contains("@@") && !source.contains("@<") {
         return None;
     }
     let bytes = source.as_bytes();
@@ -1063,11 +1063,35 @@ fn mask_raw_spans(source: &str) -> Option<String> {
         }
         cursor = end;
     }
+    let mut cursor = 0usize;
+    while let Some(rel) = bytes[cursor..]
+        .windows(2)
+        .position(|window| window == b"@<")
+    {
+        let start = cursor + rel;
+        cursor = start + 2;
+        let line_end = bytes[start..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(bytes.len(), |rel| start + rel);
+        if let Some(close_rel) = bytes[start + 2..line_end]
+            .windows(2)
+            .position(|window| window == b">@")
+        {
+            let end = start + 2 + close_rel + 2;
+            for slot in &mut masked[start..end] {
+                if slot.is_ascii() {
+                    *slot = b' ';
+                }
+            }
+            cursor = end;
+        }
+    }
     Some(String::from_utf8(masked).expect("masking ASCII bytes preserves UTF-8"))
 }
 
 pub(super) fn nested_table_surplus_closer_header(source: &str) -> Option<bool> {
-    let masked = mask_raw_spans(source);
+    let masked = mask_literal_spans(source);
     let source = masked.as_deref().unwrap_or(source);
     let mut cursor = 0usize;
     while let Some(rel) = find_ignore_ascii_case(&source[cursor..], "[[/table]]") {

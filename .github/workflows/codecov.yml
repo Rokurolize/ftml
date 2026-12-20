@@ -34,7 +34,7 @@ jobs:
         run: touch coverage-job-start.marker
 
       - name: Run coverage report validator tests
-        run: python3 -m unittest scripts.validate_coverage_report_test
+        run: python3 -m unittest scripts.validate_coverage_report_test scripts.coverage_receipt_test
 
       - name: Install the pinned Rust toolchain
         id: toolchain
@@ -253,6 +253,32 @@ jobs:
             exit 1
           fi
           echo "Coverage upload confirmed: payload, uploader, and ingestion states all verified at the head SHA."
+
+      - name: Generate the native coverage measurement
+        if: ${{ !cancelled() && steps.codecov-payload.outputs.payload_state == 'verified' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/coverage_measurement.py \
+            --lane ftml-native-coverage \
+            --lane-inventory-ref .github/coverage-lane-inventory.yaml \
+            --report lcov.info \
+            --selector "cargo nextest run --workspace --tests -E 'not test(super_linear_families)'" \
+            --runner cargo-nextest --tool cargo-llvm-cov \
+            --tool-version "$(cargo llvm-cov --version | awk '{print $NF}')" \
+            --config-file .github/workflows/codecov.yml --config-file codecov.yml \
+            --nextest-config .config/nextest.toml \
+            --exclude "test_selector:not test(super_linear_families):Whole-family exclusion in the coverage workflow" \
+            --out coverage-receipt.json
+
+      - name: Publish the native coverage measurement
+        if: ${{ !cancelled() && steps.codecov-payload.outputs.payload_state == 'verified' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-receipt-ftml-native-coverage
+          path: coverage-receipt.json
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
 
       - name: Stage coverage artifacts and measurement receipt
         if: ${{ !cancelled() }}

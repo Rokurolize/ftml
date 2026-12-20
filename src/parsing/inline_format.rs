@@ -5694,11 +5694,21 @@ fn is_plain_strike(element: &Element<'_>) -> bool {
     )
 }
 
+fn is_inline_span_close(element: Option<&Element<'_>>) -> bool {
+    matches!(
+        element,
+        Some(Element::Partial(PartialElement::InlineSpanClose(_)))
+    )
+}
+
 fn dash_deep_subtree(element: &Element<'_>) -> Option<DeepStream> {
     let children = formatter_children(element)?;
     let mut out = DeepStream::default();
     if is_plain_strike(element) {
         out.stream.extend(['-', '-']);
+        if is_inline_span_close(children.first()) {
+            out.stream.push(DASH_SEGMENT_GUARD);
+        }
         dash_deep_seq(children, true, &mut out)?;
         out.stream.extend(['-', '-']);
     } else {
@@ -5713,7 +5723,8 @@ fn dash_deep_seq(
     out: &mut DeepStream,
 ) -> Option<usize> {
     let mut consumed = 0;
-    for element in elements {
+    for (index, element) in elements.iter().enumerate() {
+        let next_is_span_close = is_inline_span_close(elements.get(index + 1));
         let shell = dash_deep_shell(element);
         let strike = inside && is_plain_strike(element);
         if shell.is_some() || strike {
@@ -5723,6 +5734,9 @@ fn dash_deep_seq(
             {
                 let base = out.stream.len();
                 out.stream.extend(sub.stream.iter());
+                if strike && next_is_span_close {
+                    out.stream.push(DASH_SEGMENT_GUARD);
+                }
                 out.seams.extend(sub.seams.iter().map(|pos| pos + base));
                 out.markers.extend(sub.markers.iter().map(|pos| pos + base));
                 if shell.is_some() {
@@ -5742,8 +5756,11 @@ fn dash_deep_seq(
         }
         match dash_unit(element, true) {
             DashUnit::Text => {
-                out.stream
-                    .extend(text(element).expect("text unit holds text").chars());
+                let value = text(element).expect("text unit holds text");
+                out.stream.extend(value.chars());
+                if value.ends_with("--") && next_is_span_close {
+                    out.stream.push(DASH_SEGMENT_GUARD);
+                }
                 consumed += 1;
             }
             DashUnit::Atom(ch) => {
@@ -5819,7 +5836,9 @@ fn dash_deep_close(
         if stream[index] == '-'
             && stream[index + 1] == '-'
             && (markers.contains(&index)
-                || (!seams.contains(&index) && !stream[index - 1].is_whitespace()))
+                || (!seams.contains(&index)
+                    && stream[index - 1] != DASH_SEGMENT_GUARD
+                    && !stream[index - 1].is_whitespace()))
         {
             return Some(index);
         }
@@ -5833,6 +5852,7 @@ fn dash_deep_opener(stream: &[char], from: usize, seams: &[usize]) -> Option<usi
         !seams.contains(&pos)
             && stream[pos] == '-'
             && stream[pos + 1] == '-'
+            && stream[pos + 2] != DASH_SEGMENT_GUARD
             && !stream[pos + 2].is_whitespace()
     })
 }
@@ -5898,10 +5918,17 @@ fn truncate_strike_deep<'t>(
     }
     let rest_empty = consumed == children.len();
     let mut pair_stream = vec!['-', '-'];
+    if is_inline_span_close(children.first()) {
+        pair_stream.push(DASH_SEGMENT_GUARD);
+    }
+    let deep_offset = pair_stream.len();
     pair_stream.extend(deep.stream.iter());
     let mut continuation_end = strike_index + 1;
     if rest_empty {
         pair_stream.extend(['-', '-']);
+        if is_inline_span_close(input.get(strike_index + 1).and_then(Option::as_ref)) {
+            pair_stream.push(DASH_SEGMENT_GUARD);
+        }
         let continuation_scan = build_dash_scan(
             &|index| {
                 input
@@ -5915,8 +5942,8 @@ fn truncate_strike_deep<'t>(
         pair_stream.extend(continuation_scan.stream.iter());
         continuation_end = strike_index + 1 + continuation_scan.end;
     }
-    let seams: Vec<usize> = deep.seams.iter().map(|pos| pos + 2).collect();
-    let markers: Vec<usize> = deep.markers.iter().map(|pos| pos + 2).collect();
+    let seams: Vec<usize> = deep.seams.iter().map(|pos| pos + deep_offset).collect();
+    let markers: Vec<usize> = deep.markers.iter().map(|pos| pos + deep_offset).collect();
     let pairs = dash_deep_pairs(&pair_stream, &seams, &markers);
     if !matches!(pairs.first(), Some(&(0, _))) {
         return None;
@@ -7314,5 +7341,67 @@ mod tests {
             expand_dash_strike_container(&mut input, 0, &scan, &mut output),
             Some(4),
         );
+    }
+
+    fn italics(children: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Italics,
+            children,
+            AttributeMap::new(),
+        ))
+    }
+
+    #[test]
+    fn dash_deep_seq_guards_text_and_strike_before_span_close() {
+        let mut deep = DeepStream::default();
+        assert_eq!(
+            dash_deep_seq(&[text("a--"), span_close(), text("b")], false, &mut deep),
+            Some(3),
+        );
+        assert_eq!(deep.stream, vec!['a', '-', '-', DASH_SEGMENT_GUARD, 'b']);
+
+        let mut deep = DeepStream::default();
+        assert_eq!(
+            dash_deep_seq(&[strike(vec![span_close(), text("x")])], true, &mut deep),
+            Some(1),
+        );
+        assert_eq!(
+            deep.stream,
+            vec!['-', '-', DASH_SEGMENT_GUARD, 'x', '-', '-'],
+        );
+
+        let mut deep = DeepStream::default();
+        assert_eq!(
+            dash_deep_seq(&[strike(vec![text("x")]), span_close()], true, &mut deep),
+            Some(2),
+        );
+        assert_eq!(
+            deep.stream,
+            vec!['-', '-', 'x', '-', '-', DASH_SEGMENT_GUARD],
+        );
+    }
+
+    #[test]
+    fn dash_deep_edges_reject_segment_guard() {
+        let stream = ['-', '-', DASH_SEGMENT_GUARD, '-', '-', 'x'];
+        assert_eq!(dash_deep_close(&stream, 2, &[], &[]), None);
+        assert_eq!(dash_deep_opener(&stream, 0, &[]), Some(3));
+    }
+
+    #[test]
+    fn truncate_strike_deep_guards_outer_marker_edges() {
+        let mut input: Vec<Option<Element<'static>>> = vec![Some(strike(vec![
+            span_close(),
+            italics(vec![text("--")]),
+            text("x"),
+        ]))];
+        assert!(truncate_strike_deep(&mut input, 0).is_some());
+
+        let mut input: Vec<Option<Element<'static>>> = vec![
+            Some(strike(vec![italics(vec![text("--")]), text("x")])),
+            Some(span_close()),
+            Some(text("y--")),
+        ];
+        assert!(truncate_strike_deep(&mut input, 0).is_some());
     }
 }

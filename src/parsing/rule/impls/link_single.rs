@@ -1319,12 +1319,21 @@ impl<'t> WikidotEmailCensus<'t> {
                 matches!(token.token, Token::LineBreak | Token::ParagraphBreak);
             match raw_state {
                 1 => {
-                    text.push_str(token.slice);
-                    first_content = first_content.or_else(|| (!is_break).then_some(idx));
-                    if token.token == Token::Raw {
+                    if is_break
+                        && !self.raw_spans.iter().any(|&(span_start, span_end)| {
+                            token.span.start >= span_start && token.span.start < span_end
+                        })
+                    {
                         raw_state = 0;
+                    } else {
+                        text.push_str(token.slice);
+                        first_content =
+                            first_content.or_else(|| (!is_break).then_some(idx));
+                        if token.token == Token::Raw {
+                            raw_state = 0;
+                        }
+                        continue;
                     }
-                    continue;
                 }
                 2 => {
                     if token.token == Token::RightRaw {
@@ -1481,9 +1490,10 @@ impl<'t> WikidotEmailCensus<'t> {
                     }
                     if matches!(token.token, Token::LineBreak | Token::ParagraphBreak) {
                         raw_state = 0;
-                        if tokens
-                            .get(idx + 1)
-                            .is_some_and(|next| next.token == Token::Raw)
+                        if token.token == Token::LineBreak
+                            && tokens
+                                .get(idx + 1)
+                                .is_some_and(|next| next.token == Token::Raw)
                         {
                             i = idx + 2;
                         }
@@ -6875,6 +6885,37 @@ mod tests {
             .split('\u{fffd}')
             .nth(1),
             Some("01"),
+        );
+        // Reference probe token table: prose after an unclosed raw
+        // marker is its own line, so its colon is no deflist
+        // separator; the probe allocates the deflist pair only for
+        // both punctuations of the prose line, claim at token 11.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n: @@term\nordinary : prose\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("01"),
+        );
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n: @@term\nordinary - prose\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("01"),
+        );
+        // Reference probe token table: block markup inside a raw
+        // span after an abandoned raw opener does not disable list
+        // counting, so the claim is token 18.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n: K : V\n[[/ol]]\n\n@@literal\n\n@@[[div]]example[[/div]]@@\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("81"),
         );
     }
 

@@ -1119,7 +1119,6 @@ where
                         Some(&mut bibliographies),
                         parsed.wikidot_row_suffix,
                     );
-                drop_scope_only_lead_paragraphs_before_scored_lists(&mut elements);
                 if inline_scope::scan_tree_features(&elements)
                     & inline_scope::TREE_FEAT_HEADER
                     != 0
@@ -2503,32 +2502,6 @@ fn wikidot_empty_reopened_anchor(element: &Element<'_>) -> bool {
     }
 }
 
-fn wikidot_element_is_scope_only_lead(element: &Element<'_>) -> bool {
-    match element {
-        Element::Container(container)
-            if container.ctype() == ContainerType::Paragraph =>
-        {
-            !container.elements().is_empty()
-                && container
-                    .elements()
-                    .iter()
-                    .all(wikidot_element_is_scope_only_lead)
-        }
-        Element::Container(container)
-            if matches!(container.ctype(), ContainerType::Span | ContainerType::Size) =>
-        {
-            container
-                .elements()
-                .iter()
-                .all(wikidot_element_is_scope_only_lead)
-        }
-        Element::LineBreak | Element::LineBreaks(_) => true,
-        Element::Text(text) => text.trim().is_empty(),
-        Element::Delayed(delayed) => delayed.is_suppression_seam(),
-        _ => false,
-    }
-}
-
 fn wikidot_break_count(element: &Element<'_>) -> Option<usize> {
     match element {
         Element::LineBreak => Some(1),
@@ -2609,45 +2582,6 @@ fn repair_wikidot_crossed_scope_boundaries<'t>(elements: &mut Vec<Element<'t>>) 
             idx += 1;
         }
     });
-}
-
-fn drop_scope_only_lead_paragraphs_before_scored_lists<'t>(
-    elements: &mut Vec<Element<'t>>,
-) {
-    let mut index = 0;
-    while index + 1 < elements.len() {
-        let tagged = match &mut elements[index + 1] {
-            Element::List {
-                wikidot_explicit_block: true,
-                attributes,
-                ..
-            } if attributes.get().contains_key(
-                crate::parsing::inline_format::WIKIDOT_LIST_SCORED_LEAD_DROP_MARKER,
-            ) =>
-            {
-                attributes.remove(
-                    crate::parsing::inline_format::WIKIDOT_LIST_SCORED_LEAD_DROP_MARKER,
-                );
-                true
-            }
-            _ => false,
-        };
-        if !tagged {
-            index += 1;
-            continue;
-        }
-        if matches!(
-            &elements[index],
-            Element::Container(container)
-                if container.ctype() == ContainerType::Paragraph
-                    && container.attributes().get().is_empty()
-        ) && wikidot_element_is_scope_only_lead(&elements[index])
-        {
-            elements.remove(index);
-        } else {
-            index += 1;
-        }
-    }
 }
 
 fn wrap_wikidot_center_owned_div_close_trailer<'t>(elements: &mut Vec<Element<'t>>) {

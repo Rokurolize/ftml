@@ -220,7 +220,13 @@ fn check_list_block_head_gates<'r, 't>(
         parser.compute_wikidot_li_cross_scan();
     }
     if parser.settings().layout.legacy() && !parser.has_body_end_block(block_rule) {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        let survives = wikidot
+            && block_rule.is_list_container()
+            && !ctx.never_close
+            && wikidot_list_opener_survives_closer_accounting(parser, opener_start);
+        if !survives {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
     }
     // Live leaves the opener literal when a bare-scheme [[iframe]] head on the
     // line before the closer absorbed every closer for the block. Item 88: an
@@ -250,8 +256,14 @@ fn check_list_block_head_gates<'r, 't>(
     }
     let greedy_names: &[&str] = if parser.wikidot_li_cross_list_close()
         || (block_rule.is_list_container()
-            && (parser.wikidot_li_pairing_depth() <= 1 || nested_has_surplus_closers))
-    {
+            && (parser.wikidot_li_pairing_depth() <= 1
+                || nested_has_surplus_closers
+                || (wikidot
+                    && !ctx.never_close
+                    && wikidot_list_opener_survives_closer_accounting(
+                        parser,
+                        opener_start,
+                    )))) {
         &["ul", "ol"]
     } else {
         &[block_rule.accepts_names[0]]
@@ -2671,7 +2683,7 @@ pub(super) fn parse_list_block_impl<'r, 't>(
     };
     let list_end = collected.never_close_outcome.list_end;
     let fused_close = collected.never_close_outcome.fused_close;
-    let closer_has_same_line_residual = collected.closer_has_same_line_residual;
+    let mut closer_has_same_line_residual = collected.closer_has_same_line_residual;
     let wrap_gates = if wikidot {
         wikidot_list_wrap_gates(parser, opener_start)
     } else {
@@ -2710,6 +2722,16 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         deeper_blank_before_content,
         wrap_gates,
     );
+
+    if wikidot
+        && !nested
+        && !flag_score
+        && collected.never_close_outcome.closer_line_marker.is_some()
+        && !parser.in_wikidot_advanced_table_cell_body()
+        && absorb_wikidot_table_close_tail_on_closer_line(parser, &mut assembled.items)
+    {
+        closer_has_same_line_residual = false;
+    }
 
     let (preserved_math_tail_paragraph, loose_tail_merged, scored_trailing_space_blank) =
         finalize_explicit_list_trailing_literals(

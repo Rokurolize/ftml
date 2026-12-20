@@ -135,6 +135,46 @@ pub(super) fn wikidot_in_borrowed_continuation(parser: &Parser<'_, '_>) -> bool 
         .any(|&(_, in_continuation)| in_continuation)
 }
 
+pub(super) fn wikidot_list_opener_survives_closer_accounting<'r, 't>(
+    parser: &Parser<'r, 't>,
+    opener_start: usize,
+) -> bool
+where
+    'r: 't,
+{
+    let source = parser.full_text().inner();
+    let lowered = source.to_ascii_lowercase();
+    let split = opener_start.min(lowered.len());
+    let before = &lowered[..split];
+    let after = &lowered[split..];
+    let closers_before = count_wikidot_list_closers(before);
+    let open_lists = count_wikidot_list_openers(before).saturating_sub(closers_before);
+    count_wikidot_list_closers(after) > open_lists
+}
+
+fn count_wikidot_list_closers(lowered: &str) -> usize {
+    lowered.matches("[[/ul]]").count() + lowered.matches("[[/ol]]").count()
+}
+
+fn count_wikidot_list_openers(lowered: &str) -> usize {
+    let bytes = lowered.as_bytes();
+    let mut count = 0usize;
+    let mut index = 0usize;
+    while index + 4 <= bytes.len() {
+        if &bytes[index..index + 2] == b"[["
+            && (&bytes[index + 2..index + 4] == b"ul"
+                || &bytes[index + 2..index + 4] == b"ol")
+            && matches!(bytes.get(index + 4), Some(b']' | b'_' | b' ' | b'\t'))
+        {
+            count += 1;
+            index += 4;
+        } else {
+            index += 1;
+        }
+    }
+    count
+}
+
 pub(super) fn wikidot_remaining_list_closers_ahead<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> usize
@@ -957,6 +997,84 @@ pub(super) fn wikidot_remainder_after_list_close(remainder: &str) -> Option<&str
     } else {
         None
     }
+}
+
+/// Byte offset just past the advanced-table close tail when the source
+/// line at `pos` consists solely of `[[/cell]]` (or `[[/hcell]]`) followed
+/// by `[[/row]]`, with only spaces and tabs around or between them.
+fn wikidot_table_close_tail_line_end(source: &str, pos: usize) -> Option<usize> {
+    let rest = source.get(pos..)?;
+    let line = rest.split('\n').next()?;
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    let trimmed = line.trim_end_matches([' ', '\t']);
+    let mut probe = trimmed.trim_start_matches([' ', '\t']);
+    if probe
+        .get(..9)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/cell]]"))
+    {
+        probe = &probe[9..];
+    } else if probe
+        .get(..10)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/hcell]]"))
+    {
+        probe = &probe[10..];
+    } else {
+        return None;
+    }
+    probe = probe.trim_start_matches([' ', '\t']);
+    if !probe
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/row]]"))
+    {
+        return None;
+    }
+    if !probe[8..].trim_start_matches([' ', '\t']).is_empty() {
+        return None;
+    }
+    Some(pos + trimmed.len())
+}
+
+/// When an explicit list is closed by a closer on a native list item line
+/// and the rest of that line is exactly the advanced-table close tail
+/// (`[[/cell]]` then `[[/row]]`), live keeps the tail inside the list's
+/// last item: the table head stayed literal, so the closers are item text,
+/// and the following line forms its own paragraph. Consume the tail tokens
+/// and append them to the last item; returns whether the tail was absorbed.
+/// The caller keeps this out of advanced table cell bodies, where the same
+/// source text is a real close rather than literal text.
+pub(super) fn absorb_wikidot_table_close_tail_on_closer_line<'r, 't>(
+    parser: &mut ParserWrap<'_, 'r, 't>,
+    items: &mut [ListItem<'t>],
+) -> bool {
+    let Some(ListItem::Elements { elements, .. }) = items.last_mut() else {
+        return false;
+    };
+    let pos = parser.current().span.start;
+    let Some(content_end) =
+        wikidot_table_close_tail_line_end(parser.full_text().inner(), pos)
+    else {
+        return false;
+    };
+    // The line-end predicate has already established that the line holds
+    // only the two closers and spaces or tabs, so every token starting
+    // before `content_end` is a closer piece or whitespace, and stepping
+    // past them can only fail at the input end, which lies at or past
+    // `content_end`.
+    let mut tail: Vec<&ExtractedToken<'t>> = vec![parser.current()];
+    tail.extend(
+        parser
+            .remaining()
+            .iter()
+            .take_while(|token| token.span.start < content_end),
+    );
+    for _ in &tail {
+        let _ = parser.step();
+    }
+    elements.extend(
+        tail.iter()
+            .map(|token| Element::Text(Cow::Borrowed(token.slice))),
+    );
+    true
 }
 
 pub(super) fn restore_wikidot_pipe_table_swallowed_literal_li_tail<'t>(
@@ -2329,5 +2447,48 @@ mod tests {
             row_source.len(),
             ListType::Bullet,
         ));
+    }
+
+    #[test]
+    fn table_close_tail_line_end_shapes() {
+        assert_eq!(
+            wikidot_table_close_tail_line_end("[[/cell]][[/row]]", 0),
+            Some(17)
+        );
+        assert_eq!(
+            wikidot_table_close_tail_line_end("[[/hcell]][[/row]]", 0),
+            Some(18)
+        );
+        assert_eq!(
+            wikidot_table_close_tail_line_end("[[/CELL]] [[/ROW]]", 0),
+            Some(18)
+        );
+        assert_eq!(
+            wikidot_table_close_tail_line_end("  [[/cell]]\t[[/row]]  ", 0),
+            Some(20)
+        );
+        assert_eq!(
+            wikidot_table_close_tail_line_end("[[/cell]][[/row]]\n[[/table]]", 0),
+            Some(17)
+        );
+        assert_eq!(
+            wikidot_table_close_tail_line_end("abc [[/cell]][[/row]]", 4),
+            Some(21)
+        );
+        assert_eq!(wikidot_table_close_tail_line_end("", 0), None);
+        assert_eq!(wikidot_table_close_tail_line_end("[[/cell]]", 0), None);
+        assert_eq!(wikidot_table_close_tail_line_end("[[/row]]", 0), None);
+        assert_eq!(
+            wikidot_table_close_tail_line_end("[[/row]][[/cell]]", 0),
+            None
+        );
+        assert_eq!(
+            wikidot_table_close_tail_line_end("[[/cell]]x[[/row]]", 0),
+            None
+        );
+        assert_eq!(
+            wikidot_table_close_tail_line_end("[[/cell]][[/row]] tail", 0),
+            None
+        );
     }
 }

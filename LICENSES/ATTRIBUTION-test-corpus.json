@@ -830,7 +830,8 @@
           "wpr-261215-yrbf-bs-02 page ID 1470337040",
           "wpr-cap3217-01 page ID 1470365726",
           "wpr-cap3217-02 page ID 1470365727",
-          "wpr-cap3217-03 page ID 1470365728"
+          "wpr-cap3217-03 page ID 1470365728",
+          "wpr-cap3217r2-01 page ID 1470366029 revision 0 captured 2026-12-20T07:46:23+09:00"
         ]
       },
       "reduction": "synthetic-syntax-only",
@@ -841,7 +842,8 @@
         "test--table--cell-li-div-splice-transfer",
         "test--table--cell-li-div-splice-transfer-plain-head",
         "test--table--cell-li-div-splice-transfer-second-list",
-        "test--table--cell-li-div-splice-transfer-plain-second"
+        "test--table--cell-li-div-splice-transfer-plain-second",
+        "test--table--cell-row-close-on-list-line"
       ]
     }
   ]

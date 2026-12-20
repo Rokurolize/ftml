@@ -4005,6 +4005,42 @@ fn try_consume_inner_with<'r, 't>(
                     }
 
                     (Token::Whitespace, Some(Token::Underscore))
+                        if parser.settings().layout.legacy()
+                            && parser.look_ahead(1).is_some_and(|token| {
+                                token.token == Token::ParagraphBreak
+                            }) =>
+                    {
+                        rollback_discarded_cell_scopes(
+                            parser,
+                            &elements,
+                            &mut span_open_heads,
+                            &mut size_open_heads,
+                            &mut anchor_open_heads,
+                        );
+                        elements.clear();
+                        if cells.is_empty() {
+                            let empty_cell_start = TableCellStart {
+                                align: None,
+                                header: false,
+                                column_span: NonZeroU32::new(1).unwrap(),
+                                literal_prefix: None,
+                            };
+                            push_cell(
+                                &mut cells,
+                                &mut elements,
+                                empty_cell_start,
+                                &mut pending_inline_scopes,
+                            );
+                        }
+                        parser.step_n(3)?;
+                        if is_table_column_token(parser.current().token) {
+                            break 'row;
+                        }
+                        push_row(&mut rows, &mut cells);
+                        return finish_simple_table(rows, errors);
+                    }
+
+                    (Token::Whitespace, Some(Token::Underscore))
                         if (!elements.is_empty() || !cells.is_empty())
                             && parser.settings().layout.legacy()
                             && wikidot_underscore_break_follows(parser)
@@ -4091,20 +4127,6 @@ fn try_consume_inner_with<'r, 't>(
                                 return finish_simple_table(rows, errors);
                             }
                         }
-                    }
-
-                    (Token::Whitespace, Some(Token::Underscore))
-                        if elements.is_empty()
-                            && !cells.is_empty()
-                            && parser.settings().layout.legacy()
-                            && wikidot_underscore_break_joins_row(parser) =>
-                    {
-                        parser.step_n(3)?;
-                        if is_table_column_token(parser.current().token) {
-                            break 'row std::convert::identity(());
-                        }
-                        push_row(&mut rows, &mut cells);
-                        return finish_simple_table(rows, errors);
                     }
 
                     (Token::Whitespace, Some(next))
@@ -4891,12 +4913,6 @@ fn wikidot_cell_marker_without_space<'t>(
         return Some(None);
     }
     Some(Some(marker))
-}
-
-fn wikidot_underscore_break_joins_row(parser: &Parser<'_, '_>) -> bool {
-    parser
-        .look_ahead(1)
-        .is_some_and(|token| token.token == Token::ParagraphBreak)
 }
 
 fn wikidot_underscore_break_follows(parser: &Parser<'_, '_>) -> bool {

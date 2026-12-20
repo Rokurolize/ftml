@@ -509,28 +509,28 @@ fn split_wikidot_crossed_deflist_items(items: &mut Vec<ListItem<'_>>, source: &s
     if items.len() != 2 {
         return;
     }
-    let bearer_ok = match &items[0] {
-        ListItem::Elements {
-            attributes,
-            elements,
-        } => {
-            matches!(
-                elements.last(),
-                Some(Element::DefinitionList(deflist)) if !deflist.is_empty()
-            ) && attributes
-                .get()
-                .get("style")
-                .is_some_and(|style| style.starts_with("list-style: none"))
-        }
-        _ => false,
+    let (bearer_slice, crossed_slice) = items.split_at_mut(1);
+    let ListItem::Elements {
+        elements: bearer_elements,
+        attributes: bearer_attributes,
+    } = &mut bearer_slice[0]
+    else {
+        return;
     };
+    let bearer_ok = matches!(
+        bearer_elements.last(),
+        Some(Element::DefinitionList(deflist)) if !deflist.is_empty()
+    ) && bearer_attributes
+        .get()
+        .get("style")
+        .is_some_and(|style| style.starts_with("list-style: none"));
     if !bearer_ok {
         return;
     }
     let ListItem::Elements {
         elements: crossed_elements,
         attributes: crossed_attributes,
-    } = &mut items[1]
+    } = &mut crossed_slice[0]
     else {
         return;
     };
@@ -543,30 +543,14 @@ fn split_wikidot_crossed_deflist_items(items: &mut Vec<ListItem<'_>>, source: &s
     }) {
         tail.remove(0);
     }
-    while crossed_elements.last().is_some_and(|el| {
-        el.is_whitespace() || matches!(el, Element::LineBreak | Element::LineBreaks(_))
-    }) {
-        crossed_elements.pop();
-    }
-    if crossed_elements.is_empty() || tail.is_empty() {
-        return;
-    }
     let head_item = ListItem::Elements {
         elements: std::mem::take(crossed_elements),
         attributes: crossed_attributes.clone(),
     };
-    let moved = vec![head_item];
+    let pushed = push_list_into_deflist_elements(bearer_elements, vec![head_item]);
+    debug_assert!(pushed);
+    bearer_elements.extend(tail);
     items.truncate(1);
-    if push_list_into_last_deflist(&mut items[0], moved) {
-        let ListItem::Elements {
-            elements: bearer_elements,
-            ..
-        } = &mut items[0]
-        else {
-            return;
-        };
-        bearer_elements.extend(tail);
-    }
 }
 
 fn wikidot_crossed_item_split(source: &str, elements: &[Element<'_>]) -> Option<usize> {
@@ -649,6 +633,13 @@ fn push_list_into_last_deflist<'a>(
     let ListItem::Elements { elements, .. } = item else {
         return false;
     };
+    push_list_into_deflist_elements(elements, moved)
+}
+
+fn push_list_into_deflist_elements(
+    elements: &mut Vec<Element<'_>>,
+    moved: Vec<ListItem<'_>>,
+) -> bool {
     let Some(Element::DefinitionList(deflist)) = elements.last_mut() else {
         return false;
     };
@@ -856,13 +847,22 @@ fn hoist_wikidot_native_item_loose_explicit_list(
     let Some(hoisted) = wikidot_hoisted_loose_segments(source, loose) else {
         return;
     };
+    let rewritten = wikidot_replace_last_list_with_loose_placeholder(elements);
+    debug_assert!(rewritten);
+    let at = elements.len() - 1;
+    elements.splice(at..at, hoisted);
+}
+
+fn wikidot_replace_last_list_with_loose_placeholder(
+    elements: &mut Vec<Element<'_>>,
+) -> bool {
     let Some(Element::List {
         items,
         wikidot_unclosed,
         ..
     }) = elements.last_mut()
     else {
-        return;
+        return false;
     };
     let mut attributes = AttributeMap::new();
     attributes.insert("style", Cow::Borrowed("list-style: none"));
@@ -871,8 +871,7 @@ fn hoist_wikidot_native_item_loose_explicit_list(
         attributes,
     }];
     *wikidot_unclosed = true;
-    let at = elements.len() - 1;
-    elements.splice(at..at, hoisted);
+    true
 }
 
 fn wikidot_native_item_loose_explicit_body<'t>(
@@ -1007,10 +1006,7 @@ fn wikidot_hoisted_loose_segments<'t>(
     if !run.is_empty() {
         segments.push(run);
     }
-    if segments.is_empty() {
-        return None;
-    }
-    let last = segments.len() - 1;
+    let last = segments.len().checked_sub(1)?;
     let mut hoisted = Vec::new();
     for (index, segment) in segments.into_iter().enumerate() {
         let already_paragraph = matches!(
@@ -3782,6 +3778,26 @@ mod deflist_span_tests {
                 false
             )]
         ));
+    }
+
+    #[test]
+    fn replace_last_list_with_loose_placeholder_shapes() {
+        let mut plain = vec![Element::Text(Cow::Borrowed("x"))];
+        assert!(!wikidot_replace_last_list_with_loose_placeholder(
+            &mut plain
+        ));
+        let mut empty: Vec<Element> = Vec::new();
+        assert!(!wikidot_replace_last_list_with_loose_placeholder(
+            &mut empty
+        ));
+        let mut listed = vec![list_element(vec![elements_item(
+            vec![Element::Text(Cow::Borrowed("x"))],
+            false,
+        )])];
+        assert!(wikidot_replace_last_list_with_loose_placeholder(
+            &mut listed
+        ));
+        assert_eq!(list_shape(&listed[0]), (1, true));
     }
 
     #[test]

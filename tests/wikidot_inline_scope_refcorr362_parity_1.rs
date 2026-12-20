@@ -134,7 +134,7 @@ fn wikidot_refcorr362_inline_scope_parity_part1() {
         (
             "refcorr362-de02",
             "[[span class=\"outer\"]]A[[div_]]\n[[div_]]\n[[/div]]\n[[/div]]B[[/span]]\n\n[reader@example.org [[$DV$]]]",
-            "<span class=\"outer\">A</span><span class=\"outer\">B</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�01�</span></p>",
+            "<span class=\"outer\">A</span><span class=\"outer\">B</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�31�</span></p>",
         ),
         (
             "refcorr362-de16",
@@ -149,22 +149,22 @@ fn wikidot_refcorr362_inline_scope_parity_part1() {
         (
             "refcorr362-df01",
             "[[span id=\"nest\"]]x[[div]]\n[[/div]]z[[/span]]\n\n[reader@example.org [[$DV2$]]]",
-            "<span id=\"u-nest\">x</span><div><span id=\"u-nest\"></span></div><span id=\"u-nest\">z</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�8�</span></p>",
+            "<span id=\"u-nest\">x</span><div><span id=\"u-nest\"></span></div><span id=\"u-nest\">z</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�7�</span></p>",
         ),
         (
             "refcorr362-df02",
             "[[span id=\"nest\"]]x[[div]]\n[[div]]\n[[/div]]\n[[/div]]z[[/span]]\n\n[reader@example.org [[$DV2$]]]",
-            "<span id=\"u-nest\">x</span><div><span id=\"u-nest\"></span><div><span id=\"u-nest\"></span></div></div><span id=\"u-nest\">z</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�01�</span></p>",
+            "<span id=\"u-nest\">x</span><div><span id=\"u-nest\"></span><div><span id=\"u-nest\"></span></div></div><span id=\"u-nest\">z</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�9�</span></p>",
         ),
         (
             "refcorr362-df03",
             "[[span id=\"nest\"]]x[[div]]\n[[div]]\n[[div]]\n[[/div]]\n[[/div]]\n[[/div]]z[[/span]]\n\n[reader@example.org [[$DV2$]]]",
-            "<span id=\"u-nest\">x</span><div><span id=\"u-nest\"></span><div><span id=\"u-nest\"></span><div><span id=\"u-nest\"></span></div></div></div><span id=\"u-nest\">z</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�21�</span></p>",
+            "<span id=\"u-nest\">x</span><div><span id=\"u-nest\"></span><div><span id=\"u-nest\"></span><div><span id=\"u-nest\"></span></div></div></div><span id=\"u-nest\">z</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�11�</span></p>",
         ),
         (
             "refcorr362-df04",
             "[[span id=\"nest\"]]x[[div]]\n[[div]]\n[[div]]\n[[div]]\n[[/div]]\n[[/div]]\n[[/div]]\n[[/div]]z[[/span]]\n\n[reader@example.org [[$DV2$]]]",
-            "<span id=\"u-nest\">x</span><div><span id=\"u-nest\"></span><div><span id=\"u-nest\"></span><div><span id=\"u-nest\"></span><div><span id=\"u-nest\"></span></div></div></div></div><span id=\"u-nest\">z</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�41�</span></p>",
+            "<span id=\"u-nest\">x</span><div><span id=\"u-nest\"></span><div><span id=\"u-nest\"></span><div><span id=\"u-nest\"></span><div><span id=\"u-nest\"></span></div></div></div></div><span id=\"u-nest\">z</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�31�</span></p>",
         ),
         (
             "refcorr362-df05",
@@ -174,12 +174,12 @@ fn wikidot_refcorr362_inline_scope_parity_part1() {
         (
             "refcorr362-df06",
             "[[span class=\"item\"]]x[[div]]\n[[div_]]\n[[div]]\n[[/div]]\n[[/div]]\n[[/div]]y[[/span]]\n\n[reader@example.org [[$DV2$]]]",
-            "<span class=\"item\">x</span><span class=\"item\">y</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�21�</span></p>",
+            "<span class=\"item\">x</span><span class=\"item\">y</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�11�</span></p>",
         ),
         (
             "refcorr362-df10",
             "[[span class=\"item\"]]x[[div]]\n[[div]]\n[!-- silent --]\n[[/div]]\n[[/div]]y[[/span]]\n\n[reader@example.org [[$DV2$]]]",
-            "<span class=\"item\">x</span><span class=\"item\">y</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�01�</span></p>",
+            "<span class=\"item\">x</span><span class=\"item\">y</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�9�</span></p>",
         ),
         (
             "refcorr362-df11",
@@ -279,27 +279,27 @@ fn wikidot_refcorr362_inline_scope_parity_part1() {
         (
             "refcorr362-de10",
             "|| [[div_ class=\"l\"]]\nLine1\n[[/div]]|| [[div_ class=\"r\"]]\nRight\n[[/div]] ||\n\n[reader@example.org [[$DV$]]]",
-            "<table class=\"wiki-content-table\">\n<tr>\n<td><div class=\"l\">Line1</div></td>\n<td><div class=\"r\">Right</div></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�9�</span></p>",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td><div class=\"l\">Line1</div></td>\n<td><div class=\"r\">Right</div></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�51�</span></p>",
         ),
         (
             "refcorr362-de11",
             "|| [[div_ class=\"l\"]]\nLine1\n[[/div]] || [[div_ class=\"r\"]]\nRight\n[[/div]] ||\n\n[reader@example.org [[$DV$]]]",
-            "<table class=\"wiki-content-table\">\n<tr>\n<td><div class=\"l\">Line1</div></td>\n<td><div class=\"r\">Right</div></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�9�</span></p>",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td><div class=\"l\">Line1</div></td>\n<td><div class=\"r\">Right</div></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�51�</span></p>",
         ),
         (
             "refcorr362-de12",
             "|| [[div_ class=\"l\"]]\nLine1\n[[/div]]  || [[div_ class=\"r\"]]\nRight\n[[/div]] ||\n\n[reader@example.org [[$DV$]]]",
-            "<table class=\"wiki-content-table\">\n<tr>\n<td><div class=\"l\">Line1</div></td>\n<td><div class=\"r\">Right</div></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�9�</span></p>",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td><div class=\"l\">Line1</div></td>\n<td><div class=\"r\">Right</div></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�51�</span></p>",
         ),
         (
             "refcorr362-de14",
             "|| [[div_ class=\"l\"]]\nLine1\nLine2\n[[/div]] || [[div_ class=\"r\"]]\nRight\n[[/div]] ||\n\n[reader@example.org [[$DV$]]]",
-            "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table>\nLine2 ||\n<div class=\"r\">Right</div>\n||\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�01�</span></p>",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table>\nLine2 ||\n<div class=\"r\">Right</div>\n||\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�41�</span></p>",
         ),
         (
             "refcorr362-de15",
             "|| [[div_ class=\"l\"]]\nLine1\nLine2\n[[/div]]  || [[div_ class=\"r\"]]\nRight\n[[/div]] ||\n\n[reader@example.org [[$DV$]]]",
-            "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table>\nLine2 ||\n<div class=\"r\">Right</div>\n||\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�01�</span></p>",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table>\nLine2 ||\n<div class=\"r\">Right</div>\n||\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�41�</span></p>",
         ),
         (
             "refcorr362-de18",
@@ -309,7 +309,7 @@ fn wikidot_refcorr362_inline_scope_parity_part1() {
         (
             "refcorr362-df07",
             "[[span class=\"item\"]]x[[div]]\n[[div class=\"kept\"]]\n[[/div]]\n[[/div]]y[[/span]]\n\n[reader@example.org [[$DV2$]]]",
-            "<span class=\"item\">x</span><div><div class=\"kept\"></div></div><span class=\"item\">y</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�01�</span></p>",
+            "<span class=\"item\">x</span><div><div class=\"kept\"></div></div><span class=\"item\">y</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�9�</span></p>",
         ),
         (
             "refcorr362-df08",

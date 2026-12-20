@@ -783,3 +783,590 @@ fn wikidot_described_email_raw_label_keeps_residual_closer() {
         "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}1\u{fffd}</span>]]</p>",
     );
 }
+
+#[test]
+fn wikidot_email_placeholder_counter_divalign() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let counter = |source: &str| {
+        let mut source = source.to_owned();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        let start = html.find('#').expect("email placeholder") + 1;
+        let rest = &html[start..];
+        let first = rest.find('\u{fffd}').expect("opening fffd") + "\u{fffd}".len();
+        let digits = &rest[first..];
+        let second = digits.find('\u{fffd}').expect("closing fffd");
+        let reversed: String = digits[..second].chars().rev().collect();
+        reversed.parse::<usize>().expect("numeric token index")
+    };
+
+    assert_eq!(
+        counter("[[=]]\ninside\n[[/=]]\n\n[reader@example.org [[$x$]]]"),
+        11
+    );
+    assert_eq!(
+        counter("[[<]]\ninside\n[[/<]]\n\n[reader@example.org [[$x$]]]"),
+        11
+    );
+    assert_eq!(
+        counter("[[>]]\ninside\n[[/>]]\n\n[reader@example.org [[$x$]]]"),
+        11
+    );
+    assert_eq!(
+        counter("[[==]]\ninside\n[[/==]]\n\n[reader@example.org [[$x$]]]"),
+        11
+    );
+    assert_eq!(
+        counter(
+            "[[ul]]\n[[li]]\n[[=]]\ninside\n[[/=]]\n[[/li]]\n[[/ul]]\n\n[reader@example.org [[$nc$]]]"
+        ),
+        15
+    );
+    assert_eq!(
+        counter(
+            "[[ol_]]\n[[li]]\n[[=]]\ninside\n[[/=]]\n[[/li]]\n[[/ol]]\n\n[reader@example.org [[$nc$]]]"
+        ),
+        14
+    );
+    assert_eq!(
+        counter("[[=]]\n[[=]]\ninside\n[[/=]]\n[[/=]]\n\n[reader@example.org [[$x$]]]"),
+        17
+    );
+    assert_eq!(
+        counter("[[=]]\n[[>]]\nA\n[[/=]]\nB\n[[/>]]\n\n[reader@example.org [[$x$]]]"),
+        18
+    );
+    assert_eq!(
+        counter("[[=]]\n[[=]]\nA\n[[/=]]\n\n[reader@example.org [[$x$]]]"),
+        12
+    );
+    assert_eq!(
+        counter("> [[>]]\n> right in bq\n[[/>]]\n\n[reader@example.org [[$x$]]]"),
+        13
+    );
+    assert_eq!(
+        counter("> [[>]]\n>> deep\n> back\n[[/>]]\n\n[reader@example.org [[$x$]]]"),
+        17
+    );
+    assert_eq!(
+        counter("> plain\n\n> [[>]]\n> inner\n[[/>]]\n\n[reader@example.org [[$x$]]]"),
+        17
+    );
+    assert_eq!(counter("[[=]]\na\n[[/=]]\n\n[reader@example.org x\ny]"), 3);
+    assert_eq!(
+        counter("[[=]]\na\n[[/=]]\n[[=]]\nb\n[[/=]]\n\n[reader@example.org [[$x$]]]"),
+        18
+    );
+    assert_eq!(
+        counter("[[=]]\n@@[[/=]]@@\n[[/=]]\n\n[reader@example.org [[$x$]]]"),
+        12
+    );
+    assert_eq!(
+        counter("[[=]]\n@<[[/=]]>@\n[[/=]]\n\n[reader@example.org [[$x$]]]"),
+        12
+    );
+    assert_eq!(
+        counter("[!--\n[[=]]\ninside\n[[/=]]\n--]\n\n[reader@example.org [[$x$]]]"),
+        3
+    );
+    assert_eq!(
+        counter(
+            "[[math]]\n[[=]]\ninside\n[[/=]]\n[[/math]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        4
+    );
+    assert_eq!(counter("[[=]]\ninside\n\n[reader@example.org [[$x$]]]"), 6);
+    assert_eq!(
+        counter(" [[=]]\ninside\n[[/=]]\n\n[reader@example.org [[$x$]]]"),
+        7
+    );
+    assert_eq!(
+        counter("[[=]]\ninside[[/=]]\n\n[reader@example.org [[$x$]]]"),
+        11
+    );
+    assert_eq!(
+        counter("[[=]]\nbody\n[[/=]]\n: a : b\n\n[reader@example.org [[$x$]]]"),
+        16
+    );
+    assert_eq!(
+        counter("[[=]]\nbody\n[[/=]]\n----\n\n[reader@example.org [[$x$]]]"),
+        12
+    );
+    assert_eq!(
+        counter(
+            "[[a href=\"#x\"]]\n[[=]]\nbody\n[[/=]]\n[[/a]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        15
+    );
+    assert_eq!(
+        counter("[[=]]\n> a\n[[/=]]\n\n[reader@example.org [[$x$]]]"),
+        13
+    );
+    assert_eq!(
+        counter(">[[>]]\n> a\n[[/>]]\n\n[reader@example.org [[$x$]]]"),
+        9
+    );
+    assert_eq!(
+        counter("@@> [[>]]@@\n> a\n[[/>]]\n\n[reader@example.org [[$x$]]]"),
+        12
+    );
+    assert_eq!(
+        counter(
+            "[[=]]\n[[>]]\n[[>]]\na\n[[/>]]\n[[/>]]\n[[/=]]\n[[=]]\n[[/==]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        25
+    );
+    assert_eq!(
+        counter(
+            "[[span]]\n[[==]]\ntext\n[[/==]]\n[[/span]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        15
+    );
+}
+
+#[test]
+fn wikidot_email_placeholder_counter_block_rewrites() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let counter = |source: &str| {
+        let mut source = source.to_owned();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        let start = html.rfind('#').expect("email placeholder") + 1;
+        let rest = &html[start..];
+        let first = rest.find('\u{fffd}').expect("opening fffd") + "\u{fffd}".len();
+        let digits = &rest[first..];
+        let second = digits.find('\u{fffd}').expect("closing fffd");
+        let reversed: String = digits[..second].chars().rev().collect();
+        reversed.parse::<usize>().expect("numeric token index")
+    };
+
+    assert_eq!(
+        counter(
+            "[[bibliography]]\nintro\n: k1 : Ref\ntail\n[[/bibliography]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        10
+    );
+    assert_eq!(
+        counter(
+            "[[bibliography]]\nhello\nworld\n[[/bibliography]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        6
+    );
+    assert_eq!(
+        counter(
+            "[[bibliography]]\n: k1 : [[$a$]]\n[[/bibliography]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        8
+    );
+    assert_eq!(
+        counter(
+            "[[bibliography]]\n: k1 : Ref1\n: k2 : Ref2\n[[/bibliography]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        9
+    );
+    assert_eq!(
+        counter("[[bibliography]]\n[[/bibliography]]\n\n[reader@example.org [[$x$]]]"),
+        5
+    );
+    assert_eq!(
+        counter("[[bibliography]]\n: k1 : Ref\n\n[reader@example.org [[$x$]]]"),
+        10
+    );
+    assert_eq!(
+        counter(
+            "[[bibliography]]\n: : Ref\n:k1: Ref\n[[/bibliography]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        9
+    );
+    assert_eq!(
+        counter(
+            "[[span_]]\n[[bibliography]]\n: k1 : Ref\n[[/bibliography]]\n[[/span]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        9
+    );
+    assert_eq!(
+        counter("[[div]]\nhello\n[[/div]]\n\n[reader@example.org [[$x$]]]"),
+        7
+    );
+    assert_eq!(
+        counter("[[div_]]\nhello\n[[/div]]\n\n[reader@example.org [[$x$]]]"),
+        5
+    );
+    assert_eq!(
+        counter(
+            "[[div_]]\n [!-- c --]\na\n [!-- d --]\n[[/div]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        5
+    );
+    assert_eq!(
+        counter("[[div_]]\n|| a ||\n[[/div]]\n\n[reader@example.org [[$x$]]]"),
+        5
+    );
+    assert_eq!(
+        counter("[[div_]]\n[[=]]\na\n[[/=]]\n[[/div]]\n\n[reader@example.org [[$x$]]]"),
+        7
+    );
+    assert_eq!(
+        counter(
+            "[[div]]\na\n[[/div]]\n [!-- c --]\n[[div]]\nb\n[[/div]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        11
+    );
+    assert_eq!(
+        counter(
+            "[[div]]\n[[div class=\"a\n[[/div]]\n\"]]\nb\n[[/div]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        9
+    );
+    assert_eq!(
+        counter(
+            "[[div]]\n[[div class=\"a[[/div]]\n\"]]\nb\n[[/div]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        9
+    );
+    assert_eq!(
+        counter("|| [[div_]]\na\n[[/div]] ||\n\n[reader@example.org [[$x$]]]"),
+        11
+    );
+    assert_eq!(
+        counter("* [[div_]]\na\n[[/div]]\n\n[reader@example.org [[$x$]]]"),
+        9
+    );
+    assert_eq!(
+        counter(
+            "[[div class=\"x\"]]\n[[a_ href=\"#u\"]]\nouter [[a href=\"#i\"]]inner[[/a]] tail\n[[/a]]\n[[note]]\nx\n[[/note]]\n[[/div]]\n\n[reader@example.org [[$ac$]]]"
+        ),
+        12
+    );
+    assert_eq!(
+        counter(
+            "[[div class=\"x\"]]\n[[a_ href=\"#u\"]]\nouter [[a href=\"#i\"]]inner[[/a]] tail\n[[/a]]\n[[div]]\ny\n[[/div]]\n[[/div]]\n\n[reader@example.org [[$ac$]]]"
+        ),
+        12
+    );
+    assert_eq!(
+        counter(
+            "[[div_]]\n[[ol]][[li]][[div_]]d1[[/div]][[/li]]\n\ntail1[[/ol]]\n[[/div]]\n\npara\n\n[reader@example.org [[$pmd$]]]"
+        ),
+        11
+    );
+    assert_eq!(
+        counter(
+            "[[div]]\n[[ul]]\n[[li]]a\n|| 1 || 2 ||\n[[/li]]\n[[/ul]]\n[[/div]]\n\n[reader@example.org [[$lo$]]]"
+        ),
+        20
+    );
+    assert_eq!(
+        counter(
+            "[[ul]]\n[[li]]\n[[note]]\n[[ol_]]\n[[li_]]k[[/li_]]\n[[/ol_]]\n[[/note]]\n[[/li]]\n[[/ul]]\n\n[reader@example.org [[$zc$]]]"
+        ),
+        13
+    );
+    assert_eq!(
+        counter(
+            "[[div_]]\n[[ul]][[li]]a\n\nb[[/li]][[/ul]]\n[[/div]]\n\n[reader@example.org [[$leadB$]]]"
+        ),
+        9
+    );
+    assert_eq!(
+        counter(
+            "[[div]]\n[[ol_]][[li]]a\n\nb[[/li]][[/ol]]\n[[/div]]\n\n[reader@example.org [[$leadB$]]]"
+        ),
+        9
+    );
+    assert_eq!(
+        counter(
+            "[[ul_]]\n[[li]]a\n\nb[[/li]]\n[[/ul]]\n\n[[div]]\nD\n[[/div]]\n\n[reader@example.org [[$Dv$]]]"
+        ),
+        13
+    );
+    assert_eq!(
+        counter(
+            "[[collapsible]]\nhello\n[[/collapsible]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        7
+    );
+    assert_eq!(
+        counter(
+            "a\n[[collapsible show=\"x\"]]hello[[/collapsible]] b\n\n[reader@example.org [[$x$]]]"
+        ),
+        9
+    );
+    assert_eq!(
+        counter(
+            "@@[[collapsible]]hello[[/collapsible]]@@\n\n[reader@example.org [[$x$]]]"
+        ),
+        6
+    );
+    assert_eq!(
+        counter("[[collapsible]]hello\n\n[reader@example.org [[$x$]]]"),
+        5
+    );
+    assert_eq!(
+        counter("[[collapsiblex]]hello[[/collapsible]]\n\n[reader@example.org [[$x$]]]"),
+        5
+    );
+    assert_eq!(
+        counter("[[note]]\nhello\n[[/note]]\n\n[reader@example.org [[$x$]]]"),
+        7
+    );
+    assert_eq!(
+        counter("a\n[[note]]\nhello\n[[/note]]\nb\n\n[reader@example.org [[$x$]]]"),
+        10
+    );
+    assert_eq!(
+        counter("@@[[note]]\nhello\n[[/note]]@@\n\n[reader@example.org [[$x$]]]"),
+        7
+    );
+    assert_eq!(
+        counter("[[note]]\nhello\n\n[reader@example.org [[$x$]]]"),
+        6
+    );
+    assert_eq!(
+        counter(
+            "[[span]]\n[[==]]\ntext\n[[/==]]\n[[/span]]\n\n[[span_]]\n[[note]]\nhello\n[[/note]]\n[[/span]]\n\n[reader@example.org [[$asm$]]]"
+        ),
+        19
+    );
+    assert_eq!(
+        counter("[[div]]a[[/div]]\n\n[reader@example.org [[$x$]]]"),
+        5
+    );
+    assert_eq!(
+        counter("[[div]] \na\n[[/div]] \n\n[reader@example.org [[$x$]]]"),
+        7
+    );
+    assert_eq!(
+        counter("@@[[div]]\na\n[[/div]]@@\n\n[reader@example.org [[$x$]]]"),
+        7
+    );
+    assert_eq!(
+        counter(
+            "[[div]]\n[[div class=\"a[[/div\n\"]]\nb\n[[/div]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        9
+    );
+    assert_eq!(
+        counter("[[div]]\n[[div]]a[[/div]]\n[[/div]]\n\n[reader@example.org [[$x$]]]"),
+        8
+    );
+    assert_eq!(
+        counter(
+            "[[span]]\n[[==]]\ntext\n[[/==]]\n[[/span]]\n[[span_]]\n[[collapsible]]\nhello\n[[/collapsible]]\n[[/span]]\n\n[reader@example.org [[$asm$]]]"
+        ),
+        18
+    );
+}
+
+#[test]
+fn wikidot_email_placeholder_counter_block_rewrite_edges() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let counter = |source: &str| {
+        let mut source = source.to_owned();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        let start = html.rfind('#').expect("email placeholder") + 1;
+        let rest = &html[start..];
+        let first = rest.find('\u{fffd}').expect("opening fffd") + "\u{fffd}".len();
+        let digits = &rest[first..];
+        let second = digits.find('\u{fffd}').expect("closing fffd");
+        let reversed: String = digits[..second].chars().rev().collect();
+        reversed.parse::<usize>().expect("numeric token index")
+    };
+    let cases = [
+        (
+            "[[bibliography title=\"B\"]]\n: k1 : Ref\n[[/bibliography]] \n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "[[bibliography]]\n: k1\n: k2 :x\n: k3 : Ref\n[[/bibliography]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "@@[[/div]]@@\n[[div]]\n@@[[div]]@@\n[[/div]]\n\n[reader@example.org [[$x$]]]",
+            11,
+        ),
+        (
+            "[[div]]\n[[div class=\"a[[/div]]\n\"]]\nb\n[[/div]]\n[[/div]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "[[div]]\n[[div class=\"a[[/div]]\n\"]]\nb\n[[/div]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "[[div]]\n[[div class=\"a[[/div]] b\"]]\nc\n[[/div]]\n[[/div]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "[[div]]\n[[div class=\"a[[/div]] b\"]]\nc\n[[/div]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "[[div class=\"x\n[[div]]\na\n[[/div]]\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "[[div_]]\n\n\na\n[[/div]]\n\n[reader@example.org [[$x$]]]",
+            5,
+        ),
+        (
+            "[[div]]\na\n[[/div]]\n\t[[ul_]][[li]]b[[/li]][[/ul]]\n\n[reader@example.org [[$x$]]]",
+            11,
+        ),
+        (
+            "[[collapsible]]a[[/collapsible]]\n[[collapsible x\n\n[reader@example.org [[$x$]]]",
+            8,
+        ),
+        (
+            "[[collapsible]]a[[/collapsible]]\n[[collapsible]]b\n\n[reader@example.org [[$x$]]]",
+            8,
+        ),
+        (
+            "@@[[note]]\nx[[/note]]@@\n[[note]]\ny\n[[/note]]\n\n[reader@example.org [[$x$]]]",
+            11,
+        ),
+        (
+            "[[note]]\na\n[[/note]]\n[[note]]\nb\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "[[=]]\n[[=]]\n[[=]]\na\n[[/=]]\n[[/=]]\n\n[reader@example.org [[$x$]]]",
+            18,
+        ),
+        (
+            "[[=]]\n[[=]]\n[[>]]\na\n[[/>]]\n[[/=]]\n[[=]]\nb\n[[/=]]\n\n[reader@example.org [[$x$]]]",
+            25,
+        ),
+        (
+            "@@[[=]]\n@@\n[[=]]\na\n[[/=]]\n\n[reader@example.org [[$x$]]]",
+            13,
+        ),
+        (
+            "> [[>]]\n> a\n>[[>]]\n[[/>]]\n\n[reader@example.org [[$x$]]]",
+            13,
+        ),
+        ("> [[>]]\n> [reader@example.org [[$x$]]]", 6),
+        (
+            "> [[>]]\n> [[>]]\n> a\n[[/>]]\n\n[reader@example.org [[$x$]]]",
+            14,
+        ),
+        (
+            "[[div]]\na\n[[/div]]\n\n[[span_]]\nx\n[[/span]]\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n[[div]]\nb\n[[/div]]\n\n[reader@example.org [[$x$]]]",
+            12,
+        ),
+        (
+            "[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n[[div_]]\nb\n[[/div]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "[[ol_]]\n[[li_]]\n[[ul]]\n[[li]]y[[/li]]\n[[/ul]]\n> q\n[[/li_]]\n[[/ol]]\n\n[[div]]\nz\n[[/div]]\n\n[reader@example.org [[$k$]]]",
+            18,
+        ),
+        (
+            "[[ol_]]\n[[li]]\n[[ul]]\n[[li]]y[[/li]]\n[[/ul]]\n[[/li]]\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+            11,
+        ),
+        (
+            "[[div]]\n[[a_ href=\"#u\"]]\nx\n[[/div]]\n\n[reader@example.org [[$x$]]]",
+            8,
+        ),
+        (
+            "[[bibliography]]\n: k1 : Ref\n[[/bibliography]]x\n\n[reader@example.org [[$x$]]]",
+            12,
+        ),
+        (
+            "[[div class=\"x\n[[div]]\na\n[[/div]]x\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "[[div]]\na\n[[/div]]\n\t[[ol_]][[li]]b[[/li]][[/ol]]\n\n[reader@example.org [[$x$]]]",
+            11,
+        ),
+        (
+            "[[collapsible]]a[[/collapsible]]\n\n[reader@example.org [[$x$]]]\n[[collapsible x",
+            8,
+        ),
+        (
+            "[!--\n[[note]]\nx\n[[/note]]\n--]\n\n[reader@example.org [[$x$]]]",
+            3,
+        ),
+        (
+            "[!--\n[[=]]\na\n[[/=]]\n--]\n\n[reader@example.org [[$x$]]]",
+            3,
+        ),
+        (
+            "[[=]]\n[[>]]\na\n[[=]]\nb\n[[/=]]\n[[/=]]\n\n[reader@example.org [[$x$]]]",
+            19,
+        ),
+        (
+            "[[=]]\n[[=]]\n[[>]]\na\n[[/=]]\n[[/=]]\n\n[reader@example.org [[$x$]]]",
+            18,
+        ),
+        (
+            "[[ul]][[li]]a[[/li]][[/ul]][[div]]\nb\n[[/div]]\n\n[reader@example.org [[$x$]]]",
+            11,
+        ),
+        (
+            "[[ul]][[li]]a[[/li]][[/ul]][[div_]]\nb\n[[/div]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "[[math]]\n[[note]]\nx\n[[/note]]\n[[/math]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "[[math]]\n[[=]]\na\n[[/=]]\n[[/math]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "[[ol_]][[li]]a[[/li]]\n[[ul]][[li]]y[[/li]][[/ul]]\ntail[[/ol]]\n\n[reader@example.org [[$k$]]]",
+            11,
+        ),
+        ("[[div class=\"x\n[[/div]] [reader@example.org [[$x$]]]", 4),
+        (
+            "[[=]]\n[[=]]\n[[=]]\na\n[[/=]]\n\n[reader@example.org [[$x$]]]",
+            13,
+        ),
+        (
+            "[[=]]\n[[>]]\n[[=]]\na\n[[/=]]\n[[=]]\nb\n[[/=]]\n\n[reader@example.org [[$x$]]]",
+            20,
+        ),
+        (
+            "[[ol_]]\n[[li]]a[[/li]]\n[[ul]]\n[[li]]y[[/li]]\n[[/ul]]\n\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+            12,
+        ),
+        (
+            "[[=]]\n[[>]]\na\n[[/>]]\n[[/=]]x\n\n[reader@example.org [[$x$]]]",
+            13,
+        ),
+        (
+            "[reader@example.org [[$x$]]]\n\n[[=]]\n[[=]]\nA\n[[/=]]",
+            12,
+        ),
+        (
+            "[[div]]\n[!--\na\n[[/div]]\n\n[reader@example.org [[$x$]]]",
+            8,
+        ),
+        (
+            "[[ul]]\n[[li]]a[[/li]]\n[[ol]]\n[[li]]y[[/li]]\n[[/ol]]\ntail\n[[/ul]]\n\n[reader@example.org [[$k$]]]",
+            12,
+        ),
+    ];
+    for (src, exp) in cases {
+        assert_eq!(counter(src), exp, "{src:?}");
+    }
+}

@@ -641,13 +641,6 @@ fn wikidot_email_placeholder_indices(
     let tokenization = crate::tokenize(source);
     let tokens = tokenization.tokens();
 
-    let mut numbering = WikidotTokenNumbering::new(tokens, source);
-    numbering.pass_raw();
-    numbering.pass_comment();
-    numbering.pass_math_block();
-    numbering.pass_equation_reference();
-    numbering.pass_horiz();
-    numbering.pass_list();
     let (span_size_total, anchor_total) =
         parser.wikidot_email_pair_token_totals().unwrap_or_else(|| {
             #[cfg(test)]
@@ -660,10 +653,947 @@ fn wikidot_email_placeholder_indices(
             parser.cache_wikidot_email_pair_token_totals(totals);
             totals
         });
+
+    let mut numbering = WikidotTokenNumbering::new(tokens, source);
+    numbering.pass_raw();
+    numbering.pass_comment();
+    numbering.pass_math_block();
+    numbering.pass_equation_reference();
+    numbering.pass_horiz();
+    if let Some(rewritten) = numbering.block_rewrite() {
+        let rewritten_tokens = crate::tokenize(&rewritten.source);
+        let mut rewritten_numbering =
+            WikidotTokenNumbering::new(rewritten_tokens.tokens(), &rewritten.source);
+        rewritten_numbering.pre_list_block_total = rewritten.pre_list_block_total;
+        rewritten_numbering.blockquote_total = rewritten.blockquote_total;
+        rewritten_numbering.pass_raw();
+        rewritten_numbering.pass_comment();
+        rewritten_numbering.pass_math_block();
+        rewritten_numbering.pass_equation_reference();
+        rewritten_numbering.pass_horiz();
+        rewritten_numbering.mark_rewritten_tokens(&rewritten);
+        rewritten_numbering.pass_list();
+        rewritten_numbering.span_size_total = span_size_total;
+        rewritten_numbering.anchor_total = anchor_total;
+        rewritten_numbering.pass_span_structure();
+        let mapped: Vec<WikidotEmailPlaceholder> = placeholders
+            .iter()
+            .map(|&placeholder| match placeholder {
+                WikidotEmailPlaceholder::Newline(pos) => {
+                    WikidotEmailPlaceholder::Newline(
+                        rewritten
+                            .orig_to_new
+                            .get(pos)
+                            .copied()
+                            .unwrap_or(usize::MAX),
+                    )
+                }
+                WikidotEmailPlaceholder::MathInline(pos) => {
+                    WikidotEmailPlaceholder::MathInline(
+                        rewritten
+                            .orig_to_new
+                            .get(pos)
+                            .copied()
+                            .unwrap_or(usize::MAX),
+                    )
+                }
+            })
+            .collect();
+        return rewritten_numbering.finish(&mapped);
+    }
+    numbering.pass_list();
     numbering.span_size_total = span_size_total;
     numbering.anchor_total = anchor_total;
     numbering.pass_span_structure();
     numbering.finish(placeholders)
+}
+
+const ORIG_OPAQUE: usize = usize::MAX;
+const ORIG_BOUNDARY: usize = usize::MAX - 1;
+const ORIG_SCORED_DIV_START: usize = usize::MAX - 2;
+const ORIG_SCORED_DIV_END: usize = usize::MAX - 3;
+const FLAG_PROT: u8 = 1;
+const FLAG_COMMENT: u8 = 2;
+const FLAG_BIB: u8 = 4;
+
+struct BlockRewrite {
+    source: String,
+    orig_to_new: Vec<usize>,
+    boundary_offsets: Vec<usize>,
+    scored_div_starts: Vec<usize>,
+    scored_div_ends: Vec<usize>,
+    bib_offsets: Vec<usize>,
+    pre_list_block_total: usize,
+    blockquote_total: usize,
+}
+
+struct RewriteBuf {
+    cur: String,
+    orig: Vec<usize>,
+    flags: Vec<u8>,
+}
+
+impl RewriteBuf {
+    fn new(source: &str, flags: Vec<u8>) -> Self {
+        let orig = (0..source.len()).collect();
+        RewriteBuf {
+            cur: source.to_owned(),
+            orig,
+            flags,
+        }
+    }
+
+    fn empty_like(&self, extra: usize) -> Self {
+        RewriteBuf {
+            cur: String::with_capacity(self.cur.len() + extra),
+            orig: Vec::with_capacity(self.orig.len() + extra),
+            flags: Vec::with_capacity(self.flags.len() + extra),
+        }
+    }
+
+    fn push_slice(&mut self, src: &RewriteBuf, start: usize, end: usize) {
+        self.cur.push_str(&src.cur[start..end]);
+        self.orig.extend_from_slice(&src.orig[start..end]);
+        self.flags.extend_from_slice(&src.flags[start..end]);
+    }
+
+    fn push_slice_with_flag(
+        &mut self,
+        src: &RewriteBuf,
+        start: usize,
+        end: usize,
+        flag: u8,
+    ) {
+        self.cur.push_str(&src.cur[start..end]);
+        self.orig.extend_from_slice(&src.orig[start..end]);
+        self.flags
+            .extend(src.flags[start..end].iter().map(|&f| f | flag));
+    }
+
+    fn push_synthetic(&mut self, ch: char, orig: usize, prot: bool) {
+        self.cur.push(ch);
+        self.orig.push(orig);
+        self.flags.push(if prot { FLAG_PROT } else { 0 });
+    }
+
+    fn push_newlines(&mut self, count: usize) {
+        for _ in 0..count {
+            self.push_synthetic('\n', ORIG_OPAQUE, false);
+        }
+    }
+
+    fn push_boundary(&mut self) {
+        self.push_synthetic('\x02', ORIG_BOUNDARY, true);
+    }
+
+    fn pop_byte(&mut self) {
+        self.cur.pop();
+        self.orig.pop();
+        self.flags.pop();
+    }
+}
+
+fn find_ascii_ci(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack
+        .windows(needle.len())
+        .position(|w| w.eq_ignore_ascii_case(needle))
+}
+
+fn find_bytes_rev(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).rposition(|w| w == needle)
+}
+
+fn is_comment_or_space_only(
+    bytes: &[u8],
+    flags: &[u8],
+    start: usize,
+    end: usize,
+) -> bool {
+    (start..end).all(|idx| {
+        matches!(bytes[idx], b' ' | b'\t' | b'\r' | b'\n')
+            || (flags[idx] & FLAG_COMMENT) != 0
+    })
+}
+
+fn bib_def_value_range(
+    line: &[u8],
+    line_start: usize,
+    next_start: usize,
+) -> Option<(usize, usize)> {
+    if !line.starts_with(b":") {
+        return None;
+    }
+    let mut i = 1usize;
+    if i < line.len() && line[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let label_start = i;
+    while i < line.len() && line[i].is_ascii_alphanumeric() {
+        i += 1;
+    }
+    if i == label_start {
+        return None;
+    }
+    if i < line.len() && line[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if line.get(i) != Some(&b':') {
+        return None;
+    }
+    i += 1;
+    if !line.get(i).is_some_and(u8::is_ascii_whitespace) {
+        return None;
+    }
+    i += 1;
+    Some((line_start + i, next_start))
+}
+
+fn rewrite_bibliography(buf: &mut RewriteBuf) -> usize {
+    if find_ascii_ci(buf.cur.as_bytes(), b"[[bibliography").is_none() {
+        return 0;
+    }
+    let bytes = buf.cur.as_bytes();
+    let mut pos = 0usize;
+    let mut matched = None;
+    while pos < bytes.len() {
+        let line_end = find_bytes(&bytes[pos..], b"\n").map_or(bytes.len(), |r| pos + r);
+        if (buf.flags[pos] & FLAG_PROT) == 0
+            && bytes[pos..line_end].starts_with(b"[[bibliography")
+        {
+            let rest = &bytes[pos + "[[bibliography".len()..line_end];
+            let ok_head = rest.starts_with(b"]]")
+                || rest
+                    .first()
+                    .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r'));
+            if ok_head
+                && let Some(attr_rel) =
+                    find_bytes(&bytes[pos + "[[bibliography".len()..], b"]]")
+                && let Some(close_rel) = find_bytes(
+                    &bytes[pos + "[[bibliography".len() + attr_rel + 2..],
+                    b"[[/bibliography]]",
+                )
+            {
+                let inner_start = pos + "[[bibliography".len() + attr_rel + 2;
+                let inner_end = inner_start + close_rel;
+                let after_close = inner_end + "[[/bibliography]]".len();
+                let mut end = after_close;
+                while end < bytes.len() && bytes[end] == b' ' {
+                    end += 1;
+                }
+                if end == bytes.len() || bytes[end] == b'\n' {
+                    matched = Some((pos, inner_start, inner_end, end));
+                    break;
+                }
+            }
+        }
+        pos = line_end + usize::from(line_end < bytes.len());
+    }
+    let Some((start, inner_start, inner_end, end)) = matched else {
+        return 0;
+    };
+    let mut out = buf.empty_like(16);
+    out.push_slice(buf, 0, start);
+    out.push_newlines(1);
+    out.push_boundary();
+    let mut total = 2usize;
+    let mut prev: u8 = 0;
+    let mut lp = inner_start;
+    while lp < inner_end {
+        let le = find_bytes(&bytes[lp..inner_end], b"\n").map_or(inner_end, |r| lp + r);
+        let next = le + usize::from(le < inner_end);
+        let line = &bytes[lp..le];
+        if let Some((val_start, val_end)) = bib_def_value_range(line, lp, next) {
+            if prev == 2 {
+                total += 1;
+            }
+            total += 2;
+            prev = 1;
+            out.push_slice_with_flag(buf, val_start, val_end, FLAG_BIB | FLAG_PROT);
+            lp = val_end;
+            continue;
+        }
+        if !line.iter().all(|b| b.is_ascii_whitespace()) {
+            if prev != 2 {
+                total += 1;
+            }
+            prev = 2;
+            out.push_slice_with_flag(buf, lp, le, FLAG_BIB | FLAG_PROT);
+        }
+        lp = next;
+    }
+    out.push_boundary();
+    out.push_newlines(1);
+    out.push_slice(buf, end, buf.cur.len());
+    *buf = out;
+    total
+}
+
+fn strip_nl_before_scored_anchor(buf: &mut RewriteBuf) {
+    if find_ascii_ci(buf.cur.as_bytes(), b"[[a_").is_none() {
+        return;
+    }
+    let bytes = buf.cur.as_bytes();
+    let mut out = buf.empty_like(0);
+    let mut last = 0usize;
+    let mut pos = 0usize;
+    let mut changed = false;
+    while pos < bytes.len() {
+        let Some(rel) = find_ascii_ci(&bytes[pos..], b"[[a_") else {
+            break;
+        };
+        let ap = pos + rel;
+        if (buf.flags[ap] & FLAG_PROT) == 0
+            && ap > last
+            && bytes[ap - 1] == b'\n'
+            && bytes.get(ap + 4).is_some_and(u8::is_ascii_whitespace)
+            && ap >= 3
+            && bytes[ap - 3..ap - 1] == *b"]]"
+            && find_ascii_ci(&bytes[ap + 4..], b"[[/a]]").is_some()
+        {
+            out.push_slice(buf, last, ap - 1);
+            changed = true;
+            last = ap;
+        }
+        pos = ap + 4;
+    }
+    if changed {
+        out.push_slice(buf, last, bytes.len());
+        *buf = out;
+    }
+}
+
+fn rewrite_div(buf: &mut RewriteBuf) -> usize {
+    if find_ascii_ci(buf.cur.as_bytes(), b"[[div").is_none()
+        || find_ascii_ci(buf.cur.as_bytes(), b"[[/div]]").is_none()
+    {
+        return 0;
+    }
+    strip_nl_before_scored_anchor(buf);
+    let mut total = 0usize;
+    loop {
+        let bytes = buf.cur.as_bytes();
+        let n = bytes.len();
+        let mut events: Vec<(bool, usize, usize, bool, bool)> = Vec::new();
+        let mut open_depth = 0usize;
+        let mut cursor = 0usize;
+        let mut no_more_opener_end = false;
+        while cursor < n {
+            let op_pos = if no_more_opener_end {
+                None
+            } else {
+                find_ascii_ci(&bytes[cursor..], b"[[div").map(|r| cursor + r)
+            };
+            let cl_pos = find_ascii_ci(&bytes[cursor..], b"[[/div]]").map(|r| cursor + r);
+            if op_pos.is_none() && cl_pos.is_none() {
+                break;
+            }
+            if let Some(cp) = cl_pos
+                && op_pos.is_none_or(|op| cp < op)
+            {
+                if (buf.flags[cp] & FLAG_PROT) != 0 {
+                    cursor = cp + 8;
+                    continue;
+                }
+                let end = cp + 8;
+                events.push((false, cp, end, false, false));
+                open_depth = open_depth.saturating_sub(1);
+                cursor = end;
+                continue;
+            }
+            let op = op_pos.unwrap();
+            if (buf.flags[op] & FLAG_PROT) != 0 {
+                cursor = op + 5;
+                continue;
+            }
+            let after_div = op + 5;
+            let scored = bytes.get(after_div) == Some(&b'_');
+            let after_name = after_div + usize::from(scored);
+            let mut matched = None;
+            let mut swallows_close = false;
+            let has_attr = bytes.get(after_name).is_some_and(u8::is_ascii_whitespace);
+            let head_ok = bytes[after_name..].starts_with(b"]]") || has_attr;
+            let mut scan = after_name;
+            while head_ok && let Some(rb_rel) = find_bytes(&bytes[scan..], b"]]") {
+                let attr_end = scan + rb_rel;
+                let mut ev_end = attr_end + 2;
+                while ev_end < n && bytes[ev_end] == b' ' {
+                    ev_end += 1;
+                }
+                if ev_end < n && bytes[ev_end] == b'\n' {
+                    ev_end += 1;
+                    swallows_close =
+                        find_ascii_ci(&bytes[after_name..attr_end], b"[[/div]]")
+                            .is_some()
+                            || (attr_end - after_name >= 6
+                                && bytes[attr_end - 6..attr_end]
+                                    .eq_ignore_ascii_case(b"[[/div"));
+                    matched = Some((ev_end, attr_end));
+                    break;
+                }
+                if !has_attr {
+                    break;
+                }
+                scan = attr_end + 2;
+            }
+            let accept = if let Some((ev_end, attr_end)) = matched {
+                if swallows_close {
+                    let trailing_div = attr_end - after_name >= 6
+                        && bytes[attr_end - 6..attr_end].eq_ignore_ascii_case(b"[[/div");
+                    if open_depth > 0 && trailing_div {
+                        false
+                    } else {
+                        let needed = open_depth + 1;
+                        let mut found = 0usize;
+                        let mut scan = ev_end;
+                        while found < needed {
+                            let Some(rel) = find_ascii_ci(&bytes[scan..], b"[[/div]]")
+                            else {
+                                break;
+                            };
+                            found += 1;
+                            scan = scan + rel + 8;
+                        }
+                        found >= needed
+                    }
+                } else {
+                    true
+                }
+            } else {
+                false
+            };
+            if accept {
+                let (ev_end, _) = matched.unwrap();
+                let lead_nl = op > cursor && bytes[op - 1] == b'\n';
+                let ev_start = op - usize::from(lead_nl);
+                events.push((true, ev_start, ev_end, lead_nl, scored));
+                open_depth += 1;
+                cursor = ev_end;
+            } else {
+                if !swallows_close
+                    && bytes.get(after_name).is_some_and(u8::is_ascii_whitespace)
+                {
+                    no_more_opener_end = true;
+                }
+                cursor = op + 5;
+            }
+        }
+        let mut stack: Vec<usize> = Vec::new();
+        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        for (idx, &(is_open, _, _, _, _)) in events.iter().enumerate() {
+            if is_open {
+                stack.push(idx);
+            } else if let Some(oi) = stack.pop()
+                && stack.is_empty()
+            {
+                pairs.push((oi, idx));
+            }
+        }
+        if pairs.is_empty() {
+            break;
+        }
+        let mut out = buf.empty_like(16 * pairs.len());
+        let mut last = 0usize;
+        for (oi, ci) in pairs {
+            let (_, open_start, open_end, lead_nl, scored) = events[oi];
+            let (_, close_start, close_end, _, _) = events[ci];
+            let gap_is_comment_only = last > 0
+                && lead_nl
+                && open_start > last
+                && (last..open_start).any(|i| (buf.flags[i] & FLAG_COMMENT) != 0)
+                && is_comment_or_space_only(bytes, &buf.flags, last, open_start);
+            if !gap_is_comment_only {
+                out.push_slice(buf, last, open_start);
+            }
+            let out_line_start =
+                find_bytes_rev(out.cur.as_bytes(), b"\n").map_or(0, |p| p + 1);
+            let line_prefix = &out.cur.as_bytes()[out_line_start..];
+            let inline_owner = !lead_nl
+                && (line_prefix.starts_with(b"||")
+                    || line_prefix.starts_with(b": ")
+                    || {
+                        let stripped = line_prefix
+                            .iter()
+                            .position(|&b| b != b' ')
+                            .unwrap_or(line_prefix.len());
+                        matches!(line_prefix.get(stripped), Some(b'*' | b'#'))
+                            && line_prefix.get(stripped + 1) == Some(&b' ')
+                    });
+            if lead_nl {
+                out.push_newlines(2);
+            }
+            total += 2;
+            if scored {
+                let mut bs = open_end;
+                let mut be = close_start;
+                while bs < be && matches!(bytes[bs], b'\r' | b'\n') {
+                    bs += 1;
+                }
+                while bs < be {
+                    let le = find_bytes(&bytes[bs..be], b"\n").map_or(be, |r| bs + r);
+                    let next = le + usize::from(le < be);
+                    let has_comment =
+                        (bs..le).any(|i| (buf.flags[i] & FLAG_COMMENT) != 0);
+                    if (has_comment || next > le)
+                        && is_comment_or_space_only(bytes, &buf.flags, bs, le)
+                    {
+                        bs = next;
+                        continue;
+                    }
+                    break;
+                }
+                let had_trailing_nl = be > bs && matches!(bytes[be - 1], b'\r' | b'\n');
+                while bs < be {
+                    let mut trim_end = be;
+                    while trim_end > bs && matches!(bytes[trim_end - 1], b'\r' | b'\n') {
+                        trim_end -= 1;
+                    }
+                    let ls = find_bytes_rev(&bytes[bs..trim_end], b"\n")
+                        .map_or(bs, |p| bs + p + 1);
+                    if ls > bs
+                        && (ls..trim_end).any(|i| (buf.flags[i] & FLAG_COMMENT) != 0)
+                        && is_comment_or_space_only(bytes, &buf.flags, ls, trim_end)
+                    {
+                        be = ls - 1;
+                        continue;
+                    }
+                    break;
+                }
+                let mut body_end = be;
+                let mut add_nl = false;
+                if had_trailing_nl {
+                    while body_end > bs && matches!(bytes[body_end - 1], b'\r' | b'\n') {
+                        body_end -= 1;
+                    }
+                    let last_ls = find_bytes_rev(&bytes[bs..body_end], b"\n")
+                        .map_or(bs, |p| bs + p + 1);
+                    let ends_with_pipe = bytes[last_ls..body_end].starts_with(b"||");
+                    add_nl = !inline_owner && !ends_with_pipe;
+                }
+                out.push_synthetic('\x03', ORIG_SCORED_DIV_START, true);
+                out.push_slice(buf, bs, body_end);
+                if add_nl {
+                    out.push_newlines(1);
+                }
+                out.push_synthetic('\x04', ORIG_SCORED_DIV_END, true);
+            } else {
+                out.push_boundary();
+                out.push_newlines(2);
+                out.push_slice(buf, open_end, close_start);
+                out.push_newlines(2);
+                out.push_boundary();
+            }
+            let after = &bytes[close_end..];
+            if after.starts_with(b"\n") {
+                let mut ap = 1usize;
+                while ap < after.len() && matches!(after[ap], b' ' | b'\t') {
+                    ap += 1;
+                }
+                if after[ap..].len() >= 6
+                    && (after[ap..ap + 6].eq_ignore_ascii_case(b"[[ul_]")
+                        || after[ap..ap + 6].eq_ignore_ascii_case(b"[[ol_]"))
+                    && (find_ascii_ci(after, b"[[/ul]]").is_some()
+                        || find_ascii_ci(after, b"[[/ol]]").is_some())
+                {
+                    out.push_newlines(1);
+                }
+            }
+            last = close_end;
+        }
+        out.push_slice(buf, last, n);
+        *buf = out;
+    }
+    total
+}
+
+fn rewrite_collapsible(buf: &mut RewriteBuf) -> usize {
+    if find_ascii_ci(buf.cur.as_bytes(), b"[[collapsible").is_none()
+        || find_ascii_ci(buf.cur.as_bytes(), b"[[/collapsible]]").is_none()
+    {
+        return 0;
+    }
+    let bytes = buf.cur.as_bytes();
+    let mut out = buf.empty_like(16);
+    let mut last = 0usize;
+    let mut pos = 0usize;
+    let mut total = 0usize;
+    while pos < bytes.len() {
+        let Some(rel) = find_ascii_ci(&bytes[pos..], b"[[collapsible") else {
+            break;
+        };
+        let op = pos + rel;
+        if (buf.flags[op] & FLAG_PROT) != 0 {
+            pos = op + 13;
+            continue;
+        }
+        let after_name = op + 13;
+        let head_ok = bytes[after_name..].starts_with(b"]]")
+            || bytes.get(after_name).is_some_and(u8::is_ascii_whitespace);
+        if !head_ok {
+            pos = after_name;
+            continue;
+        }
+        let Some(rb_rel) = find_bytes(&bytes[after_name..], b"]]") else {
+            break;
+        };
+        let inner_start = after_name + rb_rel + 2;
+        let Some(cl_rel) = find_ascii_ci(&bytes[inner_start..], b"[[/collapsible]]")
+        else {
+            break;
+        };
+        let inner_end = inner_start + cl_rel;
+        let mut end = inner_end + 16;
+        while end < bytes.len() && bytes[end] == b' ' {
+            end += 1;
+        }
+        let lead_nl = op > last && bytes[op - 1] == b'\n';
+        let match_start = op - usize::from(lead_nl);
+        out.push_slice(buf, last, match_start);
+        if lead_nl {
+            out.push_newlines(2);
+        }
+        out.push_boundary();
+        out.push_newlines(2);
+        out.push_slice(buf, inner_start, inner_end);
+        out.push_newlines(2);
+        out.push_boundary();
+        total += 2;
+        last = end;
+        pos = end;
+    }
+    if total == 0 {
+        return 0;
+    }
+    out.push_slice(buf, last, bytes.len());
+    *buf = out;
+    total
+}
+
+fn rewrite_note(buf: &mut RewriteBuf) -> usize {
+    if find_ascii_ci(buf.cur.as_bytes(), b"[[note]]\n").is_none()
+        || find_ascii_ci(buf.cur.as_bytes(), b"[[/note]]").is_none()
+    {
+        return 0;
+    }
+    let bytes = buf.cur.as_bytes();
+    let mut out = buf.empty_like(16);
+    let mut last = 0usize;
+    let mut pos = 0usize;
+    let mut total = 0usize;
+    while pos < bytes.len() {
+        let Some(rel) = find_ascii_ci(&bytes[pos..], b"[[note]]\n") else {
+            break;
+        };
+        let op = pos + rel;
+        if (buf.flags[op] & FLAG_PROT) != 0 {
+            pos = op + 9;
+            continue;
+        }
+        let inner_start = op + 9;
+        let Some(cl_rel) = find_ascii_ci(&bytes[inner_start..], b"[[/note]]") else {
+            break;
+        };
+        let inner_end = inner_start + cl_rel;
+        let end = inner_end + 9;
+        let lead_nl = op > last && bytes[op - 1] == b'\n';
+        let match_start = op - usize::from(lead_nl);
+        out.push_slice(buf, last, match_start);
+        if lead_nl {
+            out.push_newlines(2);
+        }
+        out.push_boundary();
+        out.push_newlines(2);
+        out.push_slice(buf, inner_start, inner_end);
+        out.push_newlines(2);
+        out.push_boundary();
+        total += 2;
+        last = end;
+        pos = end;
+    }
+    if total == 0 {
+        return 0;
+    }
+    out.push_slice(buf, last, bytes.len());
+    *buf = out;
+    total
+}
+
+fn divalign_opener_at(bytes: &[u8], flags: &[u8], pos: usize) -> Option<(u8, usize)> {
+    if pos + 6 > bytes.len() || bytes[pos] != b'[' || bytes[pos + 1] != b'[' {
+        return None;
+    }
+    let (marker, len) = if bytes[pos + 2..].starts_with(b"=]]\n") {
+        (0u8, 6usize)
+    } else if bytes[pos + 2..].starts_with(b"<]]\n") {
+        (1u8, 6usize)
+    } else if bytes[pos + 2..].starts_with(b">]]\n") {
+        (2u8, 6usize)
+    } else if bytes[pos + 2..].starts_with(b"==]]\n") {
+        (3u8, 7usize)
+    } else {
+        return None;
+    };
+    if (pos..pos + len).any(|idx| (flags[idx] & FLAG_PROT) != 0) {
+        return None;
+    }
+    Some((marker, len))
+}
+
+fn divalign_closer_bytes(marker: u8) -> &'static [u8] {
+    match marker {
+        0 => b"[[/=]]",
+        1 => b"[[/<]]",
+        2 => b"[[/>]]",
+        _ => b"[[/==]]",
+    }
+}
+
+fn divalign_find_block(
+    bytes: &[u8],
+    flags: &[u8],
+    pos: usize,
+    memo: &mut std::collections::HashMap<(usize, u8), Option<(usize, usize)>>,
+) -> Option<(usize, usize, u8)> {
+    let (marker, opener_len) = divalign_opener_at(bytes, flags, pos)?;
+    let key = (pos, 4u8);
+    if let Some(&cached) = memo.get(&key) {
+        return cached.map(|(close_start, close_end)| (close_start, close_end, marker));
+    }
+    let body_start = pos + opener_len;
+    let closer = divalign_closer_bytes(marker);
+    if find_bytes(&bytes[body_start..], closer).is_none() {
+        memo.insert(key, None);
+        return None;
+    }
+    let result = divalign_find_body(bytes, flags, body_start, marker, memo);
+    memo.insert(key, result);
+    result.map(|(close_start, close_end)| (close_start, close_end, marker))
+}
+
+fn divalign_find_body(
+    bytes: &[u8],
+    flags: &[u8],
+    start: usize,
+    marker: u8,
+    memo: &mut std::collections::HashMap<(usize, u8), Option<(usize, usize)>>,
+) -> Option<(usize, usize)> {
+    let key = (start, marker);
+    if let Some(&cached) = memo.get(&key) {
+        return cached;
+    }
+    let closer = divalign_closer_bytes(marker);
+    let mut pos = start;
+    let mut visited = Vec::new();
+    let found = loop {
+        crate::work::record_work(1);
+        let cur_key = (pos, marker);
+        if pos != start
+            && let Some(&cached) = memo.get(&cur_key)
+        {
+            break cached;
+        }
+        visited.push(cur_key);
+        if pos + closer.len() <= bytes.len()
+            && (flags[pos] & FLAG_PROT) == 0
+            && bytes[pos..pos + closer.len()] == *closer
+            && !(pos..pos + closer.len()).any(|idx| (flags[idx] & FLAG_PROT) != 0)
+        {
+            let after = pos + closer.len();
+            let before_scored_div_end = after + 1 < bytes.len()
+                && bytes[after] == b'\n'
+                && bytes[after + 1] == 0x04;
+            if !before_scored_div_end && (after == bytes.len() || bytes[after] == b'\n') {
+                break Some((pos, after));
+            }
+        }
+        if (pos == 0 || bytes[pos - 1] == b'\n')
+            && let Some((_, sub_end, _)) = divalign_find_block(bytes, flags, pos, memo)
+            && let Some(rest) = divalign_find_body(bytes, flags, sub_end, marker, memo)
+        {
+            break Some(rest);
+        }
+        match bytes
+            .get(pos + 1..)
+            .and_then(|tail| find_bytes(tail, b"[["))
+        {
+            Some(rel) => pos = pos + 1 + rel,
+            None => break None,
+        }
+    };
+    for vkey in visited {
+        memo.insert(vkey, found);
+    }
+    found
+}
+
+fn rewrite_blockquotes_for_divalign(buf: &mut RewriteBuf) -> usize {
+    let bytes = buf.cur.as_bytes();
+    let mut needs = false;
+    let mut line_start = 0usize;
+    while line_start < bytes.len() {
+        let line_end = find_bytes(&bytes[line_start..], b"\n")
+            .map_or(bytes.len(), |rel| line_start + rel);
+        if (buf.flags[line_start] & FLAG_PROT) == 0 {
+            let line = &bytes[line_start..line_end];
+            let depth = line.iter().take_while(|&&b| b == b'>').count();
+            if depth > 0
+                && line.get(depth) == Some(&b' ')
+                && matches!(
+                    &line[depth + 1..],
+                    b"[[=]]" | b"[[<]]" | b"[[>]]" | b"[[==]]"
+                )
+            {
+                needs = true;
+                break;
+            }
+        }
+        line_start = line_end + usize::from(line_end < bytes.len());
+    }
+    if !needs {
+        return 0;
+    }
+    let mut out = buf.empty_like(32);
+    let mut bq_opens = 0usize;
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        if bytes[pos] != b'>' || (buf.flags[pos] & FLAG_PROT) != 0 {
+            let line_end =
+                find_bytes(&bytes[pos..], b"\n").map_or(bytes.len(), |rel| pos + rel + 1);
+            out.push_slice(buf, pos, line_end);
+            pos = line_end;
+            continue;
+        }
+        let mut run_end = pos;
+        let mut run_has_divalign = false;
+        let mut run_lines: Vec<(usize, usize, usize)> = Vec::new();
+        while run_end < bytes.len()
+            && bytes[run_end] == b'>'
+            && (buf.flags[run_end] & FLAG_PROT) == 0
+        {
+            let line_end = find_bytes(&bytes[run_end..], b"\n")
+                .map_or(bytes.len(), |rel| run_end + rel);
+            let line = &bytes[run_end..line_end];
+            let depth = line.iter().take_while(|&&b| b == b'>').count();
+            if line.get(depth) != Some(&b' ') {
+                break;
+            }
+            if matches!(
+                &line[depth + 1..],
+                b"[[=]]" | b"[[<]]" | b"[[>]]" | b"[[==]]"
+            ) {
+                run_has_divalign = true;
+            }
+            let next = line_end + usize::from(line_end < bytes.len());
+            run_lines.push((depth, run_end + depth + 1, next));
+            run_end = next;
+        }
+        if !run_has_divalign {
+            let copy_end = if run_end == pos {
+                find_bytes(&bytes[pos..], b"\n").map_or(bytes.len(), |rel| pos + rel + 1)
+            } else {
+                run_end
+            };
+            out.push_slice(buf, pos, copy_end);
+            pos = copy_end;
+            continue;
+        }
+        if out.cur.ends_with('\n') {
+            out.pop_byte();
+        }
+        let mut depth = 0usize;
+        for (level, text_start, text_end) in run_lines {
+            while level > depth {
+                depth += 1;
+                bq_opens += 1;
+                out.push_newlines(2);
+                out.push_boundary();
+                out.push_newlines(2);
+            }
+            while depth > level {
+                depth -= 1;
+                out.push_newlines(2);
+                out.push_boundary();
+                out.push_newlines(2);
+            }
+            out.push_slice(buf, text_start, text_end);
+            if !out.cur.ends_with('\n') {
+                out.push_newlines(1);
+            }
+        }
+        while depth > 0 {
+            depth -= 1;
+            out.push_newlines(2);
+            out.push_boundary();
+            out.push_newlines(2);
+        }
+        pos = run_end;
+    }
+    *buf = out;
+    bq_opens * 2
+}
+
+fn rewrite_divalign(buf: &mut RewriteBuf) -> usize {
+    if !(buf.cur.contains("[[=]]")
+        || buf.cur.contains("[[<]]")
+        || buf.cur.contains("[[>]]")
+        || buf.cur.contains("[[==]]"))
+    {
+        return 0;
+    }
+    let mut divalign_total = 0usize;
+    loop {
+        let bytes = buf.cur.as_bytes();
+        let mut memo = std::collections::HashMap::new();
+        let mut out = RewriteBuf {
+            cur: String::new(),
+            orig: Vec::new(),
+            flags: Vec::new(),
+        };
+        let mut last = 0usize;
+        let mut pos = 0usize;
+        let mut changed = false;
+        while pos < bytes.len() {
+            let Some(rel) = find_bytes(&bytes[pos..], b"[[") else {
+                break;
+            };
+            let cand = pos + rel;
+            if cand > 0 && bytes[cand - 1] != b'\n' {
+                pos = cand + 1;
+                continue;
+            }
+            let Some((close_start, close_end, marker)) =
+                divalign_find_block(bytes, &buf.flags, cand, &mut memo)
+            else {
+                pos = cand + 1;
+                continue;
+            };
+            if !changed {
+                out = buf.empty_like(16);
+                changed = true;
+            }
+            let opener_len = if marker == 3 { 7 } else { 6 };
+            out.push_slice(buf, last, cand);
+            out.push_synthetic('\x01', ORIG_OPAQUE, false);
+            out.push_newlines(2);
+            out.push_slice(buf, cand + opener_len, close_start);
+            out.push_newlines(2);
+            out.push_synthetic('\x01', ORIG_OPAQUE, false);
+            divalign_total += 2;
+            last = close_end;
+            pos = close_end;
+        }
+        if !changed {
+            break;
+        }
+        out.push_slice(buf, last, bytes.len());
+        *buf = out;
+    }
+    divalign_total
 }
 
 struct NumberingLine {
@@ -779,6 +1709,7 @@ struct WikidotTokenNumbering<'t> {
     demoted_break: Vec<bool>,
     block_interior: Vec<bool>,
     block_boundary: Vec<bool>,
+    skip_para_boundary: Vec<bool>,
     block_newline: Vec<bool>,
     block_para: Vec<bool>,
     quote_interior: Vec<bool>,
@@ -794,6 +1725,8 @@ struct WikidotTokenNumbering<'t> {
     list_total: usize,
     deflist_total: usize,
     blockquote_total: usize,
+    pre_list_block_total: usize,
+    no_para_event: Vec<u8>,
     list_eof_trail: bool,
     list_eof_bare: bool,
     native_interior: Vec<bool>,
@@ -821,6 +1754,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             demoted_break: vec![false; tokens.len()],
             block_interior: vec![false; tokens.len()],
             block_boundary: vec![false; tokens.len()],
+            skip_para_boundary: vec![false; tokens.len()],
             block_newline: vec![false; tokens.len()],
             block_para: vec![false; tokens.len()],
             quote_interior: vec![false; tokens.len()],
@@ -836,6 +1770,8 @@ impl<'t> WikidotTokenNumbering<'t> {
             list_total: 0,
             deflist_total: 0,
             blockquote_total: 0,
+            pre_list_block_total: 0,
+            no_para_event: vec![0; tokens.len()],
             list_eof_trail: false,
             list_eof_bare: false,
             native_interior: vec![false; tokens.len()],
@@ -1181,6 +2117,147 @@ impl<'t> WikidotTokenNumbering<'t> {
             }
         }
     }
+    fn mark_rewritten_tokens(&mut self, rewritten: &BlockRewrite) {
+        for (idx, token) in self.tokens.iter().enumerate() {
+            let start = token.span.start;
+            if token.token == Token::DiscardedControl {
+                if rewritten.boundary_offsets.binary_search(&start).is_ok() {
+                    self.skip_para_boundary[idx] = true;
+                    self.block_interior[idx] = true;
+                } else if rewritten.scored_div_starts.binary_search(&start).is_ok() {
+                    self.block_boundary[idx] = true;
+                    self.block_interior[idx] = true;
+                    self.no_para_event[idx] = 1;
+                } else if rewritten.scored_div_ends.binary_search(&start).is_ok() {
+                    self.block_boundary[idx] = true;
+                    self.block_interior[idx] = true;
+                    self.no_para_event[idx] = 2;
+                    if let Some(prev) = (0..idx).rev().find(|&k| {
+                        !self.deleted[k] && self.tokens[k].token != Token::Whitespace
+                    }) && self.tokens[prev].token == Token::LineBreak
+                    {
+                        self.break_dead[prev] = true;
+                    }
+                }
+            }
+            if rewritten.bib_offsets.binary_search(&start).is_ok() {
+                self.block_interior[idx] = true;
+                self.quote_interior[idx] = true;
+            }
+        }
+    }
+
+    fn block_rewrite_flags(&self) -> Vec<u8> {
+        let mut flags = vec![0u8; self.source.len()];
+        for &(start, end) in &self.raw_spans {
+            let lo = start.min(flags.len());
+            let hi = end.min(flags.len());
+            flags[lo..hi].fill(FLAG_PROT);
+        }
+        let mut raw_state = 0u8;
+        let mut skip_until = 0usize;
+        for (idx, token) in self.tokens.iter().enumerate() {
+            if self.block_interior[idx]
+                && token.span.start < token.span.end
+                && token.span.end <= flags.len()
+            {
+                for flag in &mut flags[token.span.start..token.span.end] {
+                    *flag |= FLAG_PROT;
+                }
+            }
+            if token.span.start < skip_until {
+                continue;
+            }
+            match raw_state {
+                1 => {
+                    if token.token == Token::Raw {
+                        raw_state = 0;
+                    }
+                }
+                2 => {
+                    if token.token == Token::RightRaw {
+                        raw_state = 0;
+                    }
+                }
+                _ => match token.token {
+                    Token::Raw => raw_state = 1,
+                    Token::LeftRaw => raw_state = 2,
+                    Token::LeftComment
+                        if let Some(rel) = self.source[token.span.end..].find("--]") =>
+                    {
+                        let close_end = token.span.end + rel + "--]".len();
+                        skip_until = close_end;
+                        let lo = token.span.start.min(flags.len());
+                        let hi = close_end.min(flags.len());
+                        for flag in &mut flags[lo..hi] {
+                            *flag |= FLAG_PROT | FLAG_COMMENT;
+                        }
+                    }
+                    _ => {}
+                },
+            }
+        }
+        flags
+    }
+
+    fn block_rewrite(&self) -> Option<BlockRewrite> {
+        let src_bytes = self.source.as_bytes();
+        if !(find_ascii_ci(src_bytes, b"[[bibliography").is_some()
+            || find_ascii_ci(src_bytes, b"[[div").is_some()
+            || find_ascii_ci(src_bytes, b"[[collapsible").is_some()
+            || find_ascii_ci(src_bytes, b"[[note]]\n").is_some()
+            || self.source.contains("[[=]]")
+            || self.source.contains("[[<]]")
+            || self.source.contains("[[>]]")
+            || self.source.contains("[[==]]"))
+        {
+            return None;
+        }
+        let mut buf = RewriteBuf::new(self.source, self.block_rewrite_flags());
+        let mut pre_list_block_total = 0usize;
+        pre_list_block_total += rewrite_bibliography(&mut buf);
+        let blockquote_total = rewrite_blockquotes_for_divalign(&mut buf);
+        pre_list_block_total += rewrite_div(&mut buf);
+        pre_list_block_total += rewrite_divalign(&mut buf);
+        pre_list_block_total += rewrite_collapsible(&mut buf);
+        pre_list_block_total += rewrite_note(&mut buf);
+        if pre_list_block_total == 0 && blockquote_total == 0 {
+            return None;
+        }
+        let mut orig_to_new = vec![usize::MAX; self.source.len() + 1];
+        let mut boundary_offsets = Vec::new();
+        let mut scored_div_starts = Vec::new();
+        let mut scored_div_ends = Vec::new();
+        let mut bib_offsets = Vec::new();
+        for (new_idx, (&orig_idx, &flag)) in
+            buf.orig.iter().zip(buf.flags.iter()).enumerate()
+        {
+            match orig_idx {
+                ORIG_BOUNDARY => boundary_offsets.push(new_idx),
+                ORIG_SCORED_DIV_START => scored_div_starts.push(new_idx),
+                ORIG_SCORED_DIV_END => scored_div_ends.push(new_idx),
+                ORIG_OPAQUE => {}
+                orig_idx => {
+                    debug_assert!(orig_idx < orig_to_new.len());
+                    orig_to_new[orig_idx] = new_idx;
+                }
+            }
+            if (flag & FLAG_BIB) != 0 {
+                bib_offsets.push(new_idx);
+            }
+        }
+        Some(BlockRewrite {
+            source: buf.cur,
+            orig_to_new,
+            boundary_offsets,
+            scored_div_starts,
+            scored_div_ends,
+            bib_offsets,
+            pre_list_block_total,
+            blockquote_total,
+        })
+    }
+
     fn pass_list(&mut self) {
         if !self.source.contains(['*', '#'])
             && !contains_ascii_case_insensitive(self.source, "[[")
@@ -1191,10 +2268,21 @@ impl<'t> WikidotTokenNumbering<'t> {
         let (regions, block_ranges) = self.list_explicit_regions();
         let has_non_inline_block =
             block_ranges.iter().any(|(name, _, _)| {
-                !matches!(name.as_str(), "a" | "span" | "size" | "eref" | "color")
+                !matches!(
+                    name.as_str(),
+                    "a" | "span"
+                        | "size"
+                        | "eref"
+                        | "color"
+                        | "div"
+                        | "note"
+                        | "collapsible"
+                        | "bibliography"
+                )
             }) || self.tokens.iter().enumerate().any(|(i, token)| {
                 !self.deleted[i]
                     && !self.block_interior[i]
+                    && !self.raw_span_contains(token.span.start)
                     && token.token == Token::LeftBlock
                     && wikidot_block_delimiter_parts(self.tokens, i, self.source)
                         .is_none()
@@ -1843,6 +2931,11 @@ impl<'t> WikidotTokenNumbering<'t> {
                                 i = delim.end + 1;
                             }
                         } else if delim.name == "li" {
+                            if delim.scored
+                                && matches!(stack.last(), Some(ListFrame::Item { .. }))
+                            {
+                                continue;
+                            }
                             let drop_item = usize::from(matches!(
                                 stack.last(),
                                 Some(ListFrame::Item { .. } | ListFrame::Pseudo { .. })
@@ -1883,6 +2976,11 @@ impl<'t> WikidotTokenNumbering<'t> {
                         wikidot_block_delimiter_parts(tokens, idx, source)
                     {
                         if delim.name == "li" {
+                            if delim.scored
+                                && !matches!(stack.last(), Some(ListFrame::Pseudo { .. }))
+                            {
+                                continue;
+                            }
                             match stack.last().copied() {
                                 Some(ListFrame::Item {
                                     opener_start,
@@ -2031,11 +3129,21 @@ impl<'t> WikidotTokenNumbering<'t> {
     fn list_trail(&mut self, end: usize, scored: bool) {
         let tokens = self.tokens;
         let mut j = (end + 1..tokens.len())
-            .find(|&i| !self.deleted[i] && !self.block_interior[i])
+            .find(|&i| {
+                !self.deleted[i]
+                    && (!self.block_interior[i]
+                        || self.skip_para_boundary[i]
+                        || self.no_para_event[i] != 0)
+            })
             .unwrap_or(tokens.len());
         let mut run: Vec<usize> = Vec::new();
         let mut newlines = 0usize;
+        let mut block_stop_is_skip = false;
         while j < tokens.len() {
+            if self.skip_para_boundary[j] || self.no_para_event[j] != 0 {
+                block_stop_is_skip = self.skip_para_boundary[j];
+                break;
+            }
             let token = tokens[j].token;
             let active = !self.deleted[j] && !self.block_interior[j];
             let is_line = active && token == Token::LineBreak;
@@ -2057,9 +3165,10 @@ impl<'t> WikidotTokenNumbering<'t> {
             self.list_eof_trail |= !scored;
             run.iter().for_each(|&b| self.break_dead[b] = true);
         } else {
-            let dead_all = newlines == 1 || (scored && newlines == 2);
+            let dead_all =
+                newlines == 1 || (scored && (newlines == 2 || block_stop_is_skip));
             let trail_single = newlines == 2 && !scored;
-            let boundary = newlines >= 3;
+            let boundary = newlines >= 3 && !dead_all;
             if let Some(&first) = run.first() {
                 self.break_trail_single[first] |= trail_single;
                 self.break_boundary[first] |= boundary;
@@ -2616,11 +3725,14 @@ impl<'t> WikidotTokenNumbering<'t> {
         for &(open, body_start, close, close_end) in &pairs {
             self.strip_body_edge(body_start, close, true);
             self.strip_body_edge(body_start, close, false);
+            let has_skip_block = (body_start..close).any(|k| self.skip_para_boundary[k]);
             if matches!(
                 tokens[open - 1].token,
                 Token::InputStart | Token::LineBreak | Token::ParagraphBreak
             ) {
-                self.strip_body_edge(0, open, false);
+                if !has_skip_block {
+                    self.strip_body_edge(0, open, false);
+                }
                 if tokens[close_end + 1].token != Token::Whitespace {
                     self.strip_body_edge(close_end + 1, tokens.len(), true);
                 }
@@ -2738,6 +3850,9 @@ impl<'t> WikidotTokenNumbering<'t> {
         let list_total = self.list_total;
         let deflist_total = self.deflist_total;
         let blockquote_total = self.blockquote_total;
+        let pre_list_block_total = self.pre_list_block_total;
+        let mut no_para_depth = 0usize;
+        let mut skip_current_para = false;
         let standalone_ends: std::collections::HashMap<usize, usize> =
             self.standalone_pairs.iter().copied().collect();
         let mut block_first_content: Option<usize> = None;
@@ -2774,18 +3889,66 @@ impl<'t> WikidotTokenNumbering<'t> {
         macro_rules! close_block {
             ($cond:expr) => {{
                 if $cond {
-                    if had_content_in_para {
-                        let counts = (run_list_events > 0
-                            || !wikidot_block_is_standalone(
-                                &standalone_ends,
-                                block_first_content,
-                                block_last_content,
-                                block_outside_pair,
-                            ))
+                    if had_content_in_para && !skip_current_para {
+                        let loose_tail = run_list_events > 0
+                            && block_first_content.is_some_and(|f| {
+                                if !self.in_explicit[f] || self.item_content[f] {
+                                    return false;
+                                }
+                                let mut depth = 0usize;
+                                (0..f).rev().find_map(|k| {
+                                    let d =
+                                        wikidot_block_delimiter_parts(tokens, k, source)?;
+                                    match self.tokens[k].token {
+                                        Token::LeftBlockEnd
+                                            if matches!(d.name.as_str(), "ul" | "ol") =>
+                                        {
+                                            depth += 1;
+                                            None
+                                        }
+                                        Token::LeftBlock
+                                            if depth > 0
+                                                && matches!(
+                                                    d.name.as_str(),
+                                                    "ul" | "ol"
+                                                ) =>
+                                        {
+                                            depth -= 1;
+                                            None
+                                        }
+                                        Token::LeftBlockEnd
+                                            if depth == 0
+                                                && d.name == "li"
+                                                && !d.scored =>
+                                        {
+                                            Some(true)
+                                        }
+                                        Token::LeftBlock
+                                            if depth == 0
+                                                && matches!(
+                                                    d.name.as_str(),
+                                                    "li" | "ul" | "ol"
+                                                ) =>
+                                        {
+                                            Some(false)
+                                        }
+                                        _ => None,
+                                    }
+                                }) == Some(true)
+                            });
+                        let counts = !loose_tail
+                            && (run_list_events > 0
+                                || !wikidot_block_is_standalone(
+                                    &standalone_ends,
+                                    block_first_content,
+                                    block_last_content,
+                                    block_outside_pair,
+                                ))
                             && !block_first_content.is_some_and(|f| self.trail_block[f]);
                         paragraph_blocks += usize::from(counts);
                     }
                     had_content_in_para = false;
+                    skip_current_para = false;
                     block_first_content = None;
                     block_outside_pair = false;
                     run_list_events = 0;
@@ -2800,8 +3963,48 @@ impl<'t> WikidotTokenNumbering<'t> {
                 i += 1;
                 continue;
             }
+            if self.skip_para_boundary[i] {
+                let in_scored_span_with_tail = had_content_in_para
+                    && block_first_content.is_some_and(|f| {
+                        standalone_ends.get(&f).is_some_and(|&close_end| {
+                            close_end > i
+                                && ((close_end + 1)..self.tokens.len())
+                                    .find(|&k| !self.deleted[k])
+                                    .and_then(|k| self.tokens.get(k))
+                                    .is_some_and(|t| {
+                                        !matches!(
+                                            t.token,
+                                            Token::LineBreak
+                                                | Token::ParagraphBreak
+                                                | Token::InputEnd
+                                        )
+                                    })
+                        })
+                    });
+                if !in_scored_span_with_tail {
+                    skip_current_para = true;
+                    had_content_in_para = false;
+                    block_first_content = None;
+                    block_outside_pair = false;
+                    run_list_events = 0;
+                }
+                had_content_on_line = true;
+                in_simple_table = false;
+                on_simple_table_line = false;
+                i += 1;
+                continue;
+            }
             if self.block_boundary[i] {
-                if had_content_in_para {
+                if on_simple_table_line && self.no_para_event[i] != 0 {
+                    if self.no_para_event[i] == 1 {
+                        no_para_depth += 1;
+                    } else {
+                        no_para_depth = no_para_depth.saturating_sub(1);
+                    }
+                    i += 1;
+                    continue;
+                }
+                if had_content_in_para && !skip_current_para {
                     let block_standalone = wikidot_block_is_standalone(
                         &standalone_ends,
                         block_first_content,
@@ -2818,9 +4021,15 @@ impl<'t> WikidotTokenNumbering<'t> {
                             && self.item_content[block_last_content])
                         && !contains_region;
                     paragraph_blocks += usize::from(counts);
-                    had_content_in_para = false;
-                    block_first_content = None;
-                    block_outside_pair = false;
+                }
+                had_content_in_para = false;
+                skip_current_para = false;
+                block_first_content = None;
+                block_outside_pair = false;
+                match self.no_para_event[i] {
+                    1 => no_para_depth += 1,
+                    2 => no_para_depth = no_para_depth.saturating_sub(1),
+                    _ => {}
                 }
                 had_content_on_line = false;
                 in_simple_table = false;
@@ -2988,10 +4197,21 @@ impl<'t> WikidotTokenNumbering<'t> {
                     if delim_count >= 2 && last_non_ws_is_delim {
                         if !in_simple_table {
                             if had_content_in_para && self.in_explicit[i] {
-                                had_content_in_para = false;
-                                block_first_content = None;
-                                block_outside_pair = false;
-                                run_list_events = 0;
+                                let in_container = (0..i)
+                                    .rev()
+                                    .find(|&k| {
+                                        self.skip_para_boundary[k]
+                                            || self.no_para_event[k] != 0
+                                    })
+                                    .is_some_and(|k| self.skip_para_boundary[k]);
+                                if in_container {
+                                    close_block!(true);
+                                } else {
+                                    had_content_in_para = false;
+                                    block_first_content = None;
+                                    block_outside_pair = false;
+                                    run_list_events = 0;
+                                }
                             } else {
                                 close_block!(true);
                             }
@@ -3052,7 +4272,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                     Token::Raw => {
                         raw_state = 0;
                         had_content_on_line = true;
-                        if !on_simple_table_line {
+                        if !on_simple_table_line && no_para_depth == 0 {
                             had_content_in_para = true;
                         }
                     }
@@ -3091,7 +4311,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                     if kind == Token::RightRaw {
                         raw_state = 0;
                         had_content_on_line = true;
-                        if !on_simple_table_line {
+                        if !on_simple_table_line && no_para_depth == 0 {
                             had_content_in_para = true;
                         }
                     }
@@ -3100,14 +4320,14 @@ impl<'t> WikidotTokenNumbering<'t> {
                     Token::Raw => {
                         raw_state = 1;
                         had_content_on_line = true;
-                        if !on_simple_table_line {
+                        if !on_simple_table_line && no_para_depth == 0 {
                             had_content_in_para = true;
                         }
                     }
                     Token::LeftRaw => {
                         raw_state = 2;
                         had_content_on_line = true;
-                        if !on_simple_table_line {
+                        if !on_simple_table_line && no_para_depth == 0 {
                             had_content_in_para = true;
                         }
                     }
@@ -3139,7 +4359,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                             }
                         }
                         had_content_on_line = true;
-                        if !on_simple_table_line {
+                        if !on_simple_table_line && no_para_depth == 0 {
                             had_content_in_para = true;
                         }
                         if let Some(end_idx) = close_idx {
@@ -3195,7 +4415,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                     }
                     _ => {
                         had_content_on_line = true;
-                        if !on_simple_table_line {
+                        if !on_simple_table_line && no_para_depth == 0 {
                             had_content_in_para = true;
                         }
                     }
@@ -3217,6 +4437,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             + list_total
             + deflist_total
             + blockquote_total
+            + pre_list_block_total
             + newline_count
             + 2 * paragraph_blocks;
         ranks
@@ -3233,6 +4454,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                         + list_total
                         + deflist_total
                         + blockquote_total
+                        + pre_list_block_total
                         + r
                 }
                 PlaceholderRank::MathInline(r) => math_base + r,

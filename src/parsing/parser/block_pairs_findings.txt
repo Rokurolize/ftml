@@ -33,6 +33,17 @@ corpus-test/table/advanced-table-cellsplice-cap07/input.ftml	Row@94..127 descent
 corpus-test/table/advanced-table-cellsplice-cap07/input.ftml	Cell@101..119 descent-only
 corpus-test/table/advanced-table-cellsplice-cap08/input.ftml	Row@94..127 descent-only
 corpus-test/table/advanced-table-cellsplice-cap08/input.ftml	Cell@101..119 descent-only
+corpus-test/table/advanced-table-cellsplice-raw-quoted-surplus/input.ftml	Table@0..100 descent-only
+corpus-test/table/advanced-table-cellsplice-raw-quoted-surplus/input.ftml	Row@9..90 descent-only
+corpus-test/table/advanced-table-cellsplice-raw-quoted-surplus/input.ftml	Cell@16..82 descent-only
+corpus-test/table/advanced-table-cellsplice-post-cell-opener/input.ftml	Row@94..127 descent-only
+corpus-test/table/advanced-table-cellsplice-post-cell-opener/input.ftml	structural Cell scan=2 tree=3 contained=true
+corpus-test/table/advanced-table-cellsplice-post-mid-cell-closer/input.ftml	Row@94..127 descent-only
+corpus-test/table/advanced-table-cellsplice-post-mid-cell-closer/input.ftml	Cell@101..119 descent-only
+corpus-test/table/advanced-table-cellsplice-split-content-element/input.ftml	Row@94..132 descent-only
+corpus-test/table/advanced-table-cellsplice-split-content-element/input.ftml	Cell@101..124 descent-only
+corpus-test/table/advanced-table-cellsplice-post-unknown-tag/input.ftml	Row@94..127 descent-only
+corpus-test/table/advanced-table-cellsplice-post-unknown-tag/input.ftml	Cell@101..119 descent-only
 corpus-test/table/cell-quoted-close-bracket/input.ftml	Cell@18..50 scan-only
 corpus-test/table/cell-quoted-close-bracket/input.ftml	Row@10..59 scan-only
 corpus-test/table/cell-quoted-close-bracket/input.ftml	Table@0..70 scan-only

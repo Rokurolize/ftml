@@ -6368,25 +6368,6 @@ fn lower_inline_size_open<'t>(
     let at_start = state.output.is_empty() && state.run.is_empty();
     let mut new_attributes = AttributeMap::new();
     new_attributes.insert("style", style.clone());
-    let crossed_paragraph_break = state
-        .run
-        .iter()
-        .map(|element| match element {
-            Element::LineBreak => 1,
-            _ => 0,
-        })
-        .sum::<u32>()
-        >= 2;
-    let superseded = if crossed_paragraph_break {
-        active.identical_scope_positions(
-            ScopeKind::Size,
-            ContainerType::Size,
-            &new_attributes,
-            false,
-        )
-    } else {
-        Vec::new()
-    };
     flush_run(
         &mut state.output,
         &mut state.run,
@@ -6396,11 +6377,6 @@ fn lower_inline_size_open<'t>(
     let current = *ordinal;
     *ordinal += 1;
     if valid.contains(&current) {
-        for position in superseded {
-            if active.active_positions().contains(&position) {
-                active.kill_scope(position);
-            }
-        }
         let leading_space =
             matches!(source.peek(), Some(Element::Text(text)) if text == " ");
         if leading_space {
@@ -6632,12 +6608,12 @@ fn lower_inline_span_open<'t>(
     let crossed_paragraph_break = state
         .run
         .iter()
-        .map(|element| match element {
-            Element::LineBreak => 1,
-            _ => 0,
+        .try_fold(0u32, |total, element| match element {
+            Element::LineBreak => Some(total + 1),
+            Element::LineBreaks(_) => Some(total),
+            _ => None,
         })
-        .sum::<u32>()
-        >= 2;
+        .is_some_and(|total| total >= 2);
     let superseded = if crossed_paragraph_break {
         active.identical_scope_positions(
             ScopeKind::Span,
@@ -10584,6 +10560,22 @@ fn retain_tail_scope_container(
     }
 }
 
+fn break_only_identical_scope(element: &Element<'_>, container: &Container<'_>) -> bool {
+    match element {
+        Element::Container(inner)
+            if inner.ctype() == container.ctype()
+                && inner.attributes() == container.attributes() =>
+        {
+            !inner.elements().is_empty()
+                && inner
+                    .elements()
+                    .iter()
+                    .all(|child| break_only_identical_scope(child, container))
+        }
+        _ => matches!(element, Element::LineBreak | Element::LineBreaks(_)),
+    }
+}
+
 fn flush_run<'t>(
     output: &mut Vec<Element<'t>>,
     run: &mut Vec<Element<'t>>,
@@ -10593,7 +10585,10 @@ fn flush_run<'t>(
     if run.is_empty() {
         return;
     }
-    flush_run_wrapped(output, run, active, last_run_outer_scope);
+    let superseded = flush_run_wrapped(output, run, active, last_run_outer_scope);
+    for position in superseded {
+        active.kill_scope(position);
+    }
 }
 
 fn flush_run_wrapped<'t>(
@@ -10601,10 +10596,8 @@ fn flush_run_wrapped<'t>(
     run: &mut Vec<Element<'t>>,
     active: &mut ActiveScopes<'t>,
     last_run_outer_scope: &mut RunMergeState,
-) {
-    if run.is_empty() {
-        return;
-    }
+) -> Vec<usize> {
+    let mut superseded = Vec::new();
     let break_total = run.iter().try_fold(0u32, |total, element| match element {
         Element::LineBreak => Some(total + 1),
         Element::LineBreaks(count) => Some(total + count.get()),
@@ -10620,15 +10613,15 @@ fn flush_run_wrapped<'t>(
             && previous.ctype() == *ctype
             && previous.attributes() == attributes
             && !previous.elements().is_empty()
-            && previous.elements().iter().all(|element| {
-                matches!(element, Element::LineBreak | Element::LineBreaks(_))
-            })
+            && previous
+                .elements()
+                .iter()
+                .all(|element| break_only_identical_scope(element, previous))
         {
             run.clear();
-            return;
+            return superseded;
         }
         let positions = active.active_positions();
-        let mut superseded = Vec::new();
         let grouped_breaks = run
             .iter()
             .any(|element| matches!(element, Element::LineBreaks(_)));
@@ -10657,8 +10650,10 @@ fn flush_run_wrapped<'t>(
                 superseded.push(pair[0]);
             }
         }
-        for position in superseded {
-            active.kill_scope(position);
+        if output.is_empty() {
+            for position in superseded.drain(..) {
+                active.kill_scope(position);
+            }
         }
     }
     if active.wrap_suppression != ScopeWrapSuppression::Inactive {
@@ -10679,7 +10674,7 @@ fn flush_run_wrapped<'t>(
         }
         output.extend(wrapped);
         last_run_outer_scope.reset();
-        return;
+        return superseded;
     }
     let outer_scope = active.outer_active_position();
     let chain = active.active_positions();
@@ -10707,7 +10702,7 @@ fn flush_run_wrapped<'t>(
             deep_scope_merge(previous, next, &previous_chain, &chain, 0);
             last_run_outer_scope.outer = outer_scope;
             last_run_outer_scope.chain = chain;
-            return;
+            return superseded;
         }
         let next = wrapped.pop().expect("wrapped scope element");
         let can_merge = outer_scope == last_run_outer_scope.outer
@@ -10721,15 +10716,16 @@ fn flush_run_wrapped<'t>(
             deep_scope_merge(previous, next, &previous_chain, &chain, 0);
             last_run_outer_scope.outer = outer_scope;
             last_run_outer_scope.chain = chain;
-            return;
+            return superseded;
         }
         output.push(next);
         last_run_outer_scope.outer = outer_scope;
         last_run_outer_scope.chain = chain;
-        return;
+        return superseded;
     }
     output.extend(wrapped);
     last_run_outer_scope.reset();
+    superseded
 }
 
 fn element_has_real_content(element: &Element<'_>) -> bool {

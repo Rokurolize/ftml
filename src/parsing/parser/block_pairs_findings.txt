@@ -17,6 +17,9 @@ corpus-test/table/refcorr358-ch02-quoted-table/input.ftml	Cell@85..103 descent-o
 corpus-test/table/refcorr358-ch04-quoted-table/input.ftml	structural Cell scan=2 tree=3 contained=true
 corpus-test/table/refcorr358-ch04-quoted-table/input.ftml	structural Row scan=2 tree=3 contained=true
 corpus-test/table/refcorr358-ch06-quoted-table/input.ftml	Cell@85..103 descent-only
+corpus-test/table/cap3215-spec178-nested-quoted-table/input.ftml	structural Row scan=3 tree=4 contained=true
+corpus-test/table/cap3215-spec191-nested-quoted-table/input.ftml	structural Cell scan=5 tree=6 contained=true
+corpus-test/table/cap3215-spec191-nested-quoted-table/input.ftml	structural Row scan=3 tree=4 contained=true
 corpus-test/table/advanced-table-trailing-nested-resplice/input.ftml	Row@94..127 descent-only
 corpus-test/table/advanced-table-trailing-nested-resplice/input.ftml	Cell@101..119 descent-only
 corpus-test/table/cell-quoted-close-bracket/input.ftml	Cell@18..50 scan-only

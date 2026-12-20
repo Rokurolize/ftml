@@ -50,7 +50,11 @@ fn paragraph(element: &Element<'_>) -> Option<String> {
 
 fn literal_cell(text: &str) -> Option<&str> {
     let body = text.strip_prefix("[[cell]]")?.strip_suffix("[[/cell]]")?;
-    (!body.is_empty() && !body.contains(['\n', '[', ']'])).then_some(body)
+    (!body.is_empty()
+        && !body.contains('\n')
+        && !body.contains("[[")
+        && !body.contains("]]"))
+    .then_some(body)
 }
 
 fn cell<'t>(elements: Vec<Element<'t>>) -> TableCell<'t> {
@@ -181,11 +185,11 @@ fn split_literal(
     else {
         return None;
     };
-    if quote.ctype() != ContainerType::Blockquote
-        || paragraph(head)? != "[[table]]\n[[row]]\n[[cell]]"
-    {
+    if quote.ctype() != ContainerType::Blockquote {
         return None;
     }
+    let head = paragraph(head)?;
+    let head_lead = head.strip_prefix("[[table]]\n[[row]]\n[[cell]]")?;
     let tail = paragraph(tail)?;
     let outer_row = tail
         .strip_prefix("[[/cell]]\n[[/row]]\n")?
@@ -203,32 +207,38 @@ fn split_literal(
     let inner_row = text
         .strip_prefix("[[table]]\n[[row]]\n")?
         .strip_suffix("\n[[/row]]\n[[/table]]")?;
-    let (first_cell, following_cell) = match inner_row.split_once('\n') {
-        Some((first, following)) => {
-            (literal_cell(first)?, Some(literal_cell(following)?))
-        }
-        None => (literal_cell(inner_row)?, None),
-    };
+    let mut inner_cells = inner_row.split('\n');
+    let first_cell = literal_cell(inner_cells.next()?)?;
     let mut second = cell(vec![Element::Text(Cow::Owned(first_cell.to_owned()))]);
     wrap_cell_text(&mut second);
     let mut second_row = row(second);
-    if let Some(value) = following_cell {
-        second_row
-            .cells
-            .push(cell(vec![Element::Text(Cow::Owned(value.to_owned()))]));
+    let mut following_cells = false;
+    for value in inner_cells {
+        let value = literal_cell(value)?;
+        let text = Element::Text(Cow::Owned(value.to_owned()));
+        second_row.cells.push(cell(vec![text]));
+        following_cells = true;
     }
     if let Some(value) = outer_cell {
         pending
             .rows
             .push(row(cell(vec![Element::Text(Cow::Owned(value.to_owned()))])));
     }
-    let expanded = outer_cell.is_some() || following_cell.is_some();
+    let expanded = outer_cell.is_some() || following_cells;
     let list = children.remove(3);
     let mut quote = children.remove(1);
     let mut first = Vec::new();
     if expanded && let Element::Container(quote) = &mut quote {
         quote.elements_mut().insert(0, OUTPUT_NEWLINE);
         quote.elements_mut().push(OUTPUT_NEWLINE);
+        first.push(OUTPUT_NEWLINE);
+    }
+    if !head_lead.is_empty() {
+        first.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Owned(head_lead.to_owned()))],
+            AttributeMap::new(),
+        )));
         first.push(OUTPUT_NEWLINE);
     }
     first.extend([quote, Element::Text(Cow::Borrowed("[[table]]"))]);

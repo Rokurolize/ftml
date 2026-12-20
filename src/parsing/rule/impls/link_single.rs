@@ -1417,7 +1417,10 @@ fn divalign_find_body(
         {
             break Some(rest);
         }
-        match find_bytes(&bytes[pos + 1..], b"[[") {
+        match bytes
+            .get(pos + 1..)
+            .and_then(|tail| find_bytes(tail, b"[["))
+        {
             Some(rel) => pos = pos + 1 + rel,
             None => break None,
         }

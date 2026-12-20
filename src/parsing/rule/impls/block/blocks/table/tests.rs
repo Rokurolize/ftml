@@ -213,6 +213,110 @@ fn cap3209r2_surplus_pattern_with_text_before_surplus_closer_keeps_header() {
     });
 }
 
+#[test]
+fn t67_header_cell_repayment_when_cell_ends_at_the_residual_pair() {
+    let source = "[[table]][[row]][[hcell]]a[[table]][[row]][[cell]]n[[/cell]][[/row]]@<q>@[[/cell]][[/row]][[/table]][[/hcell]][[/row]][[/table]]";
+    cap3209r2_with_elements(source, |elements| {
+        let tables = cap3209r2_tables(elements);
+        assert_eq!(tables.len(), 1);
+        let cell = &tables[0].rows[0].cells[0];
+        assert!(!cell.header);
+        let mut text = String::new();
+        cap3209r2_deep_text(&cell.elements, &mut text);
+        assert!(text.ends_with("[[/hcell]][[/row]]"), "{text}");
+    });
+}
+
+#[test]
+fn t67_residual_pair_declined_when_a_list_follows_it() {
+    let source = "[[table]][[row]][[cell]]a[[table]][[row]][[cell]]n[[/cell]][[/row]]q[[/cell]][[/row]][[/table]]\n* x\n[[/cell]][[/row]][[/table]]";
+    cap3209r2_with_elements(source, |elements| {
+        let tables = cap3209r2_tables(elements);
+        assert_eq!(tables.len(), 1);
+        let cell = &tables[0].rows[0].cells[0];
+        assert!(
+            cell.elements
+                .iter()
+                .any(|element| matches!(element, Element::List { .. }))
+        );
+        assert!(
+            cell.elements
+                .iter()
+                .any(|element| matches!(element, Element::LineBreak))
+        );
+        let mut text = String::new();
+        cap3209r2_deep_text(&cell.elements, &mut text);
+        assert!(text.contains("[[/cell]][[/row]]"), "{text}");
+    });
+}
+
+#[test]
+fn t67_residual_pair_declined_when_the_nested_table_holds_stray_text() {
+    let source = "[[table]]\n[[row]]\n[[cell]]\n[[table]]\n[[row]]\n[[cell]]\nInnerBefore\n[[row]][[cell]]InnerStray[[/cell]][[/row]]\nInnerAfter\n[[/cell]]\n[[/row]]\n[[/table]]\nOuterAfter\n[[/cell]]\n[[/row]]\n[[/table]]";
+    cap3209r2_with_elements(source, |elements| {
+        let tables = cap3209r2_tables(elements);
+        assert_eq!(tables.len(), 1);
+        let cell = &tables[0].rows[0].cells[0];
+        assert!(
+            cell.elements
+                .iter()
+                .any(|element| matches!(element, Element::LineBreak))
+        );
+        let mut text = String::new();
+        cap3209r2_deep_text(&cell.elements, &mut text);
+        assert!(text.contains("OuterAfter"), "{text}");
+        assert!(text.contains("[[/cell]]"), "{text}");
+    });
+}
+
+#[test]
+fn t67_borrowed_pair_residual_walks_list_items_for_stray_text() {
+    fn build(item_text: &'static str) -> Vec<Element<'static>> {
+        vec![
+            Element::List {
+                ltype: ListType::Bullet,
+                attributes: AttributeMap::new(),
+                items: vec![
+                    ListItem::Elements {
+                        attributes: AttributeMap::new(),
+                        elements: vec![Element::Text(cow!("plain"))],
+                    },
+                    ListItem::SubList {
+                        element: Box::new(Element::List {
+                            ltype: ListType::Bullet,
+                            attributes: AttributeMap::new(),
+                            items: vec![ListItem::Elements {
+                                attributes: AttributeMap::new(),
+                                elements: vec![Element::Text(cow!(item_text))],
+                            }],
+                            wikidot_explicit_block: false,
+                            wikidot_unclosed: false,
+                            wikidot_marker_head_spawn: false,
+                        }),
+                    },
+                ],
+                wikidot_explicit_block: false,
+                wikidot_unclosed: false,
+                wikidot_marker_head_spawn: false,
+            },
+            Element::Table(Table {
+                table_type: TableType::Advanced,
+                attributes: AttributeMap::new(),
+                rows: Vec::new(),
+            }),
+            Element::Text(cow!("\n[[/cell]][[/row]]")),
+        ]
+    }
+
+    let mut elements = build("nested");
+    assert!(take_borrowed_pair_residual(&mut elements));
+    assert_eq!(elements.len(), 2);
+
+    let mut elements = build("[[row]]");
+    assert!(!take_borrowed_pair_residual(&mut elements));
+    assert_eq!(elements.len(), 3);
+}
+
 const CAP3209R2_CAP14_SOURCE: &str = "[[table]][[row]][[cell]]first[[/cell]][[/row]]bad[[/table]]\n[[table]][[row]][[cell]]pre[[/cell]][[/row]][[row]][[cell]][[table]][[row]][[cell]]N[[/cell]][[/row]][[/table]][[/cell]][[/row]][[/table]]";
 
 #[test]

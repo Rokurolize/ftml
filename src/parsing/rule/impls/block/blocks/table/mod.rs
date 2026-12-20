@@ -3085,6 +3085,29 @@ fn cross_relocate_div_break<'t>(
     }
 }
 
+fn repay_borrowed_table_closers<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    cell_elements: &mut Vec<Element<'t>>,
+    source: &str,
+    nested_stray_outer_closer: &Option<String>,
+) -> Option<String> {
+    if nested_stray_outer_closer.is_none()
+        && parser.wikidot_borrowed_table_cell_closers_remaining() == 0
+        && take_borrowed_pair_residual(cell_elements)
+    {
+        parser.record_wikidot_borrowed_table_closers(1, 1);
+    }
+    if borrowed_table_trailing_shape(cell_elements)
+        && find_table_opener_in_cell(source).is_some()
+        && parser.take_wikidot_borrowed_table_cell_closer()
+    {
+        parser.set_wikidot_borrowed_row_closer_for_cell();
+        last_cell_closer(source).map(|(pos, len)| source[pos..pos + len].to_owned())
+    } else {
+        None
+    }
+}
+
 fn parse_cell_regular<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -3200,13 +3223,13 @@ fn parse_cell_regular<'r, 't>(
     {
         header = surplus_header;
     }
-    let borrowed_cell_closer = if legacy
-        && borrowed_table_trailing_shape(&cell_elements)
-        && find_table_opener_in_cell(source).is_some()
-        && parser.take_wikidot_borrowed_table_cell_closer()
-    {
-        parser.set_wikidot_borrowed_row_closer_for_cell();
-        last_cell_closer(source).map(|(pos, len)| source[pos..pos + len].to_owned())
+    let borrowed_cell_closer = if legacy {
+        repay_borrowed_table_closers(
+            parser,
+            &mut cell_elements,
+            source,
+            &nested_stray_outer_closer,
+        )
     } else {
         None
     };
@@ -3340,6 +3363,16 @@ fn parse_cell_header<'r, 't>(
     {
         header = surplus_header;
     }
+    let borrowed_cell_closer = if legacy {
+        repay_borrowed_table_closers(
+            parser,
+            &mut cell_elements,
+            source,
+            &nested_stray_outer_closer,
+        )
+    } else {
+        None
+    };
     if legacy {
         record_active_span(parser, TableSpanKind::Cell, (opener_start, source_end));
     }
@@ -3356,7 +3389,7 @@ fn parse_cell_header<'r, 't>(
             cell_body_source: legacy.then(|| extract_cell_body_source(source, in_head)),
             nested_stray_outer_closer: Some(CellTrailingClosers {
                 stray_outer: nested_stray_outer_closer,
-                borrowed: None,
+                borrowed: borrowed_cell_closer,
             }),
         },
         foster,

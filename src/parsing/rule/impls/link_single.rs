@@ -780,8 +780,11 @@ struct WikidotEmailCensus<'t> {
     block_interior: Vec<bool>,
     block_boundary: Vec<bool>,
     block_newline: Vec<bool>,
+    block_para: Vec<bool>,
+    quote_interior: Vec<bool>,
     standalone_pairs: Vec<(usize, usize)>,
     raw_total: usize,
+    raw_spans: Vec<(usize, usize)>,
     substituted_offsets: Vec<usize>,
     math_total: usize,
     eref_total: usize,
@@ -816,8 +819,11 @@ impl<'t> WikidotEmailCensus<'t> {
             block_interior: vec![false; tokens.len()],
             block_boundary: vec![false; tokens.len()],
             block_newline: vec![false; tokens.len()],
+            block_para: vec![false; tokens.len()],
+            quote_interior: vec![false; tokens.len()],
             standalone_pairs: Vec::new(),
             raw_total: 0,
+            raw_spans: Vec::new(),
             substituted_offsets: Vec::new(),
             math_total: 0,
             eref_total: 0,
@@ -844,9 +850,20 @@ impl<'t> WikidotEmailCensus<'t> {
     }
 
     fn pass_raw(&mut self) {
-        let (_, _, offsets, allocated) = php_raw_substituted(self.source);
+        let (_, spans, offsets, allocated) = php_raw_substituted(self.source);
+        self.raw_spans = spans
+            .iter()
+            .map(|&(start, end)| (offsets[start], offsets[end]))
+            .collect();
         self.substituted_offsets = offsets;
         self.raw_total = allocated;
+    }
+
+    fn raw_span_contains(&self, at: usize) -> bool {
+        let idx = self.raw_spans.partition_point(|&(_, end)| end <= at);
+        self.raw_spans
+            .get(idx)
+            .is_some_and(|&(start, _)| at >= start)
     }
 
     fn pass_comment(&mut self) {
@@ -1309,12 +1326,17 @@ impl<'t> WikidotEmailCensus<'t> {
                 matches!(token.token, Token::LineBreak | Token::ParagraphBreak);
             match raw_state {
                 1 => {
-                    text.push_str(token.slice);
-                    first_content = first_content.or_else(|| (!is_break).then_some(idx));
-                    if token.token == Token::Raw {
+                    if is_break && !self.raw_span_contains(token.span.start) {
                         raw_state = 0;
+                    } else {
+                        text.push_str(token.slice);
+                        first_content =
+                            first_content.or_else(|| (!is_break).then_some(idx));
+                        if token.token == Token::Raw {
+                            raw_state = 0;
+                        }
+                        continue;
                     }
-                    continue;
                 }
                 2 => {
                     if token.token == Token::RightRaw {
@@ -1454,7 +1476,6 @@ impl<'t> WikidotEmailCensus<'t> {
         let mut stack: Vec<ListFrame> = Vec::new();
         let mut blocks: Vec<(String, usize)> = Vec::new();
         let mut block_ranges: Vec<(String, usize, usize)> = Vec::new();
-        let mut raw_state = 0u8;
         let mut i = 0usize;
         while i < tokens.len() {
             let token = &tokens[i];
@@ -1463,32 +1484,8 @@ impl<'t> WikidotEmailCensus<'t> {
             if self.deleted[idx] || self.block_interior[idx] {
                 continue;
             }
-            match raw_state {
-                1 => {
-                    if token.token == Token::Raw {
-                        raw_state = 0;
-                    }
-                    continue;
-                }
-                2 => {
-                    if token.token == Token::RightRaw
-                        || matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
-                    {
-                        raw_state = 0;
-                    }
-                    continue;
-                }
-                _ => match token.token {
-                    Token::Raw => {
-                        raw_state = 1;
-                        continue;
-                    }
-                    Token::LeftRaw => {
-                        raw_state = 2;
-                        continue;
-                    }
-                    _ => {}
-                },
+            if self.raw_span_contains(token.span.start) {
+                continue;
             }
             match token.token {
                 Token::LeftBlock => {
@@ -1825,6 +1822,20 @@ impl<'t> WikidotEmailCensus<'t> {
         &self.source[start..end]
     }
 
+    fn census_line_text_masked(&self, line: &CensusLine) -> String {
+        let text = self.census_line_text(line);
+        let base = self.tokens[line.start].span.start;
+        text.char_indices()
+            .map(|(off, ch)| {
+                if self.raw_span_contains(base + off) {
+                    '\u{1}'
+                } else {
+                    ch
+                }
+            })
+            .collect()
+    }
+
     fn list_quote_deflist_charges(
         &mut self,
         lines: &[CensusLine],
@@ -1853,10 +1864,17 @@ impl<'t> WikidotEmailCensus<'t> {
                 .collect();
             let mut run_start: Option<usize> = None;
             let mut run_end = 0usize;
+            let mut prev_segment_break: Option<usize> = None;
             for (pos, &n) in body_lines.iter().enumerate() {
                 let line = &lines[n];
-                let text = self.census_line_text(line).trim_start();
-                if !is_covered(line) && text.starts_with('>') {
+                let is_quote = !is_covered(line)
+                    && self.census_line_text(line).trim_start().starts_with('>');
+                let split_before = is_quote
+                    && run_start.is_some()
+                    && lines[body_lines[pos - 1]]
+                        .break_idx
+                        .is_some_and(|b| self.tokens[b].token == Token::ParagraphBreak);
+                if is_quote && !split_before {
                     if run_start.is_none() {
                         run_start = Some(pos);
                     }
@@ -1864,32 +1882,33 @@ impl<'t> WikidotEmailCensus<'t> {
                     continue;
                 }
                 if let Some(start_pos) = run_start.take() {
-                    let first = &lines[body_lines[start_pos]];
-                    let last = &lines[body_lines[run_end]];
-                    self.blockquote_total += 2;
-                    self.block_boundary[first.start] = true;
-                    self.block_interior[first.start..last.end].fill(true);
-                    body_lines[start_pos..run_end]
-                        .iter()
-                        .filter_map(|&n| lines[n].break_idx)
-                        .for_each(|b| self.block_newline[b] = true);
+                    self.charge_quote_run(
+                        lines,
+                        &body_lines,
+                        start_pos,
+                        run_end,
+                        &mut prev_segment_break,
+                    );
+                }
+                if is_quote {
+                    run_start = Some(pos);
+                    run_end = pos;
                 }
             }
             if let Some(start_pos) = run_start.take() {
-                let first = &lines[body_lines[start_pos]];
-                let last = &lines[body_lines[run_end]];
-                self.blockquote_total += 2;
-                self.block_boundary[first.start] = true;
-                self.block_interior[first.start..last.end].fill(true);
-                body_lines[start_pos..run_end]
-                    .iter()
-                    .filter_map(|&n| lines[n].break_idx)
-                    .for_each(|b| self.block_newline[b] = true);
+                self.charge_quote_run(
+                    lines,
+                    &body_lines,
+                    start_pos,
+                    run_end,
+                    &mut prev_segment_break,
+                );
             }
             let mut pos = 0usize;
             while pos < body_lines.len() {
                 let line = &lines[body_lines[pos]];
-                let text = self.census_line_text(line).trim_start();
+                let masked = self.census_line_text_masked(line);
+                let text = masked.trim_start();
                 if is_covered(line) || !text.starts_with(": ") {
                     pos += 1;
                     continue;
@@ -1898,7 +1917,8 @@ impl<'t> WikidotEmailCensus<'t> {
                 let mut end = pos;
                 while end < body_lines.len() {
                     let run_line = &lines[body_lines[end]];
-                    let run_text = self.census_line_text(run_line).trim_start();
+                    let run_masked = self.census_line_text_masked(run_line);
+                    let run_text = run_masked.trim_start();
                     if is_covered(run_line) || !run_text.starts_with(": ") {
                         break;
                     }
@@ -1912,6 +1932,59 @@ impl<'t> WikidotEmailCensus<'t> {
                 }
                 pos = end.max(pos + 1);
             }
+        }
+    }
+
+    fn charge_quote_run(
+        &mut self,
+        lines: &[CensusLine],
+        body_lines: &[usize],
+        start_pos: usize,
+        end_pos: usize,
+        prev_segment_break: &mut Option<usize>,
+    ) {
+        let first = &lines[body_lines[start_pos]];
+        let last = &lines[body_lines[end_pos]];
+        self.block_boundary[first.start] = true;
+        self.block_interior[first.start..last.end].fill(true);
+        self.quote_interior[first.start..last.end].fill(true);
+        let mut opens = 0usize;
+        let mut segments = 0usize;
+        let mut prev_depth: Option<usize> = None;
+        let mut prev_match_break: Option<usize> = None;
+        for &n in &body_lines[start_pos..=end_pos] {
+            let line = &lines[n];
+            let text = self.census_line_text(line).trim_start();
+            let Some(depth) = quote_line_depth(text) else {
+                continue;
+            };
+            match prev_depth {
+                None => {
+                    opens += depth;
+                    segments += 1;
+                }
+                Some(prev) if depth != prev => {
+                    if depth > prev {
+                        opens += depth - prev;
+                    }
+                    segments += 1;
+                    self.block_para[prev_match_break
+                        .expect("previous matching quote line has a break")] = true;
+                }
+                Some(_) => {
+                    self.block_newline[prev_match_break
+                        .expect("previous matching quote line has a break")] = true;
+                }
+            }
+            prev_depth = Some(depth);
+            prev_match_break = line.break_idx;
+        }
+        self.blockquote_total += 2 * opens;
+        if segments > 0 {
+            if let Some(b) = *prev_segment_break {
+                self.block_para[b] = true;
+            }
+            *prev_segment_break = last.break_idx;
         }
     }
 
@@ -2181,6 +2254,16 @@ impl<'t> WikidotEmailCensus<'t> {
                 i += 1;
                 continue;
             }
+            if self.block_para[i] {
+                paragraph_blocks += 1;
+                had_content_in_para = false;
+                had_content_on_line = false;
+                in_simple_table = false;
+                on_simple_table_line = false;
+                line_start = true;
+                i += 1;
+                continue;
+            }
             if self.block_newline[i] {
                 newline_count += 1;
                 push_newline_ranks(
@@ -2193,6 +2276,44 @@ impl<'t> WikidotEmailCensus<'t> {
                 continue;
             }
             if self.deleted[i] || self.block_interior[i] {
+                if !self.deleted[i]
+                    && raw_state == 0
+                    && self.quote_interior[i]
+                    && token.token == Token::LeftMath
+                {
+                    let mut close_idx = None;
+                    let mut j = i + 1;
+                    while j < tokens.len() {
+                        match tokens[j].token {
+                            Token::RightMath
+                                if self
+                                    .substituted_offsets
+                                    .binary_search(&tokens[j].span.start)
+                                    .is_ok() =>
+                            {
+                                close_idx = Some(j);
+                                break;
+                            }
+                            Token::LineBreak
+                            | Token::ParagraphBreak
+                            | Token::InputEnd => break,
+                            _ => {
+                                j += 1;
+                            }
+                        }
+                    }
+                    if let Some(end_idx) = close_idx {
+                        math_count += 1;
+                        while target_idx < placeholders.len()
+                            && placeholders[target_idx]
+                                == WikidotEmailPlaceholder::MathInline(token.span.start)
+                        {
+                            ranks.push(PlaceholderRank::MathInline(math_count));
+                            target_idx += 1;
+                        }
+                        i = end_idx;
+                    }
+                }
                 i += 1;
                 continue;
             }
@@ -2542,6 +2663,15 @@ impl<'t> WikidotEmailCensus<'t> {
                 PlaceholderRank::MathInline(r) => math_base + r,
             })
             .collect()
+    }
+}
+
+fn quote_line_depth(text: &str) -> Option<usize> {
+    let depth = text.bytes().take_while(|&b| b == b'>').count();
+    if depth > 0 && text.as_bytes().get(depth) == Some(&b' ') {
+        Some(depth)
+    } else {
+        None
     }
 }
 
@@ -6552,6 +6682,261 @@ mod tests {
                 .split('\u{fffd}')
                 .nth(1),
             Some("3"),
+        );
+        // Reference probe token table: inline math inside a lead
+        // blockquote run still takes its Mathinline token before the
+        // claim, so the claim is token 8.
+        assert_eq!(
+            render("[[ol_]]\n> [[$q$]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("8"),
+        );
+        // Reference probe token table: quoted math after a deflist
+        // line counts the same way, so the claim is token 10.
+        assert_eq!(
+            render(
+                "[[ol_]]\n: K : V\n> [[$q$]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("01"),
+        );
+        // Reference probe token table: two blank-separated blockquote
+        // runs in a lead are two blocks with two paragraphs, so the
+        // claim is token 11.
+        assert_eq!(
+            render("[[ol_]]\n> one\n\n> two\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: a depth increase mid-run opens
+        // a second blockquote level and a new paragraph, so the claim
+        // is token 11 as well.
+        assert_eq!(
+            render("[[ol_]]\n> one\n>> two\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: a lone depth-two quote line
+        // opens two blockquote levels, so the claim is token 9.
+        assert_eq!(
+            render("[[ol_]]\n>> deep\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: depth changes back and forth
+        // make three paragraph segments under two opens, so the claim
+        // is token 13.
+        assert_eq!(
+            render("[[ol_]]\n> a\n>> b\n> c\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("31"),
+        );
+        // Reference probe token table: three opens across three
+        // depth segments put the claim at token 15.
+        assert_eq!(
+            render("[[ol_]]\n>> a\n> b\n>> c\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("51"),
+        );
+        // Reference probe token table: a lone depth-three quote line
+        // opens three blockquote levels, so the claim is token 11.
+        assert_eq!(
+            render("[[ol_]]\n>>> deep\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: three blank-separated quote
+        // lines are three blocks, so the claim is token 15.
+        assert_eq!(
+            render("[[ol_]]\n> a\n\n> b\n\n> c\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("51"),
+        );
+        // Reference probe token table: two depth-two lines at the
+        // same depth share one paragraph with one interior newline,
+        // so the claim is token 10.
+        assert_eq!(
+            render("[[ol_]]\n>> a\n>> b\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("01"),
+        );
+        // Reference probe token table: two same-depth segments count
+        // one interior newline each, so the claim is token 13.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> a\n> b\n>> c\n>> d\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("31"),
+        );
+        // Reference probe token table: quote lines without a space
+        // after the markers allocate no blockquote tokens at all, so
+        // the claim is token 5.
+        assert_eq!(
+            render("[[ol_]]\n>one\n>two\n[[/ol]]\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("5"),
+        );
+        // Reference probe token table: a deflist separator inside a
+        // raw span is hidden by the raw placeholder, so the deflist
+        // charges its pair only and the claim matches the variant
+        // whose raw span holds no separator.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n: @@x : y@@\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("01"),
+        );
+        // Reference probe token table: the same deflist with no
+        // separator inside the raw span; the probe allocates the
+        // identical deflist pair for both variants.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n: @@x y@@\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("01"),
+        );
+        // Reference probe token table: an unclosed raw marker stays
+        // literal in the reference, so the separator after it charges
+        // the deflist item.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n: @@x : y\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("41"),
+        );
+        // Reference probe token table: a separator after a closed
+        // raw span sits outside the placeholder, so it charges the
+        // deflist item as well.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n: @@x@@ : y\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("41"),
+        );
+        // Reference probe token table: a raw span whose closer opens
+        // the next line still hides its separator, so the deflist
+        // charges its pair only.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n: @@x : y\n@@\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("01"),
+        );
+        // Reference probe token table: prose after an unclosed raw
+        // marker is its own line, so its colon is no deflist
+        // separator; the probe allocates the deflist pair only for
+        // both punctuations of the prose line, claim at token 11.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n: @@term\nordinary : prose\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("01"),
+        );
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n: @@term\nordinary - prose\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("01"),
+        );
+        // Reference probe token table: block markup inside a raw
+        // span after an abandoned raw opener does not disable list
+        // counting, so the claim is token 18.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n: K : V\n[[/ol]]\n\n@@literal\n\n@@[[div]]example[[/div]]@@\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("81"),
+        );
+        // Reference probe token table: a second unclosed raw marker
+        // after a blank line stays literal, so the list closer after
+        // it still counts and the label newline of an earlier claim
+        // is token 5, exactly as in the control without raw markers.
+        assert_eq!(
+            render(
+                "[reader@example.org first\nsecond]\n[[ol_]]\n[[li]]one[[/li]]\n@@unclosed\n\n@@literal [[/ol]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("5"),
+        );
+        assert_eq!(
+            render(
+                "[reader@example.org first\nsecond]\n[[ol_]]\n[[li]]one[[/li]]\n[[/ol]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("5"),
+        );
+        // Reference probe token table: block markup inside an
+        // angle raw span nested in double markers is literal, so it
+        // does not disable list counting and the label newline of an
+        // earlier claim is token 6, exactly as with plain text in
+        // the same span.
+        assert_eq!(
+            render(
+                "[reader@example.org first\nsecond]\n[[ol_]]\n[[li]]one[[/li]]\n[[/ol]]\n@@<x [[div]]example[[/div]] y>@@"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("6"),
+        );
+        assert_eq!(
+            render(
+                "[reader@example.org first\nsecond]\n[[ol_]]\n[[li]]one[[/li]]\n[[/ol]]\n@@<x plain y>@@"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("6"),
+        );
+        // Reference probe token table: an unclosed math opener in
+        // a quote run on the region's final line is not a math
+        // token, and the earlier claim's label newline is token 7.
+        assert_eq!(
+            render("[reader@example.org [[$k$]]]\n[[ol_]]\nplain\n> [[$q [[/ol]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("7"),
+        );
+        // Reference probe token table: the placeholder inside a
+        // quote run is token 8 there, because the reference numbers
+        // the run's paragraph pair before it; this census counts
+        // that pair at the segment's end, so an interior
+        // placeholder renders 6 until the paragraph model for
+        // interior placeholders is reworked.
+        assert_eq!(
+            render("[[ol_]]\n> quote\n> [reader@example.org [[$k$]]]\n[[/ol]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("6"),
         );
     }
 

@@ -60,7 +60,7 @@ fn wikidot_refcorr365_inline_scope_parity_part3() {
         (
             "refcorr365-ds26",
             "[[ul]][[li]]x\n|| z ||\n[[/li]][[/ul]]\n+ heading\n\n[reader@example.org [[$pts$]]]",
-            "<ul>\n<li>x<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul><br />\n<h1 id=\"toc0\"><span>heading</span></h1><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�51�</span></p>",
+            "<ul>\n<li>x<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table></li>\n</ul><br />\n<h1 id=\"toc0\"><span>heading</span></h1><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�71�</span></p>",
         ),
         (
             "refcorr365-dt07",
@@ -95,7 +95,7 @@ fn wikidot_refcorr365_inline_scope_parity_part3() {
         (
             "refcorr365-du04",
             "[[ul]]\n[[li]]outer1\n[[ul]]\n[[li]]inner\n|| z ||[[/li]]\n[[/ul]]\n[[/li]]\n[[li]]outer2[[/li]]\n[[/ul]]\n\n[reader@example.org [[$tlq$]]]",
-            "<ul>\n<li>outer1<br />\n\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table>\n\n\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�31�</span></p>",
+            "<ul>\n<li>outer1<br />\n\n<ul>\n<li>inner<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>z</td>\n</tr>\n</table>\n\n\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�22�</span></p>",
         ),
         (
             "refcorr365-du08",

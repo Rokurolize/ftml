@@ -2338,9 +2338,6 @@ fn crossed_pipe_follower_list_tail(
         .rfind('\n')
         .map_or(0, |offset| offset + 1);
     let native_start = row_line_end + 1;
-    if native_start > closer_line_start {
-        return None;
-    }
     let mut line_start = native_start;
     while line_start <= closer_line_start {
         let line_end = source[line_start..]
@@ -9004,6 +9001,155 @@ mod crossed_pipe_follower_tests {
         let after = ROUND20.replace("* d [[/ul]]\n", "* d [[/ul]] x\n");
         let row_start = after.find("|| a ").unwrap();
         assert!(crossed_pipe_follower_list_tail(&after, row_start).is_none());
+    }
+
+    const ROUND25_I: &str = "[[ul]][[li]]0[[/li]][[li]]text\n|| h ||[[/li]][[/ul]]\n|| a [[ul]] b _\n _ ||\n* || c ||\n* d[[/ul]]\n";
+
+    #[test]
+    fn tail_shape_two_line_row() {
+        let row_start = ROUND25_I.find("|| a ").unwrap();
+        let shape = crossed_pipe_follower_list_tail(ROUND25_I, row_start).unwrap();
+        assert_eq!(shape.row_line_end, ROUND25_I.find("\n* || c ||").unwrap());
+        assert_eq!(shape.native_start, ROUND25_I.find("* || c ||").unwrap());
+        assert_eq!(shape.closer_start, ROUND25_I.rfind("[[/ul]]").unwrap());
+        assert_eq!(shape.closer_end, shape.closer_start + 7);
+    }
+
+    #[test]
+    fn tail_shape_two_line_declines() {
+        let new_row = ROUND25_I.replace(" _ ||\n", "|| x ||\n");
+        let row_start = new_row.find("|| a ").unwrap();
+        assert!(crossed_pipe_follower_list_tail(&new_row, row_start).is_none());
+        let unclosed = "|| a [[ul]] b _\n _ x";
+        assert!(crossed_pipe_follower_list_tail(unclosed, 0).is_none());
+    }
+
+    fn generic_item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        let mut attributes = AttributeMap::new();
+        attributes.insert("style", cow!("list-style: none"));
+        ListItem::Elements {
+            attributes,
+            elements,
+        }
+    }
+
+    fn bullet_list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
+    #[test]
+    fn break_edge_space_trim() {
+        let mut elements = vec![
+            Element::Text(cow!("b")),
+            Element::LineBreak,
+            Element::Text(cow!(" ")),
+            Element::Text(cow!("_")),
+            Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+            Element::Text(cow!("\t")),
+            Element::Text(cow!("x")),
+            Element::LineBreak,
+            Element::Text(cow!("")),
+            Element::Text(cow!("y")),
+        ];
+        trim_wikidot_break_edge_spaces(&mut elements);
+        assert_eq!(
+            elements,
+            vec![
+                Element::Text(cow!("b")),
+                Element::LineBreak,
+                Element::Text(cow!("_")),
+                Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+                Element::Text(cow!("x")),
+                Element::LineBreak,
+                Element::Text(cow!("")),
+                Element::Text(cow!("y")),
+            ],
+        );
+    }
+
+    #[test]
+    fn break_edge_space_trim_containers_and_lists() {
+        let container = crate::tree::Container::new(
+            crate::tree::ContainerType::Paragraph,
+            vec![
+                Element::Text(cow!("a")),
+                Element::LineBreak,
+                Element::Text(cow!(" ")),
+                Element::Text(cow!("b")),
+            ],
+            AttributeMap::new(),
+        );
+        let mut elements = vec![Element::Container(container)];
+        trim_wikidot_break_edge_spaces(&mut elements);
+        let expected = vec![Element::Container(crate::tree::Container::new(
+            crate::tree::ContainerType::Paragraph,
+            vec![
+                Element::Text(cow!("a")),
+                Element::LineBreak,
+                Element::Text(cow!("b")),
+            ],
+            AttributeMap::new(),
+        ))];
+        assert_eq!(elements, expected);
+        let mut not_a_list = Element::Text(cow!("x"));
+        trim_wikidot_list_break_edge_spaces(&mut not_a_list);
+        assert_eq!(not_a_list, Element::Text(cow!("x")));
+        let plain_item = |elements: Vec<Element<'static>>| ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements,
+        };
+        let spaced = || {
+            vec![
+                Element::Text(cow!("a")),
+                Element::LineBreak,
+                Element::Text(cow!(" ")),
+                Element::Text(cow!("b")),
+            ]
+        };
+        let mut plain = bullet_list(vec![plain_item(spaced())]);
+        trim_wikidot_list_break_edge_spaces(&mut plain);
+        assert_eq!(plain, bullet_list(vec![plain_item(spaced())]));
+        let nested = bullet_list(vec![generic_item(vec![
+            Element::Text(cow!("n")),
+            Element::LineBreak,
+            Element::Text(cow!(" ")),
+            Element::Text(cow!("m")),
+        ])]);
+        let mut generic = bullet_list(vec![
+            ListItem::SubList {
+                element: Box::new(nested),
+            },
+            generic_item(vec![
+                Element::Text(cow!("b")),
+                Element::LineBreak,
+                Element::Text(cow!(" ")),
+                Element::Text(cow!("_")),
+            ]),
+        ]);
+        trim_wikidot_list_break_edge_spaces(&mut generic);
+        let expected_nested = bullet_list(vec![generic_item(vec![
+            Element::Text(cow!("n")),
+            Element::LineBreak,
+            Element::Text(cow!("m")),
+        ])]);
+        let expected_generic = bullet_list(vec![
+            ListItem::SubList {
+                element: Box::new(expected_nested),
+            },
+            generic_item(vec![
+                Element::Text(cow!("b")),
+                Element::LineBreak,
+                Element::Text(cow!("_")),
+            ]),
+        ]);
+        assert_eq!(generic, expected_generic);
     }
 
     #[test]

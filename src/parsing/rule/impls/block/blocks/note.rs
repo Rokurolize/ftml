@@ -815,22 +815,39 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
     parser.wikidot_li_cross_clear();
 
     if starts_with_blank {
-        let mut output = Vec::with_capacity(paragraphs.len() + 1);
+        let mut output = Vec::with_capacity(paragraphs.len() + 2);
         for para in paragraphs {
-            output.push(Element::Container(Container::new(
-                ContainerType::Paragraph,
-                para,
-                AttributeMap::new(),
-            )));
+            if para.iter().any(|el| matches!(el, Element::Table(_))) {
+                output.extend(para);
+            } else {
+                output.push(Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    para,
+                    AttributeMap::new(),
+                )));
+            }
         }
         current.extend(tail_elements);
-        if had_nl_before_outer_close {
-            current.push(text!(" "));
+        let mut tail = if let Some(last_table) = current
+            .iter()
+            .rposition(|el| matches!(el, Element::Table(_)))
+        {
+            let rest = current.split_off(last_table + 1);
+            output.extend(current);
+            rest
+        } else {
+            current
+        };
+        if had_nl_before_outer_close
+            && !tail.is_empty()
+            && !matches!(tail.last(), Some(Element::LineBreak))
+        {
+            tail.push(text!(" "));
         }
-        current.push(Element::Text(std::borrow::Cow::Borrowed(closer_text)));
+        tail.push(Element::Text(std::borrow::Cow::Borrowed(closer_text)));
         output.push(Element::Container(Container::new(
             ContainerType::Paragraph,
-            current,
+            tail,
             AttributeMap::new(),
         )));
         Ok(Some((output, errors)))
@@ -1497,5 +1514,50 @@ mod tests {
             &opener_items,
             "div"
         ));
+    }
+
+    #[test]
+    fn wikidot_crossed_li_body_keeps_tables_outside_paragraph() {
+        let (ds03, _) = render(
+            "[[div_ class=\"colmod-block\"]]\n[[ul]][[li class=\"folded\"]][[div class=\"colmod-link-top\"]]\n[[/div]][[/div]]\n\n||~ Anomaly Class ||\n|| Astaroth ||\n[[/li]][[/ul]]\n[[/div]]\n\n[reader@example.org [[$pts$]]]",
+            Layout::Wikidot,
+        );
+        assert!(
+            ds03.contains(
+                "</div><table class=\"wiki-content-table\">\n<tr>\n<th>Anomaly Class</th>\n</tr>\n<tr>\n<td>Astaroth</td>\n</tr>\n</table><p>[[/div]]</p>"
+            ),
+            "{ds03}"
+        );
+
+        let (para_and_text, _) = render(
+            "[[div_ class=\"c\"]]\n[[ul]][[li]][[div class=\"d\"]]\n[[/div]][[/div]]\n\n|| b ||\n\nhello\n[[/li]][[/ul]]\n[[/div]]\n\ntail",
+            Layout::Wikidot,
+        );
+        assert!(
+            para_and_text.contains(
+                "</div><table class=\"wiki-content-table\">\n<tr>\n<td>b</td>\n</tr>\n</table><p>hello<br />\n[[/div]]</p><p>tail</p>"
+            ),
+            "{para_and_text}"
+        );
+
+        let (table_then_inline, _) = render(
+            "[[div_ class=\"c\"]]\n[[ul]][[li]][[div class=\"d\"]]\n[[/div]][[/div]]\n\n|| a ||\nhello[[/li]][[/ul]]\n[[/div]]\n\ntail",
+            Layout::Wikidot,
+        );
+        assert!(
+            table_then_inline.contains(
+                "</div><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>hello [[/div]]</p><p>tail</p>"
+            ),
+            "{table_then_inline}"
+        );
+
+        let (text_no_table, _) = render(
+            "[[div_ class=\"c\"]]\n[[ul]][[li]][[div class=\"d\"]]\n[[/div]][[/div]]\n\nhello\n[[/li]][[/ul]]\n[[/div]]\n\ntail",
+            Layout::Wikidot,
+        );
+        assert!(
+            text_no_table.contains("</div><p>hello<br />\n[[/div]]</p><p>tail</p>"),
+            "{text_no_table}"
+        );
     }
 }

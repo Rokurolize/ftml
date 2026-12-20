@@ -19,6 +19,7 @@
  */
 
 mod ast;
+mod cap3193_tails;
 pub(crate) mod conf_names;
 #[cfg(feature = "html")]
 mod delayed;

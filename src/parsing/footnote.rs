@@ -1723,14 +1723,6 @@ fn collect_unclosed_footnote_inline_scopes<'t>(
                     kind,
                 );
             }
-            Element::WikidotBlockFrame(frame) => {
-                collect_unclosed_footnote_inline_scopes(
-                    &frame.children,
-                    footnote_idx,
-                    unclosed,
-                    kind,
-                );
-            }
             _ => {}
         }
     }

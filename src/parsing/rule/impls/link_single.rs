@@ -1196,6 +1196,19 @@ impl<'t> WikidotEmailCensus<'t> {
             WikidotListRowTail::at_row(self.source, self.tokens[line.start].span.start)
                 .is_some()
         });
+        let has_blockquote_or_deflist = regions.iter().any(|region| {
+            region.end != usize::MAX && {
+                let body = &self.source[self.tokens[region.start].span.start
+                    ..self.tokens[region.end].span.end];
+                body.lines().any(|line| {
+                    let line = line.trim_start();
+                    line.starts_with(": ")
+                })
+            }
+        });
+        if has_blockquote_or_deflist {
+            return;
+        }
         for region in &regions {
             if !region.scored
                 && !has_row_tail

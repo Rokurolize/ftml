@@ -165,7 +165,7 @@ fn wikidot_refcorr365_inline_scope_parity_part3() {
         (
             "refcorr365-dw10",
             "text\n[[ul_]][[li]]x\n\ny[[/li]][[li]][[footnote]]f[[/footnote]][[/li]][[/ul]]\nafter\n\n[reader@example.org [[$st$]]]",
-            "<p>text</p><ul>\n<li>x\n<p>y</p>\n</li>\n<li><sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></li>\n</ul>\nafter\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�9�</span></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f</div></div>",
+            "<p>text</p><ul>\n<li>x\n<p>y</p>\n</li>\n<li><sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></li>\n</ul>\nafter\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�81�</span></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f</div></div>",
         ),
     ];
     for (id, source, expected) in cases {

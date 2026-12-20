@@ -2123,16 +2123,9 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
             };
             let tail_slice = &elements[deflist_idx + 1..];
             if !tail_slice.is_empty()
-                && tail_slice.iter().all(|el| {
-                    el.paragraph_safe()
-                        || matches!(el, Element::LineBreak | Element::LineBreaks(_))
-                })
+                && tail_slice.iter().all(Element::paragraph_safe)
                 && !tail_slice.iter().any(|el| {
                     matches!(
-                        el,
-                        Element::Container(container)
-                            if container.ctype() == ContainerType::Paragraph
-                    ) || matches!(
                         el,
                         Element::Text(text) | Element::Raw(text) if text.contains("[[")
                     )

@@ -1476,7 +1476,6 @@ impl<'t> WikidotEmailCensus<'t> {
         let mut stack: Vec<ListFrame> = Vec::new();
         let mut blocks: Vec<(String, usize)> = Vec::new();
         let mut block_ranges: Vec<(String, usize, usize)> = Vec::new();
-        let mut raw_state = 0u8;
         let mut i = 0usize;
         while i < tokens.len() {
             let token = &tokens[i];
@@ -1485,50 +1484,8 @@ impl<'t> WikidotEmailCensus<'t> {
             if self.deleted[idx] || self.block_interior[idx] {
                 continue;
             }
-            match raw_state {
-                1 => {
-                    if token.token == Token::Raw {
-                        raw_state = 0;
-                        continue;
-                    }
-                    if matches!(token.token, Token::LineBreak | Token::ParagraphBreak) {
-                        raw_state = 0;
-                        if token.token == Token::LineBreak
-                            && tokens
-                                .get(idx + 1)
-                                .is_some_and(|next| next.token == Token::Raw)
-                        {
-                            i = idx + 2;
-                        }
-                        continue;
-                    }
-                    continue;
-                }
-                2 => {
-                    if token.token == Token::RightRaw
-                        || matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
-                    {
-                        raw_state = 0;
-                    }
-                    continue;
-                }
-                _ => match token.token {
-                    Token::Raw => {
-                        if self
-                            .raw_spans
-                            .binary_search_by_key(&token.span.start, |&(start, _)| start)
-                            .is_ok()
-                        {
-                            raw_state = 1;
-                        }
-                        continue;
-                    }
-                    Token::LeftRaw => {
-                        raw_state = 2;
-                        continue;
-                    }
-                    _ => {}
-                },
+            if self.raw_span_contains(token.span.start) {
+                continue;
             }
             match token.token {
                 Token::LeftBlock => {
@@ -6940,6 +6897,27 @@ mod tests {
             .split('\u{fffd}')
             .nth(1),
             Some("5"),
+        );
+        // Reference probe token table: block markup inside an
+        // angle raw span nested in double markers is literal, so it
+        // does not disable list counting and the label newline of an
+        // earlier claim is token 6, exactly as with plain text in
+        // the same span.
+        assert_eq!(
+            render(
+                "[reader@example.org first\nsecond]\n[[ol_]]\n[[li]]one[[/li]]\n[[/ol]]\n@@<x [[div]]example[[/div]] y>@@"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("6"),
+        );
+        assert_eq!(
+            render(
+                "[reader@example.org first\nsecond]\n[[ol_]]\n[[li]]one[[/li]]\n[[/ol]]\n@@<x plain y>@@"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("6"),
         );
     }
 

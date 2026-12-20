@@ -1113,14 +1113,74 @@ fn wikidot_tail_blockquote_line_start(
     source: &str,
     content_start: usize,
 ) -> Option<usize> {
-    let line_start = source[..content_start]
+    let line_start = source
+        .get(..content_start)?
         .rfind('\n')
         .map_or(0, |found| found + 1);
-    let prefix = &source[line_start..content_start];
+    let prefix = source.get(line_start..content_start)?;
     let rest = prefix.strip_prefix('>')?;
     rest.bytes()
         .all(|byte| byte == b' ' || byte == b'\t')
         .then_some(line_start)
+}
+
+fn wikidot_tail_container_close_depth(
+    source: &str,
+    element: &Element<'_>,
+    ctype: ContainerType,
+    after: usize,
+) -> usize {
+    let Element::Container(container) = element else {
+        return 0;
+    };
+    let own = usize::from(container.ctype() == ctype);
+    let inner = container
+        .elements()
+        .iter()
+        .rev()
+        .find_map(|child| {
+            wikidot_crossed_element_end(source, child, after)?;
+            Some(wikidot_tail_container_close_depth(
+                source, child, ctype, after,
+            ))
+        })
+        .unwrap_or(0);
+    own + inner
+}
+
+fn wikidot_tail_matching_container_close(
+    region: &str,
+    open_prefix: &str,
+    close_tag: &str,
+    initial_depth: usize,
+) -> Option<usize> {
+    let lower = region.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut depth = initial_depth;
+    let mut pos = 0usize;
+    while let Some(rel) = lower[pos..].find("[[") {
+        let start = pos + rel;
+        let rest = &lower[start..];
+        if rest.starts_with(close_tag) {
+            depth = depth.saturating_sub(1);
+            let end = start + close_tag.len();
+            if depth == 0 {
+                return Some(end);
+            }
+            pos = end;
+        } else if rest.starts_with(open_prefix)
+            && matches!(
+                bytes.get(start + open_prefix.len()),
+                Some(b']' | b' ' | b'\t' | b'\r' | b'\n' | b'_')
+            )
+        {
+            depth += 1;
+            pos = start + open_prefix.len();
+        } else {
+            pos = start + 2;
+        }
+    }
+    None
 }
 
 fn wikidot_tail_gap_region(
@@ -1128,6 +1188,7 @@ fn wikidot_tail_gap_region(
     previous: &Element<'_>,
     gap_start: usize,
     gap_end: usize,
+    after: usize,
 ) -> Option<(usize, &'static [u8])> {
     if gap_start > gap_end || gap_end > source.len() {
         return None;
@@ -1142,14 +1203,31 @@ fn wikidot_tail_gap_region(
                 return Some((gap_start, b""));
             }
             ContainerType::Div => {
-                let lower = region.to_ascii_lowercase();
-                let offset = lower.find("[[/div]]")?;
-                return Some((gap_start + offset + "[[/div]]".len(), b""));
+                let depth = wikidot_tail_container_close_depth(
+                    source,
+                    previous,
+                    ContainerType::Div,
+                    after,
+                );
+                let end = wikidot_tail_matching_container_close(
+                    region, "[[div", "[[/div]]", depth,
+                )?;
+                return Some((gap_start + end, b""));
             }
             ContainerType::Note => {
-                let lower = region.to_ascii_lowercase();
-                let offset = lower.find("[[/note]]")?;
-                return Some((gap_start + offset + "[[/note]]".len(), b""));
+                let depth = wikidot_tail_container_close_depth(
+                    source,
+                    previous,
+                    ContainerType::Note,
+                    after,
+                );
+                let end = wikidot_tail_matching_container_close(
+                    region,
+                    "[[note",
+                    "[[/note]]",
+                    depth,
+                )?;
+                return Some((gap_start + end, b""));
             }
             _ => {}
         }
@@ -1317,7 +1395,7 @@ fn wikidot_tail_gap_next_supported(element: &Element<'_>) -> bool {
 }
 
 fn wikidot_retune_crossed_tail_breaks(source: &str, tail: &mut Vec<Element<'_>>) {
-    let mut entries: Vec<(usize, usize, usize)> = Vec::new();
+    let mut entries: Vec<(usize, usize, usize, usize)> = Vec::new();
     let mut search_after = 0usize;
     for (index, element) in tail.iter().enumerate() {
         if element.is_whitespace()
@@ -1332,21 +1410,25 @@ fn wikidot_retune_crossed_tail_breaks(source: &str, tail: &mut Vec<Element<'_>>)
         let Some(end) = wikidot_crossed_element_end(source, element, search_after) else {
             return;
         };
-        entries.push((index, start, end));
-        search_after = start;
+        entries.push((index, start, end, search_after));
+        search_after = end.max(start);
     }
     let mut adjustments: Vec<(usize, usize, usize)> = Vec::new();
     for pair in entries.windows(2) {
-        let (first_index, _, first_end) = pair[0];
-        let (second_index, second_start, _) = pair[1];
+        let (first_index, _, first_end, first_after) = pair[0];
+        let (second_index, second_start, _, _) = pair[1];
         if !wikidot_tail_gap_previous_supported(&tail[first_index])
             || !wikidot_tail_gap_next_supported(&tail[second_index])
         {
             continue;
         }
-        let Some((effective_start, prefix)) =
-            wikidot_tail_gap_region(source, &tail[first_index], first_end, second_start)
-        else {
+        let Some((effective_start, prefix)) = wikidot_tail_gap_region(
+            source,
+            &tail[first_index],
+            first_end,
+            second_start,
+            first_after,
+        ) else {
             continue;
         };
         let next_is_blockquote = matches!(
@@ -6855,32 +6937,70 @@ mod deflist_span_tests {
         ));
         let para = paragraph(vec![Element::Text(Cow::Borrowed("x"))]);
         let text = Element::Text(Cow::Borrowed("x"));
-        assert_eq!(wikidot_tail_gap_region("abc", &text, 2, 1), None);
-        assert_eq!(wikidot_tail_gap_region("abc", &text, 0, 4), None);
+        assert_eq!(wikidot_tail_gap_region("abc", &text, 2, 1, 0), None);
+        assert_eq!(wikidot_tail_gap_region("abc", &text, 0, 4, 0), None);
         assert_eq!(
-            wikidot_tail_gap_region("a\nb", &quote, 0, 3),
+            wikidot_tail_gap_region("a\nb", &quote, 0, 3, 0),
             Some((2, &b"\n\n"[..]))
         );
         assert_eq!(
-            wikidot_tail_gap_region("ab", &quote, 0, 1),
+            wikidot_tail_gap_region("ab", &quote, 0, 1, 0),
             Some((0, &b""[..]))
         );
         assert_eq!(
-            wikidot_tail_gap_region("x\n[[/DIV]]y", &div, 0, 11),
+            wikidot_tail_gap_region("x\n[[/DIV]]y", &div, 0, 11, 0),
             Some((10, &b""[..]))
         );
-        assert_eq!(wikidot_tail_gap_region("x", &div, 0, 1), None);
+        assert_eq!(wikidot_tail_gap_region("x", &div, 0, 1, 0), None);
         assert_eq!(
-            wikidot_tail_gap_region("x\n[[/NOTE]]y", &note, 0, 12),
+            wikidot_tail_gap_region("x\n[[/NOTE]]y", &note, 0, 12, 0),
             Some((11, &b""[..]))
         );
-        assert_eq!(wikidot_tail_gap_region("x", &note, 0, 1), None);
+        assert_eq!(wikidot_tail_gap_region("x", &note, 0, 1, 0), None);
+        let nested_div =
+            div_container(vec![div_container(vec![Element::Text(Cow::Borrowed("x"))])]);
         assert_eq!(
-            wikidot_tail_gap_region("ab", &para, 0, 1),
+            wikidot_tail_gap_region(
+                "x[[div]]y[[/div]][[/div]][[b]][[/div]]z",
+                &nested_div,
+                1,
+                39,
+                0
+            ),
+            Some((38, &b""[..]))
+        );
+        assert_eq!(
+            wikidot_tail_gap_region("x[[/div]]z", &nested_div, 1, 10, 0),
+            None
+        );
+        let nested_note = Element::Container(crate::tree::Container::new(
+            ContainerType::Note,
+            vec![Element::Container(crate::tree::Container::new(
+                ContainerType::Note,
+                vec![Element::Text(Cow::Borrowed("x"))],
+                AttributeMap::new(),
+            ))],
+            AttributeMap::new(),
+        ));
+        assert_eq!(
+            wikidot_tail_gap_region("x[[/note]][[/note]]z", &nested_note, 1, 20, 0),
+            Some((19, &b""[..]))
+        );
+        assert_eq!(
+            wikidot_tail_container_close_depth(
+                "x",
+                &Element::Text(Cow::Borrowed("x")),
+                ContainerType::Div,
+                0
+            ),
+            0
+        );
+        assert_eq!(
+            wikidot_tail_gap_region("ab", &para, 0, 1, 0),
             Some((0, &b""[..]))
         );
         assert_eq!(
-            wikidot_tail_gap_region("ab", &text, 0, 1),
+            wikidot_tail_gap_region("ab", &text, 0, 1, 0),
             Some((0, &b""[..]))
         );
     }
@@ -7011,7 +7131,7 @@ mod deflist_span_tests {
                 AttributeMap::new(),
             )),
         ];
-        wikidot_retune_crossed_tail_breaks(&source, &mut tail);
+        wikidot_retune_crossed_tail_breaks(source, &mut tail);
         assert_eq!(tail.len(), 2);
         let mut tail = vec![
             Element::Container(crate::tree::Container::new(
@@ -7098,6 +7218,16 @@ mod deflist_span_tests {
             Element::Text(Cow::Borrowed(&source[0..1])),
             Element::Text(Cow::Borrowed(&source[6..7])),
             Element::Text(Cow::Borrowed(&source[12..13])),
+        ];
+        wikidot_retune_crossed_tail_breaks(source, &mut tail);
+        assert_eq!(tail.len(), 5);
+        assert!(matches!(tail[1], Element::LineBreak));
+        assert!(matches!(tail[3], Element::LineBreak));
+        let source = "dup\n\n _\ndup\ndup";
+        let mut tail = vec![
+            Element::Text(Cow::Owned("dup".to_string())),
+            Element::Text(Cow::Owned("dup".to_string())),
+            Element::Text(Cow::Owned("dup".to_string())),
         ];
         wikidot_retune_crossed_tail_breaks(source, &mut tail);
         assert_eq!(tail.len(), 5);

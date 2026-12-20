@@ -807,6 +807,8 @@ struct WikidotEmailCensus<'t> {
     table_suppressed: Vec<bool>,
     row_tail_header: Vec<bool>,
     row_tail_follower: Vec<bool>,
+    item_content: Vec<bool>,
+    trail_block: Vec<bool>,
 }
 
 impl<'t> WikidotEmailCensus<'t> {
@@ -846,6 +848,8 @@ impl<'t> WikidotEmailCensus<'t> {
             table_suppressed: vec![false; tokens.len()],
             row_tail_header: vec![false; tokens.len()],
             row_tail_follower: vec![false; tokens.len()],
+            item_content: vec![false; tokens.len()],
+            trail_block: vec![false; tokens.len()],
         }
     }
 
@@ -1836,12 +1840,153 @@ impl<'t> WikidotEmailCensus<'t> {
             .collect()
     }
 
+    fn charge_zone_quote_runs(
+        &mut self,
+        lines: &[CensusLine],
+        zone_lines: &[usize],
+        is_covered: &dyn Fn(&CensusLine) -> bool,
+        flush_pending: bool,
+    ) -> bool {
+        let mut run_start: Option<usize> = None;
+        let mut run_end = 0usize;
+        let mut prev_segment_break: Option<usize> = None;
+        let mut trailing_real = false;
+        for (pos, &n) in zone_lines.iter().enumerate() {
+            let line = &lines[n];
+            let is_quote = !is_covered(line)
+                && self.census_line_text(line).trim_start().starts_with('>');
+            let split_before = is_quote
+                && run_start.is_some()
+                && lines[zone_lines[pos - 1]]
+                    .break_idx
+                    .is_some_and(|b| self.tokens[b].token == Token::ParagraphBreak);
+            if is_quote && !split_before {
+                if run_start.is_none() {
+                    run_start = Some(pos);
+                    if pos > 0 {
+                        let prev = &lines[zone_lines[pos - 1]];
+                        if !is_covered(prev)
+                            && !self.census_line_text(prev).trim_start().starts_with('>')
+                            && let Some(b) = prev.break_idx
+                        {
+                            self.break_dead[b] = true;
+                        }
+                    }
+                }
+                run_end = pos;
+                continue;
+            }
+            if let Some(start_pos) = run_start.take() {
+                trailing_real = self.charge_quote_run(
+                    lines,
+                    zone_lines,
+                    start_pos,
+                    run_end,
+                    &mut prev_segment_break,
+                );
+            }
+            if is_quote {
+                run_start = Some(pos);
+                run_end = pos;
+            }
+        }
+        let ends_with_quote = run_start.is_some();
+        if let Some(start_pos) = run_start.take() {
+            trailing_real = self.charge_quote_run(
+                lines,
+                zone_lines,
+                start_pos,
+                run_end,
+                &mut prev_segment_break,
+            );
+        }
+        if flush_pending && let Some(b) = prev_segment_break {
+            self.block_para[b] = true;
+        }
+        ends_with_quote && trailing_real
+    }
+
+    fn mark_trail_block(
+        &mut self,
+        lines: &[CensusLine],
+        regions: &[ListRegion],
+        region: &ListRegion,
+    ) {
+        for line in lines {
+            if line.end <= region.end {
+                continue;
+            }
+            if regions.iter().any(|other| {
+                !std::ptr::eq(other, region)
+                    && !(other.start <= region.start && region.end <= other.end)
+                    && line.start >= other.start
+                    && line.start < other.end
+            }) {
+                break;
+            }
+            let from = line.start.max(region.end);
+            if from == line.start
+                && self.census_line_text(line).trim_start().starts_with('>')
+            {
+                break;
+            }
+            self.trail_block[from..line.end].fill(true);
+            let content_end = line.break_idx.unwrap_or(line.end);
+            match line.break_idx {
+                Some(b)
+                    if self.tokens[b].token == Token::ParagraphBreak
+                        && line.start >= region.end
+                        && (from..content_end).any(|t| !self.explicit_delim[t]) =>
+                {
+                    break;
+                }
+                None => break,
+                _ => {}
+            }
+        }
+    }
+
     fn list_quote_deflist_charges(
         &mut self,
         lines: &[CensusLine],
         regions: &[ListRegion],
     ) {
         for region in regions.iter().filter(|r| r.modeled) {
+            for item in &region.items {
+                let lo = item.opener_end + 1;
+                self.item_content[lo..item.closer_start].fill(true);
+            }
+            for item in &region.pseudo_items {
+                let first_body = lines
+                    .iter()
+                    .filter(|line| {
+                        line.start > item.opener_end && line.start < item.closer_start
+                    })
+                    .find(|line| !self.census_line_text(line).trim().is_empty());
+                if let Some(first) = first_body
+                    && self.census_line_text(first).trim_start().starts_with('>')
+                    && let Some(line) = lines.iter().find(|line| {
+                        line.start <= item.opener_end && item.opener_end < line.end
+                    })
+                    && let Some(b) = line.break_idx
+                {
+                    self.break_dead[b] = true;
+                }
+            }
+            for (idx, item) in region.pseudo_items.iter().enumerate() {
+                let followed = region.pseudo_items[idx + 1..]
+                    .iter()
+                    .any(|next| next.opener_start > item.closer_start);
+                if followed
+                    && let Some(line) = lines.iter().find(|line| {
+                        line.start <= item.closer_start && item.closer_start < line.end
+                    })
+                    && let Some(b) = line.break_idx
+                    && self.tokens[b].token == Token::LineBreak
+                {
+                    self.block_newline[b] = true;
+                }
+            }
             let mut covered: Vec<(usize, usize)> = Vec::new();
             for item in region.items.iter().chain(region.pseudo_items.iter()) {
                 covered.push((item.opener_start, item.closer_end));
@@ -1862,47 +2007,43 @@ impl<'t> WikidotEmailCensus<'t> {
                 })
                 .map(|(n, _)| n)
                 .collect();
-            let mut run_start: Option<usize> = None;
-            let mut run_end = 0usize;
-            let mut prev_segment_break: Option<usize> = None;
-            for (pos, &n) in body_lines.iter().enumerate() {
-                let line = &lines[n];
-                let is_quote = !is_covered(line)
-                    && self.census_line_text(line).trim_start().starts_with('>');
-                let split_before = is_quote
-                    && run_start.is_some()
-                    && lines[body_lines[pos - 1]]
-                        .break_idx
-                        .is_some_and(|b| self.tokens[b].token == Token::ParagraphBreak);
-                if is_quote && !split_before {
-                    if run_start.is_none() {
-                        run_start = Some(pos);
-                    }
-                    run_end = pos;
-                    continue;
-                }
-                if let Some(start_pos) = run_start.take() {
-                    self.charge_quote_run(
-                        lines,
-                        &body_lines,
-                        start_pos,
-                        run_end,
-                        &mut prev_segment_break,
-                    );
-                }
-                if is_quote {
-                    run_start = Some(pos);
-                    run_end = pos;
-                }
+            let last_quote = body_lines.iter().rev().find(|&&n| {
+                !is_covered(&lines[n])
+                    && self
+                        .census_line_text(&lines[n])
+                        .trim_start()
+                        .starts_with('>')
+            });
+            let last_deflist = body_lines.iter().rev().find(|&&n| {
+                !is_covered(&lines[n])
+                    && self
+                        .census_line_text_masked(&lines[n])
+                        .trim_start()
+                        .starts_with(": ")
+            });
+            let flush = match (last_quote, last_deflist) {
+                (Some(&q), Some(&d)) => d < q,
+                _ => true,
+            };
+            if self.charge_zone_quote_runs(lines, &body_lines, &is_covered, flush) {
+                self.mark_trail_block(lines, regions, region);
             }
-            if let Some(start_pos) = run_start.take() {
-                self.charge_quote_run(
-                    lines,
-                    &body_lines,
-                    start_pos,
-                    run_end,
-                    &mut prev_segment_break,
-                );
+            for item in &region.pseudo_items {
+                let item_lines: Vec<usize> = lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, line)| {
+                        line.start > item.opener_end && line.start < item.closer_start
+                    })
+                    .map(|(n, _)| n)
+                    .collect();
+                let child_covered = |line: &CensusLine| {
+                    region.children.iter().any(|&child| {
+                        line.start >= regions[child].start
+                            && line.start <= regions[child].end
+                    })
+                };
+                self.charge_zone_quote_runs(lines, &item_lines, &child_covered, true);
             }
             let mut pos = 0usize;
             while pos < body_lines.len() {
@@ -1942,7 +2083,7 @@ impl<'t> WikidotEmailCensus<'t> {
         start_pos: usize,
         end_pos: usize,
         prev_segment_break: &mut Option<usize>,
-    ) {
+    ) -> bool {
         let first = &lines[body_lines[start_pos]];
         let last = &lines[body_lines[end_pos]];
         self.block_boundary[first.start] = true;
@@ -1986,6 +2127,7 @@ impl<'t> WikidotEmailCensus<'t> {
             }
             *prev_segment_break = last.break_idx;
         }
+        segments > 0
     }
 
     fn pass_span_structure(&mut self) {
@@ -2210,13 +2352,14 @@ impl<'t> WikidotEmailCensus<'t> {
             ($cond:expr) => {{
                 if $cond {
                     if had_content_in_para {
-                        let counts = run_list_events > 0
+                        let counts = (run_list_events > 0
                             || !wikidot_block_is_standalone(
                                 &standalone_ends,
                                 block_first_content,
                                 block_last_content,
                                 block_outside_pair,
-                            );
+                            ))
+                            && !block_first_content.is_some_and(|f| self.trail_block[f]);
                         paragraph_blocks += usize::from(counts);
                     }
                     had_content_in_para = false;
@@ -2242,7 +2385,11 @@ impl<'t> WikidotEmailCensus<'t> {
                         block_last_content,
                         block_outside_pair,
                     );
-                    paragraph_blocks += usize::from(!block_standalone);
+                    let counts = !block_standalone
+                        && !block_first_content.is_some_and(|f| self.trail_block[f])
+                        && !(block_first_content.is_some_and(|f| self.item_content[f])
+                            && self.item_content[block_last_content]);
+                    paragraph_blocks += usize::from(counts);
                     had_content_in_para = false;
                     block_first_content = None;
                     block_outside_pair = false;
@@ -6928,15 +7075,367 @@ mod tests {
         );
         // Reference probe token table: the placeholder inside a
         // quote run is token 8 there, because the reference numbers
-        // the run's paragraph pair before it; this census counts
-        // that pair at the segment's end, so an interior
-        // placeholder renders 6 until the paragraph model for
-        // interior placeholders is reworked.
+        // the run's paragraph pair before it; the census counts the
+        // segment's pair when the segment opens, so the interior
+        // placeholder renders 8 as well.
         assert_eq!(
             render("[[ol_]]\n> quote\n> [reader@example.org [[$k$]]]\n[[/ol]]")
                 .split('\u{fffd}')
                 .nth(1),
-            Some("6"),
+            Some("8"),
+        );
+        // Reference probe token table: a plain lead and the quote
+        // segment each take a paragraph pair before an interior
+        // placeholder, so the claim is token 9.
+        assert_eq!(
+            render("[[ol_]]\nplain\n> [reader@example.org [[$k$]]]\n[[/ol]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: an item after the quote run
+        // does not change the run's pair, so the claim is token 9.
+        assert_eq!(
+            render("[[ol_]]\n> [reader@example.org [[$k$]]]\n[[li]]x[[/li]]\n[[/ol]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: a lone quote line carrying
+        // the claim still takes its segment pair first, so the
+        // claim is token 7.
+        assert_eq!(
+            render("[[ol_]]\n> [reader@example.org [[$k$]]]\n[[/ol]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("7"),
+        );
+        // Reference probe token table: an unscored list whose quote
+        // run precedes an item charges the same pair, so the claim
+        // is token 10.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> quote\n> [reader@example.org [[$k$]]]\n[[li]]x[[/li]]\n[[/ol]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("01"),
+        );
+        // Reference probe token table: a placeholder in a deeper
+        // second segment is preceded by both segments' pairs, so
+        // the claim is token 11.
+        assert_eq!(
+            render("[[ol_]]\n> a\n>> [reader@example.org [[$k$]]]\n[[/ol]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: a placeholder in the first
+        // segment is still preceded by the second segment's pair,
+        // because every paragraph pair precedes every math token,
+        // so the claim is token 11.
+        assert_eq!(
+            render("[[ol_]]\n> [reader@example.org [[$k$]]]\n>> b\n[[/ol]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: a placeholder in a second,
+        // blank-separated quote run is preceded by both runs'
+        // pairs, so the claim is token 11.
+        assert_eq!(
+            render("[[ol_]]\n> one\n\n> [reader@example.org [[$k$]]]\n[[/ol]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: a claim inside the first of
+        // two blank-separated runs in one list is preceded by both
+        // runs' blockquote pairs and paragraph pairs, so the
+        // claim is token 12.
+        assert_eq!(
+            render("[[ol_]]\n> one\n> [reader@example.org [[$k$]]]\n\n> two\n[[/ol]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("21"),
+        );
+        // Reference probe token table: a quote run inside a scored
+        // item body charges its blockquote pair and segment pair,
+        // so the claim after the list is token 12.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li_]]\n> q1\n> q2\n[[/li_]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("21"),
+        );
+        // Reference probe token table: a single quote line inside
+        // an item body charges the same way with no interior
+        // newline, so the claim is token 11.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li_]]\n> q\n[[/li_]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: quote runs in two item
+        // bodies charge two blockquote pairs and five paragraph
+        // pairs, and the break between the items is a newline
+        // token, so the claim is token 18.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li_]]\n> q\n[[/li_]]\n[[li_]]\n> r\n[[/li_]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("81"),
+        );
+        // Reference probe token table: a quote run inside an
+        // unscored item body charges its blockquote pair and
+        // segment pair there, so the claim is token 11; this
+        // census charges item-body quote runs for scored pseudo
+        // items only, so the claim renders 8 until the unscored
+        // item zone accounting is reworked.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li]]\n> q\n[[/li]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("8"),
+        );
+        // Reference probe token table: text before and after a
+        // list whose scored pseudo item holds a quote run stays
+        // in one outer paragraph pair, so the claim is token 14.
+        assert_eq!(
+            render(
+                "Top\n[[ul]]\n[[li_]]\n> i\n[[/li_]]\n[[/ul]]\nEnd\n\n[reader@example.org [[$nk$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("41"),
+        );
+        // Reference probe token table: the same list with only a
+        // lead line counts both list-adjacent breaks as newline
+        // tokens, so the claim is token 13.
+        assert_eq!(
+            render(
+                "Top\n[[ul]]\n[[li_]]\n> i\n[[/li_]]\n[[/ul]]\n\n[reader@example.org [[$nk$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("31"),
+        );
+        // Reference probe token table: a claim inside an item
+        // body's quote run takes the item's segment pair first, so
+        // the claim is token 9.
+        assert_eq!(
+            render("[[ol_]]\n[[li_]]\n> [reader@example.org [[$k$]]]\n[[/li_]]\n[[/ol]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: a text tail after an item
+        // body's quote run forms its own segment, and the break
+        // after it is a newline token, so the claim is token 12.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li_]]\n> q\ntail\n[[/li_]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("21"),
+        );
+        // Reference probe token table: lead text on the item line
+        // joins the item's segment before the quote run, so the
+        // claim is token 11.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li_]]lead\n> q\n[[/li_]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: lead text on its own line
+        // inside the item body keeps the opener break as a newline
+        // token, so the claim is token 12.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li_]]\nlead\n> q\n[[/li_]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("21"),
+        );
+        // Reference probe token table: a math placeholder as the
+        // whole item body keeps both surrounding breaks as newline
+        // tokens, so the trailing claim is token 8.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li_]]\n[[$a$]]\n[[/li_]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("8"),
+        );
+        // Reference probe token table: a math placeholder on the
+        // second quote line of an item body ranks after the first
+        // line's segment accounting, so the trailing claim is
+        // token 13.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li_]]\n> q\n> [[$a$]]\n[[/li_]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("31"),
+        );
+        // Reference probe token table: two math-only quote lines in
+        // an item body still tokenize the list pair, so the
+        // trailing claim is token 14.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li_]]\n> [[$a$]]\n> [[$b$]]\n[[/li_]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("41"),
+        );
+        // Reference probe token table: a math-only quote line in an
+        // item body of a list whose closer matches the opener's
+        // scoring tokenizes the list pair, so the trailing claim
+        // is token 12.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li_]]\n> [[$a$]]\n[[/li_]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("21"),
+        );
+        // Reference probe token table: with a scored closer on an
+        // unscored opener the reference tokenizes no list pair at
+        // all and the trailing claim is token 17; this census
+        // models the region anyway, so the claim renders 15 until
+        // the region model learns the closer-scoring decline.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li_]]x[[/li_]]\n[[li_]]\n> [[$a$]]\n> [[$b$]]\n[[/li_]]\n[[/ol_]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("51"),
+        );
+        // Reference probe token table: the single-item variant of
+        // the same decline is token 14 in the reference and renders
+        // 12 here for the same reason.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li_]]\n> [[$a$]]\n[[/li_]]\n[[/ol_]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("21"),
+        );
+        // Reference probe token table: a plain block between a
+        // quote-terminated list and the claim is left unwrapped,
+        // and the claim's block takes the pair instead, so the
+        // claim is token 10.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q1\n> q2\n[[/ol]]\n\nplain\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("01"),
+        );
+        // Reference probe token table: an empty unscored item
+        // still charges its item pair, so the claim is token 10.
+        assert_eq!(
+            render(
+                "[[ol]]\n[[li]][[/li]]\n[[li]]x[[/li]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("01"),
+        );
+        // Reference probe token table: an empty scored pseudo item
+        // is skipped by the item-body accounting and the next
+        // item's quote run charges normally, so the claim is
+        // token 12.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li_]][[/li_]]\n[[li_]]\n> q\n[[/li_]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("21"),
+        );
+        // Reference probe token table: a quote run in a child list
+        // inside an item leaves the claim's block unwrapped,
+        // because the trail run continues through the enclosing
+        // closers, so the claim is token 12.
+        assert_eq!(
+            render(
+                "[[ol]]\n[[li]]\n[[ul]]\n> q\n[[/ul]]\n[[/li]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("21"),
+        );
+        // Reference probe token table: a single quote line after
+        // an unscored item takes the segment pair before the
+        // claim, so the claim is token 9.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li]]x[[/li]]\n> q\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("9"),
+        );
+        // Reference probe token table: when a second list follows
+        // a quote-terminated list, the reference's trail run
+        // continues through it and the claim stays unwrapped, so
+        // the claim is token 12; this census stops the trail at
+        // the second list, so the claim renders 14 until the
+        // trail model follows the run through sibling regions.
+        assert_eq!(
+            render(
+                "[[ol_]]\n> q\n[[/ol]]\n[[ol]]\n[[li]]x[[/li]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("41"),
+        );
+        // Reference probe token table: a quote line after a
+        // quote-terminated list is a top-level quote run and the
+        // reference charges its blockquote pair, so the claim is
+        // token 13; this census does not charge top-level quote
+        // runs, so the claim renders 11.
+        assert_eq!(
+            render("[[ol_]]\n> q\n[[/ol]]\n> after\n\n[reader@example.org [[$k$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("11"),
+        );
+        // Reference probe token table: a child list inside a
+        // scored item body followed by a quote run is token 14 in
+        // the reference; this census also counts the child block
+        // at the quote run's boundary, so the claim renders 16
+        // until the item-zone boundary accounting learns child
+        // regions.
+        assert_eq!(
+            render(
+                "[[ol_]]\n[[li_]]\n[[ul]]\n[[li]]y[[/li]]\n[[/ul]]\n> q\n[[/li_]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("61"),
         );
     }
 

@@ -2619,19 +2619,20 @@ where
         match element {
             Element::Partial(PartialElement::TableRow(row)) => rows.push(row),
             Element::Text(text) if text.chars().all(|c| c.is_whitespace()) => {}
-            Element::Text(_) | Element::LineBreak => foster.push(element),
-            _ => return None,
+            _ => foster.push(element),
         }
     }
     while foster
         .first()
         .is_some_and(|element| matches!(element, Element::LineBreak))
+        && (foster.len() == 1 || matches!(foster[1], Element::Text(_)))
     {
         foster.remove(0);
     }
     while foster
         .last()
         .is_some_and(|element| matches!(element, Element::LineBreak))
+        && (foster.len() == 1 || matches!(foster[foster.len() - 2], Element::Text(_)))
     {
         foster.pop();
     }

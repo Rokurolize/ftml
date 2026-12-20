@@ -244,12 +244,12 @@ fn render_rows(
                         }
                         if layout.legacy() {
                             if table.table_type == TableType::Advanced {
-                                if !render_wikidot_advanced_cell_elements(ctx, elements)
-                                {
-                                    super::container::render_contents_dropping_final_break_newline(
-                                        ctx, elements,
-                                    );
-                                }
+                                let _ = (!render_wikidot_advanced_cell_elements(ctx, elements))
+                                    .then(|| {
+                                        super::container::render_contents_dropping_final_break_newline(
+                                            ctx, elements,
+                                        );
+                                    });
                             } else if pad
                                 || !render_wikidot_simple_cell_elements(ctx, elements)
                             {

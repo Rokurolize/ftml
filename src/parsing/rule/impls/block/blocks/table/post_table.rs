@@ -822,11 +822,10 @@ pub(super) fn trailing_gap_table_ejection(
             continue;
         }
         let post_tail_trimmed = post_tail.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
-        if !post_tail_trimmed.to_ascii_lowercase().ends_with("[[/row]]") {
-            continue;
-        }
-        if after_trimmed != post_tail_trimmed
-            && (after_trimmed.is_empty() || !post_tail_trimmed.starts_with(after_trimmed))
+        if !post_tail_trimmed.to_ascii_lowercase().ends_with("[[/row]]")
+            || (after_trimmed != post_tail_trimmed
+                && (after_trimmed.is_empty()
+                    || !post_tail_trimmed.starts_with(after_trimmed)))
         {
             continue;
         }
@@ -857,15 +856,9 @@ pub(super) fn push_ejection_post_text(
                 .map(|pos| (pos, closer.len()))
         })
         .min_by_key(|(pos, _)| *pos);
-    let Some((pos, closer_len)) = split else {
-        ejected.push(Element::Container(Container::new(
-            ContainerType::Paragraph,
-            vec![Element::Text(Cow::Owned(post_text))],
-            AttributeMap::new(),
-        )));
-        return;
-    };
-    let before = post_tail[..pos].trim_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let before = split.map_or(post_text.as_str(), |(pos, _)| {
+        post_tail[..pos].trim_matches(WIKIDOT_ROW_TRIM_CHARS)
+    });
     if !before.is_empty() {
         ejected.push(Element::Container(Container::new(
             ContainerType::Paragraph,
@@ -873,19 +866,22 @@ pub(super) fn push_ejection_post_text(
             AttributeMap::new(),
         )));
     }
-    let mut bare = &post_tail[pos + closer_len..];
-    loop {
-        let trimmed = bare.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
-        match strip_ascii_suffix_ignore_case(trimmed, "[[/row]]") {
-            Some(rest) => bare = rest,
-            None => {
-                bare = trimmed;
-                break;
-            }
-        }
-    }
+    let bare = split.map_or("", |(pos, closer_len)| {
+        strip_trailing_row_closers(&post_tail[pos + closer_len..])
+    });
     if !bare.is_empty() {
         ejected.push(Element::Text(Cow::Owned(bare.to_owned())));
+    }
+}
+
+fn strip_trailing_row_closers(text: &str) -> &str {
+    let mut rest = text;
+    loop {
+        let trimmed = rest.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
+        match strip_ascii_suffix_ignore_case(trimmed, "[[/row]]") {
+            Some(stripped) => rest = stripped,
+            None => return trimmed,
+        }
     }
 }
 

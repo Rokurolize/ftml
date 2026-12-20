@@ -1081,11 +1081,13 @@ pub(super) fn nested_table_surplus_closer_header(source: &str) -> Option<bool> {
                     strip_ascii_suffix_ignore_case(before, "[[/cell]]")
                         .map(|rest| (rest, false))
                 });
-            if let Some((before, is_header)) = stripped {
-                let before = before.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
-                if strip_ascii_suffix_ignore_case(before, "[[/row]]").is_some() {
-                    return Some(is_header);
-                }
+            let Some((before, is_header)) = stripped else {
+                cursor = close_pos + 1;
+                continue;
+            };
+            let before = before.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+            if strip_ascii_suffix_ignore_case(before, "[[/row]]").is_some() {
+                return Some(is_header);
             }
         }
         cursor = close_pos + 1;
@@ -1587,19 +1589,17 @@ fn demoted_row_split<'t>(
                     acc += fragment.len();
                     if idx < marker_idx || span_start < pos {
                         let take = (pos - span_start).min(fragment.len());
-                        if take > 0 {
-                            prefix.push(Element::Text(Cow::Owned(
-                                fragment[..take].to_owned(),
-                            )));
-                        }
+                        prefix.extend((take > 0).then(|| {
+                            Element::Text(Cow::Owned(fragment[..take].to_owned()))
+                        }));
                     }
                     if acc > content_start {
                         in_content = true;
                         let piece = &fragment[content_start.saturating_sub(span_start)..];
-                        if !piece.is_empty() {
-                            content_elements
-                                .push(Element::Text(Cow::Owned(piece.to_owned())));
-                        }
+                        content_elements.extend(
+                            (!piece.is_empty())
+                                .then(|| Element::Text(Cow::Owned(piece.to_owned()))),
+                        );
                     }
                 }
                 _ => {
@@ -1607,6 +1607,8 @@ fn demoted_row_split<'t>(
                         prefix.push(element.clone());
                     } else if in_content {
                         content_elements.push(element.clone());
+                    } else {
+                        return None;
                     }
                 }
             }

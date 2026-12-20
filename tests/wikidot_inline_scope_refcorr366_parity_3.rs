@@ -45,12 +45,12 @@ fn wikidot_refcorr366_inline_scope_parity_part3() {
         (
             "refcorr366-dz16",
             "[[>]]\n[[module Unknown]]\n[[/>]]\n@@@@\n@@@@\n@@@@\n\n[reader@example.org [[$als$]]]",
-            "<div style=\"text-align: right;\"><div class=\"error-block\">[[module <em>Unknown</em>]] No such module, please <a href=\"https://www.wikidot.com/doc:modules\" target=\"_blank\">check available modules</a> and fix this page.</div></div><br />\n<br />\n<br />\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�71�</span></p>",
+            "<div style=\"text-align: right;\"><div class=\"error-block\">[[module <em>Unknown</em>]] No such module, please <a href=\"https://www.wikidot.com/doc:modules\" target=\"_blank\">check available modules</a> and fix this page.</div></div><br />\n<br />\n<br />\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�61�</span></p>",
         ),
         (
             "refcorr366-dz17",
             "[[>]]\n[[module Unknown]]\n[[/>]]\n@@@@\n@@@@\n@@@@\n\n**A**\n\n[reader@example.org [[$als$]]]",
-            "<div style=\"text-align: right;\"><div class=\"error-block\">[[module <em>Unknown</em>]] No such module, please <a href=\"https://www.wikidot.com/doc:modules\" target=\"_blank\">check available modules</a> and fix this page.</div></div><br />\n<br />\n<br />\n<p><strong>A</strong></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�91�</span></p>",
+            "<div style=\"text-align: right;\"><div class=\"error-block\">[[module <em>Unknown</em>]] No such module, please <a href=\"https://www.wikidot.com/doc:modules\" target=\"_blank\">check available modules</a> and fix this page.</div></div><br />\n<br />\n<br />\n<p><strong>A</strong></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�81�</span></p>",
         ),
         (
             "refcorr366-ea01",

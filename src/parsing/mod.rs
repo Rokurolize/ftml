@@ -1221,7 +1221,6 @@ where
                     &mut elements,
                     tokenization.full_text().inner(),
                 );
-                absorb_wikidot_deflist_span_trailing_text(&mut elements, false);
                 drop_wikidot_deflist_span_trailing_break(
                     &mut elements,
                     tokenization.full_text().inner(),
@@ -1302,6 +1301,7 @@ where
                     &mut elements,
                     tokenization.full_text().inner(),
                 );
+                absorb_wikidot_deflist_span_trailing_text(&mut elements, false);
                 for footnote in &mut footnotes {
                     if inline_scope::scan_tree_features(footnote)
                         & inline_scope::TREE_FEAT_LIST

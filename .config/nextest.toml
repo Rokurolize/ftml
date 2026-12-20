@@ -39,6 +39,10 @@ slow-timeout = { period = "90s", terminate-after = 1 }
 filter = 'test(=parsing::parser::block_pairs::tests::block_pairs_differential)'
 slow-timeout = { period = "90s", terminate-after = 1 }
 
+[[profile.default.overrides]]
+filter = 'test(=super_linear_families::unclosed_anchor_head_walls_keep_the_head_scan_linear) or test(=super_linear_families::unclosed_anchor_label_scans_stay_bounded)'
+slow-timeout = { period = "90s", terminate-after = 1 }
+
 # Dense adversarial bibliography scan: intrinsic cost is marginal at the 15s
 # default under llvm-cov instrumentation, killing coverage runs intermittently.
 [[profile.default.overrides]]

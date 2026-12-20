@@ -1,0 +1,93 @@
+name: Scheduled workspace coverage (informational)
+
+on:
+  schedule:
+    - cron: "37 20 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  PROPTEST_DISABLE_FAILURE_PERSISTENCE: "1"
+
+concurrency:
+  group: scheduled-coverage-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  coverage:
+    name: Workspace coverage with the default nextest filter
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Record coverage job start
+        run: touch coverage-job-start.marker
+
+      - name: Run coverage report validator tests
+        run: python3 -m unittest scripts.validate_coverage_report_test
+
+      - name: Install the pinned Rust toolchain
+        id: toolchain
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component llvm-tools-preview --no-self-update
+          rustup default "$channel"
+          echo "channel=${channel}" >> "${GITHUB_OUTPUT}"
+          RUSTUP_TOOLCHAIN="${channel}" rustc -Vv
+
+      - name: Generate Cargo.lock for dependency cache keying
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.toolchain.outputs.channel }}
+        run: cargo generate-lockfile --quiet
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install mold, cargo-llvm-cov, and cargo-nextest
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+        with:
+          tool: mold,cargo-llvm-cov,cargo-nextest
+
+      - name: Generate workspace LCOV coverage report
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.toolchain.outputs.channel }}
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/llvm-cov-target
+        run: |
+          set -euo pipefail
+          eval "$(cargo llvm-cov show-env --sh)"
+          pooled="$(printf '%s' "${LLVM_PROFILE_FILE}" | sed -E 's/-%p-%[0-9]+m\.profraw$/-%8m.profraw/')"
+          test "${pooled}" != "${LLVM_PROFILE_FILE}"
+          export LLVM_PROFILE_FILE="${pooled}"
+          cargo llvm-cov clean --profraw-only
+          cargo nextest run --workspace --tests --no-fail-fast --status-level pass --color never 2>&1 | tee nextest.log
+          cargo llvm-cov report --workspace --lcov --output-path lcov.info
+
+      - name: Validate the workspace report and summarize the additional tests
+        run: |
+          set -euo pipefail
+          python3 scripts/validate_coverage_report.py --config scripts/coverage-report-lanes.json --repo-root . --job-start-file coverage-job-start.marker --json-out coverage-validation.json
+          grep -E 'PASS .*super_linear_families::' nextest.log > family-passes.txt
+          echo "Passed super_linear_families tests: $(wc -l < family-passes.txt)" >> "$GITHUB_STEP_SUMMARY"
+          git rev-parse HEAD > checkout-sha.txt
+
+      - name: Publish coverage evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: workspace-coverage-default-filter
+          path: |
+            checkout-sha.txt
+            nextest.log
+            family-passes.txt
+            lcov.info
+            coverage-validation.json
+          retention-days: 14
+          if-no-files-found: error

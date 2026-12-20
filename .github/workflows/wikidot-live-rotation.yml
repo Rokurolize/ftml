@@ -34,7 +34,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
-          version: "0.13.16"
+          version: "0.14.0"
 
       - name: Set up pinned Wikidot client
         shell: bash
@@ -43,7 +43,7 @@ jobs:
       - name: Install Wikijump differential dependencies
         shell: bash
         run: |
-          npx --yes pnpm@11.10.0 \
+          npx --yes pnpm@12.28.0 \
             --dir wikijump/install/local/wikidot-verification \
             install --frozen-lockfile
 

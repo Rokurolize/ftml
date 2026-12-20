@@ -646,6 +646,7 @@ fn wikidot_email_placeholder_indices(
     census.pass_comment();
     census.pass_math_block();
     census.pass_equation_reference();
+    census.pass_horiz();
     let (span_size_total, anchor_total) =
         parser.wikidot_email_pair_token_totals().unwrap_or_else(|| {
             #[cfg(test)]
@@ -670,11 +671,12 @@ struct WikidotEmailCensus<'t> {
     deleted: Vec<bool>,
     demoted_break: Vec<bool>,
     block_interior: Vec<bool>,
-    math_boundary: Vec<bool>,
+    block_boundary: Vec<bool>,
     standalone_pairs: Vec<(usize, usize)>,
     raw_total: usize,
     math_total: usize,
     eref_total: usize,
+    horiz_total: usize,
     span_size_total: usize,
     anchor_total: usize,
 }
@@ -687,11 +689,12 @@ impl<'t> WikidotEmailCensus<'t> {
             deleted: vec![false; tokens.len()],
             demoted_break: vec![false; tokens.len()],
             block_interior: vec![false; tokens.len()],
-            math_boundary: vec![false; tokens.len()],
+            block_boundary: vec![false; tokens.len()],
             standalone_pairs: Vec::new(),
             raw_total: 0,
             math_total: 0,
             eref_total: 0,
+            horiz_total: 0,
             span_size_total: 0,
             anchor_total: 0,
         }
@@ -807,10 +810,6 @@ impl<'t> WikidotEmailCensus<'t> {
                             if delim.name == "math" && open.is_some() {
                                 let body_start = open.take().unwrap();
                                 let start = open_start.take().unwrap();
-                                for k in body_start + 1..=delim.end {
-                                    self.block_interior[k] = true;
-                                }
-                                self.math_total += 1;
                                 spans.push((start, body_start, delim.end));
                             } else if depth > 0 {
                                 depth -= 1;
@@ -821,11 +820,19 @@ impl<'t> WikidotEmailCensus<'t> {
                 },
             }
         }
-        for &(start, open_end, close_end) in &spans {
-            if !self.math_block_at_line_start(start) {
+        let eligible: Vec<bool> = spans
+            .iter()
+            .map(|&(start, _, _)| self.math_block_at_line_start(start))
+            .collect();
+        for (index, &(start, open_end, close_end)) in spans.iter().enumerate() {
+            if !eligible[index] {
                 continue;
             }
-            self.math_boundary[start] = true;
+            self.math_total += 1;
+            for k in open_end + 1..=close_end {
+                self.block_interior[k] = true;
+            }
+            self.block_boundary[start] = true;
             for k in start..=open_end {
                 self.block_interior[k] = true;
             }
@@ -859,18 +866,10 @@ impl<'t> WikidotEmailCensus<'t> {
         let mut j = start;
         while j > 0 {
             j -= 1;
-            if tokens[j].token == Token::Whitespace {
+            if self.deleted[j] || tokens[j].token == Token::InputStart {
                 continue;
             }
-            if self.deleted[j]
-                && !matches!(tokens[j].token, Token::LineBreak | Token::ParagraphBreak)
-            {
-                continue;
-            }
-            return matches!(
-                tokens[j].token,
-                Token::LineBreak | Token::ParagraphBreak | Token::InputStart
-            );
+            return matches!(tokens[j].token, Token::LineBreak | Token::ParagraphBreak);
         }
         true
     }
@@ -917,6 +916,110 @@ impl<'t> WikidotEmailCensus<'t> {
                     }
                     _ => {}
                 },
+            }
+        }
+    }
+
+    fn pass_horiz(&mut self) {
+        let tokens = self.tokens;
+        let mut raw_state = 0u8;
+        let mut line: Vec<usize> = Vec::new();
+        let mut line_blocked = false;
+        let mut in_opaque = false;
+        let mut runs: Vec<Vec<usize>> = Vec::new();
+        let mut i = 0usize;
+        while i < tokens.len() {
+            let token = &tokens[i];
+            if self.block_boundary[i]
+                || (!self.deleted[i]
+                    && !self.block_interior[i]
+                    && matches!(token.token, Token::LineBreak | Token::ParagraphBreak))
+            {
+                if !line_blocked
+                    && raw_state == 0
+                    && line.iter().map(|&k| tokens[k].slice.len()).sum::<usize>() >= 4
+                {
+                    runs.push(std::mem::take(&mut line));
+                }
+                line.clear();
+                line_blocked = false;
+                in_opaque = false;
+                i += 1;
+                continue;
+            }
+            if self.deleted[i] {
+                i += 1;
+                continue;
+            }
+            if self.block_interior[i] {
+                line_blocked = true;
+                in_opaque = true;
+                i += 1;
+                continue;
+            }
+            if in_opaque {
+                line.clear();
+                line_blocked = false;
+                in_opaque = false;
+            }
+            match raw_state {
+                1 => {
+                    line_blocked = true;
+                    if token.token == Token::Raw {
+                        raw_state = 0;
+                    }
+                }
+                2 => {
+                    line_blocked = true;
+                    if token.token == Token::RightRaw {
+                        raw_state = 0;
+                    }
+                }
+                _ => match token.token {
+                    Token::Raw => {
+                        raw_state = 1;
+                        line_blocked = true;
+                    }
+                    Token::LeftRaw => {
+                        raw_state = 2;
+                        line_blocked = true;
+                    }
+                    _ => {
+                        if !token.slice.is_empty()
+                            && token.slice.bytes().all(|b| b == b'-')
+                        {
+                            line.push(i);
+                        } else if !token.slice.is_empty() {
+                            line_blocked = true;
+                        }
+                    }
+                },
+            }
+            i += 1;
+        }
+        if !line_blocked
+            && raw_state == 0
+            && line.iter().map(|&k| tokens[k].slice.len()).sum::<usize>() >= 4
+        {
+            runs.push(line);
+        }
+        for run in runs {
+            let start = run[0];
+            self.horiz_total += 1;
+            self.block_boundary[start] = true;
+            for k in run {
+                self.block_interior[k] = true;
+            }
+            let mut j = start;
+            while j > 0 {
+                j -= 1;
+                if self.deleted[j] || tokens[j].token == Token::Whitespace {
+                    continue;
+                }
+                if tokens[j].token == Token::LineBreak {
+                    self.deleted[j] = true;
+                }
+                break;
             }
         }
     }
@@ -1091,6 +1194,7 @@ impl<'t> WikidotEmailCensus<'t> {
         let raw_total = self.raw_total;
         let math_total = self.math_total;
         let eref_total = self.eref_total;
+        let horiz_total = self.horiz_total;
         let span_size_total = self.span_size_total;
         let anchor_total = self.anchor_total;
         let standalone_ends: std::collections::HashMap<usize, usize> =
@@ -1119,7 +1223,7 @@ impl<'t> WikidotEmailCensus<'t> {
                 i += 1;
                 continue;
             }
-            if self.math_boundary[i] {
+            if self.block_boundary[i] {
                 if had_content_in_para {
                     let block_standalone = wikidot_block_is_standalone(
                         &standalone_ends,
@@ -1442,6 +1546,7 @@ impl<'t> WikidotEmailCensus<'t> {
         let math_base = raw_total
             + math_total
             + eref_total
+            + horiz_total
             + table_total
             + span_size_total
             + anchor_total
@@ -1454,6 +1559,7 @@ impl<'t> WikidotEmailCensus<'t> {
                     raw_total
                         + math_total
                         + eref_total
+                        + horiz_total
                         + table_total
                         + span_size_total
                         + anchor_total
@@ -5248,6 +5354,44 @@ mod tests {
         assert_eq!(
             render("@@ [[eref 1]] @@\n\n[reader@example.org [[$a$]]]"),
             "<p><span style=\"white-space: pre-wrap;\">&#32;[[eref&#32;1]]&#32;</span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-t15-15 (live capture, 2026-12-20, page ID 1470365983): a math opener preceded by text on its line never forms a block, so the lines count as one plain paragraph; the claim is token 6.
+        assert_eq!(
+            render("pre [[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]"),
+            "<p>pre [[math]]<br />\nx<br />\n[[/math]]<br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-t15c-01 (live capture, 2026-12-20, page ID 1470366056): a comment and a space before the opener; the deleted comment leaves the space, which defeats the block anchor, so the claim is token 6.
+        assert_eq!(
+            render("[!-- c --] [[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]"),
+            "<p>[[math]]<br />\nx<br />\n[[/math]]<br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-t15b-04 (live capture, 2026-12-20, page ID 1470366051): a horizontal rule before a math block takes its own token after the Math token and forms no paragraph of its own; the claim is token 5. Only the counter is asserted: the main render serializes the rule as <hr> where live has <hr /> and a following newline, a separate serialization difference from the census count.
+        assert_eq!(
+            render("----\n[[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("5"),
+        );
+        // wpr-t3301 (live capture, 2026-12-20, page ID 1470366353): a horizontal rule after a text line still takes its own token and ends the text paragraph without a newline token; the claim is token 7. Only the counter is asserted, for the rule serialization difference above.
+        assert_eq!(
+            render("before\n----\n[[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("7"),
+        );
+        // wpr-t3302 (live capture, 2026-12-20, page ID 1470366354): a horizontal rule on the line after a math block takes the next token after the Math token; the claim is token 5. Only the counter is asserted, as above.
+        assert_eq!(
+            render("[[math]]\nx\n[[/math]]\n----\n[reader@example.org [[$a$]]]")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("5"),
+        );
+        // wpr-t3303 (live capture, 2026-12-20, page ID 1470366356): a horizontal rule after the claim still takes its token before the claim's in pass order, so the claim is token 4. Only the counter is asserted, as above.
+        assert_eq!(
+            render("[reader@example.org [[$a$]]]\n\n----")
+                .split('\u{fffd}')
+                .nth(1),
+            Some("4"),
         );
     }
 

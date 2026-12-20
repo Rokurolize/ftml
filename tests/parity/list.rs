@@ -4403,3 +4403,160 @@ fn wikidot_list_close_block_followers_decide_last_segment() {
         "<ul>\n<li>a\n<p>b</p>\n</li>\n</ul><ul>\n<li>item</li>\n</ul>"
     );
 }
+
+#[test]
+fn wikidot_email_placeholder_counter_explicit_list_blocks() {
+    let counter = |input: &str| {
+        let html = render_wikidot(input);
+        let marker = html.find("#\u{fffd}").expect("placeholder marker");
+        let rest = &html[marker + "#\u{fffd}".len()..];
+        let end = rest.find('\u{fffd}').expect("placeholder end");
+        rest[..end]
+            .chars()
+            .rev()
+            .collect::<String>()
+            .parse::<usize>()
+            .expect("placeholder counter")
+    };
+    let tail = "\n\n[reader@example.org [[$x$]]]";
+    let cases = [
+        (
+            "li_bq_def",
+            "[[div]]\n[[ul_]]\n[[li]]a\n> : t : v[[/li]]\n[[/ul]]\n[[/div]]",
+            17,
+        ),
+        (
+            "li_raw_def_table",
+            "[[table]]\n[[row]][[cell]]\n[[ul]]\n[[li]]s\n: k : v[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
+            18,
+        ),
+        (
+            "li_qdef_table",
+            "[[table]]\n[[row]][[cell]]\n[[ul]]\n[[li]]s\n> : k : v[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
+            21,
+        ),
+        (
+            "li_raw_def_multi_div",
+            "[[div]]\n[[ul_]]\n[[li]]s\n: k1 : v1\n: k2 : v2[[/li]]\n[[/ul]]\n[[/div]]",
+            20,
+        ),
+        (
+            "li_raw_def_nondef",
+            "[[ul]]\n[[li]]s\n: k : v\nplain[[/li]]\n[[/ul]]",
+            15,
+        ),
+        (
+            "li_qdef_multi_div",
+            "[[div]]\n[[ul_]]\n[[li]]s\n> : k1 : v1\n> : k2 : v2[[/li]]\n[[/ul]]\n[[/div]]",
+            21,
+        ),
+        (
+            "li_qdef_blank_div",
+            "[[div]]\n[[ul_]]\n[[li]]s\n> : k1 : v1\n> \n> : k2 : v2[[/li]]\n[[/ul]]\n[[/div]]",
+            21,
+        ),
+        (
+            "li_qdef_depth_div",
+            "[[div]]\n[[ul_]]\n[[li]]s\n> : k1 : v1\n>> : k2 : v2[[/li]]\n[[/ul]]\n[[/div]]",
+            25,
+        ),
+        (
+            "li_qdef_nondef",
+            "[[ul]]\n[[li]]s\n> : k1 : v1\n> plain[[/li]]\n[[/ul]]",
+            16,
+        ),
+        (
+            "li_qdef_para_div",
+            "[[div]]\n[[ul_]]\n[[li]]s\n> : k1 : v1\n\n> : k2 : v2[[/li]]\n[[/ul]]\n[[/div]]",
+            25,
+        ),
+        (
+            "li_qdef_lead_def_no",
+            "[[ul]]\n[[li]]\n: k : v[[/li]]\n[[/ul]]",
+            8,
+        ),
+        ("li_bq_lead", "[[ul]]\n[[li]]\n> q\n[[/li]]\n[[/ul]]", 12),
+        (
+            "li_bq_after_txt",
+            "A\n[[ul]]\n[[li]]x\n> q[[/li]]\n[[/ul]]",
+            11,
+        ),
+        (
+            "li_bq_parabreak",
+            "[[span]]left\n[[ol_]]\n[[li]]a\n> q\n\nb[[/li]]\n[[/ol]]\n[[/span]]",
+            17,
+        ),
+        (
+            "li_bq_nested_depth",
+            "[[ul]]\n[[li]]a\n> q1\n>> q2\n>> q3\n> q4[[/li]]\n[[/ul]]",
+            17,
+        ),
+        (
+            "li_bq_same_depth",
+            "[[ul]]\n[[li]]a\n> q1\n> q2[[/li]]\n[[/ul]]",
+            11,
+        ),
+        (
+            "li_bq_split_para",
+            "[[ul]]\n[[li]]a\n> q1\n\n> q2[[/li]]\n[[/ul]]",
+            14,
+        ),
+        ("li_bq_same_line_no", "[[ul]]\n[[li]]> q[[/li]]\n[[/ul]]", 8),
+        (
+            "li_span_ul",
+            "[[span]]a\n\n[[ul]]\n[[li]]b\n\nc[[/li]]\n[[/ul]]\n[[/span]]",
+            15,
+        ),
+        (
+            "li_span_sc_ol",
+            "[[span_]]\n[[ol_]][[li]]a\n\nb[[/li]][[/ol]]\n[[/span]]",
+            11,
+        ),
+        (
+            "li_size_ul",
+            "[[size 110%]]\n[[ol_]]\n[[li]]a\n> q[[/li]]\n[[/ol]]\n[[/size]]",
+            13,
+        ),
+        (
+            "li_native_in_span",
+            "Top\n[[span]]\n[[ul]]\n[[li]]\n**[[ul]]\n[[li]]\n* i\n[[/li]]\n[[/ul]]**\n[[/li]]\n[[/ul]]\n[[/span]]\nEnd",
+            23,
+        ),
+        ("li_empty_only", "[[ul]]\n[[li]]\n[[/li]]\n[[/ul]]", 8),
+        (
+            "li_raw_def_child_div",
+            "[[div]]\n[[ul_]]\n[[li]]a\n: k : v\n[[ol]]\n[[li]]b[[/li]]\n[[/ol]][[/li]]\n[[/ul]]\n[[/div]]",
+            20,
+        ),
+        (
+            "li_qdef_child_div",
+            "[[div]]\n[[ul_]]\n[[li]]a\n> : k : v\n[[ol]]\n[[li]]b[[/li]]\n[[/ol]][[/li]]\n[[/ul]]\n[[/div]]",
+            21,
+        ),
+        (
+            "li_qdef_blank_trail",
+            "[[ul]]\n[[li]]s\n> : k1 : v1\n> [[/li]]\n[[/ul]]",
+            16,
+        ),
+        (
+            "li_qdef_ml_term2",
+            "[[div]]\n[[ul_]]\n[[li]]s\n> : term\n> :  : def[[/li]]\n[[/ul]]\n[[/div]]",
+            18,
+        ),
+        (
+            "li_raw_def_ml_term2",
+            "[[div]]\n[[ul_]]\n[[li]]s\n: term\n:  : def[[/li]]\n[[/ul]]\n[[/div]]",
+            17,
+        ),
+        ("li_bq_nospace", "[[ul]]\n[[li]]a\n>q[[/li]]\n[[/ul]]", 6),
+        (
+            "li_bq_lead_two",
+            "[[ul]]\n[[li]]\n> q1\n> q2\n[[/li]]\n[[/ul]]",
+            13,
+        ),
+    ];
+    for (id, body, expected) in cases {
+        let input = format!("{body}{tail}");
+        assert_eq!(counter(&input), expected, "{id}");
+    }
+}

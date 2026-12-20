@@ -859,6 +859,13 @@ impl<'t> WikidotEmailCensus<'t> {
         self.raw_total = allocated;
     }
 
+    fn raw_span_contains(&self, at: usize) -> bool {
+        let idx = self.raw_spans.partition_point(|&(_, end)| end <= at);
+        self.raw_spans
+            .get(idx)
+            .is_some_and(|&(start, _)| at >= start)
+    }
+
     fn pass_comment(&mut self) {
         let tokens = self.tokens;
         let source = self.source;
@@ -1319,11 +1326,7 @@ impl<'t> WikidotEmailCensus<'t> {
                 matches!(token.token, Token::LineBreak | Token::ParagraphBreak);
             match raw_state {
                 1 => {
-                    if is_break
-                        && !self.raw_spans.iter().any(|&(span_start, span_end)| {
-                            token.span.start >= span_start && token.span.start < span_end
-                        })
-                    {
+                    if is_break && !self.raw_span_contains(token.span.start) {
                         raw_state = 0;
                     } else {
                         text.push_str(token.slice);
@@ -1511,7 +1514,13 @@ impl<'t> WikidotEmailCensus<'t> {
                 }
                 _ => match token.token {
                     Token::Raw => {
-                        raw_state = 1;
+                        if self
+                            .raw_spans
+                            .binary_search_by_key(&token.span.start, |&(start, _)| start)
+                            .is_ok()
+                        {
+                            raw_state = 1;
+                        }
                         continue;
                     }
                     Token::LeftRaw => {
@@ -1861,12 +1870,7 @@ impl<'t> WikidotEmailCensus<'t> {
         let base = self.tokens[line.start].span.start;
         text.char_indices()
             .map(|(off, ch)| {
-                let at = base + off;
-                if self
-                    .raw_spans
-                    .iter()
-                    .any(|&(start, end)| at >= start && at < end)
-                {
+                if self.raw_span_contains(base + off) {
                     '\u{1}'
                 } else {
                     ch
@@ -6916,6 +6920,26 @@ mod tests {
             .split('\u{fffd}')
             .nth(1),
             Some("81"),
+        );
+        // Reference probe token table: a second unclosed raw marker
+        // after a blank line stays literal, so the list closer after
+        // it still counts and the label newline of an earlier claim
+        // is token 5, exactly as in the control without raw markers.
+        assert_eq!(
+            render(
+                "[reader@example.org first\nsecond]\n[[ol_]]\n[[li]]one[[/li]]\n@@unclosed\n\n@@literal [[/ol]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("5"),
+        );
+        assert_eq!(
+            render(
+                "[reader@example.org first\nsecond]\n[[ol_]]\n[[li]]one[[/li]]\n[[/ol]]"
+            )
+            .split('\u{fffd}')
+            .nth(1),
+            Some("5"),
         );
     }
 

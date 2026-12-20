@@ -4879,31 +4879,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             return;
         }
         let lines = self.numbering_lines();
-        let (regions, block_ranges) = self.list_explicit_regions();
-        let has_non_inline_block =
-            block_ranges.iter().any(|(name, _, _)| {
-                !matches!(
-                    name.as_str(),
-                    "a" | "span"
-                        | "size"
-                        | "eref"
-                        | "color"
-                        | "div"
-                        | "note"
-                        | "collapsible"
-                        | "bibliography"
-                )
-            }) || self.tokens.iter().enumerate().any(|(i, token)| {
-                !self.deleted[i]
-                    && !self.block_interior[i]
-                    && !self.raw_span_contains(token.span.start)
-                    && token.token == Token::LeftBlock
-                    && wikidot_block_delimiter_parts(self.tokens, i, self.source)
-                        .is_none()
-            });
-        if has_non_inline_block {
-            return;
-        }
+        let (regions, _block_ranges) = self.list_explicit_regions();
         for r in 1..lines.len() {
             let row_start = self.tokens[lines[r].start].span.start;
             if WikidotListRowTail::at_row(self.source, row_start).is_some() {
@@ -5480,8 +5456,11 @@ impl<'t> WikidotTokenNumbering<'t> {
                                     upper,
                                     scored: delim.scored,
                                     in_block: blocks.iter().any(|(name, scored, _)| {
-                                        *scored
-                                            || !matches!(name.as_str(), "span" | "size")
+                                        !matches!(
+                                            name.as_str(),
+                                            "table" | "row" | "cell" | "hcell" | "hidden"
+                                        ) && (*scored
+                                            || !matches!(name.as_str(), "span" | "size"))
                                     }),
                                     modeled: false,
                                     parent,
@@ -6060,7 +6039,6 @@ impl<'t> WikidotTokenNumbering<'t> {
             if let Some(start) = active_start
                 && line_end > start
                 && !self.raw_span_contains(tokens[start].span.start)
-                && !self.in_explicit[start]
                 && !self.native_interior[start]
                 && !self.quote_interior[start]
             {

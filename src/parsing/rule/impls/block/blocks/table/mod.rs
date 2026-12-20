@@ -740,16 +740,20 @@ fn extract_table_rows<'r, 't>(
                             .expect(
                                 "trailing_gap_table_ejection verified Element::Table",
                             );
-                        resplice_demoted_row_cells(&mut table.rows);
+                        let respliced = resplice_demoted_row_cells(&mut table.rows);
                         let ejected =
                             post_table_ejected.as_deref_mut().expect("checked above");
                         ejected.push(Element::Table(table));
-                        if let Some(post_text) = ejection.post_text {
-                            ejected.push(Element::Container(Container::new(
-                                ContainerType::Paragraph,
-                                vec![Element::Text(Cow::Owned(post_text))],
-                                AttributeMap::new(),
-                            )));
+                        if respliced {
+                            if let Some(post_text) = ejection.post_text {
+                                push_ejection_post_text(
+                                    ejected,
+                                    &ejection.post_tail,
+                                    post_text,
+                                );
+                            }
+                        } else if ejection.post_text.is_some() {
+                            ejected.push(Element::Text(Cow::Owned(ejection.post_tail)));
                         }
                     } else if let Some(gap) = gap_source
                         && !parser.in_wikidot_advanced_table_cell_body()
@@ -2925,7 +2929,7 @@ fn parse_row<'r, 't>(
     let cell_spans = cell_spans_guard
         .map(TableSpanFrameGuard::finish)
         .unwrap_or_default();
-    let (mut cells, residuals, foster) = extract_table_cells(
+    let (mut cells, mut residuals, foster) = extract_table_cells(
         parser,
         parsed.elements,
         straddle_list_pending,
@@ -2949,8 +2953,16 @@ fn parse_row<'r, 't>(
     if cells.is_empty() && legacy {
         return Err(parser.make_err(ParseErrorKind::TableRowContainsNonCell));
     }
-    if borrowed_row_closer {
-        append_borrowed_table_row_closer(parser, &mut cells, &cell_spans, source_end);
+    if borrowed_row_closer
+        && let BorrowedRowCloserAppend::Pair(pair_cell_closer) =
+            append_borrowed_table_row_closer(parser, &mut cells, &cell_spans, source_end)
+        && let Some(pos) = residuals.iter().position(|residual| {
+            residual
+                .trim_matches(WIKIDOT_ROW_TRIM_CHARS)
+                .eq_ignore_ascii_case(&pair_cell_closer)
+        })
+    {
+        residuals.remove(pos);
     }
     let attributes = parsed.attributes;
     let errors = parsed.errors;
@@ -3179,6 +3191,15 @@ fn parse_cell_regular<'r, 't>(
     } else {
         None
     };
+    if legacy
+        && nested_stray_outer_closer.is_none()
+        && cell_elements
+            .iter()
+            .any(|element| matches!(element, Element::Table(_)))
+        && let Some(surplus_header) = nested_table_surplus_closer_header(source)
+    {
+        header = surplus_header;
+    }
     let borrowed_cell_closer = if legacy
         && borrowed_table_trailing_shape(&cell_elements)
         && find_table_opener_in_cell(source).is_some()
@@ -3310,6 +3331,15 @@ fn parse_cell_header<'r, 't>(
     } else {
         None
     };
+    if legacy
+        && nested_stray_outer_closer.is_none()
+        && cell_elements
+            .iter()
+            .any(|element| matches!(element, Element::Table(_)))
+        && let Some(surplus_header) = nested_table_surplus_closer_header(source)
+    {
+        header = surplus_header;
+    }
     if legacy {
         record_active_span(parser, TableSpanKind::Cell, (opener_start, source_end));
     }
@@ -3509,7 +3539,7 @@ fn parse_cell<'r, 't>(
             }
             relocate_nested_failed_table_cell_residual(&mut elements);
             lift_triple_nested_table_stray_closer(&mut elements);
-            if nested_stray_outer_closer.is_none() {
+            if nested_stray_outer_closer.is_none() && borrowed_cell_closer.is_none() {
                 repair_nested_table_foster_trailing_closers(&mut elements);
             }
             if let Some(outer_closer) = nested_stray_outer_closer {

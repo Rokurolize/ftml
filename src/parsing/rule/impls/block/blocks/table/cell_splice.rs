@@ -1039,6 +1039,88 @@ pub(super) fn consume_nested_table_stray_cell_closer<'t>(
     Some((stray_is_header, outer_closer))
 }
 
+fn mask_literal_spans(source: &str) -> Option<String> {
+    if !source.contains("@@") && !source.contains("@<") {
+        return None;
+    }
+    let bytes = source.as_bytes();
+    let mut masked = bytes.to_vec();
+    let mut cursor = 0usize;
+    while let Some(rel) = bytes[cursor..]
+        .windows(2)
+        .position(|window| window == b"@@")
+    {
+        let start = cursor + rel;
+        let content_start = start + 2;
+        let end = bytes[content_start..]
+            .windows(2)
+            .position(|window| window == b"@@")
+            .map_or(bytes.len(), |rel| content_start + rel + 2);
+        mask_span(&mut masked, start, end);
+        cursor = end;
+    }
+    let mut line_start = 0usize;
+    while line_start < bytes.len() {
+        let line_end = bytes[line_start..]
+            .iter()
+            .position(|byte| matches!(byte, b'\n' | 0x1f))
+            .map_or(bytes.len(), |rel| line_start + rel);
+        let mut cursor = line_start;
+        while let Some(rel) = bytes[cursor..line_end]
+            .windows(2)
+            .position(|window| window == b"@<")
+        {
+            let start = cursor + rel;
+            cursor = start + 2;
+            if let Some(close_rel) = bytes[cursor..line_end]
+                .windows(2)
+                .position(|window| window == b">@")
+            {
+                let end = cursor + close_rel + 2;
+                mask_span(&mut masked, start, end);
+                cursor = end;
+            }
+        }
+        line_start = line_end + 1;
+    }
+    Some(String::from_utf8(masked).expect("masking ASCII bytes preserves UTF-8"))
+}
+
+fn mask_span(masked: &mut [u8], start: usize, end: usize) {
+    for slot in &mut masked[start..end] {
+        if slot.is_ascii() {
+            *slot = b'x';
+        }
+    }
+}
+
+pub(super) fn nested_table_surplus_closer_header(source: &str) -> Option<bool> {
+    let masked = mask_literal_spans(source);
+    let source = masked.as_deref().unwrap_or(source);
+    let mut cursor = 0usize;
+    while let Some(rel) = find_ignore_ascii_case(&source[cursor..], "[[/table]]") {
+        let close_pos = cursor + rel;
+        if let Some(Some(is_header)) = surplus_closer_header_at(source, close_pos) {
+            return Some(is_header);
+        }
+        cursor = close_pos + 1;
+    }
+    None
+}
+
+fn surplus_closer_header_at(source: &str, close_pos: usize) -> Option<Option<bool>> {
+    let before = source[..close_pos].trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let before = strip_ascii_suffix_ignore_case(before, "[[/row]]")?;
+    let before = before.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let (before, is_header) = strip_ascii_suffix_ignore_case(before, "[[/hcell]]")
+        .map(|rest| (rest, true))
+        .or_else(|| {
+            strip_ascii_suffix_ignore_case(before, "[[/cell]]").map(|rest| (rest, false))
+        })?;
+    let before = before.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+    Some(strip_ascii_suffix_ignore_case(before, "[[/row]]").map(|_| is_header))
+}
+
 fn trailing_closer_pair_cut(text: &str) -> Option<(usize, String)> {
     const PAIR: &str = "[[/cell]][[/row]]";
 
@@ -1434,19 +1516,20 @@ pub(super) fn unwrap_cell_paragraph_before_dissolved_break(
     elements.insert(at, Element::LineBreak);
 }
 
-pub(super) fn resplice_demoted_row_cells<'t>(rows: &mut Vec<TableRow<'t>>) {
+pub(super) fn resplice_demoted_row_cells<'t>(rows: &mut Vec<TableRow<'t>>) -> bool {
+    let mut split_any = false;
     let mut idx = 0;
     while idx < rows.len() {
         if let Some(cell) = rows[idx].cells.last_mut()
             && let Some((prefix, header, content)) = demoted_row_split(cell)
         {
-            cell.elements = vec![Element::Text(Cow::Owned(prefix))];
+            cell.elements = prefix;
             let new_cell = TableCell {
                 header,
                 column_span: NonZeroU32::MIN,
                 align: None,
                 attributes: AttributeMap::new(),
-                elements: vec![Element::Text(Cow::Owned(content))],
+                elements: content,
             };
             rows.insert(
                 idx + 1,
@@ -1455,52 +1538,126 @@ pub(super) fn resplice_demoted_row_cells<'t>(rows: &mut Vec<TableRow<'t>>) {
                     cells: vec![new_cell],
                 },
             );
+            split_any = true;
         }
         idx += 1;
     }
+    split_any
 }
 
-fn demoted_row_split(cell: &TableCell<'_>) -> Option<(String, bool, String)> {
+fn demoted_row_opener_end(text: &str, after: usize) -> Option<usize> {
+    let rest = &text[after..];
+    if rest.starts_with("]]") {
+        return Some(after + 2);
+    }
+    if !rest.starts_with([' ', '\t']) {
+        return None;
+    }
+    let close = find_ignore_ascii_case(rest, "]]")?;
+    let attrs = &rest[..close];
+    if attrs.contains(['[', ']']) {
+        return None;
+    }
+    Some(after + close + 2)
+}
+
+fn demoted_row_split<'t>(
+    cell: &TableCell<'t>,
+) -> Option<(Vec<Element<'t>>, bool, Vec<Element<'t>>)> {
     let mut text = String::new();
     for element in &cell.elements {
-        let Element::Text(fragment) = element else {
-            return None;
-        };
-        text.push_str(fragment);
+        if let Element::Text(fragment) = element {
+            text.push_str(fragment);
+        }
     }
     let mut cursor = 0usize;
     while let Some(rel) = find_ignore_ascii_case(&text[cursor..], "[[row") {
         let pos = cursor + rel;
         let after = pos + "[[row".len();
-        if !text[after..].starts_with("]]") {
+        let Some(opener_end) = demoted_row_opener_end(&text, after) else {
             cursor = after;
             continue;
-        }
-        let prefix = &text[..pos];
-        if prefix.is_empty() {
-            return None;
-        }
-        let rest = text[after + 2..].trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
-        let (header, content) = if let Some(content) =
-            strip_ascii_prefix_ignore_case(rest, "[[cell]]")
-        {
-            (false, content)
-        } else if let Some(content) = strip_ascii_prefix_ignore_case(rest, "[[hcell]]") {
-            (true, content)
-        } else {
+        };
+        let rest = text[opener_end..].trim_start_matches(WIKIDOT_ROW_TRIM_CHARS);
+        let Some(content) = strip_ascii_prefix_ignore_case(rest, "[[cell]]")
+            .or_else(|| strip_ascii_prefix_ignore_case(rest, "[[hcell]]"))
+        else {
             cursor = after;
             continue;
         };
         if content.is_empty()
             || find_ignore_ascii_case(content, "[[/cell]]").is_some()
             || find_ignore_ascii_case(content, "[[/hcell]]").is_some()
-            || find_ignore_ascii_case(content, "[[/row]]").is_some()
         {
             return None;
         }
-        return Some((prefix.to_owned(), header, content.to_owned()));
+        let content_start = text.len() - content.len();
+        let mut marker_idx = None;
+        let mut text_index = 0usize;
+        for (idx, element) in cell.elements.iter().enumerate() {
+            if let Element::Text(fragment) = element {
+                if pos >= text_index && pos < text_index + fragment.len() {
+                    marker_idx = Some(idx);
+                    break;
+                }
+                text_index += fragment.len();
+            }
+        }
+        let marker_idx = marker_idx?;
+        let mut prefix: Vec<Element<'t>> = Vec::new();
+        let mut content_elements: Vec<Element<'t>> = Vec::new();
+        let mut acc = 0usize;
+        let mut in_content = false;
+        for (idx, element) in cell.elements.iter().enumerate() {
+            match element {
+                Element::Text(fragment) => {
+                    let span_start = acc;
+                    acc += fragment.len();
+                    if idx < marker_idx || span_start < pos {
+                        let take = (pos - span_start).min(fragment.len());
+                        prefix.extend((take > 0).then(|| {
+                            Element::Text(Cow::Owned(fragment[..take].to_owned()))
+                        }));
+                    }
+                    if acc > content_start {
+                        in_content = true;
+                        let piece = fragment
+                            .get(content_start.saturating_sub(span_start)..)
+                            .expect("split content start is a fragment boundary");
+                        content_elements.extend(
+                            (!piece.is_empty())
+                                .then(|| Element::Text(Cow::Owned(piece.to_owned()))),
+                        );
+                    }
+                }
+                _ => {
+                    if idx < marker_idx {
+                        prefix.push(element.clone());
+                    } else if in_content || acc >= content_start {
+                        content_elements.push(element.clone());
+                    } else {
+                        return None;
+                    }
+                }
+            }
+        }
+        debug_assert!(!content_elements.is_empty());
+        return Some((prefix, cell.header, content_elements));
     }
     None
+}
+
+fn borrowed_table_trailing_children(children: &[Element<'_>]) -> bool {
+    if children
+        .iter()
+        .all(|element| matches!(element, Element::Text(_)))
+    {
+        return true;
+    }
+    matches!(children.first(), Some(Element::LineBreak))
+        && children[1..]
+            .iter()
+            .all(|element| matches!(element, Element::Text(_)))
 }
 
 pub(super) fn borrowed_table_trailing_shape(elements: &[Element<'_>]) -> bool {
@@ -1515,10 +1672,7 @@ pub(super) fn borrowed_table_trailing_shape(elements: &[Element<'_>]) -> bool {
         [] => false,
         [Element::Container(container)] => {
             container.ctype() == ContainerType::Paragraph
-                && container
-                    .elements()
-                    .iter()
-                    .all(|element| matches!(element, Element::Text(_)))
+                && borrowed_table_trailing_children(container.elements())
         }
         _ => trailing
             .iter()
@@ -1550,12 +1704,42 @@ pub(super) fn append_borrowed_table_cell_closer<'t>(
     elements.push(Element::Text(Cow::Owned(closer.to_owned())));
 }
 
+pub(super) enum BorrowedRowCloserAppend {
+    NotAppended,
+    RowOnly,
+    Pair(String),
+}
+
 pub(super) fn append_borrowed_table_row_closer<'r, 't>(
     parser: &Parser<'r, 't>,
     cells: &mut [TableCell<'t>],
     cell_spans: &[(usize, usize)],
     row_source_end: usize,
-) {
+) -> BorrowedRowCloserAppend {
+    append_borrowed_table_row_closer_attempt(parser, cells, cell_spans, row_source_end)
+        .unwrap_or(BorrowedRowCloserAppend::NotAppended)
+}
+
+fn borrowed_pair_cell_closer(closer: &str) -> Option<Option<String>> {
+    if closer.eq_ignore_ascii_case("[[/row]]") {
+        return Some(None);
+    }
+    is_cell_row_closer_pair(closer).then(|| {
+        let cell_len = if strip_ascii_prefix_ignore_case(closer, "[[/hcell]]").is_some() {
+            "[[/hcell]]".len()
+        } else {
+            "[[/cell]]".len()
+        };
+        Some(closer[..cell_len].to_owned())
+    })
+}
+
+fn append_borrowed_table_row_closer_attempt<'r, 't>(
+    parser: &Parser<'r, 't>,
+    cells: &mut [TableCell<'t>],
+    cell_spans: &[(usize, usize)],
+    row_source_end: usize,
+) -> Option<BorrowedRowCloserAppend> {
     let &(_, cell_end) = cell_spans
         .last()
         .expect("borrowed row closer requires a completed cell span");
@@ -1565,9 +1749,7 @@ pub(super) fn append_borrowed_table_row_closer<'r, 't>(
         .get(cell_end..row_source_end)
         .expect("cell span within row source");
     let closer = between.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
-    if !closer.eq_ignore_ascii_case("[[/row]]") {
-        return;
-    }
+    let pair_cell_closer = borrowed_pair_cell_closer(closer)?;
     let cell = cells
         .last_mut()
         .expect("non-empty cells checked before borrowed row closer");
@@ -1577,9 +1759,16 @@ pub(super) fn append_borrowed_table_row_closer<'r, 't>(
             if strip_ascii_suffix_ignore_case(text, "[[/cell]]").is_some()
                 || strip_ascii_suffix_ignore_case(text, "[[/hcell]]").is_some()
     );
-    if !ends_with_cell_closer || !parser.take_wikidot_borrowed_table_row_closer() {
-        return;
+    if !ends_with_cell_closer
+        || parser.wikidot_borrowed_table_cell_closers_remaining() > 0
+        || !parser.take_wikidot_borrowed_table_row_closer()
+    {
+        return None;
     }
     cell.elements
         .push(Element::Text(Cow::Owned(closer.to_owned())));
+    Some(match pair_cell_closer {
+        Some(cell_part) => BorrowedRowCloserAppend::Pair(cell_part),
+        None => BorrowedRowCloserAppend::RowOnly,
+    })
 }

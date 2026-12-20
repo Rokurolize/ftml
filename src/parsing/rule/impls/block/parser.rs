@@ -4079,32 +4079,17 @@ where
                     Token::LeftBlockEnd => {
                         let mut probe = scan.clone();
                         let Ok(raw_name) = probe.get_end_block() else {
-                            if align_literal_closer == Some(pos) {
-                                let mut stepped = false;
-                                for _ in 0..8 {
-                                    let tok = scan.current().token;
-                                    if matches!(
-                                        tok,
-                                        Token::InputEnd
-                                            | Token::LineBreak
-                                            | Token::ParagraphBreak
-                                    ) {
-                                        break;
-                                    }
-                                    let was_right_block = tok == Token::RightBlock;
-                                    if scan.step().is_err() {
-                                        break;
-                                    }
-                                    stepped = true;
-                                    if was_right_block {
-                                        break;
-                                    }
-                                }
-                                if stepped {
-                                    continue;
+                            if align_literal_closer != Some(pos) {
+                                break;
+                            }
+                            for _ in 0..8 {
+                                let tok = scan.current().token;
+                                let _ = scan.step();
+                                if matches!(tok, Token::RightBlock | Token::RightLink) {
+                                    break;
                                 }
                             }
-                            break;
+                            continue;
                         };
                         let scored_close = raw_name.ends_with('_');
                         let name = raw_name.strip_suffix('_').unwrap_or(&raw_name);

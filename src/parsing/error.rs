@@ -65,6 +65,13 @@ impl ParseError {
         Range::clone(&self.span)
     }
 
+    #[must_use]
+    pub fn with_span(&self, span: Range<usize>) -> Self {
+        let mut error = self.clone();
+        error.span = span;
+        error
+    }
+
     #[inline]
     pub fn kind(&self) -> ParseErrorKind {
         self.kind

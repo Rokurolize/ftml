@@ -1712,6 +1712,15 @@ fn apply_post_item_list_passes<'r, 't>(
                 elements.pop();
             }
         }
+        for item in items.iter_mut() {
+            if let ListItem::Elements { elements, .. } = item
+                && elements.iter().any(|element| {
+                    matches!(element, Element::Table(table) if table.table_type == TableType::Simple)
+                })
+            {
+                wikidot_wrap_post_table_bracket_run(elements);
+            }
+        }
     }
 
     if wikidot
@@ -2151,6 +2160,552 @@ fn stamp_scored_list_bibliography_cross_segments<'t>(
     }
 }
 
+fn try_splice_pipe_row_after_crossed_table<'r, 't>(
+    parser: &mut ParserWrap<'_, 'r, 't>,
+    element: &mut Element<'t>,
+    errors: &mut Vec<ParseError>,
+    opener_start: usize,
+    list_end: usize,
+    list_type: ListType,
+) -> bool
+where
+    'r: 't,
+{
+    if !wikidot_crossed_table_tail_has_following_pipe_row(
+        parser.full_text().inner(),
+        opener_start,
+        list_end,
+        list_type,
+    ) {
+        return false;
+    }
+    if try_splice_pipe_follower_list_closed_tail(parser, element, errors) {
+        return true;
+    }
+    let mut spliced = false;
+    if let Element::List {
+        items,
+        wikidot_unclosed,
+        ..
+    } = element
+        && let Some(ListItem::Elements { elements, .. }) = items.last_mut()
+        && let Some(Element::Table(table)) = elements.last_mut()
+        && table.table_type == TableType::Simple
+        && !table.rows.is_empty()
+    {
+        let mut sub = (**parser).clone();
+        let _ = (sub.current().token == Token::LineBreak).then(|| sub.step());
+        crate::parsing::rule::impls::table::wikidot_consume_pipe_table_at_current(
+            &mut sub,
+        )
+        .into_iter()
+        .for_each(|(next_table, next_errors)| {
+            table.rows.last_mut().into_iter().for_each(|last_row| {
+                last_row.cells.push(crate::tree::TableCell {
+                    elements: Vec::new(),
+                    header: false,
+                    column_span: std::num::NonZeroU32::new(1).unwrap(),
+                    align: None,
+                    attributes: crate::tree::AttributeMap::new(),
+                });
+            });
+            let mut next_rows = next_table.rows.into_iter();
+            let mut first_cells = next_rows.next().map_or_else(Vec::new, |row| row.cells);
+            table
+                .rows
+                .last_mut()
+                .into_iter()
+                .for_each(|last_row| last_row.cells.append(&mut first_cells));
+            table.rows.extend(next_rows);
+            *wikidot_unclosed = true;
+            errors.extend(next_errors);
+            parser.update(&sub);
+            parser.record_wikidot_post_list_follower_wrap(false);
+            spliced = true;
+        });
+    }
+    let _ = spliced;
+    false
+}
+
+struct CrossedPipeFollowerListTail {
+    row_line_end: usize,
+    native_start: usize,
+    closer_start: usize,
+    closer_end: usize,
+}
+
+fn scan_bracket_tag(text: &str, start: usize) -> Option<(usize, bool, &str)> {
+    let rest = text.get(start..)?;
+    if !rest.starts_with("[[") {
+        return None;
+    }
+    let close = rest[2..].find("]]")? + 2;
+    let content = &rest[2..close];
+    if content.contains('\n') {
+        return None;
+    }
+    let trimmed = content.trim_start_matches([' ', '\t']);
+    let (closing, after_slash) = match trimmed.strip_prefix('/') {
+        Some(stripped) => (true, stripped),
+        None => (false, trimmed),
+    };
+    let word = after_slash.split_whitespace().next()?;
+    let name = word.trim_end_matches('_');
+    Some((start + close + 2, closing, name))
+}
+
+fn balanced_list_close_in(text: &str, from: usize, name: &str) -> Option<(usize, usize)> {
+    let mut depth = 1usize;
+    let mut index = from;
+    let bytes = text.as_bytes();
+    while index + 1 < text.len() {
+        if bytes[index] == b'[' && bytes[index + 1] == b'[' {
+            match scan_bracket_tag(text, index) {
+                Some((tag_end, closing, tag_name)) => {
+                    if tag_name.eq_ignore_ascii_case(name) {
+                        if closing {
+                            depth -= 1;
+                            if depth == 0 {
+                                return Some((index, tag_end));
+                            }
+                        } else {
+                            depth += 1;
+                        }
+                    }
+                    index = tag_end;
+                    continue;
+                }
+                None => {
+                    index += 2;
+                    continue;
+                }
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+fn crossed_pipe_follower_list_tail(
+    source: &str,
+    row_start: usize,
+) -> Option<CrossedPipeFollowerListTail> {
+    let mut line_start = row_start;
+    let row_line_end = loop {
+        let line_end = source[line_start..]
+            .find('\n')
+            .map_or(source.len(), |offset| line_start + offset);
+        let line = source[line_start..line_end].trim_end_matches('\r');
+        if line_start == row_start {
+            if !line.starts_with("||") {
+                return None;
+            }
+        } else if line.trim_start_matches([' ', '\t']).starts_with("||") {
+            return None;
+        }
+        if line.trim_end().ends_with("||") {
+            break line_end;
+        }
+        if line_end == source.len() {
+            return None;
+        }
+        line_start = line_end + 1;
+    };
+    let row_text = &source[row_start..row_line_end];
+    let mut index = 0usize;
+    let (opener_end, opener_name) = loop {
+        let rel = row_text[index..].find("[[")? + index;
+        match scan_bracket_tag(row_text, rel) {
+            Some((tag_end, closing, name)) => {
+                if !closing
+                    && (name.eq_ignore_ascii_case("ul")
+                        || name.eq_ignore_ascii_case("ol"))
+                    && balanced_list_close_in(row_text, tag_end, name).is_none()
+                {
+                    break (tag_end, name);
+                }
+                index = tag_end.max(rel + 2);
+            }
+            None => {
+                index = rel + 2;
+            }
+        }
+    };
+    let (closer_start, closer_end) =
+        balanced_list_close_in(source, row_start + opener_end, opener_name)?;
+    let closer_line_start = source[..closer_start]
+        .rfind('\n')
+        .map_or(0, |offset| offset + 1);
+    let native_start = row_line_end + 1;
+    let mut line_start = native_start;
+    while line_start <= closer_line_start {
+        let line_end = source[line_start..]
+            .find('\n')
+            .map_or(source.len(), |offset| line_start + offset);
+        let line = source[line_start..line_end].trim_end_matches('\r');
+        let trimmed = line.trim_start_matches([' ', '\t']);
+        if !(trimmed.starts_with("* ") || trimmed.starts_with("# ")) {
+            return None;
+        }
+        if line_start == closer_line_start {
+            break;
+        }
+        line_start = line_end + 1;
+    }
+    let closer_line_end = source[closer_start..]
+        .find('\n')
+        .map_or(source.len(), |offset| closer_start + offset);
+    if !source[closer_end..closer_line_end]
+        .bytes()
+        .all(|byte| matches!(byte, b' ' | b'\t' | b'\r'))
+    {
+        return None;
+    }
+    Some(CrossedPipeFollowerListTail {
+        row_line_end,
+        native_start,
+        closer_start,
+        closer_end,
+    })
+}
+
+fn try_splice_pipe_follower_list_closed_tail<'r, 't>(
+    parser: &mut ParserWrap<'_, 'r, 't>,
+    element: &mut Element<'t>,
+    errors: &mut Vec<ParseError>,
+) -> bool
+where
+    'r: 't,
+{
+    let Element::List { items, .. } = element else {
+        return false;
+    };
+    let Some(ListItem::Elements { elements, .. }) = items.last_mut() else {
+        return false;
+    };
+    let Some(Element::Table(table)) = elements.last_mut() else {
+        return false;
+    };
+    if table.table_type != TableType::Simple || table.rows.is_empty() {
+        return false;
+    }
+
+    let mut sub = (**parser).clone();
+    let _ = (sub.current().token == Token::LineBreak).then(|| sub.step());
+    if sub.current().token != Token::TableColumn {
+        return false;
+    }
+    let row_start = sub.current().span.start;
+    let source = parser.full_text().inner();
+    let Some(shape) = crossed_pipe_follower_list_tail(source, row_start) else {
+        return false;
+    };
+    let tokenization = crate::tokenize(source);
+    let tokens = tokenization.tokens();
+    let is_column = |token: &crate::parsing::ExtractedToken<'t>| {
+        matches!(
+            token.token,
+            Token::TableColumn
+                | Token::TableColumnTitle
+                | Token::TableColumnCenter
+                | Token::TableColumnRight
+        )
+    };
+    let insert_at = tokens
+        .iter()
+        .rposition(|token| {
+            is_column(token)
+                && token.span.start >= row_start
+                && token.span.end <= shape.row_line_end
+        })
+        .map_or(row_start, |trailing| tokens[trailing].span.start);
+    let pieces = (insert_at > row_start).then(|| {
+        crossed_follower_candidate_pieces(
+            source,
+            parser.page_info(),
+            parser.settings(),
+            row_start,
+            insert_at,
+            &source[shape.closer_start..shape.closer_end],
+            shape.native_start,
+            shape.closer_start,
+            shape.closer_end,
+        )
+    });
+    let Some((next_table, next_errors, native_list, fragment_errors)): Option<(
+        crate::tree::Table<'t>,
+        Vec<ParseError>,
+        Element<'t>,
+        Vec<ParseError>,
+    )> = pieces.flatten() else {
+        return false;
+    };
+
+    {
+        table.rows.last_mut().into_iter().for_each(|last_row| {
+            last_row.cells.push(crate::tree::TableCell {
+                elements: Vec::new(),
+                header: false,
+                column_span: std::num::NonZeroU32::new(1).unwrap(),
+                align: None,
+                attributes: crate::tree::AttributeMap::new(),
+            });
+        });
+        let mut next_rows = next_table.rows.into_iter();
+        let mut first_cells = next_rows.next().map_or_else(Vec::new, |row| row.cells);
+        table
+            .rows
+            .last_mut()
+            .into_iter()
+            .for_each(|last_row| last_row.cells.append(&mut first_cells));
+        table.rows.extend(next_rows);
+    }
+    elements.push(native_list);
+    errors.extend(next_errors);
+    errors.extend(fragment_errors);
+    loop {
+        if sub.current().span.start >= shape.closer_end
+            || sub.current().token == Token::InputEnd
+            || sub.step().is_err()
+        {
+            break;
+        }
+    }
+    if sub.current().token == Token::LineBreak {
+        let _ = sub.step();
+    }
+    parser.update(&sub);
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn crossed_follower_candidate_pieces<'p>(
+    source: &str,
+    page_info: &crate::data::PageInfo<'p>,
+    settings: &crate::settings::WikitextSettings,
+    row_start: usize,
+    insert_at: usize,
+    closer_text: &str,
+    native_start: usize,
+    closer_start: usize,
+    closer_end: usize,
+) -> Option<(
+    crate::tree::Table<'static>,
+    Vec<ParseError>,
+    Element<'static>,
+    Vec<ParseError>,
+)> {
+    let shift = closer_text.len();
+    let mut synthetic = String::with_capacity(source.len() + shift);
+    synthetic.push_str(&source[..insert_at]);
+    synthetic.push_str(closer_text);
+    synthetic.push_str(&source[insert_at..]);
+    let tokenization = crate::tokenize(&synthetic);
+    let tokens = tokenization.tokens();
+    let is_column = |token: &crate::parsing::ExtractedToken<'_>| {
+        matches!(
+            token.token,
+            Token::TableColumn
+                | Token::TableColumnTitle
+                | Token::TableColumnCenter
+                | Token::TableColumnRight
+        )
+    };
+    let row_index = tokens
+        .iter()
+        .position(|token| token.span.start == row_start && is_column(token))?;
+    let trailing_index = tokens
+        .iter()
+        .position(|token| is_column(token) && token.span.start == insert_at + shift)?;
+    if trailing_index <= row_index {
+        return None;
+    }
+    let input_end = tokens.last().cloned()?;
+    debug_assert_eq!(input_end.token, Token::InputEnd);
+
+    let mut row_tokens: Vec<crate::parsing::ExtractedToken<'_>> =
+        tokens[..trailing_index].to_vec();
+    row_tokens.push(tokens[trailing_index].clone());
+    row_tokens.extend(
+        tokens
+            .get(trailing_index + 1)
+            .filter(|token| token.token == Token::LineBreak)
+            .cloned(),
+    );
+    row_tokens.push(input_end.clone());
+    let row_tokenization = tokenization.with_tokens(row_tokens);
+    let mut row_parser =
+        crate::parsing::parser::Parser::new(&row_tokenization, page_info, settings);
+    for _ in 0..row_index {
+        row_parser.step().ok()?;
+    }
+    if row_parser.current().span.start != row_start
+        || row_parser.current().token != Token::TableColumn
+    {
+        return None;
+    }
+    let (next_table, next_errors) =
+        crate::parsing::rule::impls::table::wikidot_consume_pipe_table_at_current(
+            &mut row_parser,
+        )
+        .filter(|(table, _)| !table.rows.is_empty())?;
+
+    let shifted_native_start = native_start + shift;
+    let native_index = tokens
+        .iter()
+        .position(|token| token.span.start >= shifted_native_start)?;
+    let real_closer_index = tokens.iter().position(|token| {
+        token.span.start == closer_start + shift && token.token == Token::LeftBlockEnd
+    })?;
+    if native_index >= real_closer_index
+        || real_closer_index + 2 >= tokens.len()
+        || tokens[real_closer_index + 2].token != Token::RightBlock
+        || tokens[real_closer_index + 2].span.end != closer_end + shift
+    {
+        return None;
+    }
+    let mut native_tokens: Vec<crate::parsing::ExtractedToken<'_>> =
+        tokens[..real_closer_index].to_vec();
+    native_tokens.push(input_end);
+    let native_tokenization = tokenization.with_tokens(native_tokens);
+    let mut native_parser =
+        crate::parsing::parser::Parser::new(&native_tokenization, page_info, settings);
+    for _ in 0..native_index {
+        native_parser.step().ok()?;
+    }
+    if native_parser.current().span.start != shifted_native_start
+        || !native_parser.start_of_line()
+        || !matches!(
+            native_parser.current().token,
+            Token::BulletItem | Token::NumberedItem
+        )
+    {
+        return None;
+    }
+    let success = crate::parsing::rule::impls::list::RULE_LIST
+        .try_consume(&mut native_parser)
+        .ok()?;
+    let fragment_errors = success.errors;
+    let mut fragment: Vec<Element<'static>> = success
+        .item
+        .into_iter()
+        .map(|element| element.to_owned())
+        .collect();
+    let first_kept = fragment
+        .iter()
+        .position(|element| {
+            !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        })
+        .unwrap_or(fragment.len());
+    fragment.drain(..first_kept);
+    let last_kept = fragment
+        .iter()
+        .rposition(|element| {
+            !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        })
+        .map_or(0, |index| index + 1);
+    fragment.truncate(last_kept);
+    let native_list =
+        <[Element<'static>; 1]>::try_from(fragment)
+            .ok()
+            .and_then(|[element]| {
+                matches!(element, Element::List { .. }).then_some(element)
+            })?;
+    let remap_errors = |errors: Vec<ParseError>| -> Vec<ParseError> {
+        errors
+            .iter()
+            .map(|error| {
+                let span = error.span();
+                let start = if span.start < insert_at {
+                    span.start
+                } else if span.start < insert_at + shift {
+                    closer_start
+                } else {
+                    span.start - shift
+                };
+                let end = if span.end <= insert_at {
+                    span.end
+                } else if span.end <= insert_at + shift {
+                    closer_end
+                } else {
+                    span.end - shift
+                };
+                error.with_span(start..end)
+            })
+            .collect()
+    };
+    let mut candidate_table = next_table.to_owned();
+    for row in candidate_table.rows.iter_mut() {
+        for cell in row.cells.iter_mut() {
+            trim_wikidot_break_edge_spaces(&mut cell.elements);
+        }
+    }
+    Some((
+        candidate_table,
+        remap_errors(next_errors),
+        native_list,
+        remap_errors(fragment_errors),
+    ))
+}
+
+fn trim_wikidot_break_edge_spaces(elements: &mut Vec<Element<'static>>) {
+    let mut index = 1;
+    while index < elements.len() {
+        let edge_space = matches!(
+            &elements[index],
+            Element::Text(text)
+                if !text.is_empty()
+                    && text.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
+        );
+        if edge_space
+            && matches!(
+                elements[index - 1],
+                Element::LineBreak | Element::LineBreaks(_)
+            )
+        {
+            elements.remove(index);
+        } else {
+            index += 1;
+        }
+    }
+    for element in elements.iter_mut() {
+        match element {
+            Element::Container(container) => {
+                trim_wikidot_break_edge_spaces(container.elements_mut());
+            }
+            Element::List { .. } => trim_wikidot_list_break_edge_spaces(element),
+            _ => {}
+        }
+    }
+}
+
+fn trim_wikidot_list_break_edge_spaces(element: &mut Element<'static>) {
+    let Element::List { items, .. } = element else {
+        return;
+    };
+    let generic = items.iter().any(|item| match item {
+        ListItem::Elements { attributes, .. } => attributes
+            .get()
+            .get("style")
+            .is_some_and(|style| style.starts_with("list-style: none")),
+        ListItem::SubList { .. } => false,
+    });
+    if !generic {
+        return;
+    }
+    for item in items.iter_mut() {
+        match item {
+            ListItem::Elements { elements, .. } => {
+                trim_wikidot_break_edge_spaces(elements);
+            }
+            ListItem::SubList { element } => {
+                trim_wikidot_list_break_edge_spaces(element);
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn try_rejoin_following_native_list<'r, 't>(
     parser: &mut ParserWrap<'_, 'r, 't>,
@@ -2267,6 +2822,7 @@ fn emit_explicit_list_result<'r, 't>(
     b5_escaped: Option<Vec<Element<'t>>>,
     escape_tail: Option<Vec<Element<'t>>>,
     scored_trailing_space_blank: bool,
+    crossed_splice_terminated: bool,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let wikidot = ctx.wikidot;
     let nested = ctx.nested;
@@ -2395,6 +2951,7 @@ fn emit_explicit_list_result<'r, 't>(
         && !content_after_list
         && !parser.pending_note_list_closer()
         && !parser.wikidot_cross_list_terminated_body()
+        && !crossed_splice_terminated
     {
         maybe_stamp_post_list_blank_gap(parser, &mut element, list_end);
         let mut output = never_close_prefix_output;
@@ -3009,6 +3566,19 @@ pub(super) fn parse_list_block_impl<'r, 't>(
             }
         }
     }
+    let crossed_splice_terminated = wikidot
+        && !nested
+        && !flag_score
+        && !parser.in_footnote()
+        && !parser.in_wikidot_advanced_table_cell_body()
+        && try_splice_pipe_row_after_crossed_table(
+            parser,
+            &mut element,
+            &mut collected.errors,
+            opener_start,
+            list_end,
+            list_type,
+        );
     emit_explicit_list_result(
         parser,
         &ctx,
@@ -3024,6 +3594,7 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         b5_escaped,
         escape_tail,
         scored_trailing_space_blank,
+        crossed_splice_terminated,
     )
 }
 
@@ -3683,6 +4254,36 @@ fn wrap_wikidot_crossed_table_li_close<'t>(elements: &mut Vec<Element<'t>>) {
         .count();
     tail.drain(..leading_breaks);
     push_wikidot_mid_list_paragraph(elements, &mut tail);
+}
+
+pub(super) fn wikidot_wrap_post_table_bracket_run<'t>(elements: &mut Vec<Element<'t>>) {
+    let table_index = elements
+        .iter()
+        .rposition(|element| {
+            matches!(element, Element::Table(table) if table.table_type == TableType::Simple)
+        })
+        .unwrap_or(elements.len());
+    let start = table_index + 1;
+    if start >= elements.len() {
+        return;
+    }
+    if !elements[start..]
+        .iter()
+        .all(|element| element.paragraph_safe())
+    {
+        return;
+    }
+    if let Some(Element::Text(head)) = elements.get(start)
+        && head.starts_with("[[")
+        && !post_table_run_is_pair_span(elements, start)
+    {
+        let run: Vec<Element<'t>> = elements.drain(start..).collect();
+        elements.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            run,
+            AttributeMap::new(),
+        )));
+    }
 }
 
 pub(super) fn push_literal_list_item<'t>(
@@ -8332,4 +8933,407 @@ pub(super) fn multi_formation_escaped_tail<'t>(
     }
     flush(&mut pending, &mut hoists, text_seen, &mut out);
     out
+}
+
+#[cfg(test)]
+mod crossed_pipe_follower_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::parser::Parser;
+    use crate::parsing::parser_wrap::ParserWrap;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::AcceptsPartial;
+
+    const ROUND20: &str = "[[ul]][[li]]0[[/li]][[li]]text\n|| h ||[[/li]][[/ul]]\n|| a [[ul]] b ||\n* || c ||\n* d [[/ul]]\n";
+
+    fn settings() -> WikitextSettings {
+        WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+    }
+
+    #[test]
+    fn scan_bracket_tag_contract() {
+        assert_eq!(scan_bracket_tag("xy", 0), None);
+        assert_eq!(scan_bracket_tag("[[\n]]", 0), None);
+        assert_eq!(scan_bracket_tag("[[ul]]", 0), Some((6, false, "ul")));
+        assert_eq!(scan_bracket_tag("[[/ul]]", 0), Some((7, true, "ul")));
+        assert_eq!(scan_bracket_tag("[[ul_]]", 0), Some((7, false, "ul")));
+        assert_eq!(
+            scan_bracket_tag("[[ul class=x]]", 0),
+            Some((14, false, "ul"))
+        );
+    }
+
+    #[test]
+    fn balanced_list_close_contract() {
+        assert_eq!(
+            balanced_list_close_in(
+                "[[ul]] [[div]]x[[/div]] [[ul]] [[/ul]] [[/ul]]",
+                6,
+                "ul"
+            ),
+            Some((39, 46)),
+        );
+        assert_eq!(
+            balanced_list_close_in("[[ul]] [[\n]] [[/ul]]", 6, "ul"),
+            Some((13, 20)),
+        );
+        assert_eq!(balanced_list_close_in("[[ul]] x", 6, "ul"), None);
+    }
+
+    #[test]
+    fn tail_shape_round20() {
+        let row_start = ROUND20.find("|| a ").unwrap();
+        let shape = crossed_pipe_follower_list_tail(ROUND20, row_start).unwrap();
+        assert_eq!(shape.row_line_end, ROUND20.find("\n* || c ||").unwrap());
+        assert_eq!(shape.native_start, ROUND20.find("* || c ||").unwrap());
+        assert_eq!(shape.closer_start, ROUND20.rfind("[[/ul]]").unwrap());
+        assert_eq!(shape.closer_end, shape.closer_start + 7);
+    }
+
+    #[test]
+    fn tail_shape_declines() {
+        assert!(crossed_pipe_follower_list_tail("hello\n", 0).is_none());
+        assert!(crossed_pipe_follower_list_tail("|| a [[ b ||", 0).is_none());
+        let prose = ROUND20.replace("* || c ||", "prose line");
+        let row_start = prose.find("|| a ").unwrap();
+        assert!(crossed_pipe_follower_list_tail(&prose, row_start).is_none());
+        let after = ROUND20.replace("* d [[/ul]]\n", "* d [[/ul]] x\n");
+        let row_start = after.find("|| a ").unwrap();
+        assert!(crossed_pipe_follower_list_tail(&after, row_start).is_none());
+    }
+
+    const ROUND25_I: &str = "[[ul]][[li]]0[[/li]][[li]]text\n|| h ||[[/li]][[/ul]]\n|| a [[ul]] b _\n _ ||\n* || c ||\n* d[[/ul]]\n";
+
+    #[test]
+    fn tail_shape_two_line_row() {
+        let row_start = ROUND25_I.find("|| a ").unwrap();
+        let shape = crossed_pipe_follower_list_tail(ROUND25_I, row_start).unwrap();
+        assert_eq!(shape.row_line_end, ROUND25_I.find("\n* || c ||").unwrap());
+        assert_eq!(shape.native_start, ROUND25_I.find("* || c ||").unwrap());
+        assert_eq!(shape.closer_start, ROUND25_I.rfind("[[/ul]]").unwrap());
+        assert_eq!(shape.closer_end, shape.closer_start + 7);
+    }
+
+    #[test]
+    fn tail_shape_two_line_declines() {
+        let new_row = ROUND25_I.replace(" _ ||\n", "|| x ||\n");
+        let row_start = new_row.find("|| a ").unwrap();
+        assert!(crossed_pipe_follower_list_tail(&new_row, row_start).is_none());
+        let unclosed = "|| a [[ul]] b _\n _ x";
+        assert!(crossed_pipe_follower_list_tail(unclosed, 0).is_none());
+    }
+
+    fn generic_item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        let mut attributes = AttributeMap::new();
+        attributes.insert("style", cow!("list-style: none"));
+        ListItem::Elements {
+            attributes,
+            elements,
+        }
+    }
+
+    fn bullet_list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
+    #[test]
+    fn break_edge_space_trim() {
+        let mut elements = vec![
+            Element::Text(cow!("b")),
+            Element::LineBreak,
+            Element::Text(cow!(" ")),
+            Element::Text(cow!("_")),
+            Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+            Element::Text(cow!("\t")),
+            Element::Text(cow!("x")),
+            Element::LineBreak,
+            Element::Text(cow!("")),
+            Element::Text(cow!("y")),
+        ];
+        trim_wikidot_break_edge_spaces(&mut elements);
+        assert_eq!(
+            elements,
+            vec![
+                Element::Text(cow!("b")),
+                Element::LineBreak,
+                Element::Text(cow!("_")),
+                Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+                Element::Text(cow!("x")),
+                Element::LineBreak,
+                Element::Text(cow!("")),
+                Element::Text(cow!("y")),
+            ],
+        );
+    }
+
+    #[test]
+    fn break_edge_space_trim_containers_and_lists() {
+        let container = crate::tree::Container::new(
+            crate::tree::ContainerType::Paragraph,
+            vec![
+                Element::Text(cow!("a")),
+                Element::LineBreak,
+                Element::Text(cow!(" ")),
+                Element::Text(cow!("b")),
+            ],
+            AttributeMap::new(),
+        );
+        let mut elements = vec![Element::Container(container)];
+        trim_wikidot_break_edge_spaces(&mut elements);
+        let expected = vec![Element::Container(crate::tree::Container::new(
+            crate::tree::ContainerType::Paragraph,
+            vec![
+                Element::Text(cow!("a")),
+                Element::LineBreak,
+                Element::Text(cow!("b")),
+            ],
+            AttributeMap::new(),
+        ))];
+        assert_eq!(elements, expected);
+        let mut not_a_list = Element::Text(cow!("x"));
+        trim_wikidot_list_break_edge_spaces(&mut not_a_list);
+        assert_eq!(not_a_list, Element::Text(cow!("x")));
+        let plain_item = |elements: Vec<Element<'static>>| ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements,
+        };
+        let spaced = || {
+            vec![
+                Element::Text(cow!("a")),
+                Element::LineBreak,
+                Element::Text(cow!(" ")),
+                Element::Text(cow!("b")),
+            ]
+        };
+        let mut plain = bullet_list(vec![plain_item(spaced())]);
+        trim_wikidot_list_break_edge_spaces(&mut plain);
+        assert_eq!(plain, bullet_list(vec![plain_item(spaced())]));
+        let nested = bullet_list(vec![generic_item(vec![
+            Element::Text(cow!("n")),
+            Element::LineBreak,
+            Element::Text(cow!(" ")),
+            Element::Text(cow!("m")),
+        ])]);
+        let mut generic = bullet_list(vec![
+            ListItem::SubList {
+                element: Box::new(nested),
+            },
+            generic_item(vec![
+                Element::Text(cow!("b")),
+                Element::LineBreak,
+                Element::Text(cow!(" ")),
+                Element::Text(cow!("_")),
+            ]),
+        ]);
+        trim_wikidot_list_break_edge_spaces(&mut generic);
+        let expected_nested = bullet_list(vec![generic_item(vec![
+            Element::Text(cow!("n")),
+            Element::LineBreak,
+            Element::Text(cow!("m")),
+        ])]);
+        let expected_generic = bullet_list(vec![
+            ListItem::SubList {
+                element: Box::new(expected_nested),
+            },
+            generic_item(vec![
+                Element::Text(cow!("b")),
+                Element::LineBreak,
+                Element::Text(cow!("_")),
+            ]),
+        ]);
+        assert_eq!(generic, expected_generic);
+    }
+
+    #[test]
+    fn tail_shape_variants() {
+        let spaced = ROUND20.replace("* d [[/ul]]\n", "* d [[/ul]]  \n");
+        let row_start = spaced.find("|| a ").unwrap();
+        assert!(crossed_pipe_follower_list_tail(&spaced, row_start).is_some());
+        let ordered = "[[ol]][[li]]0[[/li]][[li]]text\n|| h ||[[/li]][[/ol]]\n|| a [[ol]] b ||\n* || c ||\n* d [[/ol]]\n";
+        let row_start = ordered.find("|| a ").unwrap();
+        assert!(crossed_pipe_follower_list_tail(ordered, row_start).is_some());
+        let tagged = ROUND20.replace("|| a [[ul]] b ||", "|| a [[q]]z[[/q]] [[ul]] b ||");
+        let row_start = tagged.find("|| a ").unwrap();
+        assert!(crossed_pipe_follower_list_tail(&tagged, row_start).is_some());
+    }
+
+    type PiecesOutcome = (usize, Vec<(usize, usize)>, Vec<(usize, usize)>);
+
+    fn pieces(
+        source: &str,
+        row_start: usize,
+        insert_at: usize,
+        closer_text: &str,
+        native_start: usize,
+        closer_start: usize,
+        closer_end: usize,
+    ) -> Option<PiecesOutcome> {
+        let page_info = PageInfo::dummy();
+        let settings = settings();
+        crossed_follower_candidate_pieces(
+            source,
+            &page_info,
+            &settings,
+            row_start,
+            insert_at,
+            closer_text,
+            native_start,
+            closer_start,
+            closer_end,
+        )
+        .map(|(table, next_errors, _list, fragment_errors)| {
+            (
+                table.rows.len(),
+                next_errors
+                    .iter()
+                    .map(|error| (error.span().start, error.span().end))
+                    .collect(),
+                fragment_errors
+                    .iter()
+                    .map(|error| (error.span().start, error.span().end))
+                    .collect(),
+            )
+        })
+    }
+
+    fn round20_args(source: &str) -> (usize, usize, usize, usize, usize) {
+        let row_start = source.find("|| a ").unwrap();
+        let row_line_end = source[row_start..].find('\n').unwrap() + row_start;
+        let insert_at = source[row_start..row_line_end].rfind("||").unwrap() + row_start;
+        let native_start =
+            source[row_line_end + 1..].find("* ").unwrap() + row_line_end + 1;
+        let closer_start = source.rfind("[[/").unwrap();
+        let closer_end = source[closer_start..].find("]]").unwrap() + closer_start + 2;
+        (row_start, insert_at, native_start, closer_start, closer_end)
+    }
+
+    #[test]
+    fn pieces_round20() {
+        let (r, i, n, cs, ce) = round20_args(ROUND20);
+        let (rows, _next, mut frag) =
+            pieces(ROUND20, r, i, "[[/ul]]", n, cs, ce).unwrap();
+        assert_eq!(rows, 1);
+        frag.sort_unstable();
+        assert_eq!(frag, vec![(72, 74), (72, 74), (77, 79), (77, 79)]);
+    }
+
+    #[test]
+    fn pieces_remap_arms() {
+        let g5 = ROUND20.replace("|| a [[ul]] b ||", "|| a [[ul]] [[div]] b ||");
+        let (r, i, n, cs, ce) = round20_args(&g5);
+        let (_rows, mut next, _frag) = pieces(&g5, r, i, "[[/ul]]", n, cs, ce).unwrap();
+        next.sort_unstable();
+        assert_eq!(next, vec![(65, 67), (70, 72), (73, 74)]);
+        let g6 = ROUND20.replace("|| a [[ul]] b ||", "|| a [[div]] b ||");
+        let (r, i, n, cs, ce) = round20_args(&g6);
+        let (_rows, mut next, _frag) = pieces(&g6, r, i, "[[/ul]]", n, cs, ce).unwrap();
+        next.sort_unstable();
+        assert_eq!(next, vec![(58, 60), (63, 65), (66, 67), (85, 92), (85, 92)]);
+    }
+
+    #[test]
+    fn pieces_declines() {
+        let (r, i, n, cs, ce) = round20_args(ROUND20);
+        let early = ROUND20.find("|| h").unwrap();
+        assert!(pieces(ROUND20, r, early, "", n, cs, ce).is_none());
+        assert!(pieces(ROUND20, r, i, "[[/ul]]", cs, cs, ce).is_none());
+        assert!(pieces(ROUND20, r, i, "[[/ul]]", n + 1, cs, ce).is_none());
+        assert!(pieces("||~ a || b ||\n", 0, 6, "[[/ul]]", 0, 0, 0).is_none());
+    }
+
+    fn list_element(last: Element<'static>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items: vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![last],
+            }],
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    fn table_element(table_type: TableType, rows: usize) -> Element<'static> {
+        list_element(Element::Table(crate::tree::Table {
+            table_type,
+            attributes: AttributeMap::new(),
+            rows: (0..rows)
+                .map(|_| crate::tree::TableRow {
+                    attributes: AttributeMap::new(),
+                    cells: Vec::new(),
+                })
+                .collect(),
+        }))
+    }
+
+    fn fallback(source: &'static str, at: usize, element: &mut Element<'static>) -> bool {
+        let page_info: &'static PageInfo<'static> =
+            Box::leak(Box::new(PageInfo::dummy()));
+        let settings: &'static WikitextSettings = Box::leak(Box::new(settings()));
+        let tokenization: &'static crate::Tokenization<'static> =
+            Box::leak(Box::new(crate::tokenize(source)));
+        let mut parser = Parser::new(tokenization, page_info, settings);
+        while parser.current().span.start < at
+            && parser.current().token != Token::InputEnd
+        {
+            let _ = parser.step();
+        }
+        let mut wrap = ParserWrap::new(&mut parser, AcceptsPartial::ListItem);
+        let mut errors = Vec::new();
+        try_splice_pipe_follower_list_closed_tail(&mut wrap, element, &mut errors)
+    }
+
+    #[test]
+    fn fallback_declines() {
+        let mut el = Element::LineBreak;
+        assert!(!fallback("x", 0, &mut el));
+        let mut el = Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items: vec![ListItem::SubList {
+                element: Box::new(Element::LineBreak),
+            }],
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        };
+        assert!(!fallback("x", 0, &mut el));
+        let mut el = list_element(Element::LineBreak);
+        assert!(!fallback("x", 0, &mut el));
+        let mut el = table_element(TableType::Advanced, 1);
+        assert!(!fallback("x", 0, &mut el));
+        let mut el = table_element(TableType::Simple, 0);
+        assert!(!fallback("x", 0, &mut el));
+        let mut el = table_element(TableType::Simple, 1);
+        assert!(!fallback(ROUND20, 0, &mut el));
+        let code_closer = "[[ul]][[li]]0[[/li]][[li]]text\n|| h ||[[/li]][[/ul]]\n|| a [[ul]] b ||\n* || c ||\n* d [[code]]\n[[/ul]]\n[[/code]]\n";
+        let at = code_closer.find("|| a ").unwrap();
+        let mut el = table_element(TableType::Simple, 1);
+        assert!(!fallback(code_closer, at, &mut el));
+        let tagged: &'static str = Box::leak(
+            ROUND20
+                .replace("|| a [[ul]] b ||", "|| a [[q]]z[[/q]] [[ul]] b ||")
+                .into_boxed_str(),
+        );
+        let at = tagged.find("|| a ").unwrap();
+        let mut el = table_element(TableType::Simple, 1);
+        assert!(!fallback(tagged, at, &mut el));
+    }
+
+    #[test]
+    fn fallback_splices_round20() {
+        let at = ROUND20.find("|| a ").unwrap();
+        let mut el = table_element(TableType::Simple, 1);
+        assert!(fallback(ROUND20, at, &mut el));
+    }
 }

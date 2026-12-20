@@ -1152,6 +1152,22 @@ fn wikidot_pipe_table_scored_anchor_swallow(
     })
 }
 
+pub(crate) fn wikidot_consume_pipe_table_at_current<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<(Table<'t>, Vec<ParseError>)>
+where
+    'r: 't,
+{
+    let success = (parser.current().token == Token::TableColumn)
+        .then(|| try_consume_inner_with(parser, true).ok())
+        .flatten();
+    let (elements, errors, _) = success?.into();
+    match elements {
+        Elements::Single(Element::Table(table)) => Some((table, errors)),
+        _ => None,
+    }
+}
+
 fn finish_simple_table<'r, 't>(
     rows: Vec<TableRow<'t>>,
     errors: Vec<ParseError>,
@@ -1600,6 +1616,9 @@ fn wikidot_mid_list_table_swallow_target(
     if !next_word.eq_ignore_ascii_case("li") {
         return None;
     }
+    if allow_missing_li_close && raw_next_word.len() > next_word.len() {
+        return None;
+    }
     if has_li_close
         && had_nl_before_li_close
         && enclosing_lists_closed == 0
@@ -1951,14 +1970,17 @@ fn wikidot_row_tail_list_close_action(
             .get(first_pipe + 2..pipe)
             .is_some_and(|cell| !cell.trim().is_empty())
         && before[pipe + 2..].trim_matches([' ', '\t']).is_empty();
-    valid_row_tail.then(|| {
-        let after = &source[close_end..];
-        if after.starts_with("\n||") || after.starts_with("\r\n||") {
-            WikidotRowTailListCloseAction::JoinRows
-        } else {
-            WikidotRowTailListCloseAction::Ignore
-        }
-    })
+    let after = &source[close_end..];
+    valid_row_tail
+        .then(|| {
+            if after.starts_with("\n||") || after.starts_with("\r\n||") {
+                wikidot_current_explicit_list_is_scored(parser)
+                    .then_some(WikidotRowTailListCloseAction::JoinRows)
+            } else {
+                Some(WikidotRowTailListCloseAction::Ignore)
+            }
+        })
+        .flatten()
 }
 
 fn take_simple_row_line_suffix<'r, 't>(
@@ -3983,6 +4005,42 @@ fn try_consume_inner_with<'r, 't>(
                     }
 
                     (Token::Whitespace, Some(Token::Underscore))
+                        if parser.settings().layout.legacy()
+                            && parser.look_ahead(1).is_some_and(|token| {
+                                token.token == Token::ParagraphBreak
+                            }) =>
+                    {
+                        rollback_discarded_cell_scopes(
+                            parser,
+                            &elements,
+                            &mut span_open_heads,
+                            &mut size_open_heads,
+                            &mut anchor_open_heads,
+                        );
+                        elements.clear();
+                        if cells.is_empty() {
+                            let empty_cell_start = TableCellStart {
+                                align: None,
+                                header: false,
+                                column_span: NonZeroU32::new(1).unwrap(),
+                                literal_prefix: None,
+                            };
+                            push_cell(
+                                &mut cells,
+                                &mut elements,
+                                empty_cell_start,
+                                &mut pending_inline_scopes,
+                            );
+                        }
+                        parser.step_n(3)?;
+                        if is_table_column_token(parser.current().token) {
+                            break 'row;
+                        }
+                        push_row(&mut rows, &mut cells);
+                        return finish_simple_table(rows, errors);
+                    }
+
+                    (Token::Whitespace, Some(Token::Underscore))
                         if (!elements.is_empty() || !cells.is_empty())
                             && parser.settings().layout.legacy()
                             && wikidot_underscore_break_follows(parser)
@@ -4069,20 +4127,6 @@ fn try_consume_inner_with<'r, 't>(
                                 return finish_simple_table(rows, errors);
                             }
                         }
-                    }
-
-                    (Token::Whitespace, Some(Token::Underscore))
-                        if elements.is_empty()
-                            && !cells.is_empty()
-                            && parser.settings().layout.legacy()
-                            && wikidot_underscore_break_joins_row(parser) =>
-                    {
-                        parser.step_n(3)?;
-                        if is_table_column_token(parser.current().token) {
-                            break 'row std::convert::identity(());
-                        }
-                        push_row(&mut rows, &mut cells);
-                        return finish_simple_table(rows, errors);
                     }
 
                     (Token::Whitespace, Some(next))
@@ -4869,12 +4913,6 @@ fn wikidot_cell_marker_without_space<'t>(
         return Some(None);
     }
     Some(Some(marker))
-}
-
-fn wikidot_underscore_break_joins_row(parser: &Parser<'_, '_>) -> bool {
-    parser
-        .look_ahead(1)
-        .is_some_and(|token| token.token == Token::ParagraphBreak)
 }
 
 fn wikidot_underscore_break_follows(parser: &Parser<'_, '_>) -> bool {

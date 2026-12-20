@@ -122,6 +122,50 @@ fn render_wikidot_advanced_cell_elements(
     true
 }
 
+fn render_wikidot_simple_cell_elements(
+    ctx: &mut HtmlContext,
+    elements: &[Element],
+) -> bool {
+    if !elements
+        .iter()
+        .any(|element| matches!(element, Element::List { .. }))
+    {
+        return false;
+    }
+    let (final_break, rest) = super::container::split_final_line_break(elements);
+    let mut index = 0;
+    let mut rendered_any = false;
+    let mut prev_was_list = false;
+    while index < rest.len() {
+        let element = &rest[index];
+        if element.is_whitespace()
+            && !matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            && (prev_was_list
+                || matches!(rest.get(index + 1), Some(Element::List { .. })))
+        {
+            index += 1;
+            continue;
+        }
+        if matches!(element, Element::List { .. }) {
+            if rendered_any {
+                ctx.push_raw('\n');
+            }
+            render_element(ctx, element);
+            ctx.push_raw('\n');
+            prev_was_list = true;
+        } else {
+            render_element(ctx, element);
+            prev_was_list = false;
+        }
+        rendered_any = true;
+        index += 1;
+    }
+    if final_break > 0 {
+        super::container::render_trailing_break(ctx, final_break);
+    }
+    true
+}
+
 fn cell_content_is_block(element: &Element) -> bool {
     match element {
         Element::List { .. } | Element::Table(_) => true,
@@ -192,8 +236,15 @@ fn render_rows(
                             ctx.push_raw('\n');
                         }
                         if layout.legacy() {
-                            if table.table_type != TableType::Advanced
-                                || !render_wikidot_advanced_cell_elements(ctx, elements)
+                            if table.table_type == TableType::Advanced {
+                                let _ = (!render_wikidot_advanced_cell_elements(ctx, elements))
+                                    .then(|| {
+                                        super::container::render_contents_dropping_final_break_newline(
+                                            ctx, elements,
+                                        );
+                                    });
+                            } else if pad
+                                || !render_wikidot_simple_cell_elements(ctx, elements)
                             {
                                 super::container::render_contents_dropping_final_break_newline(
                                     ctx, elements,

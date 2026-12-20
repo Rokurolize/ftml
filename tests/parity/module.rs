@@ -773,3 +773,327 @@ fn wikidot_nested_empty_body_module_is_consumed_by_outer_module() {
         "<p>TODO: module Rate</p><p>[[/module]]<br />\nafter</p>",
     );
 }
+
+#[test]
+fn wikidot_email_placeholder_counter_code_form_module() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let counter = |source: &str| {
+        let mut source = source.to_owned();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        let start = html.find('#').expect("email placeholder") + 1;
+        let rest = &html[start..];
+        let first = rest.find('\u{fffd}').expect("opening fffd") + "\u{fffd}".len();
+        let digits = &rest[first..];
+        let second = digits.find('\u{fffd}').expect("closing fffd");
+        let reversed: String = digits[..second].chars().rev().collect();
+        reversed.parse::<usize>().expect("numeric token index")
+    };
+
+    let cases: &[(&str, &str, usize)] = &[
+        (
+            "code_basic",
+            "[[code]]\nline\n[[/code]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "code_attrs",
+            "[[code type=\"txt\"]]\nline\n[[/code]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "code_mid_line_skip",
+            "x [[code]]\nline\n[[/code]]\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "code_bad_head",
+            "[[codex]]\nline\n[[/code]]\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "code_bad_rb",
+            "[[code a]b]]\nline\n[[/code]]\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "code_no_rb",
+            "[[code a\nline\n[[/code]]\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "code_no_close",
+            "[[code]]\nline\n\n[reader@example.org [[$x$]]]",
+            6,
+        ),
+        (
+            "code_close_mid_line",
+            "[[code]]\nline\n[[/code]]x\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "code_nested",
+            "[[code]]\n[[code]]\nn\n[[/code]]\n[[/code]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "code_nested_demote",
+            "[[code]]\n[[code]]\nn\n[[/code]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "code_memo_body",
+            "[[code]]\n[[code]]\na\n[[/code]]\n[[code]]\nb\n[[/code]]\n[[/code]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "code_memo_fail",
+            "[[code]]\n[[code]]\na\n[[/code]]\n[[code]]\nb\n[[/code]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "code_eof_after_email",
+            "[reader@example.org [[$x$]]]\n[[code]]\na\n[[/code]]",
+            4,
+        ),
+        (
+            "code_nested_eof",
+            "[reader@example.org [[$x$]]]\n[[code]]\n[[code]]\na\n[[/code]]",
+            4,
+        ),
+        (
+            "code_in_anchor",
+            "[[a href=\"/z\"]]\n[[code]]\nT\n[[/code]]\n[[/a]]\n\n[reader@example.org [[$x$]]]",
+            9,
+        ),
+        (
+            "code_shields_raw",
+            "[[code]]\n@@raw@@ @<ang>@\n[[/code]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "form_basic",
+            "[[form]]\nx: 1\n[[/form]]\n\n[reader@example.org [[$x$]]]",
+            10,
+        ),
+        (
+            "form_mid_line_skip",
+            "x [[form]]\nx: 1\n[[/form]]\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "form_no_nl",
+            "[[form]]x: 1\n[[/form]]\n\n[reader@example.org [[$x$]]]",
+            6,
+        ),
+        (
+            "form_ws_no_nl",
+            "[[form]] x: 1\n[[/form]]\n\n[reader@example.org [[$x$]]]",
+            6,
+        ),
+        (
+            "form_close_trailing",
+            "[[form]]\nx: 1\n[[/form]] tail\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "form_no_close",
+            "[[form]]\nx: 1\n\n[reader@example.org [[$x$]]]",
+            6,
+        ),
+        (
+            "form_with_code",
+            "[[form]]\na\n[[code]]\nx\n[[/code]]\nb\n[[/form]]\n\n[reader@example.org [[$x$]]]",
+            19,
+        ),
+        (
+            "form_with_module",
+            "[[form]]\na\n[[module M]]\nx\n[[/module]]\nb\n[[/form]]\n\n[reader@example.org [[$x$]]]",
+            18,
+        ),
+        (
+            "mod_raw_attr",
+            "[[module M arg=\"@@k@@\"]]\nbody\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "mod_raw_angle",
+            "[[module M arg=\"@<k>@\"]]\nbody\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "mod_rawold",
+            "[[module M arg=\"``k``\"]]\nbody\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "mod_unclosed",
+            "[[module M arg=\"@@k@@\"]]\nno closer @@p@@\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "mod_ws_body",
+            "[[module M]]\n\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            6,
+        ),
+        (
+            "mod_with_code",
+            "[[module M arg=\"@@k@@\"]]\n[[code]]\nline\n[[/code]]\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            6,
+        ),
+        (
+            "mod_with_form_swallow",
+            "[[module M]]\n[[form]]\nx: 1\n[[/form]]\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "mod_with_form_and_code",
+            "[[module M]]\n[[form]]\nline\n[[/form]]\n[[code]]\nv\n[[/code]]\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            13,
+        ),
+        (
+            "mod_nested",
+            "[[module M arg=\"@@k@@\"]]\n[[module Inner arg=\"@<t>@\"]]\n@@x@@\n[[/module]]\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            5,
+        ),
+        (
+            "mod654_lower",
+            "[[module654 M arg=\"@@h@@\"]]\n@@t@@\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "mod654_upper",
+            "[[MODULE654 M h=\"@<1>@\"]]\n@@z@@\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "mod_opener_spaces",
+            "[[module M]]  \nbody\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "mod_close_mid_line",
+            "[[module M]]\nmid [[/module]]\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "mod_no_nl_after_open",
+            "[[module M]] body\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            6,
+        ),
+        (
+            "mod_ws_in_name",
+            "[[module  M]]\nbody\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "mod_nested_code_in_form",
+            "[[module M]]\n[[form]]\na\n[[code]]\nf\n[[/code]]\nb\n[[/form]]\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            5,
+        ),
+        (
+            "mod_raw_after_form_survives",
+            "[[module M]]\n[[form]]\nk: 1\n[[/form]]\nno closer\n\n[reader@example.org [[$x$]]]",
+            12,
+        ),
+        (
+            "code_unmatched_close_in_body",
+            "[[code]]\n[[/code]]x\n[[/code]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "code_attr_no_close",
+            "[[code ]]x\n\n[reader@example.org [[$x$]]]",
+            5,
+        ),
+        (
+            "code_after_mod_no_close",
+            "[[module M]]\nbody\n[[code]]\na\n[[/code]]\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "mod_654_nested_tab",
+            "[[module M]]\n[[module Inner]]\nx\n[[/module]]\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            5,
+        ),
+        (
+            "mod_654_no_closer",
+            "[[module M]]\n[[module Inner]]\nx\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "form_close_then_real",
+            "[[form]]\na\n[[/form]] x\n[[/form]]\n\n[reader@example.org [[$x$]]]",
+            12,
+        ),
+        (
+            "code_eof_no_rb",
+            "[reader@example.org [[$x$]]]\n[[code]]\na\n[[/code]]\n[[code x",
+            5,
+        ),
+        (
+            "code_memo_cache",
+            "[[code]]\n[[code]]\na\n[[/code]]\n[[code]]\nb\n[[/code]]\n[[code]]\nc\n[[/code]]\n\n[reader@example.org [[$x$]]]",
+            4,
+        ),
+        (
+            "code_memo_retry",
+            "[[code]]\n[[code]]\na\n[[/code]]\n[[code]]\nb\n[[/code]]x\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "code_memo_retry2",
+            "[[code]]\n[[code]]\n[[code]]\na\n[[/code]]x\n[[/code]]\n[[code]]\nb\n[[/code]]x\n\n[reader@example.org [[$x$]]]",
+            7,
+        ),
+        (
+            "mod_empty_name",
+            "[[module ]]\n\n[reader@example.org [[$x$]]]",
+            5,
+        ),
+        (
+            "mod_bad_after_name",
+            "[[module M@]]\n\n[reader@example.org [[$x$]]]",
+            5,
+        ),
+        (
+            "mod654_nested_spaces",
+            "[[module M]] \n[[module Inner]]\nx\n[[/module]]\n[[/module]]\n\n[reader@example.org [[$x$]]]",
+            5,
+        ),
+    ];
+    for &(id, source, expected) in cases {
+        assert_eq!(counter(source), expected, "case {id}");
+    }
+    let counter_raw = |source: &str| {
+        let tokenization = ftml::tokenize(source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        let start = html.find('#').expect("email placeholder") + 1;
+        let rest = &html[start..];
+        let first = rest.find('\u{fffd}').expect("opening fffd") + "\u{fffd}".len();
+        let digits = &rest[first..];
+        let second = digits.find('\u{fffd}').expect("closing fffd");
+        let reversed: String = digits[..second].chars().rev().collect();
+        reversed.parse::<usize>().expect("numeric token index")
+    };
+    assert_eq!(
+        counter_raw(
+            "[[module654 M arg=\"@@h@@\"]]\n@@t@@\n[[/module]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        4,
+    );
+    assert_eq!(
+        counter_raw(
+            "[[module654 M]] \nbody\n[[/module]]\n\n[reader@example.org [[$x$]]]"
+        ),
+        4,
+    );
+    assert_eq!(
+        counter_raw("[[module654 @bad]]\n\n[reader@example.org [[$x$]]]"),
+        5,
+    );
+}

@@ -147,3 +147,75 @@ fn trailing_blank_scan_covers_crlf_and_scored_open_shapes() {
         false
     ));
 }
+
+#[test]
+fn explicit_list_unterminated_deflist_trailing_break_shapes() {
+    assert_eq!(
+        render_wikidot("[[ul]]\n[[li]]intro\n: q : w[[/li]]\n[[/ul]]\n"),
+        "<ul>\n<li>intro<br />\n<dl>\n<dt>q</dt>\n<dd>w</dd>\n</dl>\n</li>\n</ul>"
+    );
+    assert_eq!(
+        render_wikidot("[[ul]]\n[[li]]intro\n: q : w\n[[/li]]\n[[/ul]]\n"),
+        "<ul>\n<li>intro<br />\n<dl>\n<dt>q</dt>\n<dd>w</dd>\n</dl>\n</li>\n</ul><br />\n"
+    );
+    let dl = Element::DefinitionList(Vec::new());
+    let list = Element::List {
+        ltype: ListType::Bullet,
+        items: vec![ListItem::Elements {
+            elements: vec![dl],
+            attributes: AttributeMap::new(),
+        }],
+        attributes: AttributeMap::new(),
+        wikidot_explicit_block: true,
+        wikidot_marker_head_spawn: false,
+        wikidot_unclosed: false,
+    };
+    let empty_list = Element::List {
+        ltype: ListType::Bullet,
+        items: Vec::new(),
+        attributes: AttributeMap::new(),
+        wikidot_explicit_block: true,
+        wikidot_marker_head_spawn: false,
+        wikidot_unclosed: false,
+    };
+    assert!(
+        !parse::wikidot_explicit_list_ends_with_unterminated_deflist(
+            &text!("x"),
+            "[[li]]: q : w[[/li]]",
+            "\n"
+        )
+    );
+    assert!(
+        !parse::wikidot_explicit_list_ends_with_unterminated_deflist(
+            &empty_list,
+            "[[li]]: q : w[[/li]]",
+            "\n"
+        )
+    );
+    assert!(
+        !parse::wikidot_explicit_list_ends_with_unterminated_deflist(
+            &list,
+            "[[li]]: q : w",
+            "\n"
+        )
+    );
+    assert!(parse::wikidot_explicit_list_ends_with_unterminated_deflist(
+        &list,
+        "[[ul]]\n[[li]]a\n: q : w[[/li]]\n[[/ul]]",
+        "\n"
+    ));
+    assert!(
+        !parse::wikidot_explicit_list_ends_with_unterminated_deflist(
+            &list,
+            "[[ul]]\n[[li]]a\n: q : w\n[[/li]]\n[[/ul]]",
+            "\n"
+        )
+    );
+    assert!(
+        !parse::wikidot_explicit_list_ends_with_unterminated_deflist(
+            &list,
+            "[[ul]]\n[[li]]a\n: q : w[[/li]]\n[[/ul]]",
+            "\nafter"
+        )
+    );
+}

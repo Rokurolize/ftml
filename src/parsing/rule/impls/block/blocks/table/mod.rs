@@ -2622,6 +2622,36 @@ where
             _ => foster.push(element),
         }
     }
+    if foster
+        .iter()
+        .any(|element| matches!(element, Element::Container(_)))
+    {
+        let mut laid_out = Vec::with_capacity(foster.len() + 2);
+        for element in foster {
+            match element {
+                Element::Container(mut container) => {
+                    if !matches!(laid_out.last(), Some(Element::LineBreak)) {
+                        laid_out.push(Element::LineBreak);
+                    }
+                    let elements = container.elements_mut();
+                    if !elements.is_empty() {
+                        if !matches!(elements.first(), Some(Element::Text(text)) if text.as_ref() == "\n")
+                        {
+                            elements.insert(0, text!("\n"));
+                        }
+                        if !matches!(elements.last(), Some(Element::Text(text)) if text.as_ref() == "\n")
+                        {
+                            elements.push(Element::LiteralText(Cow::Borrowed("\n")));
+                        }
+                    }
+                    laid_out.push(Element::Container(container));
+                    laid_out.push(text!("\n"));
+                }
+                element => laid_out.push(element),
+            }
+        }
+        foster = laid_out;
+    }
     while foster
         .first()
         .is_some_and(|element| matches!(element, Element::LineBreak))

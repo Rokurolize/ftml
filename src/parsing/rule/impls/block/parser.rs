@@ -4056,9 +4056,7 @@ where
                                                     continue;
                                                 }
                                             }
-                                            if walk.step().is_err() {
-                                                return false;
-                                            }
+                                            walk.step_to_remaining(0);
                                         }
                                     },
                                 );
@@ -4067,9 +4065,7 @@ where
                             }
                         } else {
                             tail_has_content = true;
-                            if scan.step().is_err() {
-                                break;
-                            }
+                            scan.step_to_remaining(0);
                         }
                     }
                     Token::LeftBlockEnd => {

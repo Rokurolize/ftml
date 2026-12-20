@@ -1617,7 +1617,9 @@ fn demoted_row_split<'t>(
                     }
                     if acc > content_start {
                         in_content = true;
-                        let piece = &fragment[content_start.saturating_sub(span_start)..];
+                        let piece = fragment
+                            .get(content_start.saturating_sub(span_start)..)
+                            .expect("split content start is a fragment boundary");
                         content_elements.extend(
                             (!piece.is_empty())
                                 .then(|| Element::Text(Cow::Owned(piece.to_owned()))),

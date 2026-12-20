@@ -3773,7 +3773,7 @@ where
 
         let mut scan = self.clone();
         let mut depth = 0usize;
-        let mut collapsible_depth = 0usize;
+        let mut container_depth = 0usize;
         let mut queue: VecDeque<usize> = VecDeque::new();
         let mut paired: BTreeSet<usize> = BTreeSet::new();
         let mut heads: Vec<WikidotLiHead> = Vec::new();
@@ -3797,10 +3797,13 @@ where
                             || name.eq_ignore_ascii_case("ol")
                         {
                             depth += 1;
-                        } else if !scored && name.eq_ignore_ascii_case("collapsible") {
-                            collapsible_depth += 1;
+                        } else if (!scored && name.eq_ignore_ascii_case("collapsible"))
+                            || name.eq_ignore_ascii_case("div")
+                            || name.eq_ignore_ascii_case("note")
+                        {
+                            container_depth += 1;
                         } else if name.eq_ignore_ascii_case("li")
-                            && !(scored && collapsible_depth > 0)
+                            && !(scored && container_depth > 0)
                         {
                             queue.push_back(start);
                             heads.push(WikidotLiHead { pos: start, depth });
@@ -3849,9 +3852,11 @@ where
                                 });
                                 scan.update(&probe);
                             } else if !name.ends_with('_')
-                                && name.eq_ignore_ascii_case("collapsible")
+                                && (name.eq_ignore_ascii_case("collapsible")
+                                    || name.eq_ignore_ascii_case("div")
+                                    || name.eq_ignore_ascii_case("note"))
                             {
-                                collapsible_depth = collapsible_depth.saturating_sub(1);
+                                container_depth = container_depth.saturating_sub(1);
                                 scan.update(&probe);
                             } else if scan.step().is_err() {
                                 break;
@@ -4264,7 +4269,14 @@ where
                             }
                         } else if name.eq_ignore_ascii_case("li")
                             && !(scored_open
-                                && stack.iter().any(|(k, _, _)| *k == CrossFrame::Coll))
+                                && stack.iter().any(|(k, _, _)| {
+                                    matches!(
+                                        *k,
+                                        CrossFrame::Coll
+                                            | CrossFrame::Div
+                                            | CrossFrame::Note
+                                    )
+                                }))
                         {
                             if !opaque {
                                 li_events.insert(start);

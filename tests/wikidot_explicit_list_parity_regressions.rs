@@ -607,3 +607,20 @@ fn refcorr363_size_item_paragraphs_have_no_break_only_span_between() {
         "<ol>\n<li><span style=\"font-size:115%;\">a<br />\n<br /></span>\n<p><span style=\"font-size:115%;\">b</span></p>\n\n<p><span style=\"font-size:115%;\">c</span></p>\n</li>\n</ol><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}51\u{fffd}</span></p>",
     );
 }
+
+#[test]
+fn refcorr363_scored_li_inside_div_or_note_leaves_outer_li_close_intact() {
+    for (open, close, wrap_open) in [
+        ("[[div]]", "[[/div]]", "<div>"),
+        ("[[note]]", "[[/note]]", "<div class=\"wiki-note\">"),
+    ] {
+        let source = format!(
+            "[[ul]]\n[[li]]\n{open}\n[[ol_]]\n[[li_]]k[[/li_]]\n[[/ol_]]\n{close}\n[[/li]]\n[[/ul]]\n[[ul]]\n[[li]]\ny\n[[/li]]\n[[/ul]]\n\n[reader@example.org [[$zc$]]]"
+        );
+        let html = render_wikidot(&source);
+        let expected_prefix = format!(
+            "<ul>\n<li>{wrap_open}<ol>\n<li style=\"list-style: none\">[[li_]]k[[/li_]]<br />\n[[/ol_]]</li>\n</ol></div><br /></li>\n<li style=\"list-style: none\">[[ul]]</li>\n<li>y<br /></li>\n</ul><br />\n<span class=\"wiki-email\">gro.elpmaxe|redaer#"
+        );
+        assert!(html.starts_with(&expected_prefix), "{open}: {html:?}");
+    }
+}

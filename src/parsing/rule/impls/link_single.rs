@@ -6347,29 +6347,26 @@ impl<'t> WikidotTokenNumbering<'t> {
         let mut opens = 0usize;
         for (idx, &n) in item_lines.iter().enumerate() {
             let line = &lines[n];
-            let is_quote = can_quote(line) && self.numbering_line_is_quote(line);
-            let split_before = is_quote
-                && prev_depth.is_some()
-                && lines[item_lines[idx - 1]]
-                    .break_idx
-                    .is_some_and(|b| self.tokens[b].token == Token::ParagraphBreak);
-            if !is_quote {
+            let Some(depth) = can_quote(line)
+                .then(|| quote_line_depth(self.numbering_line_text(line).trim_start()))
+                .flatten()
+            else {
                 prev_depth = None;
                 prev_break = None;
                 prev_is_deflist = false;
                 quote_from_lead = false;
                 continue;
-            }
+            };
+            let split_before = prev_depth.is_some()
+                && lines[item_lines[idx - 1]]
+                    .break_idx
+                    .is_some_and(|b| self.tokens[b].token == Token::ParagraphBreak);
             if split_before {
                 prev_depth = None;
                 prev_break = None;
                 prev_is_deflist = false;
                 quote_from_lead = false;
             }
-            let text = self.numbering_line_text(line).trim_start();
-            let Some(depth) = quote_line_depth(text) else {
-                continue;
-            };
             let is_deflist = quoted_marks[n];
             let content_end = line.end.min(item.closer_start);
             self.block_interior[line.start..content_end].fill(true);
@@ -6384,9 +6381,10 @@ impl<'t> WikidotTokenNumbering<'t> {
                     if next_is_para_break && !is_deflist {
                         self.block_boundary[line.start] = true;
                     }
-                    if idx > 0
-                        && let Some(b) = lines[item_lines[idx - 1]].break_idx
-                    {
+                    let prev_break_idx = idx
+                        .checked_sub(1)
+                        .and_then(|p| lines[item_lines[p]].break_idx);
+                    if let Some(b) = prev_break_idx {
                         self.break_dead[b] = true;
                     }
                 }

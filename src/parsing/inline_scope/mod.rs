@@ -13225,9 +13225,25 @@ impl<'t> WikidotFrameAssembly<'t> {
                     self.swallow_next_orphan_break = true;
                 }
             }
-            WikidotBlockCloseKind::Align { .. } => {
+            WikidotBlockCloseKind::Align {
+                head,
+                crossed_li_tail,
+                ..
+            } => {
                 self.strip_paragraph_before_close(WikidotTrailingRawShape::Other);
+                let trailing_break = crossed_li_tail
+                    && self.stack.last().is_some_and(|frame| {
+                        frame.head == head
+                            && matches!(frame.children.last(), Some(Element::LineBreak))
+                    });
                 self.pop_frame(false);
+                if trailing_break
+                    && let Some(Element::WikidotBlockFrame(frame)) = self.top().last_mut()
+                    && let Some(Element::Container(paragraph)) = frame.children.last_mut()
+                    && paragraph.ctype() == ContainerType::Paragraph
+                {
+                    paragraph.elements_mut().push(Element::LineBreak);
+                }
             }
             WikidotBlockCloseKind::BibliographyCrossed { frames, .. } => {
                 for _ in 0..frames {

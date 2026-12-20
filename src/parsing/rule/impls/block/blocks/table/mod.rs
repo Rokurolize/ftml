@@ -332,6 +332,12 @@ fn wikidot_table_cell_depth(parser: &Parser<'_, '_>) -> usize {
 
 type ExtractedTableRows<'t> = (Vec<TableRow<'t>>, Vec<Cow<'t, str>>, Vec<Element<'t>>);
 
+#[derive(Default)]
+struct TableRowPlacement<'t> {
+    ejected: Vec<Element<'t>>,
+    breaks: Vec<(usize, Vec<Element<'t>>)>,
+}
+
 type ExtractedTableCells<'t> = (Vec<TableCell<'t>>, Vec<Cow<'t, str>>, Vec<Element<'t>>);
 
 fn wikidot_gap_ends_with_cell_row_close(gap: &str) -> bool {
@@ -422,12 +428,16 @@ fn extract_table_rows<'r, 't>(
     elements: Vec<Element<'t>>,
     row_spans: &[(usize, usize)],
     table_source_span: Option<(usize, usize)>,
-    mut post_table_ejected: Option<&mut Vec<Element<'t>>>,
+    mut placement: Option<&mut TableRowPlacement<'t>>,
 ) -> Result<ExtractedTableRows<'t>, ParseError> {
     let legacy = parser.settings().layout.legacy();
     let mut rows = Vec::new();
     let mut residuals = Vec::new();
     let mut foster = Vec::new();
+    let mut post_table_ejected = placement
+        .as_deref_mut()
+        .map(|placement| &mut placement.ejected);
+    let mut breaks = Vec::new();
     let mut foster_has_splice = false;
     let mut foster_has_inter_row = false;
     let mut post_row_foster_start = 0usize;
@@ -514,8 +524,38 @@ fn extract_table_rows<'r, 't>(
                         if gap_source.is_some_and(gap_starts_with_blank_line) {
                             straddle_tail.insert(0, Element::LineBreak);
                         }
+                        let gap_start = foster.len();
                         foster.append(&mut straddle_tail);
                         foster_has_inter_row = true;
+                        if pending_nested_row_closes == 0
+                            && post_table_ejected.is_some()
+                            && let Some(split_at) = foster[gap_start..]
+                                .iter()
+                                .position(|el| matches!(el, Element::Table(_)))
+                        {
+                            let mut mid: Vec<Element<'t>> =
+                                foster.drain(gap_start + split_at..).collect();
+                            if split_at == 0
+                                && gap_source.is_some_and(|gap| {
+                                    find_table_opener_in_cell(gap) == Some(0)
+                                })
+                                && let [
+                                    Element::Table(_),
+                                    Element::LineBreak,
+                                    Element::Text(_),
+                                    tail @ ..,
+                                ] = mid.as_slice()
+                                && tail.iter().all(|element| {
+                                    matches!(
+                                        element,
+                                        Element::Text(_) | Element::LineBreak
+                                    )
+                                })
+                            {
+                                foster.push(mid.remove(1));
+                            }
+                            breaks.push((rows.len(), mid));
+                        }
                     }
                 }
                 foster_has_splice = false;
@@ -850,6 +890,7 @@ fn extract_table_rows<'r, 't>(
     if foster_has_inter_row
         && !foster_has_splice
         && !matches!(foster.last(), None | Some(Element::Text(_)))
+        && (breaks.is_empty() || !matches!(foster.last(), Some(Element::LineBreak)))
     {
         foster.push(Element::Text(Cow::Borrowed("\n")));
     }
@@ -859,8 +900,11 @@ fn extract_table_rows<'r, 't>(
         ejected.push(Element::Table(Table {
             table_type: TableType::Advanced,
             attributes: AttributeMap::new(),
-            rows: std::mem::take(&mut split_ejected_rows),
+            rows: split_ejected_rows,
         }));
+    }
+    if let Some(placement) = placement {
+        placement.breaks = breaks;
     }
 
     Ok((rows, residuals, foster))
@@ -1588,7 +1632,11 @@ where
     let first_close_rel = find_ignore_ascii_case(raw_body, "[[/table]]")?;
     let after_first_close = &raw_body[first_close_rel + closer_len..];
     // Preserve glued `[[/table]][[/table]]` controls (REFCORR85/118).
-    if after_first_close.is_empty() || !after_first_close.starts_with('\n') {
+    if !after_first_close.starts_with('\n')
+        && after_first_close
+            .trim_matches(WIKIDOT_ROW_TRIM_CHARS)
+            .is_empty()
+    {
         return None;
     }
     let first_close_start = body_start + first_close_rel;
@@ -2116,13 +2164,13 @@ fn parse_table_inner<'r, 't>(
             source_end = parser.current().span.start;
         }
     }
-    let mut post_table_ejected = Vec::new();
+    let mut placement = TableRowPlacement::default();
     let (attributes, mut rows, residuals, foster, mut errors) = match extract_table_rows(
         parser,
         parsed.elements,
         &row_spans,
         Some((opener_start, source_end)),
-        Some(&mut post_table_ejected),
+        Some(&mut placement),
     ) {
         Ok((rows, residuals, foster)) => {
             (parsed.attributes, rows, residuals, foster, parsed.errors)
@@ -2158,6 +2206,10 @@ fn parse_table_inner<'r, 't>(
             }
         }
     };
+    let TableRowPlacement {
+        ejected: mut post_table_ejected,
+        breaks,
+    } = placement;
     if rows.is_empty()
         && parsed.has_arguments
         && parser.settings().layout.legacy()
@@ -2187,12 +2239,6 @@ fn parse_table_inner<'r, 't>(
     }
 
     let table_type = TableType::Advanced;
-    let table = Table {
-        rows,
-        attributes,
-        table_type,
-    };
-    let element = Element::Table(table);
     let fused_close = parser.wikidot_body_closed_with_fused_close(&BLOCK_TABLE);
     if legacy
         && !fused_close
@@ -2237,11 +2283,40 @@ fn parse_table_inner<'r, 't>(
         post_table_ejected.push(paragraph);
         errors.append(&mut tail_errors);
     }
+    let mut table_elements: Vec<Element<'_>> = Vec::new();
+    if breaks.is_empty() {
+        table_elements.push(Element::Table(Table {
+            rows,
+            attributes,
+            table_type,
+        }));
+    } else {
+        let mut segment_start = 0usize;
+        for (row_index, mid) in breaks {
+            let segment: Vec<_> = rows.drain(..row_index - segment_start).collect();
+            table_elements.push(Element::Table(Table {
+                rows: segment,
+                attributes: attributes.clone(),
+                table_type,
+            }));
+            table_elements.extend(mid);
+            segment_start = row_index;
+        }
+        table_elements.push(Element::Table(Table {
+            rows,
+            attributes,
+            table_type,
+        }));
+    }
     if residuals.is_empty() && foster.is_empty() && post_table_ejected.is_empty() {
         if fused_close {
-            ok!(false; vec![element, text!("]")], errors)
-        } else {
+            table_elements.push(text!("]"));
+        }
+        if table_elements.len() == 1 {
+            let element = table_elements.pop().unwrap();
             ok!(false; element, errors)
+        } else {
+            ok!(false; Elements::Multiple(table_elements), errors)
         }
     } else {
         let mut elements = Vec::with_capacity(
@@ -2274,7 +2349,7 @@ fn parse_table_inner<'r, 't>(
             }
             elements.push(Element::Partial(PartialElement::WikidotFoster(fostered)));
         }
-        elements.push(element);
+        elements.extend(table_elements);
         if fused_close {
             elements.push(text!("]"));
         }
@@ -2359,9 +2434,10 @@ type RecoveredTable<'t> = (
 /// ASCII whitespace (`[[table ...]]`) can backtrack its closing `]]` across
 /// one or more invalid leading `[[row]]` blocks up to the `]]` immediately
 /// preceding a later valid `[[row]]`, folding the skipped prefix into the table
-/// head (and hoisting any valid attributes parsed from it) while dropping the
-/// skipped rows. Attributeless `[[table]]` and tables whose trailing row is
-/// invalid cannot backtrack and remain literal.
+/// head (and hoisting any valid attributes parsed from it). Rows completed
+/// inside the skipped span still join the table, and any non-row remainder of
+/// the span is fostered ahead of it. Attributeless `[[table]]` and tables
+/// whose trailing row is invalid cannot backtrack and remain literal.
 fn try_recover_legacy_table_via_head_backtracking<'r, 't>(
     parser: &mut Parser<'r, 't>,
     probe: &Parser<'r, 't>,
@@ -2461,14 +2537,16 @@ where
                                     &["table"],
                                 )
                             {
-                                let (elements, errors, _) = body.into();
-                                if let Ok((rows, residuals, foster)) = extract_table_rows(
-                                    &candidate,
-                                    elements,
-                                    &[],
-                                    None,
-                                    None,
-                                ) && !rows.is_empty()
+                                let (elements, mut errors, _) = body.into();
+                                if let Ok((mut rows, residuals, mut foster)) =
+                                    extract_table_rows(
+                                        &candidate,
+                                        elements,
+                                        &[],
+                                        None,
+                                        None,
+                                    )
+                                    && !rows.is_empty()
                                 {
                                     let folded_head =
                                         &full_source[head_start..skipped_end - 2];
@@ -2477,6 +2555,19 @@ where
                                             folded_head,
                                             parser.settings(),
                                         );
+                                    let (
+                                        mut skipped_rows,
+                                        mut skipped_foster,
+                                        mut skipped_errors,
+                                    ) = recover_head_backtracking_skipped_span(
+                                        probe, in_head, row_start,
+                                    )
+                                    .unwrap_or_default();
+                                    errors.append(&mut skipped_errors);
+                                    skipped_rows.extend(rows);
+                                    skipped_foster.extend(foster);
+                                    rows = skipped_rows;
+                                    foster = skipped_foster;
                                     parser.update(&candidate);
                                     return Some((
                                         attributes, rows, residuals, foster, errors,
@@ -2503,6 +2594,82 @@ where
     }
 
     None
+}
+
+fn recover_head_backtracking_skipped_span<'r, 't>(
+    probe: &Parser<'r, 't>,
+    in_head: bool,
+    row_start: usize,
+) -> Option<(Vec<TableRow<'t>>, Vec<Element<'t>>, Vec<ParseError>)>
+where
+    'r: 't,
+{
+    let mut span_parser = probe.clone();
+    span_parser
+        .get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)
+        .ok()?;
+    let (elements, errors) = {
+        let mut wrapped = ParserWrap::new(&mut span_parser, AcceptsPartial::TableRow);
+        consume_legacy_paired_elements_until(&mut wrapped, row_start).ok()?
+    };
+    let mut rows = Vec::new();
+    let mut foster = Vec::new();
+    for element in elements {
+        match element {
+            Element::Partial(PartialElement::TableRow(row)) => rows.push(row),
+            Element::Text(text) if text.chars().all(|c| c.is_whitespace()) => {}
+            _ => foster.push(element),
+        }
+    }
+    if foster
+        .iter()
+        .any(|element| matches!(element, Element::Container(_)))
+    {
+        let mut laid_out = Vec::with_capacity(foster.len() + 2);
+        for element in foster {
+            match element {
+                Element::Container(mut container) => {
+                    laid_out.extend(
+                        (!matches!(laid_out.last(), Some(Element::LineBreak)))
+                            .then_some(Element::LineBreak),
+                    );
+                    let elements = container.elements_mut();
+                    let lead_missing = !elements.is_empty()
+                        && !matches!(elements.first(), Some(Element::Text(text)) if text.as_ref() == "\n");
+                    let trail_missing = !elements.is_empty()
+                        && !matches!(elements.last(), Some(Element::Text(text)) if text.as_ref() == "\n");
+                    let mut restored = Vec::with_capacity(elements.len() + 2);
+                    restored.extend(lead_missing.then_some(text!("\n")));
+                    restored.append(elements);
+                    restored.extend(
+                        trail_missing
+                            .then_some(Element::LiteralText(Cow::Borrowed("\n"))),
+                    );
+                    *elements = restored;
+                    laid_out.push(Element::Container(container));
+                    laid_out.push(text!("\n"));
+                }
+                element => laid_out.push(element),
+            }
+        }
+        foster = laid_out;
+    }
+    while foster
+        .first()
+        .is_some_and(|element| matches!(element, Element::LineBreak))
+        && (foster.len() == 1 || matches!(foster[1], Element::Text(_)))
+    {
+        foster.remove(0);
+    }
+    while foster
+        .last()
+        .is_some_and(|element| matches!(element, Element::LineBreak))
+        && (foster.len() == 1
+            || matches!(foster.iter().nth_back(1), Some(Element::Text(_))))
+    {
+        foster.pop();
+    }
+    Some((rows, foster, errors))
 }
 
 fn table_body_opens_with_footnote(elements: &[Element<'_>]) -> bool {

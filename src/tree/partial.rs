@@ -237,6 +237,7 @@ pub enum WikidotBlockCloseKind<'t> {
     Align {
         head: usize,
         crossed_blockquote: bool,
+        crossed_li_tail: bool,
     },
     BibliographyCrossed {
         head: usize,
@@ -297,9 +298,11 @@ impl WikidotBlockCloseKind<'_> {
             WikidotBlockCloseKind::Align {
                 head,
                 crossed_blockquote,
+                crossed_li_tail,
             } => WikidotBlockCloseKind::Align {
                 head: *head,
                 crossed_blockquote: *crossed_blockquote,
+                crossed_li_tail: *crossed_li_tail,
             },
             WikidotBlockCloseKind::BibliographyCrossed { head, frames } => {
                 WikidotBlockCloseKind::BibliographyCrossed {

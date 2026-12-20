@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA = "coverage-receipt/v1"
+SCHEMA = "coverage-artifact-manifest/v1"
 MAX_FILE_BYTES = 32 * 1024 * 1024
 MAX_LANE_BYTES = 64 * 1024 * 1024
 

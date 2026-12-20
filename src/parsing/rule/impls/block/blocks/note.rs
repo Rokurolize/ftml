@@ -602,6 +602,12 @@ fn wikidot_crossed_item_text(elements: &[Element<'_>], out: &mut String) {
     }
 }
 
+fn wikidot_tail_opens_align_block(before_li: &str) -> bool {
+    ["[[=", "[[>", "[[<"]
+        .iter()
+        .any(|head| before_li.contains(head))
+}
+
 fn wikidot_source_has_table_row(source: &str) -> bool {
     source
         .lines()
@@ -667,6 +673,7 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
     if !starts_with_blank
         && !wikidot_crossed_item_has_literal_block_opener(tail_items, block_name)
         && !wikidot_source_has_table_row(before_li)
+        && !wikidot_tail_opens_align_block(before_li)
     {
         return Ok(None);
     }

@@ -39,6 +39,10 @@ slow-timeout = { period = "90s", terminate-after = 1 }
 filter = 'test(=parsing::parser::block_pairs::tests::block_pairs_differential)'
 slow-timeout = { period = "90s", terminate-after = 1 }
 
+[[profile.default.overrides]]
+filter = 'test(=super_linear_families::unclosed_anchor_head_walls_keep_the_head_scan_linear) or test(=super_linear_families::unclosed_anchor_label_scans_stay_bounded)'
+slow-timeout = { period = "90s", terminate-after = 1 }
+
 # Dense adversarial bibliography scan: intrinsic cost is marginal at the 15s
 # default under llvm-cov instrumentation, killing coverage runs intermittently.
 [[profile.default.overrides]]
@@ -47,6 +51,11 @@ slow-timeout = { period = "90s", terminate-after = 1 }
 
 [[profile.default.overrides]]
 filter = 'test(=test::large::corpus_colmod_tree_parses_on_bounded_stack_worker)'
+slow-timeout = { period = "90s", terminate-after = 1 }
+
+# Unclosed anchor wall scans: debug-build cost reaches the 15s default on hosted runners, failing the mutation baseline and nightly suite.
+[[profile.default.overrides]]
+filter = 'test(=super_linear_families::unclosed_anchor_head_walls_keep_the_head_scan_linear) or test(=super_linear_families::unclosed_anchor_label_scans_stay_bounded)'
 slow-timeout = { period = "90s", terminate-after = 1 }
 
 # CPU-heavy adversarial and corpus-scale fixtures run at most two at a time so competing heavy tests do not starve each other into slow-timeout kills.

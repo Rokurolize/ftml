@@ -2581,6 +2581,21 @@ impl<'r, 't> Parser<'r, 't> {
         boundaries.get(index).is_some_and(|pos| *pos < hi)
     }
 
+    pub(crate) fn wikidot_li_paired_close_between(
+        &self,
+        lower: usize,
+        upper: usize,
+    ) -> bool {
+        let cache = self.shared.store.cursor.borrow();
+        let start = cache
+            .wikidot_li_closes
+            .partition_point(|close| close.pos <= lower);
+        cache.wikidot_li_closes[start..]
+            .iter()
+            .take_while(|close| close.pos < upper)
+            .any(|close| close.paired.is_some())
+    }
+
     pub(crate) fn wikidot_li_close_record(
         &self,
         position: usize,

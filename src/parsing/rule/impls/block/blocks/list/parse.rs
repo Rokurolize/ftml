@@ -678,7 +678,7 @@ fn assemble_explicit_list_items<'r, 't>(
             borrowed_split_no_append = true;
         }
         match element {
-            Element::Partial(PartialElement::ListItem(list_item)) => {
+            Element::Partial(PartialElement::ListItem(mut list_item)) => {
                 if wikidot
                     && !flag_score
                     && items.is_empty()
@@ -703,6 +703,45 @@ fn assemble_explicit_list_items<'r, 't>(
                     && !matches!(literal_elements.first(), Some(Element::LineBreak))
                 {
                     literal_elements.insert(0, Element::LineBreak);
+                }
+                if wikidot
+                    && let ListItem::Elements {
+                        elements,
+                        attributes,
+                    } = &mut list_item
+                    && attributes
+                        .get()
+                        .get("style")
+                        .is_some_and(|style| style.starts_with("list-style: none"))
+                    && let [
+                        Element::Text(_),
+                        Element::Container(quote),
+                        Element::DefinitionList(_),
+                        ..,
+                    ] = elements.as_mut_slice()
+                    && quote.ctype() == ContainerType::Blockquote
+                {
+                    if let (
+                        Some(ListItem::SubList { .. }),
+                        [Element::Text(_), Element::Container(prefix_quote)],
+                    ) = (items.last(), literal_elements.as_mut_slice())
+                        && prefix_quote.ctype() == ContainerType::Blockquote
+                    {
+                        prefix_quote.set_internal_flag(
+                            crate::tree::WikidotInternalFlags::BLOCKQUOTE_BLOCK_NEWLINES,
+                        );
+                        literal_elements.insert(1, Element::Text(Cow::Borrowed("\n")));
+                        literal_elements.push(Element::Text(Cow::Borrowed("\n")));
+                        inline_wikidot_sublist_item(
+                            &mut items,
+                            literal_elements.drain(..),
+                        );
+                    }
+                    quote.set_internal_flag(
+                        crate::tree::WikidotInternalFlags::BLOCKQUOTE_BLOCK_NEWLINES,
+                    );
+                    elements.insert(1, Element::Text(Cow::Borrowed("\n")));
+                    elements.insert(3, Element::Text(Cow::Borrowed("\n")));
                 }
                 let pre_li_after_native_list =
                     wikidot
@@ -733,7 +772,7 @@ fn assemble_explicit_list_items<'r, 't>(
                             _ => false,
                         };
                 if pre_li_after_native_list {
-                    inline_wikidot_sublist_item(&mut items);
+                    inline_wikidot_sublist_item(&mut items, []);
                     let list_body_source = parser
                         .full_text()
                         .inner()
@@ -910,7 +949,7 @@ fn assemble_explicit_list_items<'r, 't>(
                         Some(ListItem::SubList { .. } | ListItem::Elements { .. }),
                     )
                 {
-                    inline_wikidot_sublist_item(&mut items);
+                    inline_wikidot_sublist_item(&mut items, []);
                     if let Some(ListItem::Elements {
                         elements: item_elements,
                         ..
@@ -1058,7 +1097,7 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
             && !li_wrap_enclosing
             && matches!(items.last(), Some(ListItem::SubList { .. }))
         {
-            inline_wikidot_sublist_item(items);
+            inline_wikidot_sublist_item(items, []);
             wikidot_assemble_blank_runs(
                 parser.full_text().inner(),
                 literal_elements,
@@ -3143,14 +3182,19 @@ pub(super) fn wikidot_list_wrap_gates(
 /// PU81 (plainul-text-mid): turns a trailing lone native sub-list into the
 /// open inline-styled item the sibling-list merge below produces, so
 /// pending literal content (or the arriving list) can join it.
-pub(super) fn inline_wikidot_sublist_item<'t>(items: &mut Vec<ListItem<'t>>) {
+fn inline_wikidot_sublist_item<'t>(
+    items: &mut Vec<ListItem<'t>>,
+    tail: impl IntoIterator<Item = Element<'t>>,
+) {
     if matches!(items.last(), Some(ListItem::SubList { .. }))
         && let Some(ListItem::SubList { element: sub }) = items.pop()
     {
         let mut attributes = AttributeMap::new();
         assert!(attributes.insert("style", cow!("list-style: none; display: inline")));
+        let mut elements = vec![*sub];
+        elements.extend(tail);
         items.push(ListItem::Elements {
-            elements: vec![*sub],
+            elements,
             attributes,
         });
     }
@@ -3251,7 +3295,7 @@ pub(super) fn join_wikidot_frame_tail_literals<'t>(
     pending: &mut Vec<Element<'t>>,
 ) -> bool {
     if matches!(items.last(), Some(ListItem::SubList { .. })) {
-        inline_wikidot_sublist_item(items);
+        inline_wikidot_sublist_item(items, []);
     }
     let Some(ListItem::Elements { elements, .. }) = items.last_mut() else {
         return false;

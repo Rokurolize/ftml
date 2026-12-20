@@ -1,0 +1,137 @@
+{
+  "elements": [
+    {
+      "element": "container",
+      "data": {
+        "type": "div",
+        "attributes": {
+          "class": "colmod-block"
+        },
+        "elements": [
+          {
+            "element": "list",
+            "data": {
+              "type": "bullet",
+              "attributes": {},
+              "items": [
+                {
+                  "item-type": "elements",
+                  "attributes": {
+                    "class": "folded"
+                  },
+                  "elements": [
+                    {
+                      "element": "list",
+                      "data": {
+                        "type": "bullet",
+                        "attributes": {},
+                        "items": [
+                          {
+                            "item-type": "elements",
+                            "attributes": {
+                              "style": "list-style: none"
+                            },
+                            "elements": [
+                              {
+                                "element": "text",
+                                "data": "_"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "element": "container",
+                      "data": {
+                        "type": "div",
+                        "attributes": {
+                          "class": "colmod-link-top"
+                        },
+                        "elements": []
+                      }
+                    },
+                    {
+                      "element": "text",
+                      "data": "[[/"
+                    },
+                    {
+                      "element": "text",
+                      "data": "div"
+                    },
+                    {
+                      "element": "text",
+                      "data": "]]"
+                    },
+                    {
+                      "element": "container",
+                      "data": {
+                        "type": {
+                          "align": "right"
+                        },
+                        "attributes": {},
+                        "elements": [
+                          {
+                            "element": "table",
+                            "data": {
+                              "type": "simple",
+                              "attributes": {},
+                              "rows": [
+                                {
+                                  "attributes": {},
+                                  "cells": [
+                                    {
+                                      "header": true,
+                                      "column-span": 1,
+                                      "align": null,
+                                      "attributes": {},
+                                      "elements": [
+                                        {
+                                          "element": "text",
+                                          "data": "Anomaly"
+                                        },
+                                        {
+                                          "element": "text",
+                                          "data": " "
+                                        },
+                                        {
+                                          "element": "text",
+                                          "data": "Class"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "attributes": {},
+                                  "cells": [
+                                    {
+                                      "header": false,
+                                      "column-span": 1,
+                                      "align": null,
+                                      "attributes": {},
+                                      "elements": [
+                                        {
+                                          "element": "text",
+                                          "data": "Astaroth"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

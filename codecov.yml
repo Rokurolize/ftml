@@ -22,6 +22,15 @@ component_management:
         target: auto
         informational: true
   individual_components:
+    - component_id: ftml-workspace
+      name: FTML workspace
+      flag_regexes:
+        - "^ftml$"
+      statuses:
+        - type: project
+          target: auto
+          threshold: 1%
+          informational: true
     - component_id: root-ftml
       name: Root ftml crate (src/)
       paths:

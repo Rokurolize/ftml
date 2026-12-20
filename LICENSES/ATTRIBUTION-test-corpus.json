@@ -869,6 +869,44 @@
         "test--table--cell-li-div-splice-transfer-plain-second",
         "test--table--cell-row-close-on-list-line"
       ]
+    },
+    {
+      "id": "cgq-saved-page-reductions",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "communities": [
+          "scp-wiki"
+        ],
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "cgq05 page ID 1470372791 revision 0 captured 2026-12-20T19:20:18Z, reduced from https://scp-wiki.wikidot.com/scp-sqyd-j by SCP Foundation contributors",
+          "cgq08 page ID 1470372794 revision 0 captured 2026-12-20T19:20:37Z, reduced from https://scp-wiki.wikidot.com/fragment:darkartists-sciptember-hub-7 by SCP Foundation contributors",
+          "cgq10 page ID 1470372796 revision 0 captured 2026-12-20T19:20:50Z, reduced from https://scp-wiki.wikidot.com/art:nicobirth2024 by SCP Foundation contributors",
+          "cgq11 page ID 1470372797 revision 0 captured 2026-12-20T19:20:58Z, reduced from https://scp-wiki.wikidot.com/art:doodlerom by SCP Foundation contributors",
+          "cgq12 page ID 1470372798 revision 0 captured 2026-12-20T19:21:04Z, reduced from https://scp-wiki.wikidot.com/art:death-and-oxxos by SCP Foundation contributors",
+          "cgq13 page ID 1470372799 revision 0 captured 2026-12-20T19:21:11Z, reduced from https://scp-wiki.wikidot.com/fragment:djkaktus-s-proposal-iii-21 by SCP Foundation contributors",
+          "cgq16 page ID 1470372802 revision 0 captured 2026-12-20T19:21:29Z, reduced from https://scp-wiki.wikidot.com/the-death-of-language-and-love by SCP Foundation contributors",
+          "cgq20 page ID 1470372808 revision 0 captured 2026-12-20T19:21:55Z, reduced from https://scp-wiki.wikidot.com/hint-the-thing-is-173 by SCP Foundation contributors",
+          "cgq21 page ID 1470372810 revision 0 captured 2026-12-20T19:22:03Z, reduced from https://scp-wiki.wikidot.com/scp-6815 by SCP Foundation contributors",
+          "cgq22 page ID 1470372812 revision 0 captured 2026-12-20T19:22:09Z, reduced from https://scp-wiki.wikidot.com/a-history-of-the-arcadia-logo by SCP Foundation contributors"
+        ]
+      },
+      "reduction": "reduced-page-fragments",
+      "expected_output": "saved-page-rendering-with-php-corroboration",
+      "cases": [
+        "test--blockquote--cgq-content-separators",
+        "test--div--cgq-bold-italic-species",
+        "test--blockquote--cgq-bold-filename",
+        "test--blockquote--cgq-space-only-quote-line",
+        "test--footnote--cgq-quoted-italics",
+        "test--align--cgq-centered-image-navigation",
+        "test--div--cgq-italic-caption",
+        "test--italics--cgq-page-link",
+        "test--footnote--cgq-touching-italics",
+        "test--align--cgq-left-blockquote"
+      ]
     }
   ]
 }

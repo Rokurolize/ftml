@@ -1,0 +1,66 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": {
+                    "align": "center"
+                },
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "image",
+                        "data": {
+                            "source": {
+                                "type": "direct",
+                                "data": {
+                                    "type": "file1",
+                                    "data": {
+                                        "file": "Page1.png"
+                                    }
+                                }
+                            },
+                            "link": null,
+                            "alignment": null,
+                            "attributes": {},
+                            "target": null
+                        }
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "container",
+                                    "data": {
+                                        "type": "bold",
+                                        "attributes": {},
+                                        "elements": [
+                                            {
+                                                "element": "link",
+                                                "data": {
+                                                    "type": "direct",
+                                                    "link": "/djkaktus-s-proposal-iii/offset/1",
+                                                    "label": {
+                                                        "text": "BACK"
+                                                    },
+                                                    "target": null
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

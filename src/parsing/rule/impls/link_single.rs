@@ -1906,6 +1906,30 @@ fn anchor_starts_tag_name(body: &[u8], name: &[u8]) -> bool {
     body.len() >= name.len() && body[..name.len()].eq_ignore_ascii_case(name)
 }
 
+fn anchor_has_block_opener(bytes: &[u8]) -> bool {
+    const OPENERS: &[&[u8]] = &[
+        b"table",
+        b"div",
+        b"ul",
+        b"ol",
+        b"collapsible",
+        b"note",
+        b"tabview",
+    ];
+    let mut pos = 0usize;
+    while let Some(rel) = find_bytes(&bytes[pos..], b"[[") {
+        let after = &bytes[pos + rel + 2..];
+        if OPENERS
+            .iter()
+            .any(|name| anchor_starts_tag_name(after, name))
+        {
+            return true;
+        }
+        pos += rel + 1;
+    }
+    false
+}
+
 fn anchor_body_is_coll_or_note(body: &[u8], allow_close_note: bool) -> bool {
     anchor_starts_tag_name(body, b"collapsible")
         || (allow_close_note && anchor_starts_tag_name(body, b"note"))
@@ -2540,14 +2564,8 @@ fn rewrite_anchorlink(buf: &mut RewriteBuf) -> (usize, bool) {
                     }
                     if !defer_outer_close && scored && emit_len > 0 {
                         let body_bytes = &bytes[body_start..body_end];
-                        let has_block_in_body = last_seg_scored
-                            && (find_ascii_ci(body_bytes, b"[[table").is_some()
-                                || find_ascii_ci(body_bytes, b"[[div").is_some()
-                                || find_ascii_ci(body_bytes, b"[[ul").is_some()
-                                || find_ascii_ci(body_bytes, b"[[ol").is_some()
-                                || find_ascii_ci(body_bytes, b"[[collapsible").is_some()
-                                || find_ascii_ci(body_bytes, b"[[note").is_some()
-                                || find_ascii_ci(body_bytes, b"[[tabview").is_some());
+                        let has_block_in_body =
+                            last_seg_scored && anchor_has_block_opener(body_bytes);
                         if has_unscored_inter_break
                             || consumed_ends_with_block
                             || has_block_in_body
@@ -2675,19 +2693,17 @@ fn rewrite_anchorlink(buf: &mut RewriteBuf) -> (usize, bool) {
                     while p < rest.len() && matches!(rest[p], b' ' | b'\t') {
                         p += 1;
                     }
-                    if let Some(tail) = rest[p..].strip_prefix(b"[[") {
-                        next_is_coll_or_note =
-                            (anchor_starts_tag_name(tail, b"collapsible")
-                                && matches!(
-                                    tail.get(11),
-                                    Some(b' ' | b'\t' | b'\n' | b']') | None
-                                ))
-                                || (anchor_starts_tag_name(tail, b"note")
-                                    && matches!(
-                                        tail.get(4),
-                                        Some(b' ' | b'\t' | b'\n' | b']') | None
-                                    ));
-                    }
+                    let tail = &rest[p + 2..];
+                    next_is_coll_or_note = (anchor_starts_tag_name(tail, b"collapsible")
+                        && matches!(
+                            tail.get(11),
+                            Some(b' ' | b'\t' | b'\n' | b']') | None
+                        ))
+                        || (anchor_starts_tag_name(tail, b"note")
+                            && matches!(
+                                tail.get(4),
+                                Some(b' ' | b'\t' | b'\n' | b']') | None
+                            ));
                 }
                 let in_list_line = anchor_buf_ends_list_line(out.cur.as_bytes());
                 let sib_inside_deferred = pass > 0

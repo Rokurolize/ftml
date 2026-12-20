@@ -1118,7 +1118,15 @@ fn surplus_closer_header_at(source: &str, close_pos: usize) -> Option<Option<boo
             strip_ascii_suffix_ignore_case(before, "[[/cell]]").map(|rest| (rest, false))
         })?;
     let before = before.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
-    Some(strip_ascii_suffix_ignore_case(before, "[[/row]]").map(|_| is_header))
+    if strip_ascii_suffix_ignore_case(before, "[[/row]]").is_some() {
+        return Some(Some(is_header));
+    }
+    let lower = before.to_ascii_lowercase();
+    let row_pos = lower.rfind("[[/row]]")?;
+    if before[row_pos + "[[/row]]".len()..].contains("[[") {
+        return Some(None);
+    }
+    Some(Some(is_header))
 }
 
 fn trailing_closer_pair_cut(text: &str) -> Option<(usize, String)> {
@@ -1669,7 +1677,7 @@ pub(super) fn borrowed_table_trailing_shape(elements: &[Element<'_>]) -> bool {
     };
     let trailing = &elements[table_idx + 1..];
     match trailing {
-        [] => false,
+        [] => true,
         [Element::Container(container)] => {
             container.ctype() == ContainerType::Paragraph
                 && borrowed_table_trailing_children(container.elements())
@@ -1702,6 +1710,89 @@ pub(super) fn append_borrowed_table_cell_closer<'t>(
         }
     }
     elements.push(Element::Text(Cow::Owned(closer.to_owned())));
+}
+
+pub(super) fn take_borrowed_pair_residual<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    let Some(table_idx) = elements
+        .iter()
+        .rposition(|element| matches!(element, Element::Table(_)))
+    else {
+        return false;
+    };
+    let trailing = &elements[table_idx + 1..];
+    let Some(Element::Text(text)) = trailing.first() else {
+        return false;
+    };
+    if !is_cell_row_closer_pair(text) {
+        return false;
+    }
+    let rest_ok = match &trailing[1..] {
+        [] => true,
+        [Element::Container(container)] => container.ctype() == ContainerType::Paragraph,
+        _ => false,
+    };
+    if !rest_ok {
+        return false;
+    }
+    if stray_table_text_in(&elements[..=table_idx])
+        || stray_table_text_in(&elements[table_idx + 2..])
+    {
+        return false;
+    }
+    elements.remove(table_idx + 1);
+    true
+}
+
+fn stray_table_text_in(elements: &[Element<'_>]) -> bool {
+    let mut text = String::new();
+    collect_element_text(elements, &mut text);
+    let lower = text.to_ascii_lowercase();
+    [
+        "[[table",
+        "[[/table]]",
+        "[[row]]",
+        "[[/row]]",
+        "[[cell]]",
+        "[[/cell]]",
+        "[[hcell]]",
+        "[[/hcell]]",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
+fn collect_element_text(elements: &[Element<'_>], out: &mut String) {
+    for element in elements {
+        match element {
+            Element::Text(text) => out.push_str(text),
+            Element::Container(container) => {
+                collect_element_text(container.elements(), out)
+            }
+            Element::Table(table) => {
+                for row in &table.rows {
+                    for cell in &row.cells {
+                        collect_element_text(&cell.elements, out);
+                    }
+                }
+            }
+            Element::List { items, .. } => {
+                for item in items {
+                    match item {
+                        crate::tree::ListItem::Elements { elements, .. } => {
+                            collect_element_text(elements, out);
+                        }
+                        crate::tree::ListItem::SubList { element } => {
+                            collect_element_text(
+                                std::slice::from_ref(element.as_ref()),
+                                out,
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 pub(super) enum BorrowedRowCloserAppend {

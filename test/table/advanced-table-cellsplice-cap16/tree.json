@@ -1,0 +1,38 @@
+{
+  "elements": [
+    {
+      "element": "table",
+      "data": {
+        "type": "advanced",
+        "attributes": {},
+        "rows": [
+          {
+            "attributes": {},
+            "cells": [
+              {
+                "header": true,
+                "column-span": 1,
+                "align": null,
+                "attributes": {},
+                "elements": [
+                  {
+                    "element": "text",
+                    "data": "a"
+                  },
+                  {
+                    "element": "raw",
+                    "data": "x [[table]][[row]][[cell]]n[[/cell]][[/row]][[/cell]][[/row]][[/table]]"
+                  },
+                  {
+                    "element": "text",
+                    "data": "b"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

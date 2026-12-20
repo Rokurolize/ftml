@@ -3953,6 +3953,7 @@ where
         let mut tail_terminator: Option<usize> = None;
         let mut tail_region_end: Option<usize> = None;
         let mut tail_has_content = false;
+        let mut align_literal_closer: Option<usize> = None;
         let mut tail_blank_before_list_close = false;
         let mut structural_region_end: Option<usize> = None;
 
@@ -4016,6 +4017,7 @@ where
                             let is_align = head_name.as_deref().is_some_and(|name| {
                                 matches!(name, "=" | ">" | "<" | "==")
                             });
+                            let mut align_literal = false;
                             let skipped_align = is_align
                                 && self.wikidot_block_pair_at_head_byte(pos).is_some_and(
                                     |pair| {
@@ -4029,6 +4031,9 @@ where
                                             {
                                                 let mut end = walk.clone();
                                                 if end.get_end_block().is_err() {
+                                                    align_literal = true;
+                                                    align_literal_closer =
+                                                        Some(pair.closer_byte);
                                                     return false;
                                                 }
                                                 walk.update(&end);
@@ -4059,6 +4064,11 @@ where
                                     },
                                 );
                             if !skipped_align {
+                                if align_literal {
+                                    tail_has_content = true;
+                                    scan.update(&probe);
+                                    continue;
+                                }
                                 break;
                             }
                         } else {
@@ -4069,6 +4079,31 @@ where
                     Token::LeftBlockEnd => {
                         let mut probe = scan.clone();
                         let Ok(raw_name) = probe.get_end_block() else {
+                            if align_literal_closer == Some(pos) {
+                                let mut stepped = false;
+                                for _ in 0..8 {
+                                    let tok = scan.current().token;
+                                    if matches!(
+                                        tok,
+                                        Token::InputEnd
+                                            | Token::LineBreak
+                                            | Token::ParagraphBreak
+                                    ) {
+                                        break;
+                                    }
+                                    let was_right_block = tok == Token::RightBlock;
+                                    if scan.step().is_err() {
+                                        break;
+                                    }
+                                    stepped = true;
+                                    if was_right_block {
+                                        break;
+                                    }
+                                }
+                                if stepped {
+                                    continue;
+                                }
+                            }
                             break;
                         };
                         let scored_close = raw_name.ends_with('_');
@@ -4106,8 +4141,9 @@ where
                                 }
                             }
                             scan.update(&probe);
-                        } else if name.eq_ignore_ascii_case("footnote")
-                            && !self.wikidot_li_cross_byte_opaque(pos)
+                        } else if (name.eq_ignore_ascii_case("footnote")
+                            && !self.wikidot_li_cross_byte_opaque(pos))
+                            || align_literal_closer == Some(pos)
                         {
                             scan.update(&probe);
                         } else {

@@ -5839,20 +5839,21 @@ impl<'t> WikidotTokenNumbering<'t> {
                 let mut delim_count = 0usize;
                 let mut last_non_ws_is_delim = false;
                 for j in fc..end {
-                    if self.deleted[j] || self.explicit_delim[j] {
-                        continue;
-                    }
-                    match self.tokens[j].token {
-                        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
-                            break;
-                        }
-                        Token::Whitespace => {}
-                        tok if is_table_column_token(tok) => {
-                            delim_count += 1;
-                            last_non_ws_is_delim = true;
-                        }
-                        _ => {
-                            last_non_ws_is_delim = false;
+                    if !self.deleted[j] {
+                        match self.tokens[j].token {
+                            Token::LineBreak
+                            | Token::ParagraphBreak
+                            | Token::InputEnd => {
+                                break;
+                            }
+                            Token::Whitespace => {}
+                            tok if is_table_column_token(tok) => {
+                                delim_count += 1;
+                                last_non_ws_is_delim = true;
+                            }
+                            _ => {
+                                last_non_ws_is_delim = false;
+                            }
                         }
                     }
                 }
@@ -5932,29 +5933,30 @@ impl<'t> WikidotTokenNumbering<'t> {
                     }
                     break;
                 }
-                if nl_count <= 1 && k < self.tokens.len() {
-                    if is_table_column_token(self.tokens[k].token) {
-                        self.table_suppressed[k] = true;
-                    } else if nl_count == 1
-                        && matches!(
-                            self.tokens[k].token,
-                            Token::BulletItem | Token::NumberedItem
-                        )
-                        && let Some(b) = nl_idx
-                        && let Some(closer_line) = lines.iter().position(|line| {
-                            line.start <= region.closer_start
-                                && region.closer_start < line.end
-                        })
-                        && closer_line > 0
-                        && self
-                            .line_is_unsuppressed_table_row(&lines[closer_line - 1], None)
-                        && lines[closer_line]
-                            .first_content
-                            .is_some_and(|fc| self.explicit_delim[fc])
-                    {
-                        self.break_dead[b] = false;
-                        self.block_para[b] = true;
-                    }
+                if nl_count <= 1
+                    && k < self.tokens.len()
+                    && is_table_column_token(self.tokens[k].token)
+                {
+                    self.table_suppressed[k] = true;
+                } else if nl_count == 1
+                    && k < self.tokens.len()
+                    && matches!(
+                        self.tokens[k].token,
+                        Token::BulletItem | Token::NumberedItem
+                    )
+                    && let Some(b) = nl_idx
+                    && let Some(closer_line) = lines.iter().position(|line| {
+                        line.start <= region.closer_start
+                            && region.closer_start < line.end
+                    })
+                    && closer_line > 0
+                    && self.line_is_unsuppressed_table_row(&lines[closer_line - 1], None)
+                    && lines[closer_line]
+                        .first_content
+                        .is_some_and(|fc| self.explicit_delim[fc])
+                {
+                    self.break_dead[b] = false;
+                    self.block_para[b] = true;
                 }
             }
             for item in region.items.iter().chain(&region.pseudo_items) {
@@ -5975,23 +5977,21 @@ impl<'t> WikidotTokenNumbering<'t> {
                                 || self.tokens[after].token == Token::Whitespace
                             {
                                 after += 1;
-                                continue;
-                            }
-                            if self.tokens[after].token == Token::LineBreak {
-                                let next = (after + 1..self.tokens.len()).find(|&n| {
-                                    !self.deleted[n]
-                                        && self.tokens[n].token != Token::Whitespace
-                                });
-                                if !bridge_nls.is_empty()
-                                    && next.is_none_or(|n| !self.explicit_delim[n])
-                                {
-                                    break;
-                                }
+                            } else if self.tokens[after].token == Token::LineBreak
+                                && (bridge_nls.is_empty()
+                                    || (after + 1..self.tokens.len())
+                                        .find(|&n| {
+                                            !self.deleted[n]
+                                                && self.tokens[n].token
+                                                    != Token::Whitespace
+                                        })
+                                        .is_some_and(|n| self.explicit_delim[n]))
+                            {
                                 bridge_nls.push(after);
                                 after += 1;
-                                continue;
+                            } else {
+                                break;
                             }
-                            break;
                         }
                         if after < self.tokens.len()
                             && is_table_column_token(self.tokens[after].token)
@@ -6730,11 +6730,10 @@ impl<'t> WikidotTokenNumbering<'t> {
                 .items
                 .last()
                 .is_some_and(|last| last.opener_start == item.opener_start)
-            && !lines.iter().any(|line| {
-                line.start > item.closer_end
-                    && line.start < region.closer_start
-                    && !self.numbering_line_text(line).trim().is_empty()
-            });
+            && self.source[self.tokens[item.closer_end + 1].span.start
+                ..self.tokens[region.closer_start].span.start]
+                .trim()
+                .is_empty();
         saw_raw_deflist || ends_with_quote
     }
 

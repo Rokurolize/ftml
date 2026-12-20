@@ -1072,27 +1072,25 @@ pub(super) fn nested_table_surplus_closer_header(source: &str) -> Option<bool> {
     let mut cursor = 0usize;
     while let Some(rel) = find_ignore_ascii_case(&source[cursor..], "[[/table]]") {
         let close_pos = cursor + rel;
-        let before = source[..close_pos].trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
-        if let Some(before) = strip_ascii_suffix_ignore_case(before, "[[/row]]") {
-            let before = before.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
-            let stripped = strip_ascii_suffix_ignore_case(before, "[[/hcell]]")
-                .map(|rest| (rest, true))
-                .or_else(|| {
-                    strip_ascii_suffix_ignore_case(before, "[[/cell]]")
-                        .map(|rest| (rest, false))
-                });
-            let Some((before, is_header)) = stripped else {
-                cursor = close_pos + 1;
-                continue;
-            };
-            let before = before.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
-            if strip_ascii_suffix_ignore_case(before, "[[/row]]").is_some() {
-                return Some(is_header);
-            }
+        if let Some(found) = surplus_closer_header_at(source, close_pos) {
+            return found;
         }
         cursor = close_pos + 1;
     }
     None
+}
+
+fn surplus_closer_header_at(source: &str, close_pos: usize) -> Option<Option<bool>> {
+    let before = source[..close_pos].trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let before = strip_ascii_suffix_ignore_case(before, "[[/row]]")?;
+    let before = before.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+    let (before, is_header) = strip_ascii_suffix_ignore_case(before, "[[/hcell]]")
+        .map(|rest| (rest, true))
+        .or_else(|| {
+            strip_ascii_suffix_ignore_case(before, "[[/cell]]").map(|rest| (rest, false))
+        })?;
+    let before = before.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
+    Some(strip_ascii_suffix_ignore_case(before, "[[/row]]").map(|_| is_header))
 }
 
 fn trailing_closer_pair_cut(text: &str) -> Option<(usize, String)> {

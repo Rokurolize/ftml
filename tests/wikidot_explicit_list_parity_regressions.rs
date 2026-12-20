@@ -624,3 +624,56 @@ fn refcorr363_scored_li_inside_div_or_note_leaves_outer_li_close_intact() {
         assert!(html.starts_with(&expected_prefix), "{open}: {html:?}");
     }
 }
+
+#[test]
+fn refcorr359_deflist_item_tail_gets_own_paragraph() {
+    for (name, source, expected) in [
+        (
+            "bo23",
+            "[[table]]\n[[row]][[cell]]\n[[ul_]]\n[[li]]k\n: a : b\nz[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
+            "<table>\n<tr>\n<td>\n<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n\n<p>z</p>\n</li>\n</ul>\n</td>\n</tr>\n</table>",
+        ),
+        (
+            "bo26",
+            "[[table]]\n[[row]][[cell]]\n[[ul_]]\n[[li]]k\n: a : b\n\ntext[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
+            "<table>\n<tr>\n<td>\n<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n\n<p>text</p>\n</li>\n</ul>\n</td>\n</tr>\n</table>",
+        ),
+        (
+            "bw05",
+            "text\n[[ul_]]\n[[li]]k\n: t : v\n\nq[[/li]]\n[[/ul]]\ntail\n\n[reader@example.org [[$s$]]]",
+            "text<ul>\n<li>k<br />\n<dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n\n<p>q</p>\n</li>\n</ul>\ntail\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}21\u{fffd}</span></p>",
+        ),
+        (
+            "bw10",
+            "[[cell]]\n[[ul_]]\n[[li]]k\n: t : v\n\nq[[/li]]\n[[/ul]]\n[[/cell]]\n\n[reader@example.org [[$s$]]]",
+            "[[cell]]\n<ul>\n<li>k<br />\n<dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n\n<p>q</p>\n</li>\n</ul>\n[[/cell]]<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}21\u{fffd}</span></p>",
+        ),
+        (
+            "nested-in-table-cell",
+            "[[table]]\n[[row]][[cell]]\n[[ul]]\n[[li]]\n[[ul_]]\n[[li]]k\n: a : b\nz[[/li]]\n[[/ul]]\n[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]",
+            "<table>\n<tr>\n<td>\n<ul>\n<li>\n<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n\n<p>z</p>\n</li>\n</ul>\n</li>\n</ul>\n</td>\n</tr>\n</table>",
+        ),
+        (
+            "bare-before-heading",
+            "[[ul_]]\n[[li]]k\n: a : b\nz[[/li]]\n[[/ul]]\n+ h",
+            "<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\nz</li>\n</ul><h1 id=\"toc0\"><span>h</span></h1>",
+        ),
+        (
+            "bare-before-code",
+            "[[ul_]]\n[[li]]k\n: a : b\nz[[/li]]\n[[/ul]]\n[[code]]x[[/code]]",
+            "<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\nz</li>\n</ul><div class=\"code\">\n<pre><code>x</code></pre></div>",
+        ),
+        (
+            "bare-before-div-close",
+            "[[div]]\n[[ul_]]\n[[li]]k\n: a : b\nz[[/li]]\n[[/ul]]\n[[/div]]\ntail",
+            "<div><ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\nz</li>\n</ul></div><br />\ntail",
+        ),
+        (
+            "bare-at-eof",
+            "[[ul_]]\n[[li]]k\n: a : b\nz[[/li]]\n[[/ul]]",
+            "<ul>\n<li>k<br />\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\nz</li>\n</ul>",
+        ),
+    ] {
+        assert_eq!(render_wikidot(source), expected, "case {name}");
+    }
+}

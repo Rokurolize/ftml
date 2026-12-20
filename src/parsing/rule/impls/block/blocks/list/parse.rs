@@ -2097,6 +2097,124 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
             }
         }
     }
+
+    let in_tableadv_cell = parser.in_wikidot_advanced_table_cell_body();
+    if wikidot
+        && !never_close
+        && (!nested || in_tableadv_cell)
+        && wikidot_deflist_tail_follower_wraps(
+            parser.full_text().inner().get(list_end..).unwrap_or(""),
+            in_tableadv_cell,
+        )
+    {
+        for item in items.iter_mut() {
+            let ListItem::Elements {
+                elements,
+                attributes,
+            } = item
+            else {
+                continue;
+            };
+            let Some(deflist_idx) = elements
+                .iter()
+                .rposition(|el| matches!(el, Element::DefinitionList(_)))
+            else {
+                continue;
+            };
+            let tail_slice = &elements[deflist_idx + 1..];
+            if !tail_slice.is_empty()
+                && tail_slice.iter().all(|el| {
+                    el.paragraph_safe()
+                        || matches!(el, Element::LineBreak | Element::LineBreaks(_))
+                })
+                && !tail_slice.iter().any(|el| {
+                    matches!(
+                        el,
+                        Element::Container(container)
+                            if container.ctype() == ContainerType::Paragraph
+                    ) || matches!(
+                        el,
+                        Element::Text(text) | Element::Raw(text) if text.contains("[[")
+                    )
+                })
+                && tail_slice.iter().any(|el| {
+                    !el.is_whitespace()
+                        && !matches!(el, Element::LineBreak | Element::LineBreaks(_))
+                })
+            {
+                let tail = elements.split_off(deflist_idx + 1);
+                let mut container =
+                    Container::new(ContainerType::Paragraph, tail, AttributeMap::new());
+                if !attributes
+                    .get()
+                    .contains_key(WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER)
+                {
+                    container.set_internal_flag(
+                        WikidotInternalFlags::DEFLIST_TAIL_INLINE_PARAGRAPH,
+                    );
+                } else {
+                    container.set_internal_flag(
+                        WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH,
+                    );
+                }
+                elements.push(Element::Container(container));
+            }
+        }
+    }
+}
+
+fn wikidot_deflist_tail_follower_wraps(after_list: &str, in_tableadv_cell: bool) -> bool {
+    let mut rest = after_list;
+    loop {
+        let trimmed = rest.trim_start_matches([' ', '\t', '\r', '\n']);
+        if trimmed.is_empty() {
+            return in_tableadv_cell;
+        }
+        let line = trimmed.split('\n').next().unwrap_or(trimmed);
+        let line = line.trim_end_matches([' ', '\t', '\r']);
+        let lower = line.to_ascii_lowercase();
+        if let Some(after_close) = lower.strip_prefix("[[/") {
+            let name_end = after_close
+                .find([']', ' ', '\t'])
+                .unwrap_or(after_close.len());
+            let name = after_close[..name_end].trim_end_matches('_');
+            if matches!(name, "li" | "ul" | "ol")
+                && let Some(close_end) = line.find("]]")
+            {
+                rest = &trimmed[close_end + 2..];
+                continue;
+            }
+            return !matches!(name, "div" | "note" | "collapsible");
+        }
+        let pluses = line.bytes().take_while(|&b| b == b'+').count();
+        if line.starts_with('>')
+            || lower.starts_with("----")
+            || lower.starts_with("====")
+            || lower.starts_with("~~~~")
+            || lower.starts_with("* ")
+            || lower.starts_with("# ")
+            || lower.starts_with(": ")
+            || ((1..=6).contains(&pluses)
+                && line
+                    .as_bytes()
+                    .get(pluses)
+                    .is_some_and(|&b| b == b' ' || b == b'\t'))
+        {
+            return false;
+        }
+        if let Some(inner) = lower.strip_prefix("[[") {
+            let name_end = inner.find([']', ' ', '\t']).unwrap_or(inner.len());
+            let name = inner[..name_end].trim_end_matches('_');
+            if matches!(
+                name,
+                "ul" | "ol" | "code" | "math" | "bibliography" | "note" | "collapsible"
+            ) || (name == "div" && !lower.contains("[[/div]]"))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
 }
 
 fn stamp_scored_list_bibliography_cross_segments<'t>(

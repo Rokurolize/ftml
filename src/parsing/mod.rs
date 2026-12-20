@@ -553,6 +553,7 @@ fn split_wikidot_crossed_deflist_items(items: &mut Vec<ListItem<'_>>, source: &s
         tail.remove(0);
     }
     wikidot_redistribute_crossed_breaks(source, crossed_elements, &mut tail);
+    wikidot_retune_crossed_tail_breaks(source, &mut tail);
     wikidot_wrap_crossed_tail_paragraphs(source, crossed_elements, &mut tail);
     unwrap_wikidot_crossed_tail_div(source, crossed_elements, &mut tail);
     let head_item = ListItem::Elements {
@@ -1092,6 +1093,306 @@ fn wikidot_crossed_tail_line(source: &str, position: usize) -> &str {
 }
 
 type CrossedTailEntry = (usize, usize, usize);
+
+fn wikidot_tail_gap_divprefilter_erased(source: &str, start: usize, end: usize) -> bool {
+    let Some(gap) = source.get(start..end) else {
+        return false;
+    };
+    if !gap.bytes().all(|byte| byte.is_ascii_whitespace()) {
+        return false;
+    }
+    let before = source
+        .get(..start)
+        .and_then(|text| text.get(text.len().saturating_sub(8)..));
+    let after = source.get(end..).and_then(|text| text.get(..5));
+    before.is_some_and(|text| text.eq_ignore_ascii_case("[[/div]]"))
+        && after.is_some_and(|text| text.eq_ignore_ascii_case("[[div"))
+}
+
+fn wikidot_tail_blockquote_line_start(
+    source: &str,
+    content_start: usize,
+) -> Option<usize> {
+    let line_start = source[..content_start]
+        .rfind('\n')
+        .map_or(0, |found| found + 1);
+    let prefix = &source[line_start..content_start];
+    let rest = prefix.strip_prefix('>')?;
+    rest.bytes()
+        .all(|byte| byte == b' ' || byte == b'\t')
+        .then_some(line_start)
+}
+
+fn wikidot_tail_gap_region(
+    source: &str,
+    previous: &Element<'_>,
+    gap_start: usize,
+    gap_end: usize,
+) -> Option<(usize, &'static [u8])> {
+    if gap_start > gap_end || gap_end > source.len() {
+        return None;
+    }
+    let region = &source[gap_start..gap_end];
+    if let Element::Container(container) = previous {
+        match container.ctype() {
+            ContainerType::Blockquote => {
+                if let Some(offset) = region.find('\n') {
+                    return Some((gap_start + offset + 1, b"\n\n"));
+                }
+                return Some((gap_start, b""));
+            }
+            ContainerType::Div => {
+                let lower = region.to_ascii_lowercase();
+                let offset = lower.find("[[/div]]")?;
+                return Some((gap_start + offset + "[[/div]]".len(), b""));
+            }
+            ContainerType::Note => {
+                let lower = region.to_ascii_lowercase();
+                let offset = lower.find("[[/note]]")?;
+                return Some((gap_start + offset + "[[/note]]".len(), b""));
+            }
+            _ => {}
+        }
+    }
+    Some((gap_start, b""))
+}
+
+fn wikidot_tail_gap_break_count(
+    source: &str,
+    effective_start: usize,
+    prefix: &[u8],
+    end: usize,
+    next_is_blockquote: bool,
+) -> usize {
+    let Some(gap) = source.get(effective_start..end) else {
+        return 0;
+    };
+    if wikidot_tail_gap_divprefilter_erased(source, effective_start, end) {
+        return 0;
+    }
+    let mut raw: Vec<u8> = Vec::with_capacity(prefix.len() + gap.len() + 1);
+    raw.extend_from_slice(prefix);
+    let blockquote_line = next_is_blockquote
+        .then(|| wikidot_tail_blockquote_line_start(source, end))
+        .flatten()
+        .filter(|&line_start| line_start >= effective_start && line_start < end);
+    if let Some(line_start) = blockquote_line {
+        let before_line = &source.as_bytes()[effective_start..line_start];
+        raw.extend_from_slice(before_line);
+        if before_line.last() == Some(&b'\n') {
+            raw.push(b'\n');
+        }
+    } else {
+        raw.extend_from_slice(gap.as_bytes());
+    }
+    let mut transformed: Vec<u8> = Vec::with_capacity(raw.len());
+    let mut break_count = 0usize;
+    let mut index = 0usize;
+    if prefix.is_empty()
+        && raw.starts_with(b"_\n")
+        && effective_start > 0
+        && matches!(source.as_bytes()[effective_start - 1], b' ' | b'\t')
+    {
+        break_count += 1;
+        transformed.push(0x01);
+        index = 2;
+    }
+    while index < raw.len() {
+        if index + 2 < raw.len()
+            && matches!(raw[index], b' ' | b'\t')
+            && raw[index + 1] == b'_'
+            && raw[index + 2] == b'\n'
+        {
+            break_count += 1;
+            transformed.push(0x01);
+            index += 3;
+        } else {
+            transformed.push(raw[index]);
+            index += 1;
+        }
+    }
+    let mut newline_count = 0usize;
+    for position in 0..transformed.len() {
+        if transformed[position] != b'\n' {
+            continue;
+        }
+        let previous = if position == 0 {
+            0x01
+        } else {
+            transformed[position - 1]
+        };
+        let next = if position + 1 == transformed.len() {
+            0x01
+        } else {
+            transformed[position + 1]
+        };
+        if previous != b'\n' && next != b'\n' {
+            newline_count += 1;
+        }
+    }
+    break_count + newline_count
+}
+
+fn wikidot_break_count_of(element: &Element<'_>) -> usize {
+    match element {
+        Element::LineBreak => 1,
+        Element::LineBreaks(count) => count.get() as usize,
+        _ => 0,
+    }
+}
+
+fn wikidot_leading_break_scan(element: &Element<'_>) -> (usize, bool) {
+    match element {
+        Element::LineBreak | Element::LineBreaks(_) => {
+            (wikidot_break_count_of(element), true)
+        }
+        Element::Container(container) => {
+            let mut count = 0usize;
+            for child in container.elements() {
+                if !matches!(child, Element::LineBreak | Element::LineBreaks(_))
+                    && child.is_whitespace()
+                {
+                    continue;
+                }
+                let (inner, all_breaks) = wikidot_leading_break_scan(child);
+                count += inner;
+                if !all_breaks {
+                    return (count, false);
+                }
+            }
+            (count, true)
+        }
+        _ => (0, false),
+    }
+}
+
+fn wikidot_trailing_break_scan(element: &Element<'_>) -> (usize, bool) {
+    match element {
+        Element::LineBreak | Element::LineBreaks(_) => {
+            (wikidot_break_count_of(element), true)
+        }
+        Element::Container(container) => {
+            let mut count = 0usize;
+            for child in container.elements().iter().rev() {
+                if !matches!(child, Element::LineBreak | Element::LineBreaks(_))
+                    && child.is_whitespace()
+                {
+                    continue;
+                }
+                let (inner, all_breaks) = wikidot_trailing_break_scan(child);
+                count += inner;
+                if !all_breaks {
+                    return (count, false);
+                }
+            }
+            (count, true)
+        }
+        _ => (0, false),
+    }
+}
+
+fn wikidot_tail_gap_previous_supported(element: &Element<'_>) -> bool {
+    match element {
+        Element::Text(_) | Element::LiteralText(_) | Element::Raw(_) => true,
+        Element::Container(container) => matches!(
+            container.ctype(),
+            ContainerType::Blockquote
+                | ContainerType::Div
+                | ContainerType::Note
+                | ContainerType::Paragraph
+        ),
+        _ => false,
+    }
+}
+
+fn wikidot_tail_gap_next_supported(element: &Element<'_>) -> bool {
+    match element {
+        Element::Text(_) | Element::LiteralText(_) | Element::Raw(_) => true,
+        Element::Container(container) => matches!(
+            container.ctype(),
+            ContainerType::Blockquote | ContainerType::Paragraph
+        ),
+        _ => false,
+    }
+}
+
+fn wikidot_retune_crossed_tail_breaks(source: &str, tail: &mut Vec<Element<'_>>) {
+    let mut entries: Vec<(usize, usize, usize)> = Vec::new();
+    let mut search_after = 0usize;
+    for (index, element) in tail.iter().enumerate() {
+        if element.is_whitespace()
+            || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        {
+            continue;
+        }
+        let Some(start) = wikidot_crossed_element_offset(source, element, search_after)
+        else {
+            return;
+        };
+        let Some(end) = wikidot_crossed_element_end(source, element, search_after) else {
+            return;
+        };
+        entries.push((index, start, end));
+        search_after = start;
+    }
+    let mut adjustments: Vec<(usize, usize, usize)> = Vec::new();
+    for pair in entries.windows(2) {
+        let (first_index, _, first_end) = pair[0];
+        let (second_index, second_start, _) = pair[1];
+        if !wikidot_tail_gap_previous_supported(&tail[first_index])
+            || !wikidot_tail_gap_next_supported(&tail[second_index])
+        {
+            continue;
+        }
+        let Some((effective_start, prefix)) =
+            wikidot_tail_gap_region(source, &tail[first_index], first_end, second_start)
+        else {
+            continue;
+        };
+        let next_is_blockquote = matches!(
+            &tail[second_index],
+            Element::Container(container) if container.ctype() == ContainerType::Blockquote
+        );
+        let expected = wikidot_tail_gap_break_count(
+            source,
+            effective_start,
+            prefix,
+            second_start,
+            next_is_blockquote,
+        );
+        let mut existing = 0usize;
+        for element in &tail[first_index + 1..second_index] {
+            existing += wikidot_break_count_of(element);
+        }
+        let edge_existing = wikidot_trailing_break_scan(&tail[first_index]).0
+            + wikidot_leading_break_scan(&tail[second_index]).0;
+        if edge_existing == 0 && expected != existing {
+            adjustments.push((first_index, second_index, expected));
+        }
+    }
+    for (first_index, second_index, expected) in adjustments.into_iter().rev() {
+        let mut insert_at = second_index;
+        let mut saw_break = false;
+        let mut new_second = second_index;
+        let mut index = first_index + 1;
+        while index < new_second {
+            if wikidot_break_count_of(&tail[index]) > 0 {
+                if !saw_break {
+                    insert_at = index;
+                    saw_break = true;
+                }
+                tail.remove(index);
+                new_second -= 1;
+            } else {
+                index += 1;
+            }
+        }
+        let insert_at = insert_at.min(new_second);
+        if let Some(breaks) = wikidot_breaks_element(expected) {
+            tail.insert(insert_at, breaks);
+        }
+    }
+}
 
 fn wikidot_wrap_crossed_tail_paragraphs<'t>(
     source: &str,
@@ -6516,5 +6817,291 @@ mod deflist_span_tests {
         add_wikidot_midline_list_trailing_break(&mut happy, "before [[ul]]a[[/ul]]");
         assert_eq!(happy.len(), 3);
         assert!(matches!(happy.last(), Some(Element::LineBreak)));
+    }
+
+    #[test]
+    fn tail_gap_divprefilter_shapes() {
+        let opener = &CROSSED_DIV_TAIL[11..16];
+        assert!(!wikidot_tail_gap_divprefilter_erased("abc", 2, 1));
+        let non_whitespace = format!("[[/div]]x{opener}");
+        assert!(!wikidot_tail_gap_divprefilter_erased(&non_whitespace, 8, 9));
+        let leading = format!(" {opener}");
+        assert!(!wikidot_tail_gap_divprefilter_erased(&leading, 0, 0));
+        let short_after = &opener[..3];
+        let truncated = format!("[[/div]][{short_after}");
+        assert!(!wikidot_tail_gap_divprefilter_erased(&truncated, 8, 8));
+        assert!(!wikidot_tail_gap_divprefilter_erased("éaaaaaaa", 9, 9));
+        let erased = format!("[[/div]]\n \t{opener}]]");
+        assert!(wikidot_tail_gap_divprefilter_erased(&erased, 8, 11));
+    }
+
+    #[test]
+    fn tail_gap_blockquote_line_shapes() {
+        assert_eq!(wikidot_tail_blockquote_line_start("text", 4), None);
+        assert_eq!(wikidot_tail_blockquote_line_start(">x", 2), None);
+        assert_eq!(wikidot_tail_blockquote_line_start("> q", 2), Some(0));
+        assert_eq!(wikidot_tail_blockquote_line_start(">\tq", 2), Some(0));
+        assert_eq!(wikidot_tail_blockquote_line_start("a\n> quote", 4), Some(2));
+    }
+
+    #[test]
+    fn tail_gap_region_shapes() {
+        let quote = blockquote(vec![Element::Text(Cow::Borrowed("q"))]);
+        let div = div_container(vec![Element::Text(Cow::Borrowed("x"))]);
+        let note = Element::Container(crate::tree::Container::new(
+            ContainerType::Note,
+            vec![Element::Text(Cow::Borrowed("x"))],
+            AttributeMap::new(),
+        ));
+        let para = paragraph(vec![Element::Text(Cow::Borrowed("x"))]);
+        let text = Element::Text(Cow::Borrowed("x"));
+        assert_eq!(wikidot_tail_gap_region("abc", &text, 2, 1), None);
+        assert_eq!(wikidot_tail_gap_region("abc", &text, 0, 4), None);
+        assert_eq!(
+            wikidot_tail_gap_region("a\nb", &quote, 0, 3),
+            Some((2, &b"\n\n"[..]))
+        );
+        assert_eq!(
+            wikidot_tail_gap_region("ab", &quote, 0, 1),
+            Some((0, &b""[..]))
+        );
+        assert_eq!(
+            wikidot_tail_gap_region("x\n[[/DIV]]y", &div, 0, 11),
+            Some((10, &b""[..]))
+        );
+        assert_eq!(wikidot_tail_gap_region("x", &div, 0, 1), None);
+        assert_eq!(
+            wikidot_tail_gap_region("x\n[[/NOTE]]y", &note, 0, 12),
+            Some((11, &b""[..]))
+        );
+        assert_eq!(wikidot_tail_gap_region("x", &note, 0, 1), None);
+        assert_eq!(
+            wikidot_tail_gap_region("ab", &para, 0, 1),
+            Some((0, &b""[..]))
+        );
+        assert_eq!(
+            wikidot_tail_gap_region("ab", &text, 0, 1),
+            Some((0, &b""[..]))
+        );
+    }
+
+    #[test]
+    fn tail_gap_break_count_shapes() {
+        assert_eq!(wikidot_tail_gap_break_count("abc", 2, b"", 1, false), 0);
+        let opener = &CROSSED_DIV_TAIL[11..16];
+        let erased = format!("[[/div]]\n{opener}]]");
+        assert_eq!(wikidot_tail_gap_break_count(&erased, 8, b"", 9, false), 0);
+        assert_eq!(wikidot_tail_gap_break_count("x _\ny", 0, b"", 5, false), 1);
+        assert_eq!(wikidot_tail_gap_break_count("a _\nb", 2, b"", 5, false), 1);
+        assert_eq!(wikidot_tail_gap_break_count("x_\nb", 1, b"", 4, false), 1);
+        assert_eq!(wikidot_tail_gap_break_count("_\nb", 0, b"", 3, false), 1);
+        assert_eq!(wikidot_tail_gap_break_count("a\nb", 1, b"", 3, false), 1);
+        assert_eq!(wikidot_tail_gap_break_count("a\nb", 0, b"", 2, false), 1);
+        assert_eq!(wikidot_tail_gap_break_count("a\n\nb", 0, b"", 4, false), 0);
+        assert_eq!(wikidot_tail_gap_break_count("ab", 0, b"", 2, false), 0);
+        assert_eq!(
+            wikidot_tail_gap_break_count(" _\n", 0, b"\n\n", 3, false),
+            1
+        );
+        let quote = "item\n\n _\n> quote";
+        let quote_end = quote.find("quote").unwrap();
+        assert_eq!(
+            wikidot_tail_gap_break_count(quote, 4, b"", quote_end, true),
+            2
+        );
+        assert_eq!(wikidot_tail_gap_break_count("> quote", 0, b"", 2, true), 0);
+        assert_eq!(
+            wikidot_tail_gap_break_count("> quote\nmore", 1, b"", 2, true),
+            0
+        );
+        assert_eq!(wikidot_tail_gap_break_count("a\nplain", 0, b"", 2, true), 1);
+    }
+
+    #[test]
+    fn tail_gap_edge_break_scan_shapes() {
+        let line = Element::LineBreak;
+        let breaks = Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap());
+        let text = Element::Text(Cow::Borrowed("x"));
+        let space = Element::Text(Cow::Borrowed(" "));
+        assert_eq!(wikidot_leading_break_scan(&line), (1, true));
+        assert_eq!(wikidot_leading_break_scan(&breaks), (2, true));
+        assert_eq!(wikidot_leading_break_scan(&text), (0, false));
+        let empty = paragraph(vec![]);
+        assert_eq!(wikidot_leading_break_scan(&empty), (0, true));
+        let all = paragraph(vec![space.clone(), line.clone(), breaks.clone()]);
+        assert_eq!(wikidot_leading_break_scan(&all), (3, true));
+        let mixed = paragraph(vec![line.clone(), text.clone()]);
+        assert_eq!(wikidot_leading_break_scan(&mixed), (1, false));
+        let nested_all = paragraph(vec![paragraph(vec![line.clone()]), line.clone()]);
+        assert_eq!(wikidot_leading_break_scan(&nested_all), (2, true));
+        let nested_mixed = paragraph(vec![paragraph(vec![line.clone(), text.clone()])]);
+        assert_eq!(wikidot_leading_break_scan(&nested_mixed), (1, false));
+        assert_eq!(wikidot_trailing_break_scan(&line), (1, true));
+        assert_eq!(wikidot_trailing_break_scan(&breaks), (2, true));
+        assert_eq!(wikidot_trailing_break_scan(&text), (0, false));
+        assert_eq!(wikidot_trailing_break_scan(&empty), (0, true));
+        let all = paragraph(vec![breaks.clone(), line.clone(), space.clone()]);
+        assert_eq!(wikidot_trailing_break_scan(&all), (3, true));
+        let mixed = paragraph(vec![text.clone(), line.clone()]);
+        assert_eq!(wikidot_trailing_break_scan(&mixed), (1, false));
+        let nested_all = paragraph(vec![line.clone(), paragraph(vec![line.clone()])]);
+        assert_eq!(wikidot_trailing_break_scan(&nested_all), (2, true));
+        let nested_mixed = paragraph(vec![paragraph(vec![text.clone(), line.clone()])]);
+        assert_eq!(wikidot_trailing_break_scan(&nested_mixed), (1, false));
+    }
+
+    #[test]
+    fn break_count_and_gap_support_shapes() {
+        assert_eq!(wikidot_break_count_of(&Element::LineBreak), 1);
+        assert_eq!(
+            wikidot_break_count_of(&Element::LineBreaks(
+                std::num::NonZeroU32::new(3).unwrap()
+            )),
+            3
+        );
+        assert_eq!(
+            wikidot_break_count_of(&Element::Text(Cow::Borrowed("x"))),
+            0
+        );
+        let text = Element::Text(Cow::Borrowed("x"));
+        let literal = Element::LiteralText(Cow::Borrowed("x"));
+        let raw = Element::Raw(Cow::Borrowed("x"));
+        let quote = blockquote(vec![]);
+        let div = div_container(vec![]);
+        let note = Element::Container(crate::tree::Container::new(
+            ContainerType::Note,
+            vec![],
+            AttributeMap::new(),
+        ));
+        let para = paragraph(vec![]);
+        let bold = Element::Container(crate::tree::Container::new(
+            ContainerType::Bold,
+            vec![],
+            AttributeMap::new(),
+        ));
+        let line = Element::LineBreak;
+        for element in [&text, &literal, &raw, &quote, &div, &note, &para] {
+            assert!(wikidot_tail_gap_previous_supported(element));
+        }
+        assert!(!wikidot_tail_gap_previous_supported(&bold));
+        assert!(!wikidot_tail_gap_previous_supported(&line));
+        for element in [&text, &literal, &raw, &quote, &para] {
+            assert!(wikidot_tail_gap_next_supported(element));
+        }
+        for element in [&div, &note, &bold, &line] {
+            assert!(!wikidot_tail_gap_next_supported(element));
+        }
+    }
+
+    #[test]
+    fn retune_crossed_tail_breaks_decline_shapes() {
+        let mut tail = vec![Element::Text(Cow::Owned("zz".to_string()))];
+        wikidot_retune_crossed_tail_breaks("abc", &mut tail);
+        assert_eq!(tail.len(), 1);
+        let source: &'static str = "x";
+        let mut tail = vec![Element::Raw(Cow::Borrowed(&source[0..1]))];
+        wikidot_retune_crossed_tail_breaks(source, &mut tail);
+        assert_eq!(tail.len(), 1);
+        let source: &'static str = "a b";
+        let mut tail = vec![
+            Element::Text(Cow::Borrowed(&source[0..1])),
+            Element::Container(crate::tree::Container::new(
+                ContainerType::Bold,
+                vec![Element::Text(Cow::Borrowed(&source[2..3]))],
+                AttributeMap::new(),
+            )),
+        ];
+        wikidot_retune_crossed_tail_breaks(&source, &mut tail);
+        assert_eq!(tail.len(), 2);
+        let mut tail = vec![
+            Element::Container(crate::tree::Container::new(
+                ContainerType::Bold,
+                vec![Element::Text(Cow::Borrowed(&source[0..1]))],
+                AttributeMap::new(),
+            )),
+            Element::Text(Cow::Borrowed(&source[2..3])),
+        ];
+        wikidot_retune_crossed_tail_breaks(source, &mut tail);
+        assert_eq!(tail.len(), 2);
+        let source: &'static str = "xy";
+        let mut tail = vec![
+            div_container(vec![Element::Text(Cow::Borrowed(&source[0..1]))]),
+            Element::Text(Cow::Borrowed(&source[1..2])),
+        ];
+        wikidot_retune_crossed_tail_breaks(source, &mut tail);
+        assert_eq!(tail.len(), 2);
+        let source: &'static str = "a b";
+        let mut tail = vec![
+            Element::Text(Cow::Borrowed(&source[1..2])),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&source[0..1])),
+            Element::Text(Cow::Borrowed(&source[2..3])),
+        ];
+        wikidot_retune_crossed_tail_breaks(source, &mut tail);
+        assert_eq!(tail.len(), 4);
+    }
+
+    #[test]
+    fn retune_crossed_tail_breaks_model_shapes() {
+        let source: &'static str = "Q\n\n _\nE";
+        let quote = blockquote(vec![Element::Text(Cow::Borrowed(&source[0..1]))]);
+        let mut tail = vec![quote, Element::Text(Cow::Borrowed(&source[6..7]))];
+        wikidot_retune_crossed_tail_breaks(source, &mut tail);
+        assert_eq!(tail.len(), 3);
+        assert!(matches!(tail[1], Element::LineBreak));
+        let source: &'static str = "Q\n\n _\nE";
+        let mut tail = vec![
+            blockquote(vec![Element::Text(Cow::Borrowed(&source[0..1]))]),
+            Element::Text(Cow::Borrowed(&source[3..4])),
+            Element::Text(Cow::Borrowed(&source[6..7])),
+        ];
+        wikidot_retune_crossed_tail_breaks(source, &mut tail);
+        assert_eq!(tail.len(), 4);
+        assert!(matches!(tail[2], Element::LineBreak));
+        let source: &'static str = "M\n\n _\n> Q";
+        let mut tail = vec![
+            paragraph(vec![Element::Text(Cow::Borrowed(&source[0..1]))]),
+            Element::LineBreak,
+            blockquote(vec![Element::Text(Cow::Borrowed(&source[8..9]))]),
+        ];
+        wikidot_retune_crossed_tail_breaks(source, &mut tail);
+        assert_eq!(tail.len(), 3);
+        assert!(matches!(
+            tail[1],
+            Element::LineBreaks(count) if count.get() == 2
+        ));
+        let div_text = &CROSSED_DIV_TAIL[11..];
+        let source = format!("{div_text}\n{div_text}");
+        let split = source.find('\n').unwrap();
+        let mut tail = vec![
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&source[..split])),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(&source[split + 1..])),
+        ];
+        wikidot_retune_crossed_tail_breaks(&source, &mut tail);
+        assert_eq!(tail.len(), 3);
+        assert!(matches!(tail[1], Element::Text(_)));
+        assert!(matches!(tail[2], Element::Text(_)));
+        let source = format!("{div_text}\n\n{div_text}");
+        let split = source.find('\n').unwrap();
+        let mut tail = vec![
+            Element::Text(Cow::Borrowed(&source[..split])),
+            Element::LineBreak,
+            Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+            Element::Text(Cow::Borrowed(&source[split + 2..])),
+        ];
+        wikidot_retune_crossed_tail_breaks(&source, &mut tail);
+        assert_eq!(tail.len(), 2);
+        let source: &'static str = "A\n\n _\nB\n\n _\nC";
+        let mut tail = vec![
+            Element::Text(Cow::Borrowed(&source[0..1])),
+            Element::Text(Cow::Borrowed(&source[6..7])),
+            Element::Text(Cow::Borrowed(&source[12..13])),
+        ];
+        wikidot_retune_crossed_tail_breaks(source, &mut tail);
+        assert_eq!(tail.len(), 5);
+        assert!(matches!(tail[1], Element::LineBreak));
+        assert!(matches!(tail[3], Element::LineBreak));
     }
 }

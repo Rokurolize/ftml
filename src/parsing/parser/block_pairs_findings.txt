@@ -336,3 +336,6 @@ corpus-test/div/cap3121r2-ul-pbreak/input.ftml	Div@0..40 scan-only
 corpus-test/div/cap3121r2-ul-pbreak/input.ftml	Div@0..61 descent-only
 corpus-test/table/advanced-table-cellsplice-split-content-leading-element/input.ftml	Row@94..136 descent-only
 corpus-test/table/advanced-table-cellsplice-split-content-leading-element/input.ftml	Cell@101..128 descent-only
+corpus-test/table/advanced-table-cellsplice-angle-literal-surplus/input.ftml	Table@0..148 descent-only
+corpus-test/table/advanced-table-cellsplice-angle-literal-surplus/input.ftml	Row@9..138 descent-only
+corpus-test/table/advanced-table-cellsplice-angle-literal-surplus/input.ftml	Cell@16..130 descent-only

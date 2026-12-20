@@ -22,6 +22,7 @@ use super::*;
 use crate::data::PageInfo;
 use crate::layout::Layout;
 use crate::settings::{WikitextMode, WikitextSettings};
+use crate::tree::{ListItem, ListType};
 use std::panic::catch_unwind;
 
 fn element_text(elements: &[Element]) -> String {
@@ -394,4 +395,71 @@ fn cap3209r2_ejection_with_empty_post_core() {
         assert_eq!(cap3209r2_cell_text(&table.rows[1].cells[0]), "[[table]]");
         assert_eq!(cap3209r2_cell_text(&table.rows[2].cells[0]), "N");
     });
+}
+#[test]
+fn splice_transfer_merge_evaluates_direct_sublist_item() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let source = "[[collapsible]][[table]][[row]][[cell]][[ul]][[li]]\n* [[div]]\n* [[/div]][[ul]][[ol]]a[[/li]][[/ol]][[/ul]][[/cell]]\n* [[/ul]]\n[[/cell]][[/row]]\n[[/table]]";
+    let mut input = str::to_owned(source);
+    crate::preprocess_for_layout(&mut input, settings.layout);
+    let tokenization = crate::tokenize(&input);
+    let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+
+    let table = tree
+        .elements
+        .iter()
+        .find_map(|element| match element {
+            Element::Table(table) => Some(table),
+            _ => None,
+        })
+        .expect("the spliced table survives parsing");
+    let cell_elements = &table.rows[0].cells[0].elements;
+    let [
+        Element::List {
+            items: outer_items, ..
+        },
+    ] = &cell_elements[..]
+    else {
+        panic!("expected the cell to hold one merged list, got {cell_elements:?}");
+    };
+    let [
+        ListItem::Elements {
+            elements: outer_elements,
+            ..
+        },
+    ] = &outer_items[..]
+    else {
+        panic!("expected one elements item in the merged list, got {outer_items:?}");
+    };
+    let [
+        Element::List {
+            items: inner_items, ..
+        },
+    ] = &outer_elements[..]
+    else {
+        panic!("expected the transferred list inside the item, got {outer_elements:?}");
+    };
+    let [ListItem::SubList { element }] = &inner_items[..] else {
+        panic!("expected a direct sub-list item, got {inner_items:?}");
+    };
+    let Element::List {
+        ltype,
+        items: numbered_items,
+        ..
+    } = element.as_ref()
+    else {
+        panic!("expected the sub-list to be a list element, got {element:?}");
+    };
+    assert_eq!(*ltype, ListType::Numbered);
+    let [
+        ListItem::Elements {
+            elements: leaf_elements,
+            ..
+        },
+    ] = &numbered_items[..]
+    else {
+        panic!("expected one elements item in the sub-list, got {numbered_items:?}");
+    };
+    assert_eq!(element_text(leaf_elements), "a");
 }

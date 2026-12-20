@@ -1,0 +1,22 @@
+[[collapsible]]
+[[table]]
+[[row]]
+[[cell]]
+[[ul]]
+[[li]]
+* plain
+* * **[[table]]
+* * [[row]]
+* * [[cell]]
+* * [[div]]
+* * ----
+* * [[/div]]
+* * [[/cell]]
+* * [[/row]]
+* * [[/table]]**
+[[/li]]
+[[/ul]]
+[[/cell]]
+[[/row]]
+[[/table]]
+[[/collapsible]]

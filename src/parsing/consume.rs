@@ -1868,15 +1868,28 @@ where
             Element::LineBreak
         });
     }
-    match crossed_tail {
+    output.extend(wikidot_crossed_tail_elements(parser, crossed_tail)?);
+    if crossed_tail == Some(crate::preproc::WikidotCrossedCloseSentinel::OlOpen) {
+        parser.record_wikidot_crossed_ol_anchor_bare();
+    }
+    Ok(Some(if output.len() == 1 {
+        output.pop().expect("one element").into()
+    } else {
+        Elements::Multiple(output)
+    }))
+}
+
+fn wikidot_crossed_tail_elements<'t>(
+    parser: &mut Parser<'_, 't>,
+    crossed_tail: Option<crate::preproc::WikidotCrossedCloseSentinel<'t>>,
+) -> Result<Option<Element<'t>>, ParseError> {
+    let element = match crossed_tail {
         Some(crate::preproc::WikidotCrossedCloseSentinel::Break) => {
-            output.push(Element::LineBreak);
+            Some(Element::LineBreak)
         }
-        Some(crate::preproc::WikidotCrossedCloseSentinel::OlTail) => {
-            output.push(
-                crate::parsing::rule::impls::block::blocks::wikidot_crossed_ol_tail_element(),
-            );
-        }
+        Some(crate::preproc::WikidotCrossedCloseSentinel::OlTail) => Some(
+            crate::parsing::rule::impls::block::blocks::wikidot_crossed_ol_tail_element(),
+        ),
         Some(crate::preproc::WikidotCrossedCloseSentinel::OlOpen) => {
             // EOF leaves live's anchor item holding the crossed tail's own
             // break; a blank line after the swallowed ol closer becomes the
@@ -1886,20 +1899,18 @@ where
                 parser.step()?;
                 with_break = true;
             }
-            output.push(
+            Some(
                 crate::parsing::rule::impls::block::blocks::wikidot_crossed_ol_open_element(
                     with_break,
                 ),
-            );
-            parser.record_wikidot_crossed_ol_anchor_bare();
+            )
         }
-        None => {}
-    }
-    Ok(Some(if output.len() == 1 {
-        output.pop().expect("one element").into()
-    } else {
-        Elements::Multiple(output)
-    }))
+        Some(crate::preproc::WikidotCrossedCloseSentinel::BareCell(name)) => {
+            Some(Element::Text(Cow::Owned(format!("[[/{name}]]"))))
+        }
+        Some(crate::preproc::WikidotCrossedCloseSentinel::Bare) | None => None,
+    };
+    Ok(element)
 }
 
 fn wikidot_adjacent_link_div_head_after(source: &str, from: usize) -> Option<usize> {
@@ -4158,6 +4169,15 @@ pub(crate) fn wikidot_underscore_after_consumed_block_space(
 pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {
     if parser.prepare_quote_body_line()? == QuoteBodyLineStatus::Boundary {
         return Err(parser.make_err(ParseErrorKind::EndOfInput));
+    }
+
+    if let Some(tail) = parser.take_wikidot_crossed_close_sentinel()? {
+        let paragraph_safe = matches!(
+            tail,
+            crate::preproc::WikidotCrossedCloseSentinel::BareCell(_)
+        );
+        let element = wikidot_crossed_tail_elements(parser, Some(tail))?;
+        return ok!(paragraph_safe; element.map_or(Elements::None, Elements::Single));
     }
 
     if let Some(result) = try_consume_past_wikidot_designated_iftags_end(parser) {

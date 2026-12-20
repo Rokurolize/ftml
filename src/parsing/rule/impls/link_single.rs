@@ -12623,6 +12623,8 @@ mod tests {
         assert_eq!(super::anchor_prev_pre_block_nl(&pre), Some(1));
         assert!(!super::anchor_starts_scored_inline(b"[[a_ "));
         assert!(super::anchor_buf_ends_list_line(b"  * "));
+        assert!(super::anchor_has_block_opener(b"x[[ul]]"));
+        assert!(!super::anchor_has_block_opener(b"x[[b]]"));
         assert!(!super::div_opener_closes_inline_span_or_size(
             b"[[span]]",
             &[super::FLAG_PROT; 8],

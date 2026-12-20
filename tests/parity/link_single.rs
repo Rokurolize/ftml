@@ -1354,6 +1354,10 @@ fn wikidot_email_placeholder_counter_block_rewrite_edges() {
             13,
         ),
         (
+            "[[div]]\n[!--\na\n[[/div]]\n\n[reader@example.org [[$x$]]]",
+            8,
+        ),
+        (
             "[[ul]]\n[[li]]a[[/li]]\n[[ol]]\n[[li]]y[[/li]]\n[[/ol]]\ntail\n[[/ul]]\n\n[reader@example.org [[$k$]]]",
             12,
         ),

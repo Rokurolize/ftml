@@ -874,21 +874,21 @@ fn rewrite_bibliography(buf: &mut RewriteBuf) -> usize {
             if ok_head
                 && let Some(attr_rel) =
                     find_bytes(&bytes[pos + "[[bibliography".len()..], b"]]")
+                && let Some(close_rel) = find_bytes(
+                    &bytes[pos + "[[bibliography".len() + attr_rel + 2..],
+                    b"[[/bibliography]]",
+                )
             {
                 let inner_start = pos + "[[bibliography".len() + attr_rel + 2;
-                if let Some(close_rel) =
-                    find_bytes(&bytes[inner_start..], b"[[/bibliography]]")
-                {
-                    let inner_end = inner_start + close_rel;
-                    let after_close = inner_end + "[[/bibliography]]".len();
-                    let mut end = after_close;
-                    while end < bytes.len() && bytes[end] == b' ' {
-                        end += 1;
-                    }
-                    if end == bytes.len() || bytes[end] == b'\n' {
-                        matched = Some((pos, inner_start, inner_end, end));
-                        break;
-                    }
+                let inner_end = inner_start + close_rel;
+                let after_close = inner_end + "[[/bibliography]]".len();
+                let mut end = after_close;
+                while end < bytes.len() && bytes[end] == b' ' {
+                    end += 1;
+                }
+                if end == bytes.len() || bytes[end] == b'\n' {
+                    matched = Some((pos, inner_start, inner_end, end));
+                    break;
                 }
             }
         }
@@ -1018,30 +1018,28 @@ fn rewrite_div(buf: &mut RewriteBuf) -> usize {
             let mut swallows_close = false;
             let has_attr = bytes.get(after_name).is_some_and(u8::is_ascii_whitespace);
             let head_ok = bytes[after_name..].starts_with(b"]]") || has_attr;
-            if head_ok {
-                let mut scan = after_name;
-                while let Some(rb_rel) = find_bytes(&bytes[scan..], b"]]") {
-                    let attr_end = scan + rb_rel;
-                    let mut ev_end = attr_end + 2;
-                    while ev_end < n && bytes[ev_end] == b' ' {
-                        ev_end += 1;
-                    }
-                    if ev_end < n && bytes[ev_end] == b'\n' {
-                        ev_end += 1;
-                        swallows_close =
-                            find_ascii_ci(&bytes[after_name..attr_end], b"[[/div]]")
-                                .is_some()
-                                || (attr_end - after_name >= 6
-                                    && bytes[attr_end - 6..attr_end]
-                                        .eq_ignore_ascii_case(b"[[/div"));
-                        matched = Some((ev_end, attr_end));
-                        break;
-                    }
-                    if !has_attr {
-                        break;
-                    }
-                    scan = attr_end + 2;
+            let mut scan = after_name;
+            while head_ok && let Some(rb_rel) = find_bytes(&bytes[scan..], b"]]") {
+                let attr_end = scan + rb_rel;
+                let mut ev_end = attr_end + 2;
+                while ev_end < n && bytes[ev_end] == b' ' {
+                    ev_end += 1;
                 }
+                if ev_end < n && bytes[ev_end] == b'\n' {
+                    ev_end += 1;
+                    swallows_close =
+                        find_ascii_ci(&bytes[after_name..attr_end], b"[[/div]]")
+                            .is_some()
+                            || (attr_end - after_name >= 6
+                                && bytes[attr_end - 6..attr_end]
+                                    .eq_ignore_ascii_case(b"[[/div"));
+                    matched = Some((ev_end, attr_end));
+                    break;
+                }
+                if !has_attr {
+                    break;
+                }
+                scan = attr_end + 2;
             }
             let accept = if let Some((ev_end, attr_end)) = matched {
                 if swallows_close {
@@ -2149,9 +2147,9 @@ impl<'t> WikidotTokenNumbering<'t> {
     fn block_rewrite_flags(&self) -> Vec<u8> {
         let mut flags = vec![0u8; self.source.len()];
         for &(start, end) in &self.raw_spans {
-            if start < end && end <= flags.len() {
-                flags[start..end].fill(FLAG_PROT);
-            }
+            let lo = start.min(flags.len());
+            let hi = end.min(flags.len());
+            flags[lo..hi].fill(FLAG_PROT);
         }
         let mut raw_state = 0u8;
         let mut skip_until = 0usize;
@@ -2185,10 +2183,10 @@ impl<'t> WikidotTokenNumbering<'t> {
                         if let Some(rel) = self.source[token.span.end..].find("--]") {
                             let close_end = token.span.end + rel + "--]".len();
                             skip_until = close_end;
-                            if token.span.start < close_end && close_end <= flags.len() {
-                                for flag in &mut flags[token.span.start..close_end] {
-                                    *flag |= FLAG_PROT | FLAG_COMMENT;
-                                }
+                            let lo = token.span.start.min(flags.len());
+                            let hi = close_end.min(flags.len());
+                            for flag in &mut flags[lo..hi] {
+                                *flag |= FLAG_PROT | FLAG_COMMENT;
                             }
                         }
                     }
@@ -2237,9 +2235,8 @@ impl<'t> WikidotTokenNumbering<'t> {
                 ORIG_SCORED_DIV_END => scored_div_ends.push(new_idx),
                 ORIG_OPAQUE => {}
                 orig_idx => {
-                    if orig_idx < orig_to_new.len() {
-                        orig_to_new[orig_idx] = new_idx;
-                    }
+                    debug_assert!(orig_idx < orig_to_new.len());
+                    orig_to_new[orig_idx] = new_idx;
                 }
             }
             if (flag & FLAG_BIB) != 0 {

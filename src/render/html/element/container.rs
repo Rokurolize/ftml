@@ -553,26 +553,36 @@ fn wikidot_inline_container_folds_html(container: &Container) -> bool {
 /// final element. Live writes `<br />\n` only when content follows the break,
 /// and never between a break and the closing tag that ends the run; the inline
 /// containers that mirror live's byte strip it through this helper.
-pub(super) fn render_contents_dropping_final_break_newline(
-    ctx: &mut HtmlContext,
-    elements: &[Element],
-) {
-    let (final_break, rest) = match elements.split_last() {
+pub(super) fn split_final_line_break<'a, 't>(
+    elements: &'a [Element<'t>],
+) -> (u32, &'a [Element<'t>]) {
+    match elements.split_last() {
         Some((Element::LineBreak, rest)) => (1, rest),
         Some((Element::LineBreaks(amount), rest)) => (amount.get(), rest),
-        _ => {
-            render_elements(ctx, elements);
-            return;
-        }
-    };
+        _ => (0, elements),
+    }
+}
 
-    render_elements(ctx, rest);
-
+pub(super) fn render_trailing_break(ctx: &mut HtmlContext, final_break: u32) {
     for _ in 1..final_break {
         super::render_line_break(ctx);
     }
 
     ctx.html().br();
+}
+
+pub(super) fn render_contents_dropping_final_break_newline(
+    ctx: &mut HtmlContext,
+    elements: &[Element],
+) {
+    let (final_break, rest) = split_final_line_break(elements);
+    if final_break == 0 {
+        render_elements(ctx, elements);
+        return;
+    }
+
+    render_elements(ctx, rest);
+    render_trailing_break(ctx, final_break);
 }
 
 /// Containers whose content mirrors live's trailing-break byte. Live

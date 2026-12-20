@@ -132,11 +132,7 @@ fn render_wikidot_simple_cell_elements(
     {
         return false;
     }
-    let (final_break, rest) = match elements.split_last() {
-        Some((Element::LineBreak, rest)) => (1, rest),
-        Some((Element::LineBreaks(amount), rest)) => (amount.get(), rest),
-        _ => (0, elements),
-    };
+    let (final_break, rest) = super::container::split_final_line_break(elements);
     let mut index = 0;
     let mut rendered_any = false;
     let mut prev_was_list = false;
@@ -165,10 +161,7 @@ fn render_wikidot_simple_cell_elements(
         index += 1;
     }
     if final_break > 0 {
-        for _ in 1..final_break {
-            super::render_line_break(ctx);
-        }
-        ctx.html().br();
+        super::container::render_trailing_break(ctx, final_break);
     }
     true
 }

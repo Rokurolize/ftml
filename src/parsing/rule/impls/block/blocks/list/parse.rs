@@ -2179,6 +2179,9 @@ where
     ) {
         return false;
     }
+    if try_splice_pipe_follower_list_closed_tail(parser, element, errors) {
+        return true;
+    }
     let mut spliced = false;
     if let Element::List {
         items,
@@ -2221,9 +2224,7 @@ where
             spliced = true;
         });
     }
-    if !spliced {
-        return try_splice_pipe_follower_list_closed_tail(parser, element, errors);
-    }
+    let _ = spliced;
     false
 }
 
@@ -2290,22 +2291,37 @@ fn crossed_pipe_follower_list_tail(
     source: &str,
     row_start: usize,
 ) -> Option<CrossedPipeFollowerListTail> {
-    let row_line_end = source[row_start..]
-        .find('\n')
-        .map_or(source.len(), |offset| row_start + offset);
-    let row_line = source[row_start..row_line_end].trim_end_matches('\r');
-    if !row_line.starts_with("||") || !row_line.trim_end().ends_with("||") {
-        return None;
-    }
+    let mut line_start = row_start;
+    let row_line_end = loop {
+        let line_end = source[line_start..]
+            .find('\n')
+            .map_or(source.len(), |offset| line_start + offset);
+        let line = source[line_start..line_end].trim_end_matches('\r');
+        if line_start == row_start {
+            if !line.starts_with("||") {
+                return None;
+            }
+        } else if line.trim_start_matches([' ', '\t']).starts_with("||") {
+            return None;
+        }
+        if line.trim_end().ends_with("||") {
+            break line_end;
+        }
+        if line_end == source.len() {
+            return None;
+        }
+        line_start = line_end + 1;
+    };
+    let row_text = &source[row_start..row_line_end];
     let mut index = 0usize;
     let (opener_end, opener_name) = loop {
-        let rel = row_line[index..].find("[[")? + index;
-        match scan_bracket_tag(row_line, rel) {
+        let rel = row_text[index..].find("[[")? + index;
+        match scan_bracket_tag(row_text, rel) {
             Some((tag_end, closing, name)) => {
                 if !closing
                     && (name.eq_ignore_ascii_case("ul")
                         || name.eq_ignore_ascii_case("ol"))
-                    && balanced_list_close_in(row_line, tag_end, name).is_none()
+                    && balanced_list_close_in(row_text, tag_end, name).is_none()
                 {
                     break (tag_end, name);
                 }
@@ -2619,12 +2635,75 @@ fn crossed_follower_candidate_pieces<'p>(
             })
             .collect()
     };
+    let mut candidate_table = next_table.to_owned();
+    for row in candidate_table.rows.iter_mut() {
+        for cell in row.cells.iter_mut() {
+            trim_wikidot_break_edge_spaces(&mut cell.elements);
+        }
+    }
     Some((
-        next_table.to_owned(),
+        candidate_table,
         remap_errors(next_errors),
         native_list,
         remap_errors(fragment_errors),
     ))
+}
+
+fn trim_wikidot_break_edge_spaces(elements: &mut Vec<Element<'static>>) {
+    let mut index = 1;
+    while index < elements.len() {
+        let edge_space = matches!(
+            &elements[index],
+            Element::Text(text)
+                if !text.is_empty()
+                    && text.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
+        );
+        if edge_space
+            && matches!(
+                elements[index - 1],
+                Element::LineBreak | Element::LineBreaks(_)
+            )
+        {
+            elements.remove(index);
+        } else {
+            index += 1;
+        }
+    }
+    for element in elements.iter_mut() {
+        match element {
+            Element::Container(container) => {
+                trim_wikidot_break_edge_spaces(container.elements_mut());
+            }
+            Element::List { .. } => trim_wikidot_list_break_edge_spaces(element),
+            _ => {}
+        }
+    }
+}
+
+fn trim_wikidot_list_break_edge_spaces(element: &mut Element<'static>) {
+    let Element::List { items, .. } = element else {
+        return;
+    };
+    let generic = items.iter().any(|item| match item {
+        ListItem::Elements { attributes, .. } => attributes
+            .get()
+            .get("style")
+            .is_some_and(|style| style.starts_with("list-style: none")),
+        ListItem::SubList { .. } => false,
+    });
+    if !generic {
+        return;
+    }
+    for item in items.iter_mut() {
+        match item {
+            ListItem::Elements { elements, .. } => {
+                trim_wikidot_break_edge_spaces(elements);
+            }
+            ListItem::SubList { element } => {
+                trim_wikidot_list_break_edge_spaces(element);
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -8922,6 +9001,155 @@ mod crossed_pipe_follower_tests {
         let after = ROUND20.replace("* d [[/ul]]\n", "* d [[/ul]] x\n");
         let row_start = after.find("|| a ").unwrap();
         assert!(crossed_pipe_follower_list_tail(&after, row_start).is_none());
+    }
+
+    const ROUND25_I: &str = "[[ul]][[li]]0[[/li]][[li]]text\n|| h ||[[/li]][[/ul]]\n|| a [[ul]] b _\n _ ||\n* || c ||\n* d[[/ul]]\n";
+
+    #[test]
+    fn tail_shape_two_line_row() {
+        let row_start = ROUND25_I.find("|| a ").unwrap();
+        let shape = crossed_pipe_follower_list_tail(ROUND25_I, row_start).unwrap();
+        assert_eq!(shape.row_line_end, ROUND25_I.find("\n* || c ||").unwrap());
+        assert_eq!(shape.native_start, ROUND25_I.find("* || c ||").unwrap());
+        assert_eq!(shape.closer_start, ROUND25_I.rfind("[[/ul]]").unwrap());
+        assert_eq!(shape.closer_end, shape.closer_start + 7);
+    }
+
+    #[test]
+    fn tail_shape_two_line_declines() {
+        let new_row = ROUND25_I.replace(" _ ||\n", "|| x ||\n");
+        let row_start = new_row.find("|| a ").unwrap();
+        assert!(crossed_pipe_follower_list_tail(&new_row, row_start).is_none());
+        let unclosed = "|| a [[ul]] b _\n _ x";
+        assert!(crossed_pipe_follower_list_tail(unclosed, 0).is_none());
+    }
+
+    fn generic_item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        let mut attributes = AttributeMap::new();
+        attributes.insert("style", cow!("list-style: none"));
+        ListItem::Elements {
+            attributes,
+            elements,
+        }
+    }
+
+    fn bullet_list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
+    #[test]
+    fn break_edge_space_trim() {
+        let mut elements = vec![
+            Element::Text(cow!("b")),
+            Element::LineBreak,
+            Element::Text(cow!(" ")),
+            Element::Text(cow!("_")),
+            Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+            Element::Text(cow!("\t")),
+            Element::Text(cow!("x")),
+            Element::LineBreak,
+            Element::Text(cow!("")),
+            Element::Text(cow!("y")),
+        ];
+        trim_wikidot_break_edge_spaces(&mut elements);
+        assert_eq!(
+            elements,
+            vec![
+                Element::Text(cow!("b")),
+                Element::LineBreak,
+                Element::Text(cow!("_")),
+                Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+                Element::Text(cow!("x")),
+                Element::LineBreak,
+                Element::Text(cow!("")),
+                Element::Text(cow!("y")),
+            ],
+        );
+    }
+
+    #[test]
+    fn break_edge_space_trim_containers_and_lists() {
+        let container = crate::tree::Container::new(
+            crate::tree::ContainerType::Paragraph,
+            vec![
+                Element::Text(cow!("a")),
+                Element::LineBreak,
+                Element::Text(cow!(" ")),
+                Element::Text(cow!("b")),
+            ],
+            AttributeMap::new(),
+        );
+        let mut elements = vec![Element::Container(container)];
+        trim_wikidot_break_edge_spaces(&mut elements);
+        let expected = vec![Element::Container(crate::tree::Container::new(
+            crate::tree::ContainerType::Paragraph,
+            vec![
+                Element::Text(cow!("a")),
+                Element::LineBreak,
+                Element::Text(cow!("b")),
+            ],
+            AttributeMap::new(),
+        ))];
+        assert_eq!(elements, expected);
+        let mut not_a_list = Element::Text(cow!("x"));
+        trim_wikidot_list_break_edge_spaces(&mut not_a_list);
+        assert_eq!(not_a_list, Element::Text(cow!("x")));
+        let plain_item = |elements: Vec<Element<'static>>| ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements,
+        };
+        let spaced = || {
+            vec![
+                Element::Text(cow!("a")),
+                Element::LineBreak,
+                Element::Text(cow!(" ")),
+                Element::Text(cow!("b")),
+            ]
+        };
+        let mut plain = bullet_list(vec![plain_item(spaced())]);
+        trim_wikidot_list_break_edge_spaces(&mut plain);
+        assert_eq!(plain, bullet_list(vec![plain_item(spaced())]));
+        let nested = bullet_list(vec![generic_item(vec![
+            Element::Text(cow!("n")),
+            Element::LineBreak,
+            Element::Text(cow!(" ")),
+            Element::Text(cow!("m")),
+        ])]);
+        let mut generic = bullet_list(vec![
+            ListItem::SubList {
+                element: Box::new(nested),
+            },
+            generic_item(vec![
+                Element::Text(cow!("b")),
+                Element::LineBreak,
+                Element::Text(cow!(" ")),
+                Element::Text(cow!("_")),
+            ]),
+        ]);
+        trim_wikidot_list_break_edge_spaces(&mut generic);
+        let expected_nested = bullet_list(vec![generic_item(vec![
+            Element::Text(cow!("n")),
+            Element::LineBreak,
+            Element::Text(cow!("m")),
+        ])]);
+        let expected_generic = bullet_list(vec![
+            ListItem::SubList {
+                element: Box::new(expected_nested),
+            },
+            generic_item(vec![
+                Element::Text(cow!("b")),
+                Element::LineBreak,
+                Element::Text(cow!("_")),
+            ]),
+        ]);
+        assert_eq!(generic, expected_generic);
     }
 
     #[test]

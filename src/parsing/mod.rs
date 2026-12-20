@@ -52,6 +52,7 @@ mod wikidot_collapsible_placement;
 mod wikidot_iftags;
 mod wikidot_scan;
 mod wikidot_scored;
+mod wikidot_table_placement;
 mod wikidot_text;
 mod wikidot_visibility;
 
@@ -1258,6 +1259,7 @@ where
                 for footnote in &mut footnotes {
                     footnote::drop_empty_footnote_list_items_deep(footnote);
                 }
+                wikidot_table_placement::repair_quoted_tables(&mut elements);
                 wikidot_collapsible_placement::repair_wikidot_collapsible_placement(
                     &mut elements,
                     &mut footnotes,

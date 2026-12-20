@@ -1,0 +1,22 @@
+[[div class="case-p05_crossed_ul_tadv"]]
+[[ul]]
+[[li]]
+[[table]]
+[[row]]
+[[cell]]X[[/li]]
+[[/ul]]
+[[/cell]]
+[[/row]]
+[[/table]]
+[[/div]]
+
+[[div class="case-p06_simple_table_in_tadv_cell"]]
+[[table]]
+[[row]]
+[[cell]]
+||~ H1 ||~ H2 ||
+|| A || B ||
+[[/cell]]
+[[/row]]
+[[/table]]
+[[/div]]

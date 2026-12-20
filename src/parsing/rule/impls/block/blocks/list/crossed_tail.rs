@@ -2290,8 +2290,8 @@ pub(super) struct CrossedTailFlags {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn apply_wikidot_crossed_tail_flags<'t>(
-    parser: &mut Parser<'_, 't>,
+pub(super) fn apply_wikidot_crossed_tail_flags<'r: 't, 't>(
+    parser: &mut Parser<'r, 't>,
     opener_start: usize,
     list_end: usize,
     wikidot: bool,
@@ -2320,6 +2320,7 @@ pub(super) fn apply_wikidot_crossed_tail_flags<'t>(
     let crossed_explicit_table_unclosed = wikidot
         && !nested
         && !flag_score
+        && !parser.at_wikidot_crossed_table_div_end()
         && wikidot_explicit_list_crossed_explicit_table(
             parser.full_text().inner(),
             opener_start,

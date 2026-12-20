@@ -1,0 +1,16 @@
+[
+  [1470366325, "[[/math]]\n\n[[/bad\n\n@<r>@\n\n[[math]]\nx\n[[/math]]\n\n[reader@example.org [[$q$]]]", "11"],
+  [1470366326, "[[math\n\n@<r>@\n\n[reader@example.org [[$q$]]]", "8"],
+  [1470366327, "@<[[eref hidden]]>@\n\n[[unknown\n\n[[span]]ok[[/span]]\n\n[[eref shown]]\n\n[reader@example.org [[$q$]]]", "51"],
+  [1470366328, "[[span_]][[size 90%]]a[[/size]][[/span]]\n\n[reader@example.org [[$q$]]]", "7"],
+  [1470366329, "[[span_]][[size 90%]]s[[/size]][[eref shown]][[/span]]\n\n[reader@example.org [[$q$]]]", "8"],
+  [1470366330, "[[span_]]s[[/span]]\n[[math]]\nx\n[[/math]]\n[reader@example.org [[$q$]]]", "6"],
+  [1470366331, "[[span_]]s[[/span]]\n|| a ||\n\n[reader@example.org [[$q$]]]", "7"],
+  [1470366332, "|| @@x ||\n|| y ||\n\n[reader@example.org [[$q$]]]", "31"],
+  [1470366333, "|| @@x@@ @<y>@ ||\n\n[reader@example.org [[$q$]]]", "11"],
+  [1470366334, "[reader@example.org alpha@@x\nbeta]", "1"],
+  [1470366335, "pre [reader@example.org [[$q$]]]\n\n[[span_]][[$ @@ x $]] @@[[/span]]\n\nend", "6"],
+  [1470366336, "|| @@x ||\n\n[reader@example.org [[$q$]]]", "9"],
+  [1470366337, "[reader@example.org alpha\nbeta]", "1"],
+  [1470366338, "pre [reader@example.org [[$q$]]]\n\nlead\n\n[[span_]]s[[/span]]  [!-- tail --]", "7"]
+]

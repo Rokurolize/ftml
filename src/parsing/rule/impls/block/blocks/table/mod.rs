@@ -2538,13 +2538,15 @@ where
                                 )
                             {
                                 let (elements, mut errors, _) = body.into();
-                                if let Ok((rows, residuals, foster)) = extract_table_rows(
-                                    &candidate,
-                                    elements,
-                                    &[],
-                                    None,
-                                    None,
-                                ) && !rows.is_empty()
+                                if let Ok((mut rows, residuals, mut foster)) =
+                                    extract_table_rows(
+                                        &candidate,
+                                        elements,
+                                        &[],
+                                        None,
+                                        None,
+                                    )
+                                    && !rows.is_empty()
                                 {
                                     let folded_head =
                                         &full_source[head_start..skipped_end - 2];
@@ -2553,22 +2555,19 @@ where
                                             folded_head,
                                             parser.settings(),
                                         );
-                                    let (rows, foster) =
-                                        match recover_head_backtracking_skipped_span(
-                                            probe, in_head, row_start,
-                                        ) {
-                                            Some((
-                                                mut skipped_rows,
-                                                mut skipped_foster,
-                                                mut skipped_errors,
-                                            )) => {
-                                                errors.append(&mut skipped_errors);
-                                                skipped_rows.extend(rows);
-                                                skipped_foster.extend(foster);
-                                                (skipped_rows, skipped_foster)
-                                            }
-                                            None => (rows, foster),
-                                        };
+                                    let (
+                                        mut skipped_rows,
+                                        mut skipped_foster,
+                                        mut skipped_errors,
+                                    ) = recover_head_backtracking_skipped_span(
+                                        probe, in_head, row_start,
+                                    )
+                                    .unwrap_or_default();
+                                    errors.append(&mut skipped_errors);
+                                    skipped_rows.extend(rows);
+                                    skipped_foster.extend(foster);
+                                    rows = skipped_rows;
+                                    foster = skipped_foster;
                                     parser.update(&candidate);
                                     return Some((
                                         attributes, rows, residuals, foster, errors,
@@ -2630,20 +2629,23 @@ where
         for element in foster {
             match element {
                 Element::Container(mut container) => {
-                    if !matches!(laid_out.last(), Some(Element::LineBreak)) {
-                        laid_out.push(Element::LineBreak);
-                    }
+                    laid_out.extend(
+                        (!matches!(laid_out.last(), Some(Element::LineBreak)))
+                            .then_some(Element::LineBreak),
+                    );
                     let elements = container.elements_mut();
-                    if !elements.is_empty() {
-                        if !matches!(elements.first(), Some(Element::Text(text)) if text.as_ref() == "\n")
-                        {
-                            elements.insert(0, text!("\n"));
-                        }
-                        if !matches!(elements.last(), Some(Element::Text(text)) if text.as_ref() == "\n")
-                        {
-                            elements.push(Element::LiteralText(Cow::Borrowed("\n")));
-                        }
-                    }
+                    let lead_missing = !elements.is_empty()
+                        && !matches!(elements.first(), Some(Element::Text(text)) if text.as_ref() == "\n");
+                    let trail_missing = !elements.is_empty()
+                        && !matches!(elements.last(), Some(Element::Text(text)) if text.as_ref() == "\n");
+                    let mut restored = Vec::with_capacity(elements.len() + 2);
+                    restored.extend(lead_missing.then_some(text!("\n")));
+                    restored.append(elements);
+                    restored.extend(
+                        trail_missing
+                            .then_some(Element::LiteralText(Cow::Borrowed("\n"))),
+                    );
+                    *elements = restored;
                     laid_out.push(Element::Container(container));
                     laid_out.push(text!("\n"));
                 }

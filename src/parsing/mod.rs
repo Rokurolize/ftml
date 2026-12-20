@@ -4403,15 +4403,49 @@ mod deflist_span_tests {
         ];
         split_wikidot_crossed_deflist_items(&mut listed, "");
         assert_eq!(listed.len(), 1);
-        let ListItem::Elements {
-            elements: bearer_elements,
-            ..
-        } = &listed[0]
-        else {
-            panic!("bearer");
-        };
-        assert_eq!(bearer_elements.len(), 2);
-        assert!(matches!(bearer_elements[1], Element::List { .. }));
+        assert!(matches!(
+            &listed[0],
+            ListItem::Elements { elements, .. }
+                if elements.len() == 2 && matches!(elements[1], Element::List { .. })
+        ));
+    }
+
+    #[test]
+    fn absorb_deflist_span_trailing_text_decline_shapes() {
+        let mut empty_tail = vec![
+            Element::List {
+                ltype: ListType::Bullet,
+                attributes: AttributeMap::new(),
+                items: vec![elements_item(vec![deflist_element()], true)],
+                wikidot_explicit_block: false,
+                wikidot_unclosed: true,
+                wikidot_marker_head_spawn: false,
+            },
+            Element::Text(Cow::Borrowed("")),
+        ];
+        assert!(!absorb_wikidot_deflist_span_trailing_text(
+            &mut empty_tail,
+            false
+        ));
+        let inner = list_element(vec![elements_item(vec![deflist_element()], true)]);
+        let mut spanned = vec![
+            Element::List {
+                ltype: ListType::Bullet,
+                attributes: AttributeMap::new(),
+                items: vec![elements_item(
+                    vec![inner, Element::Text(Cow::Borrowed("t"))],
+                    false,
+                )],
+                wikidot_explicit_block: false,
+                wikidot_unclosed: true,
+                wikidot_marker_head_spawn: false,
+            },
+            Element::Text(Cow::Borrowed("x")),
+        ];
+        assert!(!absorb_wikidot_deflist_span_trailing_text(
+            &mut spanned,
+            false
+        ));
     }
 
     #[test]

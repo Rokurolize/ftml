@@ -2642,7 +2642,7 @@ pub(super) fn parse_list_block_impl<'r, 't>(
     };
     let list_end = collected.never_close_outcome.list_end;
     let fused_close = collected.never_close_outcome.fused_close;
-    let closer_has_same_line_residual = collected.closer_has_same_line_residual;
+    let mut closer_has_same_line_residual = collected.closer_has_same_line_residual;
     let wrap_gates = if wikidot {
         wikidot_list_wrap_gates(parser, opener_start)
     } else {
@@ -2681,6 +2681,16 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         deeper_blank_before_content,
         wrap_gates,
     );
+
+    if wikidot
+        && !nested
+        && !flag_score
+        && collected.never_close_outcome.closer_line_marker.is_some()
+        && !parser.in_wikidot_advanced_table_cell_body()
+        && absorb_wikidot_table_close_tail_on_closer_line(parser, &mut assembled.items)
+    {
+        closer_has_same_line_residual = false;
+    }
 
     let (preserved_math_tail_paragraph, loose_tail_merged, scored_trailing_space_blank) =
         finalize_explicit_list_trailing_literals(

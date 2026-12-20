@@ -75,7 +75,7 @@ fn wikidot_refcorr365_inline_scope_parity_part2() {
         (
             "refcorr365-dv23",
             "|| a || b ||\n\n[[ul_]][[li]]x\n\ny[[/li]][[li]]z[[/li]][[/ul]]\n[[ul_]][[li]]p\n\n|| c || d ||\n\nq[[/li]][[/ul]]\n\n[reader@example.org [[$lo$]]]",
-            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p>y</p><ul>\n<li>z</li>\n</ul><ul>\n<li>p<table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n</table>\n<p>q</p>\n</li>\n</ul><span class=\"wiki-email\">gro.elpmaxe|redaer#�62�</span>",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><p>y</p><ul>\n<li>z</li>\n</ul><ul>\n<li>p<table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n</table>\n<p>q</p>\n</li>\n</ul><span class=\"wiki-email\">gro.elpmaxe|redaer#�13�</span>",
         ),
         (
             "refcorr365-dv26",
@@ -90,32 +90,32 @@ fn wikidot_refcorr365_inline_scope_parity_part2() {
         (
             "refcorr365-dw01",
             "|| a ||\n[[ul_]][[li]]x\n\ny[[/li]][[li]]z[[/li]][[/ul]]\nafter\n\n[reader@example.org [[$st$]]]",
-            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>y</p><ul>\n<li>z</li>\n</ul>\nafter\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�41�</span></p>",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>y</p><ul>\n<li>z</li>\n</ul>\nafter\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�71�</span></p>",
         ),
         (
             "refcorr365-dw02",
             "|| a ||\n[[ul_]][[li]]x\n\ny[[/li]][[li]]z[[/li]][[/ul]]\n[[ul_]][[li]]p\n\n|| a ||\n\nend[[/li]][[/ul]]\n\n[reader@example.org [[$st$]]]",
-            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>y</p><ul>\n<li>z</li>\n</ul><ul>\n<li>p<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>\n<p>end</p>\n</li>\n</ul><span class=\"wiki-email\">gro.elpmaxe|redaer#�22�</span>",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>y</p><ul>\n<li>z</li>\n</ul><ul>\n<li>p<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>\n<p>end</p>\n</li>\n</ul><span class=\"wiki-email\">gro.elpmaxe|redaer#�72�</span>",
         ),
         (
             "refcorr365-dw03",
             "|| a ||\n[[ul_]][[li]]x\n\ny[[/li]][[li]]z[[/li]][[/ul]]\n[[ul_]][[li]]@@raw@@\n\n|| a ||\n\nend[[/li]][[/ul]]\n\n[reader@example.org [[$st$]]]",
-            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>y</p><ul>\n<li>z</li>\n</ul><ul>\n<li><span style=\"white-space: pre-wrap;\">raw</span><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>\n<p>end</p>\n</li>\n</ul><span class=\"wiki-email\">gro.elpmaxe|redaer#�32�</span>",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>y</p><ul>\n<li>z</li>\n</ul><ul>\n<li><span style=\"white-space: pre-wrap;\">raw</span><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>\n<p>end</p>\n</li>\n</ul><span class=\"wiki-email\">gro.elpmaxe|redaer#�82�</span>",
         ),
         (
             "refcorr365-dw04",
             "|| a ||\n[[ul_]][[li]]x\n\ny[[/li]][[li]][[footnote]]f[[/footnote]][[/li]][[/ul]]\nafter\n\n[reader@example.org [[$st$]]]",
-            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>y</p><ul>\n<li><sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></li>\n</ul>\nafter\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�91�</span></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f</div></div>",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>y</p><ul>\n<li><sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></li>\n</ul>\nafter\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�22�</span></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f</div></div>",
         ),
         (
             "refcorr365-dw05",
             "|| a ||\n[[ul_]][[li]]x\n\ny[[/li]][[li]][[footnote]]f[[/footnote]][[/li]][[/ul]]\n[[ul_]][[li]]p\n\n|| a ||\n\nend[[/li]][[/ul]]\n\n[reader@example.org [[$st$]]]",
-            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>y</p><ul>\n<li><sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></li>\n</ul><ul>\n<li>p<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>\n<p>end</p>\n</li>\n</ul><span class=\"wiki-email\">gro.elpmaxe|redaer#�72�</span><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f</div></div>",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>y</p><ul>\n<li><sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></li>\n</ul><ul>\n<li>p<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>\n<p>end</p>\n</li>\n</ul><span class=\"wiki-email\">gro.elpmaxe|redaer#�23�</span><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f</div></div>",
         ),
         (
             "refcorr365-dw06",
             "|| a ||\n[[ul_]][[li]]x\n\ny[[/li]][[li]][[footnote]]f[[/footnote]][[/li]][[/ul]]\n[[ul_]][[li]]@@raw@@\n\n|| a ||\n\nend[[/li]][[/ul]]\n\n[reader@example.org [[$st$]]]",
-            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>y</p><ul>\n<li><sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></li>\n</ul><ul>\n<li><span style=\"white-space: pre-wrap;\">raw</span><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>\n<p>end</p>\n</li>\n</ul><span class=\"wiki-email\">gro.elpmaxe|redaer#�82�</span><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f</div></div>",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table><p>y</p><ul>\n<li><sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></li>\n</ul><ul>\n<li><span style=\"white-space: pre-wrap;\">raw</span><table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>\n<p>end</p>\n</li>\n</ul><span class=\"wiki-email\">gro.elpmaxe|redaer#�33�</span><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f</div></div>",
         ),
         (
             "refcorr365-dw20",

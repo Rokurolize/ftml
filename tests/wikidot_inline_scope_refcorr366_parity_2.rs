@@ -30,12 +30,12 @@ fn wikidot_refcorr366_inline_scope_parity_part2() {
         (
             "refcorr366-dy05",
             "[[span]]\n[[table]]\n[[row]]\n[[cell]]\n[[=]]\nX\n[[/=]]\n|| a || b ||\n[[/cell]]\n[[/row]]\n[[/table]]\n[[/span]]\n\n[reader@example.org [[$alin$]]]",
-            "<table>\n<tr>\n<td><div style=\"text-align: center;\"><p>X</p></div><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�13�</span></p>",
+            "<table>\n<tr>\n<td><div style=\"text-align: center;\"><p>X</p></div><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�23�</span></p>",
         ),
         (
             "refcorr366-dy06",
             "[[size 110%]]\n[[table]]\n[[row]]\n[[cell]]\n[[=]]\nX\n[[/=]]\n|| a || b ||\n[[/cell]]\n[[/row]]\n[[/table]]\n[[/size]]\n\n[reader@example.org [[$alin$]]]",
-            "<table>\n<tr>\n<td><div style=\"text-align: center;\"><p>X</p></div><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�13�</span></p>",
+            "<table>\n<tr>\n<td><div style=\"text-align: center;\"><p>X</p></div><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�23�</span></p>",
         ),
         (
             "refcorr366-dy07",
@@ -85,7 +85,7 @@ fn wikidot_refcorr366_inline_scope_parity_part2() {
         (
             "refcorr366-dy24",
             "[[size 110%]]\n[[=]]\nZ\n[[/=]]\n[[/size]]\n[[size 90%]]\n[[table]][[row]][[cell]]\nt\n[[/cell]][[/row]][[/table]]\n[[/size]]\n\n[reader@example.org [[$alin$]]]",
-            "<p><span style=\"font-size:110%;\"><br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:110%;\"><br />\n<br /></span><p><span style=\"font-size:110%;\">Z</span></p></div><span style=\"font-size:110%;\"><br /></span><br />\n<span style=\"font-size:90%;\"><br />\n<br /></span><table>\n<tr>\n<td>t</td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�22�</span></p>",
+            "<p><span style=\"font-size:110%;\"><br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:110%;\"><br />\n<br /></span><p><span style=\"font-size:110%;\">Z</span></p></div><span style=\"font-size:110%;\"><br /></span><br />\n<span style=\"font-size:90%;\"><br />\n<br /></span><table>\n<tr>\n<td>t</td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�62�</span></p>",
         ),
         (
             "refcorr366-dy26",

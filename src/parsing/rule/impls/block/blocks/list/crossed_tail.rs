@@ -447,6 +447,9 @@ pub(super) fn wikidot_list_items_have_blank_line(items: &[ListItem<'_>]) -> bool
                         el,
                         Element::Container(container)
                             if container.ctype() == ContainerType::Paragraph
+                                && !container.has_internal_flag(
+                                    WikidotInternalFlags::DEFLIST_TAIL_INLINE_PARAGRAPH,
+                                )
                     )
                 })
         }
@@ -2523,5 +2526,24 @@ mod tests {
             wikidot_table_close_tail_line_end("[[/cell]][[/row]] tail", 0),
             None
         );
+    }
+
+    #[test]
+    fn list_items_have_blank_line_ignores_synthetic_deflist_inline_paragraph() {
+        let mut synthetic =
+            Container::new(ContainerType::Paragraph, Vec::new(), AttributeMap::new());
+        synthetic.set_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_INLINE_PARAGRAPH);
+        assert!(!wikidot_list_items_have_blank_line(&[ListItem::Elements {
+            elements: vec![Element::Container(synthetic)],
+            attributes: AttributeMap::new(),
+        }]));
+
+        let mut blank =
+            Container::new(ContainerType::Paragraph, Vec::new(), AttributeMap::new());
+        blank.set_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH);
+        assert!(wikidot_list_items_have_blank_line(&[ListItem::Elements {
+            elements: vec![Element::Container(blank)],
+            attributes: AttributeMap::new(),
+        }]));
     }
 }

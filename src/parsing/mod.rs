@@ -1809,6 +1809,8 @@ fn dissolve_deflist_trailing_paragraph_in_item(elements: &mut Vec<Element<'_>>) 
     };
     if container.ctype() != ContainerType::Paragraph
         || container.has_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH)
+        || container
+            .has_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_INLINE_PARAGRAPH)
         || wikidot_paragraph_is_lone_block_close(container.elements())
     {
         elements.push(Element::Container(container));

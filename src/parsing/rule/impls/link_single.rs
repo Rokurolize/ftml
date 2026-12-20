@@ -716,10 +716,16 @@ const ORIG_BOUNDARY: usize = usize::MAX - 1;
 const ORIG_SCORED_DIV_START: usize = usize::MAX - 2;
 const ORIG_SCORED_DIV_END: usize = usize::MAX - 3;
 const ORIG_FORM_LINE: usize = usize::MAX - 4;
+const ORIG_SCOPED_OPEN: usize = usize::MAX - 5;
+const ORIG_SCOPED_CLOSE: usize = usize::MAX - 6;
+const ORIG_ANCHOR_NL: usize = usize::MAX - 7;
+const ORIG_SCORED_ANCHOR_END: usize = usize::MAX - 8;
 const FLAG_PROT: u8 = 1;
 const FLAG_COMMENT: u8 = 2;
 const FLAG_BIB: u8 = 4;
 const FLAG_CODE: u8 = 8;
+const FLAG_ANCHOR: u8 = 16;
+const FLAG_DEFER_ANCHOR: u8 = 32;
 
 struct BlockRewrite {
     source: String,
@@ -727,6 +733,10 @@ struct BlockRewrite {
     boundary_offsets: Vec<usize>,
     scored_div_starts: Vec<usize>,
     scored_div_ends: Vec<usize>,
+    scoped_block_starts: Vec<usize>,
+    scoped_block_ends: Vec<usize>,
+    anchor_nl_offsets: Vec<usize>,
+    scored_anchor_ends: Vec<usize>,
     bib_offsets: Vec<usize>,
     pre_list_block_total: usize,
     blockquote_total: usize,
@@ -790,6 +800,37 @@ impl RewriteBuf {
 
     fn push_boundary(&mut self) {
         self.push_synthetic('\x02', ORIG_BOUNDARY, true);
+    }
+
+    fn push_scoped_open(&mut self) {
+        self.push_synthetic('\x05', ORIG_SCOPED_OPEN, true);
+    }
+
+    fn push_scoped_close(&mut self) {
+        self.push_synthetic('\x06', ORIG_SCOPED_CLOSE, true);
+    }
+
+    fn push_anchor_tok(&mut self, defer: bool) {
+        self.cur.push('\x01');
+        self.orig.push(ORIG_OPAQUE);
+        self.flags
+            .push(FLAG_PROT | FLAG_ANCHOR | if defer { FLAG_DEFER_ANCHOR } else { 0 });
+    }
+
+    fn push_scored_anchor_end(&mut self) {
+        self.cur.push('\x01');
+        self.orig.push(ORIG_SCORED_ANCHOR_END);
+        self.flags.push(FLAG_PROT | FLAG_ANCHOR);
+    }
+
+    fn push_anchor_nl(&mut self) {
+        self.push_synthetic('\x07', ORIG_ANCHOR_NL, true);
+    }
+
+    fn truncate_to(&mut self, len: usize) {
+        self.cur.truncate(len);
+        self.orig.truncate(len);
+        self.flags.truncate(len);
     }
 
     fn pop_byte(&mut self) {
@@ -1530,37 +1571,1390 @@ fn rewrite_bibliography(buf: &mut RewriteBuf) -> usize {
     total
 }
 
-fn strip_nl_before_scored_anchor(buf: &mut RewriteBuf) {
-    if find_ascii_ci(buf.cur.as_bytes(), b"[[a_").is_none() {
-        return;
+fn has_anchor_pair(bytes: &[u8]) -> bool {
+    find_ascii_ci(bytes, b"[[a").is_some() && find_ascii_ci(bytes, b"[[/a]]").is_some()
+}
+
+fn anchor_opener_at(bytes: &[u8], flags: &[u8], pos: usize) -> Option<(usize, bool)> {
+    let n = bytes.len();
+    if pos + 5 > n
+        || (flags[pos] & FLAG_PROT) != 0
+        || !bytes[pos..pos + 3].eq_ignore_ascii_case(b"[[a")
+    {
+        return None;
     }
-    let bytes = buf.cur.as_bytes();
-    let mut out = buf.empty_like(0);
-    let mut last = 0usize;
-    let mut pos = 0usize;
-    let mut changed = false;
-    while pos < bytes.len() {
-        let Some(rel) = find_ascii_ci(&bytes[pos..], b"[[a_") else {
+    let scored = bytes[pos + 3] == b'_';
+    let after = pos + 3 + usize::from(scored);
+    if after + 2 <= n && bytes[after] == b']' && bytes[after + 1] == b']' {
+        return Some((after + 2, scored));
+    }
+    if after + 3 > n || !is_pcre_ws(bytes[after]) {
+        return None;
+    }
+    let mut scan = after + 1;
+    if bytes[scan] == b']' {
+        return None;
+    }
+    scan += 1;
+    while scan + 1 < n {
+        if bytes[scan] == b']' {
+            if bytes[scan + 1] == b']' {
+                return Some((scan + 2, scored));
+            }
+            return None;
+        }
+        scan += 1;
+    }
+    None
+}
+
+fn anchor_find_opener(
+    bytes: &[u8],
+    flags: &[u8],
+    from: usize,
+    end: usize,
+) -> Option<(usize, usize, bool)> {
+    let mut pos = from;
+    while pos < end {
+        crate::work::record_work(1);
+        let rel = find_ascii_ci(&bytes[pos..end], b"[[a")?;
+        let cand = pos + rel;
+        if let Some((op_end, scored)) = anchor_opener_at(&bytes[..end], flags, cand) {
+            return Some((cand, op_end, scored));
+        }
+        pos = cand + 3;
+    }
+    None
+}
+
+fn anchor_find_close(
+    bytes: &[u8],
+    flags: &[u8],
+    from: usize,
+    end: usize,
+) -> Option<usize> {
+    let mut pos = from;
+    while pos < end {
+        crate::work::record_work(1);
+        let rel = find_ascii_ci(&bytes[pos..end], b"[[/a]]")?;
+        let cand = pos + rel;
+        if (flags[cand] & FLAG_PROT) == 0 {
+            return Some(cand);
+        }
+        pos = cand + 6;
+    }
+    None
+}
+
+fn anchor_find_tag(
+    bytes: &[u8],
+    flags: &[u8],
+    from: usize,
+    end: usize,
+) -> Option<(usize, usize, bool)> {
+    let op = anchor_find_opener(bytes, flags, from, end);
+    let cl = anchor_find_close(bytes, flags, from, end);
+    match (op, cl) {
+        (Some((op_s, _op_e, _)), Some(cl_s)) if cl_s < op_s => {
+            Some((cl_s, cl_s + 6, true))
+        }
+        (Some((op_s, op_e, _)), _) => Some((op_s, op_e, false)),
+        (None, Some(cl_s)) => Some((cl_s, cl_s + 6, true)),
+        (None, None) => None,
+    }
+}
+
+fn anchor_strip_comment_only_lines_tail(out: &mut RewriteBuf) {
+    loop {
+        let bytes = out.cur.as_bytes();
+        let Some(before_nl) = bytes.strip_suffix(b"\n") else {
             break;
         };
-        let ap = pos + rel;
-        if (buf.flags[ap] & FLAG_PROT) == 0
-            && ap > last
-            && bytes[ap - 1] == b'\n'
-            && bytes.get(ap + 4).is_some_and(u8::is_ascii_whitespace)
-            && ap >= 3
-            && bytes[ap - 3..ap - 1] == *b"]]"
-            && find_ascii_ci(&bytes[ap + 4..], b"[[/a]]").is_some()
+        let line_end = before_nl.len();
+        let line_start = find_bytes_rev(before_nl, b"\n").map_or(0, |p| p + 1);
+        if (line_start..line_end).any(|i| (out.flags[i] & FLAG_COMMENT) != 0)
+            && is_comment_or_space_only(bytes, &out.flags, line_start, line_end)
         {
-            out.push_slice(buf, last, ap - 1);
-            changed = true;
-            last = ap;
+            out.truncate_to(line_start);
+            continue;
         }
-        pos = ap + 4;
+        break;
     }
-    if changed {
-        out.push_slice(buf, last, bytes.len());
+}
+
+fn anchor_strip_preceding_indentation(out: &mut RewriteBuf) -> bool {
+    let bytes = out.cur.as_bytes();
+    let mut start = bytes.len();
+    let mut saw_horiz = false;
+    while start > 0 {
+        if (out.flags[start - 1] & FLAG_COMMENT) != 0 {
+            start -= 1;
+            continue;
+        }
+        match bytes[start - 1] {
+            b' ' | b'\t' => {
+                saw_horiz = true;
+                start -= 1;
+            }
+            b'\n' => start -= 1,
+            _ => break,
+        }
+    }
+    if saw_horiz && start < bytes.len() && bytes[start] == b'\n' {
+        out.truncate_to(start);
+        return true;
+    }
+    false
+}
+
+fn anchor_trailing_nl_after_non_nl(bytes: &[u8], max_count: Option<usize>) -> usize {
+    let mut p = bytes.len();
+    while p > 0 && bytes[p - 1] == b'\n' {
+        p -= 1;
+    }
+    let count = bytes.len() - p;
+    if count == 0 || p == 0 {
+        return 0;
+    }
+    if max_count.is_some_and(|m| count > m) {
+        return 0;
+    }
+    count
+}
+
+fn anchor_line_starts_heading(bytes: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i < bytes.len() && i < 6 && bytes[i] == b'+' {
+        i += 1;
+    }
+    if i == 0 {
+        return false;
+    }
+    if bytes.get(i) == Some(&b'*') {
+        i += 1;
+    }
+    bytes.get(i).is_some_and(|&b| matches!(b, b' ' | b'\t'))
+}
+
+fn anchor_is_html_open(rest: &[u8]) -> bool {
+    rest.len() >= 8 && rest[..8].eq_ignore_ascii_case(b"[[html]]")
+}
+
+fn anchor_is_math_open(rest: &[u8]) -> bool {
+    rest.len() >= 7
+        && rest[..6].eq_ignore_ascii_case(b"[[math")
+        && (is_pcre_ws(rest[6]) || rest[6] == b']')
+}
+
+fn anchor_line_starts_pre_block(
+    bytes: &[u8],
+    orig: &[usize],
+    flags: &[u8],
+    pos: usize,
+    early: bool,
+) -> bool {
+    if pos >= bytes.len() {
+        return false;
+    }
+    if orig[pos] == ORIG_BOUNDARY || (flags[pos] & FLAG_BIB) != 0 {
+        return true;
+    }
+    let rest = &bytes[pos..];
+    if early && (anchor_is_math_open(rest) || anchor_is_html_open(rest)) {
+        return true;
+    }
+    if (rest.len() >= 7 && rest[..7].eq_ignore_ascii_case(b"[[toc]]"))
+        || (rest.len() >= 9
+            && (rest[..9].eq_ignore_ascii_case(b"[[f<toc]]")
+                || rest[..9].eq_ignore_ascii_case(b"[[f>toc]]")))
+    {
+        return true;
+    }
+    if anchor_line_starts_heading(rest) {
+        return true;
+    }
+    let gt = rest.iter().take_while(|&&b| b == b'>').count();
+    if gt > 0 && rest.get(gt) == Some(&b' ') {
+        return true;
+    }
+    let line_end = find_bytes(rest, b"\n").unwrap_or(rest.len());
+    let line = &rest[..line_end];
+    let trimmed_end = line
+        .iter()
+        .rposition(|&b| !matches!(b, b' ' | b'\t'))
+        .map_or(0, |p| p + 1);
+    let trimmed = &line[..trimmed_end];
+    if trimmed.len() >= 4 && trimmed.iter().all(|&b| b == b'-') {
+        return true;
+    }
+    if trimmed.len() >= 4 {
+        let mut t = trimmed.len();
+        if matches!(trimmed[t - 1], b'>' | b'<') {
+            t -= 1;
+        }
+        if t >= 4 && trimmed[..t].iter().all(|&b| b == b'~') {
+            return true;
+        }
+    }
+    false
+}
+
+fn anchor_slice_starts_pre_block(
+    buf: &RewriteBuf,
+    start: usize,
+    end: usize,
+    require_nl: bool,
+    early: bool,
+) -> bool {
+    let bytes = &buf.cur.as_bytes()[..end];
+    let mut p = start;
+    while p < end && bytes[p] == b'\n' {
+        p += 1;
+    }
+    if require_nl && p == start {
+        return false;
+    }
+    anchor_line_starts_pre_block(bytes, &buf.orig[..end], &buf.flags[..end], p, early)
+}
+
+fn anchor_slice_starts_early_only(buf: &RewriteBuf, start: usize, end: usize) -> bool {
+    let bytes = &buf.cur.as_bytes()[..end];
+    let mut p = start;
+    while p < end && bytes[p] == b'\n' {
+        p += 1;
+    }
+    if p == start || p >= end {
+        return false;
+    }
+    let rest = &bytes[p..];
+    (buf.flags[p] & FLAG_CODE) != 0
+        || anchor_is_math_open(rest)
+        || anchor_is_html_open(rest)
+}
+
+fn anchor_slice_ends_pre_block(buf: &RewriteBuf, start: usize, end: usize) -> bool {
+    let bytes = &buf.cur.as_bytes()[..end];
+    let mut p = end;
+    while p > start && bytes[p - 1] == b'\n' {
+        p -= 1;
+    }
+    if p == end {
+        return false;
+    }
+    let ls = find_bytes_rev(&bytes[start..p], b"\n").map_or(start, |rel| start + rel + 1);
+    anchor_line_starts_pre_block(bytes, &buf.orig[..end], &buf.flags[..end], ls, false)
+}
+
+fn anchor_prev_pre_block_nl(buf: &RewriteBuf) -> Option<usize> {
+    let bytes = buf.cur.as_bytes();
+    let mut p = bytes.len();
+    while p > 0 && bytes[p - 1] == b'\n' {
+        p -= 1;
+    }
+    let nl_count = bytes.len() - p;
+    if nl_count == 0 || nl_count > 4 || p == 0 {
+        return None;
+    }
+    if buf.orig[p - 1] == ORIG_BOUNDARY || (buf.flags[p - 1] & FLAG_BIB) != 0 {
+        return Some(nl_count);
+    }
+    let ls = find_bytes_rev(&bytes[..p], b"\n").map_or(0, |rel| rel + 1);
+    if anchor_line_starts_pre_block(bytes, &buf.orig, &buf.flags, ls, false) {
+        return Some(nl_count);
+    }
+    None
+}
+
+fn anchor_match_div_body(body: &[u8]) -> bool {
+    if body.len() < 3 || !body[..3].eq_ignore_ascii_case(b"div") {
+        return false;
+    }
+    let mut i = 3;
+    if body.get(i) == Some(&b'_') {
+        i += 1;
+    }
+    if body.get(i).is_some_and(|&b| matches!(b, b' ' | b'\t')) {
+        i += 1;
+        while i < body.len() && !matches!(body[i], b'\n' | b']') {
+            i += 1;
+        }
+    }
+    if !body[i..].starts_with(b"]]") {
+        return false;
+    }
+    i += 2;
+    while i < body.len() && matches!(body[i], b' ' | b'\t') {
+        i += 1;
+    }
+    i == body.len() || body[i] == b'\n'
+}
+
+fn anchor_skip_nl_ws(bytes: &[u8], pos: usize, max_nl: usize) -> Option<&[u8]> {
+    let rest = &bytes[pos..];
+    let nl = rest.iter().take_while(|&&b| b == b'\n').count();
+    if nl == 0 || nl > max_nl {
+        return None;
+    }
+    let mut p = nl;
+    while p < rest.len() && matches!(rest[p], b' ' | b'\t') {
+        p += 1;
+    }
+    Some(&rest[p..])
+}
+
+fn anchor_starts_tag_name(body: &[u8], name: &[u8]) -> bool {
+    body.len() >= name.len() && body[..name.len()].eq_ignore_ascii_case(name)
+}
+
+fn anchor_has_block_opener(bytes: &[u8]) -> bool {
+    const OPENERS: &[&[u8]] = &[
+        b"table",
+        b"div",
+        b"ul",
+        b"ol",
+        b"collapsible",
+        b"note",
+        b"tabview",
+    ];
+    let mut pos = 0usize;
+    while let Some(rel) = find_bytes(&bytes[pos..], b"[[") {
+        let after = &bytes[pos + rel + 2..];
+        if OPENERS
+            .iter()
+            .any(|name| anchor_starts_tag_name(after, name))
+        {
+            return true;
+        }
+        pos += rel + 1;
+    }
+    false
+}
+
+fn anchor_body_is_coll_or_note(body: &[u8], allow_close_note: bool) -> bool {
+    anchor_starts_tag_name(body, b"collapsible")
+        || (allow_close_note && anchor_starts_tag_name(body, b"note"))
+}
+
+fn anchor_is_block_tail(bytes: &[u8], pos: usize, allow_two_nl: bool) -> bool {
+    let Some(tail) = anchor_skip_nl_ws(bytes, pos, if allow_two_nl { 2 } else { 1 })
+    else {
+        return false;
+    };
+    let (body, _is_close) = if let Some(b) = tail.strip_prefix(b"[[/") {
+        (b, true)
+    } else if let Some(b) = tail.strip_prefix(b"[[") {
+        (b, false)
+    } else {
+        return false;
+    };
+    if anchor_match_div_body(body) {
+        return true;
+    }
+    body.len() >= 2
+        && (body[..2].eq_ignore_ascii_case(b"ul")
+            || body[..2].eq_ignore_ascii_case(b"ol")
+            || body.starts_with(b"=="))
+        || anchor_body_is_coll_or_note(body, true)
+        || body
+            .first()
+            .is_some_and(|&b| matches!(b, b'=' | b'>' | b'<'))
+}
+
+fn anchor_is_next_block_after_scored(
+    bytes: &[u8],
+    pos: usize,
+    single_mode: bool,
+) -> bool {
+    let Some(tail) = anchor_skip_nl_ws(bytes, pos, 2) else {
+        return false;
+    };
+    let (body, is_close) = if let Some(b) = tail.strip_prefix(b"[[/") {
+        (b, true)
+    } else if let Some(b) = tail.strip_prefix(b"[[") {
+        (b, false)
+    } else {
+        return false;
+    };
+    let mut is_block = if !single_mode {
+        anchor_match_div_body(body)
+            || body.len() >= 2
+                && (body[..2].eq_ignore_ascii_case(b"ul")
+                    || body[..2].eq_ignore_ascii_case(b"ol"))
+            || anchor_body_is_coll_or_note(body, !is_close)
+    } else if is_close {
+        false
+    } else {
+        anchor_match_div_body(body)
+            || body.len() >= 3
+                && (body[..3].eq_ignore_ascii_case(b"ul_")
+                    || body[..3].eq_ignore_ascii_case(b"ol_"))
+            || anchor_body_is_coll_or_note(body, true)
+    };
+    if !single_mode || !is_block {
+        return is_block;
+    }
+    if tail.len() >= 8 && tail[..8].eq_ignore_ascii_case(b"[[note]]") {
+        let after = &tail[8..];
+        is_block = after.starts_with(b"\n")
+            && !anchor_starts_scored_inline(&after[1..])
+            && find_ascii_ci(after, b"[[/note]]").is_some();
+    } else if anchor_match_div_body(body) {
+        let rb = find_bytes(tail, b"]]").unwrap_or(0) + 2;
+        let mut after = &tail[rb..];
+        while after.first().is_some_and(|&b| matches!(b, b' ' | b'\t')) {
+            after = &after[1..];
+        }
+        is_block = after.starts_with(b"\n")
+            && !anchor_starts_scored_inline(&after[1..])
+            && find_ascii_ci(after, b"[[/div]]").is_some();
+    }
+    is_block
+}
+
+fn anchor_starts_scored_inline(bytes: &[u8]) -> bool {
+    let Some(body) = bytes.strip_prefix(b"[[") else {
+        return false;
+    };
+    let name_len = if anchor_starts_tag_name(body, b"a_") {
+        2
+    } else if anchor_starts_tag_name(body, b"span_") {
+        5
+    } else {
+        return false;
+    };
+    if !body.get(name_len).is_some_and(|&b| is_pcre_ws(b)) {
+        return false;
+    }
+    let Some(next) = body.get(name_len + 1) else {
+        return false;
+    };
+    *next != b']' && find_bytes(&body[name_len + 2..], b"]]").is_some()
+}
+
+fn anchor_ends_block_marker(bytes: &[u8]) -> bool {
+    let ls = find_bytes_rev(bytes, b"\n").map_or(0, |rel| rel + 1);
+    let mut p = ls;
+    while p < bytes.len() && matches!(bytes[p], b' ' | b'\t') {
+        p += 1;
+    }
+    let line = &bytes[p..];
+    if line.len() >= 2 && matches!(line[0], b'*' | b'#') && line[1] == b' ' {
+        return true;
+    }
+    if line.starts_with(b":")
+        && let Some(colon) = find_bytes(&line[1..], b":")
+        && colon > 0
+        && line.len() > colon + 2
+        && matches!(line[colon + 2], b' ' | b'\t')
+        && line[colon + 2..].iter().all(|&b| matches!(b, b' ' | b'\t'))
+    {
+        return true;
+    }
+    false
+}
+
+fn anchor_buf_ends_list_line(bytes: &[u8]) -> bool {
+    let ls = find_bytes_rev(bytes, b"\n").map_or(0, |rel| rel + 1);
+    let mut p = ls;
+    while p < bytes.len() && matches!(bytes[p], b' ' | b'\t') {
+        p += 1;
+    }
+    let line = &bytes[p..];
+    line.len() >= 2 && matches!(line[0], b'*' | b'#') && matches!(line[1], b' ' | b'\t')
+        || line.starts_with(b":")
+            && find_bytes(&line[1..], b":")
+                .is_some_and(|colon| line.get(colon + 2) == Some(&b' '))
+}
+
+fn rewrite_anchorlink(buf: &mut RewriteBuf) -> (usize, bool) {
+    if !has_anchor_pair(buf.cur.as_bytes()) {
+        return (0, false);
+    }
+    let mut total = 0usize;
+    let mut changed = false;
+    for pass in 0..16usize {
+        let bytes = buf.cur.as_bytes();
+        let src_len = bytes.len();
+        let mut out = buf.empty_like(16);
+        let mut cursor = 0usize;
+        let mut has_nested_siblings = false;
+        let mut pass_changed = false;
+
+        while cursor < src_len {
+            let Some((full_start, op_end, scored)) =
+                anchor_find_opener(bytes, &buf.flags, cursor, src_len)
+            else {
+                break;
+            };
+            let Some(body_end) = anchor_find_close(bytes, &buf.flags, op_end, src_len)
+            else {
+                break;
+            };
+            let full_end = body_end + 6;
+            out.push_slice(buf, cursor, full_start);
+            let body_start = op_end;
+
+            let mut inner_ms: Vec<(usize, usize, bool)> = Vec::new();
+            let mut scan = body_start;
+            while let Some((in_s, in_e, in_scored)) =
+                anchor_find_opener(bytes, &buf.flags, scan, body_end)
+            {
+                inner_ms.push((in_s, in_e, in_scored));
+                scan = in_e;
+            }
+
+            if !inner_ms.is_empty() {
+                let num_inner = inner_ms.len();
+                let mut consumed_parts: Vec<(usize, usize)> = Vec::new();
+                let mut consumed_len = 0usize;
+                let mut close_count = 0usize;
+                let mut scan_off = 0usize;
+
+                while close_count < num_inner {
+                    let mut found_close = false;
+                    let modes: &[bool] = if close_count == 0 {
+                        &[true, false]
+                    } else {
+                        &[true]
+                    };
+                    for &balanced_mode in modes {
+                        let mut rel_depth = 0usize;
+                        let mut saw_sibling = false;
+                        let mut tag_off = scan_off;
+                        while let Some((tok_pos, tok_end, is_close)) = anchor_find_tag(
+                            bytes,
+                            &buf.flags,
+                            full_end + tag_off,
+                            src_len,
+                        ) {
+                            let _rel_pos = tok_pos - full_end;
+                            let rel_end = tok_end - full_end;
+                            if is_close {
+                                if rel_depth > 0 {
+                                    rel_depth -= 1;
+                                } else {
+                                    consumed_parts.push((full_end + scan_off, tok_pos));
+                                    scan_off = rel_end;
+                                    consumed_len = scan_off;
+                                    close_count += 1;
+                                    if saw_sibling {
+                                        has_nested_siblings = true;
+                                    }
+                                    found_close = true;
+                                    break;
+                                }
+                            } else {
+                                if balanced_mode || rel_depth == 0 {
+                                    rel_depth += 1;
+                                }
+                                saw_sibling = true;
+                            }
+                            tag_off = rel_end;
+                        }
+                        if found_close {
+                            break;
+                        }
+                    }
+                    if !found_close {
+                        break;
+                    }
+                }
+
+                let split_count = close_count;
+                if split_count > 0 {
+                    pass_changed = true;
+                    if scored {
+                        anchor_strip_comment_only_lines_tail(&mut out);
+                        let strip = if !anchor_strip_preceding_indentation(&mut out) {
+                            anchor_trailing_nl_after_non_nl(out.cur.as_bytes(), None)
+                        } else {
+                            0
+                        };
+                        if strip > 0 {
+                            let new_len = out.cur.len() - strip;
+                            out.truncate_to(new_len);
+                        }
+                    }
+                    let mut segments: Vec<(usize, usize)> =
+                        Vec::with_capacity(split_count + 1);
+                    let mut seg_scored: Vec<bool> = Vec::with_capacity(split_count + 1);
+                    seg_scored.push(scored);
+                    let mut seg_start = body_start;
+                    for &(in_pos, in_end, in_sc) in &inner_ms[..split_count] {
+                        segments.push((seg_start, in_pos));
+                        seg_scored.push(in_sc);
+                        seg_start = in_end;
+                    }
+                    segments.push((seg_start, body_end));
+
+                    let mut defer_outer_close = false;
+                    let mut defer_outer_block_line = false;
+                    let mut last_seg_end_orig_pos: Option<usize> = None;
+                    for (idx, &(mut sb, mut se)) in segments.iter().enumerate() {
+                        let seg_is_scored = seg_scored[idx];
+                        if seg_is_scored {
+                            let mut p = sb;
+                            while p < se && matches!(bytes[p], b' ' | b'\t') {
+                                p += 1;
+                            }
+                            if p < se && bytes[p] == b'\n' {
+                                while p < se && bytes[p] == b'\n' {
+                                    p += 1;
+                                }
+                                sb = p;
+                            }
+                        }
+                        if idx < split_count
+                            && seg_scored[idx + 1]
+                            && !anchor_slice_ends_pre_block(buf, sb, se)
+                        {
+                            let strip =
+                                anchor_trailing_nl_after_non_nl(&bytes[sb..se], Some(2));
+                            if strip > 0 {
+                                se -= strip;
+                            } else if se > sb
+                                && se - sb <= 2
+                                && bytes[sb..se].iter().all(|&b| b == b'\n')
+                            {
+                                se = sb;
+                            }
+                        }
+                        if idx == split_count
+                            && scored
+                            && se > sb
+                            && bytes[se - 1] == b'\n'
+                        {
+                            se -= 1;
+                        }
+                        let mut seg_defer_close =
+                            scored && idx == 0 && !seg_scored[split_count];
+                        if !scored && idx == 0 && anchor_ends_block_marker(&bytes[sb..se])
+                        {
+                            seg_defer_close = true;
+                            defer_outer_block_line = true;
+                        }
+                        let mut seg_lead_space = false;
+                        let mut seg_trail_range = (se, se);
+                        if seg_defer_close {
+                            if scored
+                                && bytes[sb..se]
+                                    .iter()
+                                    .all(|&b| matches!(b, b' ' | b'\t'))
+                            {
+                                se = sb;
+                            }
+                        } else if idx < split_count
+                            && bytes[sb..se]
+                                .last()
+                                .is_some_and(|&b| matches!(b, b' ' | b'\t'))
+                        {
+                            let mut ts = se;
+                            while ts > sb && matches!(bytes[ts - 1], b' ' | b'\t') {
+                                ts -= 1;
+                            }
+                            seg_trail_range = (ts, se);
+                            se = ts;
+                            if sb == se {
+                                if !seg_is_scored && idx == 0 {
+                                    let prev = out.cur.as_bytes().last().copied();
+                                    if prev.is_some_and(|b| {
+                                        !matches!(b, b'\n' | b' ' | b'\t')
+                                    }) {
+                                        seg_lead_space = true;
+                                    }
+                                }
+                                seg_trail_range = (se, se);
+                            }
+                        }
+                        if seg_lead_space {
+                            out.push_synthetic(' ', ORIG_OPAQUE, false);
+                        }
+                        out.push_anchor_tok(false);
+                        total += 1;
+                        out.push_slice(buf, sb, se);
+                        if seg_defer_close {
+                            defer_outer_close = true;
+                        } else {
+                            last_seg_end_orig_pos = Some(out.orig.len());
+                            if seg_is_scored {
+                                out.push_scored_anchor_end();
+                            } else {
+                                out.push_anchor_tok(false);
+                            }
+                            total += 1;
+                        }
+                        out.push_slice(buf, seg_trail_range.0, seg_trail_range.1);
+                    }
+
+                    let last_seg_scored = seg_scored[split_count];
+                    let mut owned_parts: Vec<RewriteBuf> = consumed_parts
+                        .iter()
+                        .map(|&(ps, pe)| {
+                            let mut pb = RewriteBuf {
+                                cur: String::with_capacity(pe - ps),
+                                orig: Vec::with_capacity(pe - ps),
+                                flags: Vec::with_capacity(pe - ps),
+                            };
+                            pb.push_slice(buf, ps, pe);
+                            pb
+                        })
+                        .collect();
+                    let num_parts = owned_parts.len();
+                    let mut emit_consumed = RewriteBuf {
+                        cur: String::with_capacity(consumed_len),
+                        orig: Vec::with_capacity(consumed_len),
+                        flags: Vec::with_capacity(consumed_len),
+                    };
+                    let mut has_unscored_inter_break = false;
+                    for ci in 0..num_parts {
+                        let mut pstart = 0usize;
+                        if ci > 0
+                            && seg_scored[split_count - ci]
+                            && owned_parts[ci].cur.starts_with('\n')
+                            && !owned_parts[ci].cur.starts_with("\n\n")
+                        {
+                            pstart = 1;
+                        }
+                        let mut pend = owned_parts[ci].cur.len();
+                        let mut add_nl = false;
+                        if ci + 1 < num_parts {
+                            let inter_scored = seg_scored[split_count - 1 - ci];
+                            let part_ends_pre = anchor_slice_ends_pre_block(
+                                &owned_parts[ci],
+                                pstart,
+                                pend,
+                            );
+                            let next_starts_pre = anchor_slice_starts_pre_block(
+                                &owned_parts[ci + 1],
+                                0,
+                                owned_parts[ci + 1].cur.len(),
+                                true,
+                                false,
+                            );
+                            let pbytes = owned_parts[ci].cur.as_bytes();
+                            let ends_single_nl = pend > pstart
+                                && pbytes[pend - 1] == b'\n'
+                                && (pend == pstart + 1 || pbytes[pend - 2] != b'\n');
+                            if inter_scored && ends_single_nl && !part_ends_pre {
+                                pend -= 1;
+                            } else if !inter_scored
+                                && pend > pstart
+                                && pbytes[pend - 1] == b'\n'
+                                && (part_ends_pre || ends_single_nl)
+                                && owned_parts[ci + 1].cur.starts_with('\n')
+                            {
+                                if part_ends_pre {
+                                    if !next_starts_pre
+                                        && !anchor_is_block_tail(
+                                            owned_parts[ci + 1].cur.as_bytes(),
+                                            0,
+                                            false,
+                                        )
+                                    {
+                                        add_nl = true;
+                                        let mut trimmed_next = RewriteBuf {
+                                            cur: String::with_capacity(
+                                                owned_parts[ci + 1].cur.len() - 1,
+                                            ),
+                                            orig: Vec::with_capacity(
+                                                owned_parts[ci + 1].cur.len() - 1,
+                                            ),
+                                            flags: Vec::with_capacity(
+                                                owned_parts[ci + 1].cur.len() - 1,
+                                            ),
+                                        };
+                                        trimmed_next.push_slice(
+                                            &owned_parts[ci + 1],
+                                            1,
+                                            owned_parts[ci + 1].cur.len(),
+                                        );
+                                        owned_parts[ci + 1] = trimmed_next;
+                                        has_unscored_inter_break = true;
+                                    }
+                                } else {
+                                    pend -= 1;
+                                    add_nl = true;
+                                    has_unscored_inter_break = true;
+                                }
+                            }
+                        }
+                        emit_consumed.push_slice(&owned_parts[ci], pstart, pend);
+                        if add_nl {
+                            emit_consumed.push_anchor_nl();
+                            total += 1;
+                        }
+                    }
+
+                    let mut ec_start = 0usize;
+                    let mut ec_end = emit_consumed.cur.len();
+                    let mut consumed_ends_with_block = false;
+                    let mut consumed_starts_block = false;
+                    let mut next_pos = full_end + consumed_len;
+
+                    if last_seg_scored {
+                        let consumed_starts_early = anchor_slice_starts_pre_block(
+                            &emit_consumed,
+                            ec_start,
+                            ec_end,
+                            false,
+                            true,
+                        );
+                        consumed_starts_block = consumed_starts_early
+                            || anchor_is_block_tail(
+                                &emit_consumed.cur.as_bytes()[..ec_end],
+                                ec_start,
+                                true,
+                            );
+                        let has_unsplit_inner = num_inner > split_count;
+                        if scored && !consumed_starts_block && !has_unsplit_inner {
+                            let ecb = &emit_consumed.cur.as_bytes()[ec_start..ec_end];
+                            let nl = ecb.iter().take_while(|&&b| b == b'\n').count();
+                            if matches!(nl, 1 | 2) && nl < ecb.len() {
+                                ec_start += nl;
+                            }
+                        }
+                        if anchor_slice_ends_pre_block(&emit_consumed, ec_start, ec_end) {
+                            consumed_ends_with_block = true;
+                        } else {
+                            let ecb = emit_consumed.cur.as_bytes();
+                            while ec_end > ec_start
+                                && matches!(ecb[ec_end - 1], b' ' | b'\t' | b'\n')
+                            {
+                                ec_end -= 1;
+                            }
+                            if ec_end >= ec_start + 2
+                                && ecb[ec_end - 2..ec_end] == *b" _"
+                                && (emit_consumed.flags[ec_end - 2] & FLAG_PROT) == 0
+                            {
+                                total += 1;
+                            }
+                        }
+                    } else if scored {
+                        let consumed_starts_early = anchor_slice_starts_early_only(
+                            &emit_consumed,
+                            ec_start,
+                            ec_end,
+                        );
+                        if consumed_starts_early {
+                            let ecb = emit_consumed.cur.as_bytes();
+                            while ec_start < ec_end && ecb[ec_start] == b'\n' {
+                                ec_start += 1;
+                            }
+                        }
+                        let consumed_starts_pre = !consumed_starts_early
+                            && anchor_slice_starts_pre_block(
+                                &emit_consumed,
+                                ec_start,
+                                ec_end,
+                                true,
+                                false,
+                            );
+                        consumed_starts_block = consumed_starts_pre
+                            || (!consumed_starts_early
+                                && anchor_is_block_tail(
+                                    &emit_consumed.cur.as_bytes()[..ec_end],
+                                    ec_start,
+                                    true,
+                                ));
+                        if (consumed_starts_early || consumed_starts_block)
+                            && let Some(pos) = last_seg_end_orig_pos
+                        {
+                            out.orig[pos] = ORIG_SCORED_ANCHOR_END;
+                        }
+                        if emit_consumed.cur.as_bytes()[ec_start..ec_end]
+                            .ends_with(b" _\n")
+                            && (emit_consumed.flags[ec_end - 2] & FLAG_PROT) == 0
+                        {
+                            emit_consumed.truncate_to(ec_end - 1);
+                            emit_consumed.push_anchor_nl();
+                            ec_end = emit_consumed.cur.len();
+                            total += 1;
+                        }
+                        if !consumed_starts_early {
+                            let ecb = &emit_consumed.cur.as_bytes()[ec_start..ec_end];
+                            let nl = ecb.iter().take_while(|&&b| b == b'\n').count();
+                            if matches!(nl, 1 | 2) && nl < ecb.len() {
+                                ec_start += nl;
+                            }
+                        }
+                        if ec_end > ec_start
+                            && emit_consumed.cur.as_bytes()[ec_end - 1] == b'\n'
+                        {
+                            let only_nl = emit_consumed.cur.as_bytes()[ec_start..ec_end]
+                                .iter()
+                                .all(|&b| b == b'\n');
+                            if only_nl {
+                                ec_end = ec_start;
+                            } else if anchor_slice_ends_pre_block(
+                                &emit_consumed,
+                                ec_start,
+                                ec_end,
+                            ) {
+                                let after_starts_pre = anchor_slice_starts_pre_block(
+                                    buf, next_pos, src_len, true, false,
+                                );
+                                if next_pos < src_len
+                                    && bytes[next_pos] == b'\n'
+                                    && (next_pos + 1 >= src_len
+                                        || bytes[next_pos + 1] != b'\n')
+                                    && !after_starts_pre
+                                    && !anchor_is_block_tail(bytes, next_pos, false)
+                                {
+                                    emit_consumed.truncate_to(ec_end);
+                                    emit_consumed.push_anchor_nl();
+                                    ec_end = emit_consumed.cur.len();
+                                    total += 1;
+                                    next_pos += 1;
+                                }
+                            }
+                        }
+                    }
+
+                    let mut emit_replace_last_nl = false;
+                    let next_is_pre = anchor_slice_starts_pre_block(
+                        buf, next_pos, src_len, true, false,
+                    );
+                    if !scored && !last_seg_scored && ec_end > ec_start {
+                        let ecb = &emit_consumed.cur.as_bytes()[ec_start..ec_end];
+                        let before_nl = ecb.strip_suffix(b"\n");
+                        let ends_single_nl =
+                            before_nl.is_some_and(|rest| !rest.ends_with(b"\n"));
+                        if before_nl.is_some()
+                            && next_pos < src_len
+                            && bytes[next_pos] == b'\n'
+                            && (next_pos + 1 >= src_len || bytes[next_pos + 1] != b'\n')
+                            && anchor_slice_ends_pre_block(
+                                &emit_consumed,
+                                ec_start,
+                                ec_end,
+                            )
+                            && !next_is_pre
+                            && !anchor_is_block_tail(bytes, next_pos, false)
+                        {
+                            emit_consumed.truncate_to(ec_end);
+                            emit_consumed.push_anchor_nl();
+                            ec_end = emit_consumed.cur.len();
+                            total += 1;
+                            next_pos += 1;
+                        } else if !defer_outer_block_line
+                            && ends_single_nl
+                            && ((next_pos < src_len
+                                && bytes[next_pos] == b'\n'
+                                && (next_pos + 1 >= src_len
+                                    || bytes[next_pos + 1] != b'\n'
+                                    || !anchor_buf_ends_list_line(out.cur.as_bytes())
+                                    || before_nl.is_some_and(|r| r.contains(&b'\n'))))
+                                || bytes[next_pos..].iter().all(|&b| b == b'\n'))
+                        {
+                            emit_replace_last_nl = true;
+                        }
+                    }
+
+                    let emit_len = ec_end - ec_start;
+                    if emit_replace_last_nl {
+                        out.push_slice(&emit_consumed, ec_start, ec_end - 1);
+                        out.push_anchor_nl();
+                        total += 1;
+                    } else {
+                        out.push_slice(&emit_consumed, ec_start, ec_end);
+                    }
+                    if defer_outer_close {
+                        out.push_anchor_tok(true);
+                        total += 1;
+                    }
+                    if !defer_outer_close && scored && emit_len > 0 {
+                        let body_bytes = &bytes[body_start..body_end];
+                        let has_block_in_body =
+                            last_seg_scored && anchor_has_block_opener(body_bytes);
+                        if has_unscored_inter_break
+                            || consumed_ends_with_block
+                            || has_block_in_body
+                        {
+                            out.push_scored_anchor_end();
+                            total += 1;
+                        }
+                    } else if !scored
+                        && last_seg_scored
+                        && emit_len > 0
+                        && (consumed_ends_with_block || consumed_starts_block)
+                    {
+                        out.push_anchor_tok(false);
+                        total += 1;
+                    }
+
+                    if last_seg_scored {
+                        let mut next_is_block =
+                            anchor_is_next_block_after_scored(bytes, next_pos, false);
+                        if next_is_block {
+                            let rest = &bytes[next_pos..];
+                            let nl = rest.iter().take_while(|&&b| b == b'\n').count();
+                            let mut p = nl;
+                            while p < rest.len() && matches!(rest[p], b' ' | b'\t') {
+                                p += 1;
+                            }
+                            if rest[p..].len() >= 8
+                                && rest[p..p + 8].eq_ignore_ascii_case(b"[[/div]]")
+                            {
+                                let out_b = out.cur.as_bytes();
+                                let ls =
+                                    find_bytes_rev(out_b, b"\n").map_or(0, |r| r + 1);
+                                if find_ascii_ci(&out_b[ls..], b"[[div").is_some() {
+                                    next_is_block = false;
+                                }
+                            }
+                        }
+                        if !next_is_block {
+                            let rest = &bytes[next_pos..];
+                            let nl = rest.iter().take_while(|&&b| b == b'\n').count();
+                            if (matches!(nl, 1 | 2)
+                                && (nl == rest.len() || rest[nl] != b'\n'))
+                                || (matches!(nl, 1..=4)
+                                    && anchor_slice_starts_pre_block(
+                                        buf, next_pos, src_len, true, true,
+                                    ))
+                            {
+                                next_pos += nl;
+                            }
+                        }
+                    } else if scored
+                        && emit_len == 0
+                        && bytes[next_pos..].starts_with(b"\n")
+                        && anchor_starts_scored_inline(&bytes[next_pos + 1..])
+                    {
+                        next_pos += 1;
+                    }
+                    cursor = next_pos;
+                    continue;
+                }
+            }
+
+            pass_changed = true;
+            let mut sb = body_start;
+            let mut se = body_end;
+            if scored {
+                let mut prev_is_anchor = false;
+                {
+                    let ob = out.cur.as_bytes();
+                    let mut p = ob.len();
+                    while p > 0 && ob[p - 1] == b'\n' {
+                        p -= 1;
+                    }
+                    if ob.len() - p >= 1
+                        && ob.len() - p <= 2
+                        && p > 0
+                        && (out.flags[p - 1] & FLAG_ANCHOR) != 0
+                        && (out.flags[p - 1] & FLAG_DEFER_ANCHOR) == 0
+                    {
+                        prev_is_anchor = true;
+                    }
+                }
+                anchor_strip_comment_only_lines_tail(&mut out);
+                if let Some(nl_count) = anchor_prev_pre_block_nl(&out) {
+                    let new_len = out.cur.len() - nl_count;
+                    out.truncate_to(new_len);
+                } else if !prev_is_anchor && !anchor_strip_preceding_indentation(&mut out)
+                {
+                    let strip =
+                        anchor_trailing_nl_after_non_nl(out.cur.as_bytes(), Some(2));
+                    if strip > 0 {
+                        let new_len = out.cur.len() - strip;
+                        out.truncate_to(new_len);
+                    }
+                }
+                let mut p = sb;
+                while p < se && matches!(bytes[p], b' ' | b'\t' | b'\n') {
+                    p += 1;
+                }
+                if bytes[sb..p].contains(&b'\n') {
+                    let mut last_nl = p;
+                    while last_nl > sb && bytes[last_nl - 1] != b'\n' {
+                        last_nl -= 1;
+                    }
+                    sb = last_nl;
+                }
+                let mut tp = se;
+                while tp > sb && matches!(bytes[tp - 1], b' ' | b'\t' | b'\n') {
+                    tp -= 1;
+                }
+                if bytes[tp..se].contains(&b'\n') {
+                    se = tp;
+                }
+            }
+
+            let mut next_pos = full_end;
+            let mut next_is_coll_or_note = false;
+            if scored {
+                let next_is_block =
+                    anchor_is_next_block_after_scored(bytes, full_end, true);
+                if next_is_block {
+                    let rest = &bytes[full_end..];
+                    let nl = rest.iter().take_while(|&&b| b == b'\n').count();
+                    let mut p = nl;
+                    while p < rest.len() && matches!(rest[p], b' ' | b'\t') {
+                        p += 1;
+                    }
+                    let tail = &rest[p + 2..];
+                    next_is_coll_or_note = (anchor_starts_tag_name(tail, b"collapsible")
+                        && matches!(
+                            tail.get(11),
+                            Some(b' ' | b'\t' | b'\n' | b']') | None
+                        ))
+                        || (anchor_starts_tag_name(tail, b"note")
+                            && matches!(
+                                tail.get(4),
+                                Some(b' ' | b'\t' | b'\n' | b']') | None
+                            ));
+                }
+                let in_list_line = anchor_buf_ends_list_line(out.cur.as_bytes());
+                let sib_inside_deferred = pass > 0
+                    && (full_end..src_len)
+                        .any(|k| (buf.flags[k] & FLAG_DEFER_ANCHOR) != 0);
+                if (pass == 0 || !in_list_line || sib_inside_deferred) && !next_is_block {
+                    let rest = &bytes[full_end..];
+                    let nl = rest.iter().take_while(|&&b| b == b'\n').count();
+                    let take = if pass == 0 {
+                        if nl > 0 && (nl == rest.len() || rest[nl] != b'\n') {
+                            nl
+                        } else {
+                            0
+                        }
+                    } else if sib_inside_deferred {
+                        if matches!(nl, 1 | 2) && nl < rest.len() {
+                            nl
+                        } else {
+                            0
+                        }
+                    } else if nl == 1 && nl < rest.len() {
+                        1
+                    } else {
+                        0
+                    };
+                    if take > 0 {
+                        next_pos += take;
+                    } else if (pass == 0 || !in_list_line)
+                        && matches!(nl, 1..=4)
+                        && anchor_slice_starts_pre_block(
+                            buf, full_end, src_len, true, true,
+                        )
+                    {
+                        next_pos += nl;
+                    } else if pass == 0
+                        && rest.iter().all(|&b| matches!(b, b' ' | b'\t' | b'\n'))
+                        && rest.iter().any(|&b| matches!(b, b' ' | b'\t'))
+                    {
+                        next_pos = src_len;
+                    }
+                }
+            }
+
+            out.push_anchor_tok(false);
+            total += 1;
+            out.push_slice(buf, sb, se);
+            if scored && (pass == 0 || next_is_coll_or_note) {
+                out.push_scored_anchor_end();
+            } else {
+                out.push_anchor_tok(false);
+            }
+            total += 1;
+            cursor = next_pos;
+        }
+
+        if pass_changed {
+            out.push_slice(buf, cursor, src_len);
+            *buf = out;
+            changed = true;
+        }
+        if !has_nested_siblings {
+            break;
+        }
+    }
+    (total, changed)
+}
+
+fn div_opener_closes_inline_span_or_size(
+    bytes: &[u8],
+    flags: &[u8],
+    attr_start: usize,
+    attr_end: usize,
+) -> bool {
+    let Some(lb_rel) = find_bytes_rev(&bytes[attr_start..attr_end], b"[[") else {
+        return false;
+    };
+    let lb = attr_start + lb_rel;
+    if (flags[lb] & FLAG_PROT) != 0 {
+        return false;
+    }
+    let body = &bytes[lb + 2..attr_end];
+    if let Some(close_name) = body.strip_prefix(b"/") {
+        if close_name.eq_ignore_ascii_case(b"span") {
+            return find_ascii_ci(&bytes[..lb], b"[[span").is_some();
+        }
+        if close_name.eq_ignore_ascii_case(b"size") {
+            return find_ascii_ci(&bytes[..lb], b"[[size").is_some();
+        }
+        return false;
+    }
+    if anchor_starts_tag_name(body, b"span")
+        && (body.len() == 4
+            || body.get(4) == Some(&b'_') && (body.len() == 5 || is_pcre_ws(body[5]))
+            || is_pcre_ws(body[4]))
+    {
+        return find_ascii_ci(&bytes[attr_end + 2..], b"[[/span]]").is_some();
+    }
+    if anchor_starts_tag_name(body, b"size")
+        && (body.len() == 4
+            || body.get(4) == Some(&b'_') && (body.len() == 5 || is_pcre_ws(body[5]))
+            || is_pcre_ws(body[4]))
+    {
+        return find_ascii_ci(&bytes[attr_end + 2..], b"[[/size]]").is_some();
+    }
+    false
+}
+
+fn rewrite_math_for_anchor(buf: &mut RewriteBuf) -> usize {
+    let bytes = buf.cur.as_bytes();
+    if find_ascii_ci(bytes, b"[[math").is_none()
+        || find_ascii_ci(bytes, b"[[/math]]").is_none()
+    {
+        return 0;
+    }
+    let mut out = buf.empty_like(16);
+    let mut total = 0usize;
+    let mut last = 0usize;
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let Some(rel) = find_ascii_ci(&bytes[pos..], b"[[math") else {
+            break;
+        };
+        let op = pos + rel;
+        if (buf.flags[op] & FLAG_PROT) != 0 {
+            pos = op + 6;
+            continue;
+        }
+        let after = op + 6;
+        let head_end = if bytes[after..].starts_with(b"]]") {
+            after + 2
+        } else {
+            pos = after;
+            continue;
+        };
+        let Some(cl_rel) = find_ascii_ci(&bytes[head_end..], b"[[/math]]") else {
+            break;
+        };
+        let close_end = head_end + cl_rel + 9;
+        let match_start = op - usize::from(op > last && bytes[op - 1] == b'\n');
+        out.push_slice(buf, last, match_start);
+        out.push_newlines(2);
+        out.push_boundary();
+        out.push_newlines(2);
+        total += 1;
+        last = close_end;
+        pos = close_end;
+    }
+    if total == 0 {
+        return 0;
+    }
+    out.push_slice(buf, last, bytes.len());
+    *buf = out;
+    total
+}
+
+fn rewrite_heading_toc_for_anchor(buf: &mut RewriteBuf) -> usize {
+    let bytes = buf.cur.as_bytes();
+    let mut heading_count = 0usize;
+    let mut has_target = false;
+    let mut ls = 0usize;
+    while ls < bytes.len() {
+        let le = find_bytes(&bytes[ls..], b"\n").map_or(bytes.len(), |r| ls + r);
+        if (buf.flags[ls] & FLAG_PROT) == 0 {
+            let line = &bytes[ls..le];
+            if anchor_line_starts_heading(line) {
+                heading_count += 1;
+                has_target = true;
+            } else if line.len() >= 7 && line[..7].eq_ignore_ascii_case(b"[[toc]]")
+                || line.len() >= 9
+                    && (line[..9].eq_ignore_ascii_case(b"[[f<toc]]")
+                        || line[..9].eq_ignore_ascii_case(b"[[f>toc]]"))
+            {
+                has_target = true;
+            }
+        }
+        ls = le + usize::from(le < bytes.len());
+    }
+    if !has_target {
+        return 0;
+    }
+    let mut out = buf.empty_like(32);
+    let mut total = 0usize;
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let le = find_bytes(&bytes[pos..], b"\n").map_or(bytes.len(), |r| pos + r);
+        let next = le + usize::from(le < bytes.len());
+        if (buf.flags[pos] & FLAG_PROT) == 0 {
+            let line = &bytes[pos..le];
+            if anchor_line_starts_heading(line) {
+                let mut i = 0usize;
+                while i < line.len() && i < 6 && line[i] == b'+' {
+                    i += 1;
+                }
+                if line.get(i) == Some(&b'*') {
+                    i += 1;
+                }
+                while i < line.len() && matches!(line[i], b' ' | b'\t') {
+                    i += 1;
+                }
+                let mut end = line.len();
+                while end > i && matches!(line[end - 1], b' ' | b'\t') {
+                    end -= 1;
+                }
+                if end > i {
+                    out.push_newlines(2);
+                    out.push_boundary();
+                    out.push_slice(buf, pos + i, pos + end);
+                    out.push_boundary();
+                    out.push_newlines(2);
+                    total += 2;
+                    pos = next;
+                    continue;
+                }
+            }
+            let toc_len = if line.len() >= 7 && line[..7].eq_ignore_ascii_case(b"[[toc]]")
+            {
+                7
+            } else if line.len() >= 9
+                && (line[..9].eq_ignore_ascii_case(b"[[f<toc]]")
+                    || line[..9].eq_ignore_ascii_case(b"[[f>toc]]"))
+            {
+                9
+            } else {
+                0
+            };
+            if toc_len > 0 && line[toc_len..].iter().all(|&b| matches!(b, b' ' | b'\t')) {
+                out.push_newlines(2);
+                out.push_boundary();
+                out.push_newlines(2);
+                total += 2 + 2 * heading_count;
+                pos = next;
+                continue;
+            }
+        }
+        out.push_slice(buf, pos, next);
+        pos = next;
+    }
+    if total > 0 {
         *buf = out;
+    }
+    total
+}
+
+fn apply_no_para_event(stack: &mut Vec<bool>, event: u8) {
+    match event {
+        1 => stack.push(true),
+        3 => stack.push(false),
+        2 => {
+            stack.pop();
+        }
+        _ => {}
     }
 }
 
@@ -1570,7 +2964,6 @@ fn rewrite_div(buf: &mut RewriteBuf) -> usize {
     {
         return 0;
     }
-    strip_nl_before_scored_anchor(buf);
     let mut total = 0usize;
     loop {
         let bytes = buf.cur.as_bytes();
@@ -1621,7 +3014,12 @@ fn rewrite_div(buf: &mut RewriteBuf) -> usize {
                 while ev_end < n && bytes[ev_end] == b' ' {
                     ev_end += 1;
                 }
-                if ev_end < n && bytes[ev_end] == b'\n' {
+                if ev_end < n
+                    && bytes[ev_end] == b'\n'
+                    && !div_opener_closes_inline_span_or_size(
+                        bytes, &buf.flags, after_name, attr_end,
+                    )
+                {
                     ev_end += 1;
                     swallows_close =
                         find_ascii_ci(&bytes[after_name..attr_end], b"[[/div]]")
@@ -1778,11 +3176,11 @@ fn rewrite_div(buf: &mut RewriteBuf) -> usize {
                 }
                 out.push_synthetic('\x04', ORIG_SCORED_DIV_END, true);
             } else {
-                out.push_boundary();
+                out.push_scoped_open();
                 out.push_newlines(2);
                 out.push_slice(buf, open_end, close_start);
                 out.push_newlines(2);
-                out.push_boundary();
+                out.push_scoped_close();
             }
             let after = &bytes[close_end..];
             if after.starts_with(b"\n") {
@@ -1853,11 +3251,11 @@ fn rewrite_collapsible(buf: &mut RewriteBuf) -> usize {
         if lead_nl {
             out.push_newlines(2);
         }
-        out.push_boundary();
+        out.push_scoped_open();
         out.push_newlines(2);
         out.push_slice(buf, inner_start, inner_end);
         out.push_newlines(2);
-        out.push_boundary();
+        out.push_scoped_close();
         total += 2;
         last = end;
         pos = end;
@@ -2025,11 +3423,11 @@ fn rewrite_note(buf: &mut RewriteBuf) -> usize {
         if lead_nl {
             out.push_newlines(2);
         }
-        out.push_boundary();
+        out.push_scoped_open();
         out.push_newlines(2);
         out.push_slice(buf, inner_start, inner_end);
         out.push_newlines(2);
-        out.push_boundary();
+        out.push_scoped_close();
         total += 2;
         last = end;
         pos = end;
@@ -2576,7 +3974,7 @@ fn is_blockquote_pre_rule_line(rest: &[u8]) -> bool {
         || rest.eq_ignore_ascii_case(b"[[/row]]")
 }
 
-fn rewrite_blockquotes_for_divalign(buf: &mut RewriteBuf) -> usize {
+fn rewrite_blockquotes_for_divalign(buf: &mut RewriteBuf, for_anchor: bool) -> usize {
     let bytes = buf.cur.as_bytes();
     let mut needs = false;
     let mut line_start = 0usize;
@@ -2588,7 +3986,7 @@ fn rewrite_blockquotes_for_divalign(buf: &mut RewriteBuf) -> usize {
             let depth = line.iter().take_while(|&&b| b == b'>').count();
             if depth > 0
                 && line.get(depth) == Some(&b' ')
-                && is_blockquote_pre_rule_line(&line[depth + 1..])
+                && (for_anchor || is_blockquote_pre_rule_line(&line[depth + 1..]))
             {
                 needs = true;
                 break;
@@ -2624,7 +4022,7 @@ fn rewrite_blockquotes_for_divalign(buf: &mut RewriteBuf) -> usize {
             if line.get(depth) != Some(&b' ') {
                 break;
             }
-            if is_blockquote_pre_rule_line(&line[depth + 1..]) {
+            if for_anchor || is_blockquote_pre_rule_line(&line[depth + 1..]) {
                 run_has_divalign = true;
             }
             let next = line_end + usize::from(line_end < bytes.len());
@@ -2851,6 +4249,7 @@ struct WikidotTokenNumbering<'t> {
     skip_para_boundary: Vec<bool>,
     block_newline: Vec<bool>,
     block_para: Vec<bool>,
+    scored_anchor_end: Vec<bool>,
     quote_interior: Vec<bool>,
     standalone_pairs: Vec<(usize, usize)>,
     raw_total: usize,
@@ -2896,6 +4295,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             skip_para_boundary: vec![false; tokens.len()],
             block_newline: vec![false; tokens.len()],
             block_para: vec![false; tokens.len()],
+            scored_anchor_end: vec![false; tokens.len()],
             quote_interior: vec![false; tokens.len()],
             standalone_pairs: Vec::new(),
             raw_total: 0,
@@ -3263,6 +4663,18 @@ impl<'t> WikidotTokenNumbering<'t> {
                 if rewritten.boundary_offsets.binary_search(&start).is_ok() {
                     self.skip_para_boundary[idx] = true;
                     self.block_interior[idx] = true;
+                } else if rewritten.scoped_block_starts.binary_search(&start).is_ok() {
+                    self.skip_para_boundary[idx] = true;
+                    self.block_interior[idx] = true;
+                    self.no_para_event[idx] = 3;
+                } else if rewritten.scoped_block_ends.binary_search(&start).is_ok() {
+                    self.skip_para_boundary[idx] = true;
+                    self.block_interior[idx] = true;
+                    self.no_para_event[idx] = 2;
+                } else if rewritten.anchor_nl_offsets.binary_search(&start).is_ok() {
+                    self.deleted[idx] = true;
+                } else if rewritten.scored_anchor_ends.binary_search(&start).is_ok() {
+                    self.scored_anchor_end[idx] = true;
                 } else if rewritten.scored_div_starts.binary_search(&start).is_ok() {
                     self.block_boundary[idx] = true;
                     self.block_interior[idx] = true;
@@ -3351,6 +4763,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             || find_ascii_ci(src_bytes, b"[[tab").is_some()
             || find_ascii_ci(src_bytes, b"[[note]]\n").is_some()
             || find_ascii_ci(src_bytes, b"[[table").is_some()
+            || has_anchor_pair(src_bytes)
             || self.source.contains("[[=]]")
             || self.source.contains("[[<]]")
             || self.source.contains("[[>]]")
@@ -3365,17 +4778,32 @@ impl<'t> WikidotTokenNumbering<'t> {
         let (footnote_total, footnote_changed) = rewrite_footnotes(&mut buf);
         let mut pre_list_block_total = code_total + module_total + footnote_total;
         pre_list_block_total += rewrite_bibliography(&mut buf);
-        let blockquote_total = rewrite_blockquotes_for_divalign(&mut buf);
-        let inline_pair_totals =
-            (code_total > 0 || form_changed || module_total > 0 || footnote_changed)
-                .then(|| {
-                    let pre_inline_tokens = crate::tokenize(&buf.cur);
-                    let pt = pre_inline_tokens.tokens();
-                    (
-                        wikidot_span_size_token_total(pt, &buf.cur),
-                        wikidot_anchor_token_total(pt, &buf.cur),
-                    )
-                });
+        let has_anchor = has_anchor_pair(buf.cur.as_bytes());
+        if has_anchor {
+            pre_list_block_total += rewrite_math_for_anchor(&mut buf);
+        }
+        let blockquote_total = rewrite_blockquotes_for_divalign(&mut buf, has_anchor);
+        if has_anchor {
+            pre_list_block_total += rewrite_heading_toc_for_anchor(&mut buf);
+        }
+        let (anchor_total, anchor_changed) = rewrite_anchorlink(&mut buf);
+        let inline_pair_totals = (code_total > 0
+            || form_changed
+            || module_total > 0
+            || footnote_changed
+            || anchor_changed)
+            .then(|| {
+                let pre_inline_tokens = crate::tokenize(&buf.cur);
+                let pt = pre_inline_tokens.tokens();
+                (
+                    wikidot_span_size_token_total(pt, &buf.cur),
+                    if anchor_changed {
+                        anchor_total
+                    } else {
+                        wikidot_anchor_token_total(pt, &buf.cur)
+                    },
+                )
+            });
         pre_list_block_total += rewrite_div(&mut buf);
         pre_list_block_total += rewrite_divalign(&mut buf);
         pre_list_block_total += rewrite_collapsible(&mut buf);
@@ -3386,6 +4814,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             && blockquote_total == 0
             && !footnote_changed
             && !form_changed
+            && !anchor_changed
         {
             return None;
         }
@@ -3393,6 +4822,10 @@ impl<'t> WikidotTokenNumbering<'t> {
         let mut boundary_offsets = Vec::new();
         let mut scored_div_starts = Vec::new();
         let mut scored_div_ends = Vec::new();
+        let mut scoped_block_starts = Vec::new();
+        let mut scoped_block_ends = Vec::new();
+        let mut anchor_nl_offsets = Vec::new();
+        let mut scored_anchor_ends = Vec::new();
         let mut bib_offsets = Vec::new();
         for (new_idx, (&orig_idx, &flag)) in
             buf.orig.iter().zip(buf.flags.iter()).enumerate()
@@ -3401,6 +4834,10 @@ impl<'t> WikidotTokenNumbering<'t> {
                 ORIG_BOUNDARY => boundary_offsets.push(new_idx),
                 ORIG_SCORED_DIV_START => scored_div_starts.push(new_idx),
                 ORIG_SCORED_DIV_END => scored_div_ends.push(new_idx),
+                ORIG_SCOPED_OPEN => scoped_block_starts.push(new_idx),
+                ORIG_SCOPED_CLOSE => scoped_block_ends.push(new_idx),
+                ORIG_ANCHOR_NL => anchor_nl_offsets.push(new_idx),
+                ORIG_SCORED_ANCHOR_END => scored_anchor_ends.push(new_idx),
                 ORIG_FORM_LINE => pre_list_block_total += 1,
                 ORIG_OPAQUE => {}
                 orig_idx => {
@@ -3418,6 +4855,10 @@ impl<'t> WikidotTokenNumbering<'t> {
             boundary_offsets,
             scored_div_starts,
             scored_div_ends,
+            scoped_block_starts,
+            scoped_block_ends,
+            anchor_nl_offsets,
+            scored_anchor_ends,
             bib_offsets,
             pre_list_block_total,
             blockquote_total,
@@ -5018,7 +6459,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         let deflist_total = self.deflist_total;
         let blockquote_total = self.blockquote_total;
         let pre_list_block_total = self.pre_list_block_total;
-        let mut no_para_depth = 0usize;
+        let mut no_para_stack: Vec<bool> = Vec::new();
         let mut skip_current_para = false;
         let standalone_ends: std::collections::HashMap<usize, usize> =
             self.standalone_pairs.iter().copied().collect();
@@ -5104,6 +6545,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                                 }) == Some(true)
                             });
                         let counts = !loose_tail
+                            && !self.scored_anchor_end[block_last_content]
                             && (run_list_events > 0
                                 || !wikidot_block_is_standalone(
                                     &standalone_ends,
@@ -5155,6 +6597,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                     block_outside_pair = false;
                     run_list_events = 0;
                 }
+                apply_no_para_event(&mut no_para_stack, self.no_para_event[i]);
                 had_content_on_line = true;
                 in_simple_table = false;
                 on_simple_table_line = false;
@@ -5163,11 +6606,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             }
             if self.block_boundary[i] {
                 if on_simple_table_line && self.no_para_event[i] != 0 {
-                    if self.no_para_event[i] == 1 {
-                        no_para_depth += 1;
-                    } else {
-                        no_para_depth = no_para_depth.saturating_sub(1);
-                    }
+                    apply_no_para_event(&mut no_para_stack, self.no_para_event[i]);
                     i += 1;
                     continue;
                 }
@@ -5182,6 +6621,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                         self.modeled_regions.iter().any(|&(s, e)| s > f && e < i)
                     });
                     let counts = !block_standalone
+                        && !self.scored_anchor_end[block_last_content]
                         && !block_first_content.is_some_and(|f| self.trail_block[f])
                         && !self.trail_block[i]
                         && !(block_first_content.is_some_and(|f| self.item_content[f])
@@ -5193,11 +6633,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                 skip_current_para = false;
                 block_first_content = None;
                 block_outside_pair = false;
-                match self.no_para_event[i] {
-                    1 => no_para_depth += 1,
-                    2 => no_para_depth = no_para_depth.saturating_sub(1),
-                    _ => {}
-                }
+                apply_no_para_event(&mut no_para_stack, self.no_para_event[i]);
                 had_content_on_line = false;
                 in_simple_table = false;
                 on_simple_table_line = false;
@@ -5439,7 +6875,9 @@ impl<'t> WikidotTokenNumbering<'t> {
                     Token::Raw => {
                         raw_state = 0;
                         had_content_on_line = true;
-                        if !on_simple_table_line && no_para_depth == 0 {
+                        if !on_simple_table_line
+                            && !no_para_stack.last().copied().unwrap_or(false)
+                        {
                             had_content_in_para = true;
                         }
                     }
@@ -5478,7 +6916,9 @@ impl<'t> WikidotTokenNumbering<'t> {
                     if kind == Token::RightRaw {
                         raw_state = 0;
                         had_content_on_line = true;
-                        if !on_simple_table_line && no_para_depth == 0 {
+                        if !on_simple_table_line
+                            && !no_para_stack.last().copied().unwrap_or(false)
+                        {
                             had_content_in_para = true;
                         }
                     }
@@ -5487,14 +6927,18 @@ impl<'t> WikidotTokenNumbering<'t> {
                     Token::Raw => {
                         raw_state = 1;
                         had_content_on_line = true;
-                        if !on_simple_table_line && no_para_depth == 0 {
+                        if !on_simple_table_line
+                            && !no_para_stack.last().copied().unwrap_or(false)
+                        {
                             had_content_in_para = true;
                         }
                     }
                     Token::LeftRaw => {
                         raw_state = 2;
                         had_content_on_line = true;
-                        if !on_simple_table_line && no_para_depth == 0 {
+                        if !on_simple_table_line
+                            && !no_para_stack.last().copied().unwrap_or(false)
+                        {
                             had_content_in_para = true;
                         }
                     }
@@ -5526,7 +6970,9 @@ impl<'t> WikidotTokenNumbering<'t> {
                             }
                         }
                         had_content_on_line = true;
-                        if !on_simple_table_line && no_para_depth == 0 {
+                        if !on_simple_table_line
+                            && !no_para_stack.last().copied().unwrap_or(false)
+                        {
                             had_content_in_para = true;
                         }
                         if let Some(end_idx) = close_idx {
@@ -5582,7 +7028,9 @@ impl<'t> WikidotTokenNumbering<'t> {
                     }
                     _ => {
                         had_content_on_line = true;
-                        if !on_simple_table_line && no_para_depth == 0 {
+                        if !on_simple_table_line
+                            && !no_para_stack.last().copied().unwrap_or(false)
+                        {
                             had_content_in_para = true;
                         }
                     }
@@ -6289,7 +7737,6 @@ fn wikidot_anchor_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> us
         close: usize,
         close_end: usize,
         scored: bool,
-        parent_open: Option<usize>,
     }
 
     let mut pairs: Vec<AnchorPair> = Vec::new();
@@ -6340,14 +7787,12 @@ fn wikidot_anchor_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> us
                         && !delim.scored
                         && let Some((open, open_end, scored)) = stack.pop()
                     {
-                        let parent_open = stack.last().map(|(open, _, _)| *open);
                         pairs.push(AnchorPair {
                             open,
                             body_start: open_end + 1,
                             close: i - 1,
                             close_end: delim.end,
                             scored,
-                            parent_open,
                         });
                     }
                 }
@@ -6397,25 +7842,10 @@ fn wikidot_anchor_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> us
     let body_has_foreign_delimiter =
         |pair: &AnchorPair| foreign_prefix[pair.close] > foreign_prefix[pair.body_start];
 
-    let mut pair_by_open = vec![None::<usize>; tokens.len()];
-    for (index, pair) in pairs.iter().enumerate() {
-        pair_by_open[pair.open] = Some(index);
-    }
-
-    let mut inside_rewritten_scored = vec![false; pairs.len()];
-    for index in (0..pairs.len()).rev() {
-        crate::work::record_work(1);
-        let parent = pairs[index].parent_open.and_then(|open| pair_by_open[open]);
-        inside_rewritten_scored[index] = parent.is_some_and(|parent| {
-            inside_rewritten_scored[parent]
-                || (pairs[parent].scored && body_has_break(&pairs[parent]))
-        });
-    }
-
     let mut total = 0usize;
-    for (index, pair) in pairs.iter().enumerate() {
+    for pair in &pairs {
         crate::work::record_work(1);
-        if body_has_foreign_delimiter(pair) || inside_rewritten_scored[index] {
+        if body_has_foreign_delimiter(pair) {
             continue;
         }
         let adjacent_line_break_before = previous_non_whitespace[pair.open]
@@ -10998,7 +12428,12 @@ mod tests {
             let marker = html.find("#\u{fffd}").expect("placeholder marker");
             let rest = &html[marker + "#\u{fffd}".len()..];
             let end = rest.find('\u{fffd}').expect("placeholder end");
-            rest[..end].parse::<usize>().expect("placeholder counter")
+            rest[..end]
+                .chars()
+                .rev()
+                .collect::<String>()
+                .parse::<usize>()
+                .expect("placeholder counter")
         };
 
         // refcorr351 n01 (live capture): one anchor pair precedes the
@@ -11036,21 +12471,19 @@ mod tests {
         // unscored pair and a size pair (refcorr368 ei12).
         assert_eq!(
             counter("x[[a_ href=\"#c\"]]L[[/a]]\n\n[reader@example.org [[$w$]]]"),
-            7
+            5
         );
         // The same scored pair at the very start of the source counts
         // exactly as it does behind a text token, which contributes
         // nothing to the placeholder index.
         assert_eq!(
             counter("[[a_ href=\"#c\"]]L[[/a]]\n\n[reader@example.org [[$w$]]]"),
-            7
+            5
         );
-        // A scored pair after the email counts toward the same index:
-        // the counter totals qualifying pairs across the whole token
-        // stream, so the pair adds its two tokens wherever it sits.
+        // A scored pair after the email joins onto the email line.
         assert_eq!(
             counter("[reader@example.org [[$w$]]]\n\n[[a_ href=\"#c\"]]L[[/a]]  "),
-            7
+            3
         );
         assert_eq!(
             counter(
@@ -11079,13 +12512,11 @@ mod tests {
             ),
             7,
         );
-        // A pair nested inside a rewritten scored pair allocates
-        // nothing either.
         assert_eq!(
             counter(
                 "x[[a_ href=\"#o\"]]a\n[[a href=\"#i\"]]y[[/a]] b[[/a]]\n\n[reader@example.org [[$w$]]]"
             ),
-            6,
+            10,
         );
         // refcorr350 g06: a pair wrapping another block's delimiters
         // belongs to that block's allocation family.
@@ -11155,5 +12586,67 @@ mod tests {
             super::WIKIDOT_EMAIL_PAIR_TOKEN_TOTAL_COMPUTATIONS.with(std::cell::Cell::get),
             1,
         );
+    }
+
+    #[test]
+    fn anchor_rewrite_helper_edges() {
+        assert_eq!(super::anchor_opener_at(b"[[a x]y]]", &[0; 9], 0), None);
+        assert_eq!(super::anchor_opener_at(b"[[a xyz", &[0; 7], 0), None);
+        assert_eq!(
+            super::anchor_find_close(b"[[/a]]", &[super::FLAG_PROT; 6], 0, 6),
+            None,
+        );
+        assert_eq!(
+            super::anchor_trailing_nl_after_non_nl(b"o\n\n\n", Some(2)),
+            0
+        );
+        for line in [
+            b"[[math]]".as_slice(),
+            b"[[math x]]".as_slice(),
+            b"[[html]]".as_slice(),
+            b"[[toc]]".as_slice(),
+            b"[[f<toc]]".as_slice(),
+            b"[[f>toc]]".as_slice(),
+            b"+ H".as_slice(),
+            b"> q".as_slice(),
+            b"----".as_slice(),
+            b"~~~~<".as_slice(),
+        ] {
+            let orig: Vec<usize> = (0..line.len()).collect();
+            let flags = vec![0; line.len()];
+            assert!(
+                super::anchor_line_starts_pre_block(line, &orig, &flags, 0, true),
+                "{line:?}",
+            );
+        }
+        let pre = super::RewriteBuf::new("+ H\n", vec![0; 4]);
+        assert_eq!(super::anchor_prev_pre_block_nl(&pre), Some(1));
+        assert!(!super::anchor_starts_scored_inline(b"[[a_ "));
+        assert!(super::anchor_buf_ends_list_line(b"  * "));
+        assert!(super::anchor_has_block_opener(b"x[[ul]]"));
+        assert!(!super::anchor_has_block_opener(b"x[[b]]"));
+        assert!(!super::div_opener_closes_inline_span_or_size(
+            b"[[span]]",
+            &[super::FLAG_PROT; 8],
+            0,
+            8,
+        ));
+        for src in [
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]]\n[[/a]]",
+            "[[a href=\"#1\"]] [[a href=\"#2\"]]i[[/a]][[/a]]",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a href=\"#3\"]]x [[a href=\"#4\"]]y[[/a]][[/a]]",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a href=\"#3\"]]s[[/a]]\n----\n[[/a]]\n\n[[/a]]",
+            "[[a_ href=\"#1\"]]o [[a_ href=\"#2\"]]i[[/a]][[/a]]\n\n\n[[html]]y[[/html]]",
+            "\n  [[a_ href=\"#1\"]]o [[a_ href=\"#2\"]]i[[/a]][[/a]]",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i [[a href=\"#3\"]]j[[/a]]\n----\n[[/a]]\n[[div]]\nz\n[[/div]][[/a]]",
+        ] {
+            let mut buf = super::RewriteBuf::new(src, vec![0; src.len()]);
+            let (_, changed) = super::rewrite_anchorlink(&mut buf);
+            assert!(changed, "{src}");
+        }
+        let p1_src = "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a href=\"#3\"]]s[[/a]] [[a href=\"#4\"]]u[[/a]][[/a]]";
+        let mut p1 = super::RewriteBuf::new(p1_src, vec![0; p1_src.len()]);
+        let (_, changed) = super::rewrite_anchorlink(&mut p1);
+        assert!(changed);
     }
 }

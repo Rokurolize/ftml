@@ -1370,3 +1370,366 @@ fn wikidot_email_placeholder_counter_block_rewrite_edges() {
         assert_eq!(counter(src), exp, "{src:?}");
     }
 }
+
+#[test]
+fn wikidot_email_placeholder_counter_anchorlink_edges() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let render = |source: &str| {
+        let tokenization = ftml::tokenize(source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+    let counter = |input: &str| {
+        let mut source = input.to_owned();
+        ftml::preprocess_for_layout(&mut source, Layout::Wikidot);
+        let html = render(&source);
+        let marker = html.find("#\u{fffd}").expect("placeholder marker");
+        let rest = &html[marker + "#\u{fffd}".len()..];
+        let end = rest.find('\u{fffd}').expect("placeholder end");
+        rest[..end]
+            .chars()
+            .rev()
+            .collect::<String>()
+            .parse::<usize>()
+            .expect("placeholder counter")
+    };
+    let tail = "\n\n[a@b.org [[$x$]]]";
+    let cases = [
+        ("c_unattr_a_", "[[a_]]hi[[/a]]", 5),
+        ("c_bad_attr_rb", "[[a ]x]]hi[[/a]]", 7),
+        (
+            "c_pass1_cross",
+            "[[a_ href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a href=\"#3\"]]m [[a href=\"#4\"]]n[[/a]][[/a]] [[a href=\"#5\"]]z[[/a]][[/a]]",
+            15,
+        ),
+        (
+            "c_div_bad_rb",
+            "[[a_ href=\"#1\"]]x[[/a]]\n[[div_ class=\"a]]b",
+            7,
+        ),
+        (
+            "c_div_ws_nl",
+            "[[a_ href=\"#1\"]]x[[/a]]\n[[div_ class=\"a\"]]  \nb\n[[/div]]",
+            7,
+        ),
+        (
+            "c_note_bad_span",
+            "[[a_ href=\"#1\"]]x[[/a]]\n[[note]]\n[[span_ class=\"z\"]]x[[/span]]\n[[/note]]",
+            9,
+        ),
+        (
+            "c_ol_after_sc",
+            "[[a_ href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]][[/a]]\n[[ol]]\n[[li]]x[[/li]]\n[[/ol]]",
+            13,
+        ),
+        (
+            "c_deflist_sc",
+            ": k : [[a_ href=\"#1\"]]x[[/a]]\n[[a_ href=\"#2\"]]y[[/a]]",
+            11,
+        ),
+        (
+            "c_unsc_only_nn",
+            "[[a href=\"#1\"]]\n\n[[a_ href=\"#2\"]]y[[/a]][[/a]]",
+            7,
+        ),
+        (
+            "c_empty_ec_sc",
+            "[[a_ href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]][[/a]]\n[[a_ href=\"#3\"]]n[[/a]]",
+            9,
+        ),
+        ("c_sc_lead_sp_nl", "[[a_ href=\"#1\"]]  \nhi\n[[/a]]", 5),
+        (
+            "c_pass1_sp_coll",
+            "[[a_ href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a_ href=\"#3\"]]s[[/a]]\n  [[collapsible show=\"S\" hide=\"H\"]]\nb\n[[/collapsible]]\n[[/a]]",
+            15,
+        ),
+        (
+            "c_pass1_sp_note",
+            "[[a_ href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a_ href=\"#3\"]]s[[/a]]\n  [[note]]\nb\n[[/note]]\n[[/a]]",
+            15,
+        ),
+        (
+            "c_pass1_nl_after",
+            "[[a_ href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a_ href=\"#3\"]]s[[/a]]\nnext\n[[/a]]",
+            12,
+        ),
+        (
+            "c_pass1_code_after",
+            "[[a_ href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a_ href=\"#3\"]]s[[/a]]\n\n\n[[code]]\ny\n[[/code]]\n[[/a]]",
+            11,
+        ),
+        (
+            "c_div_non_span",
+            "[[div_ class=\"s\"]]x\n[[b]]y[[/b]]\n[[/div]]",
+            5,
+        ),
+        (
+            "c_div_prot_span",
+            "[[div_ class=\"s\"]]x\n@@[[span]]@@\n[[/div]]",
+            8,
+        ),
+        (
+            "c_div_span_sc",
+            "[[div_ class=\"s\"]]x\n[[span_]]y[[/span]]\n[[/div]]",
+            7,
+        ),
+        (
+            "c_math_rev",
+            "[[a href=\"#1\"]]x[[/a]]\n[[/math]]\n[[math]]y",
+            9,
+        ),
+        ("c_head_trail_sp", "[[a href=\"#1\"]]x[[/a]]\n+ H  ", 9),
+        ("c_div_table", "[[div]]\n|| a ||\n[[/div]]", 11),
+        ("c_div_sc_table", "[[div_]]\n|| a ||\n[[/div]]", 5),
+        ("c_sc_toc_in", "[[a_ href=\"#1\"]]x[[/a]]\n[[toc]]\n+ H", 11),
+        (
+            "c_span_sc_end",
+            "[[a_ href=\"#1\"]]x[[/a]]\n[[note]]\n[[a_ href=\"#2\"]]y[[/a]]\n[[/note]]",
+            9,
+        ),
+        (
+            "c_div_note_a_",
+            "[[a_ href=\"#1\"]]x[[/a]]\n[[div_]]\n[[a_ href=\"#2\"]]y[[/a]]\n[[/div]]",
+            9,
+        ),
+        (
+            "c_pass1_list_sc",
+            "* [[a_ href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a_ href=\"#3\"]]s[[/a]]\nnext\n[[/a]]",
+            15,
+        ),
+        (
+            "c_pass1_bq_mid",
+            "[[a_ href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]]\n[[a_ href=\"#3\"]]s[[/a]]\nz\n[[/a]]",
+            12,
+        ),
+        ("c_note_unclosed", "[[note]]\n[[a_ href=\"#1\"]]x[[/a]]", 5),
+        ("c_div_unclosed_a", "[[div_]]\n[[a href=\"#1\"]]x[[/a]]", 8),
+        (
+            "cov_cross_p1",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i [[a href=\"#3\"]]j[[/a]][[/a]] [[a href=\"#4\"]]k[[/a]][[/a]]",
+            13,
+        ),
+        (
+            "cov_cross_p2",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a href=\"#3\"]]j [[a href=\"#4\"]]k[[/a]][[/a]] [[a href=\"#5\"]]m[[/a]][[/a]]",
+            15,
+        ),
+        (
+            "cov_div_cl_ws",
+            "[[div_]]\n[[a_ href=\"#1\"]]o [[a_ href=\"#2\"]]i[[/a]][[/a]]\n  [[/div]]",
+            9,
+        ),
+        ("cov_sc_nl_sp", "[[a_ href=\"#1\"]]\n  hi\n[[/a]]", 5),
+        (
+            "cov_p1_sc_nl",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a_ href=\"#3\"]]s[[/a]]\nnext[[/a]]",
+            11,
+        ),
+        (
+            "cov_p1_sc_nn",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a_ href=\"#3\"]]s[[/a]]\n\nnext[[/a]]",
+            13,
+        ),
+        (
+            "cov_div_span_nl",
+            "[[div_ class=\"s\"]]x\n[[span_]]\ny\n[[/span]]\n[[/div]]",
+            7,
+        ),
+        (
+            "cov_div_span_ws",
+            "[[div_ class=\"s\"]]x\n[[span class=\"y\"]]\ny\n[[/span]]\n[[/div]]",
+            11,
+        ),
+        (
+            "cov_div_size_ws",
+            "[[div_ class=\"s\"]]x\n[[size 90%]]\ny\n[[/size]]\n[[/div]]",
+            11,
+        ),
+        (
+            "cov_empty_ec_nl_sc",
+            "[[a_ href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]]\n[[/a]]\n[[a_ href=\"#3\"]]n[[/a]]",
+            9,
+        ),
+        ("cov_div_unsc_body", "[[div]]\nhello\n[[/div]]", 7),
+        (
+            "cov_size_unsc_close",
+            "[[div_ class=\"s\"]]x\n[[size 90%]]y[[/size]]\n[[/div]]",
+            9,
+        ),
+        (
+            "cov_p1_cross_real",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a href=\"#3\"]]a [[a href=\"#4\"]]b[[/a]][[/a]] [[a href=\"#5\"]]c[[/a]][[/a]]",
+            15,
+        ),
+        (
+            "cov_div_attr_span",
+            "[[div_ class=\"s\"]]x\n[[span class=\"y\"]]z[[/span]]\n[[/div]]",
+            9,
+        ),
+        ("p_bad_tag", "[[ax]]hi[[/a]]", 5),
+        ("p_unclosed_op", "[[a href=\"#1\"]]x[[/a]] [[a h", 7),
+        ("p_prot_close", "[[a href=\"#1\"]]x @@[[/a]]@@", 6),
+        (
+            "p_3nl_inner_sc",
+            "[[a_ href=\"#1\"]]o\n\n\n[[a_ href=\"#2\"]]i[[/a]][[/a]]",
+            7,
+        ),
+        ("p_math_unclosed", "[[a_ href=\"#1\"]]x[[/a]]\n[[math]]y", 7),
+        ("p_empty_heading", "[[a_ href=\"#1\"]]x[[/a]]\n+ ", 7),
+        ("p_bq_inside_a", "[[a_ href=\"#1\"]]x[[/a]]\n> q", 9),
+        (
+            "p_code_before_sc",
+            "[[code]]\nx\n[[/code]]\n[[a_ href=\"#1\"]]y[[/a]]",
+            4,
+        ),
+        (
+            "p_div_nl_attr",
+            "[[a_ href=\"#1\"]]x[[/a]]\n[[div_ class=\"a\nb\"]]",
+            8,
+        ),
+        (
+            "p_sc_close_div",
+            "[[a_ href=\"#1\"]]o [[a_ href=\"#2\"]]i[[/a]][[/a]]\n[[/div]]",
+            10,
+        ),
+        (
+            "p_sc_open_div",
+            "[[a_ href=\"#1\"]]o [[a_ href=\"#2\"]]i[[/a]][[/a]]\n[[div]]\nz\n[[/div]]",
+            11,
+        ),
+        (
+            "p_lead_sp_list",
+            "[[a href=\"#1\"]]  * [[a href=\"#2\"]]i[[/a]][[/a]]",
+            9,
+        ),
+        (
+            "p_unclosed_sib",
+            "[[a href=\"#1\"]]x[[/a]] [[a href=\"#2\"]]unclosed",
+            7,
+        ),
+        (
+            "p_p1_unbal",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]][[/a]] [[a href=\"#3\"]]a [[a href=\"#4\"]]b[[/a]]",
+            11,
+        ),
+        (
+            "p_sc_ws_before_in",
+            "[[a_ href=\"#1\"]] [[a href=\"#2\"]]i[[/a]][[/a]]",
+            9,
+        ),
+        (
+            "p_unsc_ws_before_in",
+            "x[[a href=\"#1\"]] [[a href=\"#2\"]]i[[/a]][[/a]]",
+            9,
+        ),
+        (
+            "p_sc_list_nn",
+            "* [[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]]\n\n[[/a]]",
+            11,
+        ),
+        (
+            "p_p1_deep_flag",
+            "[[a href=\"#1\"]]a [[a href=\"#2\"]]b [[a href=\"#3\"]]c[[/a]][[/a]] [[a href=\"#4\"]]d[[/a]][[/a]]",
+            13,
+        ),
+        (
+            "p_2364_pre",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a href=\"#3\"]]s[[/a]]\n+ H\n[[/a]]\ntail[[/a]]",
+            16,
+        ),
+        (
+            "p_sc_no_nl_after_div",
+            "[[a_ href=\"#1\"]]o [[a_ href=\"#2\"]]i[[/a]][[/a]]\n\n\n[[div]]\ny\n[[/div]]",
+            11,
+        ),
+        (
+            "p_sc_in_div_close",
+            "[[div]]\n[[a_ href=\"#1\"]]o [[a_ href=\"#2\"]]i[[/a]][[/a]]\n[[/div]]",
+            9,
+        ),
+        (
+            "p_sc_trail_nl_list",
+            "* [[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]]\nx\n[[/a]]\n\n",
+            14,
+        ),
+        (
+            "p_sc_nl_before_close",
+            "[[a_ href=\"#1\"]]o [[a_ href=\"#2\"]]i[[/a]]\n[[/a]]\n\n",
+            7,
+        ),
+        ("q_math_nn", "[[a_ href=\"#1\"]]x[[/a]]\n\n[[math]]y", 7),
+        ("q_head_empty_nn", "[[a_ href=\"#1\"]]x[[/a]]\n\n+ ", 7),
+        ("q_bq_nn", "[[a_ href=\"#1\"]]x[[/a]]\n\n> q", 9),
+        ("q_toc_nn", "[[a_ href=\"#1\"]]x[[/a]]\n\n[[toc]]", 7),
+        (
+            "q_bib_before_sc",
+            "[[bibliography]]\n: a : b\n[[/bibliography]]\n[[a_ href=\"#1\"]]y[[/a]]",
+            7,
+        ),
+        (
+            "q_div_between_cl",
+            "[[a_ href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]]\n[[div]]\nz\n[[/div]][[/a]]",
+            11,
+        ),
+        (
+            "q_cldiv_between_cl",
+            "[[div]]\n[[a_ href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]]\n[[/div]][[/a]]",
+            9,
+        ),
+        (
+            "q_sc_ws_sc",
+            "[[a_ href=\"#1\"]] [[a_ href=\"#2\"]]i[[/a]][[/a]]",
+            7,
+        ),
+        (
+            "q_unsc_ws_sc",
+            "x[[a href=\"#1\"]] [[a_ href=\"#2\"]]i[[/a]][[/a]]",
+            7,
+        ),
+        (
+            "q_sc_open_div_1",
+            "[[a_ href=\"#1\"]]x[[/a]]\n[[div]]\ny\n[[/div]]",
+            9,
+        ),
+        (
+            "q_lead_sp_def",
+            "[[a href=\"#1\"]]  : k : [[a href=\"#2\"]]i[[/a]][[/a]]",
+            9,
+        ),
+        (
+            "q_p1_no_pair",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a href=\"#3\"]]s[[/a]][[/a]]",
+            11,
+        ),
+        (
+            "q_code_nn_sc",
+            "[[a_ href=\"#1\"]]x[[/a]]\n\n[[code]]\ny\n[[/code]]",
+            6,
+        ),
+        (
+            "q_p1_unbal2",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]][[/a]] [[a href=\"#3\"]]a [[a href=\"#4\"]]b [[a href=\"#5\"]]c[[/a]]",
+            11,
+        ),
+        (
+            "q_2364_pre2",
+            "[[a href=\"#1\"]]o [[a href=\"#2\"]]i[[/a]] [[a href=\"#3\"]]s[[/a]]\n+ H\n[[/a]]\n\n[[/a]]",
+            15,
+        ),
+        (
+            "q_2257_empty",
+            "[[a href=\"#1\"]] [[a href=\"#2\"]]i[[/a]][[/a]]",
+            9,
+        ),
+        (
+            "q_note_a_no_ws",
+            "[[a_ href=\"#1\"]]x[[/a]]\n[[note]]\n[[a_x]]y[[/a]]\n[[/note]]",
+            9,
+        ),
+    ];
+    for (id, body, expected) in cases {
+        let input = format!("{body}{tail}");
+        assert_eq!(counter(&input), expected, "{id}");
+    }
+}

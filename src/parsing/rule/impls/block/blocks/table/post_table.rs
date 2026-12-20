@@ -796,9 +796,7 @@ pub(super) fn trailing_gap_table_ejection(
     let after = concat_tail_text(&tail[table_index + 1..])?;
     let after_trimmed = after.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
     let mut splits: Vec<(&str, &str)> = Vec::new();
-    if let Some(split) = split_nested_failed_table_trailing_gap(gap) {
-        splits.push(split);
-    }
+    splits.extend(split_nested_failed_table_trailing_gap(gap));
     let lower = gap.to_ascii_lowercase();
     let mut cursor = 0usize;
     while let Some(rel) = lower[cursor..].find("[[/table]]") {

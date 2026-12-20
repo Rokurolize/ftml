@@ -1688,6 +1688,30 @@ pub(super) fn append_borrowed_table_row_closer<'r, 't>(
     cell_spans: &[(usize, usize)],
     row_source_end: usize,
 ) -> BorrowedRowCloserAppend {
+    append_borrowed_table_row_closer_attempt(parser, cells, cell_spans, row_source_end)
+        .unwrap_or(BorrowedRowCloserAppend::NotAppended)
+}
+
+fn borrowed_pair_cell_closer(closer: &str) -> Option<Option<String>> {
+    if closer.eq_ignore_ascii_case("[[/row]]") {
+        return Some(None);
+    }
+    is_cell_row_closer_pair(closer).then(|| {
+        let cell_len = if strip_ascii_prefix_ignore_case(closer, "[[/hcell]]").is_some() {
+            "[[/hcell]]".len()
+        } else {
+            "[[/cell]]".len()
+        };
+        Some(closer[..cell_len].to_owned())
+    })
+}
+
+fn append_borrowed_table_row_closer_attempt<'r, 't>(
+    parser: &Parser<'r, 't>,
+    cells: &mut [TableCell<'t>],
+    cell_spans: &[(usize, usize)],
+    row_source_end: usize,
+) -> Option<BorrowedRowCloserAppend> {
     let &(_, cell_end) = cell_spans
         .last()
         .expect("borrowed row closer requires a completed cell span");
@@ -1697,18 +1721,7 @@ pub(super) fn append_borrowed_table_row_closer<'r, 't>(
         .get(cell_end..row_source_end)
         .expect("cell span within row source");
     let closer = between.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
-    let pair_cell_closer = if closer.eq_ignore_ascii_case("[[/row]]") {
-        None
-    } else if is_cell_row_closer_pair(closer) {
-        let cell_len = if strip_ascii_prefix_ignore_case(closer, "[[/hcell]]").is_some() {
-            "[[/hcell]]".len()
-        } else {
-            "[[/cell]]".len()
-        };
-        Some(closer[..cell_len].to_owned())
-    } else {
-        return BorrowedRowCloserAppend::NotAppended;
-    };
+    let pair_cell_closer = borrowed_pair_cell_closer(closer)?;
     let cell = cells
         .last_mut()
         .expect("non-empty cells checked before borrowed row closer");
@@ -1722,12 +1735,12 @@ pub(super) fn append_borrowed_table_row_closer<'r, 't>(
         || parser.wikidot_borrowed_table_cell_closers_remaining() > 0
         || !parser.take_wikidot_borrowed_table_row_closer()
     {
-        return BorrowedRowCloserAppend::NotAppended;
+        return None;
     }
     cell.elements
         .push(Element::Text(Cow::Owned(closer.to_owned())));
-    match pair_cell_closer {
+    Some(match pair_cell_closer {
         Some(cell_part) => BorrowedRowCloserAppend::Pair(cell_part),
         None => BorrowedRowCloserAppend::RowOnly,
-    }
+    })
 }

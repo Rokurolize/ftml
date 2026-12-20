@@ -388,3 +388,21 @@ fn cap3215_a1_quote_with_nonparagraph_child_rejected() {
         assert!(quoted_table(children.as_slice()).is_none());
     });
 }
+
+#[test]
+fn container_elements_mut_matches_only_containers() {
+    let mut text = Element::Text(Cow::Borrowed("x"));
+    assert!(container_elements_mut(&mut text).is_none());
+    let mut container = Element::Container(Container::new(
+        ContainerType::Paragraph,
+        vec![Element::LineBreak],
+        AttributeMap::new(),
+    ));
+    let elements = container_elements_mut(&mut container).expect("container");
+    assert_eq!(elements.len(), 1);
+    elements.push(Element::LineBreak);
+    let Element::Container(container) = &container else {
+        panic!("container");
+    };
+    assert_eq!(container.elements().len(), 2);
+}

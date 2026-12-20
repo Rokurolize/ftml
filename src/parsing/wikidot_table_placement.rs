@@ -21,6 +21,15 @@ fn block<'a, 't>(element: &'a mut Element<'t>) -> Option<&'a mut Vec<Element<'t>
     }
 }
 
+fn container_elements_mut<'a, 't>(
+    element: &'a mut Element<'t>,
+) -> Option<&'a mut Vec<Element<'t>>> {
+    match element {
+        Element::Container(container) => Some(container.elements_mut()),
+        _ => None,
+    }
+}
+
 fn paragraph(element: &Element<'_>) -> Option<String> {
     let Element::Container(c) = element else {
         return None;
@@ -262,23 +271,22 @@ pub(super) fn repair_quoted_tables(elements: &mut Vec<Element<'_>>) {
                 let siblings = elements.split_off(index + 1);
                 let host = block(&mut elements[index]).expect("quoted table host");
                 let tail = host.pop().expect("table closers");
-                if let Element::Container(quote) = &mut host[0] {
-                    let body = quote.elements_mut();
-                    body.clear();
-                    body.extend([Element::LineBreak, tail]);
-                    if expanded {
-                        body.push(OUTPUT_NEWLINE);
-                    }
-                    body.extend(siblings);
-                    body.push(element);
-                    if expanded {
-                        body.push(OUTPUT_NEWLINE);
-                    }
-                    body.push(Element::Table(table));
-                    if expanded {
-                        body.push(OUTPUT_NEWLINE);
-                    }
+                let mut body = vec![Element::LineBreak, tail];
+                if expanded {
+                    body.push(OUTPUT_NEWLINE);
                 }
+                body.extend(siblings);
+                body.push(element);
+                if expanded {
+                    body.push(OUTPUT_NEWLINE);
+                }
+                body.push(Element::Table(table));
+                if expanded {
+                    body.push(OUTPUT_NEWLINE);
+                }
+                container_elements_mut(&mut host[0])
+                    .into_iter()
+                    .for_each(|quote_body| *quote_body = std::mem::take(&mut body));
                 if expanded {
                     host.insert(0, OUTPUT_NEWLINE);
                     host.push(OUTPUT_NEWLINE);

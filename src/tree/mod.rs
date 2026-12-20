@@ -264,6 +264,7 @@ pub(crate) const WIKIDOT_POST_LIST_BLANK_GAP_MARKER: &str =
     "data-ftml-post-list-blank-gap";
 pub(crate) const WIKIDOT_LIST_POST_BLANK_GAP_MARKER: &str =
     "data-ftml-list-post-blank-gap";
+pub(crate) const WIKIDOT_LIST_PIPE_ROW_SPAN_MARKER: &str = "data-ftml-list-pipe-row-span";
 /// Marks an explicit list whose post-list tail content is preceded by source
 /// whitespace (`[[/ul]] __ d`, or a leading space on the next line). Live's
 /// inline pairing sees that pad, so a closer sitting at the first tail content

@@ -2057,6 +2057,20 @@ fn tail_paragraph_is_break_only(elements: &[Element<'_>]) -> bool {
 fn rewrite_list_close_tail_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
     let mut index = 0usize;
     while index < elements.len() {
+        let crossed_pipe_row_span = match &mut elements[index] {
+            Element::List { attributes, .. } => attributes
+                .remove(crate::tree::WIKIDOT_LIST_PIPE_ROW_SPAN_MARKER)
+                .is_some(),
+            _ => false,
+        };
+        if crossed_pipe_row_span
+            && matches!(
+                elements.get(index + 1),
+                Some(Element::Container(span)) if span.ctype() == ContainerType::Span
+            )
+        {
+            elements.insert(index + 1, text!("\n"));
+        }
         let tail = match &elements[index] {
             Element::List { attributes, .. } => span_list_close_tail_of(attributes),
             _ => None,

@@ -60,6 +60,30 @@
       ]
     },
     {
+      "id": "scored-span-crosses-pipe-row-list-close",
+      "evidence": {
+        "kind": "saved-page-probes",
+        "sites": [
+          "sandbox-for-codex"
+        ],
+        "probes": [
+          "wpr-cap3208r2-01"
+        ],
+        "capture_sha256": [
+          "4cc313bccaae9c968779a0d3fb5dd2c14819dd3654ab8f70934deac84050fc7d"
+        ],
+        "source_sha256": "9ca21ad3a316dff3637b9602be85cdf5c8b55051d83192f7f9407ac71e9b66eb",
+        "html_sha256": "b9f900267d840d6ac855d94bed2bd8b7326a5bf2391d3ff991e90635ee33ce0e",
+        "captured_on": "2026-12-20"
+      },
+      "reduction": "synthetic-syntax-only",
+      "expected_output": "saved-page-rendering-with-php-corroboration",
+      "qualification": "Saved page 1470366030, revision 0, captured 2026-12-20T07:46:27+09:00. The source is the full synthetic probe.",
+      "cases": [
+        "test--list--scored-span-crosses-pipe-row-list-close"
+      ]
+    },
+    {
       "id": "form-block-probes",
       "evidence": {
         "kind": "saved-page-probes",

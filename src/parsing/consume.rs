@@ -4335,7 +4335,7 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
                 | Token::TableColumnCenter
                 | Token::TableColumnTitle
         )
-        && crate::parsing::rule::impls::wikidot_simple_table_markers_literal_on_line_after_explicit_li(
+        && crate::parsing::rule::impls::wikidot_simple_table_markers_are_literal(
             parser,
             parser.current().span.start,
         )

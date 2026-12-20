@@ -1228,6 +1228,10 @@ where
                         &mut elements,
                         &mut footnotes,
                     );
+                    footnote::resolve_wikidot_footnote_trailing_sizes(
+                        &mut elements,
+                        &mut footnotes,
+                    );
                 }
                 let lowered_bibliographies =
                     inline_scope::lower_wikidot_inline_size_scopes_with_bibliographies(

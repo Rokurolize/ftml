@@ -704,7 +704,12 @@ fn parse_fn<'r, 't>(
     let size = size_result?;
 
     if parser.settings().layout.legacy() {
-        if !parser.has_body_end_block(&BLOCK_SIZE) {
+        let has_close = parser.has_body_end_block(&BLOCK_SIZE);
+        let post_footnoteblock_close = !has_close
+            && parser.in_footnote()
+            && parser.has_footnote_block()
+            && scan.block_end().is_some();
+        if !has_close && !post_footnoteblock_close {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
         if let Some(block_end) = parser.wikidot_size_opener_scan(opener_start).block_end()

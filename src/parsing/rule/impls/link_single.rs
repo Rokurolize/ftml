@@ -5838,22 +5838,18 @@ impl<'t> WikidotTokenNumbering<'t> {
                 }
                 let mut delim_count = 0usize;
                 let mut last_non_ws_is_delim = false;
-                for j in fc..end {
-                    if !self.deleted[j] {
-                        match self.tokens[j].token {
-                            Token::LineBreak
-                            | Token::ParagraphBreak
-                            | Token::InputEnd => {
-                                break;
-                            }
-                            Token::Whitespace => {}
-                            tok if is_table_column_token(tok) => {
-                                delim_count += 1;
-                                last_non_ws_is_delim = true;
-                            }
-                            _ => {
-                                last_non_ws_is_delim = false;
-                            }
+                for j in (fc..end).filter(|&j| !self.deleted[j]) {
+                    match self.tokens[j].token {
+                        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
+                            break;
+                        }
+                        Token::Whitespace => {}
+                        tok if is_table_column_token(tok) => {
+                            delim_count += 1;
+                            last_non_ws_is_delim = true;
+                        }
+                        _ => {
+                            last_non_ws_is_delim = false;
                         }
                     }
                 }

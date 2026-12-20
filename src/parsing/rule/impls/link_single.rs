@@ -5126,6 +5126,38 @@ mod tests {
             render("[reader@example.org [[$c$]]]\n\n[[$ a"),
             "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p><p>[[$ a</p>",
         );
+        // wpr-cap3203r2-01 (live capture, 2026-12-20, page ID
+        // 1470366209): two scored span pairs of different body lengths;
+        // both pairs are recorded and sorted, so the claim is token 7.
+        assert_eq!(
+            render(
+                "[[span_]]a[[/span]]\n\n[[span_]]bb[[/span]]\n\n[reader@example.org [[$c$]]]"
+            ),
+            "<p><span>a</span><span>bb</span><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+        );
+        // wpr-cap3203r2-02 (live capture, 2026-12-20, page ID
+        // 1470366210): a double-at raw inside a scored span body is
+        // shielded by the foreign-delimiter scan, so the claim is
+        // token 6.
+        assert_eq!(
+            render("[[span_]]@@raw@@[[/span]]\n\n[reader@example.org [[$c$]]]"),
+            "<p><span><span style=\"white-space: pre-wrap;\">raw</span></span><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-cap3203r2-03 (live capture, 2026-12-20, page ID
+        // 1470366211): an angle raw inside a scored span body takes
+        // the scan's LeftRaw state instead, so the claim is token 6.
+        assert_eq!(
+            render("[[span_]]@<raw>@[[/span]]\n\n[reader@example.org [[$c$]]]"),
+            "<p><span><span style=\"white-space: pre-wrap;\">raw</span></span><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+        );
+        // wpr-cap3203r2-04 (live capture, 2026-12-20, page ID
+        // 1470366213): an unterminated mathinline on a simple table
+        // line breaks the label scan at the trailing delimiter, so
+        // the claim is token 9.
+        assert_eq!(
+            render("|| [[$ a ||\n\n[reader@example.org [[$c$]]]"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>[[$ a</td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}9\u{fffd}</span></p>",
+        );
         // wpr-t15-01 (live capture, 2026-12-20, page ID 1470365968): a math block alone before the claim; the block is paragraph-neutral and its trailing break is consumed, so the claim is token 4.
         assert_eq!(
             render("[[math]]\nx\n[[/math]]\n[reader@example.org [[$a$]]]"),

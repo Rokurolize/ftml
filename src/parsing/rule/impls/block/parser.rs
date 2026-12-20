@@ -1880,9 +1880,6 @@ fn parse_wikidot_module_argument_field<'t>(
     let bytes = source.as_bytes();
     let mut arguments = Arguments::new();
     let trimmed_source = wikidot_trim_argument_fragment(source);
-    if !trimmed_source.is_empty() {
-        arguments.mark_source_present();
-    }
     if trimmed_source.starts_with('=') {
         arguments.mark_empty_key_present();
     }

@@ -785,27 +785,6 @@ pub(super) struct TrailingGapTableEjection {
     pub(super) post_tail: String,
 }
 
-fn post_core_has_blocked_brackets(post_core: &str) -> bool {
-    let lower = post_core.to_ascii_lowercase();
-    let mut cursor = 0usize;
-    while let Some(rel) = lower[cursor..].find("[[") {
-        let pos = cursor + rel;
-        let rest = &lower[pos + 2..];
-        let Some(close) = rest.find("]]") else {
-            return false;
-        };
-        let name = &rest[..close];
-        let name_end = name
-            .find(|ch: char| !ch.is_ascii_alphanumeric())
-            .unwrap_or(name.len());
-        if matches!(&name[..name_end], "table" | "row" | "cell" | "hcell") {
-            return true;
-        }
-        cursor = pos + 2 + close + 2;
-    }
-    false
-}
-
 pub(super) fn trailing_gap_table_ejection(
     gap: &str,
     tail: &[Element<'_>],
@@ -852,9 +831,6 @@ pub(super) fn trailing_gap_table_ejection(
             continue;
         }
         let post_core = strip_trailing_gap_closers(post_tail);
-        if post_core_has_blocked_brackets(post_core) {
-            continue;
-        }
         let post_text = if post_core.is_empty() {
             None
         } else {
@@ -867,6 +843,50 @@ pub(super) fn trailing_gap_table_ejection(
         });
     }
     None
+}
+
+pub(super) fn push_ejection_post_text(
+    ejected: &mut Vec<Element<'_>>,
+    post_tail: &str,
+    post_text: String,
+) {
+    let split = ["[[/cell]]", "[[/hcell]]"]
+        .iter()
+        .filter_map(|closer| {
+            super::find_ignore_ascii_case(post_tail, closer)
+                .map(|pos| (pos, closer.len()))
+        })
+        .min_by_key(|(pos, _)| *pos);
+    let Some((pos, closer_len)) = split else {
+        ejected.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Owned(post_text))],
+            AttributeMap::new(),
+        )));
+        return;
+    };
+    let before = post_tail[..pos].trim_matches(WIKIDOT_ROW_TRIM_CHARS);
+    if !before.is_empty() {
+        ejected.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Owned(before.to_owned()))],
+            AttributeMap::new(),
+        )));
+    }
+    let mut bare = &post_tail[pos + closer_len..];
+    loop {
+        let trimmed = bare.trim_matches(WIKIDOT_ROW_TRIM_CHARS);
+        match strip_ascii_suffix_ignore_case(trimmed, "[[/row]]") {
+            Some(rest) => bare = rest,
+            None => {
+                bare = trimmed;
+                break;
+            }
+        }
+    }
+    if !bare.is_empty() {
+        ejected.push(Element::Text(Cow::Owned(bare.to_owned())));
+    }
 }
 
 fn concat_tail_text(tail: &[Element<'_>]) -> Option<String> {

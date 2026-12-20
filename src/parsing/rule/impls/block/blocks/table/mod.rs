@@ -746,11 +746,11 @@ fn extract_table_rows<'r, 't>(
                         ejected.push(Element::Table(table));
                         if respliced {
                             if let Some(post_text) = ejection.post_text {
-                                ejected.push(Element::Container(Container::new(
-                                    ContainerType::Paragraph,
-                                    vec![Element::Text(Cow::Owned(post_text))],
-                                    AttributeMap::new(),
-                                )));
+                                push_ejection_post_text(
+                                    ejected,
+                                    &ejection.post_tail,
+                                    post_text,
+                                );
                             }
                         } else if ejection.post_text.is_some() {
                             ejected.push(Element::Text(Cow::Owned(ejection.post_tail)));

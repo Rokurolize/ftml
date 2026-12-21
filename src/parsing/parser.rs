@@ -603,6 +603,7 @@ pub(super) struct ScanMemoCache<'t> {
     span_alias_close_scores: BTreeMap<usize, bool>,
     literal_ranges: Option<Vec<Range<usize>>>,
     wikidot_module_hidden_ranges: Option<Rc<Vec<Range<usize>>>>,
+    wikidot_module_empty_plan: Option<Rc<BTreeMap<usize, Option<usize>>>>,
     pub(super) wikidot_source_end_heads: Vec<(usize, usize)>,
     pub(super) wikidot_end_head_scan: Option<(usize, Option<usize>)>,
     pub(super) block_close_named_scans: FastMemoMap<&'static str, (usize, Option<usize>)>,
@@ -5369,6 +5370,29 @@ impl<'r, 't> Parser<'r, 't> {
             .memos
             .borrow_mut()
             .wikidot_module_hidden_ranges = Some(ranges);
+    }
+
+    pub(crate) fn wikidot_module_empty_plan(
+        &self,
+    ) -> Option<Rc<BTreeMap<usize, Option<usize>>>> {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_module_empty_plan
+            .as_ref()
+            .map(Rc::clone)
+    }
+
+    pub(crate) fn cache_wikidot_module_empty_plan(
+        &self,
+        plan: Rc<BTreeMap<usize, Option<usize>>>,
+    ) {
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_module_empty_plan = Some(plan);
     }
 
     pub(crate) fn cache_two_block_end_scan_outcomes(

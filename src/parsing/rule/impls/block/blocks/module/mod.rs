@@ -22,6 +22,7 @@ mod mapping;
 mod modules;
 mod output;
 mod parser;
+mod plan;
 mod rule;
 
 use super::prelude;

@@ -108,7 +108,7 @@ impl UserInfoResolver for Handle {
     }
 }
 
-pub(crate) fn wikidot_user_slug(name: &str) -> String {
+pub fn wikidot_user_slug(name: &str) -> String {
     let mut slug = String::with_capacity(name.len());
     let mut pending_separator = false;
     let mut leading_underscore = false;

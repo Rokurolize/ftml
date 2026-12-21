@@ -3,7 +3,7 @@ mod user_directory;
 
 use ftml::data::{PageInfo, ScoreValue};
 use ftml::layout::Layout;
-use ftml::render::{PageExistenceResolver, html::HtmlRender};
+use ftml::render::{PageExistenceResolver, UserInfoResolver, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use serde::Deserialize;
 use std::borrow::Cow;
@@ -47,7 +47,8 @@ fn refcorr377_saved_page_with_recorded_users() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     ftml::preprocess_for_layout(&mut source, settings.layout);
     let tokens = ftml::tokenize(&source);
-    let (tree, _) = ftml::parse(&tokens, &page, &settings).into();
+    let (tree, _) =
+        ftml::parsing::parse_with_user_info(&tokens, &page, &settings, &users).into();
     let output = HtmlRender.render_with_resolvers(
         &tree,
         &page,
@@ -57,6 +58,22 @@ fn refcorr377_saved_page_with_recorded_users() {
     );
     let actual = output.body.replace("&#39;", "'").replace(">\n<", "><");
     assert_eq!(actual, live_html.replace(">\n<", "><"));
+}
+
+#[test]
+fn recorded_directory_matches_slugged_display_names_and_keeps_null_entries() {
+    let users: UserDirectory =
+        serde_json::from_str(r#"{"lt-flops":{"id":42,"name":"Lt Flops"},"xiy":null}"#)
+            .expect("recorded directory");
+    let resolved = users.user_info("Lt Flops").expect("slugged account");
+    assert_eq!(resolved.user_id, 42);
+    assert_eq!(resolved.user_slug, "lt-flops");
+    assert_eq!(
+        resolved.user_profile_url,
+        "https://www.wikidot.com/user:info/lt-flops"
+    );
+    assert!(users.user_info("xiy").is_none());
+    assert!(users.user_info("Lt Flops").is_some());
 }
 
 fn render_with_images(page: &'static str, source: &str, images: Images) -> String {

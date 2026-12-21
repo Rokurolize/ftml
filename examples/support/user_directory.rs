@@ -1,5 +1,5 @@
 use ftml::data::UserInfo;
-use ftml::render::UserInfoResolver;
+use ftml::render::{UserInfoResolver, wikidot_user_slug};
 use serde::Deserialize;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -15,7 +15,10 @@ pub struct UserDirectory(HashMap<String, Option<RecordedUser>>);
 
 impl UserInfoResolver for UserDirectory {
     fn user_info(&self, name: &str) -> Option<UserInfo<'static>> {
-        let slug = name.to_ascii_lowercase();
+        if !name.is_ascii() {
+            return None;
+        }
+        let slug = wikidot_user_slug(name);
         let user = self.0.get(&slug)?.as_ref()?;
         Some(UserInfo {
             user_id: user.id,

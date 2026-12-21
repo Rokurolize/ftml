@@ -55,6 +55,9 @@ PRINTUSER_HREF_RE = re.compile(
     r'href="https?://www\.wikidot\.com(/user:info/[^"]+)"'
 )
 PRINTUSER_UID_RE = re.compile(r"WIKIDOT\.page\.listeners\.userInfo\(\d+\)")
+EMPTY_INCLUDE_EDIT_LINK_RE = re.compile(
+    r'(<p>Included page &quot;&quot; does not exist \(<a href=")//edit/true(">create it now</a>\)</p>)'
+)
 NEWPAGE_CLASS_RE = re.compile(r'(<a\b[^>]*?)\s+class="newpage"')
 TARGET_HREF_ORDER_RE = re.compile(r'<a target="_blank" href="([^"]*)">')
 HR_SELF_CLOSING_RE = re.compile(r"<hr\s*/>")
@@ -98,6 +101,7 @@ def normalize_html(
     html: str,
     *,
     normalize_email_probe_counter: bool = True,
+    normalize_user_ids: bool = True,
 ) -> str:
     """Normalize non-structural harness/format differences for parity diffing."""
     s = html.replace("\r\n", "\n").strip()
@@ -122,10 +126,14 @@ def normalize_html(
         s = TABVIEW_INIT_SCRIPT_RE.sub("", s)
     if "/user:info/" in s:
         s = PRINTUSER_HREF_RE.sub(r'href="\1"', s)
-    if "userInfo(" in s:
+    if normalize_user_ids and "userInfo(" in s:
         s = PRINTUSER_UID_RE.sub("WIKIDOT.page.listeners.userInfo(0)", s)
     if "newpage" in s:
         s = NEWPAGE_CLASS_RE.sub(r"\1", s)
+    if "Included page" in s:
+        # Saved Wikidot emits a protocol-relative edit link for an empty include
+        # target; replay keeps that create link same-origin.
+        s = EMPTY_INCLUDE_EDIT_LINK_RE.sub(r"\1/edit/true\2", s)
     if 'target="_blank"' in s:
         s = TARGET_HREF_ORDER_RE.sub(r'<a href="\1" target="_blank">', s)
     s = s.replace("&#39;", "'")
@@ -916,10 +924,19 @@ def main(argv: list[str] | None = None) -> int:
             act = ftml_out.get(ident, "")
             exact = act == exp
             norm_email = not args.keep_email_counter
+            norm_ids = "users" not in case
             norm = exact or (
                 not args.strict
-                and normalize_html(act, normalize_email_probe_counter=norm_email)
-                == normalize_html(exp, normalize_email_probe_counter=norm_email)
+                and normalize_html(
+                    act,
+                    normalize_email_probe_counter=norm_email,
+                    normalize_user_ids=norm_ids,
+                )
+                == normalize_html(
+                    exp,
+                    normalize_email_probe_counter=norm_email,
+                    normalize_user_ids=norm_ids,
+                )
             )
             if exact:
                 s_exact += 1

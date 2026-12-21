@@ -98,6 +98,10 @@ class NormalizeHtmlHarnessNoiseTest(unittest.TestCase):
             normalize_html('<p><a href="/x" target="_blank">t</a></p>'),
             normalize_html('<p><a target="_blank" href="/x">t</a></p>'),
         )
+        self.assertEqual(
+            normalize_html('<p><a href="//edit/true">create it now</a></p>'),
+            normalize_html('<p><a href="/edit/true">create it now</a></p>'),
+        )
 
     def test_gallery_box_id_and_cdn_script(self):
         ftml = (
@@ -138,6 +142,23 @@ class NormalizeHtmlHarnessNoiseTest(unittest.TestCase):
             'onclick="WIKIDOT.page.listeners.userInfo(4496200); return false;">lubomir</a></span>'
         )
         self.assertEqual(normalize_html(ftml), normalize_html(php))
+        self.assertNotEqual(
+            normalize_html(ftml, normalize_user_ids=False),
+            normalize_html(php, normalize_user_ids=False),
+        )
+        wrong = (
+            '<span class="printuser"><a href="https://www.wikidot.com/user:info/lubomir" '
+            'onclick="WIKIDOT.page.listeners.userInfo(176895); return false;">lubomir</a></span>'
+        )
+        recorded = (
+            '<span class="printuser"><a href="https://www.wikidot.com/user:info/lubomir" '
+            'onclick="WIKIDOT.page.listeners.userInfo(4496200); return false;">lubomir</a></span>'
+        )
+        self.assertEqual(normalize_html(wrong), normalize_html(recorded))
+        self.assertNotEqual(
+            normalize_html(wrong, normalize_user_ids=False),
+            normalize_html(recorded, normalize_user_ids=False),
+        )
 
     def test_heading_and_hr_newlines_without_hiding_structural_diffs(self):
         self.assertEqual(

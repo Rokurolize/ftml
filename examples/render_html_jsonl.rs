@@ -72,7 +72,7 @@ struct SyntaxCase {
 
 struct PageFixtureResolver {
     files: Option<Vec<String>>,
-    pages: HashSet<String>,
+    pages: Option<HashSet<String>>,
     titles: HashMap<String, String>,
 }
 
@@ -82,7 +82,10 @@ impl PageExistenceResolver for PageFixtureResolver {
     }
 
     fn page_exists(&self, _site: &str, page: &str) -> bool {
-        self.pages.contains(page) || self.titles.contains_key(page)
+        match &self.pages {
+            Some(pages) => pages.contains(page) || self.titles.contains_key(page),
+            None => true,
+        }
     }
 
     fn page_title(&self, _site: &str, page: &str) -> Option<String> {
@@ -123,10 +126,15 @@ impl<'t, 'a> Includer<'t> for MapIncluder<'a> {
             .site()
             .map(|site| format!("https://{site}.wikidot.com"))
             .unwrap_or_default();
+        let edit_href = if page.is_empty() {
+            format!("{origin}/edit/true")
+        } else {
+            format!("{origin}/{page}/edit/true")
+        };
         Ok(Cow::Owned(format!(
             r#"
 [[div class="error-block"]]
-Included page "{page}" does not exist ([{origin}/{page}/edit/true create it now])
+Included page "{page}" does not exist ([{edit_href} create it now])
 [[/div]]
 "#
         )))
@@ -239,20 +247,30 @@ fn render_case(case: SyntaxCase, html_only: bool) -> RenderResult {
     };
     ftml::preprocess_for_layout(&mut source, settings.layout);
     let tokenization = ftml::tokenize(&source);
-    let (tree, parse_errors) = ftml::parse(&tokenization, &page_info, &settings).into();
-    let pages = (case.files.is_some()
-        || case.existing_pages.is_some()
-        || case.page_titles.is_some())
-    .then(|| PageFixtureResolver {
-        files: case.files,
-        pages: case
-            .existing_pages
-            .unwrap_or_default()
-            .into_iter()
-            .collect(),
-        titles: case.page_titles.unwrap_or_default(),
-    });
-    let html = match (&pages, &case.users) {
+    let users = case.users;
+    let parsed = match &users {
+        Some(users) => ftml::parsing::parse_with_user_info(
+            &tokenization,
+            &page_info,
+            &settings,
+            users,
+        ),
+        None => ftml::parse(&tokenization, &page_info, &settings),
+    };
+    let (tree, parse_errors) = parsed.into();
+    let has_page_directory = case.existing_pages.is_some() || case.page_titles.is_some();
+    let pages =
+        (case.files.is_some() || has_page_directory).then(|| PageFixtureResolver {
+            files: case.files,
+            pages: has_page_directory.then(|| {
+                case.existing_pages
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect()
+            }),
+            titles: case.page_titles.unwrap_or_default(),
+        });
+    let html = match (&pages, &users) {
         (Some(pages), Some(users)) => {
             HtmlRender.render_with_resolvers(&tree, &page_info, &settings, pages, users)
         }
@@ -495,6 +513,8 @@ mod tests {
             "\n",
             r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"present","source":"[[[!banana:Missing provider]]]","title":"T","existing_pages":["banana:missing-provider"]}"#,
             "\n",
+            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"files-only","source":"[[[!banana:Missing provider]]]","title":"T","files":[]}"#,
+            "\n",
         );
         let mut output = Vec::new();
         process_lines(Cursor::new(input), &mut output).expect("process syntax cases");
@@ -514,6 +534,68 @@ mod tests {
         assert_eq!(
             results[2]["html"],
             "<p><a href=\"/banana:missing-provider\">Missing provider</a></p>"
+        );
+        assert_eq!(
+            results[3]["html"],
+            "<p><a href=\"/banana:missing-provider\">Missing provider</a></p>"
+        );
+    }
+
+    #[test]
+    fn recorded_users_drive_toc_labels_and_slug_lookup() {
+        let input = concat!(
+            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"toc-missing","source":"[[toc]]\n+ [[user xiy]]","title":"T","users":{"xiy":null}}"#,
+            "\n",
+            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"spaced","source":"[[user Lt Flops]]","title":"T","users":{"lt-flops":{"id":42,"name":"Lt Flops"}}}"#,
+            "\n",
+            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"null-entry","source":"[[user Lt Flops]]","title":"T","users":{"lt-flops":null}}"#,
+            "\n",
+        );
+        let mut output = Vec::new();
+        process_lines(Cursor::new(input), &mut output).expect("process syntax cases");
+        let results: Vec<Value> = String::from_utf8(output)
+            .expect("JSONL is UTF-8")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("result is JSON"))
+            .collect();
+        let toc_html = results[0]["html"].as_str().expect("HTML string");
+        assert!(
+            toc_html.contains(
+                r##"<a href="#toc0">xiy does not match any existing user name</a>"##
+            ),
+            "{toc_html}"
+        );
+        assert!(
+            toc_html.contains("<em>xiy</em> does not match any existing user name"),
+            "{toc_html}"
+        );
+        assert!(!toc_html.contains(">xiy</a>"), "{toc_html}");
+        assert_eq!(
+            results[1]["html"],
+            "<p><span class=\"printuser\"><a href=\"https://www.wikidot.com/user:info/lt-flops\" onclick=\"WIKIDOT.page.listeners.userInfo(42); return false;\">Lt Flops</a></span></p>"
+        );
+        assert_eq!(
+            results[2]["html"],
+            "<p><span class=\"error-inline\"><em>Lt Flops</em> does not match any existing user name</span></p>"
+        );
+    }
+
+    #[test]
+    fn blank_include_create_link_stays_on_the_wiki() {
+        let input = concat!(
+            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"blank","source":"[[include  ]]","title":"T","include_pages":{"muse-probe-r2link-free-exists":"FREELINK TARGET ONE"}}"#,
+            "\n",
+        );
+        let mut output = Vec::new();
+        process_lines(Cursor::new(input), &mut output).expect("process syntax cases");
+        let results: Vec<Value> = String::from_utf8(output)
+            .expect("JSONL is UTF-8")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("result is JSON"))
+            .collect();
+        assert_eq!(
+            results[0]["html"],
+            r#"<div class="error-block"><p>Included page &quot;&quot; does not exist (<a href="/edit/true">create it now</a>)</p></div>"#
         );
     }
 

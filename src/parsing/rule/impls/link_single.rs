@@ -633,11 +633,35 @@ thread_local! {
         const { std::cell::Cell::new(0) };
 }
 
+fn wikidot_pre_iftags_token_count(source: &str) -> usize {
+    let bytes = source.as_bytes();
+    let has_block = find_ascii_ci(bytes, b"[[code").is_some()
+        || find_ascii_ci(bytes, b"[[form]]").is_some()
+        || find_ascii_ci(bytes, b"[[module").is_some();
+    if !has_block {
+        return php_raw_substituted(source).3;
+    }
+    let mut buf = RewriteBuf::new(source, vec![0u8; source.len()]);
+    let code_total = rewrite_code(&mut buf);
+    let form_changed = rewrite_form(&mut buf);
+    let module_total = rewrite_module(&mut buf);
+    let form_total = if form_changed {
+        buf.orig.iter().filter(|&&o| o == ORIG_FORM_LINE).count()
+    } else {
+        0
+    };
+    code_total + form_total + module_total + php_raw_substituted(&buf.cur).3
+}
+
 fn wikidot_email_placeholder_indices(
     parser: &Parser<'_, '_>,
     placeholders: &[WikidotEmailPlaceholder],
 ) -> Vec<usize> {
     let source = parser.full_text().inner();
+    let pre_iftags_offset = parser.wikidot_pre_iftags_source().map_or(0, |pre_source| {
+        wikidot_pre_iftags_token_count(pre_source)
+            .saturating_sub(wikidot_pre_iftags_token_count(source))
+    });
     let tokenization = crate::tokenize(source);
     let tokens = tokenization.tokens();
 
@@ -664,7 +688,8 @@ fn wikidot_email_placeholder_indices(
         let rewritten_tokens = crate::tokenize(&rewritten.source);
         let mut rewritten_numbering =
             WikidotTokenNumbering::new(rewritten_tokens.tokens(), &rewritten.source);
-        rewritten_numbering.pre_list_block_total = rewritten.pre_list_block_total;
+        rewritten_numbering.pre_list_block_total =
+            rewritten.pre_list_block_total + pre_iftags_offset;
         rewritten_numbering.blockquote_total = rewritten.blockquote_total;
         rewritten_numbering.pass_raw();
         rewritten_numbering.pass_comment();
@@ -712,6 +737,7 @@ fn wikidot_email_placeholder_indices(
             .collect();
         return rewritten_numbering.finish(&mapped);
     }
+    numbering.pre_list_block_total = pre_iftags_offset;
     numbering.pass_list();
     numbering.pass_heading();
     numbering.span_size_total = span_size_total;
@@ -13999,5 +14025,75 @@ mod tests {
                 assert_ne!(buf.flags[tbl] & super::FLAG_PROT, 0);
             }
         }
+    }
+
+    #[test]
+    fn wikidot_email_counter_counts_pre_iftags_discarded_tokens() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let tokens = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+        for (source, expected) in [
+            (
+                "[[iftags +none]]\n[[module M_Hold arg=\"@@x@@\"]]\n@@other@@\n[[/module]]\n[[/iftags]]\n\n[reader@example.org [[$h$]]]",
+                "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+            ),
+            (
+                "[[iftags +absent]]\n[[module F_Probe]]\n[[form]]\nx: y\n[[/form]]\n[[/module]]\n[[/iftags]]\n\n[reader@example.org [[$f$]]]",
+                "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+            ),
+            (
+                "[[iftags +missing]]@@left @<z>@ right@@[[/iftags]]\nkept\n\n[reader@example.org [[$q$]]]",
+                "<p>kept</p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}7\u{fffd}</span></p>",
+            ),
+            (
+                "[[iftags +none]]\n[[form]]\nx: y\n[[/form]]\n[[/iftags]]\n\n[reader@example.org [[$q$]]]",
+                "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+            ),
+            (
+                "[[iftags +none]]\n[[code]]\nhi\n[[/code]]\n[[/iftags]]\n\n[reader@example.org [[$q$]]]",
+                "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+            ),
+            (
+                "[[iftags +none]]\n[[module A]]\n@@inner@@\n[[/module]]\n@@outer@@\n[[/iftags]]\n\n[reader@example.org [[$q$]]]",
+                "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+            ),
+            (
+                "[[iftags +none]]\n[[module A]]\n[[module B]]\nx\n[[/module]]\n[[/module]]\n[[/iftags]]\n\n[reader@example.org [[$q$]]]",
+                "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+            ),
+            (
+                "[[iftags -none]]@@x@@[[/iftags]]\n\n[reader@example.org [[$q$]]]",
+                "<p><span style=\"white-space: pre-wrap;\">x</span></p><p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}6\u{fffd}</span></p>",
+            ),
+            (
+                "[[iftags +none]]\n[[module A]]\n@@x@@\n[[/module]]\n[[/iftags]]\n[[module B]]\n@@y@@\n[[/module]]\n\n[reader@example.org [[$q$]]]",
+                "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}5\u{fffd}</span></p>",
+            ),
+            (
+                "[[iftags +none]]@@x@@[[/iftags]]\n\n[reader@example.org [[$q$]]]",
+                "<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}4\u{fffd}</span></p>",
+            ),
+        ] {
+            let body = render(source);
+            assert!(
+                body.contains(expected),
+                "source={source:?}\nbody={body:?}\nexpected={expected:?}"
+            );
+        }
+        let no_email = render("[[iftags +none]]@@x@@[[/iftags]]");
+        assert!(!no_email.contains("wiki-email"), "{no_email:?}");
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokens = crate::tokenize("plain");
+        assert!(
+            crate::parsing::parse_internal(&page_info, &settings, &tokens)
+                .result
+                .is_ok()
+        );
     }
 }

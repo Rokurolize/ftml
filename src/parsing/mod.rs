@@ -316,7 +316,7 @@ where
                     settings,
                     user_info,
                     max_recursion_depth,
-                    false,
+                    None,
                 );
             }
             self::wikidot_iftags::WikidotIftagsResolution::Rewritten(rewritten) => {
@@ -327,7 +327,7 @@ where
                     settings,
                     user_info,
                     max_recursion_depth,
-                    true,
+                    Some(tokenization.full_text().inner()),
                 )
                 .into();
                 tree.wikitext_len = tokenization.full_text().len();
@@ -341,7 +341,7 @@ where
         settings,
         user_info,
         max_recursion_depth,
-        false,
+        None,
     )
 }
 
@@ -351,7 +351,7 @@ fn parse_on_current_stack_inner<'r, 't>(
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
-    wikidot_iftags_resolved: bool,
+    wikidot_pre_iftags_source: Option<&'r str>,
 ) -> ParseOutcome<SyntaxTree<'t>>
 where
     'r: 't,
@@ -363,7 +363,7 @@ where
             settings,
             user_info,
             max_recursion_depth,
-            wikidot_iftags_resolved,
+            wikidot_pre_iftags_source,
         ),
         None => {
             if settings.layout.legacy()
@@ -376,7 +376,7 @@ where
                     settings,
                     user_info,
                     max_recursion_depth,
-                    wikidot_iftags_resolved,
+                    wikidot_pre_iftags_source,
                 );
             }
             if settings.layout.legacy()
@@ -390,7 +390,7 @@ where
                     settings,
                     user_info,
                     max_recursion_depth,
-                    wikidot_iftags_resolved,
+                    wikidot_pre_iftags_source,
                 );
             }
             parse_and_convert(
@@ -399,7 +399,7 @@ where
                 settings,
                 user_info,
                 max_recursion_depth,
-                wikidot_iftags_resolved,
+                wikidot_pre_iftags_source,
             )
         }
     }
@@ -2769,7 +2769,7 @@ fn parse_with_stripped_footnoteblock<'r, 't>(
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
-    wikidot_iftags_resolved: bool,
+    wikidot_pre_iftags_source: Option<&'r str>,
 ) -> ParseOutcome<SyntaxTree<'t>> {
     let std::ops::Range { start, end } = span;
     let source = tokenization.full_text().inner();
@@ -2802,7 +2802,7 @@ fn parse_with_stripped_footnoteblock<'r, 't>(
         settings,
         user_info,
         max_recursion_depth,
-        wikidot_iftags_resolved,
+        wikidot_pre_iftags_source,
     )
     .into();
     ParseOutcome::new(tree.to_owned(), errors)
@@ -2865,7 +2865,7 @@ fn parse_with_stripped_single_bracket_footnoteblock<'r, 't>(
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
-    wikidot_iftags_resolved: bool,
+    wikidot_pre_iftags_source: Option<&'r str>,
 ) -> ParseOutcome<SyntaxTree<'t>> {
     let std::ops::Range { start, end } = span;
     let source = tokenization.full_text().inner();
@@ -2878,7 +2878,7 @@ fn parse_with_stripped_single_bracket_footnoteblock<'r, 't>(
         settings,
         user_info,
         max_recursion_depth,
-        wikidot_iftags_resolved,
+        wikidot_pre_iftags_source,
     )
     .into();
     ParseOutcome::new(tree.to_owned(), errors)
@@ -2890,7 +2890,7 @@ fn parse_repaired_tokenization<'r, 't>(
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
-    wikidot_iftags_resolved: bool,
+    wikidot_pre_iftags_source: Option<&'r str>,
 ) -> ParseOutcome<SyntaxTree<'t>> {
     let source: String = repaired.full_text().inner().into();
     let remapped: Vec<ExtractedToken<'_>> = repaired
@@ -2909,7 +2909,7 @@ fn parse_repaired_tokenization<'r, 't>(
         settings,
         user_info,
         max_recursion_depth,
-        wikidot_iftags_resolved,
+        wikidot_pre_iftags_source,
     )
     .into();
     ParseOutcome::new(tree.to_owned(), errors)
@@ -2921,7 +2921,7 @@ fn parse_and_convert<'r, 't>(
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
-    wikidot_iftags_resolved: bool,
+    wikidot_pre_iftags_source: Option<&'r str>,
 ) -> ParseOutcome<SyntaxTree<'t>>
 where
     'r: 't,
@@ -2932,7 +2932,7 @@ where
         tokenization,
         max_recursion_depth,
         user_info,
-        wikidot_iftags_resolved,
+        wikidot_pre_iftags_source,
     );
     let result = parsed.result;
     let html_blocks = parsed.html_blocks;
@@ -4266,7 +4266,7 @@ where
         tokenization,
         DEFAULT_MAX_RECURSION_DEPTH,
         user_info,
-        false,
+        None,
     )
 }
 
@@ -4276,7 +4276,7 @@ fn parse_internal_with_recursion_limit_and_user_info<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     max_recursion_depth: usize,
     user_info: &'r dyn UserInfoResolver,
-    wikidot_iftags_resolved: bool,
+    wikidot_pre_iftags_source: Option<&'r str>,
 ) -> UnstructuredParseResult<'r, 't>
 where
     'r: 't,
@@ -4288,7 +4288,8 @@ where
         max_recursion_depth,
         user_info,
     );
-    parser.set_wikidot_iftags_resolved(wikidot_iftags_resolved);
+    parser.set_wikidot_iftags_resolved(wikidot_pre_iftags_source.is_some());
+    parser.set_wikidot_pre_iftags_source(wikidot_pre_iftags_source);
 
     debug!("Running parser on {} tokens", tokenization.tokens().len());
     let result = gather_paragraphs(&mut parser, RULE_PAGE, no_close_condition());

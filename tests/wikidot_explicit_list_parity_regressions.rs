@@ -641,12 +641,12 @@ fn refcorr359_deflist_item_tail_gets_own_paragraph() {
         (
             "bw05",
             "text\n[[ul_]]\n[[li]]k\n: t : v\n\nq[[/li]]\n[[/ul]]\ntail\n\n[reader@example.org [[$s$]]]",
-            "text<ul>\n<li>k<br />\n<dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n\n<p>q</p>\n</li>\n</ul>\ntail\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}81\u{fffd}</span></p>",
+            "text<ul>\n<li>k<br />\n<dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n\n<p>q</p>\n</li>\n</ul>\ntail\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}61\u{fffd}</span></p>",
         ),
         (
             "bw10",
             "[[cell]]\n[[ul_]]\n[[li]]k\n: t : v\n\nq[[/li]]\n[[/ul]]\n[[/cell]]\n\n[reader@example.org [[$s$]]]",
-            "[[cell]]\n<ul>\n<li>k<br />\n<dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n\n<p>q</p>\n</li>\n</ul>\n[[/cell]]<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}21\u{fffd}</span></p>",
+            "[[cell]]\n<ul>\n<li>k<br />\n<dl>\n<dt>t</dt>\n<dd>v</dd>\n</dl>\n\n<p>q</p>\n</li>\n</ul>\n[[/cell]]<p><span class=\"wiki-email\">gro.elpmaxe|redaer#\u{fffd}61\u{fffd}</span></p>",
         ),
         (
             "nested-in-table-cell",

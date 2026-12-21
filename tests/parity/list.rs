@@ -4655,3 +4655,94 @@ fn wikidot_email_placeholder_counter_expl_list_table_and_heading() {
         .contains("a")
     );
 }
+
+#[test]
+fn wikidot_email_placeholder_counter_tableadv_and_expl_lists() {
+    let counter = |input: &str| {
+        let html = render_wikidot(input);
+        let (_, rest) = html.split_once("#\u{fffd}").expect("email placeholder");
+        let (digits, _) = rest.split_once('\u{fffd}').expect("closing placeholder");
+        digits
+            .chars()
+            .rev()
+            .collect::<String>()
+            .parse::<usize>()
+            .expect("numeric placeholder")
+    };
+    let tail = "\n\n[reader@example.org [[$m$]]]";
+    let cases = [
+        (
+            "tadv_def_hcell_ol",
+            "[[table]]\n[[row]][[hcell]]\n[[ol_]]\n[[li]]p\n: u : v[[/li]]\n[[/ol]]\n[[/hcell]][[/row]]\n[[/table]]",
+            17,
+        ),
+        (
+            "tadv_def_row_split",
+            "[[table]]\n[[row]][[cell]]\n[[ol_]]\n[[li]]p\n: u : v[[/li]]\n[[/ol]]\n[[/cell]]\n[[/row]]\n[[row]][[cell]]q[[/cell]][[/row]]\n[[/table]]",
+            23,
+        ),
+        (
+            "tadv_def_bq_split",
+            "[[table]]\n[[row]][[cell]]\n[[ul_]]\n[[li]]> p\n> : u : v[[/li]]\n[[/ul]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+            21,
+        ),
+        (
+            "tadv_ol_bq_para",
+            "[[table]][[row]][[cell]]\n[[ol_]]\n[[li]]p\n> q[[/li]]\n[[/ol]]\n[[/cell]][[/row]][[/table]]",
+            17,
+        ),
+        (
+            "tadv_inside_ul_li",
+            "[[ul]]\n[[li]]\n[[table]][[row]][[cell]]p[[/cell]][[/row]][[/table]]\n[[/li]]\n[[/ul]]",
+            16,
+        ),
+        (
+            "ul_qdef_blank_close",
+            "[[ol]]\n[[li]]p\n> : u : v[[/li]]\n[[/ol]]\n\n[[/cell]]",
+            19,
+        ),
+        (
+            "ul_qdef_eof_scored",
+            "[[ul_]]\n[[li]]> p\n> : u : v[[/li]]\n[[/ul]]",
+            15,
+        ),
+        (
+            "ul_qdef_unclosed_cell",
+            "[[cell]]\n[[ul_]]\n[[li]]> p\n> : u : v[[/li]]\n[[/ul]]\n[[/cell]]",
+            17,
+        ),
+        (
+            "ul_div_ol_native",
+            "[[ul]]\n[[li]]\n[[div]]\n[[ol]]\n[[li]]\n* p\n[[/li]]\n[[/ol]]\n[[/div]]\n[[/li]]\n[[/ul]]",
+            19,
+        ),
+        (
+            "ul_q_then_qdef",
+            "[[ul]]\n[[li]]a\n> q\n> : dt : dd[[/li]]\n[[/ul]]",
+            18,
+        ),
+        (
+            "scored_ul_heading",
+            "[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n+ H",
+            9,
+        ),
+        (
+            "tbl_before_ul",
+            "|| a ||\n[[ul]]\n[[li]]x[[/li]]\n[[/ul]]",
+            14,
+        ),
+        (
+            "ul_tbl_sameline_plain",
+            "[[ul]]\n[[li]]x\n|| a ||[[/li]][[/ul]]\ny\nplain",
+            16,
+        ),
+    ];
+    for (id, body, expected) in cases {
+        let input = format!("{body}{tail}");
+        assert_eq!(counter(&input), expected, "{id}");
+    }
+    assert_eq!(
+        render_wikidot(&format!("|| a ||\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]{tail}")),
+        "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>",
+    );
+}

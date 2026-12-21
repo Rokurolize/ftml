@@ -189,7 +189,9 @@ pub(super) fn append_wikidot_line_close_space(
     wikidot: bool,
 ) -> Elements<'_> {
     match elements {
-        Elements::Single(element) if wikidot && container_closes_at_line_start(&element) => {
+        Elements::Single(element)
+            if wikidot && container_closes_at_line_start(&element) =>
+        {
             Elements::Multiple(vec![element, text!(" ")])
         }
         other => other,

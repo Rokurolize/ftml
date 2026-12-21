@@ -8959,12 +8959,34 @@ pub(super) fn multi_formation_escape<'t>(
     {
         return None;
     }
+    split_formation_tail(items, hoists - 1)
+}
+
+#[test]
+fn formation_split_requires_a_leading_elements_item() {
+    let mut items = vec![ListItem::SubList {
+        element: Box::new(Element::LineBreak),
+    }];
+    assert!(split_formation_tail(&mut items, 0).is_none());
+    assert_eq!(items.len(), 1);
+}
+
+fn split_formation_tail<'t>(
+    items: &mut Vec<ListItem<'t>>,
+    remaining: usize,
+) -> Option<Vec<Element<'t>>> {
     let only_item = items.len() == 1;
     let Some(ListItem::Elements { elements, .. }) = items.first_mut() else {
         return None;
     };
     let first_list = elements.iter().position(|element| {
-        matches!(element, Element::List { wikidot_explicit_block: false, .. })
+        matches!(
+            element,
+            Element::List {
+                wikidot_explicit_block: false,
+                ..
+            }
+        )
     })?;
     let split = first_list + 1;
     if only_item && elements.len() == split {
@@ -8975,7 +8997,7 @@ pub(super) fn multi_formation_escape<'t>(
     Some(multi_formation_escaped_tail(
         rest_elements,
         rest_items,
-        hoists - 1,
+        remaining,
     ))
 }
 

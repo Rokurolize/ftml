@@ -207,7 +207,7 @@ html-output = "other"
 special = "include-elements"
 
 [include]
-accepts-newlines = true
+accepts-newlines = false
 head = "value"            # it's not a normal map
 body = "none"
 html-output = "other"

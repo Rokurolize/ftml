@@ -1054,3 +1054,45 @@ mod emission_properties {
 
     include!("../../../verification/render/emission/highlight.rs");
 }
+
+#[cfg(test)]
+mod matcher_tests {
+    use super::*;
+
+    #[test]
+    fn keyword_pattern_delimiters_and_flags() {
+        for (source, expected) in [
+            ("word", "word"),
+            ("/word", "/word"),
+            ("/word/", "word"),
+            ("/a/b/imsxu", "(?imsx)a/b"),
+        ] {
+            assert_eq!(strip_preg_delimiters(source), expected);
+        }
+        assert_eq!(full_class_name("custom"), "hl-custom");
+        assert!(table_for("unknown").is_none());
+    }
+
+    #[test]
+    fn refcorr377_dtd_capture_offsets() {
+        let input = "<!ELEMENT a (#PCDATA)>\n<!ENTITY b \"v\">\n<!ATTLIST a id ID #REQUIRED>\n<!NOTATION n SYSTEM \"n\">\n!ELEMENT";
+        let mut cursor = 0;
+        for tag in ["ELEMENT", "ENTITY", "ATTLIST", "NOTATION"] {
+            let hit = find_custom(HlCustom::DtdTagname, input, cursor).unwrap();
+            assert_eq!(group_text(input, &hit.groups, 1), tag);
+            assert_eq!(input.as_bytes()[hit.start - 1], b'<');
+            cursor = hit.end;
+        }
+        assert!(find_custom(HlCustom::DtdTagname, input, cursor).is_none());
+        assert_eq!(next_boundary("é", 1), 2);
+        assert_eq!(matching_brackets("()<>[]{}"), ")(><][}{");
+    }
+
+    #[test]
+    fn refcorr377_cpp_continuation_offsets() {
+        let input = "// first\\\nnext\n// tail\\";
+        let end = input.rfind('\n').unwrap();
+        assert_eq!(find_cpp_line_end(input, 0), Some((end, end)));
+        assert_eq!(find_cpp_line_end(input, end + 1), None);
+    }
+}

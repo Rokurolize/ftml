@@ -26,7 +26,7 @@ pub const BLOCK_INCLUDE_WIKIDOT: BlockRule = BlockRule {
     accepts_names: &["include"],
     accepts_star: false,
     accepts_score: false,
-    accepts_newlines_outside_body: true,
+    accepts_newlines_outside_body: false,
     parse_fn,
 };
 

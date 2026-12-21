@@ -80,8 +80,13 @@ pub fn parse_include_block<'t>(
 }
 
 fn process_pairs(mut pairs: Pairs<Rule>) -> Result<IncludeRef, IncludeParseError> {
-    let page_raw = pairs.next().ok_or(IncludeParseError)?.as_str();
-    let page_ref = PageRef::parse_include(page_raw)?;
+    let target = pairs.next().ok_or(IncludeParseError)?;
+    let page_raw = target.as_str();
+    let page_ref = if target.as_rule() == Rule::empty_target {
+        PageRef::page_only("")
+    } else {
+        PageRef::parse_include(page_raw)?
+    };
 
     trace!("Got page for include {page_ref:?}");
     let mut raw_arguments = Vec::new();
@@ -225,6 +230,19 @@ mod tests {
     fn include_parse_error_converts_from_page_ref_parse_error() {
         let error = IncludeParseError::from(PageRefParseError);
         assert_eq!(error, IncludeParseError);
+    }
+
+    #[test]
+    fn refcorr376_empty_target_spacing() {
+        for spacing in ["  ", "\t"] {
+            let input = format!("[[include{spacing}]]");
+            let (include, end) = parse_include_block(&input, 0).unwrap();
+            assert_eq!(include.page_ref().page(), "");
+            assert_eq!(end, input.len());
+        }
+        for tail in ["", " ", "\n", " |k=x", "  |k=x"] {
+            assert!(parse_include_block(&format!("[[include{tail}]]"), 0).is_err());
+        }
     }
 
     #[test]

@@ -96,7 +96,33 @@ pub fn render_image(
                 None => render_image_missing(ctx),
             }
         }
-        ImageSource::FirstAttachment => {}
+        ImageSource::FirstAttachment => {
+            if let Some(file) = ctx
+                .current_page_images()
+                .and_then(|files| files.first())
+                .cloned()
+                && let Some((_, url)) = ctx.handle().get_implicit_attachment_image_links(
+                    &file,
+                    None,
+                    crate::tree::ImageSize::Medium,
+                    ctx.info(),
+                    ctx.settings(),
+                )
+            {
+                render_image_element(
+                    ctx,
+                    ImageRenderArgs {
+                        image_url: &url,
+                        link,
+                        attachment_link: None,
+                        attachment_alt: Some(&file),
+                        alignment,
+                        attributes,
+                        target,
+                    },
+                );
+            }
+        }
         ImageSource::Flickr { photo_id } => {
             ctx.html()
                 .span()

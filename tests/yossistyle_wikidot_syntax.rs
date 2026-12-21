@@ -98,9 +98,14 @@ fn only_the_exact_targetless_marker_bypasses_invalid_include() {
         );
     }
 
+    for marker in ["[[include  ]]", "[[include\t]]"] {
+        let (_, _, _, pages) = expand_parse_render(marker);
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].page(), "");
+    }
+
     for malformed in [
         "[[include ]]",
-        "[[include\t]]",
         "[[include | key=value]]",
         "[[include :scp-wiki:/]]",
     ] {

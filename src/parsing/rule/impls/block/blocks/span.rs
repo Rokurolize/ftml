@@ -713,9 +713,11 @@ fn delayed_attribute_key<'a>(
     {
         return None;
     }
-    let key = prefix[..equals].rsplit(|character: char| {
-        !(character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
-    }).next()?;
+    let head = &prefix[..equals];
+    let before = head.trim_end_matches(|character: char| {
+        character.is_ascii_alphanumeric() || matches!(character, '_' | '-')
+    });
+    let key = &head[before.len()..];
     (!key.is_empty()).then_some(key)
 }
 

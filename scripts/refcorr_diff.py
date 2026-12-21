@@ -584,6 +584,8 @@ def _ftml_payload_case(case: dict) -> dict:
             "site": "syntax-differential",
             "page": page,
         }
+    if "files" in case or "[[gallery" in source.lower() or "include_pages" in payload:
+        payload["files"] = case.get("files", [])
     if "users" in case:
         payload["users"] = case["users"]
     tags = case.get("tags")
@@ -618,7 +620,7 @@ def run_ftml(bin_path: Path, cases: list[dict], env: dict[str, str]) -> dict[str
 
 def _php_payload_case(case: dict) -> dict:
     payload: dict = {"id": _case_identifier(case), "source": case.get("source", "")}
-    for key in ("page", "tags", "users"):
+    for key in ("page", "tags", "users", "files"):
         if key in case:
             payload[key] = case[key]
     return payload
@@ -748,8 +750,9 @@ def run_php_oracle(
     keys = {}
     for case in cases:
         ident = _case_identifier(case)
-        if "users" in case:
-            directory = json.dumps(case["users"], sort_keys=True).encode()
+        if "users" in case or "files" in case:
+            context = {k: case[k] for k in ("users", "files") if k in case}
+            directory = json.dumps(context, sort_keys=True).encode()
             keys[ident] = f"{ident}:users:{hashlib.sha256(directory).hexdigest()}"
         else:
             keys[ident] = ident

@@ -50,6 +50,13 @@ class DiscoverModernSuitesTest(unittest.TestCase):
 
 
 class UserDirectoryPayloadTest(unittest.TestCase):
+    def test_gallery_revision_files(self):
+        case = {"id": "attached", "source": "[[gallery]]"}
+        self.assertEqual(_ftml_payload_case(case)["files"], [])
+        for build in (_ftml_payload_case, _php_payload_case):
+            files = ["test-image.png"]
+            self.assertEqual(build(dict(case, files=files))["files"], files)
+
     def test_both_renderers_receive_resolved_and_absent_users(self):
         case = {"id": "directory", "source": "[[user xay]] [[user xiy]]"}
         for build in (_ftml_payload_case, _php_payload_case):

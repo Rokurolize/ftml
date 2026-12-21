@@ -689,7 +689,8 @@ fn parse_resolved_gallery_entries<'r: 't, 't>(
                 line.end,
                 &mut splices,
             )
-            .or_else(|| parse_gallery_entry_strict(line.text)),
+            .or_else(|| parse_gallery_entry_strict(line.text))
+            .or_else(|| wikidot.then(|| parse_gallery_entry(line.text)).flatten()),
         };
         entries.push(entry?);
         cursor = next_cursor?;

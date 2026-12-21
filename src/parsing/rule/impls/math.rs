@@ -412,6 +412,19 @@ where
 
             Token::LeftBlock => {
                 let construct_start = parser.current().span.start;
+                if let Some(kept) = wikidot_math_try_scored_div(parser) {
+                    saw_jump = true;
+                    match kept {
+                        Some(text) => {
+                            let buf = comment_elided.get_or_insert_with(String::new);
+                            buf.push_str(&source[segment_start..construct_start]);
+                            buf.push_str(&text);
+                            segment_start = parser.current().span.start;
+                        }
+                        None => suppress_formula = true,
+                    }
+                    continue;
+                }
                 if wikidot_math_multiline_container_block_opens(parser) {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
@@ -719,6 +732,165 @@ fn is_wikidot_math_single_line_breaking_block(name: &str) -> bool {
             | "f<image"
             | "f>image"
     )
+}
+
+fn is_wikidot_scored_div_head(parser: &Parser<'_, '_>) -> bool {
+    let mut rem = parser.remaining();
+    if rem.first().is_some_and(|t| t.token == Token::Whitespace) {
+        rem = &rem[1..];
+    }
+    let mut name = String::new();
+    for token in rem {
+        match token.token {
+            Token::Whitespace | Token::RightBlock => break,
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => return false,
+            _ => name.push_str(token.slice),
+        }
+    }
+    name.eq_ignore_ascii_case("div_")
+}
+
+fn wikidot_math_try_scored_div<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<Option<String>>
+where
+    'r: 't,
+{
+    if !is_wikidot_scored_div_head(parser) {
+        return None;
+    }
+    let start_idx = parser.current_token_index();
+    let start = parser.current().span.start;
+    let source = parser.full_text().inner();
+    let snapshot = parser.snapshot_shared_registries();
+    let mut attempt = parser.clone();
+    let consumed = RULE_BLOCK.try_consume(&mut attempt).is_ok();
+    parser.restore_shared_registries(snapshot);
+    if !consumed
+        || !source
+            .get(start..attempt.current().span.start)?
+            .contains('\n')
+    {
+        return None;
+    }
+    let end_idx = attempt.current_token_index();
+    let mut scan = parser.clone();
+    let mut tokens = Vec::with_capacity(end_idx.saturating_sub(start_idx));
+    while scan.current_token_index() < end_idx {
+        tokens.push((scan.current().token, scan.current().span.clone()));
+        scan.step().ok()?;
+    }
+    let kept = extract_wikidot_math_scored_div_text(source, &tokens)?;
+    parser.update(&attempt);
+    parser.mark_wikidot_math_image_occupied();
+    Some(kept)
+}
+
+fn extract_wikidot_math_scored_div_text(
+    source: &str,
+    tokens: &[(Token, std::ops::Range<usize>)],
+) -> Option<Option<String>> {
+    let open_end = tokens
+        .iter()
+        .position(|(token, _)| *token == Token::RightBlock)?
+        + 1;
+    let close_start = tokens
+        .iter()
+        .rposition(|(token, _)| *token == Token::LeftBlockEnd)?;
+    let inner = tokens.get(open_end..close_start)?;
+    let mut i = 0;
+    let mut seen_content = false;
+    let mut seen_blank_after_content = false;
+    let mut pending_break = false;
+    let mut suppress = false;
+    let mut kept = String::new();
+    while i < inner.len() {
+        let (token, ref span) = inner[i];
+        let slice = &source[span.clone()];
+        match token {
+            Token::LeftComment => {
+                let close_end =
+                    span.end + source[span.end..].find("--]").map_or(1, |rel| rel + 3);
+                while i < inner.len() && inner[i].1.start < close_end {
+                    i += 1;
+                }
+            }
+            Token::ParagraphBreak => {
+                if seen_content {
+                    seen_blank_after_content = true;
+                }
+                i += 1;
+            }
+            Token::LineBreak => {
+                if seen_content {
+                    pending_break = true;
+                }
+                i += 1;
+            }
+            Token::LeftBlock => {
+                let head = read_block_head_name(source, inner, i + 1);
+                if head.eq_ignore_ascii_case("div") {
+                    return None;
+                }
+                if !head.eq_ignore_ascii_case("div_") {
+                    suppress = true;
+                }
+                while i < inner.len() && inner[i].0 != Token::RightBlock {
+                    i += 1;
+                }
+                i += usize::from(i < inner.len());
+            }
+            Token::LeftBlockEnd => {
+                let head = read_block_head_name(source, inner, i + 1);
+                if !head.eq_ignore_ascii_case("div") {
+                    suppress = true;
+                }
+                while i < inner.len() && inner[i].0 != Token::RightBlock {
+                    i += 1;
+                }
+                i += usize::from(i < inner.len());
+            }
+            Token::Raw | Token::LeftRaw => {
+                suppress = true;
+                i += 1;
+            }
+            _ => {
+                if !slice.trim_matches([' ', '\t']).is_empty() {
+                    if seen_blank_after_content {
+                        return None;
+                    }
+                    if pending_break {
+                        suppress = true;
+                    }
+                    seen_content = true;
+                }
+                if seen_content && !suppress {
+                    kept.push_str(slice);
+                }
+                i += 1;
+            }
+        }
+    }
+    if !seen_content || suppress {
+        Some(None)
+    } else {
+        Some(Some(crate::parsing::trim_wikidot_ascii(&kept).to_owned()))
+    }
+}
+
+fn read_block_head_name(
+    source: &str,
+    tokens: &[(Token, std::ops::Range<usize>)],
+    start: usize,
+) -> String {
+    let mut name = String::new();
+    for (token, span) in &tokens[start..] {
+        if matches!(token, Token::Whitespace | Token::RightBlock) {
+            break;
+        }
+        name.push_str(&source[span.clone()]);
+    }
+    name
 }
 
 fn wikidot_math_multiline_container_block_opens<'r, 't>(parser: &Parser<'r, 't>) -> bool
@@ -1376,6 +1548,85 @@ mod tests {
         assert_eq!(
             render("[[$ 🦀\n----\n🎉 $]]"),
             "<p>[[$ 🦀</p><hr><p>🎉 $]]</p>",
+        );
+    }
+
+    #[test]
+    fn refcorr369_mathinline_scored_div_variants() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+        assert_eq!(
+            render("[[$ [[div_]]\nq\n[[/div]] $]]"),
+            "<span class=\"math-inline\">$q$</span>",
+        );
+        assert_eq!(
+            render("[[$ [[div_]]\n[[=]]\nq\n[[/=]]\n[[/div]] $]]"),
+            "<span class=\"math-inline\">$$</span>",
+        );
+        assert_eq!(
+            render("[[$ [[div_]]\na\nb\n[[/div]] $]]"),
+            "<span class=\"math-inline\">$$</span>",
+        );
+        assert_eq!(
+            render("[[$ [[div_]]\n* a\n[[/div]] $]]"),
+            "<span class=\"math-inline\">$* a$</span>",
+        );
+        assert_eq!(
+            render("[[$ [[div_]]\n@@x@@\n[[/div]] $]]"),
+            "<span class=\"math-inline\">$$</span>",
+        );
+        assert_eq!(
+            render("[[$ a [[div_]]\nq\n[[/div]] $]]"),
+            "<span class=\"math-inline\">$a q$</span>",
+        );
+        assert_eq!(
+            render("[[$ [[div_]]\n[[div_]]\nq\n[[/div]]\n[[/div]] $]]"),
+            "<span class=\"math-inline\">$q$</span>",
+        );
+        assert_eq!(
+            render("[[$ [[div_]]\n\n[[/div]] $]]"),
+            "<span class=\"math-inline\">$$</span>",
+        );
+        assert_eq!(
+            render("[[$ [[div_]]\n[!--c--]\nq\n[[/div]] $]]"),
+            "<span class=\"math-inline\">$q$</span>",
+        );
+        assert_eq!(
+            render("[[$ [[div_]]\na\n\nb\n[[/div]] $]]"),
+            "[[$\n<div>ab</div>\n$]]",
+        );
+        assert_eq!(
+            render("[[$ [[div_]]\n[[div]]\nf\n[[/div]]\n[[/div]] $]]"),
+            "[[$\n<div><div><p>f</p></div></div>\n$]]",
+        );
+        assert_eq!(
+            render("[[$ [[div]]\nq\n[[/div_]] $]]"),
+            "<p><span class=\"math-inline\">$$</span></p>",
+        );
+        assert_eq!(
+            render("[[$ [[div_]]q[[/div]] $]]"),
+            "<p><span class=\"math-inline\">$[[div_]]q[[/div]]$</span></p>",
+        );
+        assert_eq!(
+            render("[[$ [[ div_]]\nq\n[[/div]] $]]"),
+            "<p><span class=\"math-inline\">$$</span></p>",
+        );
+        assert_eq!(
+            render("[[$ [[div\n_]] $]]"),
+            "<p><span class=\"math-inline\">$$</span></p>",
+        );
+        assert_eq!(
+            render("[[$ [[div_]]\nq $]]"),
+            "<p><span class=\"math-inline\">$$</span></p>",
+        );
+        assert_eq!(
+            render("[[$ [[div_]]\n[!--x\n[[/div]] $]]"),
+            "<span class=\"math-inline\">$[!--x$</span>",
         );
     }
 }

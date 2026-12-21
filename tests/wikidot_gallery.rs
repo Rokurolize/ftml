@@ -718,3 +718,36 @@ fn wikidot_explicit_gallery_renders_gallery_box() {
         output.body
     );
 }
+
+#[test]
+fn refcorr370_gallery_token_placeholders_and_bracketed_urls() {
+    let source = concat!(
+        "[[gallery size=\"small\"]]\n",
+        ": [[span]]x[[/span]]\n",
+        ": [[size 90%]]pic.png[[/size]] alt=\"p\" link=\"page-a\"\n",
+        ": https://example.com/[[size 100%]]a[[/size]].png\n",
+        ": https://example.com/[# b].png\n",
+        ": [https://example.com/u.png]\n",
+        ": *[https://example.com/v.png]\n",
+        ": pic.png link=\"@@x@@\"\n",
+        ": @<x>@.png\n",
+        ": ``x``.png\n",
+        ": [[date 1000]].png\n",
+        ": [[a href=\"#x\"]]g[[/a]].png\n",
+        ": [[span class=\"a\"]]x[[/span]] alt=\"q\"\n",
+        ": \"quoted.png\" alt=\"r\"\n",
+        ": [[size 90%]]x[[/size]] caption\n",
+        ": [[b]]x\n",
+        ": [[span]]x\n",
+        "[[/gallery]]",
+    );
+    let output = render(source);
+    let body = &output.body;
+    assert!(body.contains("<a href=\"\" class=\"with-lb\"><img src=\"\" alt=\"\" class=\"gallery-image-size-small\" /></a>"), "{body}");
+    assert!(body.contains("<a href=\"page-a\" class=\"with-lb\"><img src=\"\" alt=\"p\" class=\"gallery-image-size-small\" /></a>"), "{body}");
+    assert!(body.contains("<a href=\"https://example.com/[#\" class=\"with-lb\"><img src=\"https://example.com/[#\" alt=\"\" class=\"gallery-image-size-small\" /></a>"), "{body}");
+    assert!(body.contains("<a href=\"[https://example.com/u.png]\" class=\"with-lb\"><img src=\"[https://example.com/u.png]\" alt=\"\" class=\"gallery-image-size-small\" /></a>"), "{body}");
+    assert!(body.contains("<a href=\"[https://example.com/v.png]\" target=\"_blank\"><img src=\"[https://example.com/v.png]\" alt=\"\" class=\"gallery-image-size-small\" /></a>"), "{body}");
+    assert!(body.contains("<a href=\"\" class=\"with-lb\"><img src=\"\" alt=\"q\" class=\"gallery-image-size-small\" /></a>"), "{body}");
+    assert!(body.contains("[[span]]x"), "{body}");
+}

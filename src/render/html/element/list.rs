@@ -151,11 +151,13 @@ pub fn render_list(
                         let mut prev_was_aligned_image = false;
                         let mut prev_was_paragraph = false;
                         let mut prev_was_break = false;
+                        let mut prev_was_nested_list = false;
                         while index < elements.len() {
                             if ctx.layout().legacy()
                                 && render_scope_math_pair(ctx, elements, index)
                             {
                                 prev_was_break = false;
+                                prev_was_nested_list = false;
                                 index += 2;
                                 continue;
                             }
@@ -179,7 +181,7 @@ pub fn render_list(
                                 break;
                             }
                             if ctx.layout().legacy()
-                                && prev_was_break
+                                && (prev_was_break || prev_was_nested_list)
                                 && let Element::Text(text) = element
                             {
                                 let trimmed = text.trim_start_matches([' ', '\t']);
@@ -191,6 +193,7 @@ pub fn render_list(
                                 prev_was_aligned_image = false;
                                 prev_was_paragraph = false;
                                 prev_was_break = false;
+                                prev_was_nested_list = false;
                                 index += 1;
                                 continue;
                             }
@@ -241,6 +244,7 @@ pub fn render_list(
                                 element,
                                 Element::LineBreak | Element::LineBreaks(_)
                             );
+                            prev_was_nested_list = nested_list;
                             index += 1;
                         }
                     });

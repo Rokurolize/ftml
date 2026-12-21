@@ -546,17 +546,89 @@ pub(crate) fn parse_raw_explicit_entry(line: &str) -> Option<GalleryEntry<'_>> {
     (!seamed).then_some(entry)
 }
 
-fn split_gallery_entry_source(value: &str) -> Option<(&str, &str)> {
-    let first = *value.as_bytes().first()?;
+pub(crate) fn split_gallery_entry_source(value: &str) -> Option<(&str, &str)> {
+    let bytes = value.as_bytes();
+    let first = *bytes.first()?;
     if matches!(first, b'\'' | b'"') {
-        let end = value.as_bytes()[1..]
-            .iter()
-            .position(|byte| *byte == first)?
-            + 2;
+        let end = bytes[1..].iter().position(|byte| *byte == first)? + 2;
         return Some((&value[..end], &value[end..]));
     }
-    let end = value.find([' ', '\t']).unwrap_or(value.len());
+    let mut end = 0;
+    while end < bytes.len() {
+        if matches!(bytes[end], b' ' | b'\t') {
+            break;
+        }
+        if let Some(token_end) = wikidot_gallery_token_span_end(value, end) {
+            end = token_end;
+            continue;
+        }
+        end += value[end..].chars().next()?.len_utf8();
+    }
     (end > 0).then_some((&value[..end], &value[end..]))
+}
+
+pub(crate) fn contains_wikidot_gallery_token(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let mut idx = 0;
+    while idx < bytes.len() {
+        if wikidot_gallery_token_span_end(value, idx).is_some() {
+            return true;
+        }
+        idx += value[idx..].chars().next().map_or(1, char::len_utf8);
+    }
+    false
+}
+
+fn wikidot_gallery_token_span_end(value: &str, start: usize) -> Option<usize> {
+    let rest = &value[start..];
+    if let Some(after) = rest.strip_prefix("@@") {
+        let close = after.find("@@")?;
+        return Some(start + 2 + close + 2);
+    }
+    if let Some(after) = rest.strip_prefix("@<") {
+        let close = after.find(">@")?;
+        return Some(start + 2 + close + 2);
+    }
+    if let Some(after) = rest.strip_prefix("``") {
+        let close = after.find("``")?;
+        return Some(start + 2 + close + 2);
+    }
+    if !rest.starts_with("[[") {
+        return None;
+    }
+    let head_end = rest[2..].find("]]")? + 2;
+    let head = &rest[2..head_end];
+    let name_len = head
+        .bytes()
+        .take_while(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        .count();
+    let name = &head[..name_len];
+    let base = name.strip_suffix('_').unwrap_or(name);
+    if base.eq_ignore_ascii_case("date")
+        || base.eq_ignore_ascii_case("#")
+        || base.eq_ignore_ascii_case("*user")
+    {
+        return Some(start + head_end + 2);
+    }
+    let close_tag = if base.eq_ignore_ascii_case("span") {
+        "[[/span]]"
+    } else if base.eq_ignore_ascii_case("size") {
+        "[[/size]]"
+    } else if base.eq_ignore_ascii_case("a") {
+        "[[/a]]"
+    } else {
+        return None;
+    };
+    let body_start = head_end + 2;
+    let close = rest[body_start..].to_ascii_lowercase().find(close_tag)?;
+    Some(start + body_start + close + close_tag.len())
+}
+
+fn is_wikidot_blocked_gallery_scheme(value: &str) -> bool {
+    let probe = value.trim_start().to_ascii_lowercase();
+    probe.starts_with("javascript:")
+        || probe.starts_with("vbscript:")
+        || probe.starts_with("data:")
 }
 
 fn classify_gallery_entry_source(source: &str) -> GalleryEntrySource<'_> {
@@ -568,18 +640,11 @@ fn classify_gallery_entry_source(source: &str) -> GalleryEntrySource<'_> {
         .filter(|quote| source.as_bytes().last() == Some(quote))
         .and_then(|_| source.get(1..source.len().saturating_sub(1)))
         .unwrap_or(source);
-    if unquoted
-        .get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
-        || unquoted
-            .get(..8)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
-    {
+    if is_wikidot_blocked_gallery_scheme(unquoted) {
+        GalleryEntrySource::Inert(Cow::Borrowed(source))
+    } else if unquoted.contains("://") {
         GalleryEntrySource::HttpUrl(Cow::Borrowed(source))
-    } else if crate::url::dangerous_scheme(unquoted)
-        || unquoted.split_once(':').is_some()
-        || unquoted.starts_with("//")
-    {
+    } else if unquoted.split_once(':').is_some() || unquoted.starts_with("//") {
         GalleryEntrySource::Inert(Cow::Borrowed(source))
     } else {
         GalleryEntrySource::File(Cow::Borrowed(source))

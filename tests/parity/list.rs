@@ -4848,3 +4848,23 @@ fn wikidot_email_placeholder_counter_tableadv_and_expl_lists() {
         "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>",
     );
 }
+
+#[test]
+fn refcorr369_nested_list_trims_following_leading_space() {
+    assert_eq!(
+        render_wikidot(
+            "[[ul_]]\n[[li]]: a\n[[ul]][[li]]b[[/li]][[/ul]] : d[[/li]]\n[[/ul]]"
+        ),
+        "<ul>\n<li>: a<br />\n\n<ul>\n<li>b</li>\n</ul>\n: d</li>\n</ul>",
+    );
+    assert_eq!(
+        render_wikidot("[[ul]]\n[[li]]a\n[[ul]][[li]]b[[/li]][[/ul]]  d[[/li]]\n[[/ul]]"),
+        "<ul>\n<li>a<br />\n\n<ul>\n<li>b</li>\n</ul>\nd</li>\n</ul><br />\n",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul_]]\n[[li]]a\n[[ul]][[li]]b[[/li]][[/ul]]   [[/li]]\n[[/ul]]"
+        ),
+        "<ul>\n<li>a<br />\n\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>",
+    );
+}

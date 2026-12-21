@@ -722,6 +722,7 @@ const ORIG_SCOPED_OPEN: usize = usize::MAX - 5;
 const ORIG_SCOPED_CLOSE: usize = usize::MAX - 6;
 const ORIG_ANCHOR_NL: usize = usize::MAX - 7;
 const ORIG_SCORED_ANCHOR_END: usize = usize::MAX - 8;
+const ORIG_TABLEADV_BOUNDARY: usize = usize::MAX - 9;
 const FLAG_PROT: u8 = 1;
 const FLAG_COMMENT: u8 = 2;
 const FLAG_BIB: u8 = 4;
@@ -733,6 +734,7 @@ struct BlockRewrite {
     source: String,
     orig_to_new: Vec<usize>,
     boundary_offsets: Vec<usize>,
+    tableadv_boundary_offsets: Vec<usize>,
     scored_div_starts: Vec<usize>,
     scored_div_ends: Vec<usize>,
     scoped_block_starts: Vec<usize>,
@@ -802,6 +804,10 @@ impl RewriteBuf {
 
     fn push_boundary(&mut self) {
         self.push_synthetic('\x02', ORIG_BOUNDARY, true);
+    }
+
+    fn push_tableadv_boundary(&mut self) {
+        self.push_synthetic('\x02', ORIG_TABLEADV_BOUNDARY, true);
     }
 
     fn push_scoped_open(&mut self) {
@@ -3704,7 +3710,7 @@ fn tableadv_rewrite_cells(
             match_start -= 1;
         }
         out.push_slice(buf, last, match_start);
-        out.push_boundary();
+        out.push_tableadv_boundary();
         if find_bytes(&bytes[open_end..close_start], b"\n\n").is_some() {
             out.push_newlines(2);
             out.push_slice(buf, open_end, close_start);
@@ -3713,7 +3719,7 @@ fn tableadv_rewrite_cells(
             let (lo, hi) = trim_php_ws(bytes, open_end, close_start);
             out.push_slice(buf, lo, hi);
         }
-        out.push_boundary();
+        out.push_tableadv_boundary();
         total += 2;
         last = close_end;
         pos = close_end;
@@ -3776,9 +3782,9 @@ fn tableadv_rewrite_rows(buf: &RewriteBuf) -> (RewriteBuf, usize) {
         let (cells_lo, cells_hi) = trim_php_ws(bytes, cell_start, row_close_start);
         let (cells_buf, cells_total) = tableadv_rewrite_cells(buf, cells_lo, cells_hi);
         out.push_slice(buf, last, match_start);
-        out.push_boundary();
+        out.push_tableadv_boundary();
         out.push_slice(&cells_buf, 0, cells_buf.cur.len());
-        out.push_boundary();
+        out.push_tableadv_boundary();
         total += 2 + cells_total;
         last = row_close_end;
         pos = row_close_end;
@@ -3826,9 +3832,9 @@ fn tableadv_rewrite_tables(
         } else if cand > start {
             out.push_newlines(2);
         }
-        out.push_boundary();
+        out.push_tableadv_boundary();
         out.push_slice(&rows, 0, rows.cur.len());
-        out.push_boundary();
+        out.push_tableadv_boundary();
         if inside {
             out.push_newlines(2);
         } else if close_end < end && bytes[close_end] == b'\n' {
@@ -3844,12 +3850,90 @@ fn tableadv_rewrite_tables(
     (out, total)
 }
 
+fn tableadv_protect_deflist_breaks(buf: &mut RewriteBuf) {
+    let bytes = buf.cur.as_bytes();
+    let end = bytes.len();
+    let mut protect = Vec::new();
+    let mut pos = 0usize;
+    while pos < end {
+        let Some(rel) = find_bytes(&bytes[pos..end], b"\n") else {
+            break;
+        };
+        let line_start = pos + rel + 1;
+        let line_end =
+            find_bytes(&bytes[line_start..end], b"\n").map_or(end, |r| line_start + r);
+        pos = line_end;
+        if (buf.flags[line_start - 1] & FLAG_PROT) != 0 {
+            continue;
+        }
+        let mut p = line_start;
+        while p < line_end && bytes[p] == b' ' {
+            p += 1;
+        }
+        let q = p;
+        while p < line_end && bytes[p] == b'>' {
+            p += 1;
+        }
+        if p > q && p < line_end && bytes[p] == b' ' {
+            p += 1;
+        }
+        if !bytes[p..line_end].starts_with(b": ") {
+            continue;
+        }
+        let li_line = &bytes[line_start..line_end];
+        if !li_line
+            .last_chunk::<7>()
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(b"[[/li]]"))
+        {
+            continue;
+        }
+        let after_li = line_end + 1;
+        if after_li >= end {
+            continue;
+        }
+        let close_end =
+            find_bytes(&bytes[after_li..end], b"\n").map_or(end, |r| after_li + r);
+        let close_line = &bytes[after_li..close_end];
+        if !close_line.eq_ignore_ascii_case(b"[[/ul]]")
+            && !close_line.eq_ignore_ascii_case(b"[[/ol]]")
+        {
+            continue;
+        }
+        let tail_start = (close_end + 1).min(end);
+        let tail_end =
+            find_bytes(&bytes[tail_start..end], b"\n").map_or(end, |r| tail_start + r);
+        if tail_end >= end {
+            continue;
+        }
+        let tail = &bytes[tail_start..tail_end];
+        if find_ascii_ci(tail, b"[[/cell]]").is_none()
+            && find_ascii_ci(tail, b"[[/hcell]]").is_none()
+        {
+            continue;
+        }
+        let mut next = tail_end + 1;
+        while next < end && is_php_ws(bytes[next]) {
+            next += 1;
+        }
+        if next + 8 <= end && bytes[next..next + 8].eq_ignore_ascii_case(b"[[/row]]")
+            || next + 10 <= end
+                && bytes[next..next + 10].eq_ignore_ascii_case(b"[[/table]]")
+        {
+            protect.push(next);
+        }
+    }
+    for idx in protect {
+        buf.flags[idx] |= FLAG_PROT;
+    }
+}
+
 fn rewrite_tableadv(buf: &mut RewriteBuf) -> usize {
     if find_ascii_ci(buf.cur.as_bytes(), b"[[table").is_none()
         || find_ascii_ci(buf.cur.as_bytes(), b"[[/table]]").is_none()
     {
         return 0;
     }
+    tableadv_protect_deflist_breaks(buf);
     let (out, total) = tableadv_rewrite_tables(buf, 0, buf.cur.len(), false);
     if total == 0 {
         return 0;
@@ -4249,6 +4333,7 @@ struct WikidotTokenNumbering<'t> {
     block_interior: Vec<bool>,
     block_boundary: Vec<bool>,
     skip_para_boundary: Vec<bool>,
+    skip_tableadv_boundary: Vec<bool>,
     block_newline: Vec<bool>,
     block_para: Vec<bool>,
     scored_anchor_end: Vec<bool>,
@@ -4297,6 +4382,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             block_interior: vec![false; tokens.len()],
             block_boundary: vec![false; tokens.len()],
             skip_para_boundary: vec![false; tokens.len()],
+            skip_tableadv_boundary: vec![false; tokens.len()],
             block_newline: vec![false; tokens.len()],
             block_para: vec![false; tokens.len()],
             scored_anchor_end: vec![false; tokens.len()],
@@ -4669,6 +4755,14 @@ impl<'t> WikidotTokenNumbering<'t> {
                 if rewritten.boundary_offsets.binary_search(&start).is_ok() {
                     self.skip_para_boundary[idx] = true;
                     self.block_interior[idx] = true;
+                } else if rewritten
+                    .tableadv_boundary_offsets
+                    .binary_search(&start)
+                    .is_ok()
+                {
+                    self.skip_para_boundary[idx] = true;
+                    self.skip_tableadv_boundary[idx] = true;
+                    self.block_interior[idx] = true;
                 } else if rewritten.scoped_block_starts.binary_search(&start).is_ok() {
                     self.skip_para_boundary[idx] = true;
                     self.block_interior[idx] = true;
@@ -4826,6 +4920,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         }
         let mut orig_to_new = vec![usize::MAX; self.source.len() + 1];
         let mut boundary_offsets = Vec::new();
+        let mut tableadv_boundary_offsets = Vec::new();
         let mut scored_div_starts = Vec::new();
         let mut scored_div_ends = Vec::new();
         let mut scoped_block_starts = Vec::new();
@@ -4838,6 +4933,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         {
             match orig_idx {
                 ORIG_BOUNDARY => boundary_offsets.push(new_idx),
+                ORIG_TABLEADV_BOUNDARY => tableadv_boundary_offsets.push(new_idx),
                 ORIG_SCORED_DIV_START => scored_div_starts.push(new_idx),
                 ORIG_SCORED_DIV_END => scored_div_ends.push(new_idx),
                 ORIG_SCOPED_OPEN => scoped_block_starts.push(new_idx),
@@ -4859,6 +4955,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             source: buf.cur,
             orig_to_new,
             boundary_offsets,
+            tableadv_boundary_offsets,
             scored_div_starts,
             scored_div_ends,
             scoped_block_starts,
@@ -4879,31 +4976,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             return;
         }
         let lines = self.numbering_lines();
-        let (regions, block_ranges) = self.list_explicit_regions();
-        let has_non_inline_block =
-            block_ranges.iter().any(|(name, _, _)| {
-                !matches!(
-                    name.as_str(),
-                    "a" | "span"
-                        | "size"
-                        | "eref"
-                        | "color"
-                        | "div"
-                        | "note"
-                        | "collapsible"
-                        | "bibliography"
-                )
-            }) || self.tokens.iter().enumerate().any(|(i, token)| {
-                !self.deleted[i]
-                    && !self.block_interior[i]
-                    && !self.raw_span_contains(token.span.start)
-                    && token.token == Token::LeftBlock
-                    && wikidot_block_delimiter_parts(self.tokens, i, self.source)
-                        .is_none()
-            });
-        if has_non_inline_block {
-            return;
-        }
+        let (regions, _block_ranges) = self.list_explicit_regions();
         for r in 1..lines.len() {
             let row_start = self.tokens[lines[r].start].span.start;
             if WikidotListRowTail::at_row(self.source, row_start).is_some() {
@@ -4934,15 +5007,6 @@ impl<'t> WikidotTokenNumbering<'t> {
             let mut regions = regions;
             for region in &mut regions {
                 region.modeled = !region.in_block && region.end != usize::MAX;
-            }
-            let scored_children: Vec<bool> = regions
-                .iter()
-                .map(|r| r.children.iter().any(|&child| regions[child].scored))
-                .collect();
-            for (region, scored) in regions.iter_mut().zip(scored_children) {
-                if scored {
-                    region.modeled = false;
-                }
             }
             for a in 0..regions.len() {
                 if regions[a].modeled || regions[a].end == usize::MAX {
@@ -5480,8 +5544,11 @@ impl<'t> WikidotTokenNumbering<'t> {
                                     upper,
                                     scored: delim.scored,
                                     in_block: blocks.iter().any(|(name, scored, _)| {
-                                        *scored
-                                            || !matches!(name.as_str(), "span" | "size")
+                                        !matches!(
+                                            name.as_str(),
+                                            "table" | "row" | "cell" | "hcell" | "hidden"
+                                        ) && (*scored
+                                            || !matches!(name.as_str(), "span" | "size"))
                                     }),
                                     modeled: false,
                                     parent,
@@ -5572,7 +5639,27 @@ impl<'t> WikidotTokenNumbering<'t> {
                                     });
                                     i = delim.end + 1;
                                 }
-                                _ => {}
+                                _ => {
+                                    if !delim.scored
+                                        && let Some(pos) =
+                                            stack.iter().rposition(|frame| {
+                                                matches!(frame, ListFrame::Item { .. })
+                                            })
+                                        && let ListFrame::Item {
+                                            opener_start,
+                                            opener_end,
+                                            region,
+                                        } = stack.remove(pos)
+                                    {
+                                        regions[region].items.push(ListRegionItem {
+                                            opener_start,
+                                            opener_end,
+                                            closer_start: idx,
+                                            closer_end: delim.end,
+                                        });
+                                        i = delim.end + 1;
+                                    }
+                                }
                             }
                         } else if delim.name == "ul" || delim.name == "ol" {
                             if !delim.scored {
@@ -5621,15 +5708,31 @@ impl<'t> WikidotTokenNumbering<'t> {
     }
 
     fn list_finalize_region(&mut self, region: &ListRegion, regions: &[ListRegion]) {
-        if region.scored && region.parent.is_none() {
+        if region.scored {
             let j = (0..region.start)
                 .rev()
-                .find(|&j| !self.deleted[j] && !self.block_interior[j])
+                .find(|&j| {
+                    (!self.deleted[j] && !self.block_interior[j])
+                        || self.skip_para_boundary[j]
+                        || self.no_para_event[j] != 0
+                })
                 .unwrap_or(0);
-            let mark = matches!(
-                self.tokens[j].token,
-                Token::LineBreak | Token::ParagraphBreak
-            );
+            let skip_tableadv_para = self.tokens[j].token == Token::ParagraphBreak
+                && (0..j)
+                    .rev()
+                    .find(|&k| {
+                        !self.deleted[k] && self.tokens[k].token != Token::Whitespace
+                    })
+                    .is_some_and(|k| {
+                        self.skip_tableadv_boundary[k] && self.no_para_event[k] == 0
+                    });
+            let mark = !skip_tableadv_para
+                && !self.skip_para_boundary[j]
+                && self.no_para_event[j] == 0
+                && matches!(
+                    self.tokens[j].token,
+                    Token::LineBreak | Token::ParagraphBreak
+                );
             self.break_dead[j] = self.break_dead[j] || mark;
         }
         self.in_explicit[region.start..=region.end].fill(true);
@@ -5672,16 +5775,30 @@ impl<'t> WikidotTokenNumbering<'t> {
             covered.push((regions[child].start, regions[child].end));
         }
 
+        let has_children = !region.items.is_empty()
+            || !region.pseudo_items.is_empty()
+            || !region.children.is_empty();
         let mut k = region.opener_end + 1;
         while k < region.closer_start {
             if covered.iter().any(|&(s, e)| k >= s && k <= e) {
                 k += 1;
                 continue;
             }
-            if matches!(
-                self.tokens[k].token,
-                Token::LineBreak | Token::ParagraphBreak
-            ) {
+            let after_scoped_close = k > 0
+                && (self.no_para_event[k - 1] == 2 || self.skip_para_boundary[k - 1]);
+            let trailing_para = self.tokens[k].token == Token::ParagraphBreak
+                && (k + 1..region.closer_start).all(|m| {
+                    self.deleted[m]
+                        || matches!(
+                            self.tokens[m].token,
+                            Token::LineBreak | Token::ParagraphBreak | Token::Whitespace
+                        )
+                });
+            if !after_scoped_close
+                && (self.tokens[k].token == Token::LineBreak
+                    || ((has_children || trailing_para)
+                        && self.tokens[k].token == Token::ParagraphBreak))
+            {
                 self.break_dead[k] = true;
             }
             k += 1;
@@ -5702,9 +5819,11 @@ impl<'t> WikidotTokenNumbering<'t> {
         let mut run: Vec<usize> = Vec::new();
         let mut newlines = 0usize;
         let mut block_stop_is_skip = false;
+        let mut block_stop_is_tableadv = false;
         while j < tokens.len() {
             if self.skip_para_boundary[j] || self.no_para_event[j] != 0 {
                 block_stop_is_skip = self.skip_para_boundary[j];
+                block_stop_is_tableadv = self.skip_tableadv_boundary[j];
                 break;
             }
             let token = tokens[j].token;
@@ -5728,10 +5847,11 @@ impl<'t> WikidotTokenNumbering<'t> {
             self.list_eof_trail |= !scored;
             run.iter().for_each(|&b| self.break_dead[b] = true);
         } else {
-            let dead_all =
-                newlines == 1 || (scored && (newlines == 2 || block_stop_is_skip));
+            let tableadv_stop = block_stop_is_tableadv && newlines >= 2;
+            let dead_all = newlines == 1
+                || (scored && !tableadv_stop && (newlines == 2 || block_stop_is_skip));
             let trail_single = newlines == 2 && !scored;
-            let boundary = newlines >= 3 && !dead_all;
+            let boundary = (newlines >= 3 && !dead_all) || tableadv_stop;
             if let Some(&first) = run.first() {
                 self.break_trail_single[first] |= trail_single;
                 self.break_boundary[first] |= boundary;
@@ -5871,9 +5991,26 @@ impl<'t> WikidotTokenNumbering<'t> {
                     let next = (k + 1..self.tokens.len()).find(|&n| {
                         !self.deleted[n] && self.tokens[n].token != Token::Whitespace
                     });
-                    if next.is_some_and(|n| is_table_column_token(self.tokens[n].token)) {
-                        self.break_dead[k] = true;
-                        break;
+                    if let Some(n) = next {
+                        if is_table_column_token(self.tokens[n].token) {
+                            self.break_dead[k] = true;
+                            break;
+                        }
+                        if self.tokens[n].token == Token::LeftBlockEnd
+                            && let Some(d) =
+                                wikidot_block_delimiter_parts(self.tokens, n, self.source)
+                            && matches!(d.name.as_str(), "ul" | "ol")
+                            && let Some(b) = (d.end + 1..self.tokens.len()).find(|&m| {
+                                !self.deleted[m]
+                                    && self.tokens[m].token != Token::Whitespace
+                            })
+                            && matches!(
+                                self.tokens[b].token,
+                                Token::LineBreak | Token::ParagraphBreak
+                            )
+                        {
+                            self.break_trail_single[b] = false;
+                        }
                     }
                     self.break_boundary[k] = true;
                     self.break_trail_single[k] = false;
@@ -6060,7 +6197,6 @@ impl<'t> WikidotTokenNumbering<'t> {
             if let Some(start) = active_start
                 && line_end > start
                 && !self.raw_span_contains(tokens[start].span.start)
-                && !self.in_explicit[start]
                 && !self.native_interior[start]
                 && !self.quote_interior[start]
             {
@@ -6075,17 +6211,19 @@ impl<'t> WikidotTokenNumbering<'t> {
                     self.pre_list_block_total += 2;
                     self.block_boundary[start] = true;
                     self.block_interior[start..line_end].fill(true);
-                    if start > 0
-                        && tokens[start - 1].token == Token::LineBreak
-                        && self.break_dead[start - 1]
-                        && let Some(prev) = (0..start - 1).rev().find(|&k| {
-                            !self.deleted[k] && tokens[k].token != Token::Whitespace
-                        })
-                        && self.unscored_list_end[prev]
-                        && !self.break_trail_single[start - 1]
-                    {
-                        self.break_dead[start - 1] = false;
-                        self.break_trail_single[start - 1] = true;
+                    if start > 0 && tokens[start - 1].token == Token::LineBreak {
+                        if self.in_explicit[start] {
+                            self.break_dead[start - 1] = true;
+                        } else if self.break_dead[start - 1]
+                            && let Some(prev) = (0..start - 1).rev().find(|&k| {
+                                !self.deleted[k] && tokens[k].token != Token::Whitespace
+                            })
+                            && self.unscored_list_end[prev]
+                            && !self.break_trail_single[start - 1]
+                        {
+                            self.break_dead[start - 1] = false;
+                            self.break_trail_single[start - 1] = true;
+                        }
                     }
                 }
             }
@@ -6213,6 +6351,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         lines: &[NumberingLine],
         regions: &[ListRegion],
         region: &ListRegion,
+        single_line: bool,
     ) {
         for line in lines {
             if line.end <= region.end {
@@ -6243,6 +6382,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             }
             if (from..line.end).any(|t| {
                 self.no_para_event[t] != 0
+                    || self.skip_para_boundary[t]
                     || wikidot_block_delimiter_parts(self.tokens, t, self.source)
                         .is_some_and(|d| d.name == "footnote")
             }) {
@@ -6252,7 +6392,8 @@ impl<'t> WikidotTokenNumbering<'t> {
             let content_end = line.break_idx.unwrap_or(line.end);
             match line.break_idx {
                 Some(b)
-                    if self.tokens[b].token == Token::ParagraphBreak
+                    if (self.tokens[b].token == Token::ParagraphBreak
+                        || (single_line && self.tokens[b].token == Token::LineBreak))
                         && line.start >= region.end
                         && (from..content_end).any(|t| !self.explicit_delim[t]) =>
                 {
@@ -6359,7 +6500,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                 false,
                 None,
             ) {
-                self.mark_trail_block(lines, regions, region);
+                self.mark_trail_block(lines, regions, region, false);
             }
             for item in &region.items {
                 let item_lines: Vec<usize> = lines
@@ -6370,14 +6511,62 @@ impl<'t> WikidotTokenNumbering<'t> {
                     })
                     .map(|(n, _)| n)
                     .collect();
-                if self.charge_explicit_item_quotes_and_deflists(
+                match self.charge_explicit_item_quotes_and_deflists(
                     lines,
                     regions,
                     region,
                     item,
                     &item_lines,
                 ) {
-                    self.mark_trail_block(lines, regions, region);
+                    1 => self.mark_trail_block(lines, regions, region, false),
+                    2 => {
+                        let next_break = (region.end + 1..self.tokens.len()).find(|&k| {
+                            !self.deleted[k] && self.tokens[k].token != Token::Whitespace
+                        });
+                        if !region.scored
+                            && let Some(b) = next_break
+                            && self.tokens[b].token == Token::ParagraphBreak
+                        {
+                            self.break_trail_single[b] = false;
+                        } else if let Some(first_line) = lines.iter().find(|line| {
+                            line.start > region.end
+                                && !self.numbering_line_text(line).trim().is_empty()
+                        }) && first_line
+                            .break_idx
+                            .is_some_and(|b| self.tokens[b].token == Token::LineBreak)
+                        {
+                        } else {
+                            self.mark_trail_block(lines, regions, region, true);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(last_item) = region.items.last()
+                && region.end != usize::MAX
+                && let Some(item_line) = lines.iter().find(|line| {
+                    line.start <= last_item.closer_start
+                        && last_item.closer_start < line.end
+                })
+                && {
+                    let expanded = self.numbering_line_text_masked_expanded(item_line);
+                    quoted_deflist_content(&expanded)
+                        .is_some_and(|(c, blank)| !blank && c.starts_with(": "))
+                        || expanded.trim_start().starts_with(": ")
+                }
+                && let Some(rp) = lines
+                    .iter()
+                    .position(|l| l.start <= region.end && region.end < l.end)
+                && let Some(next_nl) = lines[rp + 1..]
+                    .iter()
+                    .find(|line| !self.numbering_line_text(line).trim().is_empty())
+                && lines[rp + 1].start == next_nl.start
+                && let Some(b) = next_nl.break_idx
+                && self.tokens[b].token == Token::LineBreak
+            {
+                let tail = self.numbering_line_text(next_nl).to_ascii_lowercase();
+                if tail.contains("[[/cell]]") || tail.contains("[[/hcell]]") {
+                    self.break_dead[b] = true;
                 }
             }
             for item in &region.pseudo_items {
@@ -6462,7 +6651,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         region: &ListRegion,
         item: &ListRegionItem,
         item_lines: &[usize],
-    ) -> bool {
+    ) -> u8 {
         let is_child_covered = |line: &NumberingLine| {
             region.children.iter().any(|&child| {
                 line.start >= regions[child].start && line.start <= regions[child].end
@@ -6668,19 +6857,37 @@ impl<'t> WikidotTokenNumbering<'t> {
                 .break_idx
                 .is_some_and(|b| self.tokens[b].token == Token::ParagraphBreak);
             let outer_bare_list = self.list_is_outer_bare(region);
+            let bare_for_quote = outer_bare_list
+                || (!region.in_block
+                    && region.parent.is_none()
+                    && (0..region.start)
+                        .rev()
+                        .find(|&k| self.no_para_event[k] != 0)
+                        .is_none_or(|k| self.no_para_event[k] == 2)
+                    && (0..region.start)
+                        .rev()
+                        .take_while(|&k| self.tokens[k].token != Token::ParagraphBreak)
+                        .all(|k| {
+                            !self.skip_para_boundary[k] || self.skip_tableadv_boundary[k]
+                        }));
             match prev_depth {
                 None => {
                     opens += depth;
                     quote_from_lead = first_non_empty == Some(idx);
-                    if !is_deflist
-                        && !has_table
-                        && (next_is_para_break || (outer_bare_list && !quote_from_lead))
+                    if !has_table
+                        && ((is_deflist && outer_bare_list)
+                            || (!is_deflist
+                                && (next_is_para_break
+                                    || (bare_for_quote && !quote_from_lead))))
                     {
                         self.block_boundary[line.start] = true;
                     }
                     self.break_dead[line.start - 1] = true;
                 }
                 Some(prev) => {
+                    if is_deflist && !prev_is_deflist && !has_table && outer_bare_list {
+                        self.block_boundary[line.start] = true;
+                    }
                     if depth > prev {
                         opens += depth - prev;
                     }
@@ -6719,7 +6926,6 @@ impl<'t> WikidotTokenNumbering<'t> {
         self.blockquote_total += 2 * opens;
         let ends_with_quote = self.list_is_outer_bare(region)
             && prev_depth.is_some()
-            && !prev_is_deflist
             && !prev_has_table
             && prev_break.is_none_or(|b| b >= item.closer_start)
             && region
@@ -6730,7 +6936,13 @@ impl<'t> WikidotTokenNumbering<'t> {
                 ..self.tokens[region.closer_start].span.start]
                 .trim()
                 .is_empty();
-        saw_raw_deflist || ends_with_quote
+        if ends_with_quote && prev_is_deflist {
+            2
+        } else if saw_raw_deflist || ends_with_quote {
+            1
+        } else {
+            0
+        }
     }
 
     fn charge_quote_run(
@@ -7044,6 +7256,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         let mut newline_count = 0usize;
         let mut math_count = 0usize;
         let mut run_list_events = 0usize;
+        let mut last_list_event = 0u8;
         let mut ranks = Vec::with_capacity(placeholders.len());
         let mut target_idx = 0usize;
         let push_newline_ranks =
@@ -7156,15 +7369,38 @@ impl<'t> WikidotTokenNumbering<'t> {
                                     })
                         })
                     });
+                let mut clear_dn_line = false;
                 if !in_scored_span_with_tail {
-                    skip_current_para = true;
+                    if self.skip_tableadv_boundary[i]
+                        && run_list_events > 0
+                        && last_list_event == 1
+                        && !had_content_in_para
+                        && !skip_current_para
+                    {
+                        paragraph_blocks += 1;
+                    }
+                    clear_dn_line = self.no_para_event[i] == 2
+                        && self.in_explicit[i]
+                        && i > 0
+                        && tokens[i - 1].token == Token::ParagraphBreak
+                        && tokens
+                            .get(i + 1)
+                            .is_some_and(|t| t.token == Token::LineBreak)
+                        && tokens.get(i + 2).is_some_and(|t| {
+                            t.token == Token::LeftBlockEnd
+                                && wikidot_block_delimiter_parts(tokens, i + 2, source)
+                                    .is_some_and(|d| {
+                                        matches!(d.name.as_str(), "span" | "size")
+                                    })
+                        });
+                    skip_current_para = !clear_dn_line;
                     had_content_in_para = false;
                     block_first_content = None;
                     block_outside_pair = false;
                     run_list_events = 0;
                 }
                 apply_no_para_event(&mut no_para_stack, self.no_para_event[i]);
-                had_content_on_line = true;
+                had_content_on_line = !clear_dn_line;
                 in_simple_table = false;
                 on_simple_table_line = false;
                 i += 1;
@@ -7193,8 +7429,16 @@ impl<'t> WikidotTokenNumbering<'t> {
                         && !(block_first_content.is_some_and(|f| self.item_content[f])
                             && self.item_content[block_last_content]
                             && !(self.item_content[i]
-                                && self.quote_interior[i]
-                                && token.token == Token::Quote))
+                                && ((self.quote_interior[i]
+                                    && token.token == Token::Quote)
+                                    || token.token == Token::Heading)))
+                        && !(token.token == Token::Colon
+                            && self.in_explicit[i]
+                            && self.item_content[i]
+                            && self.item_content[block_last_content]
+                            && (i..tokens.len())
+                                .take_while(|&k| !self.explicit_delim[k])
+                                .any(|k| tokens[k].token == Token::ParagraphBreak))
                         && !contains_region;
                     paragraph_blocks += usize::from(counts);
                 }
@@ -7435,6 +7679,58 @@ impl<'t> WikidotTokenNumbering<'t> {
             if raw_state == 0 && self.explicit_delim[i] {
                 if self.list_event[i] != 0 {
                     run_list_events += 1;
+                    last_list_event = self.list_event[i];
+                    if self.list_event[i] == 1
+                        && skip_current_para
+                        && (0..i)
+                            .rev()
+                            .find(|&k| {
+                                self.skip_para_boundary[k] || self.no_para_event[k] != 0
+                            })
+                            .is_some_and(|k| self.skip_tableadv_boundary[k])
+                        && (i + 1..tokens.len())
+                            .take_while(|&k| !self.skip_para_boundary[k])
+                            .any(|k| {
+                                self.quote_interior[k] && tokens[k].token == Token::Quote
+                            })
+                    {
+                        skip_current_para = false;
+                    }
+                    if self.list_event[i] == 2
+                        && !had_content_in_para
+                        && (0..i)
+                            .rev()
+                            .find(|&k| {
+                                !self.deleted[k]
+                                    && !self.explicit_delim[k]
+                                    && !matches!(
+                                        self.tokens[k].token,
+                                        Token::LineBreak
+                                            | Token::ParagraphBreak
+                                            | Token::Whitespace
+                                    )
+                            })
+                            .is_some_and(|k| self.native_interior[k])
+                        && (i + 1..tokens.len())
+                            .find(|&k| {
+                                !self.deleted[k]
+                                    && !self.explicit_delim[k]
+                                    && tokens[k].token != Token::Whitespace
+                            })
+                            .is_some_and(|k| {
+                                tokens[k].token == Token::ParagraphBreak
+                                    && (k + 1..tokens.len())
+                                        .find(|&m| {
+                                            !self.deleted[m]
+                                                && tokens[m].token != Token::Whitespace
+                                        })
+                                        .is_some_and(|m| self.no_para_event[m] == 2)
+                            })
+                    {
+                        had_content_in_para = true;
+                        block_first_content.get_or_insert(i);
+                        block_last_content = i;
+                    }
                 }
                 i += 1;
                 continue;
@@ -13235,5 +13531,26 @@ mod tests {
         let mut p1 = super::RewriteBuf::new(p1_src, vec![0; p1_src.len()]);
         let (_, changed) = super::rewrite_anchorlink(&mut p1);
         assert!(changed);
+    }
+
+    #[test]
+    fn tableadv_protect_deflist_breaks_edges() {
+        for src in [
+            "no-newline",
+            "x\n: k : v\n[[/ul]]",
+            "x\n: k : v[[/li]]",
+            "x\n: k : v[[/li]]\n[[/div]]\n[[/cell]]\n[[/table]]",
+            "x\n: k : v[[/li]]\n[[/ul]]\n",
+            "x\n: k : v[[/li]]\n[[/ol]]\n[[/cell]]\nplain",
+            "x\n: k : v[[/li]]\n[[/ul]]\nplain\n[[/table]]",
+            "x\n: k : v[[/li]]\n[[/ol]]\n[[/hcell]]\n  \n[[/table]]",
+        ] {
+            let mut buf = super::RewriteBuf::new(src, vec![0; src.len()]);
+            super::tableadv_protect_deflist_breaks(&mut buf);
+            if src.contains("[[/hcell]]") {
+                let tbl = buf.cur.find("[[/table]]").expect("closing table");
+                assert_ne!(buf.flags[tbl] & super::FLAG_PROT, 0);
+            }
+        }
     }
 }

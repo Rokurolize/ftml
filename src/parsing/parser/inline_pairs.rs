@@ -163,10 +163,10 @@ fn classify_block(
         return TokenClass::InlineScope(end);
     }
     let byte = tokens[index].span.start;
-    let unpaired = match tokens[index].token {
-        Token::LeftBlock => pairs.pair_at_head_byte(byte).is_none(),
-        Token::LeftBlockEnd => pairs.pair_at_closer_byte(byte).is_none(),
-        _ => false,
+    let unpaired = if tokens[index].token == Token::LeftBlock {
+        pairs.pair_at_head_byte(byte).is_none()
+    } else {
+        pairs.pair_at_closer_byte(byte).is_none()
     };
     if !inline_pairing_splits_at_paired_block(name) {
         if unpaired && name.eq_ignore_ascii_case("html") {

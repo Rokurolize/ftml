@@ -606,10 +606,7 @@ fn dash_flatten_span_close_guard_witness_does_not_panic() {
         );
     }
     let (_, html, _) = render_parts(source, Layout::Wikidot);
-    assert!(
-        html.ends_with("[[html]]--</p>"),
-        "dash before [[/span]] must not pair across the span close: {html}",
-    );
+    assert_eq!(html, "<p><em>&#8212;[[/span]]</em>[[html]]--</p>");
 }
 
 #[test]
@@ -656,6 +653,55 @@ fn truncate_strike_deep_link_atom_with_dash_pair_does_not_panic() {
                 "internal marker leaked in {layout:?} for {source:?}: html={html:?} text={text:?}",
             );
         }
+        let (_, html, _) = render_parts(source, Layout::Wikidot);
+        assert_eq!(html, expected, "{source}");
+    }
+}
+
+#[test]
+fn inline_quirks_span_close_link_html_and_rawold_match_wikidot() {
+    for (source, expected) in [
+        (
+            "[[/span]]--//--//[[html]][https://example.com a--b]x--0//",
+            "<p>[<a href=\"/span]]--//--//[[html]][https://example.com\">a--b</a>x&#8212;0//</p>",
+        ),
+        (
+            "[[span]]x[[/span]]--//--//[[html]][https://example.com a--b]x--0//",
+            "<p><span>x</span>[[html]]<a href=\"https://example.com\">a--b</a>x&#8212;0//</p>",
+        ),
+        (
+            "[[/span]]--//--//[[html]][[[a--b]]]//--",
+            "<p>[[/span]][[html]]<a href=\"/a-b\">a--b</a>//&#8212;</p>",
+        ),
+        (
+            "--//--//[[html]]//a[https://example.com b--c]d--//x--0//",
+            "<p>[[html]]<em>a<a href=\"https://example.com\">b--c</a>d</em><span style=\"text-decoration: line-through;\">x</span>0//</p>",
+        ),
+        (
+            "--//--//[[html]]//a--[https://example.com b--c]--d//x--0//",
+            "<p>[[html]]<em>a<span style=\"text-decoration: line-through;\"><a href=\"https://example.com\">b--c</a></span>d</em>x&#8212;0//</p>",
+        ),
+        ("//--//``x--``", "<p><em>&#8212;</em>x--</p>"),
+        (
+            "//--//``x'y--``",
+            "<p><span style=\"text-decoration: line-through;\">&#8216;`x&#8217;y</span>``</p>",
+        ),
+        ("//--//``a```", "<p><em>&#8212;</em>a`</p>"),
+        ("//--//````x--``", "<p><em>&#8212;</em>``x--</p>"),
+        ("//--//`````x--``", "<p><em>&#8212;</em>```x--</p>"),
+        ("//--//```x", "<p><em>&#8212;</em>```x</p>"),
+        (
+            "//--//`` ``x--``",
+            "<p><span style=\"text-decoration: line-through;\">x</span>``</p>",
+        ),
+        ("//--//``x", "<p><em>&#8212;</em>``x</p>"),
+        ("//--//``x\n\ny--``", "<p><em>&#8212;</em>x y--</p>"),
+        (
+            "//--//@@``@@x--``",
+            "<p><span style=\"text-decoration: line-through;\"><span style=\"white-space: pre-wrap;\">``</span>x</span>``</p>",
+        ),
+        ("//--//``a@@``b@@--``", "<p><em>&#8212;</em></p>"),
+    ] {
         let (_, html, _) = render_parts(source, Layout::Wikidot);
         assert_eq!(html, expected, "{source}");
     }

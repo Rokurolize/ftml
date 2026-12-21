@@ -182,23 +182,15 @@ fn parse_module_head_tail(
     bytes: &[u8],
     mut cursor: usize,
     end: usize,
-    is_654: bool,
     require_newline: bool,
     tabs_allowed_before_nl: bool,
 ) -> Option<(usize, usize)> {
-    if is_654 {
-        if !bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-            return None;
-        }
+    let sep_start = cursor;
+    while cursor < end && bytes[cursor].is_ascii_whitespace() {
         cursor += 1;
-    } else {
-        let sep_start = cursor;
-        while cursor < end && bytes[cursor].is_ascii_whitespace() {
-            cursor += 1;
-        }
-        if cursor == sep_start {
-            return None;
-        }
+    }
+    if cursor == sep_start {
+        return None;
     }
 
     let name_start = cursor;
@@ -256,7 +248,6 @@ fn parse_module_head_end(
         bytes,
         start + keyword.len(),
         end,
-        is_654,
         require_newline,
         tabs_allowed_before_nl,
     )
@@ -313,8 +304,7 @@ fn match_opener(
         Chunk::Module654Tag { opener_start }
             if is_654 && let Some(&Chunk::Raw { start, end }) = chunks.get(idx + 1) =>
         {
-            let (_, body_offset) =
-                parse_module_head_tail(bytes, start, end, true, true, true)?;
+            let (_, body_offset) = parse_module_head_tail(bytes, start, end, true, true)?;
             Some(OpenerMatch {
                 opener_start,
                 head_end_offset: body_offset,

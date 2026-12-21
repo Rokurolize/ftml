@@ -41,6 +41,7 @@ mod tagcloud;
 pub use self::backlinks::MODULE_BACKLINKS;
 pub use self::categories::MODULE_CATEGORIES;
 pub use self::css::MODULE_CSS;
+pub(super) use self::css::wikidot_css_output;
 pub use self::join::MODULE_JOIN;
 pub use self::list_pages::MODULE_LIST_PAGES;
 pub use self::page_tree::MODULE_PAGE_TREE;

@@ -51,10 +51,15 @@ fn decode_wikidot_angle_raw_entities<'a>(
     while let Some(rel) = s[offset..].find("&#") {
         let ent_start = offset + rel;
         let body_start = ent_start + 2;
-        let Some(rel_end) = s[body_start..].find(';') else {
+        let Some(rel_delim) = s[body_start..].find(['&', ';']) else {
             break;
         };
-        let ent_end = body_start + rel_end;
+        let delim_pos = body_start + rel_delim;
+        if s.as_bytes()[delim_pos] == b'&' {
+            offset = delim_pos;
+            continue;
+        }
+        let ent_end = delim_pos;
         let body = &s[body_start..ent_end];
         let is_cr = if let Some(hex) = body.strip_prefix(['x', 'X']) {
             !hex.is_empty()
@@ -1667,6 +1672,16 @@ mod tests {
             assert_eq!(
                 result.unwrap(),
                 Elements::Single(Element::AngleRaw(cow!("&copy &not-an-entity; &copy"))),
+            );
+        });
+    }
+
+    #[test]
+    fn left_raw_decodes_cr_entity_after_inner_ampersand() {
+        with_raw_elements("@<a&#&#13;b>@", |result| {
+            assert_eq!(
+                result.unwrap(),
+                Elements::Single(Element::AngleRaw(cow!("a&#\0b"))),
             );
         });
     }

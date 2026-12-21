@@ -137,11 +137,16 @@ pub(crate) fn decode_semicolon_entities(s: &str) -> Cow<'_, str> {
     while let Some(relative_entity_start) = s[offset..].find('&') {
         let entity_start = offset + relative_entity_start;
         let entity_body_start = entity_start + 1;
-        let Some(relative_entity_end) = s[entity_body_start..].find(';') else {
+        let Some(relative_delim) = s[entity_body_start..].find(['&', ';']) else {
             break;
         };
 
-        let entity_end = entity_body_start + relative_entity_end;
+        let delim_pos = entity_body_start + relative_delim;
+        if s.as_bytes()[delim_pos] == b'&' {
+            offset = delim_pos;
+            continue;
+        }
+        let entity_end = delim_pos;
         let entity = &s[entity_body_start..entity_end];
 
         let decoded = if entity.starts_with('#') {
@@ -345,6 +350,18 @@ fn decode_semicolon_entities_preserves_unknown_and_incomplete_entities() {
     assert_eq!(
         decode_semicolon_entities("&copy &not-an-entity; &copy"),
         "&copy &not-an-entity; &copy",
+    );
+}
+
+#[test]
+fn decode_semicolon_entities_advances_to_inner_ampersand() {
+    assert_eq!(
+        decode_semicolon_entities("&foo&gt;; &gt&gt; &&&lt; &bad&#65;"),
+        "&foo>; &gt> &&< &badA",
+    );
+    assert_eq!(
+        decode_semicolon_entities("&abc; &; &#; &#xZ; &#x1234567; &tail"),
+        "&abc; &; &#; &#xZ; &#x1234567; &tail",
     );
 }
 

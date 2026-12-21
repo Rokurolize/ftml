@@ -99,20 +99,22 @@ fn parse_fn<'r, 't>(
     } else {
         (None, false)
     };
+    let zero_byte_closer = (parser.settings().layout.legacy()
+        && body_start == BlockBodyStart::NextPhysicalLine)
+        .then(|| wikidot_boundary.as_ref().and_then(|scan| scan.closer))
+        .flatten()
+        .filter(|closer| closer.start == parser.current().span.start)
+        .map(|closer| closer.start);
     let should_consult_plan = parser.settings().layout.legacy()
         && body_start == BlockBodyStart::NextPhysicalLine
         && (has_nested_module
-            || wikidot_boundary.as_ref().is_some_and(|scan| {
-                scan.closer.is_some_and(|closer| {
-                    closer.start == parser.current().span.start && {
-                        let hidden = hidden_precedence_ranges(parser);
-                        has_later_line_start_module_closer_outside_hidden(
-                            parser.full_text().inner().as_bytes(),
-                            &hidden,
-                            closer.start + "[[/module]]".len(),
-                        )
-                    }
-                })
+            || zero_byte_closer.is_some_and(|closer_start| {
+                let hidden = hidden_precedence_ranges(parser);
+                has_later_line_start_module_closer_outside_hidden(
+                    parser.full_text().inner().as_bytes(),
+                    &hidden,
+                    closer_start + "[[/module]]".len(),
+                )
             }));
     let cached_plan = if should_consult_plan {
         Some(match parser.wikidot_module_empty_plan() {
@@ -143,10 +145,24 @@ fn parse_fn<'r, 't>(
         })
         .filter(|entry| {
             !(entry.consumed_closer.is_some()
+                && zero_byte_closer.is_none()
                 && resolved_module.is_some_and(|rule| rule.name == "module-css"))
         });
 
     if let Some(entry) = empty_plan_entry {
+        if let Some(closer_start) = entry.consumed_closer
+            && resolved_module.is_some_and(|rule| rule.name == "module-css")
+        {
+            let closer = WikidotModuleCloser {
+                start: closer_start,
+                body_end: closer_start,
+            };
+            let css = consume_wikidot_module_body_at(parser, closer)?;
+            parser.record_wikidot_module_end(parser.current().span.start);
+            let elements =
+                Elements::from(super::modules::wikidot_css_output(css, arguments));
+            return success_elements_with_paragraph_safety(false, elements, Vec::new());
+        }
         parser.mark_wikidot_module_empty_body();
         let result = (|| {
             if let Some(closer_start) = entry.consumed_closer {

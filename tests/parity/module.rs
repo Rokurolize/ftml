@@ -1097,3 +1097,306 @@ fn wikidot_email_placeholder_counter_code_form_module() {
         5,
     );
 }
+
+#[test]
+fn refcorr371_module654_single_line_html_reemits_body_and_closer() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let render = |input: &str| {
+        let mut source = input.to_owned();
+        ftml::preprocess_for_layout(&mut source, Layout::Wikidot);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+        (HtmlRender.render(&tree, &page_info, &settings).body, errors)
+    };
+
+    for (input, expect_iframe, expect_closer) in [
+        (
+            "[[module654 test/mod]]\n[[html]]x[[/html]]\n[[/module]]",
+            true,
+            true,
+        ),
+        (
+            "[[module654 test/mod]]\n[[html]][[/html]]\n[[/module]]",
+            true,
+            true,
+        ),
+        (
+            "[[module654 test/mod]]\n[[html]]\nx\n[[/html]]\n[[/module]]",
+            true,
+            true,
+        ),
+        (
+            "[[module nope]]\n[[html]]x[[/html]]\n[[/module]]",
+            true,
+            true,
+        ),
+        (
+            "[[module nope]]\n@@[[html]]x[[/html]]@@\n[[/module]]",
+            false,
+            false,
+        ),
+        (
+            "[[module nope]]\n[[code]]\n[[html]]x[[/html]]\n[[/code]]\n[[/module]]",
+            false,
+            true,
+        ),
+    ] {
+        let (html, _errors) = render(input);
+        assert!(html.contains("No such module"), "{input:?}: {html}");
+        assert_eq!(
+            html.contains("html-block-iframe"),
+            expect_iframe,
+            "{input:?}: {html}"
+        );
+        assert_eq!(
+            html.contains("[[/module]]"),
+            expect_closer,
+            "{input:?}: {html}"
+        );
+    }
+}
+
+#[test]
+fn refcorr372_zero_byte_empty_module_follows_multipass_module654_boundaries() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let render = |input: &str| {
+        let mut source = input.to_owned();
+        ftml::preprocess_for_layout(&mut source, Layout::Wikidot);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+    let error_names = |html: &str| -> Vec<String> {
+        let mut out = Vec::new();
+        let needle = "[[module <em>";
+        let mut rest = html;
+        while let Some(pos) = rest.find(needle) {
+            let after = &rest[pos + needle.len()..];
+            let end = after.find("</em>]]").expect("closing em");
+            out.push(after[..end].to_owned());
+            rest = &after[end + "</em>]]".len()..];
+        }
+        out
+    };
+
+    let cases: &[(&str, &str, &[&str], bool, bool)] = &[
+        (
+            "triple_empty",
+            "[[module nope]]\n[[/module]]\ntrail1\n[[module nope]]\n[[/module]]\n[[module nope2]]\n[[/module]]\ntrail2",
+            &["nope", "nope2"],
+            true,
+            false,
+        ),
+        (
+            "stage2_opq",
+            "[[a href=\"#x\"]]\n[[module nope]]\n[[/module]]\ntrail[[/a]]\n\n[[a href=\"#x\"]]\n[[module nope]]\n[[/module]]\n[[module nope2]]\n[[/module]]\ntrail\n[[/a]]",
+            &["nope", "nope2"],
+            true,
+            false,
+        ),
+        (
+            "pair_empty",
+            "[[module nope]]\n[[/module]]\n[[module nope2]]\n[[/module]]\ntrail",
+            &["nope"],
+            false,
+            false,
+        ),
+        (
+            "pair_empty_mid",
+            "[[module nope]]\n[[/module]]\nmid\n[[module nope2]]\n[[/module]]\ntrail",
+            &["nope"],
+            false,
+            false,
+        ),
+        (
+            "pair_empty_body2",
+            "[[module nope]]\n[[/module]]\n[[module nope2]]\nx\n[[/module]]\ntrail",
+            &["nope", "nope2"],
+            true,
+            false,
+        ),
+        (
+            "quad_empty",
+            "[[module a]]\n[[/module]]\n[[module b]]\n[[/module]]\n[[module c]]\n[[/module]]\n[[module d]]\n[[/module]]\ntrail",
+            &["a"],
+            false,
+            false,
+        ),
+        (
+            "empty_then_body",
+            "[[module a]]\n[[/module]]\n[[module b]]\nx\n[[/module]]\n[[/module]]\ntrail",
+            &["a"],
+            false,
+            false,
+        ),
+        (
+            "empty_then_trail_then_nonempty",
+            "[[module a]]\n[[/module]]\ntrail\n[[module b]]\nx\n[[/module]]\ntrail2",
+            &["a", "b"],
+            true,
+            false,
+        ),
+        (
+            "empty_then_empty_c_html",
+            "[[module a]]\n[[/module]]\ntrail1\n[[module b]]\n[[/module]]\n[[module c]]\n[[html]]x[[/html]]\n[[/module]]\ntrail2",
+            &["a", "c"],
+            true,
+            true,
+        ),
+        (
+            "triple_b_code",
+            "[[module a]]\n[[/module]]\ntrail1\n[[module b]]\n[[code]]\nx\n[[/code]]\n[[/module]]\n[[module c]]\n[[/module]]\ntrail2",
+            &["a", "c"],
+            true,
+            false,
+        ),
+        (
+            "empty_then_nested_inline_inner",
+            "[[module a]]\n[[/module]]\n[[module b]]\n[[module c]]x[[/module]]\n[[/module]]\ntrail",
+            &["a", "b"],
+            true,
+            false,
+        ),
+        (
+            "empty_then_closer_in_raw",
+            "[[module a]]\n[[/module]]\n@@[[/module]]@@\ntrail",
+            &["a"],
+            true,
+            false,
+        ),
+        (
+            "empty_then_closer_in_code",
+            "[[module a]]\n[[/module]]\n[[code]]\n[[/module]]\n[[/code]]\ntrail",
+            &["a"],
+            true,
+            false,
+        ),
+        (
+            "empty_then_closer_in_html",
+            "[[module a]]\n[[/module]]\n[[html]]\n[[/module]]\n[[/html]]\ntrail",
+            &["a"],
+            true,
+            true,
+        ),
+        (
+            "empty_then_inline_no_nl",
+            "[[module a]]\n[[/module]]\n[[module b]][[/module]]\ntrail",
+            &["a"],
+            true,
+            false,
+        ),
+        (
+            "empty_crlf_pair",
+            "[[module a]]\r\n[[/module]]\r\n[[module b]]\r\n[[/module]]\r\ntrail",
+            &["a"],
+            false,
+            false,
+        ),
+        (
+            "empty_then_spaced_opener",
+            "[[module a]] \n[[/module]]\n[[module b]] \n[[/module]]\ntrail",
+            &["a"],
+            false,
+            false,
+        ),
+        (
+            "empty_two_spaces_inner",
+            "[[module a]]\n[[/module]]\n[[module  b]]\n[[/module]]\ntrail",
+            &["a"],
+            false,
+            false,
+        ),
+        (
+            "six_empty",
+            "[[module a]]\n[[/module]]\n[[module b]]\n[[/module]]\n[[module c]]\n[[/module]]\n[[module d]]\n[[/module]]\n[[module e]]\n[[/module]]\n[[module f]]\n[[/module]]\ntrail",
+            &["a"],
+            false,
+            false,
+        ),
+        (
+            "empty_runtime_pair",
+            "[[module Members]]\n[[/module]]\n[[module CountPages]]\n[[/module]]\ntrail",
+            &[],
+            false,
+            false,
+        ),
+        (
+            "empty_rate_pair",
+            "[[module Rate]]\n[[/module]]\n[[module CountPages]]\n[[/module]]\ntrail",
+            &[],
+            false,
+            false,
+        ),
+        (
+            "empty_then_form_closer",
+            "[[module a]]\n[[/module]]\n[[form]]\n[[/module]]\n[[/form]]\ntrail",
+            &["a"],
+            true,
+            false,
+        ),
+        (
+            "empty_args_pair",
+            "[[module a foo=\"1\"]]\n[[/module]]\n[[module b bar=\"2\"]]\n[[/module]]\ntrail",
+            &["a"],
+            false,
+            false,
+        ),
+        (
+            "two_empty_chains",
+            "[[module a]]\n[[/module]]\ntrail\n[[module b]]\nx\n[[/module]]\n[[module c]]\n[[/module]]\n[[module d]]\n[[/module]]\ntrail2",
+            &["a", "d"],
+            true,
+            false,
+        ),
+        (
+            "two_empty_chains_cache_hit",
+            "[[module a]]\n[[/module]]\ntrail\n[[module b]]\nx\n[[/module]]\n[[/module]]\n[[module c]]\n[[/module]]\n[[module d]]\n[[/module]]\ntrail2",
+            &["a", "c"],
+            false,
+            false,
+        ),
+        (
+            "empty_upper_triple",
+            "[[MODULE A]]\n[[/MODULE]]\n[[MODULE B]]\n[[/MODULE]]\n[[MODULE C]]\n[[/MODULE]]\ntrail",
+            &["A", "B", "C"],
+            true,
+            false,
+        ),
+    ];
+
+    for &(id, source, expected_errors, expect_closer, expect_iframe) in cases {
+        let html = render(source);
+        assert_eq!(error_names(&html), expected_errors, "{id}: {html}");
+        assert_eq!(
+            html.to_ascii_lowercase().contains("[[/module]]"),
+            expect_closer,
+            "{id}: {html}"
+        );
+        assert_eq!(
+            html.contains("html-block-iframe"),
+            expect_iframe,
+            "{id}: {html}"
+        );
+    }
+
+    let raw_mod654 =
+        ftml::tokenize("[[module a]]\n[[/module]]\n[[module654 b]]\n[[/module]]\ntrail");
+    let (tree, _) = ftml::parse(&raw_mod654, &page_info, &settings).into();
+    let html = HtmlRender.render(&tree, &page_info, &settings).body;
+    assert_eq!(error_names(&html), &["a"], "{html}");
+    assert!(!html.contains("[[/module]]"), "{html}");
+
+    let triple = render(
+        "[[module nope]]\n[[/module]]\ntrail1\n[[module nope]]\n[[/module]]\n[[module nope2]]\n[[/module]]\ntrail2",
+    );
+    assert!(!triple.contains("trail1"), "{triple}");
+    assert!(triple.contains("trail2"), "{triple}");
+
+    let runtime = render(
+        "[[module Members]]\n[[/module]]\n[[module CountPages]]\n[[/module]]\ntrail",
+    );
+    assert!(runtime.contains("TODO: module Members"), "{runtime}");
+    assert!(!runtime.contains("TODO: module CountPages"), "{runtime}");
+}

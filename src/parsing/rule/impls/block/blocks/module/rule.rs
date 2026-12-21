@@ -18,7 +18,11 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::ModuleRule;
 use super::mapping::get_module_rule_with_name;
+use super::plan::{
+    build_wikidot_module_empty_plan, has_later_line_start_module_closer_outside_hidden,
+};
 use super::prelude::*;
 use crate::parsing::ParagraphSplitKind;
 use crate::parsing::rule::impls::block::parser::{
@@ -94,10 +98,39 @@ fn parse_fn<'r, 't>(
     } else {
         None
     };
-    let reemit_code_or_html = wikidot_boundary
-        .as_ref()
-        .is_some_and(|scan| scan.closer.is_some() && scan.has_code_or_html);
-    if reemit_code_or_html {
+    let empty_plan_closer = if parser.settings().layout.legacy()
+        && body_start == BlockBodyStart::NextPhysicalLine
+        && let Some(scan) = wikidot_boundary.as_ref()
+        && let Some(closer) = scan.closer
+        && closer.start == parser.current().span.start
+        && {
+            let hidden = hidden_precedence_ranges(parser);
+            has_later_line_start_module_closer_outside_hidden(
+                parser.full_text().inner().as_bytes(),
+                &hidden,
+                closer.start + "[[/module]]".len(),
+            )
+        } {
+        let plan = match parser.wikidot_module_empty_plan() {
+            Some(plan) => plan,
+            None => {
+                let plan = Rc::new(build_wikidot_module_empty_plan(parser));
+                parser.cache_wikidot_module_empty_plan(Rc::clone(&plan));
+                plan
+            }
+        };
+        plan.get(&opener_start).copied().filter(|consumed| {
+            !(consumed.is_some()
+                && resolved_module.is_some_and(|rule| rule.name == "module-css"))
+        })
+    } else {
+        None
+    };
+    let reemit_code_or_html = empty_plan_closer.is_none()
+        && wikidot_boundary
+            .as_ref()
+            .is_some_and(|scan| scan.closer.is_some() && scan.has_code_or_html);
+    if reemit_code_or_html || empty_plan_closer.is_some() {
         parser.mark_wikidot_module_empty_body();
     }
 
@@ -116,6 +149,34 @@ fn parse_fn<'r, 't>(
         } else {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
+    }
+
+    if let Some(consumed_closer) = empty_plan_closer {
+        if let Some(closer_start) = consumed_closer {
+            let closer = WikidotModuleCloser {
+                start: closer_start,
+                body_end: closer_start,
+            };
+            let _ = consume_wikidot_module_body_at(parser, closer)?;
+            parser.record_wikidot_module_end(parser.current().span.start);
+        }
+        return match resolved_module {
+            Some(module_rule) => {
+                invoke_module_rule(parser, module_rule, subname, arguments, opener_start)
+            }
+            None if Module::is_wikidot_standard_runtime_name(subname) => {
+                let _ = parser.take_wikidot_module_empty_body();
+                ok!(false; Element::Module(Module::Runtime {
+                    name: cow!(subname),
+                    arguments: arguments.into_raw_vec(),
+                    body: Cow::Borrowed(""),
+                }))
+            }
+            None => {
+                let _ = parser.take_wikidot_module_empty_body();
+                ok!(false; wikidot_unknown_module_error(subname))
+            }
+        };
     }
 
     let module_rule = match resolved_module {
@@ -275,6 +336,16 @@ fn parse_fn<'r, 't>(
         parser.mark_wikidot_module_empty_body();
     }
 
+    invoke_module_rule(parser, module_rule, subname, arguments, opener_start)
+}
+
+fn invoke_module_rule<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    module_rule: &'static ModuleRule,
+    subname: &'t str,
+    arguments: Arguments<'t>,
+    opener_start: usize,
+) -> ParseResult<'r, 't, Elements<'t>> {
     parser.set_module(module_rule);
 
     let output = (module_rule.parse_fn)(parser, subname, arguments, opener_start)?;
@@ -360,7 +431,7 @@ fn scan_wikidot_module_boundary(
     }
 }
 
-fn hidden_precedence_ranges(parser: &Parser<'_, '_>) -> Rc<Vec<Range<usize>>> {
+pub(super) fn hidden_precedence_ranges(parser: &Parser<'_, '_>) -> Rc<Vec<Range<usize>>> {
     if let Some(ranges) = parser.wikidot_module_hidden_ranges() {
         return ranges;
     }
@@ -403,12 +474,12 @@ fn merge_ranges(ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     merged
 }
 
-fn hidden_at(ranges: &[Range<usize>], offset: usize) -> bool {
+pub(super) fn hidden_at(ranges: &[Range<usize>], offset: usize) -> bool {
     let insertion = ranges.partition_point(|range| range.start <= offset);
     insertion > 0 && offset < ranges[insertion - 1].end
 }
 
-fn simple_html_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
+pub(super) fn simple_html_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
     let mut cursor = 0usize;
     while cursor < source.len() {
@@ -422,7 +493,12 @@ fn simple_html_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
                 line.as_bytes().get("[[html".len()),
                 Some(b']' | b' ' | b'\t')
             )
-            && let Some(close) = find_case_insensitive(source, "[[/html]]", line_end)
+            && let Some(close) = find_case_insensitive(
+                source,
+                "[[/html]]",
+                line.find("]]")
+                    .map_or(line_end, |close_head| cursor + close_head + 2),
+            )
         {
             ranges.push(cursor..close + "[[/html]]".len());
             cursor = close + "[[/html]]".len();
@@ -511,7 +587,10 @@ fn has_complete_code_or_html_block(
                 Some(b']' | b' ' | b'\t')
             )
         {
-            let search_from = line_end.min(end);
+            let search_from = line
+                .find("]]")
+                .map_or(line_end, |close_head| cursor + close_head + 2)
+                .min(end);
             if find_case_insensitive(source, "[[/html]]", search_from)
                 .is_some_and(|close| close < end)
             {
@@ -523,7 +602,7 @@ fn has_complete_code_or_html_block(
     false
 }
 
-fn simple_inline_raw_ranges(
+pub(super) fn simple_inline_raw_ranges(
     source: &str,
     start: usize,
     end: usize,

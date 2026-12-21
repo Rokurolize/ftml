@@ -962,7 +962,13 @@ mod tests {
         let tokenization = crate::tokenize(zero_byte_then_css);
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         let output = HtmlRender.render(&tree, &page_info, &settings);
-        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            errors
+                .iter()
+                .all(|error| error.kind() == ParseErrorKind::NoRulesMatch),
+            "{errors:#?}",
+        );
+        assert_eq!(output.body, "<p>[[/module]]</p>");
         assert_eq!(output.styles, vec![".kept{color:#00f}".to_owned()]);
 
         let zero_byte_then_body =

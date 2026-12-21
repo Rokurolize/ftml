@@ -1283,6 +1283,13 @@ fn refcorr372_zero_byte_empty_module_follows_multipass_module654_boundaries() {
             false,
         ),
         (
+            "nested_empty_inline_inner",
+            "[[module b]]\n[[module c]][[/module]]\n[[/module]]\ntrail",
+            &["b", "c"],
+            false,
+            false,
+        ),
+        (
             "r35_mod654_html",
             "[[module outer]]\n[[module inner]]\nx\n[[/module]]\n[[html]]\n<b>hi</b>\n[[/html]]\n[[/module]]",
             &["outer"],
@@ -1472,12 +1479,6 @@ fn refcorr372_zero_byte_empty_module_follows_multipass_module654_boundaries() {
             false,
         ),
         (
-            "raw_double_space_outer",
-            "[[module  a]]\n[[/module]]\n[[module b]]\n[[/module]]\ntrail",
-            &["a", "b"],
-            true,
-        ),
-        (
             "raw_unclosed_head_inner",
             "[[module a]]\n[[/module]]\n[[module b\n[[/module]]\ntrail",
             &["a", "b"],
@@ -1518,4 +1519,16 @@ fn refcorr372_zero_byte_empty_module_follows_multipass_module654_boundaries() {
             "{id}: raw closer mismatch in {html}"
         );
     }
+
+    let double_space_outer =
+        render_raw("[[module  a]]\n[[/module]]\n[[module b]]\n[[/module]]\ntrail");
+    assert_eq!(
+        error_names(&double_space_outer),
+        &["a", "b"],
+        "double-space REFCORR85 divergence vs uncaptured Module654 single-space regex: {double_space_outer}"
+    );
+    assert!(
+        double_space_outer.contains("[[/module]]"),
+        "{double_space_outer}"
+    );
 }

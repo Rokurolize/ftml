@@ -10065,15 +10065,16 @@ fn link_end_block<'r, 't>(
         authored_prefix_has_link_authority,
         target_end,
     } = collect_wikidot_target_from(parser, target_start)?;
-    let wide_separator = parser
+    let suffix = parser
         .full_text()
         .inner()
         .get(target_end..)
-        .is_some_and(|rest| rest.chars().take(2).filter(|c| *c == ' ').count() == 2);
+        .unwrap_or_default();
+    let wide_separator = suffix.starts_with("  ");
     if parser.in_wikidot_bibliography_body()
         && !parser.in_wikidot_div_body()
         && wikidot_bibliography_local_close_target(&url)
-        && wikidot_bibliography_code_follower(parser.full_text().inner(), target_end)
+        && wikidot_bibliography_code_follower(suffix)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -10142,10 +10143,7 @@ fn find_wikidot_code_close(source: &str) -> Option<usize> {
         .position(|window| window.eq_ignore_ascii_case(b"[[/code]]"))
 }
 
-fn wikidot_bibliography_code_follower(source: &str, target_end: usize) -> bool {
-    let Some(rest) = source.get(target_end..) else {
-        return false;
-    };
+fn wikidot_bibliography_code_follower(rest: &str) -> bool {
     let Some(rest) = rest
         .strip_prefix("\r\n")
         .or_else(|| rest.strip_prefix('\n'))

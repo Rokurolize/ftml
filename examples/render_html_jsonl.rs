@@ -18,6 +18,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#[path = "support/user_directory.rs"]
+mod user_directory;
+
 use ftml::data::{PageInfo, PageRef, ScoreValue};
 use ftml::includes::{FetchedPage, IncludeRef, Includer};
 use ftml::layout::Layout;
@@ -60,17 +63,24 @@ struct SyntaxCase {
     page_context: Option<PageContext>,
     layout: Option<InputLayout>,
     existing_pages: Option<Vec<String>>,
+    files: Option<Vec<String>>,
+    users: Option<user_directory::UserDirectory>,
     page_titles: Option<HashMap<String, String>>,
     include_pages: Option<HashMap<String, String>>,
     tags: Option<Vec<String>>,
 }
 
 struct PageFixtureResolver {
+    files: Option<Vec<String>>,
     pages: HashSet<String>,
     titles: HashMap<String, String>,
 }
 
 impl PageExistenceResolver for PageFixtureResolver {
+    fn current_page_images(&self) -> Option<&[String]> {
+        self.files.as_deref()
+    }
+
     fn page_exists(&self, _site: &str, page: &str) -> bool {
         self.pages.contains(page) || self.titles.contains_key(page)
     }
@@ -108,7 +118,18 @@ impl<'t, 'a> Includer<'t> for MapIncluder<'a> {
         &mut self,
         page_ref: &PageRef,
     ) -> Result<Cow<'t, str>, Self::Error> {
-        Ok(Cow::Owned(format!("[[include {}]]", page_ref.page())))
+        let page = page_ref.page();
+        let origin = page_ref
+            .site()
+            .map(|site| format!("https://{site}.wikidot.com"))
+            .unwrap_or_default();
+        Ok(Cow::Owned(format!(
+            r#"
+[[div class="error-block"]]
+Included page "{page}" does not exist ([{origin}/{page}/edit/true create it now])
+[[/div]]
+"#
+        )))
     }
 }
 
@@ -219,21 +240,31 @@ fn render_case(case: SyntaxCase, html_only: bool) -> RenderResult {
     ftml::preprocess_for_layout(&mut source, settings.layout);
     let tokenization = ftml::tokenize(&source);
     let (tree, parse_errors) = ftml::parse(&tokenization, &page_info, &settings).into();
-    let html = if case.existing_pages.is_some() || case.page_titles.is_some() {
-        let resolver = PageFixtureResolver {
-            pages: case
-                .existing_pages
-                .unwrap_or_default()
-                .into_iter()
-                .collect(),
-            titles: case.page_titles.unwrap_or_default(),
-        };
-        HtmlRender
-            .render_with_page_existence(&tree, &page_info, &settings, &resolver)
-            .body
-    } else {
-        HtmlRender.render(&tree, &page_info, &settings).body
-    };
+    let pages = (case.files.is_some()
+        || case.existing_pages.is_some()
+        || case.page_titles.is_some())
+    .then(|| PageFixtureResolver {
+        files: case.files,
+        pages: case
+            .existing_pages
+            .unwrap_or_default()
+            .into_iter()
+            .collect(),
+        titles: case.page_titles.unwrap_or_default(),
+    });
+    let html = match (&pages, &case.users) {
+        (Some(pages), Some(users)) => {
+            HtmlRender.render_with_resolvers(&tree, &page_info, &settings, pages, users)
+        }
+        (Some(pages), None) => {
+            HtmlRender.render_with_page_existence(&tree, &page_info, &settings, pages)
+        }
+        (None, Some(users)) => {
+            HtmlRender.render_with_user_info(&tree, &page_info, &settings, users)
+        }
+        (None, None) => HtmlRender.render(&tree, &page_info, &settings),
+    }
+    .body;
     let text = (!html_only).then(|| TextRender.render(&tree, &page_info, &settings));
 
     RenderResult {
@@ -566,7 +597,7 @@ mod tests {
         );
         assert_eq!(
             rows[2]["html"],
-            r#"<p>[[include muse-probe-r2link-free-exists]]</p><p>FREELINK TARGET ONE</p>"#
+            r#"<div class="error-block"><p>Included page &quot;muse-probe-r2link-free-exists&quot; does not exist (<a href="https://sandbox-for-codex.wikidot.com..wikidot.com/muse-probe-r2link-free-exists/edit/true">create it now</a>)</p></div><p>FREELINK TARGET ONE</p>"#
         );
     }
 

@@ -888,14 +888,6 @@ fn find_line_break_marker(
     found
 }
 
-fn wikidot_alias_pair_cache_name(block_rule: &BlockRule) -> &'static str {
-    match block_rule.kind {
-        BlockKind::Div => "block-div-alias-pair",
-        BlockKind::Span => "block-span-alias-pair",
-        _ => panic!("alias pairing is only defined for div and span"),
-    }
-}
-
 fn wikidot_alias_close_is_exact(source: &str, name: &str) -> bool {
     source
         .strip_prefix("[[/")
@@ -9535,15 +9527,29 @@ where
         }
     }
 
-    pub(crate) fn wikidot_alias_has_compatible_close(
+    pub(crate) fn wikidot_div_has_compatible_close(&self, owner_start: usize) -> bool {
+        self.wikidot_alias_has_compatible_close(
+            &super::blocks::BLOCK_DIV,
+            "block-div-alias-pair",
+            owner_start,
+        )
+    }
+
+    pub(crate) fn wikidot_span_has_compatible_close(&self, owner_start: usize) -> bool {
+        self.wikidot_alias_has_compatible_close(
+            &super::blocks::BLOCK_SPAN,
+            "block-span-alias-pair",
+            owner_start,
+        )
+    }
+
+    fn wikidot_alias_has_compatible_close(
         &self,
         block_rule: &BlockRule,
+        cache_name: &'static str,
         owner_start: usize,
     ) -> bool {
         debug_assert!(self.settings().layout.legacy());
-        debug_assert!(matches!(block_rule.kind, BlockKind::Div | BlockKind::Span));
-
-        let cache_name = wikidot_alias_pair_cache_name(block_rule);
         let root_key = (cache_name, owner_start, false);
         if let Some(outcome) = self.block_end_scan_outcome(root_key) {
             return outcome;

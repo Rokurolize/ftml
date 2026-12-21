@@ -30,6 +30,10 @@ pub fn render_gallery(ctx: &mut HtmlContext, gallery: &Gallery<'_>) {
         return;
     }
 
+    if ctx.layout() == Layout::Wikidot && ctx.current_page_images().is_some() {
+        render_wikidot_gallery(ctx, gallery, &[]);
+        return;
+    }
     let id = ctx.random().generate_gallery_id();
     ctx.require_gallery(id.clone(), gallery);
 
@@ -310,10 +314,43 @@ fn render_wikidot_gallery(
         Some("original") => "original",
         _ => "thumbnail",
     };
-    let items: Vec<ResolvedGalleryEntry> = entries
-        .iter()
-        .filter_map(|entry| resolve_wikidot_entry(ctx, entry, size))
-        .collect();
+    let attached = matches!(gallery.selection(), GallerySelection::CurrentPageFiles);
+    let items: Vec<ResolvedGalleryEntry> = if attached {
+        use crate::tree::ImageSize;
+        let display = ImageSize::parse_wikidot(size).unwrap_or(ImageSize::Medium);
+        ctx.current_page_images()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|file| {
+                let resized = |size| {
+                    ctx.handle()
+                        .get_implicit_attachment_image_links(
+                            file,
+                            None,
+                            size,
+                            ctx.info(),
+                            ctx.settings(),
+                        )
+                        .map(|(url, _)| url)
+                };
+                Some(ResolvedGalleryEntry {
+                    href: resized(ImageSize::Medium)?,
+                    target_blank: false,
+                    image_url: resized(display)?,
+                    alt: String::new(),
+                })
+            })
+            .collect()
+    } else {
+        entries
+            .iter()
+            .filter_map(|entry| resolve_wikidot_entry(ctx, entry, size))
+            .collect()
+    };
+    if attached && items.is_empty() {
+        ctx.push_raw_str(r#"<div class="error-block">Sorry, we couldn't find any images attached to this page.</div>"#);
+        return;
+    }
     let box_id = ctx.random().generate_wikidot_gallery_id();
     let item_class = format!("gallery-item {size}");
     let image_class = format!("gallery-image-size-{size}");
@@ -334,7 +371,9 @@ fn render_wikidot_gallery(
                         ctx.push_raw_str("\n<table>\n<tr>\n<td>");
                         ctx.push_raw_str("<a href=\"");
                         ctx.push_escaped_wikidot_attribute(&item.href);
-                        if item.target_blank {
+                        if attached {
+                            ctx.push_raw_str("\">");
+                        } else if item.target_blank {
                             ctx.push_raw_str("\" target=\"_blank\">");
                         } else {
                             ctx.push_raw_str("\" class=\"with-lb\">");
@@ -343,8 +382,10 @@ fn render_wikidot_gallery(
                         ctx.push_escaped_wikidot_attribute(&item.image_url);
                         ctx.push_raw_str("\" alt=\"");
                         ctx.push_escaped_wikidot_attribute(&item.alt);
-                        ctx.push_raw_str("\" class=\"");
-                        ctx.push_raw_str(&image_class);
+                        if !attached {
+                            ctx.push_raw_str("\" class=\"");
+                            ctx.push_raw_str(&image_class);
+                        }
                         ctx.push_raw_str("\" /></a>");
                         ctx.push_raw_str("</td>\n</tr>\n</table>\n");
                     });
@@ -357,7 +398,8 @@ fn render_wikidot_gallery(
             "\n<script type=\"text/javascript\" src=\"https://d3g0gp89917ko0.cloudfront.net/v--1e049c54eb7c/common--javascript/lightbox-jquery.js\"></script>\n<script type=\"text/javascript\">\n//<![CDATA[\n\njQuery(function(){\njQuery('#",
         );
         ctx.push_raw_str(&box_id);
-        ctx.push_raw_str(" a.with-lb').lightBox();    \n});         \n//]]>\n</script>");
+        ctx.push_raw_str(if attached { " a" } else { " a.with-lb" });
+        ctx.push_raw_str("').lightBox();    \n});         \n//]]>\n</script>");
     }
 }
 

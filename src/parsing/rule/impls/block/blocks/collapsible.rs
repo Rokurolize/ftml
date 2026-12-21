@@ -533,31 +533,16 @@ fn parse_fn<'r, 't>(
             return ok!(false; Elements::Multiple(elements), errors);
         }
 
-        let immediate_heading_close = parser
-            .wikidot_block_pair_at_head_byte(opener_start)
-            .is_some_and(|pair| {
-                if pair.kind != WikidotBlockKind::Collapsible
-                    || !parser.wikidot_pair_closer_on_heading_line(&pair)
-                {
-                    return false;
-                }
-                let source = parser.full_text().inner();
-                let Some((_, head_line_end)) =
-                    parser.wikidot_heading_line_range(opener_start)
-                else {
-                    return false;
-                };
-                let close_line_start = source[..pair.closer_byte]
-                    .rfind('\n')
-                    .map_or(0, |offset| offset + 1);
-                close_line_start == head_line_end + 1
-            });
-        if immediate_heading_close {
-            let Some((_, head_line_end)) =
+        if let Some(pair) = parser.wikidot_block_pair_at_head_byte(opener_start)
+            && pair.kind == WikidotBlockKind::Collapsible
+            && parser.wikidot_pair_closer_on_heading_line(&pair)
+            && let Some((_, head_line_end)) =
                 parser.wikidot_heading_line_range(opener_start)
-            else {
-                unreachable!("immediate heading close requires a heading line");
-            };
+            && parser.full_text().inner()[..pair.closer_byte]
+                .rfind('\n')
+                .map_or(0, |offset| offset + 1)
+                == head_line_end + 1
+        {
             let conditions = [
                 ParseCondition::current(Token::LineBreak),
                 ParseCondition::current(Token::ParagraphBreak),

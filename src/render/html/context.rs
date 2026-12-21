@@ -585,6 +585,10 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
         }
     }
 
+    pub(crate) fn current_page_images(&self) -> Option<&[String]> {
+        self.page_existence.current_page_images()
+    }
+
     pub fn page_exists(&mut self, page_ref: &PageRef) -> bool {
         let (site, page, _) = page_ref.fields_or(&self.info.site);
 

@@ -74,6 +74,11 @@ impl fmt::Debug for UserInfoResolverRef<'_> {
 /// an asynchronous data store should resolve all references in the syntax tree
 /// in advance and provide a resolver over that snapshot.
 pub trait PageExistenceResolver: Send + Sync {
+    /// Ordered image filenames for the rendered page, if supplied by the caller.
+    fn current_page_images(&self) -> Option<&[String]> {
+        None
+    }
+
     fn page_exists(&self, site: &str, page: &str) -> bool;
 
     /// The display title of an existing page, used for

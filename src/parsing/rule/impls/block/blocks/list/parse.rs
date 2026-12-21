@@ -6308,9 +6308,6 @@ pub(super) fn parse_list_item<'r, 't>(
                 crate::parsing::rule::impls::line_owner::starred_list_closer_in_source(
                     source,
                 );
-            let [Element::List { items, .. }] = elements.as_slice() else {
-                unreachable!()
-            };
             let inner: Vec<Element<'t>> = items
                 .iter()
                 .flat_map(|item| match item {
@@ -8962,53 +8959,45 @@ pub(super) fn multi_formation_escape<'t>(
     {
         return None;
     }
-    let first_list = match items.first() {
-        Some(ListItem::Elements { elements, .. }) => {
-            elements.iter().position(|element| {
-                matches!(
-                    element,
-                    Element::List {
-                        wikidot_explicit_block: false,
-                        ..
-                    }
-                )
-            })
-        }
-        _ => return None,
+    split_formation_tail(items, hoists - 1)
+}
+
+#[test]
+fn formation_split_requires_a_leading_elements_item() {
+    let mut items = vec![ListItem::SubList {
+        element: Box::new(Element::LineBreak),
+    }];
+    assert!(split_formation_tail(&mut items, 0).is_none());
+    assert_eq!(items.len(), 1);
+}
+
+fn split_formation_tail<'t>(
+    items: &mut Vec<ListItem<'t>>,
+    remaining: usize,
+) -> Option<Vec<Element<'t>>> {
+    let only_item = items.len() == 1;
+    let Some(ListItem::Elements { elements, .. }) = items.first_mut() else {
+        return None;
     };
-    let first_list = first_list?;
+    let first_list = elements.iter().position(|element| {
+        matches!(
+            element,
+            Element::List {
+                wikidot_explicit_block: false,
+                ..
+            }
+        )
+    })?;
     let split = first_list + 1;
-    let kept_len = match &items[0] {
-        ListItem::Elements { elements, .. } => elements.len(),
-        _ => return None,
-    };
-    if kept_len == split && items.len() == 1 {
+    if only_item && elements.len() == split {
         return None;
     }
-    let (elements, attributes) = match std::mem::replace(
-        &mut items[0],
-        ListItem::Elements {
-            elements: Vec::new(),
-            attributes: AttributeMap::new(),
-        },
-    ) {
-        ListItem::Elements {
-            elements,
-            attributes,
-        } => (elements, attributes),
-        _ => unreachable!("the split requires elements items"),
-    };
-    let mut elements = elements;
     let rest_elements = elements.split_off(split);
-    items[0] = ListItem::Elements {
-        elements,
-        attributes,
-    };
     let rest_items = items.split_off(1);
     Some(multi_formation_escaped_tail(
         rest_elements,
         rest_items,
-        hoists - 1,
+        remaining,
     ))
 }
 

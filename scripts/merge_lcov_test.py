@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 import subprocess
 import tempfile
@@ -52,6 +54,38 @@ class MergeLcovTest(unittest.TestCase):
         path = self.dir / name
         path.write_text(content, encoding="utf-8")
         return path
+
+    def test_reviewed_guards_only_remove_the_exact_unexecuted_line(self):
+        source = "fn guard() {\n    unreachable!();\n}"
+        self.write("guard.rs", source)
+        digest = hashlib.sha256(source.rsplit("\n", 1)[0].encode()).hexdigest()[:16]
+        manifest = {"guard.rs": [[2, "guard", digest, "checked variant"]]}
+        record = merge_lcov.FileRecord("guard.rs")
+        records = {"guard.rs": record}
+        record.da_hits = {1: 0, 2: 0, 3: 1}
+        self.assertEqual(merge_lcov.apply_unreachable_sites(records, self.dir, manifest), 1)
+        self.assertEqual(record.da_hits, {1: 0, 3: 1})
+        record.da_hits[2] = 1
+        with self.assertRaisesRegex(ValueError, "guard executed"):
+            merge_lcov.apply_unreachable_sites(records, self.dir, manifest)
+        record.da_hits[2] = 0
+        self.write("guard.rs", source.replace("unreachable!()", "work()"))
+        self.assertEqual(merge_lcov.apply_unreachable_sites(records, self.dir, manifest), 0)
+        self.assertIn(2, record.da_hits)
+        manifest["guard.rs"][0][2] = hashlib.sha256(b"fn guard() {\n    work();").hexdigest()[:16]
+        self.assertEqual(merge_lcov.apply_unreachable_sites(records, self.dir, manifest), 0)
+        self.assertIn(2, record.da_hits)
+
+    def test_reviewed_sites_match_their_guard_contexts(self):
+        manifest = json.loads((ROOT / "scripts/coverage_unreachable.json").read_text())
+        records = {}
+        for path, sites in manifest.items():
+            record = merge_lcov.FileRecord(path)
+            lines = (ROOT / path).read_text().split("\n")
+            record.da_hits = {n: 0 for n in range(1, len(lines) + 1)}
+            records[path] = record
+        count = merge_lcov.apply_unreachable_sites(records, ROOT, manifest)
+        self.assertEqual(count, sum(map(len, manifest.values())))
 
     def test_merges_disjoint_and_overlapping_files_and_sums_hits(self):
         repo_posix = self.dir.resolve().as_posix()

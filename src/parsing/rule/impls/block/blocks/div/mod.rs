@@ -2497,7 +2497,7 @@ fn parse_fn<'r, 't>(
     // and legacy paths; check before diverting.
     if parser.settings().layout.legacy()
         && flag_score
-        && !parser.wikidot_alias_has_compatible_close(&BLOCK_DIV, opener_start)
+        && !parser.wikidot_div_has_compatible_close(opener_start)
         && (parser.in_wikidot_div_body()
             || !wikidot_scored_div_has_close(parser, opener_start))
     {

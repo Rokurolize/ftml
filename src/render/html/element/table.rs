@@ -95,9 +95,14 @@ fn render_wikidot_advanced_cell_elements(
     ctx: &mut HtmlContext,
     elements: &[Element],
 ) -> bool {
-    let Some(list_idx) = elements
-        .iter()
-        .position(|el| matches!(el, Element::List { .. }))
+    let Some((list_idx, items)) =
+        elements
+            .iter()
+            .enumerate()
+            .find_map(|(index, element)| match element {
+                Element::List { items, .. } => Some((index, items)),
+                _ => None,
+            })
     else {
         return false;
     };
@@ -108,9 +113,6 @@ fn render_wikidot_advanced_cell_elements(
     if lead.is_empty() || lead.iter().any(cell_content_is_block) {
         return false;
     }
-    let Element::List { items, .. } = &elements[list_idx] else {
-        unreachable!();
-    };
     if !list_items_contain_paragraph(items) {
         return false;
     }

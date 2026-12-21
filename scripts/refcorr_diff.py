@@ -584,6 +584,10 @@ def _ftml_payload_case(case: dict) -> dict:
             "site": "syntax-differential",
             "page": page,
         }
+    if "files" in case or "[[gallery" in source.lower() or "include_pages" in payload:
+        payload["files"] = case.get("files", [])
+    if "users" in case:
+        payload["users"] = case["users"]
     tags = case.get("tags")
     if isinstance(tags, list):
         payload["tags"] = tags
@@ -616,7 +620,7 @@ def run_ftml(bin_path: Path, cases: list[dict], env: dict[str, str]) -> dict[str
 
 def _php_payload_case(case: dict) -> dict:
     payload: dict = {"id": _case_identifier(case), "source": case.get("source", "")}
-    for key in ("page", "tags"):
+    for key in ("page", "tags", "users", "files"):
         if key in case:
             payload[key] = case[key]
     return payload
@@ -743,12 +747,21 @@ def run_php_oracle(
     php_sha = _php_sha(repo, ref, target_sha=target)
     cache_path = php_oracle_cache_path(php_sha)
     cached = _load_php_oracle_cache(cache_path)
-    missing = [c for c in cases if _case_identifier(c) not in cached]
+    keys = {}
+    for case in cases:
+        ident = _case_identifier(case)
+        if "users" in case or "files" in case:
+            context = {k: case[k] for k in ("users", "files") if k in case}
+            directory = json.dumps(context, sort_keys=True).encode()
+            keys[ident] = f"{ident}:users:{hashlib.sha256(directory).hexdigest()}"
+        else:
+            keys[ident] = ident
+    missing = [c for c in cases if keys[_case_identifier(c)] not in cached]
     if missing:
         fresh = _run_php_batch_once(repo, ref, missing, env, target_sha=target)
-        cached.update(fresh)
+        cached.update({keys[ident]: value for ident, value in fresh.items()})
         _save_php_oracle_cache(cache_path, cached)
-    return {ident: cached.get(ident, "") for ident in (_case_identifier(c) for c in cases)}
+    return {ident: cached.get(key, "") for ident, key in keys.items()}
 
 
 def rust_escape(s: str) -> str:

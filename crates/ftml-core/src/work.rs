@@ -67,3 +67,25 @@ pub fn observe_input(bytes: usize) {
         INPUT_BYTES.with(|counter| counter.set(counter.get().max(bytes)));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounds_include_slack_and_account_for_the_largest_input() {
+        reset_work();
+        observe_input(4);
+        observe_input(2);
+        record_work_units(8);
+        record_work(1);
+        assert!(!work_within_linear_bound(2, 0));
+        assert!(work_within_linear_bound(2, 1));
+        assert!(!work_within_quadratic_bound(2, 1));
+        assert!(work_within_quadratic_bound(2, 2));
+        record_work_units(usize::MAX);
+        assert_eq!(work_units(), usize::MAX);
+        reset_work();
+        assert_eq!((input_bytes(), work_units()), (0, 0));
+    }
+}

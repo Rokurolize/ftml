@@ -430,14 +430,9 @@ fn append_localized_weekday(
     locale: &Locale,
     abbreviated: bool,
 ) -> io::Result<()> {
-    let length = if abbreviated {
-        cache::FormatLength::Short
-    } else {
-        cache::FormatLength::Long
-    };
     let date = to_icu_date(*datetime)?;
 
-    cache::with_weekday_formatter(locale, length, |formatter| {
+    cache::with_weekday_formatter(locale, abbreviated, |formatter| {
         append_normalized_display(rendered, formatter.format(&date))
     })
 }
@@ -448,14 +443,9 @@ fn append_localized_month(
     locale: &Locale,
     abbreviated: bool,
 ) -> io::Result<()> {
-    let length = if abbreviated {
-        cache::FormatLength::Medium
-    } else {
-        cache::FormatLength::Long
-    };
     let date = to_icu_date(*datetime)?;
 
-    cache::with_month_formatter(locale, length, |formatter| {
+    cache::with_month_formatter(locale, abbreviated, |formatter| {
         append_normalized_display(rendered, formatter.format(&date))
     })
 }

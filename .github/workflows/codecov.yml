@@ -163,6 +163,7 @@ jobs:
           set -euo pipefail
           python3 scripts/merge_lcov.py \
             --repo-root . \
+            --unreachable scripts/coverage_unreachable.json \
             --output lcov.info \
             coverage-shards/coverage-shard-unit/unit.lcov \
             coverage-shards/coverage-shard-integration-1/integration-1.lcov \

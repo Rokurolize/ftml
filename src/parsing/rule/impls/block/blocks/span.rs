@@ -221,16 +221,14 @@ fn parse_fn<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    let generated_attributes = generated
-        .iter()
-        .map(|slot| delayed_attribute_key(parser.full_text().inner(), slot))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| parser.make_err(ParseErrorKind::RuleFailed))?;
-    if generated_attributes
-        .iter()
-        .any(|key| !matches!(*key, "class" | "title"))
-    {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    let mut generated_class = false;
+    let mut generated_title = false;
+    for slot in &generated {
+        match delayed_attribute_key(parser.full_text().inner(), slot) {
+            Some("class") => generated_class = true,
+            Some("title") => generated_title = true,
+            _ => return Err(parser.make_err(ParseErrorKind::RuleFailed)),
+        }
     }
 
     let has_close = parser.has_body_end_block(&BLOCK_SPAN)
@@ -258,17 +256,12 @@ fn parse_fn<'r, 't>(
             arguments.take_wikidot_block_attribute_map(parser.settings());
         super::super::arguments::retain_wikidot_html_attributes(&mut attributes);
         arguments.insert_explicit_empty_marker(&mut attributes);
-        for key in generated_attributes {
-            match key {
-                "title" => {
-                    attributes.remove("title");
-                }
-                "class" => {
-                    attributes.insert("class", cow!(""));
-                    attributes.insert(WIKIDOT_GENERATED_EMPTY_CLASS_MARKER, cow!(""));
-                }
-                _ => unreachable!(),
-            }
+        if generated_title {
+            attributes.remove("title");
+        }
+        if generated_class {
+            attributes.insert("class", cow!(""));
+            attributes.insert(WIKIDOT_GENERATED_EMPTY_CLASS_MARKER, cow!(""));
         }
         if wikidot_blank_body_span_in_footnote(parser) {
             attributes.insert(WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER, cow!(""));
@@ -474,9 +467,7 @@ fn parse_fn<'r, 't>(
             }
         }
         if !post_footnoteblock_close {
-            if flag_score
-                && !parser.wikidot_alias_has_compatible_close(&BLOCK_SPAN, opener_start)
-            {
+            if flag_score && !parser.wikidot_span_has_compatible_close(opener_start) {
                 wikidot_mark_scored_span_close(parser);
             }
             parser.enter_wikidot_span_body(flag_score);
@@ -722,12 +713,11 @@ fn delayed_attribute_key<'a>(
     {
         return None;
     }
-    let key_start = prefix[..equals]
-        .rfind(|character: char| {
-            !(character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
-        })
-        .map_or(0, |position| position + 1);
-    let key = &prefix[key_start..equals];
+    let head = &prefix[..equals];
+    let before = head.trim_end_matches(|character: char| {
+        character.is_ascii_alphanumeric() || matches!(character, '_' | '-')
+    });
+    let key = &head[before.len()..];
     (!key.is_empty()).then_some(key)
 }
 

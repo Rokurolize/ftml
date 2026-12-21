@@ -49,7 +49,7 @@ struct LocaleKey {
 #[derive(Clone, Eq, Hash, PartialEq)]
 struct LengthKey {
     locale: String,
-    length: FormatLength,
+    abbreviated: bool,
 }
 
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -63,13 +63,6 @@ struct RelativeTimeKey {
     locale: String,
     unit: RelativeTimeUnit,
     numeric: RelativeTimeNumeric,
-}
-
-#[derive(Copy, Clone, Eq, Hash, PartialEq)]
-pub(super) enum FormatLength {
-    Short,
-    Medium,
-    Long,
 }
 
 #[derive(Copy, Clone, Eq, Hash, PartialEq)]
@@ -109,23 +102,18 @@ pub(super) fn locale_from_language(language: &str) -> Locale {
 
 pub(super) fn with_weekday_formatter<R>(
     locale: &Locale,
-    length: FormatLength,
+    abbreviated: bool,
     format: impl FnOnce(&DateTimeFormatter<E>) -> io::Result<R>,
 ) -> io::Result<R> {
-    let key = LengthKey::new(locale, length);
+    let key = LengthKey::new(locale, abbreviated);
     WEEKDAY_FORMATTERS.with(|cache| {
         with_cached(
             cache,
             key,
             || {
                 let prefs = formatter_preferences(locale);
-                match length {
-                    FormatLength::Short => DateTimeFormatter::try_new(prefs, E::short()),
-                    FormatLength::Long => DateTimeFormatter::try_new(prefs, E::long()),
-                    FormatLength::Medium => {
-                        unreachable!("weekday format has no medium length")
-                    }
-                }
+                let field = if abbreviated { E::short() } else { E::long() };
+                DateTimeFormatter::try_new(prefs, field)
             },
             format,
         )
@@ -134,25 +122,18 @@ pub(super) fn with_weekday_formatter<R>(
 
 pub(super) fn with_month_formatter<R>(
     locale: &Locale,
-    length: FormatLength,
+    abbreviated: bool,
     format: impl FnOnce(&DateTimeFormatter<M>) -> io::Result<R>,
 ) -> io::Result<R> {
-    let key = LengthKey::new(locale, length);
+    let key = LengthKey::new(locale, abbreviated);
     MONTH_FORMATTERS.with(|cache| {
         with_cached(
             cache,
             key,
             || {
                 let prefs = formatter_preferences(locale);
-                match length {
-                    FormatLength::Medium => {
-                        DateTimeFormatter::try_new(prefs, M::medium())
-                    }
-                    FormatLength::Long => DateTimeFormatter::try_new(prefs, M::long()),
-                    FormatLength::Short => {
-                        unreachable!("month format has no short length")
-                    }
-                }
+                let field = if abbreviated { M::medium() } else { M::long() };
+                DateTimeFormatter::try_new(prefs, field)
             },
             format,
         )
@@ -331,10 +312,10 @@ impl LocaleKey {
 }
 
 impl LengthKey {
-    fn new(locale: &Locale, length: FormatLength) -> Self {
+    fn new(locale: &Locale, abbreviated: bool) -> Self {
         Self {
             locale: locale.to_string(),
-            length,
+            abbreviated,
         }
     }
 }

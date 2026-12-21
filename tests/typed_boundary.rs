@@ -54,6 +54,23 @@ fn settings_public_data_is_a_closed_pure_snapshot() {
 }
 
 #[test]
+fn omitted_html_setting_defaults_to_enabled_and_explicit_false_survives() {
+    let mut settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    settings.enable_html_blocks = false;
+    let mut value = serde_json::to_value(&settings).unwrap();
+    assert_eq!(
+        serde_json::from_value::<WikitextSettings>(value.clone()).unwrap(),
+        settings
+    );
+    value.as_object_mut().unwrap().remove("enable-html-blocks");
+    settings.enable_html_blocks = true;
+    assert_eq!(
+        serde_json::from_value::<WikitextSettings>(value).unwrap(),
+        settings
+    );
+}
+
+#[test]
 fn page_info_public_data_is_a_closed_snapshot() {
     let keys =
         object_keys(serde_json::to_value(page_info()).expect("page info serialize"));

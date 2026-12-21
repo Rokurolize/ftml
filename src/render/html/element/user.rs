@@ -19,6 +19,7 @@
  */
 
 use super::prelude::*;
+use crate::preproc::typography::WIKIDOT_LITERAL_RSQUO_SENTINEL;
 use crate::render::handle::wikidot_user_slug;
 use crate::url::normalize_href;
 use std::borrow::Cow;
@@ -50,7 +51,7 @@ fn wikidot_user_lookup_name(name: &str) -> Cow<'_, str> {
     let mut out = String::with_capacity(name.len());
     let mut changed = false;
     for ch in name.chars() {
-        if ch == '\u{2019}' {
+        if matches!(ch, '\u{2019}' | WIKIDOT_LITERAL_RSQUO_SENTINEL) {
             changed = true;
         } else if let Some(mapped) = wikidot_user_transliterate_char(ch) {
             out.push_str(mapped);
@@ -135,24 +136,30 @@ pub fn render_user(ctx: &mut HtmlContext, name: &str, show_avatar: bool) {
     }
 }
 
-pub(super) fn wikidot_user_ends_open_anchor(
+pub(super) fn wikidot_anchor_user(
     ctx: &HtmlContext,
     element: &Element,
-) -> bool {
-    let Element::User { name, .. } = element else {
-        return false;
+) -> Option<(crate::data::UserInfo<'static>, bool)> {
+    let Element::User { name, show_avatar } = element else {
+        return None;
     };
-    !name.eq_ignore_ascii_case("anonymous") && wikidot_user_info(ctx, name).is_some()
+    if name.eq_ignore_ascii_case("anonymous") {
+        return None;
+    }
+    Some((wikidot_user_info(ctx, name)?, *show_avatar))
 }
 
-pub(super) fn render_wikidot_user_bare(ctx: &mut HtmlContext, element: &Element) {
-    let Element::User { name, show_avatar } = element else {
-        return;
-    };
-    let Some(user_info) = wikidot_user_info(ctx, name) else {
-        return;
-    };
-    render_wikidot_user_anchors(ctx, &user_info, *show_avatar);
+#[test]
+fn refcorr94_anonymous_has_no_profile_anchor() {
+    let info = crate::data::PageInfo::dummy();
+    let ctx = crate::render::html::test_utils::context(&info);
+    for (name, show_avatar) in [("anonymous", false), ("Anonymous", true)] {
+        let element = Element::User {
+            name: Cow::Borrowed(name),
+            show_avatar,
+        };
+        assert!(wikidot_anchor_user(&ctx, &element).is_none());
+    }
 }
 
 fn render_user_wikidot(ctx: &mut HtmlContext, name: &str, show_avatar: bool) {
@@ -204,7 +211,7 @@ fn render_user_wikidot(ctx: &mut HtmlContext, name: &str, show_avatar: bool) {
     }
 }
 
-fn render_wikidot_user_anchors(
+pub(super) fn render_wikidot_user_anchors(
     ctx: &mut HtmlContext,
     user_info: &crate::data::UserInfo<'_>,
     show_avatar: bool,

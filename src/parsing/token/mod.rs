@@ -277,7 +277,6 @@ impl Token {
 
             Rule::identifier => Token::Identifier,
             Rule::email => Token::Email,
-            Rule::url_format_pair => Token::Other,
             Rule::url => Token::Url,
             Rule::url_star => Token::UrlStar,
             Rule::url_star_pre => Token::Other,
@@ -303,6 +302,7 @@ impl Token {
             | Rule::url_dash_split_bold_pair
             | Rule::url_terminal_byte
             | Rule::url_scan_delimiter
+            | Rule::url_format_pair
             | Rule::url_pair_delimiter
             | Rule::url_pair_inner_byte
             | Rule::url_pair_post_byte

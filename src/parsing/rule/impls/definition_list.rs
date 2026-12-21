@@ -1721,11 +1721,8 @@ where
                         while matches!(
                             probe.current().token,
                             Token::LineBreak | Token::ParagraphBreak
-                        ) {
-                            if probe.step().is_err() {
-                                break;
-                            }
-                        }
+                        ) && probe.step().is_ok()
+                        {}
                         let swallowed = if probe.current().token == Token::Heading
                             && super::header::consume_header_once(&mut probe).is_ok()
                         {
@@ -2999,6 +2996,8 @@ mod tests {
             ),
             (": [[span_]]x[[/span]]\n----", ""),
             (": [[span_]]x[[/span]]\n~~~~", ""),
+            (": [[span_]]x[[/span]]\n~~~~\np", "<p>p</p>"),
+            (": [[span_]]x[[/span]]\n", ""),
             (": [[a_]]x[[/a]]\n+ h", ""),
             (
                 ": [[span]]x[[/span]]\n+ h",

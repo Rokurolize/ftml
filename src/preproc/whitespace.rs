@@ -380,91 +380,51 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
                     swallowed_raw_end = Some(escape.end);
                     line_has_content = true;
                     document_has_content = true;
-                } else if let Some(paired) = paired_tag_tokens
+                } else if paired_tag_tokens
                     .iter()
                     .find(|tag| tag.start == escape_start)
-                {
-                    let body = &text[paired.body_start..paired.body_end];
-                    match paired.kind {
-                        WikidotPairedTagKind::Inline => {
-                            if body.is_empty() {
-                                output.push(
-                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
-                                );
+                    .is_some_and(|paired| {
+                        let body = &text[paired.body_start..paired.body_end];
+                        let sentinel = super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL;
+                        match paired.kind {
+                            WikidotPairedTagKind::Inline if body.is_empty() => {
+                                output.push(sentinel);
                                 output.push_str(&paired.open_id.to_string());
                                 output.push_str(&paired.close_id.to_string());
-                                output.push(
-                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
-                                );
-                                index = byte_offsets
-                                    .binary_search(&paired.end)
-                                    .expect("paired tag end must be a char boundary");
-                                line_has_content = true;
-                                document_has_content = true;
-                            } else if body.bytes().all(|b| matches!(b, b' ' | b'\t'))
-                                || (!body.contains("[[")
-                                    && !body.contains(['\r', '\n', '\u{fffd}']))
+                                output.push(sentinel);
+                            }
+                            WikidotPairedTagKind::Inline
+                                if body.bytes().all(|b| matches!(b, b' ' | b'\t'))
+                                    || (!body.contains("[[")
+                                        && !body.contains(['\r', '\n', '\u{fffd}'])) =>
                             {
-                                output.push(
-                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
-                                );
+                                output.push(sentinel);
                                 output.push_str(&paired.open_id.to_string());
-                                output.push(
-                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
-                                );
+                                output.push(sentinel);
                                 output.push_str(body);
-                                index = byte_offsets
-                                    .binary_search(&paired.end)
-                                    .expect("paired tag end must be a char boundary");
-                                line_has_content = true;
-                                document_has_content = true;
-                            } else if wikidot_replacement_needs_syntax_barrier(
-                                text,
-                                byte_offsets[run_start],
-                                line_has_content,
-                                characters.get(index).copied(),
-                            ) {
-                                output.push(
-                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
-                                );
-                                line_has_content = true;
-                                document_has_content = true;
                             }
-                        }
-                        WikidotPairedTagKind::Div => {
-                            let blank_multiline = body
-                                .bytes()
-                                .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-                                && body.bytes().filter(|&b| b == b'\n').count() >= 2;
-                            if blank_multiline {
-                                output.push(
-                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
-                                );
+                            WikidotPairedTagKind::Div
+                                if body.bytes().all(|b| {
+                                    matches!(b, b' ' | b'\t' | b'\r' | b'\n')
+                                }) && body.bytes().filter(|&b| b == b'\n').count()
+                                    >= 2 =>
+                            {
+                                output.push(sentinel);
                                 output.push_str(&paired.open_id.to_string());
                                 output.push_str(&paired.close_id.to_string());
-                                output.push(
-                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
-                                );
+                                output.push(sentinel);
                                 output.push_str(&text[paired.start..paired.end]);
-                                index = byte_offsets
-                                    .binary_search(&paired.end)
-                                    .expect("paired div end must be a char boundary");
-                                line_has_content = true;
-                                document_has_content = true;
-                            } else if wikidot_replacement_needs_syntax_barrier(
-                                text,
-                                byte_offsets[run_start],
-                                line_has_content,
-                                characters.get(index).copied(),
-                            ) {
-                                output.push(
-                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
-                                );
-                                line_has_content = true;
-                                document_has_content = true;
                             }
+                            _ => return false,
                         }
-                    }
+                        index = byte_offsets
+                            .binary_search(&paired.end)
+                            .expect("paired tag end must be a char boundary");
+                        line_has_content = true;
+                        document_has_content = true;
+                        true
+                    })
+                {
                 } else if wikidot_replacement_needs_syntax_barrier(
                     text,
                     byte_offsets[run_start],
@@ -4109,6 +4069,28 @@ mod tests {
             ("a\u{fffd}[[div]][[/div]]b", "<p>a[[div]][[/div]]b</p>"),
             ("a\u{fffd}[[span_]][[/span]]b", "<p>a12b</p>"),
             ("a\u{fffd}[[div_]]\n\n[[/div]]b", "a12b"),
+            (
+                "[[code]]\n[[span]][[/span]]\n[[/code]]\n\na\u{fffd}[[span]][[/span]]b",
+                "<div class=\"code\">\n<pre><code>[[span]][[/span]]</code></pre></div><p>a12b</p>",
+            ),
+            (
+                "a\u{fffd}[[span]]x[[b]][[/b]][[/span]]b",
+                "<p>a<span>x[[b]][[/b]]</span>b</p>",
+            ),
+            (
+                "a\u{fffd}[[div]]\nx\n[[/div]]b",
+                "a\n<div><p>x</p></div>\nb",
+            ),
+            ("a\u{fffd}[[/span]]b", "<p>a[[/span]]b</p>"),
+            (
+                "a\u{fffd}[[spanx]][[/span]]b",
+                "<p>a[[spanx]][[/span]]b</p>",
+            ),
+            (
+                "a\u{fffd}[[span\n]][[/span]]b",
+                "<p>a[[span<br />\n]][[/span]]b</p>",
+            ),
+            ("a\u{fffd}[[span", "<p>a[[span</p>"),
         ] {
             let mut text = input.to_owned();
             crate::preprocess_for_layout(&mut text, crate::layout::Layout::Wikidot);

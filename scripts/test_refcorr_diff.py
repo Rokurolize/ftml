@@ -99,8 +99,16 @@ class NormalizeHtmlHarnessNoiseTest(unittest.TestCase):
             normalize_html('<p><a target="_blank" href="/x">t</a></p>'),
         )
         self.assertEqual(
-            normalize_html('<p><a href="//edit/true">create it now</a></p>'),
-            normalize_html('<p><a href="/edit/true">create it now</a></p>'),
+            normalize_html(
+                '<p>Included page &quot;&quot; does not exist (<a href="//edit/true">create it now</a>)</p>'
+            ),
+            normalize_html(
+                '<p>Included page &quot;&quot; does not exist (<a href="/edit/true">create it now</a>)</p>'
+            ),
+        )
+        self.assertNotEqual(
+            normalize_html('<p><a href="//edit/true">edit</a></p>'),
+            normalize_html('<p><a href="/edit/true">edit</a></p>'),
         )
 
     def test_gallery_box_id_and_cdn_script(self):

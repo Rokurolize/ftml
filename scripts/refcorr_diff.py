@@ -55,6 +55,9 @@ PRINTUSER_HREF_RE = re.compile(
     r'href="https?://www\.wikidot\.com(/user:info/[^"]+)"'
 )
 PRINTUSER_UID_RE = re.compile(r"WIKIDOT\.page\.listeners\.userInfo\(\d+\)")
+EMPTY_INCLUDE_EDIT_LINK_RE = re.compile(
+    r'(<p>Included page &quot;&quot; does not exist \(<a href=")//edit/true(">create it now</a>\)</p>)'
+)
 NEWPAGE_CLASS_RE = re.compile(r'(<a\b[^>]*?)\s+class="newpage"')
 TARGET_HREF_ORDER_RE = re.compile(r'<a target="_blank" href="([^"]*)">')
 HR_SELF_CLOSING_RE = re.compile(r"<hr\s*/>")
@@ -127,10 +130,10 @@ def normalize_html(
         s = PRINTUSER_UID_RE.sub("WIKIDOT.page.listeners.userInfo(0)", s)
     if "newpage" in s:
         s = NEWPAGE_CLASS_RE.sub(r"\1", s)
-    if 'href="//edit/true"' in s:
+    if "Included page" in s:
         # Saved Wikidot emits a protocol-relative edit link for an empty include
         # target; replay keeps that create link same-origin.
-        s = s.replace('href="//edit/true"', 'href="/edit/true"')
+        s = EMPTY_INCLUDE_EDIT_LINK_RE.sub(r"\1/edit/true\2", s)
     if 'target="_blank"' in s:
         s = TARGET_HREF_ORDER_RE.sub(r'<a href="\1" target="_blank">', s)
     s = s.replace("&#39;", "'")

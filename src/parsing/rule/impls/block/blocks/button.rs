@@ -1030,7 +1030,7 @@ mod tests {
             render_wikidot(
                 "[[button site-tools text=\"Tools\" class=\"foo\" style=\"color:red\"]]"
             ),
-            "<p><a class=\"foo\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.siteTools(event)\" style=\"color:red\">Tools</a></p>",
+            "<p><a class=\"foo\" style=\"color:red\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.siteTools(event)\">Tools</a></p>",
         );
         assert_eq!(
             render_wikidot("[[button lock-page]]"),
@@ -1044,7 +1044,7 @@ mod tests {
             render_wikidot(
                 "[[button lock-page text=\"Lock\" class=\"foo\" style=\"color:red\"]]"
             ),
-            "<p><a class=\"foo\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.blockClick(event)\" style=\"color:red\">Lock</a></p>",
+            "<p><a class=\"foo\" style=\"color:red\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.blockClick(event)\">Lock</a></p>",
         );
 
         assert_eq!(
@@ -1297,7 +1297,7 @@ mod tests {
         );
         assert_eq!(
             render_wikidot(r#"[[button edit style="[[date 1234567890]]"]]"#),
-            "<p><a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.editClick(event)\" style>edit</a></p>",
+            "<p><a class=\"wiki-standalone-button\" style href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.editClick(event)\">edit</a></p>",
         );
         assert_eq!(
             render_wikidot(r#"[[button set-tags text="[[user alice]]"]]"#),

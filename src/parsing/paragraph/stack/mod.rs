@@ -945,6 +945,20 @@ impl<'t> ParagraphStack<'t> {
             {
                 true
             }
+            Element::Container(container)
+                if matches!(container.ctype(), ContainerType::Header(_))
+                    && matches!(
+                        container.elements(),
+                        [Element::Anchor { elements, .. }]
+                            if matches!(
+                                elements.as_slice(),
+                                [Element::Container(inner)]
+                                    if inner.ctype() == ContainerType::HeadingLabel
+                            )
+                    ) =>
+            {
+                true
+            }
             _ => false,
         }
     }

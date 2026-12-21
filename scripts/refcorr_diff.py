@@ -90,6 +90,7 @@ REF_INCLUDE_PAGES: dict[str, str] = {
     "muse-probe-r2link-free-exists": "FREELINK TARGET ONE",
     "muse-probe-r2link-free-exists2": "FREELINK TARGET TWO",
     "muse-probe-agy-hunt-title-target": "Title target",
+    "wpr-p7r32-02": "[[gallery]]",
 }
 
 

@@ -169,7 +169,11 @@ fn classify_block(
         pairs.pair_at_closer_byte(byte).is_none()
     };
     if !inline_pairing_splits_at_paired_block(name) {
-        if unpaired && name.eq_ignore_ascii_case("html") {
+        if unpaired
+            && (name.eq_ignore_ascii_case("html")
+                || name.eq_ignore_ascii_case("a")
+                || get_block_rule_with_name(name).is_none())
+        {
             return TokenClass::Inert;
         }
         return TokenClass::Opaque;
@@ -180,6 +184,7 @@ fn classify_block(
     if unpaired
         && (name.eq_ignore_ascii_case("code")
             || name.eq_ignore_ascii_case("cell")
+            || name.eq_ignore_ascii_case("div")
             || name.eq_ignore_ascii_case("footnote")
             || name.eq_ignore_ascii_case("hcell")
             || name.eq_ignore_ascii_case("note")
@@ -267,6 +272,18 @@ fn classify(
         {
             TokenClass::Inert
         }
+        Token::Quote
+        | Token::Heading
+        | Token::BulletItem
+        | Token::NumberedItem
+        | Token::ClearFloatBoth
+        | Token::ClearFloatLeft
+        | Token::ClearFloatRight
+            if !line_start =>
+        {
+            TokenClass::Inert
+        }
+        Token::Raw | Token::LeftMath | Token::LeftBracket => TokenClass::Inert,
         Token::Identifier
         | Token::Other
         | Token::Whitespace
@@ -385,8 +402,10 @@ fn mark_rawold_opaque_ranges(
         }
         let mut close = index + 2;
         let mut found = None;
+        let mut hit_barrier = false;
         while close + 1 < tokens.len() {
             if matches!(tokens[close].token, Token::ParagraphBreak | Token::InputEnd) {
+                hit_barrier = true;
                 break;
             }
             if is_adjacent_backtick_pair(tokens, close)
@@ -403,11 +422,20 @@ fn mark_rawold_opaque_ranges(
                 close += 1;
                 continue;
             }
-            if tokens[close]
-                .slice
-                .chars()
-                .any(|c| matches!(c, '\'' | '\u{2018}' | '\u{2019}'))
-            {
+            let slice = tokens[close].slice;
+            let quote_pos = slice
+                .char_indices()
+                .find(|&(_, c)| matches!(c, '\'' | '\u{2018}' | '\u{2019}'));
+            if let Some((pos, ch)) = quote_pos {
+                let is_last_char = pos + ch.len_utf8() == slice.len();
+                if is_last_char
+                    && close + 2 < tokens.len()
+                    && is_adjacent_backtick_pair(tokens, close + 1)
+                    && !opaque_tokens[close + 1]
+                    && !opaque_tokens[close + 2]
+                {
+                    found = Some(close + 2);
+                }
                 break;
             }
             close += 1;
@@ -415,6 +443,10 @@ fn mark_rawold_opaque_ranges(
         if let Some(end) = found {
             mark_opaque_range(opaque_tokens, opaque_representatives, index, end);
             index = end + 1;
+            continue;
+        }
+        if hit_barrier {
+            index = close + 1;
             continue;
         }
         index += 1;
@@ -737,19 +769,32 @@ pub(crate) fn compute_wikidot_inline_markers(
     let mut prev_list_clean = false;
     let mut index = 0;
     let mut list_barriers: Vec<(usize, usize)> = Vec::new();
+    let mut at_line_content_start = true;
     while index < tokens.len() {
-        let line_start = index == start || tokens[index - 1].token == Token::LineBreak;
+        let line_start = at_line_content_start;
         match classify(tokens, index, line_start, pairs) {
-            TokenClass::Inert => index += 1,
+            TokenClass::Inert => {
+                if tokens[index].token == Token::LineBreak {
+                    at_line_content_start = true;
+                } else if tokens[index].token != Token::Whitespace {
+                    at_line_content_start = false;
+                }
+                index += 1;
+            }
             TokenClass::Opaque => {
                 if !opaque_tokens[index] {
                     opaque = true;
                 }
+                at_line_content_start = false;
                 index += 1;
             }
-            TokenClass::InlineScope(end) => index = end,
+            TokenClass::InlineScope(end) => {
+                at_line_content_start = false;
+                index = end;
+            }
             TokenClass::Barrier(end) | TokenClass::ImageBarrier(end) => {
                 if opaque_tokens[index] {
+                    at_line_content_start = false;
                     index += 1;
                     continue;
                 }
@@ -787,6 +832,7 @@ pub(crate) fn compute_wikidot_inline_markers(
                 }
                 opaque = false;
                 prev_list_clean = list_clean;
+                at_line_content_start = true;
                 start = end;
                 after_image = image;
                 index = end;

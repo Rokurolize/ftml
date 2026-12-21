@@ -708,6 +708,93 @@ fn inline_quirks_span_close_link_html_and_rawold_match_wikidot() {
     }
 }
 
+#[test]
+fn inline_residuals_round5_match_wikidot() {
+    for (source, expected) in [
+        (
+            "--//--//[[html]]\n<b>hi</b>\n[[/html]]//--",
+            "<p>[[html]]<br />\n&lt;b&gt;hi&lt;/b&gt;<br />\n[[/html]]//&#8212;</p>",
+        ),
+        (
+            "--//--//[[html]]<b>hi</b>[[/html]]//--",
+            "<p>[[html]]&lt;b&gt;hi&lt;/b&gt;[[/html]]//&#8212;</p>",
+        ),
+        (
+            "--//--//[[html]]>b[[/html]]//--",
+            "<p>[[html]]&gt;b[[/html]]//&#8212;</p>",
+        ),
+        (
+            "//--//``a'``x--``",
+            "<p><span style=\"text-decoration: line-through;\">a'x</span>``</p>",
+        ),
+        ("``a'``x--``", "<p>a'x&#8212;``</p>"),
+        ("``a'``", "<p>a'</p>"),
+        ("``'``", "<p>'</p>"),
+        ("``a'`` ``b--``", "<p>a' b--</p>"),
+        ("``a''``x--``", "<p>&#8220;a&#8221;x--</p>"),
+        (
+            "``a'@@``@@x--``",
+            "<p>&#8216;`a&#8217;<span style=\"white-space: pre-wrap;\">``</span>x&#8212;``</p>",
+        ),
+        ("[[#ifexpr 1 == 1 | ``a'`` | x]]", "<p>a'</p>"),
+        ("--//--//[[foo]]//x//--", "<p>[[foo]]<em>x</em>&#8212;</p>"),
+        ("--//--//[[bar]]//x--", "<p>[[bar]]//x&#8212;</p>"),
+        ("--//--//[[a]]//x//--", "<p>[[a]]<em>x</em>&#8212;</p>"),
+        ("--//--//[[div]]//x//--", "<p>[[div]]<em>x</em>&#8212;</p>"),
+        (
+            "--//--//[[/div]]//x//--",
+            "<p>[[/div]]<em>x</em>&#8212;</p>",
+        ),
+        ("--//--//[x]//x//--", "<p>[x]<em>x</em>&#8212;</p>"),
+        ("--//--//*//x//--", "<p>*<em>x</em>&#8212;</p>"),
+        ("--//--//+//x//--", "<p>+<em>x</em>&#8212;</p>"),
+        ("--//--//#//x//--", "<p>#<em>x</em>&#8212;</p>"),
+        ("--//--//@@//x//--", "<p>@@<em>x</em>&#8212;</p>"),
+        ("--//--//[[$//x//--", "<p>[[$<em>x</em>&#8212;</p>"),
+        ("  * //x//", "<p>* <em>x</em></p>"),
+        ("  > //x//", "<p>&gt; <em>x</em></p>"),
+        ("[[/div]] | [[ul]][[/ul]]]]", "<p>[[/div]] |</p>\n]]"),
+        ("[[/div]] | [[ol]][[/ol]]]]", "<p>[[/div]] |</p>\n]]"),
+        ("[[/div]] | [[ul]][[/ul]] x]", "<p>[[/div]] |</p>\nx]"),
+        ("[[/div]] | [[ul]] [[/ul]]]", "<p>[[/div]] |</p>\n]"),
+        (
+            "[[/div]] | [[ul]]x]",
+            "<p>[<a href=\"/div]]\">| [[ul</a>]x]</p>",
+        ),
+        (
+            "[[/div]] | [[collapsible]]x]",
+            "<p>[<a href=\"/div]]\">| [[collapsible</a>]x]</p>",
+        ),
+        (
+            "[[/span]] [[/div]]",
+            "<p>[<a href=\"/span]]\">[[/div</a>]</p>",
+        ),
+    ] {
+        let (_, html, _) = render_parts(source, Layout::Wikidot);
+        assert_eq!(html, expected, "{source}");
+    }
+    for (source, prefix) in [
+        (
+            "[[/span]] | [[collapsible]]a[[/collapsible]]]]",
+            "[[/span]] | ",
+        ),
+        (
+            "[[/div]] | [[collapsible]]a[[/collapsible]]]]",
+            "[[/div]] | ",
+        ),
+    ] {
+        let (_, html, _) = render_parts(source, Layout::Wikidot);
+        assert!(
+            html.starts_with(&format!("{prefix}<div class=\"collapsible-block\">"))
+                && html.ends_with("</div>\n]]"),
+            "{source}: {html}",
+        );
+    }
+    let backticks = "``".repeat(2000);
+    let (_, html, _) = render_parts(&backticks, Layout::Wikidot);
+    assert_eq!(html, format!("<p>{backticks}</p>"));
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(192))]
 

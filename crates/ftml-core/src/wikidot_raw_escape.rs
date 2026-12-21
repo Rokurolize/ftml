@@ -276,8 +276,12 @@ fn scan_rawold_escapes(
                 continue;
             }
             let body = &source[body_start..candidate_end];
+            let body_prefix = body
+                .char_indices()
+                .next_back()
+                .map_or("", |(idx, _)| &body[..idx]);
             if !body.is_empty()
-                && !body
+                && !body_prefix
                     .chars()
                     .any(|c| matches!(c, '\'' | '\u{2018}' | '\u{2019}'))
                 && !body.ends_with('`')

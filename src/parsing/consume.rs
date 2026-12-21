@@ -705,7 +705,10 @@ fn wikidot_label_region_has_owner_opener(
             .map_or(bytes.len(), |pos| name_start + pos);
         let name = &region[name_start..name_end];
         let name = name.strip_suffix('_').unwrap_or(name);
-        if matches!(name.to_ascii_lowercase().as_str(), "span" | "ul" | "ol") {
+        if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "span" | "ul" | "ol" | "collapsible"
+        ) {
             if wikidot_has_tag_closer_after(source, region_end, name) {
                 return true;
             }
@@ -1455,10 +1458,10 @@ fn wikidot_dangling_span_close_bridges_invalid_anchor(
     !valid_anchor && !line_has_unmatched_wikidot_owner_opener(source, close_start, "span")
 }
 
-fn wikidot_dangling_span_close_forms_end_block_link<'r, 't>(
+fn wikidot_dangling_span_close_take_end_block_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
     close_start: usize,
-) -> Result<bool, ParseError>
+) -> Result<Option<Elements<'t>>, ParseError>
 where
     'r: 't,
 {
@@ -1467,17 +1470,22 @@ where
         close_start,
         "span",
     ) {
-        return Ok(false);
+        return Ok(None);
     }
     let footnote_count = parser.footnote_count();
     let mut probe = parser.clone();
     let result = try_consume_wikidot_end_block_link(&mut probe);
-    parser.truncate_footnotes(footnote_count);
-    Ok(result?.is_some())
+    let Ok(Some(elements)) = result else {
+        parser.truncate_footnotes(footnote_count);
+        return result.map(|_| None);
+    };
+    parser.update(&probe);
+    Ok(Some(elements))
 }
 
 fn try_consume_structural_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
+    deferred_end_block_link: &mut Option<Elements<'t>>,
 ) -> Result<Option<Elements<'t>>, ParseError>
 where
     'r: 't,
@@ -1748,15 +1756,22 @@ where
         && normalized.eq_ignore_ascii_case("span")
         && !parser.in_wikidot_span_body()
         && !parser.in_wikidot_literal_alias_body()
-        && (wikidot_dangling_span_close_feeds_labelled_token(
+    {
+        if wikidot_dangling_span_close_feeds_labelled_token(
             parser.full_text().inner(),
             start,
         ) || wikidot_dangling_span_close_bridges_invalid_anchor(
             parser.full_text().inner(),
             start,
-        ) || wikidot_dangling_span_close_forms_end_block_link(parser, start)?)
-    {
-        return Ok(None);
+        ) {
+            return Ok(None);
+        }
+        if let Some(elements) =
+            wikidot_dangling_span_close_take_end_block_link(parser, start)?
+        {
+            *deferred_end_block_link = Some(elements);
+            return Ok(None);
+        }
     }
     let element = if normalized.eq_ignore_ascii_case("size") {
         if scored_close || !parser.in_wikidot_size_body() {
@@ -2265,14 +2280,16 @@ where
     };
     if let Some((name, segment)) = second_opener_name {
         let view = name.strip_suffix('_').unwrap_or(&name);
-        if matches!(
-            view.to_ascii_lowercase().as_str(),
-            "footnote" | "span" | "size" | "a"
-        ) && scan.head_word_view_is_actionable(
-            matches!(name, Cow::Borrowed(_)),
-            segment,
-            view,
-        ) {
+        let lower = view.to_ascii_lowercase();
+        if (matches!(lower.as_str(), "footnote" | "span" | "size" | "a")
+            && scan.head_word_view_is_actionable(
+                matches!(name, Cow::Borrowed(_)),
+                segment,
+                view,
+            ))
+            || (matches!(lower.as_str(), "ul" | "ol" | "collapsible")
+                && wikidot_has_tag_closer_after(source, scan.current().span.start, view))
+        {
             return Ok(None);
         }
     }
@@ -4311,11 +4328,18 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
             parser.depth_decrement();
             return ok!(elements);
         }
-        if let Some(elements) = try_consume_structural_close(parser)? {
+        let mut deferred_end_block_link = None;
+        if let Some(elements) =
+            try_consume_structural_close(parser, &mut deferred_end_block_link)?
+        {
             parser.depth_decrement();
             if pending_unquoted_collapsible_close {
                 return ok!(false; elements);
             }
+            return ok!(elements);
+        }
+        if let Some(elements) = deferred_end_block_link {
+            parser.depth_decrement();
             return ok!(elements);
         }
 

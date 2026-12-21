@@ -584,6 +584,9 @@ def _ftml_payload_case(case: dict) -> dict:
             "site": "syntax-differential",
             "page": page,
         }
+    tags = case.get("tags")
+    if isinstance(tags, list):
+        payload["tags"] = tags
     return payload
 
 

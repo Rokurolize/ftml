@@ -62,6 +62,7 @@ struct SyntaxCase {
     existing_pages: Option<Vec<String>>,
     page_titles: Option<HashMap<String, String>>,
     include_pages: Option<HashMap<String, String>>,
+    tags: Option<Vec<String>>,
 }
 
 struct PageFixtureResolver {
@@ -168,7 +169,11 @@ impl RenderResult {
     }
 }
 
-fn page_info(title: String, context: Option<PageContext>) -> PageInfo<'static> {
+fn page_info(
+    title: String,
+    context: Option<PageContext>,
+    tags: Option<Vec<String>>,
+) -> PageInfo<'static> {
     let context = context.unwrap_or_else(|| PageContext {
         site: "syntax-differential".to_owned(),
         page: "syntax-differential".to_owned(),
@@ -180,7 +185,11 @@ fn page_info(title: String, context: Option<PageContext>) -> PageInfo<'static> {
         title: Cow::Owned(title),
         alt_title: None,
         score: ScoreValue::Integer(0),
-        tags: Vec::new(),
+        tags: tags
+            .unwrap_or_default()
+            .into_iter()
+            .map(Cow::Owned)
+            .collect(),
         language: Cow::Borrowed("en"),
     }
 }
@@ -198,7 +207,7 @@ fn render_case(case: SyntaxCase, html_only: bool) -> RenderResult {
 
     let layout = case.layout.unwrap_or(InputLayout::Wikidot).layout();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
-    let page_info = page_info(case.title, case.page_context);
+    let page_info = page_info(case.title, case.page_context, case.tags);
     let mut source = match &case.include_pages {
         Some(pages) if !pages.is_empty() => {
             ftml::include(&case.source, &settings, MapIncluder(pages), || ())
@@ -564,9 +573,18 @@ mod tests {
     #[test]
     fn page_info_uses_the_case_title() {
         assert_eq!(
-            page_info("Exact case title".to_owned(), None).title,
+            page_info("Exact case title".to_owned(), None, None).title,
             "Exact case title"
         );
+    }
+
+    #[test]
+    fn tags_drive_iftags_evaluation() {
+        let input = r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"tags","source":"[[iftags a]]yes[[/iftags]]\n\n[[iftags -a]]no[[/iftags]]","title":"T","layout":"wikidot","tags":["a"]}"#;
+        let mut out = Vec::new();
+        process_lines(Cursor::new(input), &mut out).unwrap();
+        let row: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(row["html"], "<p>yes</p>");
     }
 
     #[test]
@@ -577,6 +595,7 @@ mod tests {
                 site: "sandbox-for-codex".to_owned(),
                 page: String::new(),
             }),
+            None,
         );
         assert_eq!(info.site, "sandbox-for-codex");
         assert_eq!(info.page, "");

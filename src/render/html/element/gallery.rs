@@ -73,17 +73,7 @@ fn wikidot_entry_argument<'a>(
 
 fn parse_wikidot_entry_argument<'a>(line: &'a str, target: &str) -> Option<Cow<'a, str>> {
     let tail = line.strip_prefix(": ")?.trim_start_matches([' ', '\t']);
-    let first = *tail.as_bytes().first()?;
-    let rest = if matches!(first, b'\'' | b'"') {
-        let end = tail.as_bytes()[1..]
-            .iter()
-            .position(|byte| *byte == first)?
-            + 2;
-        &tail[end..]
-    } else {
-        let end = tail.find([' ', '\t']).unwrap_or(tail.len());
-        &tail[end..]
-    };
+    let (_, rest) = crate::tree::split_gallery_entry_source(tail)?;
 
     let bytes = rest.as_bytes();
     let mut cursor = 0;
@@ -169,6 +159,14 @@ fn parse_wikidot_entry_argument<'a>(line: &'a str, target: &str) -> Option<Cow<'
     found
 }
 
+fn wikidot_gallery_uri_attr(uri: &str) -> String {
+    if crate::tree::contains_wikidot_gallery_token(uri) {
+        String::new()
+    } else {
+        normalize_wikidot_gallery_uri(uri)
+    }
+}
+
 fn normalize_wikidot_gallery_uri(uri: &str) -> String {
     let mut collapsed = String::with_capacity(uri.len());
     let mut in_ws = false;
@@ -217,7 +215,9 @@ fn resolve_wikidot_entry(
         Some(rest) => (true, rest),
         None => (false, source),
     };
-    let external = is_http_source(body);
+    let external = is_http_source(body)
+        || (body.contains("://")
+            && !matches!(entry.image(), GalleryEntrySource::Inert(_)));
     let (full_url, image_url) = if external {
         (body.to_owned(), body.to_owned())
     } else if matches!(entry.image(), GalleryEntrySource::Inert(_))
@@ -274,10 +274,10 @@ fn resolve_wikidot_entry(
         {
             "#".to_owned()
         } else {
-            normalize_wikidot_gallery_uri(&href)
+            wikidot_gallery_uri_attr(&href)
         }
     };
-    let image_url = normalize_wikidot_gallery_uri(&image_url);
+    let image_url = wikidot_gallery_uri_attr(&image_url);
 
     Some(ResolvedGalleryEntry {
         href,

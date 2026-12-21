@@ -3297,6 +3297,9 @@ fn rewrite_div(buf: &mut RewriteBuf) -> usize {
                     add_nl = !inline_owner && !ends_with_pipe;
                 }
                 out.push_synthetic('\x03', ORIG_SCORED_DIV_START, true);
+                if bs < body_end && bytes[bs..body_end].starts_with(b"||") {
+                    out.push_synthetic('\x01', ORIG_OPAQUE, false);
+                }
                 out.push_slice(buf, bs, body_end);
                 if add_nl {
                     out.push_newlines(1);
@@ -3868,7 +3871,31 @@ fn tableadv_rewrite_cells(
             out.push_newlines(2);
         } else {
             let (lo, hi) = trim_php_ws(bytes, open_end, close_start);
-            out.push_slice(buf, lo, hi);
+            if lo < hi
+                && bytes[lo..hi].starts_with(b"||")
+                && !(lo > open_end && bytes[lo - 1] == b'\n')
+            {
+                out.push_synthetic('\x01', ORIG_OPAQUE, false);
+            }
+            let last_line_start = bytes[lo..hi]
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map_or(lo, |rel| lo + rel + 1);
+            if last_line_start > open_end
+                && bytes[last_line_start - 1] == b'\n'
+                && bytes[hi..close_start].contains(&b'\n')
+                && bytes[last_line_start..hi].starts_with(b"||")
+                && (buf.flags[last_line_start] & FLAG_PROT) == 0
+            {
+                let mut slice_start = open_end;
+                while slice_start < lo && bytes[slice_start] == b'\n' {
+                    slice_start += 1;
+                }
+                out.push_slice(buf, slice_start, hi);
+                out.push_newlines(1);
+            } else {
+                out.push_slice(buf, lo, hi);
+            }
         }
         out.push_tableadv_boundary();
         total += 2;
@@ -7779,7 +7806,11 @@ impl<'t> WikidotTokenNumbering<'t> {
                     run_list_events = 0;
                 }
                 apply_no_para_event(&mut no_para_stack, self.no_para_event[i]);
-                had_content_on_line = !clear_dn_line;
+                let next_is_comment_nl = self.skip_tableadv_boundary[i]
+                    && tokens.get(i + 1).is_some_and(|t| {
+                        self.deleted[i + 1] && t.token == Token::LeftComment
+                    });
+                had_content_on_line = !clear_dn_line && !next_is_comment_nl;
                 line_has_ws = false;
                 line_has_comment = false;
                 line_has_non_ws = false;
@@ -8081,7 +8112,6 @@ impl<'t> WikidotTokenNumbering<'t> {
                         continue;
                     }
                     let mut delim_count = 0usize;
-                    let mut last_non_ws_is_delim = false;
                     let mut last_delim_end: Option<usize> = None;
                     let mut j = i;
                     while j < tokens.len() {
@@ -8103,21 +8133,21 @@ impl<'t> WikidotTokenNumbering<'t> {
                             Token::Whitespace => {
                                 last_delim_end = None;
                             }
-                            tok if is_table_column_token(tok) => {
+                            tok if is_table_column_token(tok)
+                                && !self.raw_span_contains(tokens[j].span.start) =>
+                            {
                                 if last_delim_end != Some(tokens[j].span.start) {
                                     delim_count += 1;
                                 }
                                 last_delim_end = Some(tokens[j].span.end);
-                                last_non_ws_is_delim = true;
                             }
                             _ => {
                                 last_delim_end = None;
-                                last_non_ws_is_delim = false;
                             }
                         }
                         j += 1;
                     }
-                    if delim_count >= 2 && last_non_ws_is_delim {
+                    if delim_count >= 1 {
                         if self.table_merge_prev[i] {
                             on_simple_table_line = true;
                             table_total += 2 * delim_count;
@@ -14477,6 +14507,143 @@ mod tests {
             (
                 "[[ol_]]\nloose\n: a : b\n\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
                 "21",
+            ),
+            (
+                "[[table]][[row]][[cell]]\nhello\n|| c || d ||\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "81",
+            ),
+            (
+                "[[table]][[row]][[cell]]\n|| c || d ||\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "71",
+            ),
+            (
+                "[[table]][[row]][[cell]]|| c || d ||[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "9",
+            ),
+            (
+                "[[table]][[row]][[cell]]hello\n|| c || d ||\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "81",
+            ),
+            (
+                "[[table]][[row]][[cell]]|| c || d ||\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "9",
+            ),
+            (
+                "[[table]][[row]][[cell]] \n|| c || d || \n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "81",
+            ),
+            (
+                "[[table]][[row]][[cell]] \n|| c || d ||\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "81",
+            ),
+            (
+                "[[table]][[row]][[cell]]\n|| c || d || \n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "71",
+            ),
+            (
+                "[[table]][[row]][[cell]] \nhello\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "9",
+            ),
+            (
+                "[[table]][[row]][[cell]]\n || c || d ||\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "9",
+            ),
+            (
+                "[[table]][[row]][[cell]]|| c || d ||\nhello\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "01",
+            ),
+            (
+                "[[table]][[row]][[cell]]|| c || d ||\n|| e || f ||\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "81",
+            ),
+            (
+                "[[table]][[row]][[cell]]\nhello\n|| c || d\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "61",
+            ),
+            (
+                "[[table]][[row]][[cell]]\nhello\n|| c || d ||\n|| e || f ||\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "42",
+            ),
+            (
+                "[[table]][[row]][[cell]]\n|| c || d ||\n|| e || f ||\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "32",
+            ),
+            (
+                "[[table]][[row]][[cell]]\n|| c || d ||\n[[/cell]][[cell]]\n|| e || f ||\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "72",
+            ),
+            (
+                "[[table]][[row]][[cell]]\n|| c || d ||\n[[/cell]][[/row]][[row]][[cell]]\nx\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "12",
+            ),
+            (
+                "[[table]][[row]][[cell]]\n|| c || d ||  \n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "71",
+            ),
+            (
+                "[[table]][[row]][[cell]]\n|| c || d |\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "51",
+            ),
+            (
+                "[[table]][[row]][[cell]]\n[!-- x --]\n|| c || d ||\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "71",
+            ),
+            (
+                "[[table]][[row]][[cell]]\nhello\n|| c || d ||\n\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "81",
+            ),
+            (
+                "[[table]][[row]][[cell]]\n[[div]]\nhello\n|| c || d\n[[/div]]\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "81",
+            ),
+            ("hello\n|| c || d\n\n[reader@example.org [[$k$]]]", "01"),
+            ("|| c || d\n\n[reader@example.org [[$k$]]]", "9"),
+            ("|| c\n\n[reader@example.org [[$k$]]]", "7"),
+            ("|| c || d || e\n\n[reader@example.org [[$k$]]]", "11"),
+            ("|| c || d || \n\n[reader@example.org [[$k$]]]", "11"),
+            ("|| c || d\n|| e || f\n\n[reader@example.org [[$k$]]]", "31"),
+            (
+                "|| c || d\n|| e || f ||\n\n[reader@example.org [[$k$]]]",
+                "51",
+            ),
+            ("前\n|| あ || い\n\n[reader@example.org [[$k$]]]", "01"),
+            ("hello\n||~ h || d\n\n[reader@example.org [[$k$]]]", "01"),
+            (
+                "hello\n|| c || d\nworld\n\n[reader@example.org [[$k$]]]",
+                "21",
+            ),
+            ("hello\n|| c || d |\n\n[reader@example.org [[$k$]]]", "01"),
+            (
+                "hello\n|| c || d\n* a\n\n[reader@example.org [[$k$]]]",
+                "41",
+            ),
+            ("||\n\n[reader@example.org [[$k$]]]", "7"),
+            ("||||\n\n[reader@example.org [[$k$]]]", "7"),
+            ("|| ||\n\n[reader@example.org [[$k$]]]", "9"),
+            ("|| a |||| b ||\n\n[reader@example.org [[$k$]]]", "11"),
+            ("|| c\n* a\n\n[reader@example.org [[$k$]]]", "11"),
+            ("hello\n|| a ||||\n\n[reader@example.org [[$k$]]]", "01"),
+            ("|| [[$ a ||\n\n[reader@example.org [[$k$]]]", "9"),
+            ("|| @@a || b@@ ||\n\n[reader@example.org [[$k$]]]", "01"),
+            (
+                "[[div_]]\n|| a || b\n[[/div]]\n\n[reader@example.org [[$k$]]]",
+                "5",
+            ),
+            (
+                "[[div_]]\nhello\n|| a ||\n[[/div]]\n\n[reader@example.org [[$k$]]]",
+                "21",
+            ),
+            (
+                "[[div_]]\n|| a ||\nhello\n[[/div]]\n\n[reader@example.org [[$k$]]]",
+                "6",
+            ),
+            (
+                "[[div_]]\n|| a ||\n|| b ||\n[[/div]]\n\n[reader@example.org [[$k$]]]",
+                "21",
+            ),
+            (
+                "[[div_]]\n[!-- x --]\n|| a ||\n[[/div]]\n\n[reader@example.org [[$k$]]]",
+                "5",
             ),
         ] {
             let body = render(source);

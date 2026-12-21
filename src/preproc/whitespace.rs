@@ -610,17 +610,16 @@ fn emit_wikidot_inline_tag(
     output.push(sentinel);
     output.push_str(&paired.open_id.to_string());
     loop {
-        while let Some((close_range, close_id)) = skip_closes.last()
-            && emit_pos == close_range.start
-        {
+        while let Some(pos) = skip_closes.iter().position(|(r, _)| emit_pos == r.start) {
+            let (close_range, close_id) = skip_closes.swap_remove(pos);
             output.push_str(&close_id.to_string());
             emit_pos = close_range.end;
-            skip_closes.pop();
         }
-        let Some(child) = tags
-            .get(cursor)
-            .filter(|child| child.end <= paired.body_end && child.start == emit_pos)
-        else {
+        let Some(child) = tags.get(cursor).filter(|child| {
+            child.kind != WikidotPairedTagKind::Div
+                && child.end <= paired.body_end
+                && child.start == emit_pos
+        }) else {
             break;
         };
         output.push_str(&child.open_id.to_string());
@@ -629,9 +628,13 @@ fn emit_wikidot_inline_tag(
         cursor += 1;
     }
     output.push(sentinel);
-    for (close_range, _) in skip_closes.into_iter().rev() {
-        output.push_str(&text[emit_pos..close_range.start.min(paired.body_end)]);
-        emit_pos = close_range.end.min(paired.body_end);
+    skip_closes.sort_unstable_by_key(|(range, _)| range.start);
+    for (close_range, _) in skip_closes {
+        let end = close_range.start.min(paired.body_end);
+        if emit_pos < end {
+            output.push_str(&text[emit_pos..end]);
+        }
+        emit_pos = emit_pos.max(close_range.end.min(paired.body_end));
     }
 }
 
@@ -4284,6 +4287,18 @@ mod tests {
             (
                 "a\u{fffd}[[span]][[span]]x[[span]][[/span]][[/span]][[/span]]b",
                 "<p>a53xb</p>",
+            ),
+            (
+                "a\u{fffd}[[span]][[size 100%]][[span]]x[[/size]][[/span]][[/span]]b",
+                "<p>a351xb</p>",
+            ),
+            (
+                "a\u{fffd}[[span]][[size 100%]][[span]][[/size]][[/span]][[/span]]b",
+                "<p>a351624b</p>",
+            ),
+            (
+                "a\u{fffd}[[span]][[size 100%]][[span]]x[[/size]]y[[/span]][[/span]]b",
+                "<p>a351xyb</p>",
             ),
             (
                 "@@a@@\n\na\u{fffd}[[span]][[/span]]b",

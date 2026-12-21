@@ -701,6 +701,7 @@ fn inline_quirks_span_close_link_html_and_rawold_match_wikidot() {
             "<p><span style=\"text-decoration: line-through;\"><span style=\"white-space: pre-wrap;\">``</span>x</span>``</p>",
         ),
         ("//--//``a@@``b@@--``", "<p><em>&#8212;</em></p>"),
+        ("[[/span]] | [[ol]][[/ol]]]]", "<p>[[/span]] |</p>\n]]"),
     ] {
         let (_, html, _) = render_parts(source, Layout::Wikidot);
         assert_eq!(html, expected, "{source}");

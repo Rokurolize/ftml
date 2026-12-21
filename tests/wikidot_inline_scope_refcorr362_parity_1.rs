@@ -134,7 +134,7 @@ fn wikidot_refcorr362_inline_scope_parity_part1() {
         (
             "refcorr362-de02",
             "[[span class=\"outer\"]]A[[div_]]\n[[div_]]\n[[/div]]\n[[/div]]B[[/span]]\n\n[reader@example.org [[$DV$]]]",
-            "<span class=\"outer\">A</span><span class=\"outer\">B</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�31�</span></p>",
+            "<span class=\"outer\">A</span><span class=\"outer\">B</span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�9�</span></p>",
         ),
         (
             "refcorr362-de16",
@@ -294,12 +294,12 @@ fn wikidot_refcorr362_inline_scope_parity_part1() {
         (
             "refcorr362-de14",
             "|| [[div_ class=\"l\"]]\nLine1\nLine2\n[[/div]] || [[div_ class=\"r\"]]\nRight\n[[/div]] ||\n\n[reader@example.org [[$DV$]]]",
-            "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table>\nLine2 ||\n<div class=\"r\">Right</div>\n||\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�41�</span></p>",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table>\nLine2 ||\n<div class=\"r\">Right</div>\n||\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�11�</span></p>",
         ),
         (
             "refcorr362-de15",
             "|| [[div_ class=\"l\"]]\nLine1\nLine2\n[[/div]]  || [[div_ class=\"r\"]]\nRight\n[[/div]] ||\n\n[reader@example.org [[$DV$]]]",
-            "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table>\nLine2 ||\n<div class=\"r\">Right</div>\n||\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�41�</span></p>",
+            "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n</tr>\n</table>\nLine2 ||\n<div class=\"r\">Right</div>\n||\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�11�</span></p>",
         ),
         (
             "refcorr362-de18",

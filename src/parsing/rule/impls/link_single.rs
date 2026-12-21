@@ -8123,22 +8123,19 @@ impl<'t> WikidotTokenNumbering<'t> {
                             table_total += 2 * delim_count;
                         } else {
                             if !in_simple_table {
-                                if had_content_in_para && self.in_explicit[i] {
-                                    let in_container = (0..i)
+                                let in_container = self.in_explicit[i]
+                                    && (0..i)
                                         .rev()
                                         .find(|&k| {
                                             self.skip_para_boundary[k]
                                                 || self.no_para_event[k] != 0
                                         })
                                         .is_some_and(|k| self.skip_para_boundary[k]);
-                                    if in_container {
-                                        close_block!(true);
-                                    } else {
-                                        had_content_in_para = false;
-                                        block_first_content = None;
-                                        block_outside_pair = false;
-                                        run_list_events = 0;
-                                    }
+                                if had_content_in_para && !in_container {
+                                    had_content_in_para = false;
+                                    block_first_content = None;
+                                    block_outside_pair = false;
+                                    run_list_events = 0;
                                 } else {
                                     close_block!(true);
                                 }
@@ -14423,6 +14420,63 @@ mod tests {
             (
                 "[[=]]\na\n[[/=]]\n[[div]]\nb\n[[/div]]\n\n[reader@example.org [[$k$]]]",
                 "51",
+            ),
+            ("hello\n|| c || d ||\n\n[reader@example.org [[$k$]]]", "21"),
+            (
+                "hello\nworld\n|| c || d ||\n\n[reader@example.org [[$k$]]]",
+                "31",
+            ),
+            (
+                "hello\n\n|| c || d ||\n\n[reader@example.org [[$k$]]]",
+                "31",
+            ),
+            (
+                "あいう\n|| え || お ||\n\n[reader@example.org [[$k$]]]",
+                "21",
+            ),
+            (
+                "hello\n|| c || d ||\n|| e || f ||\n\n[reader@example.org [[$k$]]]",
+                "81",
+            ),
+            (
+                "[[div]]\nhello\n|| c || d ||\n[[/div]]\n\n[reader@example.org [[$k$]]]",
+                "41",
+            ),
+            (
+                "[[table]][[row]][[cell]]\n[[div]]\nhello\n|| c || d ||\n[[/div]]\n[[/cell]][[/row]][[/table]]\n\n[reader@example.org [[$k$]]]",
+                "02",
+            ),
+            (
+                "[[=]]\na\n[[==]]\n|| c || d ||\n\n[reader@example.org [[$k$]]]",
+                "41",
+            ),
+            (
+                "[[=]]\nhello\n|| c || d ||\n[[/=]]\n\n[reader@example.org [[$k$]]]",
+                "81",
+            ),
+            (
+                "[[span]]a[[/span]]\n|| c || d ||\n\n[reader@example.org [[$k$]]]",
+                "41",
+            ),
+            (
+                "[[ol_]]\nloose\n: a : b\n\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "01",
+            ),
+            (
+                "[[ol]]\nloose\n: a : b\n\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "21",
+            ),
+            (
+                "[[ol_]]\n> q\n: a : b\n\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "31",
+            ),
+            (
+                "[[ol_]]\n前文\n: あ : い\n\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "01",
+            ),
+            (
+                "[[ol_]]\nloose\n: a : b\n\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "21",
             ),
         ] {
             let body = render(source);

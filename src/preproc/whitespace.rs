@@ -155,6 +155,7 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
         .max()
         .unwrap_or(0)
         + 1;
+    let paired_tag_tokens = wikidot_paired_tag_tokens(text, &code_ranges, &raw_escapes);
     let mut item_start =
         wikidot_list_line_marker(&characters, 0).map(|marker| (block_token + 1, marker));
 
@@ -370,10 +371,6 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
                         .binary_search_by_key(&escape_start, |escape| escape.start)
                 {
                     let escape = raw_escapes[escape_index];
-                    // Wikidot's Raw/Rawold pass replaces `@@...@@` / `@<...>@` with
-                    // delimiter-wrapped token ordinals before Typography runs, so an
-                    // exposed ordinal cannot pair across adjacent spaces with nearby
-                    // digits or units.
                     output.push(super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL);
                     output.push_str(&escape.ordinal.to_string());
                     output.push(super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL);
@@ -383,6 +380,91 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
                     swallowed_raw_end = Some(escape.end);
                     line_has_content = true;
                     document_has_content = true;
+                } else if let Some(paired) = paired_tag_tokens
+                    .iter()
+                    .find(|tag| tag.start == escape_start)
+                {
+                    let body = &text[paired.body_start..paired.body_end];
+                    match paired.kind {
+                        WikidotPairedTagKind::Inline => {
+                            if body.is_empty() {
+                                output.push(
+                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
+                                );
+                                output.push_str(&paired.open_id.to_string());
+                                output.push_str(&paired.close_id.to_string());
+                                output.push(
+                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
+                                );
+                                index = byte_offsets
+                                    .binary_search(&paired.end)
+                                    .expect("paired tag end must be a char boundary");
+                                line_has_content = true;
+                                document_has_content = true;
+                            } else if body.bytes().all(|b| matches!(b, b' ' | b'\t'))
+                                || (!body.contains("[[")
+                                    && !body.contains(['\r', '\n', '\u{fffd}']))
+                            {
+                                output.push(
+                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
+                                );
+                                output.push_str(&paired.open_id.to_string());
+                                output.push(
+                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
+                                );
+                                output.push_str(body);
+                                index = byte_offsets
+                                    .binary_search(&paired.end)
+                                    .expect("paired tag end must be a char boundary");
+                                line_has_content = true;
+                                document_has_content = true;
+                            } else if wikidot_replacement_needs_syntax_barrier(
+                                text,
+                                byte_offsets[run_start],
+                                line_has_content,
+                                characters.get(index).copied(),
+                            ) {
+                                output.push(
+                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
+                                );
+                                line_has_content = true;
+                                document_has_content = true;
+                            }
+                        }
+                        WikidotPairedTagKind::Div => {
+                            let blank_multiline = body
+                                .bytes()
+                                .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+                                && body.bytes().filter(|&b| b == b'\n').count() >= 2;
+                            if blank_multiline {
+                                output.push(
+                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
+                                );
+                                output.push_str(&paired.open_id.to_string());
+                                output.push_str(&paired.close_id.to_string());
+                                output.push(
+                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
+                                );
+                                output.push_str(&text[paired.start..paired.end]);
+                                index = byte_offsets
+                                    .binary_search(&paired.end)
+                                    .expect("paired div end must be a char boundary");
+                                line_has_content = true;
+                                document_has_content = true;
+                            } else if wikidot_replacement_needs_syntax_barrier(
+                                text,
+                                byte_offsets[run_start],
+                                line_has_content,
+                                characters.get(index).copied(),
+                            ) {
+                                output.push(
+                                    super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL,
+                                );
+                                line_has_content = true;
+                                document_has_content = true;
+                            }
+                        }
+                    }
                 } else if wikidot_replacement_needs_syntax_barrier(
                     text,
                     byte_offsets[run_start],
@@ -398,6 +480,149 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
     }
 
     *text = output;
+}
+
+fn wikidot_paired_tag_tokens(
+    text: &str,
+    code_ranges: &[Range<usize>],
+    raw_escapes: &[crate::wikidot_raw_escape::NumberedEscape],
+) -> Vec<WikidotPairedTagToken> {
+    let bytes = text.as_bytes();
+    if !bytes.contains(&b'[') {
+        return Vec::new();
+    }
+    let mut blocked = Vec::with_capacity(code_ranges.len() + raw_escapes.len());
+    blocked.extend(code_ranges.iter().cloned());
+    blocked.extend(raw_escapes.iter().map(|escape| escape.start..escape.end));
+    let blocked = super::merge_sorted_ranges(blocked);
+    let mut next_id = raw_escapes
+        .iter()
+        .map(|escape| escape.ordinal)
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let mut tags = Vec::new();
+    for pass in [WikidotPairedTagKind::Inline, WikidotPairedTagKind::Div] {
+        let mut blocked_idx = 0usize;
+        let mut pos = 0usize;
+        let mut stack: Vec<(WikidotPairedTagKind, &'static str, usize, usize)> =
+            Vec::new();
+        while pos < bytes.len() {
+            crate::work::record_work(1);
+            if replacement_marker_in_ranges(&blocked, &mut blocked_idx, pos) {
+                pos += 1;
+                continue;
+            }
+            if bytes[pos] != b'[' || bytes.get(pos + 1) != Some(&b'[') {
+                pos += 1;
+                continue;
+            }
+            if bytes.get(pos + 2) == Some(&b'/') {
+                if let Some((close_name, close_end)) = match_paired_tag_close(text, pos)
+                    && let Some(stack_pos) = stack
+                        .iter()
+                        .rposition(|(_, name, _, _)| *name == close_name)
+                {
+                    let (kind, _, start, body_start) = stack.remove(stack_pos);
+                    let body = &text[body_start..pos];
+                    if kind != WikidotPairedTagKind::Div || body.contains('\n') {
+                        tags.push(WikidotPairedTagToken {
+                            kind,
+                            start,
+                            body_start,
+                            body_end: pos,
+                            end: close_end,
+                            open_id: next_id,
+                            close_id: next_id + 1,
+                        });
+                        next_id += 2;
+                    }
+                    pos = close_end;
+                    continue;
+                }
+                pos += 2;
+                continue;
+            }
+            if let Some((kind, name, open_end)) = match_paired_tag_open(text, pos, pass) {
+                stack.push((kind, name, pos, open_end));
+                pos = open_end;
+                continue;
+            }
+            pos += 2;
+        }
+    }
+    tags
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WikidotPairedTagKind {
+    Inline,
+    Div,
+}
+
+struct WikidotPairedTagToken {
+    kind: WikidotPairedTagKind,
+    start: usize,
+    body_start: usize,
+    body_end: usize,
+    end: usize,
+    open_id: usize,
+    close_id: usize,
+}
+
+fn match_paired_tag_open(
+    text: &str,
+    start: usize,
+    pass: WikidotPairedTagKind,
+) -> Option<(WikidotPairedTagKind, &'static str, usize)> {
+    let rest = &text[start + 2..];
+    let candidates: &[(&str, WikidotPairedTagKind)] = match pass {
+        WikidotPairedTagKind::Inline => &[
+            ("span", WikidotPairedTagKind::Inline),
+            ("size", WikidotPairedTagKind::Inline),
+        ],
+        WikidotPairedTagKind::Div => &[("div", WikidotPairedTagKind::Div)],
+    };
+    for &(name, kind) in candidates {
+        let len = name.len();
+        if rest
+            .get(..len)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
+        {
+            let mut after = len;
+            if rest.as_bytes().get(after) == Some(&b'_') {
+                after += 1;
+            }
+            let Some(&delim) = rest.as_bytes().get(after) else {
+                continue;
+            };
+            if !matches!(delim, b']' | b' ' | b'\t') {
+                continue;
+            }
+            let close_rel = rest[after..].find("]]")?;
+            let line_part = &rest[after..after + close_rel];
+            if line_part.contains(['\r', '\n']) {
+                continue;
+            }
+            return Some((kind, name, start + 2 + after + close_rel + 2));
+        }
+    }
+    None
+}
+
+fn match_paired_tag_close(text: &str, start: usize) -> Option<(&'static str, usize)> {
+    let rest = &text[start + 3..];
+    for name in ["span", "size", "div"] {
+        let len = name.len();
+        if rest
+            .get(..len)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
+            && rest.get(len..len + 2) == Some("]]")
+        {
+            return Some((name, start + 3 + len + 2));
+        }
+    }
+    None
 }
 
 fn wikidot_replacement_needs_syntax_barrier(
@@ -3863,6 +4088,45 @@ mod tests {
             let mut text = input.to_owned();
             expose_wikidot_replacement_markers(&mut text);
             assert_eq!(text, expected, "{input:?}");
+        }
+    }
+
+    #[cfg(feature = "html")]
+    #[test]
+    fn exposes_wikidot_replacement_markers_before_paired_span_size_and_div() {
+        for (input, expected) in [
+            (
+                "a\u{fffd}[[span]][[/span]]b\n\na\u{fffd}[[div]]\n\n[[/div]]b",
+                "<p>a12b</p>\na34b",
+            ),
+            ("a\u{fffd}[[span]] [[/span]]b", "<p>a1 b</p>"),
+            ("a\u{fffd}[[span]]x[[/span]]b", "<p>a1xb</p>"),
+            (
+                "[[span]]z[[/span]]\n\na\u{fffd}[[span]][[/span]]b",
+                "<p><span>z</span></p><p>a34b</p>",
+            ),
+            ("a\u{fffd}[[size 100%]][[/size]]b", "<p>a12b</p>"),
+            ("a\u{fffd}[[div]][[/div]]b", "<p>a[[div]][[/div]]b</p>"),
+            ("a\u{fffd}[[span_]][[/span]]b", "<p>a12b</p>"),
+            ("a\u{fffd}[[div_]]\n\n[[/div]]b", "a12b"),
+        ] {
+            let mut text = input.to_owned();
+            crate::preprocess_for_layout(&mut text, crate::layout::Layout::Wikidot);
+            let tokens = crate::tokenize(&text);
+            let settings = crate::settings::WikitextSettings::from_mode(
+                crate::settings::WikitextMode::Page,
+                crate::layout::Layout::Wikidot,
+            );
+            let page_info = crate::data::PageInfo::dummy();
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            let html = crate::render::Render::render(
+                &crate::render::html::HtmlRender,
+                &tree,
+                &page_info,
+                &settings,
+            )
+            .body;
+            assert_eq!(html, expected, "{input:?}");
         }
     }
 

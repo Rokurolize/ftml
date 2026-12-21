@@ -186,7 +186,7 @@ fn wikidot_heading_line_is_whitespace_only(source: &str, start: usize) -> bool {
         .all(|byte| matches!(byte, b' ' | b'\t' | b'\r'))
 }
 
-fn consume_header_once<'r, 't>(
+pub(super) fn consume_header_once<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create header container");

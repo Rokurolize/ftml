@@ -211,6 +211,7 @@ where
     let mut literal_gallery_pending = false;
     let mut prev_was_clear_float = false;
     let mut prev_bibliography_end: Option<usize> = None;
+    let mut prev_footnote_block_end: Option<usize> = None;
     let mut absorb_stray_break_neutralized = false;
     let mut line_prefix_whitespace_only = true;
     let mut saw_post_head_hoisted_row = false;
@@ -1265,6 +1266,12 @@ where
                 Elements::Single(Element::BibliographyBlock { .. })
             )
             .then_some(parser.current().span.start);
+            let footnote_block_end = (parser.footnote_count() > 0
+                && matches!(
+                    elements.as_ref().first(),
+                    Some(Element::FootnoteBlock { .. })
+                ))
+            .then_some(parser.current().span.start);
             let scored_anchor_after_clear_float = prev_was_clear_float
                 && parser.settings().layout.legacy()
                 && close_condition_fn.is_none()
@@ -1306,8 +1313,48 @@ where
                         crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
                     )
                 );
+            let scored_anchor_after_footnote_block = prev_footnote_block_end.is_some()
+                && parser
+                    .full_text()
+                    .inner()
+                    .get(..rule_start)
+                    .is_some_and(|before| {
+                        let trimmed = before.trim_end_matches([' ', '\t', '\r', '\n']);
+                        before[trimmed.len()..]
+                            .bytes()
+                            .filter(|&b| b == b'\n')
+                            .count()
+                            <= 3
+                    })
+                && parser.settings().layout.legacy()
+                && close_condition_fn.is_none()
+                && stack.current_empty()
+                && (matches!(
+                    elements.as_ref().first(),
+                    Some(Element::Partial(crate::tree::PartialElement::InlineAnchorOpen(
+                        attributes,
+                        _,
+                    ))) if attributes.get().contains_key(
+                        crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+                    )
+                ) || (matches!(
+                    elements.as_ref().first(),
+                    Some(Element::Anchor { .. })
+                ) && parser
+                    .full_text()
+                    .inner()
+                    .get(rule_start..)
+                    .is_some_and(|rest| {
+                        rest.get(..4)
+                            .is_some_and(|head| head.eq_ignore_ascii_case("[[a_"))
+                            && rest
+                                .as_bytes()
+                                .get(4)
+                                .is_some_and(|b| matches!(b, b']' | b' ' | b'\t'))
+                    })));
             prev_was_clear_float = is_clear_float;
             prev_bibliography_end = bibliography_end;
+            prev_footnote_block_end = footnote_block_end;
             if empty_quote_control && !paragraph_safe && elements.is_empty() {
                 stack.end_paragraph();
             } else {
@@ -1713,6 +1760,7 @@ where
             if literal_list_item
                 || scored_anchor_after_clear_float
                 || scored_anchor_after_bibliography
+                || scored_anchor_after_footnote_block
                 || (parser.settings().layout.legacy()
                     && close_condition_fn.is_none()
                     && parser.current().token == Token::InputEnd

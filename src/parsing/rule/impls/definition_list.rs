@@ -1709,6 +1709,66 @@ where
                 let mut peek = parser.clone();
                 peek.step()?;
                 if !starts_definition_item(&peek) {
+                    if parser.settings().layout.legacy()
+                        && !in_wikidot_bibliography_body(parser)
+                        && !parser.bibliography_split_tail()
+                        && crate::parsing::paragraph::ParagraphStack::wikidot_run_ends_with_scored_alias(
+                            &key_elements,
+                        )
+                        && !has_unclosed_inline_anchor_open(&key_elements)
+                    {
+                        let mut probe = parser.clone();
+                        while matches!(
+                            probe.current().token,
+                            Token::LineBreak | Token::ParagraphBreak
+                        ) {
+                            if probe.step().is_err() {
+                                break;
+                            }
+                        }
+                        let swallowed = if probe.current().token == Token::Heading
+                            && super::header::consume_header_once(&mut probe).is_ok()
+                        {
+                            if probe.current().token == Token::LineBreak {
+                                let _ = probe.step();
+                            }
+                            true
+                        } else if matches!(
+                            probe.current().token,
+                            Token::ClearFloatBoth
+                                | Token::ClearFloatLeft
+                                | Token::ClearFloatRight
+                        ) && super::clear_float::RULE_CLEAR_FLOAT
+                            .try_consume(&mut probe)
+                            .is_ok()
+                        {
+                            if matches!(
+                                probe.current().token,
+                                Token::ClearFloatBoth
+                                    | Token::ClearFloatLeft
+                                    | Token::ClearFloatRight
+                            ) {
+                                let _ = probe.step();
+                            }
+                            if probe.current().token == Token::LineBreak {
+                                let _ = probe.step();
+                            }
+                            true
+                        } else {
+                            probe.current().token == Token::TripleDash
+                                && super::horizontal_rule::RULE_HORIZONTAL_RULE
+                                    .try_consume(&mut probe)
+                                    .is_ok()
+                        };
+                        if swallowed {
+                            parser.update(&probe);
+                            return Ok(KeyScan::Residue(Box::new(ResidueElements {
+                                swallowed_span_close: None,
+                                swallowed_inline_open: None,
+                                collapsible_body: None,
+                            })));
+                        }
+                    }
                     if last.token == Token::LineBreak {
                         parser.step()?;
                     }
@@ -2929,5 +2989,23 @@ mod tests {
             render("> q1 [[a_ href=\"#a1\"]]\n> q2\n: t1 : d1\n[[/a]]\n> q3"),
             "<blockquote><p>q1 <a href=\"#a1\">q2</a></p></blockquote><dl>\n<dt><a href=\"#a1\">t1</a></dt>\n<dd><a href=\"#a1\">d1</a></dd>\n</dl>\n<p>q3</p>",
         );
+
+        for (source, expected) in [
+            (": [[span_]]x[[/span]]\n+ h", ""),
+            (": [[span_]]x[[/span]]\n\n+ h", ""),
+            (
+                ": [[span_]]x[[/span]]\n+ h\n+ h2",
+                "<h1 id=\"toc0\"><span>h2</span></h1>",
+            ),
+            (": [[span_]]x[[/span]]\n----", ""),
+            (": [[span_]]x[[/span]]\n~~~~", ""),
+            (": [[a_]]x[[/a]]\n+ h", ""),
+            (
+                ": [[span]]x[[/span]]\n+ h",
+                "<h1 id=\"toc0\"><span>h</span></h1>",
+            ),
+        ] {
+            assert_eq!(render(source), expected, "{source:?}");
+        }
     }
 }

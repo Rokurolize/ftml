@@ -383,29 +383,27 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
                 } else if paired_tag_tokens
                     .binary_search_by_key(&escape_start, |tag| tag.start)
                     .ok()
-                    .map(|idx| &paired_tag_tokens[idx])
-                    .is_some_and(|paired| {
+                    .is_some_and(|idx| {
+                        let paired = &paired_tag_tokens[idx];
                         let body = &text[paired.body_start..paired.body_end];
                         let sentinel = super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL;
                         match paired.kind {
-                            WikidotPairedTagKind::Inline if body.is_empty() => {
-                                output.push(sentinel);
-                                output.push_str(&paired.open_id.to_string());
-                                output.push_str(&paired.close_id.to_string());
-                                output.push(sentinel);
-                            }
-                            WikidotPairedTagKind::Inline
+                            WikidotPairedTagKind::Span | WikidotPairedTagKind::Size
                                 if body.bytes().all(|b| matches!(b, b' ' | b'\t'))
-                                    || (!body.contains(['\r', '\n', '\u{fffd}'])
+                                    || (!body.starts_with(['\r', '\n'])
+                                        && !body.contains('\u{fffd}')
                                         && !body.contains("@@")
                                         && !body.contains("@<")
                                         && !body.contains("``")
                                         && !wikidot_body_has_known_inline_tag(body)) =>
                             {
-                                output.push(sentinel);
-                                output.push_str(&paired.open_id.to_string());
-                                output.push(sentinel);
-                                output.push_str(body);
+                                emit_wikidot_inline_tag(
+                                    &mut output,
+                                    text,
+                                    &paired_tag_tokens,
+                                    idx,
+                                    sentinel,
+                                );
                             }
                             WikidotPairedTagKind::Div
                                 if body.bytes().all(|b| {
@@ -493,7 +491,11 @@ fn wikidot_paired_tag_tokens(
         .unwrap_or(0);
     let mut next_id = max_raw.max(raw_html_count + active_code_count) + 1;
     let mut tags = Vec::new();
-    for pass in [WikidotPairedTagKind::Inline, WikidotPairedTagKind::Div] {
+    for pass in [
+        WikidotPairedTagKind::Span,
+        WikidotPairedTagKind::Size,
+        WikidotPairedTagKind::Div,
+    ] {
         let mut blocked_idx = 0usize;
         let mut pos = 0usize;
         let mut stack: Vec<(WikidotPairedTagKind, &'static str, usize, usize)> =
@@ -593,6 +595,49 @@ fn count_blank_line_paragraphs(trimmed: &str) -> usize {
     count
 }
 
+fn emit_wikidot_inline_tag(
+    output: &mut String,
+    text: &str,
+    tags: &[WikidotPairedTagToken],
+    idx: usize,
+    sentinel: char,
+) {
+    let paired = &tags[idx];
+    let mut emit_pos = paired.body_start;
+    let mut cursor = idx + 1;
+    let mut skip_closes: Vec<(Range<usize>, usize)> =
+        vec![(paired.body_end..paired.end, paired.close_id)];
+    output.push(sentinel);
+    output.push_str(&paired.open_id.to_string());
+    loop {
+        while let Some(pos) = skip_closes.iter().position(|(r, _)| emit_pos == r.start) {
+            let (close_range, close_id) = skip_closes.swap_remove(pos);
+            output.push_str(&close_id.to_string());
+            emit_pos = close_range.end;
+        }
+        let Some(child) = tags.get(cursor).filter(|child| {
+            child.kind != WikidotPairedTagKind::Div
+                && child.end <= paired.body_end
+                && child.start == emit_pos
+        }) else {
+            break;
+        };
+        output.push_str(&child.open_id.to_string());
+        emit_pos = child.body_start;
+        skip_closes.push((child.body_end..child.end, child.close_id));
+        cursor += 1;
+    }
+    output.push(sentinel);
+    skip_closes.sort_unstable_by_key(|(range, _)| range.start);
+    for (close_range, _) in skip_closes {
+        let end = close_range.start.min(paired.body_end);
+        if emit_pos < end {
+            output.push_str(&text[emit_pos..end]);
+        }
+        emit_pos = emit_pos.max(close_range.end.min(paired.body_end));
+    }
+}
+
 fn wikidot_body_has_known_inline_tag(body: &str) -> bool {
     let lower = body.to_ascii_lowercase();
     let mut rest = lower.as_str();
@@ -600,8 +645,8 @@ fn wikidot_body_has_known_inline_tag(body: &str) -> bool {
         let after = &rest[pos + 2..];
         let tag = after.strip_prefix('/').unwrap_or(after);
         if [
-            "span", "size", "a ", "a_", "a]", "raw", "code", "html", "math", "footnote",
-            "bibcite", "module", "image",
+            "a ", "a_", "a]", "raw", "code", "html", "math", "footnote", "bibcite",
+            "module", "image",
         ]
         .iter()
         .any(|prefix| tag.starts_with(prefix))
@@ -615,7 +660,8 @@ fn wikidot_body_has_known_inline_tag(body: &str) -> bool {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WikidotPairedTagKind {
-    Inline,
+    Span,
+    Size,
     Div,
 }
 
@@ -637,10 +683,8 @@ fn match_paired_tag_open(
 ) -> Option<(WikidotPairedTagKind, &'static str, usize)> {
     let rest = &text[start + 2..];
     let candidates: &[(&str, WikidotPairedTagKind)] = match pass {
-        WikidotPairedTagKind::Inline => &[
-            ("span", WikidotPairedTagKind::Inline),
-            ("size", WikidotPairedTagKind::Inline),
-        ],
+        WikidotPairedTagKind::Span => &[("span", WikidotPairedTagKind::Span)],
+        WikidotPairedTagKind::Size => &[("size", WikidotPairedTagKind::Size)],
         WikidotPairedTagKind::Div => &[("div", WikidotPairedTagKind::Div)],
     };
     for &(name, kind) in candidates {
@@ -4198,7 +4242,63 @@ mod tests {
             ("a\u{fffd}[[span x\n]][[/span]]b", "<p>a12b</p>"),
             (
                 "a\u{fffd}[[span]]x[[span]][[/span]][[/span]]b",
-                "<p>a<span>x</span>b</p>",
+                "<p>a3xb</p>",
+            ),
+            (
+                "a\u{fffd}[[span]]x[[span]]y[[/span]][[/span]]b",
+                "<p>a3x<span>y</span>b</p>",
+            ),
+            (
+                "a\u{fffd}[[span]][[span]][[/span]]x[[/span]]b",
+                "<p>a312xb</p>",
+            ),
+            (
+                "a\u{fffd}[[span]][[span]][[/span]][[/span]]b",
+                "<p>a3124b</p>",
+            ),
+            (
+                "a\u{fffd}[[span]][[span]]y[[/span]][[/span]]b",
+                "<p>a31yb</p>",
+            ),
+            (
+                "a\u{fffd}[[span]][[span]][[span]][[/span]][[/span]][[/span]]b",
+                "<p>a531246b</p>",
+            ),
+            (
+                "a\u{fffd}[[span]]x[[size 100%]][[/size]][[/span]]b",
+                "<p>a1xb</p>",
+            ),
+            (
+                "a\u{fffd}[[size 100%]]x[[span]][[/span]][[/size]]b",
+                "<p>a3xb</p>",
+            ),
+            (
+                "[[size 100%]][[/size]]\n\na\u{fffd}[[span]][[/span]]b",
+                "<p>a12b</p>",
+            ),
+            (
+                "[[span]][[/span]]\n\na\u{fffd}[[size 100%]][[/size]]b",
+                "<p>a34b</p>",
+            ),
+            (
+                "a\u{fffd}[[span]]x[[span]][[/span]]\ny[[/span]]b",
+                "<p>a3x<br />\nyb</p>",
+            ),
+            (
+                "a\u{fffd}[[span]][[span]]x[[span]][[/span]][[/span]][[/span]]b",
+                "<p>a53xb</p>",
+            ),
+            (
+                "a\u{fffd}[[span]][[size 100%]][[span]]x[[/size]][[/span]][[/span]]b",
+                "<p>a351xb</p>",
+            ),
+            (
+                "a\u{fffd}[[span]][[size 100%]][[span]][[/size]][[/span]][[/span]]b",
+                "<p>a351624b</p>",
+            ),
+            (
+                "a\u{fffd}[[span]][[size 100%]][[span]]x[[/size]]y[[/span]][[/span]]b",
+                "<p>a351xyb</p>",
             ),
             (
                 "@@a@@\n\na\u{fffd}[[span]][[/span]]b",

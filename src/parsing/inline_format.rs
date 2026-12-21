@@ -5764,12 +5764,6 @@ fn dash_deep_seq(
                 consumed += 1;
             }
             DashUnit::Atom(ch) => {
-                if subtree_has_dash_pair(element) {
-                    if inside {
-                        return None;
-                    }
-                    break;
-                }
                 out.stream.push(ch);
                 consumed += 1;
             }

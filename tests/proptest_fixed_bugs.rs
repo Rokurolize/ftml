@@ -630,6 +630,37 @@ fn truncate_strike_deep_span_close_guard_witness_does_not_panic() {
     assert_eq!(html, "<p>[[/span]][[html]]&#8212;[[/span]]0//</p>");
 }
 
+#[test]
+fn truncate_strike_deep_link_atom_with_dash_pair_does_not_panic() {
+    for (source, expected) in [
+        (
+            "--//--//[[html]][https://example.com a--b]x--0//",
+            "<p>[[html]]<a href=\"https://example.com\">a--b</a>x&#8212;0//</p>",
+        ),
+        (
+            "--//--//[[html]]--[https://example.com a--b]--0//",
+            "<p>[[html]]<span style=\"text-decoration: line-through;\"><a href=\"https://example.com\">a--b</a></span>0//</p>",
+        ),
+        (
+            "[[/span]]--//--//[[html]][[[a--b]]]x--0//",
+            "<p>[[/span]][[html]]<a href=\"/a-b\">a--b</a>x&#8212;0//</p>",
+        ),
+    ] {
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            let (_, html, text) = render_parts(source, layout);
+            assert!(
+                !html.contains('\u{fffd}')
+                    && !text.contains('\u{fffd}')
+                    && !html.contains('\u{1}')
+                    && !text.contains('\u{1}'),
+                "internal marker leaked in {layout:?} for {source:?}: html={html:?} text={text:?}",
+            );
+        }
+        let (_, html, _) = render_parts(source, Layout::Wikidot);
+        assert_eq!(html, expected, "{source}");
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(192))]
 

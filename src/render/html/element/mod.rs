@@ -159,13 +159,14 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                 }
                 let next_is_table = legacy
                     && matches!(elements.get(run_end + 1), Some(Element::Table(_)));
+                let next_is_collapsible = legacy
+                    && matches!(
+                        elements.get(run_end + 1),
+                        Some(Element::Collapsible { .. })
+                    );
                 let starts_with_newline = matches!(
                     &elements[index],
                     Element::Text(text) if text.starts_with('\n')
-                );
-                let ends_with_newline = matches!(
-                    &elements[run_end],
-                    Element::Text(text) if text.ends_with('\n')
                 );
                 let run_has_content = elements[index..=run_end].iter().any(
                     |element| matches!(element, Element::Text(text) if !text.is_empty()),
@@ -180,6 +181,9 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                     }
                     index += 1;
                 }
+                if next_is_collapsible {
+                    run.truncate(run.trim_end_matches([' ', '\t']).len());
+                }
                 if prev_is_block && starts_with_newline {
                     if let Some(rest) = run.strip_prefix('\n') {
                         ctx.push_raw('\n');
@@ -192,7 +196,14 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                 } else {
                     ctx.push_escaped_text(&run);
                 }
-                if next_is_table && run_has_content && !ends_with_newline {
+                if !run.ends_with('\n')
+                    && ((next_is_table && run_has_content)
+                        || (next_is_collapsible
+                            && (!run.is_empty()
+                                || (prev_element.is_some()
+                                    && !prev_is_block
+                                    && !prev_is_break))))
+                {
                     ctx.push_raw('\n');
                 }
             }
@@ -521,7 +532,7 @@ fn wikidot_inline_collapsible_separates_adjacent_bare_text() {
     );
     assert!(
         standalone
-            .contains("</div></div></div>\nBefore <div class=\"collapsible-block\">"),
+            .contains("</div></div></div>\nBefore\n<div class=\"collapsible-block\">"),
         "{standalone}",
     );
     assert!(
@@ -533,7 +544,7 @@ fn wikidot_inline_collapsible_separates_adjacent_bare_text() {
         "[[div]]\n[[collapsible show=\"Empty\"]][[/collapsible]]\n\nBefore [[collapsible show=\"Inline\"]]mid[[/collapsible]] after\n[[/div]]",
     );
     assert!(
-        in_div.contains("</div></div></div>\nBefore <div class=\"collapsible-block\">"),
+        in_div.contains("</div></div></div>\nBefore\n<div class=\"collapsible-block\">"),
         "{in_div}",
     );
     assert!(
@@ -544,7 +555,7 @@ fn wikidot_inline_collapsible_separates_adjacent_bare_text() {
     let no_space =
         render_wikidot("Before[[collapsible show=\"Inline\"]]mid[[/collapsible]]after");
     assert!(
-        no_space.starts_with("Before<div class=\"collapsible-block\">"),
+        no_space.starts_with("Before\n<div class=\"collapsible-block\">"),
         "{no_space}",
     );
     assert!(
@@ -557,7 +568,7 @@ fn wikidot_inline_collapsible_separates_adjacent_bare_text() {
     );
     assert!(
         formatted
-            .starts_with("<strong>Before</strong> <div class=\"collapsible-block\">"),
+            .starts_with("<strong>Before</strong>\n<div class=\"collapsible-block\">"),
         "{formatted}",
     );
     assert!(

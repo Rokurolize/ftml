@@ -183,7 +183,7 @@ fn full_v7_collapsible_family_matches_saved_page_preview() {
     assert_eq!(
         html,
         format!(
-            "start-{}\n-middle\n{}",
+            "start-\n{}\n-middle\n{}",
             default_collapsible("<p>v7 body</p>"),
             default_collapsible("<p>end</p>"),
         ),
@@ -436,7 +436,7 @@ fn wikidot_collapsible_paragraph_boundaries_match_inline_and_empty_bodies() {
     let cases = [
         (
             "prefix[[collapsible]]\nB\n[[/collapsible]]suffix",
-            format!("prefix{}\nsuffix", default_collapsible("<p>B</p>")),
+            format!("prefix\n{}\nsuffix", default_collapsible("<p>B</p>")),
             "prefix\nB\nsuffix",
         ),
         (
@@ -446,7 +446,7 @@ fn wikidot_collapsible_paragraph_boundaries_match_inline_and_empty_bodies() {
         ),
         (
             "a[[collapsible]][[/collapsible]]b",
-            format!("a{empty}\nb"),
+            format!("a\n{empty}\nb"),
             "ab",
         ),
         (
@@ -470,7 +470,7 @@ fn wikidot_collapsible_paragraph_boundaries_match_inline_and_empty_bodies() {
     assert_eq!(
         html,
         format!(
-            "雪{}\nω",
+            "雪\n{}\nω",
             collapsible_html("<p>本文🙂</p>", false, "開く", "閉じる", true, false),
         ),
     );

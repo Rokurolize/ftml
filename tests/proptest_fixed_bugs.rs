@@ -776,11 +776,11 @@ fn inline_residuals_round5_match_wikidot() {
     for (source, prefix) in [
         (
             "[[/span]] | [[collapsible]]a[[/collapsible]]]]",
-            "[[/span]] | ",
+            "[[/span]] |\n",
         ),
         (
             "[[/div]] | [[collapsible]]a[[/collapsible]]]]",
-            "[[/div]] | ",
+            "[[/div]] |\n",
         ),
     ] {
         let (_, html, _) = render_parts(source, Layout::Wikidot);

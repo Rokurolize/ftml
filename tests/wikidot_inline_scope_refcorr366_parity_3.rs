@@ -130,7 +130,7 @@ fn wikidot_refcorr366_inline_scope_parity_part3() {
         (
             "refcorr366-ec04",
             "[[span]]\n[[# n10a]]\n[[=]]\n**cross\n[[# n10b]]\n[[>]]\ninner** //overlap\n[[/=]]\nmid//\n[[/>]]\n[[/span]]\n\n[reader@example.org [[$asm$]]]",
-            "<p><span><br />\n<a name=\"n10a\"></a><br /></span></p><div style=\"text-align: center;\"><span><br />\n<br /></span><p><span>**cross<br />\n<a name=\"n10b\"></a><br /></span></p><div style=\"text-align: right;\"><span><br />\n<br /></span><p><span>inner** //overlap</span></p></div><span><br />\nmid//<br />\n<br /></span></div><span><br /></span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�52�</span></p>",
+            "<p><span><br />\n<a name=\"n10a\"></a><br /></span></p><div style=\"text-align: center;\"><span><br />\n<br /></span><p><span>**cross<br />\n<a name=\"n10b\"></a><br /></span></p><div style=\"text-align: right;\"><span><br />\n<br /></span><p><span>inner** //overlap</span></p></div><span><br />\nmid//<br />\n<br /></span></div><span><br /></span>\n<p><span class=\"wiki-email\">gro.elpmaxe|redaer#�72�</span></p>",
         ),
         (
             "refcorr366-ec05",

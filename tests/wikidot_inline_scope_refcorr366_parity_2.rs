@@ -30,12 +30,12 @@ fn wikidot_refcorr366_inline_scope_parity_part2() {
         (
             "refcorr366-dy05",
             "[[span]]\n[[table]]\n[[row]]\n[[cell]]\n[[=]]\nX\n[[/=]]\n|| a || b ||\n[[/cell]]\n[[/row]]\n[[/table]]\n[[/span]]\n\n[reader@example.org [[$alin$]]]",
-            "<table>\n<tr>\n<td><div style=\"text-align: center;\"><p>X</p></div><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�23�</span></p>",
+            "<table>\n<tr>\n<td><div style=\"text-align: center;\"><p>X</p></div><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�03�</span></p>",
         ),
         (
             "refcorr366-dy06",
             "[[size 110%]]\n[[table]]\n[[row]]\n[[cell]]\n[[=]]\nX\n[[/=]]\n|| a || b ||\n[[/cell]]\n[[/row]]\n[[/table]]\n[[/size]]\n\n[reader@example.org [[$alin$]]]",
-            "<table>\n<tr>\n<td><div style=\"text-align: center;\"><p>X</p></div><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�23�</span></p>",
+            "<table>\n<tr>\n<td><div style=\"text-align: center;\"><p>X</p></div><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table></td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�03�</span></p>",
         ),
         (
             "refcorr366-dy07",

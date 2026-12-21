@@ -4751,11 +4751,75 @@ fn wikidot_email_placeholder_counter_tableadv_and_expl_lists() {
             "[[table]][[row]][[cell]]\n [[table]][[row]][[cell]]mid[[/cell]][[/row]][[/table]] \n [[/cell]][[/row]][[/table]]",
             18,
         ),
+        (
+            "anchor_cmt_utf8",
+            "[[a_ href=\"#k\"]]\n  [!--x--]\n日本語\n  [!--y--]\n[[/a]]",
+            5,
+        ),
+        ("named_anchor_punct", "[[# a.b-c_1%2]]", 6),
+        (
+            "image_multi_alt",
+            "[[image https://example.org/p.png\n \nalt=\"写真\"]]",
+            4,
+        ),
+        ("raw_pipe_utf8", "||@@\n@@||@@あ\n@@||尾||", 15),
+        (
+            "bq_empty_cmt_top",
+            "> \n  [!--a--]\n> \n  [!--b--]\n> y",
+            11,
+        ),
+        ("bq_deflist_empty", "> : t : d\n> \n> y", 13),
+        ("named_anchor_bad", "[[# bad name]]", 5),
+        ("bq_depth_change_top", "> \n>> y", 9),
     ];
     for (id, body, expected) in cases {
         let input = format!("{body}{tail}");
         assert_eq!(counter(&input), expected, "{id}");
     }
+    assert_eq!(
+        counter("[reader@example.org [[$k$]]]\n\n[[image https://example.org/p.png\n \n"),
+        5,
+    );
+    let lbl_head = "[reader@example.org first\nsecond]\n\n";
+    for (id, body, expected) in [
+        (
+            "ul_bq_empty_lbl",
+            "[[ul]]\n[[li]]\n> \n> y\n[[/li]]\n[[/ul]]",
+            "7",
+        ),
+        (
+            "ul_bq_empty_depth_lbl",
+            "[[ul]]\n[[li]]\n> \n>> y\n[[/li]]\n[[/ul]]",
+            "9",
+        ),
+        (
+            "ul_bq_a_empty_lbl",
+            "[[ul]]\n[[li]]\n> a\n>> b\n> \n>> c\n[[/li]]\n[[/ul]]",
+            "11",
+        ),
+    ] {
+        let rendered = render_wikidot(&format!("{lbl_head}{body}"));
+        let got: String = rendered
+            .split('\u{fffd}')
+            .nth(1)
+            .expect("email newline token")
+            .chars()
+            .rev()
+            .collect();
+        assert_eq!(got, expected, "{id}");
+    }
+    assert_eq!(
+        render_wikidot("[[image https://example.org/p.png\n \n"),
+        "<p>[[image <a href=\"https://example.org/p.png\">https://example.org/p.png</a></p>",
+    );
+    assert_eq!(
+        render_wikidot("[[ul]]\n[[li]]\n> \n> y\n[[/li]]\n[[/ul]]"),
+        "<ul>\n<li><blockquote><p>y</p></blockquote></li>\n</ul><br />\n",
+    );
+    assert_eq!(
+        render_wikidot("[[ul]]\n[[li]]\n> \n>> y\n[[/li]]\n[[/ul]]"),
+        "<ul>\n<li><blockquote><blockquote><p>y</p></blockquote></blockquote></li>\n</ul><br />\n",
+    );
     assert_eq!(
         render_wikidot(&format!("|| a ||\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]{tail}")),
         "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>",

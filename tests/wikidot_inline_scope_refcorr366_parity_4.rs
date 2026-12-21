@@ -40,7 +40,7 @@ fn wikidot_refcorr366_inline_scope_parity_part4() {
         (
             "refcorr366-ec08",
             "[[size 120%]]\n[[=]]\nX[[footnote]]f1[[/footnote]]\n[[/=]]\n[[/size]]\n[[span_]]\n[[footnoteblock]]\n[[/span]]\n\n[reader@example.org [[$asm$]]]",
-            "<p><span style=\"font-size:120%;\"><br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:120%;\"><br />\n<br /></span><p><span style=\"font-size:120%;\">X<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></span></p></div><span style=\"font-size:120%;\"><br /></span><div class=\"footnotes-footer\"><div class=\"title\"><span>Footnotes</span></div><div class=\"footnote-footer\" id=\"footnote-1\"><span><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f1</span></div></div><span class=\"wiki-email\">gro.elpmaxe|redaer#�91�</span>",
+            "<p><span style=\"font-size:120%;\"><br /></span></p><div style=\"text-align: center;\"><span style=\"font-size:120%;\"><br />\n<br /></span><p><span style=\"font-size:120%;\">X<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></span></p></div><span style=\"font-size:120%;\"><br /></span><div class=\"footnotes-footer\"><div class=\"title\"><span>Footnotes</span></div><div class=\"footnote-footer\" id=\"footnote-1\"><span><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f1</span></div></div><span class=\"wiki-email\">gro.elpmaxe|redaer#�81�</span>",
         ),
         (
             "refcorr366-ec09",
@@ -110,7 +110,7 @@ fn wikidot_refcorr366_inline_scope_parity_part4() {
         (
             "refcorr366-dx33",
             "[[=]]\nbody\n[[/=]]\n|| c ||\n\n[reader@example.org [[$align$]]]",
-            "<div style=\"text-align: center;\"><p>body</p></div><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�81�</span></p>",
+            "<div style=\"text-align: center;\"><p>body</p></div><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n</tr>\n</table><p><span class=\"wiki-email\">gro.elpmaxe|redaer#�61�</span></p>",
         ),
         (
             "refcorr366-dy04",

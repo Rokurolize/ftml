@@ -92,45 +92,94 @@ fn parse_fn<'r, 't>(
 
     let resolved_module = get_module_rule_with_name(subname);
     let owns_opener_line = resolved_module.is_some_and(|rule| rule.owns_opener_line);
-    let wikidot_boundary = if parser.settings().layout.legacy() {
+    let (wikidot_boundary, has_nested_module) = if parser.settings().layout.legacy() {
         let scan = scan_wikidot_module_boundary(parser, parser.current().span.start);
-        (!scan.has_nested_module).then_some(scan)
+        let nested = scan.has_nested_module;
+        ((!nested).then_some(scan), nested)
     } else {
-        None
+        (None, false)
     };
-    let empty_plan_closer = if parser.settings().layout.legacy()
+    let should_consult_plan = parser.settings().layout.legacy()
         && body_start == BlockBodyStart::NextPhysicalLine
-        && let Some(scan) = wikidot_boundary.as_ref()
-        && let Some(closer) = scan.closer
-        && closer.start == parser.current().span.start
-        && {
-            let hidden = hidden_precedence_ranges(parser);
-            has_later_line_start_module_closer_outside_hidden(
-                parser.full_text().inner().as_bytes(),
-                &hidden,
-                closer.start + "[[/module]]".len(),
-            )
-        } {
-        let plan = match parser.wikidot_module_empty_plan() {
+        && (has_nested_module
+            || wikidot_boundary.as_ref().is_some_and(|scan| {
+                scan.closer.is_some_and(|closer| {
+                    closer.start == parser.current().span.start && {
+                        let hidden = hidden_precedence_ranges(parser);
+                        has_later_line_start_module_closer_outside_hidden(
+                            parser.full_text().inner().as_bytes(),
+                            &hidden,
+                            closer.start + "[[/module]]".len(),
+                        )
+                    }
+                })
+            }));
+    let cached_plan = if should_consult_plan {
+        Some(match parser.wikidot_module_empty_plan() {
             Some(plan) => plan,
             None => {
                 let plan = Rc::new(build_wikidot_module_empty_plan(parser));
                 parser.cache_wikidot_module_empty_plan(Rc::clone(&plan));
                 plan
             }
-        };
-        plan.get(&opener_start).copied().filter(|consumed| {
-            !(consumed.is_some()
-                && resolved_module.is_some_and(|rule| rule.name == "module-css"))
         })
+    } else if parser.settings().layout.legacy() {
+        parser.wikidot_module_empty_plan()
     } else {
         None
     };
-    let reemit_code_or_html = empty_plan_closer.is_none()
-        && wikidot_boundary
-            .as_ref()
-            .is_some_and(|scan| scan.closer.is_some() && scan.has_code_or_html);
-    if reemit_code_or_html || empty_plan_closer.is_some() {
+    if let Some(plan) = cached_plan.as_ref()
+        && body_start == BlockBodyStart::NextPhysicalLine
+        && plan.literal_upper.contains(&opener_start)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    let empty_plan_entry = cached_plan
+        .as_ref()
+        .and_then(|plan| plan.entries.get(&opener_start).copied())
+        .filter(|entry| {
+            should_consult_plan
+                || (body_start == BlockBodyStart::Inline && entry.synthetic_newline)
+        })
+        .filter(|entry| {
+            !(entry.consumed_closer.is_some()
+                && resolved_module.is_some_and(|rule| rule.name == "module-css"))
+        });
+
+    if let Some(entry) = empty_plan_entry {
+        parser.mark_wikidot_module_empty_body();
+        let result = (|| {
+            if let Some(closer_start) = entry.consumed_closer {
+                let closer = WikidotModuleCloser {
+                    start: closer_start,
+                    body_end: closer_start,
+                };
+                let _ = consume_wikidot_module_body_at(parser, closer)?;
+                parser.record_wikidot_module_end(parser.current().span.start);
+            }
+            match resolved_module {
+                Some(module_rule) => invoke_module_rule(
+                    parser,
+                    module_rule,
+                    subname,
+                    arguments,
+                    opener_start,
+                ),
+                None => ok!(false; Element::Module(Module::Runtime {
+                    name: cow!(subname),
+                    arguments: arguments.into_raw_vec(),
+                    body: Cow::Borrowed(""),
+                })),
+            }
+        })();
+        let _ = parser.take_wikidot_module_empty_body();
+        return result;
+    }
+
+    let reemit_code_or_html = wikidot_boundary
+        .as_ref()
+        .is_some_and(|scan| scan.closer.is_some() && scan.has_code_or_html);
+    if reemit_code_or_html {
         parser.mark_wikidot_module_empty_body();
     }
 
@@ -147,36 +196,9 @@ fn parse_fn<'r, 't>(
         {
             same_line_close_consumed = true;
         } else {
+            let _ = parser.take_wikidot_module_empty_body();
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
-    }
-
-    if let Some(consumed_closer) = empty_plan_closer {
-        if let Some(closer_start) = consumed_closer {
-            let closer = WikidotModuleCloser {
-                start: closer_start,
-                body_end: closer_start,
-            };
-            let _ = consume_wikidot_module_body_at(parser, closer)?;
-            parser.record_wikidot_module_end(parser.current().span.start);
-        }
-        return match resolved_module {
-            Some(module_rule) => {
-                invoke_module_rule(parser, module_rule, subname, arguments, opener_start)
-            }
-            None if Module::is_wikidot_standard_runtime_name(subname) => {
-                let _ = parser.take_wikidot_module_empty_body();
-                ok!(false; Element::Module(Module::Runtime {
-                    name: cow!(subname),
-                    arguments: arguments.into_raw_vec(),
-                    body: Cow::Borrowed(""),
-                }))
-            }
-            None => {
-                let _ = parser.take_wikidot_module_empty_body();
-                ok!(false; wikidot_unknown_module_error(subname))
-            }
-        };
     }
 
     let module_rule = match resolved_module {

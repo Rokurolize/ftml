@@ -65,9 +65,21 @@ struct SpanPos {
     offset: usize,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ModulePlanEntry {
+    pub(super) consumed_closer: Option<usize>,
+    pub(super) synthetic_newline: bool,
+}
+
+#[derive(Debug)]
+pub(crate) struct WikidotModulePlan {
+    pub(super) entries: BTreeMap<usize, ModulePlanEntry>,
+    pub(super) literal_upper: BTreeSet<usize>,
+}
+
 pub(super) fn build_wikidot_module_empty_plan(
     parser: &Parser<'_, '_>,
-) -> BTreeMap<usize, Option<usize>> {
+) -> WikidotModulePlan {
     let source = parser.full_text().inner();
     let hidden_ranges = hidden_precedence_ranges(parser);
     let candidates = parser.wikidot_code_candidates();
@@ -102,6 +114,7 @@ pub(super) fn build_wikidot_module_empty_plan(
     let bytes = source.as_bytes();
 
     let mut skipped_upper = BTreeSet::new();
+    let mut synthetic_openers = BTreeSet::new();
     for _ in 0..64 {
         crate::work::record_work(chunks.len());
         let (next, changed) = run_module_pass(
@@ -111,6 +124,7 @@ pub(super) fn build_wikidot_module_empty_plan(
             &html_ranges,
             &chunks,
             &mut skipped_upper,
+            &mut synthetic_openers,
         );
         chunks = next;
         if !changed {
@@ -120,17 +134,26 @@ pub(super) fn build_wikidot_module_empty_plan(
 
     let final_chunks = run_module654_pass(bytes, &hidden_ranges, &chunks);
 
-    let mut plan = BTreeMap::new();
+    let mut entries = BTreeMap::new();
     for chunk in final_chunks {
         if let Chunk::Token {
             opener_start,
             consumed_closer,
         } = chunk
         {
-            plan.insert(opener_start, consumed_closer);
+            entries.insert(
+                opener_start,
+                ModulePlanEntry {
+                    consumed_closer,
+                    synthetic_newline: synthetic_openers.contains(&opener_start),
+                },
+            );
         }
     }
-    plan
+    WikidotModulePlan {
+        entries,
+        literal_upper: skipped_upper,
+    }
 }
 
 fn range_contains_offset(ranges: &[Range<usize>], offset: usize) -> bool {
@@ -316,7 +339,6 @@ fn find_nonempty_closer(
     let mut offset = start.offset;
 
     while chunk_idx < chunks.len() {
-        crate::work::record_work(1);
         match chunks[chunk_idx] {
             Chunk::Raw {
                 start: raw_start,
@@ -343,11 +365,13 @@ fn find_nonempty_closer(
                     let nl = bytes[pos..raw_end].iter().position(|&b| b == b'\n');
                     match nl {
                         Some(rel) => {
+                            crate::work::record_work(rel + 1);
                             pos += rel + 1;
                             has_body_byte = true;
                             at_line_start = true;
                         }
                         None => {
+                            crate::work::record_work(raw_end - pos);
                             has_body_byte = true;
                             at_line_start = false;
                             pos = raw_end;
@@ -356,10 +380,12 @@ fn find_nonempty_closer(
                 }
             }
             Chunk::Token { .. } | Chunk::Newline => {
+                crate::work::record_work(1);
                 has_body_byte = true;
                 at_line_start = true;
             }
             Chunk::Module654Tag { .. } => {
+                crate::work::record_work(1);
                 has_body_byte = true;
                 at_line_start = false;
             }
@@ -408,6 +434,12 @@ fn for_each_body_chunk(
 
 fn push_raw_slice(out: &mut Vec<Chunk>, start: usize, end: usize) {
     if start < end {
+        if let Some(Chunk::Raw { end: prev_end, .. }) = out.last_mut()
+            && *prev_end == start
+        {
+            *prev_end = end;
+            return;
+        }
         out.push(Chunk::Raw { start, end });
     }
 }
@@ -419,6 +451,7 @@ fn push_body_with_inline_newlines(
     start: &SpanPos,
     end: &CloserMatch,
     out: &mut Vec<Chunk>,
+    synthetic_openers: &mut BTreeSet<usize>,
 ) {
     let mut at_line_start = true;
     for_each_body_chunk(chunks, start, end, |chunk, lo, hi| match *chunk {
@@ -440,6 +473,7 @@ fn push_body_with_inline_newlines(
                             || (bytes[look] == b'\r'
                                 && bytes.get(look + 1) == Some(&b'\n')));
                     if !has_nl {
+                        synthetic_openers.insert(pos);
                         push_raw_slice(out, copied, after_brackets);
                         out.push(Chunk::Newline);
                         copied = after_brackets;
@@ -448,13 +482,12 @@ fn push_body_with_inline_newlines(
                         continue;
                     }
                 }
-                match bytes[pos..hi].iter().position(|&b| b == b'\n') {
-                    Some(rel) => {
-                        pos += rel + 1;
-                        at_line_start = true;
-                    }
-                    None => break,
-                }
+                let next = bytes[pos..hi]
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .map(|rel| pos + rel + 1);
+                at_line_start = next.is_some();
+                pos = next.unwrap_or(hi);
             }
             push_raw_slice(out, copied, hi);
         }
@@ -477,12 +510,43 @@ fn body_has_inner_module_opener(
     end: &CloserMatch,
 ) -> bool {
     let mut found = false;
+    visit_inner_module_openers(bytes, hidden_ranges, chunks, start, end, |_| {
+        found = true;
+    });
+    found
+}
+
+fn record_inner_module_openers(
+    bytes: &[u8],
+    hidden_ranges: &[Range<usize>],
+    chunks: &[Chunk],
+    start: &SpanPos,
+    end: &CloserMatch,
+    out: &mut BTreeSet<usize>,
+) {
+    visit_inner_module_openers(bytes, hidden_ranges, chunks, start, end, |pos| {
+        out.insert(pos);
+    });
+}
+
+fn visit_inner_module_openers(
+    bytes: &[u8],
+    hidden_ranges: &[Range<usize>],
+    chunks: &[Chunk],
+    start: &SpanPos,
+    end: &CloserMatch,
+    mut on_opener: impl FnMut(usize),
+) {
+    let end_with_closer = CloserMatch {
+        chunk_idx: end.chunk_idx,
+        offset: end.offset + MODULE_CLOSE.len(),
+    };
     let mut at_line_start = true;
-    for_each_body_chunk(chunks, start, end, |chunk, lo, hi| {
-        if found {
-            return;
-        }
-        match *chunk {
+    for_each_body_chunk(
+        chunks,
+        start,
+        &end_with_closer,
+        |chunk, lo, hi| match *chunk {
             Chunk::Raw { .. } => {
                 let mut pos = lo;
                 while pos < hi {
@@ -491,8 +555,7 @@ fn body_has_inner_module_opener(
                         && parse_module_head_end(bytes, pos, hi, false, false, false)
                             .is_some()
                     {
-                        found = true;
-                        return;
+                        on_opener(pos);
                     }
                     match bytes[pos..hi].iter().position(|&b| b == b'\n') {
                         Some(rel) => {
@@ -500,17 +563,16 @@ fn body_has_inner_module_opener(
                             at_line_start = true;
                         }
                         None => {
-                            pos = hi;
                             at_line_start = false;
+                            break;
                         }
                     }
                 }
             }
             Chunk::Token { .. } | Chunk::Newline => at_line_start = true,
             Chunk::Module654Tag { .. } => at_line_start = false,
-        }
-    });
-    found
+        },
+    );
 }
 
 fn push_range(
@@ -555,6 +617,7 @@ fn run_module_pass(
     html_ranges: &[Range<usize>],
     chunks: &[Chunk],
     skipped_upper: &mut BTreeSet<usize>,
+    synthetic_openers: &mut BTreeSet<usize>,
 ) -> (Vec<Chunk>, bool) {
     let mut out = Vec::with_capacity(chunks.len());
     let mut changed = false;
@@ -676,11 +739,20 @@ fn run_module_pass(
                                         &body_start,
                                         &closer,
                                         &mut out,
+                                        synthetic_openers,
                                     );
                                     push_raw_slice(&mut out, closer.offset, closer_end);
                                     changed = true;
                                 } else {
                                     skipped_upper.insert(opener.opener_start);
+                                    record_inner_module_openers(
+                                        bytes,
+                                        hidden_ranges,
+                                        chunks,
+                                        &body_start,
+                                        &closer,
+                                        skipped_upper,
+                                    );
                                     push_range(
                                         chunks,
                                         &SpanPos {

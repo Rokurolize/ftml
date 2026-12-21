@@ -4090,6 +4090,11 @@ mod tests {
                 "a\u{fffd}[[span\n]][[/span]]b",
                 "<p>a[[span<br />\n]][[/span]]b</p>",
             ),
+            ("a\u{fffd}[[span x\n]][[/span]]b", "<p>ab</p>"),
+            (
+                "@@a@@\n\na\u{fffd}[[span]][[/span]]b",
+                "<p><span style=\"white-space: pre-wrap;\">a</span></p><p>a23b</p>",
+            ),
             ("a\u{fffd}[[span", "<p>a[[span</p>"),
         ] {
             let mut text = input.to_owned();

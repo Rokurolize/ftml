@@ -1726,9 +1726,6 @@ where
                         let swallowed = if probe.current().token == Token::Heading
                             && super::header::consume_header_once(&mut probe).is_ok()
                         {
-                            if probe.current().token == Token::LineBreak {
-                                let _ = probe.step();
-                            }
                             true
                         } else if matches!(
                             probe.current().token,
@@ -1739,14 +1736,7 @@ where
                             .try_consume(&mut probe)
                             .is_ok()
                         {
-                            if matches!(
-                                probe.current().token,
-                                Token::ClearFloatBoth
-                                    | Token::ClearFloatLeft
-                                    | Token::ClearFloatRight
-                            ) {
-                                let _ = probe.step();
-                            }
+                            let _ = probe.step();
                             if probe.current().token == Token::LineBreak {
                                 let _ = probe.step();
                             }
@@ -2998,6 +2988,7 @@ mod tests {
             (": [[span_]]x[[/span]]\n~~~~", ""),
             (": [[span_]]x[[/span]]\n~~~~\np", "<p>p</p>"),
             (": [[span_]]x[[/span]]\n", ""),
+            (": [[span_]]x[[/span]]\np", "<p>p</p>"),
             (": [[a_]]x[[/a]]\n+ h", ""),
             (
                 ": [[span]]x[[/span]]\n+ h",

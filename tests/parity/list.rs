@@ -4771,6 +4771,29 @@ fn wikidot_email_placeholder_counter_tableadv_and_expl_lists() {
         ("bq_deflist_empty", "> : t : d\n> \n> y", 13),
         ("named_anchor_bad", "[[# bad name]]", 5),
         ("bq_depth_change_top", "> \n>> y", 9),
+        (
+            "tadv_cell_inline_star",
+            "[[table]]\n[[row]]\n[[cell]]* a\n * b\n* c\n[[/cell]]\n[[/row]]\n[[/table]]",
+            16,
+        ),
+        (
+            "tadv_cell_bq_cross",
+            "> [[table]]\n> [[row]]\n> [[cell]]A[[/cell]]\n> [[/row]]\n[[/table]]\n\n[[table]]\n[[row]]\n[[cell]]\n> q\n[[table]]\n[[row]]\n[[cell]]inner[[/cell]]\n[[/row]]\n[[/table]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+            30,
+        ),
+        (
+            "bq_tadv_stepdown",
+            ">> [[table]]\n>> [[row]]\n>> [[cell]]x[[/cell]]\n>> [[/row]]\n> [[/table]]",
+            14,
+        ),
+        ("pipe_list_1item", "||x\n* a\ny||", 13),
+        ("div_para_in_pipe", "|| [[div_]]\na\n\nb\n[[/div]] ||", 9),
+        (
+            "pipe_coll_list_min",
+            "[[div]]\n||[[hidden]]\n* [[ul]]\n* [[li]]\n* [[collapsible]]\n* x\n* [[/collapsible]]\n* [[/li]]\n* [[/ul]]\n[[/hidden]]||\n[[/div]]",
+            37,
+        ),
+        ("list_2nl_split", "* a\n\n* b", 11),
     ];
     for (id, body, expected) in cases {
         let input = format!("{body}{tail}");

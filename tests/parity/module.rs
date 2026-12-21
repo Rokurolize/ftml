@@ -1388,6 +1388,26 @@ fn refcorr372_zero_byte_empty_module_follows_multipass_module654_boundaries() {
     assert_eq!(error_names(&html), &["a"], "{html}");
     assert!(!html.contains("[[/module]]"), "{html}");
 
+    for raw_input in [
+        "[[module a]]\n[[/module]]\n[[module654x b]]\n[[/module]]\ntrail",
+        "[[module a]]\n[[/module]]\n[[module b]]\n[[/module]]\n[[module654x c]]\n[[/module]]\ntrail",
+        "[[module654x c]]\n[[module a]]\n[[/module]]\n[[module b]]\n[[/module]]\ntrail",
+        "[[module a]]\n[[/module]]\n[[module b]]\n[[/module]]\n[[module cdef ",
+        "[[module a]]\n[[/module]]\n[[module b]]\n[[/module]]\n[[module c]]x",
+        "[[module x]]\n[[/module]]\n[[module y]]\n[[/module]]\n[[module z]]\n[[module w]]\n[[/module]]\n[[/module]]\ntrail",
+        "[[module  a]]\n[[/module]]\n[[module b]]\n[[/module]]\ntrail",
+        "[[module a]]\n[[/module]]\n[[module b\n[[/module]]\ntrail",
+        "[[module a]]\n[[/module]]\n[[module b]]\n[[module c]]\n[[module d]]\n[[/module]]\n[[/module]]\ntrail",
+        "[[module a]]\n[[/module]]\n[[module b]]\n[[module c]][[module d]]x[[/module]]\n[[/module]]\n[[/module]]\ntrail",
+        "[[module a]]\r\n[[/module]]\r\n[[module b]]\r\n[[module c]]x[[/module]]\r\n[[/module]]\r\ntrail",
+        "[[module a]]\r\n[[/module]]\r\n[[module b]]\r\n[[module c]]\r\n[[/module]]\r\n[[/module]]\r\ntrail",
+    ] {
+        let tok = ftml::tokenize(raw_input);
+        let (tree, _) = ftml::parse(&tok, &page_info, &settings).into();
+        let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(!rendered.is_empty(), "{raw_input:?}");
+    }
+
     let triple = render(
         "[[module nope]]\n[[/module]]\ntrail1\n[[module nope]]\n[[/module]]\n[[module nope2]]\n[[/module]]\ntrail2",
     );

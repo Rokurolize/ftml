@@ -102,12 +102,7 @@ pub(super) fn build_wikidot_module_empty_plan(
     let bytes = source.as_bytes();
 
     let mut skipped_upper = BTreeSet::new();
-    let mut pass = 0usize;
-    loop {
-        pass += 1;
-        if pass > 64 {
-            break;
-        }
+    for _ in 0..64 {
         crate::work::record_work(chunks.len());
         let (next, changed) = run_module_pass(
             bytes,
@@ -274,11 +269,9 @@ fn match_opener(
             }
             let (after_brackets, _) =
                 parse_module_head_end(bytes, offset, end, is_654, false, is_654)?;
-            let mut eol = after_brackets;
-            while eol < end && (bytes[eol] == b' ' || (is_654 && bytes[eol] == b'\t')) {
-                eol += 1;
-            }
-            if eol == end && matches!(chunks.get(idx + 1), Some(Chunk::Newline)) {
+            if after_brackets == end
+                && matches!(chunks.get(idx + 1), Some(Chunk::Newline))
+            {
                 let keyword = if is_654 { MODULE654_OPEN } else { MODULE_OPEN };
                 let keyword_exact_lower = bytes
                     .get(offset..offset + keyword.len())
@@ -294,14 +287,9 @@ fn match_opener(
                 None
             }
         }
-        Chunk::Module654Tag { opener_start } if is_654 => {
-            let next = chunks.get(idx + 1)?;
-            let Chunk::Raw { start, end } = *next else {
-                return None;
-            };
-            if hidden_at(hidden_ranges, opener_start) {
-                return None;
-            }
+        Chunk::Module654Tag { opener_start }
+            if is_654 && let Some(&Chunk::Raw { start, end }) = chunks.get(idx + 1) =>
+        {
             let (_, body_offset) =
                 parse_module_head_tail(bytes, start, end, true, true, true)?;
             Some(OpenerMatch {
@@ -360,10 +348,8 @@ fn find_nonempty_closer(
                             at_line_start = true;
                         }
                         None => {
-                            if raw_end > pos {
-                                has_body_byte = true;
-                                at_line_start = false;
-                            }
+                            has_body_byte = true;
+                            at_line_start = false;
                             pos = raw_end;
                         }
                     }
@@ -467,10 +453,7 @@ fn push_body_with_inline_newlines(
                         pos += rel + 1;
                         at_line_start = true;
                     }
-                    None => {
-                        pos = hi;
-                        at_line_start = false;
-                    }
+                    None => break,
                 }
             }
             push_raw_slice(out, copied, hi);
@@ -860,9 +843,7 @@ fn run_module654_pass(
                 }
             }
             _ => {
-                if !matches!(chunks[idx], Chunk::Module654Tag { .. }) || offset == 0 {
-                    at_line_start = chunk_ends_with_newline(&chunks[idx]);
-                }
+                at_line_start = chunk_ends_with_newline(&chunks[idx]);
                 out.push(chunks[idx].clone());
                 idx += 1;
                 offset = 0;

@@ -1,3 +1,7 @@
+comment:
+  layout: "header, diff, flags, components"
+  require_changes: true
+
 codecov:
   require_ci_to_pass: true
 
@@ -50,6 +54,9 @@ component_management:
         - src/tree/**
       statuses:
         - type: project
+          target: auto
+          informational: true
+        - type: patch
           target: auto
           informational: true
     - component_id: ftml-core

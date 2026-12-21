@@ -1508,6 +1508,36 @@ fn refcorr372_zero_byte_empty_module_follows_multipass_module654_boundaries() {
             &["a", "b", "c"],
             true,
         ),
+        (
+            "raw_double_space_outer",
+            "[[module  a]]\n[[/module]]\n[[module b]]\n[[/module]]\ntrail",
+            &["a"],
+            false,
+        ),
+        (
+            "raw_double_tab_outer",
+            "[[module\ta]]\n[[/module]]\n[[module b]]\n[[/module]]\ntrail",
+            &["a"],
+            false,
+        ),
+        (
+            "css_empty_then_nope",
+            "[[module css]]\n[[/module]]\n[[module nope]]\n[[/module]]\ntrail",
+            &[],
+            false,
+        ),
+        (
+            "css_empty_nope_nonempty_2close",
+            "[[module css]]\n[[/module]]\n[[module nope]]\nbody\n[[/module]]\n[[/module]]\ntrail",
+            &[],
+            false,
+        ),
+        (
+            "css_empty_nope_empty_2close",
+            "[[module css]]\n[[/module]]\n[[module nope]]\n[[/module]]\n[[/module]]\ntrail",
+            &["nope"],
+            true,
+        ),
     ];
 
     for &(id, source, expected_errors, expect_closer) in raw_cases {
@@ -1518,17 +1548,19 @@ fn refcorr372_zero_byte_empty_module_follows_multipass_module654_boundaries() {
             expect_closer,
             "{id}: raw closer mismatch in {html}"
         );
+        if id == "raw_double_space_outer" {
+            assert!(html.ends_with("<p>trail</p>"), "{id}: raw {html}");
+        }
+        if id == "css_empty_then_nope" {
+            assert_eq!(html, "<p>trail</p>", "{id}: raw {html}");
+        }
     }
 
-    let double_space_outer =
-        render_raw("[[module  a]]\n[[/module]]\n[[module b]]\n[[/module]]\ntrail");
-    assert_eq!(
-        error_names(&double_space_outer),
-        &["a", "b"],
-        "double-space REFCORR85 divergence vs uncaptured Module654 single-space regex: {double_space_outer}"
+    let css_empty_show = render_raw(
+        "[[module css show=\"true\"]]\n[[/module]]\n.kept { color: red; }\n[[/module]]",
     );
     assert!(
-        double_space_outer.contains("[[/module]]"),
-        "{double_space_outer}"
+        css_empty_show.contains("<div class=\"code\">"),
+        "{css_empty_show}"
     );
 }

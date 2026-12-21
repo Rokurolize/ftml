@@ -32,6 +32,16 @@ pub const MODULE_CSS: ModuleRule = ModuleRule {
     owns_opener_line: true,
 };
 
+pub(in super::super) fn wikidot_css_output<'t>(
+    css: std::borrow::Cow<'t, str>,
+    mut arguments: Arguments<'t>,
+) -> ModuleParseOutput<'t> {
+    let show = arguments
+        .get("show")
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"));
+    css_module_output(css, show)
+}
+
 fn css_module_output<'t>(
     css: std::borrow::Cow<'t, str>,
     show: bool,

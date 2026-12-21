@@ -644,14 +644,19 @@ fn wikidot_pre_iftags_token_count(source: &str) -> usize {
     let mut buf = RewriteBuf::new(source, vec![0u8; source.len()]);
     let code_total = rewrite_code(&mut buf);
     let form_changed = rewrite_form(&mut buf);
-    mark_raw_prot_flags(&mut buf);
-    let module_total = rewrite_module(&mut buf, false);
+    let raw_total = mark_raw_prot_flags(&mut buf);
+    let (module_total, module_changed) = rewrite_module(&mut buf, false);
     let form_total = if form_changed {
         buf.orig.iter().filter(|&&o| o == ORIG_FORM_LINE).count()
     } else {
         0
     };
-    code_total + form_total + module_total + php_raw_substituted(&buf.cur).3
+    let tail_raw = if module_changed {
+        php_raw_substituted(&buf.cur).3
+    } else {
+        raw_total
+    };
+    code_total + form_total + module_total + tail_raw
 }
 
 fn wikidot_email_placeholder_indices(
@@ -1213,8 +1218,8 @@ fn is_module_protected(flag: u8) -> bool {
     (flag & FLAG_PROT) != 0 && (flag & FLAG_COMMENT) == 0
 }
 
-fn mark_raw_prot_flags(buf: &mut RewriteBuf) {
-    let (_, spans, offsets, _) = php_raw_substituted(&buf.cur);
+fn mark_raw_prot_flags(buf: &mut RewriteBuf) -> usize {
+    let (_, spans, offsets, allocated) = php_raw_substituted(&buf.cur);
     for &(start, end) in &spans {
         let lo = offsets[start].min(buf.flags.len());
         let hi = offsets[end].min(buf.flags.len());
@@ -1222,6 +1227,7 @@ fn mark_raw_prot_flags(buf: &mut RewriteBuf) {
             *flag |= FLAG_PROT;
         }
     }
+    allocated
 }
 
 fn find_module_line_closer(
@@ -1259,11 +1265,12 @@ fn has_nested_module_opener(
     false
 }
 
-fn rewrite_module(buf: &mut RewriteBuf, reemit_code_body: bool) -> usize {
+fn rewrite_module(buf: &mut RewriteBuf, reemit_code_body: bool) -> (usize, bool) {
     if find_ascii_ci(buf.cur.as_bytes(), b"[[module").is_none() {
-        return 0;
+        return (0, false);
     }
     let mut total = 0usize;
+    let mut any_changed = false;
     if find_ascii_ci(buf.cur.as_bytes(), b"[[module654").is_some() {
         let bytes = buf.cur.as_bytes();
         let mut out = buf.empty_like(0);
@@ -1287,6 +1294,7 @@ fn rewrite_module(buf: &mut RewriteBuf, reemit_code_body: bool) -> usize {
         if changed {
             out.push_slice(buf, last, bytes.len());
             *buf = out;
+            any_changed = true;
         }
     }
     loop {
@@ -1355,6 +1363,7 @@ fn rewrite_module(buf: &mut RewriteBuf, reemit_code_body: bool) -> usize {
         }
         out.push_slice(buf, last, bytes.len());
         *buf = out;
+        any_changed = true;
     }
     if find_ascii_ci(buf.cur.as_bytes(), b"[[module654").is_some() {
         let bytes = buf.cur.as_bytes();
@@ -1384,9 +1393,10 @@ fn rewrite_module(buf: &mut RewriteBuf, reemit_code_body: bool) -> usize {
         if changed {
             out.push_slice(buf, last, bytes.len());
             *buf = out;
+            any_changed = true;
         }
     }
-    total
+    (total, any_changed)
 }
 
 fn is_footnoteblock_ws_nl(bytes: &[u8]) -> bool {
@@ -5120,7 +5130,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         let mut buf = RewriteBuf::new(self.source, self.block_rewrite_flags());
         let code_total = rewrite_code(&mut buf);
         let form_changed = rewrite_form(&mut buf);
-        let module_total = rewrite_module(&mut buf, true);
+        let (module_total, _) = rewrite_module(&mut buf, true);
         let (footnote_total, footnote_changed) = rewrite_footnotes(&mut buf);
         let mut pre_list_block_total = code_total + module_total + footnote_total;
         pre_list_block_total += rewrite_bibliography(&mut buf);
@@ -6869,44 +6879,52 @@ impl<'t> WikidotTokenNumbering<'t> {
                 }
                 if pos >= 1 || end - pos > 1 {
                     self.deflist_total += 2 + 4 * items;
-                    let has_quote_before = body_lines[..pos].iter().any(|&n| {
-                        !is_covered(&lines[n]) && self.numbering_line_is_quote(&lines[n])
-                    });
-                    if has_quote_before {
-                        for (gpos, &n) in body_lines[pos..end].iter().enumerate() {
-                            let defline = &lines[n];
-                            let content_end = self
-                                .deflist_content_end(defline)
-                                .min(region.closer_start);
-                            self.block_interior[defline.start..content_end].fill(true);
-                            self.quote_interior[defline.start..content_end].fill(true);
-                            if gpos == 0 {
-                                self.block_boundary[defline.start] = true;
+                    let mut back = pos;
+                    while back > 0 {
+                        let prev = &lines[body_lines[back - 1]];
+                        if is_covered(prev) || self.numbering_line_is_quote(prev) {
+                            break;
+                        }
+                        let Some(b) = prev
+                            .break_idx
+                            .filter(|&b| self.tokens[b].token == Token::LineBreak)
+                        else {
+                            break;
+                        };
+                        self.block_newline[b] = true;
+                        self.trail_block[prev.start..b].fill(true);
+                        back -= 1;
+                    }
+                    for (gpos, &n) in body_lines[pos..end].iter().enumerate() {
+                        let defline = &lines[n];
+                        let content_end =
+                            self.deflist_content_end(defline).min(region.closer_start);
+                        self.block_interior[defline.start..content_end].fill(true);
+                        self.quote_interior[defline.start..content_end].fill(true);
+                        if gpos == 0 {
+                            self.block_boundary[defline.start] = true;
+                        }
+                    }
+                    if body_lines[end..].iter().all(|&n| {
+                        is_covered(&lines[n])
+                            || self.numbering_line_text(&lines[n]).trim().is_empty()
+                    }) {
+                        let mut reaches_close = true;
+                        for &n in &body_lines[end..] {
+                            let tail = &lines[n];
+                            let content_end =
+                                self.deflist_content_end(tail).min(region.closer_start);
+                            self.block_interior[tail.start..content_end].fill(true);
+                            if tail.break_idx.is_some_and(|b| {
+                                self.tokens[b].token == Token::ParagraphBreak
+                            }) {
+                                reaches_close = false;
+                                break;
                             }
                         }
-                        if body_lines[end..].iter().all(|&n| {
-                            is_covered(&lines[n])
-                                || self.numbering_line_text(&lines[n]).trim().is_empty()
-                        }) {
+                        if reaches_close {
                             if region.scored {
-                                let mut reaches_close = true;
-                                for &n in &body_lines[end..] {
-                                    let tail = &lines[n];
-                                    let content_end = self
-                                        .deflist_content_end(tail)
-                                        .min(region.closer_start);
-                                    self.block_interior[tail.start..content_end]
-                                        .fill(true);
-                                    if tail.break_idx.is_some_and(|b| {
-                                        self.tokens[b].token == Token::ParagraphBreak
-                                    }) {
-                                        reaches_close = false;
-                                        break;
-                                    }
-                                }
-                                if reaches_close {
-                                    self.mark_trail_block(lines, regions, region, false);
-                                }
+                                self.mark_trail_block(lines, regions, region, false);
                             } else if let Some(b) = (region.end + 1..self.tokens.len())
                                 .find(|&k| {
                                     !self.deleted[k]
@@ -8471,17 +8489,15 @@ impl<'t> WikidotTokenNumbering<'t> {
                         line_has_ws = true;
                     }
                     Token::DiscardedControl if self.divalign_end[i] => {
+                        had_content_on_line = true;
+                        line_has_non_ws = true;
                         let next_after_nl = tokens.get(i + 1).and_then(|t| {
                             (t.token == Token::LineBreak)
                                 .then(|| tokens.get(i + 2).map(|n| (i + 2, n.token)))
                                 .flatten()
                         });
-                        if let Some((_, nt)) = next_after_nl
-                            && is_table_column_token(nt)
+                        if !next_after_nl.is_some_and(|(_, nt)| is_table_column_token(nt))
                         {
-                            had_content_on_line = true;
-                        } else {
-                            had_content_on_line = true;
                             had_content_in_para |= !on_simple_table_line
                                 && !no_para_stack.last().copied().unwrap_or(false);
                         }
@@ -14320,6 +14336,90 @@ mod tests {
             (
                 "@@[[module M]]\n@@\n[[/module]]\n\n[reader@example.org [[$k$]]]",
                 "7",
+            ),
+            (
+                "[[ol_]]\nloose\n: a : b\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "21",
+            ),
+            (
+                "[[ol_]]\nloose\n: a : b\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "01",
+            ),
+            (
+                "[[ol]]\nloose\n: a : b\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "31",
+            ),
+            (
+                "[[ol]]\nloose\n: a : b\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "21",
+            ),
+            (
+                "[[ol_]]\nloose\n: @@x : y@@\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "9",
+            ),
+            (
+                "[[ol_]]\nloose\n: a : b\n[[li]]x[[/li]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "21",
+            ),
+            (
+                "[[ol_]]\nloose\n: a : b\n[[li]]x\n\ny[[/li]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "41",
+            ),
+            (
+                "[[ol]]\nloose\n: a : b\n[[/ol]]\n[reader@example.org [[$k$]]]",
+                "01",
+            ),
+            (
+                "[[ol_]]\nloose\n: a : b\n: c : d\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "61",
+            ),
+            (
+                "[[ol_]]\n前文\n: あ : い\n後文\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "21",
+            ),
+            (
+                "[[ol_]]\nl1\nl2\n: a : b\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "31",
+            ),
+            (
+                "[[ol_]]\nloose\n\n: a : b\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "31",
+            ),
+            (
+                "[[ul_]]\nloose\n: a : b\ntail\n[[/ul]]\n\n[reader@example.org [[$k$]]]",
+                "21",
+            ),
+            (
+                "[[ol_]]\n> q\nloose\n: a : b\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "61",
+            ),
+            (
+                "[[ol_]]\n[[li]]a[[/li]]\nloose\n: x : y\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "41",
+            ),
+            (
+                "[[ol_]]\nloose\n: a : b\n\n: c : d\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "61",
+            ),
+            (
+                "[[=]]\na\n[[/=]]\n> z\n\n[reader@example.org [[$k$]]]",
+                "51",
+            ),
+            (
+                "[[=]]\na\n[[/=]]  \n> z\n\n[reader@example.org [[$k$]]]",
+                "11",
+            ),
+            (
+                "[[=]]\na\n[[/=]]\n|| c || d ||\n\n[reader@example.org [[$k$]]]",
+                "81",
+            ),
+            (
+                "[[ul_]]\n[[=]]\na\n[[/=]]\n[[/ul]]\n\n[reader@example.org [[$k$]]]",
+                "11",
+            ),
+            (
+                "[[=]]\na\n[[/=]]\n[[div]]\nb\n[[/div]]\n\n[reader@example.org [[$k$]]]",
+                "51",
             ),
         ] {
             let body = render(source);

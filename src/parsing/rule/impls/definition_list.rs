@@ -2925,7 +2925,9 @@ mod tests {
 
         assert_eq!(
             render(": term : def [[collapsible]]\nbody\n[[/collapsible]]"),
-            format!("<dl>\n<dt>term</dt>\n<dd>def{empty_coll}</dd>\n</dl>\n<p>body</p>"),
+            format!(
+                "<dl>\n<dt>term</dt>\n<dd>def\n{empty_coll}</dd>\n</dl>\n<p>body</p>"
+            ),
         );
         assert_eq!(
             render(": term : def _\n[[collapsible]]\nbody\n[[/collapsible]]"),
@@ -2936,7 +2938,7 @@ mod tests {
         assert_eq!(
             render(": term : def [[collapsible]]\nbody\n[[/collapsible]] tail"),
             format!(
-                "<dl>\n<dt>term</dt>\n<dd>def{empty_coll}</dd>\n</dl>\n<p>body</p>\ntail"
+                "<dl>\n<dt>term</dt>\n<dd>def\n{empty_coll}</dd>\n</dl>\n<p>body</p>\ntail"
             ),
         );
     }

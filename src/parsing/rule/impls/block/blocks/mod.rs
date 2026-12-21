@@ -461,6 +461,7 @@ pub use self::math::BLOCK_MATH;
 pub(crate) use self::math::wikidot_math_name;
 pub use self::media::{BLOCK_AUDIO, BLOCK_VIDEO};
 pub use self::module::BLOCK_MODULE;
+pub(crate) use self::module::WikidotModulePlan;
 pub use self::monospace::BLOCK_MONOSPACE;
 pub use self::note::BLOCK_NOTE;
 pub use self::paragraph::BLOCK_PARAGRAPH;

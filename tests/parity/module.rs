@@ -1147,12 +1147,12 @@ fn refcorr371_module654_single_line_html_reemits_body_and_closer() {
         assert_eq!(
             html.contains("html-block-iframe"),
             expect_iframe,
-            "{input:?}: {html}"
+            "{input:?}: iframe mismatch in {html}"
         );
         assert_eq!(
             html.contains("[[/module]]"),
             expect_closer,
-            "{input:?}: {html}"
+            "{input:?}: closer mismatch in {html}"
         );
     }
 }
@@ -1165,6 +1165,11 @@ fn refcorr372_zero_byte_empty_module_follows_multipass_module654_boundaries() {
         let mut source = input.to_owned();
         ftml::preprocess_for_layout(&mut source, Layout::Wikidot);
         let tokenization = ftml::tokenize(&source);
+        let (tree, _errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+    let render_raw = |input: &str| {
+        let tokenization = ftml::tokenize(input);
         let (tree, _errors) = ftml::parse(&tokenization, &page_info, &settings).into();
         HtmlRender.render(&tree, &page_info, &settings).body
     };
@@ -1181,10 +1186,14 @@ fn refcorr372_zero_byte_empty_module_follows_multipass_module654_boundaries() {
         out
     };
 
+    let triple_source = "[[module nope]]\n[[/module]]\ntrail1\n[[module nope]]\n[[/module]]\n[[module nope2]]\n[[/module]]\ntrail2";
+    let runtime_pair_source =
+        "[[module Members]]\n[[/module]]\n[[module CountPages]]\n[[/module]]\ntrail";
+
     let cases: &[(&str, &str, &[&str], bool, bool)] = &[
         (
             "triple_empty",
-            "[[module nope]]\n[[/module]]\ntrail1\n[[module nope]]\n[[/module]]\n[[module nope2]]\n[[/module]]\ntrail2",
+            triple_source,
             &["nope", "nope2"],
             true,
             false,
@@ -1255,8 +1264,36 @@ fn refcorr372_zero_byte_empty_module_follows_multipass_module654_boundaries() {
         (
             "empty_then_nested_inline_inner",
             "[[module a]]\n[[/module]]\n[[module b]]\n[[module c]]x[[/module]]\n[[/module]]\ntrail",
-            &["a", "b"],
+            &["a", "b", "c"],
             true,
+            false,
+        ),
+        (
+            "nested_inline_inner_only",
+            "[[module b]]\n[[module c]]x[[/module]]\n[[/module]]\ntrail",
+            &["b", "c"],
+            false,
+            false,
+        ),
+        (
+            "nested_inline_inner_with_inline_html",
+            "[[module b]]\n[[module c]][[html]]x[[/html]][[/module]]\n[[/module]]\ntrail",
+            &["b", "c"],
+            false,
+            false,
+        ),
+        (
+            "nested_empty_inline_inner",
+            "[[module b]]\n[[module c]][[/module]]\n[[/module]]\ntrail",
+            &["b", "c"],
+            false,
+            false,
+        ),
+        (
+            "r35_mod654_html",
+            "[[module outer]]\n[[module inner]]\nx\n[[/module]]\n[[html]]\n<b>hi</b>\n[[/html]]\n[[/module]]",
+            &["outer"],
+            false,
             false,
         ),
         (
@@ -1315,13 +1352,7 @@ fn refcorr372_zero_byte_empty_module_follows_multipass_module654_boundaries() {
             false,
             false,
         ),
-        (
-            "empty_runtime_pair",
-            "[[module Members]]\n[[/module]]\n[[module CountPages]]\n[[/module]]\ntrail",
-            &[],
-            false,
-            false,
-        ),
+        ("empty_runtime_pair", runtime_pair_source, &[], false, false),
         (
             "empty_rate_pair",
             "[[module Rate]]\n[[/module]]\n[[module CountPages]]\n[[/module]]\ntrail",
@@ -1358,9 +1389,23 @@ fn refcorr372_zero_byte_empty_module_follows_multipass_module654_boundaries() {
             false,
         ),
         (
+            "empty_upper_single",
+            "[[MODULE A]]\n[[/MODULE]]\ntrail",
+            &["A"],
+            true,
+            false,
+        ),
+        (
+            "empty_upper_pair",
+            "[[MODULE A]]\n[[/MODULE]]\n[[MODULE B]]\n[[/MODULE]]\ntrail",
+            &[],
+            true,
+            false,
+        ),
+        (
             "empty_upper_triple",
             "[[MODULE A]]\n[[/MODULE]]\n[[MODULE B]]\n[[/MODULE]]\n[[MODULE C]]\n[[/MODULE]]\ntrail",
-            &["A", "B", "C"],
+            &["C"],
             true,
             false,
         ),
@@ -1372,51 +1417,118 @@ fn refcorr372_zero_byte_empty_module_follows_multipass_module654_boundaries() {
         assert_eq!(
             html.to_ascii_lowercase().contains("[[/module]]"),
             expect_closer,
-            "{id}: {html}"
+            "{id}: closer mismatch in {html}"
         );
         assert_eq!(
             html.contains("html-block-iframe"),
             expect_iframe,
-            "{id}: {html}"
+            "{id}: iframe mismatch in {html}"
+        );
+        if id == "triple_empty" {
+            assert!(!html.contains("trail1"), "{html}");
+            assert!(html.contains("trail2"), "{html}");
+        } else if id == "pair_empty" {
+            assert!(html.ends_with("<p>trail</p>"), "{html}");
+        } else if id == "empty_runtime_pair" {
+            assert!(html.contains("TODO: module Members"), "{html}");
+            assert!(!html.contains("TODO: module CountPages"), "{html}");
+        }
+    }
+
+    let raw_cases: &[(&str, &str, &[&str], bool)] = &[
+        (
+            "raw_mod654_inner",
+            "[[module a]]\n[[/module]]\n[[module654 b]]\n[[/module]]\ntrail",
+            &["a"],
+            false,
+        ),
+        (
+            "raw_mod654x_inner",
+            "[[module a]]\n[[/module]]\n[[module654x b]]\n[[/module]]\ntrail",
+            &["a"],
+            false,
+        ),
+        (
+            "raw_mod654x_after",
+            "[[module a]]\n[[/module]]\n[[module b]]\n[[/module]]\n[[module654x c]]\n[[/module]]\ntrail",
+            &["a", "b"],
+            true,
+        ),
+        (
+            "raw_mod654x_before",
+            "[[module654x c]]\n[[module a]]\n[[/module]]\n[[module b]]\n[[/module]]\ntrail",
+            &["a"],
+            false,
+        ),
+        (
+            "raw_unclosed_head_eof",
+            "[[module a]]\n[[/module]]\n[[module b]]\n[[/module]]\n[[module cdef ",
+            &["a"],
+            false,
+        ),
+        (
+            "raw_inline_eof",
+            "[[module a]]\n[[/module]]\n[[module b]]\n[[/module]]\n[[module c]]x",
+            &["a"],
+            false,
+        ),
+        (
+            "raw_x_y_z_w",
+            "[[module x]]\n[[/module]]\n[[module y]]\n[[/module]]\n[[module z]]\n[[module w]]\n[[/module]]\n[[/module]]\ntrail",
+            &["x", "z", "w"],
+            false,
+        ),
+        (
+            "raw_unclosed_head_inner",
+            "[[module a]]\n[[/module]]\n[[module b\n[[/module]]\ntrail",
+            &["a", "b"],
+            true,
+        ),
+        (
+            "raw_triple_nested",
+            "[[module a]]\n[[/module]]\n[[module b]]\n[[module c]]\n[[module d]]\n[[/module]]\n[[/module]]\ntrail",
+            &["a", "b", "c", "d"],
+            true,
+        ),
+        (
+            "raw_double_inline",
+            "[[module a]]\n[[/module]]\n[[module b]]\n[[module c]][[module d]]x[[/module]]\n[[/module]]\n[[/module]]\ntrail",
+            &["a"],
+            false,
+        ),
+        (
+            "raw_crlf_inline_inner",
+            "[[module a]]\r\n[[/module]]\r\n[[module b]]\r\n[[module c]]x[[/module]]\r\n[[/module]]\r\ntrail",
+            &["a", "b", "c"],
+            true,
+        ),
+        (
+            "raw_crlf_triple_nested",
+            "[[module a]]\r\n[[/module]]\r\n[[module b]]\r\n[[module c]]\r\n[[/module]]\r\n[[/module]]\r\ntrail",
+            &["a", "b", "c"],
+            true,
+        ),
+    ];
+
+    for &(id, source, expected_errors, expect_closer) in raw_cases {
+        let html = render_raw(source);
+        assert_eq!(error_names(&html), expected_errors, "{id}: raw {html}");
+        assert_eq!(
+            html.to_ascii_lowercase().contains("[[/module]]"),
+            expect_closer,
+            "{id}: raw closer mismatch in {html}"
         );
     }
 
-    let raw_mod654 =
-        ftml::tokenize("[[module a]]\n[[/module]]\n[[module654 b]]\n[[/module]]\ntrail");
-    let (tree, _) = ftml::parse(&raw_mod654, &page_info, &settings).into();
-    let html = HtmlRender.render(&tree, &page_info, &settings).body;
-    assert_eq!(error_names(&html), &["a"], "{html}");
-    assert!(!html.contains("[[/module]]"), "{html}");
-
-    for raw_input in [
-        "[[module a]]\n[[/module]]\n[[module654x b]]\n[[/module]]\ntrail",
-        "[[module a]]\n[[/module]]\n[[module b]]\n[[/module]]\n[[module654x c]]\n[[/module]]\ntrail",
-        "[[module654x c]]\n[[module a]]\n[[/module]]\n[[module b]]\n[[/module]]\ntrail",
-        "[[module a]]\n[[/module]]\n[[module b]]\n[[/module]]\n[[module cdef ",
-        "[[module a]]\n[[/module]]\n[[module b]]\n[[/module]]\n[[module c]]x",
-        "[[module x]]\n[[/module]]\n[[module y]]\n[[/module]]\n[[module z]]\n[[module w]]\n[[/module]]\n[[/module]]\ntrail",
-        "[[module  a]]\n[[/module]]\n[[module b]]\n[[/module]]\ntrail",
-        "[[module a]]\n[[/module]]\n[[module b\n[[/module]]\ntrail",
-        "[[module a]]\n[[/module]]\n[[module b]]\n[[module c]]\n[[module d]]\n[[/module]]\n[[/module]]\ntrail",
-        "[[module a]]\n[[/module]]\n[[module b]]\n[[module c]][[module d]]x[[/module]]\n[[/module]]\n[[/module]]\ntrail",
-        "[[module a]]\r\n[[/module]]\r\n[[module b]]\r\n[[module c]]x[[/module]]\r\n[[/module]]\r\ntrail",
-        "[[module a]]\r\n[[/module]]\r\n[[module b]]\r\n[[module c]]\r\n[[/module]]\r\n[[/module]]\r\ntrail",
-    ] {
-        let tok = ftml::tokenize(raw_input);
-        let (tree, _) = ftml::parse(&tok, &page_info, &settings).into();
-        let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
-        assert!(!rendered.is_empty(), "{raw_input:?}");
-    }
-
-    let triple = render(
-        "[[module nope]]\n[[/module]]\ntrail1\n[[module nope]]\n[[/module]]\n[[module nope2]]\n[[/module]]\ntrail2",
+    let double_space_outer =
+        render_raw("[[module  a]]\n[[/module]]\n[[module b]]\n[[/module]]\ntrail");
+    assert_eq!(
+        error_names(&double_space_outer),
+        &["a", "b"],
+        "double-space REFCORR85 divergence vs uncaptured Module654 single-space regex: {double_space_outer}"
     );
-    assert!(!triple.contains("trail1"), "{triple}");
-    assert!(triple.contains("trail2"), "{triple}");
-
-    let runtime = render(
-        "[[module Members]]\n[[/module]]\n[[module CountPages]]\n[[/module]]\ntrail",
+    assert!(
+        double_space_outer.contains("[[/module]]"),
+        "{double_space_outer}"
     );
-    assert!(runtime.contains("TODO: module Members"), "{runtime}");
-    assert!(!runtime.contains("TODO: module CountPages"), "{runtime}");
 }

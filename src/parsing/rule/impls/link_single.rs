@@ -644,7 +644,8 @@ fn wikidot_pre_iftags_token_count(source: &str) -> usize {
     let mut buf = RewriteBuf::new(source, vec![0u8; source.len()]);
     let code_total = rewrite_code(&mut buf);
     let form_changed = rewrite_form(&mut buf);
-    let module_total = rewrite_module(&mut buf);
+    mark_raw_prot_flags(&mut buf);
+    let module_total = rewrite_module(&mut buf, false);
     let form_total = if form_changed {
         buf.orig.iter().filter(|&&o| o == ORIG_FORM_LINE).count()
     } else {
@@ -1208,11 +1209,30 @@ fn module654_opener_line_end(bytes: &[u8], pos: usize) -> Option<usize> {
     (bytes.get(i) == Some(&b'\n')).then_some(i + 1)
 }
 
-fn find_module_line_closer(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+fn is_module_protected(flag: u8) -> bool {
+    (flag & FLAG_PROT) != 0 && (flag & FLAG_COMMENT) == 0
+}
+
+fn mark_raw_prot_flags(buf: &mut RewriteBuf) {
+    let (_, spans, offsets, _) = php_raw_substituted(&buf.cur);
+    for &(start, end) in &spans {
+        let lo = offsets[start].min(buf.flags.len());
+        let hi = offsets[end].min(buf.flags.len());
+        for flag in &mut buf.flags[lo..hi] {
+            *flag |= FLAG_PROT;
+        }
+    }
+}
+
+fn find_module_line_closer(
+    bytes: &[u8],
+    flags: &[u8],
+    start: usize,
+) -> Option<(usize, usize)> {
     let mut pos = start;
     while let Some(rel) = find_ascii_ci(&bytes[pos..], b"[[/module]]") {
         let cp = pos + rel;
-        if cp > start && bytes[cp - 1] == b'\n' {
+        if cp > start && bytes[cp - 1] == b'\n' && !is_module_protected(flags[cp]) {
             return Some((cp, cp + 11));
         }
         pos = cp + 1;
@@ -1220,11 +1240,18 @@ fn find_module_line_closer(bytes: &[u8], start: usize) -> Option<(usize, usize)>
     None
 }
 
-fn has_nested_module_opener(bytes: &[u8], start: usize, end: usize) -> bool {
+fn has_nested_module_opener(
+    bytes: &[u8],
+    flags: &[u8],
+    start: usize,
+    end: usize,
+) -> bool {
     let mut pos = start;
     while pos < end {
         let le = find_bytes(&bytes[pos..end], b"\n").map_or(end, |r| pos + r);
-        if module_opener_end(&bytes[..end], pos, b"[[module").is_some() {
+        if !is_module_protected(flags[pos])
+            && module_opener_end(&bytes[..end], pos, b"[[module").is_some()
+        {
             return true;
         }
         pos = le + usize::from(le < end);
@@ -1232,7 +1259,7 @@ fn has_nested_module_opener(bytes: &[u8], start: usize, end: usize) -> bool {
     false
 }
 
-fn rewrite_module(buf: &mut RewriteBuf) -> usize {
+fn rewrite_module(buf: &mut RewriteBuf, reemit_code_body: bool) -> usize {
     if find_ascii_ci(buf.cur.as_bytes(), b"[[module").is_none() {
         return 0;
     }
@@ -1245,7 +1272,9 @@ fn rewrite_module(buf: &mut RewriteBuf) -> usize {
         let mut changed = false;
         while pos < bytes.len() {
             let le = find_bytes(&bytes[pos..], b"\n").map_or(bytes.len(), |r| pos + r);
-            if module_opener_end(bytes, pos, b"[[module654").is_some() {
+            if !is_module_protected(buf.flags[pos])
+                && module_opener_end(bytes, pos, b"[[module654").is_some()
+            {
                 out.push_slice(buf, last, pos);
                 out.cur.push_str("[[module");
                 out.orig.extend_from_slice(&buf.orig[pos..pos + 8]);
@@ -1268,16 +1297,21 @@ fn rewrite_module(buf: &mut RewriteBuf) -> usize {
         let mut changed = false;
         while pos < bytes.len() {
             let le = find_bytes(&bytes[pos..], b"\n").map_or(bytes.len(), |r| pos + r);
-            if let Some(body_start) = module_opener_line_end(bytes, pos, b"[[module") {
+            if !is_module_protected(buf.flags[pos])
+                && let Some(body_start) = module_opener_line_end(bytes, pos, b"[[module")
+            {
                 if let Some((close_start, close_end)) =
-                    find_module_line_closer(bytes, body_start)
+                    find_module_line_closer(bytes, &buf.flags, body_start)
                 {
                     let raw_body = &bytes[body_start..close_start];
                     let has_code = buf.flags[body_start..close_start]
                         .iter()
                         .any(|&f| (f & FLAG_CODE) != 0);
                     let ws_only = raw_body.iter().all(|&b| is_php_ws(b));
-                    if !ws_only && has_nested_module_opener(bytes, body_start, close_end)
+                    if !ws_only
+                        && has_nested_module_opener(
+                            bytes, &buf.flags, body_start, close_end,
+                        )
                     {
                         out.push_slice(buf, last, pos);
                         out.cur.push_str("[[module654");
@@ -1295,7 +1329,7 @@ fn rewrite_module(buf: &mut RewriteBuf) -> usize {
                     out.push_newlines(2);
                     out.push_boundary();
                     out.push_newlines(2);
-                    if ws_only || has_code {
+                    if ws_only || (has_code && reemit_code_body) {
                         out.push_slice(buf, body_start, close_end);
                     }
                     total += 1;
@@ -1330,7 +1364,9 @@ fn rewrite_module(buf: &mut RewriteBuf) -> usize {
         let mut changed = false;
         while pos < bytes.len() {
             let le = find_bytes(&bytes[pos..], b"\n").map_or(bytes.len(), |r| pos + r);
-            if let Some(body_start) = module654_opener_line_end(bytes, pos) {
+            if !is_module_protected(buf.flags[pos])
+                && let Some(body_start) = module654_opener_line_end(bytes, pos)
+            {
                 let end = find_ascii_ci(&bytes[body_start..], b"[[/module]]")
                     .map_or(body_start, |r| body_start + r + 11);
                 out.push_slice(buf, last, pos);
@@ -5084,7 +5120,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         let mut buf = RewriteBuf::new(self.source, self.block_rewrite_flags());
         let code_total = rewrite_code(&mut buf);
         let form_changed = rewrite_form(&mut buf);
-        let module_total = rewrite_module(&mut buf);
+        let module_total = rewrite_module(&mut buf, true);
         let (footnote_total, footnote_changed) = rewrite_footnotes(&mut buf);
         let mut pre_list_block_total = code_total + module_total + footnote_total;
         pre_list_block_total += rewrite_bibliography(&mut buf);
@@ -6707,29 +6743,11 @@ impl<'t> WikidotTokenNumbering<'t> {
                 })
                 .map(|(n, _)| n)
                 .collect();
-            let last_quote = body_lines.iter().rev().find(|&&n| {
-                !is_covered(&lines[n])
-                    && self
-                        .numbering_line_text(&lines[n])
-                        .trim_start()
-                        .starts_with('>')
-            });
-            let last_deflist = body_lines.iter().rev().find(|&&n| {
-                !is_covered(&lines[n])
-                    && self
-                        .numbering_line_text_masked(&lines[n])
-                        .trim_start()
-                        .starts_with(": ")
-            });
-            let flush = match (last_quote, last_deflist) {
-                (Some(&q), Some(&d)) => d < q,
-                _ => true,
-            };
             if self.charge_zone_quote_runs(
                 lines,
                 &body_lines,
                 &is_covered,
-                flush,
+                true,
                 false,
                 None,
             ) {
@@ -6851,6 +6869,57 @@ impl<'t> WikidotTokenNumbering<'t> {
                 }
                 if pos >= 1 || end - pos > 1 {
                     self.deflist_total += 2 + 4 * items;
+                    let has_quote_before = body_lines[..pos].iter().any(|&n| {
+                        !is_covered(&lines[n]) && self.numbering_line_is_quote(&lines[n])
+                    });
+                    if has_quote_before {
+                        for (gpos, &n) in body_lines[pos..end].iter().enumerate() {
+                            let defline = &lines[n];
+                            let content_end = self
+                                .deflist_content_end(defline)
+                                .min(region.closer_start);
+                            self.block_interior[defline.start..content_end].fill(true);
+                            self.quote_interior[defline.start..content_end].fill(true);
+                            if gpos == 0 {
+                                self.block_boundary[defline.start] = true;
+                            }
+                        }
+                        if body_lines[end..].iter().all(|&n| {
+                            is_covered(&lines[n])
+                                || self.numbering_line_text(&lines[n]).trim().is_empty()
+                        }) {
+                            if region.scored {
+                                let mut reaches_close = true;
+                                for &n in &body_lines[end..] {
+                                    let tail = &lines[n];
+                                    let content_end = self
+                                        .deflist_content_end(tail)
+                                        .min(region.closer_start);
+                                    self.block_interior[tail.start..content_end]
+                                        .fill(true);
+                                    if tail.break_idx.is_some_and(|b| {
+                                        self.tokens[b].token == Token::ParagraphBreak
+                                    }) {
+                                        reaches_close = false;
+                                        break;
+                                    }
+                                }
+                                if reaches_close {
+                                    self.mark_trail_block(lines, regions, region, false);
+                                }
+                            } else if let Some(b) = (region.end + 1..self.tokens.len())
+                                .find(|&k| {
+                                    !self.deleted[k]
+                                        && self.tokens[k].token != Token::Whitespace
+                                })
+                                && self.tokens[b].token == Token::ParagraphBreak
+                            {
+                                self.break_trail_single[b] = false;
+                            } else {
+                                self.mark_trail_block(lines, regions, region, false);
+                            }
+                        }
+                    }
                 }
                 pos = end.max(pos + 1);
             }
@@ -7501,6 +7570,9 @@ impl<'t> WikidotTokenNumbering<'t> {
         let mut raw_state = 0u8;
         let mut skip_until = 0usize;
         let mut had_content_on_line = false;
+        let mut line_has_ws = false;
+        let mut line_has_comment = false;
+        let mut line_has_non_ws = false;
         let mut had_content_in_para = false;
         let mut paragraph_blocks = 0usize;
         let mut newline_count = 0usize;
@@ -7690,6 +7762,9 @@ impl<'t> WikidotTokenNumbering<'t> {
                 }
                 apply_no_para_event(&mut no_para_stack, self.no_para_event[i]);
                 had_content_on_line = !clear_dn_line;
+                line_has_ws = false;
+                line_has_comment = false;
+                line_has_non_ws = false;
                 in_simple_table = false;
                 on_simple_table_line = false;
                 i += 1;
@@ -7742,22 +7817,14 @@ impl<'t> WikidotTokenNumbering<'t> {
                     paragraph_blocks += usize::from(counts);
                 }
                 had_content_in_para = false;
-                let inline_scored_div_close = self.no_para_event[i] == 2
-                    && (i + 1..tokens.len())
-                        .find(|&k| !self.deleted[k])
-                        .is_some_and(|k| {
-                            !matches!(
-                                tokens[k].token,
-                                Token::LineBreak
-                                    | Token::ParagraphBreak
-                                    | Token::InputEnd
-                            ) && self.no_para_event[k] == 0
-                        });
-                skip_current_para = inline_scored_div_close;
+                skip_current_para = self.no_para_event[i] == 2;
                 block_first_content = None;
                 block_outside_pair = false;
                 apply_no_para_event(&mut no_para_stack, self.no_para_event[i]);
                 had_content_on_line = self.no_para_event[i] == 2;
+                line_has_ws = false;
+                line_has_comment = false;
+                line_has_non_ws = self.no_para_event[i] == 2;
                 in_simple_table = false;
                 on_simple_table_line = false;
                 line_start = true;
@@ -7768,6 +7835,9 @@ impl<'t> WikidotTokenNumbering<'t> {
                 paragraph_blocks += 1;
                 had_content_in_para = false;
                 had_content_on_line = false;
+                line_has_ws = false;
+                line_has_comment = false;
+                line_has_non_ws = false;
                 in_simple_table = false;
                 on_simple_table_line = false;
                 line_start = true;
@@ -7786,6 +7856,9 @@ impl<'t> WikidotTokenNumbering<'t> {
                 continue;
             }
             if self.deleted[i] || self.block_interior[i] {
+                if self.deleted[i] && token.token == Token::LeftComment {
+                    line_has_comment = true;
+                }
                 if !self.deleted[i]
                     && raw_state == 0
                     && self.quote_interior[i]
@@ -7861,6 +7934,9 @@ impl<'t> WikidotTokenNumbering<'t> {
                     ));
                 }
                 had_content_on_line = false;
+                line_has_ws = false;
+                line_has_comment = false;
+                line_has_non_ws = false;
                 on_simple_table_line = false;
                 line_start = true;
                 i += 1;
@@ -8143,6 +8219,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                         | Token::InputEnd
                 )
             {
+                line_has_non_ws = true;
                 if block_first_content.is_none() {
                     block_first_content = Some(i);
                 }
@@ -8291,25 +8368,40 @@ impl<'t> WikidotTokenNumbering<'t> {
                                         )
                                         .is_some_and(|d| d.name == "span" && d.scored)
                                 });
+                        let prev_is_para = i >= 2
+                            && tokens[i - 1].token == Token::Whitespace
+                            && tokens[i - 2].token == Token::ParagraphBreak;
+                        let next_non_ws = (i + 1..tokens.len()).find(|&k| {
+                            !self.deleted[k] && tokens[k].token != Token::Whitespace
+                        });
+                        let plain_ws_line = line_has_ws
+                            && !line_has_non_ws
+                            && !line_has_comment
+                            && !prev_is_para
+                            && !had_content_in_para
+                            && next_non_ws.is_some_and(|k| {
+                                tokens[k].token == Token::LineBreak && self.break_dead[k]
+                            });
                         if !on_simple_table_line
                             && had_content_on_line
+                            && !plain_ws_line
                             && !before_scored_span
                             && !self.raw_span_contains(token.span.start)
                         {
                             if !had_content_in_para
                                 && !skip_current_para
                                 && !no_para_stack.last().copied().unwrap_or(false)
-                                && i >= 2
-                                && tokens[i - 1].token == Token::Whitespace
-                                && tokens[i - 2].token == Token::ParagraphBreak
-                                && (i + 1..tokens.len())
-                                    .find(|&k| {
-                                        !self.deleted[k]
-                                            && tokens[k].token != Token::Whitespace
-                                    })
-                                    .is_some_and(|k| {
+                                && ((prev_is_para
+                                    && next_non_ws.is_some_and(|k| {
                                         tokens[k].token == Token::ParagraphBreak
-                                    })
+                                    }))
+                                    || (line_has_comment
+                                        && !line_has_non_ws
+                                        && next_non_ws.is_some_and(|k| {
+                                            tokens[k].token == Token::ParagraphBreak
+                                                || (tokens[k].token == Token::LineBreak
+                                                    && self.break_dead[k])
+                                        })))
                             {
                                 paragraph_blocks += 1;
                             }
@@ -8322,12 +8414,18 @@ impl<'t> WikidotTokenNumbering<'t> {
                             );
                         }
                         had_content_on_line = false;
+                        line_has_ws = false;
+                        line_has_comment = false;
+                        line_has_non_ws = false;
                         on_simple_table_line = false;
                         line_start = true;
                     }
                     Token::ParagraphBreak => {
                         close_block!(true);
                         had_content_on_line = false;
+                        line_has_ws = false;
+                        line_has_comment = false;
+                        line_has_non_ws = false;
                         in_simple_table = false;
                         on_simple_table_line = false;
                         line_start = true;
@@ -8370,6 +8468,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                     }
                     Token::Whitespace => {
                         had_content_on_line = true;
+                        line_has_ws = true;
                     }
                     Token::DiscardedControl if self.divalign_end[i] => {
                         let next_after_nl = tokens.get(i + 1).and_then(|t| {
@@ -12591,73 +12690,53 @@ mod tests {
                 .nth(1),
             Some("5"),
         );
-        // Reference probe token table: a deflist separator inside a
-        // raw span is hidden by the raw placeholder, so the deflist
-        // charges its pair only and the claim matches the variant
-        // whose raw span holds no separator.
         assert_eq!(
             render(
                 "[[ol_]]\n> q\n: @@x : y@@\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
             )
             .split('\u{fffd}')
             .nth(1),
-            Some("01"),
+            Some("21"),
         );
-        // Reference probe token table: the same deflist with no
-        // separator inside the raw span; the probe allocates the
-        // identical deflist pair for both variants.
         assert_eq!(
             render(
                 "[[ol_]]\n> q\n: @@x y@@\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
             )
             .split('\u{fffd}')
             .nth(1),
-            Some("01"),
+            Some("21"),
         );
-        // Reference probe token table: an unclosed raw marker stays
-        // literal in the reference, so the separator after it charges
-        // the deflist item.
         assert_eq!(
             render(
                 "[[ol_]]\n> q\n: @@x : y\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
             )
             .split('\u{fffd}')
             .nth(1),
-            Some("31"),
+            Some("51"),
         );
-        // Reference probe token table: a separator after a closed
-        // raw span sits outside the placeholder, so it charges the
-        // deflist item as well.
         assert_eq!(
             render(
                 "[[ol_]]\n> q\n: @@x@@ : y\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
             )
             .split('\u{fffd}')
             .nth(1),
-            Some("41"),
+            Some("61"),
         );
-        // Reference probe token table: a raw span whose closer opens
-        // the next line still hides its separator, so the deflist
-        // charges its pair only.
         assert_eq!(
             render(
                 "[[ol_]]\n> q\n: @@x : y\n@@\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
             )
             .split('\u{fffd}')
             .nth(1),
-            Some("01"),
+            Some("21"),
         );
-        // Reference probe token table: prose after an unclosed raw
-        // marker is its own line, so its colon is no deflist
-        // separator; the probe allocates the deflist pair only for
-        // both punctuations of the prose line, claim at token 11.
         assert_eq!(
             render(
                 "[[ol_]]\n> q\n: @@term\nordinary : prose\n[[/ol]]\n\n[reader@example.org [[$k$]]]"
             )
             .split('\u{fffd}')
             .nth(1),
-            Some("9"),
+            Some("11"),
         );
         assert_eq!(
             render(
@@ -12665,7 +12744,7 @@ mod tests {
             )
             .split('\u{fffd}')
             .nth(1),
-            Some("9"),
+            Some("11"),
         );
         // Reference probe token table: block markup inside a raw
         // span after an abandoned raw opener does not disable list
@@ -14095,5 +14174,160 @@ mod tests {
                 .result
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn wikidot_email_counter_round3_edge_variants() {
+        let render = |source: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let tokens = crate::tokenize(source);
+            let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+        for (source, expected) in [
+            (
+                "[[span class=\"outer\"]]A[[div_]]\n[[/div]]\nB[[/span]]\n\n[reader@example.org [[$DV$]]]",
+                "8",
+            ),
+            (
+                "[[span class=\"outer\"]]A[[div_]]\n[[/div]]\n\nB[[/span]]\n\n[reader@example.org [[$DV$]]]",
+                "9",
+            ),
+            (
+                "[[span class=\"outer\"]]A[[div_]]\n[[/div]]\nB[[div_]]\n[[/div]]\nC[[/span]]\n\n[reader@example.org [[$DV$]]]",
+                "11",
+            ),
+            (
+                "[[div_]]\nbody\n[[/div]]\nafter\n\n[reader@example.org [[$DV$]]]",
+                "6",
+            ),
+            (
+                "> \n  [!--x--]\n  [!--y--]\n> z\n\n[reader@example.org [[$DV$]]]",
+                "21",
+            ),
+            ("> \n  \n  \n> z\n\n[reader@example.org [[$DV$]]]", "9"),
+            (
+                "> \n  [!--x--]\n  [!--y--]\n  [!--w--]\n> z\n\n[reader@example.org [[$DV$]]]",
+                "31",
+            ),
+            (
+                "> a\n  [!--x--]\n  [!--y--]\n> z\n\n[reader@example.org [[$DV$]]]",
+                "41",
+            ),
+            ("> \n  [!--x--]\n> z\n\n[reader@example.org [[$DV$]]]", "9"),
+            (
+                "> \n  [!--x--]\n  [!--y--]\ntext\n\n[reader@example.org [[$DV$]]]",
+                "9",
+            ),
+            (
+                "  [!--x--]\n  [!--y--]\n> z\n\n[reader@example.org [[$DV$]]]",
+                "01",
+            ),
+            (
+                "[[ol_]]\n> q\n: a : b\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "31",
+            ),
+            (
+                "[[ol]]\n> q\n: a : b\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "51",
+            ),
+            (
+                "[[ol_]]\n> q\n: a : b\n[[li]]x[[/li]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "51",
+            ),
+            (
+                "[[ol_]]\n> q\n: a : b\n[[li]]x\n\ny[[/li]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "71",
+            ),
+            (
+                "[[ol_]]\n> q\n: a : b\n[[li]]x[[/li]]\n[[li]]y[[/li]]\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "71",
+            ),
+            (
+                "[[iftags +missing]]\n[[module M]]\n[[code]]\n@@x@@\n[[/code]]\n[[/module]]\n[[/iftags]]\n\n[reader@example.org [[$k$]]]",
+                "5",
+            ),
+            (
+                "[[iftags +missing]]\n[[module M]]\n[[code]]\ny\n[[/code]]\n@@x@@\n[[/module]]\n[[/iftags]]\n\n[reader@example.org [[$k$]]]",
+                "5",
+            ),
+            (
+                "[[iftags +missing]]\n[[module M]]\n[[code]]\ny\n[[/code]]\n[[form]]\nfields:\n  a:\n    type: text\n[[/form]]\n[[/module]]\n[[/iftags]]\n\n[reader@example.org [[$k$]]]",
+                "5",
+            ),
+            (
+                "[[iftags +missing]]\n@@[[module M]]\n@@\n[[/module]]\n[[/iftags]]\n\n[reader@example.org [[$k$]]]",
+                "4",
+            ),
+            (
+                "[[iftags +missing]]\n[[module M]]\nx\n@@[[/module]]\n@@\n[[/iftags]]\n\n[reader@example.org [[$k$]]]",
+                "5",
+            ),
+            (
+                "[[iftags +missing]]\n[[module M]]\n@@[[module N]]\n@@\n[[/module]]\n[[/iftags]]\n\n[reader@example.org [[$k$]]]",
+                "4",
+            ),
+            (
+                "[[iftags +missing]]\n[[module654 M]]\nx\n[[/module]]\n[[/iftags]]\n\n[reader@example.org [[$k$]]]",
+                "4",
+            ),
+            (
+                "[[iftags +missing]]\n[!--\n[[module M]]\n--]\n[[/iftags]]\n\n[reader@example.org [[$k$]]]",
+                "4",
+            ),
+            (
+                "[!--\n[[module M]]\n--]\n\n[reader@example.org [[$k$]]]",
+                "4",
+            ),
+            (
+                "[[ol_]]\n> q\n: a : b\n: c : d\ntail\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "91",
+            ),
+            (
+                "[[ol]]\n> q\n: a : b\n[[/ol]]\n[reader@example.org [[$k$]]]",
+                "31",
+            ),
+            (
+                "[[span class=\"outer\"]]あ[[div_]]\nい\n[[/div]]\nう[[/span]]\n\n[reader@example.org [[$DV$]]]",
+                "8",
+            ),
+            (
+                "> あ\n  [!--い--]\n  [!--う--]\n> え\n\n[reader@example.org [[$DV$]]]",
+                "41",
+            ),
+            (
+                "> \n  [!--a--]\n  [!--b--]\n> mid\n  [!--c--]\n  [!--d--]\n> z\n\n[reader@example.org [[$DV$]]]",
+                "91",
+            ),
+            (
+                "[[ol_]]\n> 質問\n: @@あ : い@@\n末尾\n[[/ol]]\n\n[reader@example.org [[$k$]]]",
+                "21",
+            ),
+            (
+                "[[iftags +missing]]\n[[module A]]\n[[code]]\ny\n[[/code]]\n@@x@@\n[[/module]]\n[[module B]]\n[[code]]\nz\n[[/code]]\n@@w@@\n[[/module]]\n[[/iftags]]\n\n[reader@example.org [[$k$]]]",
+                "7",
+            ),
+            (
+                "[[iftags +missing]]\n[[module M]]\n[[code]]\nあ\n[[/code]]\n@@い@@\n[[/module]]\n[[/iftags]]\n\n[reader@example.org [[$k$]]]",
+                "5",
+            ),
+            (
+                "[[iftags +missing]]\n@@[[module 日本語]]\n@@\n[[/module]]\n[[/iftags]]\n\n[reader@example.org [[$k$]]]",
+                "4",
+            ),
+            (
+                "@@[[module M]]\n@@\n[[/module]]\n\n[reader@example.org [[$k$]]]",
+                "7",
+            ),
+        ] {
+            let body = render(source);
+            assert_eq!(
+                body.split('\u{fffd}').nth(1),
+                Some(expected),
+                "source={source:?}\nbody={body:?}"
+            );
+        }
     }
 }

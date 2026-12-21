@@ -163,17 +163,20 @@ fn classify_block(
         return TokenClass::InlineScope(end);
     }
     let byte = tokens[index].span.start;
+    let unpaired = if tokens[index].token == Token::LeftBlock {
+        pairs.pair_at_head_byte(byte).is_none()
+    } else {
+        pairs.pair_at_closer_byte(byte).is_none()
+    };
     if !inline_pairing_splits_at_paired_block(name) {
+        if unpaired && name.eq_ignore_ascii_case("html") {
+            return TokenClass::Inert;
+        }
         return TokenClass::Opaque;
     }
     if name.eq_ignore_ascii_case("footnote") && empty_footnote_pair_at(tokens, index) {
         return TokenClass::Opaque;
     }
-    let unpaired = match tokens[index].token {
-        Token::LeftBlock => pairs.pair_at_head_byte(byte).is_none(),
-        Token::LeftBlockEnd => pairs.pair_at_closer_byte(byte).is_none(),
-        _ => false,
-    };
     if unpaired
         && (name.eq_ignore_ascii_case("code")
             || name.eq_ignore_ascii_case("cell")
@@ -343,6 +346,75 @@ fn mark_raw_opaque_ranges(
         {
             mark_opaque_range(opaque_tokens, opaque_representatives, index, close);
             index = close + 1;
+            continue;
+        }
+        index += 1;
+    }
+    mark_rawold_opaque_ranges(tokens, opaque_tokens, opaque_representatives);
+}
+
+fn is_adjacent_backtick_pair(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
+    tokens
+        .get(index)
+        .is_some_and(|t| t.token == Token::Other && t.slice == "`")
+        && tokens.get(index + 1).is_some_and(|next| {
+            next.token == Token::Other
+                && next.slice == "`"
+                && next.span.start == tokens[index].span.end
+        })
+}
+
+fn mark_rawold_opaque_ranges(
+    tokens: &[ExtractedToken<'_>],
+    opaque_tokens: &mut [bool],
+    opaque_representatives: &mut [bool],
+) {
+    let mut index = 0;
+    while index + 3 < tokens.len() {
+        let preceded_by_backtick = index > 0
+            && tokens[index - 1].token == Token::Other
+            && tokens[index - 1].slice == "`"
+            && tokens[index - 1].span.end == tokens[index].span.start;
+        if opaque_tokens[index]
+            || opaque_tokens[index + 1]
+            || preceded_by_backtick
+            || !is_adjacent_backtick_pair(tokens, index)
+        {
+            index += 1;
+            continue;
+        }
+        let mut close = index + 2;
+        let mut found = None;
+        while close + 1 < tokens.len() {
+            if matches!(tokens[close].token, Token::ParagraphBreak | Token::InputEnd) {
+                break;
+            }
+            if is_adjacent_backtick_pair(tokens, close)
+                && !opaque_tokens[close]
+                && !opaque_tokens[close + 1]
+            {
+                let ends_with_backtick = tokens[close - 1].token == Token::Other
+                    && tokens[close - 1].slice == "`"
+                    && tokens[close - 1].span.end == tokens[close].span.start;
+                if close > index + 2 && !ends_with_backtick {
+                    found = Some(close + 1);
+                    break;
+                }
+                close += 1;
+                continue;
+            }
+            if tokens[close]
+                .slice
+                .chars()
+                .any(|c| matches!(c, '\'' | '\u{2018}' | '\u{2019}'))
+            {
+                break;
+            }
+            close += 1;
+        }
+        if let Some(end) = found {
+            mark_opaque_range(opaque_tokens, opaque_representatives, index, end);
+            index = end + 1;
             continue;
         }
         index += 1;

@@ -9825,9 +9825,12 @@ where
                     })
             } else if let Ok(success) = super::RULE_BLOCK.try_consume(&mut probe) {
                 let (elements, _, _) = success.into();
-                elements
-                    .into_iter()
-                    .any(|element| !matches!(element, crate::tree::Element::Text(_)))
+                let consumed_len =
+                    probe.current().span.start.saturating_sub(token.span.start);
+                elements.into_iter().any(|element| match element {
+                    crate::tree::Element::Text(text) => text == "]" && consumed_len > 1,
+                    _ => true,
+                })
             } else {
                 false
             };

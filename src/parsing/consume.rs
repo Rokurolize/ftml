@@ -1455,6 +1455,27 @@ fn wikidot_dangling_span_close_bridges_invalid_anchor(
     !valid_anchor && !line_has_unmatched_wikidot_owner_opener(source, close_start, "span")
 }
 
+fn wikidot_dangling_span_close_forms_end_block_link<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    close_start: usize,
+) -> Result<bool, ParseError>
+where
+    'r: 't,
+{
+    if line_has_unmatched_wikidot_owner_opener(
+        parser.full_text().inner(),
+        close_start,
+        "span",
+    ) {
+        return Ok(false);
+    }
+    let footnote_count = parser.footnote_count();
+    let mut probe = parser.clone();
+    let result = try_consume_wikidot_end_block_link(&mut probe);
+    parser.truncate_footnotes(footnote_count);
+    Ok(result?.is_some())
+}
+
 fn try_consume_structural_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Result<Option<Elements<'t>>, ParseError>
@@ -1733,7 +1754,7 @@ where
         ) || wikidot_dangling_span_close_bridges_invalid_anchor(
             parser.full_text().inner(),
             start,
-        ))
+        ) || wikidot_dangling_span_close_forms_end_block_link(parser, start)?)
     {
         return Ok(None);
     }

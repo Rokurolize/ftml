@@ -23,8 +23,7 @@ use std::fmt::{self, Display};
 use wikidot_normalize::normalize;
 
 /// Canonicalizes an `[[include]]` site segment: a host-form
-/// `<slug>.wikidot.com` spelling (ASCII case-insensitive, with an optional
-/// single trailing `.`) becomes `<slug>`.
+/// `<slug>.wikidot.com` spelling (ASCII case-insensitive) becomes `<slug>`.
 ///
 /// Wikidot looks an include site segment up as a site *or a host*, so the
 /// full domain spelling names the same site as the bare slug. The strip must
@@ -43,7 +42,6 @@ use wikidot_normalize::normalize;
 /// their local slug, so link parsing must keep using [`PageRef::parse`].
 pub fn canonical_include_site(raw: &str) -> Cow<'_, str> {
     let trimmed = raw.trim();
-    let trimmed = trimmed.strip_suffix('.').unwrap_or(trimmed);
     const SUFFIX: &str = ".wikidot.com";
 
     let Some(index) = trimmed.len().checked_sub(SUFFIX.len()) else {
@@ -385,7 +383,6 @@ fn canonical_include_site_strips_host_form_before_normalization() {
     for (input, expected) in [
         ("scp-jp.wikidot.com", "scp-jp"),
         ("SCP-JP.WIKIDOT.COM", "SCP-JP"),
-        ("scp-jp.wikidot.com.", "scp-jp"),
         ("  scp-jp.wikidot.com  ", "scp-jp"),
         ("scp-wiki.wikidot.com", "scp-wiki"),
         ("scp-sandbox-3.wikidot.com", "scp-sandbox-3"),
@@ -403,6 +400,8 @@ fn canonical_include_site_strips_host_form_before_normalization() {
         "wikidot.com",
         ".wikidot.com",
         "a.b.wikidot.com",
+        "scp-jp.wikidot.com.",
+        "sandbox-for-codex.wikidot.com.",
         "scp-jp-wikidot-com",
         "scp-jp.wdfiles.com",
         "kontainer.djkakt.us",
@@ -522,6 +521,11 @@ fn parse_include_keeps_the_site_segment_verbatim() {
         (":---:page", "---", "page"),
         (":-.wikidot.com:page", "-", "page"),
         (":sandbox.:other-page", "sandbox.", "other-page"),
+        (
+            ":sandbox-for-codex.wikidot.com.:wpr-p7r32-02",
+            "sandbox-for-codex.wikidot.com.",
+            "wpr-p7r32-02",
+        ),
         (":SANDBOX.WIKIDOT.COM:other-page", "SANDBOX", "other-page"),
     ] {
         let actual = PageRef::parse_include(input).expect("site pair should resolve");

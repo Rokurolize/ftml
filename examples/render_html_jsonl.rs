@@ -92,9 +92,11 @@ impl<'t, 'a> Includer<'t> for MapIncluder<'a> {
             .iter()
             .map(|inc| {
                 let page_ref = inc.page_ref().clone();
-                let content = self
-                    .0
-                    .get(page_ref.page())
+                let content = page_ref
+                    .site()
+                    .is_none()
+                    .then(|| self.0.get(page_ref.page()))
+                    .flatten()
                     .map(|body| Cow::Owned(body.clone()));
                 FetchedPage { page_ref, content }
             })
@@ -534,6 +536,8 @@ mod tests {
             "\n",
             r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"inc","source":"[[include muse-probe-r2link-free-exists]]\n\n[[[muse-probe-r2link-free-exists|]]]","title":"T","layout":"wikidot","page_titles":{"muse-probe-r2link-free-exists":"probe exists"},"include_pages":{"muse-probe-r2link-free-exists":"FREELINK TARGET ONE"}}"#,
             "\n",
+            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"inc-cross-site","source":"[[include :sandbox-for-codex.wikidot.com.:muse-probe-r2link-free-exists]]\n\n[[include _default:muse-probe-r2link-free-exists]]","title":"T","layout":"wikidot","include_pages":{"muse-probe-r2link-free-exists":"FREELINK TARGET ONE"}}"#,
+            "\n",
         );
         let mut out = Vec::new();
         process_lines(Cursor::new(input), &mut out).unwrap();
@@ -542,7 +546,7 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
         assert_eq!(
             rows[0]["html"],
             r#"<p><a href="/muse-probe-r2link-free-exists">probe exists</a> <a href="/muse-probe-agy-hunt-title-target">Hunt's &quot;Title&quot; &amp; &lt;Test&gt;</a></p>"#
@@ -550,6 +554,10 @@ mod tests {
         assert_eq!(
             rows[1]["html"],
             r#"<p>FREELINK TARGET ONE</p><p><a href="/muse-probe-r2link-free-exists">probe exists</a></p>"#
+        );
+        assert_eq!(
+            rows[2]["html"],
+            r#"<p>[[include muse-probe-r2link-free-exists]]</p><p>FREELINK TARGET ONE</p>"#
         );
     }
 

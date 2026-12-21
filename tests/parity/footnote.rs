@@ -378,6 +378,18 @@ fn wikidot_refcorr171_duplicate_footnoteblock_and_scored_anchor_boundaries() {
 }
 
 #[test]
+fn refcorr373_footnoteblock_before_nested_scored_anchor_and_following_paragraph() {
+    let (html, errors) = render_wikidot(
+        "[[footnote]]f[[/footnote]]\n[[footnoteblock]]\n\n[[a_]]\n[[a]]x[[/a]]\n[[/a]]\n\n[[a target=\"``x``\"]]a[[/a]]\n\n[[a href=\"#``x``\"]]a[[/a]]\n\n[[a href=\"a:b c\"]]x[[/a]]\n\n: [[span_]]x[[/span]]\n+ h\n\n----",
+    );
+    assert!(errors.is_empty(), "{errors:#?}");
+    assert_eq!(
+        html,
+        "<p><sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f</div></div><a href=\"\"></a><a href=\"\">x</a><p><a href=\"\" target=\"\">a</a></p><p><a href=\"\">a</a></p><p><a href=\"a:b-c\">x</a></p><hr>",
+    );
+}
+
+#[test]
 fn wikidot_footnote_trailing_center_line_renders_centered_paragraph() {
     let (after_newline_lead, errors) =
         render_wikidot("[[footnote]]\nleadcl09\n= centerwordcl09[[/footnote]]");

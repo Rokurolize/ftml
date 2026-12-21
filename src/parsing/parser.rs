@@ -811,6 +811,7 @@ pub struct Parser<'r, 't> {
     pub(super) discarding_hidden_body: bool,
     pub(super) module_line_start_closer: bool,
     wikidot_iftags_resolved: bool,
+    wikidot_pre_iftags_source: Option<&'r str>,
     pub(super) hidden_body_boundaries: Vec<HiddenBodyBoundary>,
 
     pub(crate) shared: Rc<ParserShared<'t>>,
@@ -1085,6 +1086,7 @@ impl<'r, 't> Parser<'r, 't> {
             max_recursion_depth,
             discarding_hidden_body: false,
             wikidot_iftags_resolved: false,
+            wikidot_pre_iftags_source: None,
             hidden_body_boundaries: Vec::new(),
             shared: Rc::new({
                 let source = tokenization.full_text().inner();
@@ -1276,6 +1278,14 @@ impl<'r, 't> Parser<'r, 't> {
 
     pub(crate) fn set_wikidot_iftags_resolved(&mut self, value: bool) {
         self.wikidot_iftags_resolved = value;
+    }
+
+    pub(crate) fn wikidot_pre_iftags_source(&self) -> Option<&'r str> {
+        self.wikidot_pre_iftags_source
+    }
+
+    pub(crate) fn set_wikidot_pre_iftags_source(&mut self, value: Option<&'r str>) {
+        self.wikidot_pre_iftags_source = value;
     }
 
     pub(crate) fn wikidot_iftags_elision_at(

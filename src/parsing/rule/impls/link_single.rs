@@ -5709,7 +5709,11 @@ impl<'t> WikidotTokenNumbering<'t> {
         if region.scored {
             let j = (0..region.start)
                 .rev()
-                .find(|&j| !self.deleted[j] && !self.block_interior[j])
+                .find(|&j| {
+                    (!self.deleted[j] && !self.block_interior[j])
+                        || self.skip_para_boundary[j]
+                        || self.no_para_event[j] != 0
+                })
                 .unwrap_or(0);
             let skip_tableadv_para = self.tokens[j].token == Token::ParagraphBreak
                 && (0..j)
@@ -5721,6 +5725,8 @@ impl<'t> WikidotTokenNumbering<'t> {
                         self.skip_tableadv_boundary[k] && self.no_para_event[k] == 0
                     });
             let mark = !skip_tableadv_para
+                && !self.skip_para_boundary[j]
+                && self.no_para_event[j] == 0
                 && matches!(
                     self.tokens[j].token,
                     Token::LineBreak | Token::ParagraphBreak
@@ -6199,17 +6205,19 @@ impl<'t> WikidotTokenNumbering<'t> {
                     self.pre_list_block_total += 2;
                     self.block_boundary[start] = true;
                     self.block_interior[start..line_end].fill(true);
-                    if start > 0
-                        && tokens[start - 1].token == Token::LineBreak
-                        && self.break_dead[start - 1]
-                        && let Some(prev) = (0..start - 1).rev().find(|&k| {
-                            !self.deleted[k] && tokens[k].token != Token::Whitespace
-                        })
-                        && self.unscored_list_end[prev]
-                        && !self.break_trail_single[start - 1]
-                    {
-                        self.break_dead[start - 1] = false;
-                        self.break_trail_single[start - 1] = true;
+                    if start > 0 && tokens[start - 1].token == Token::LineBreak {
+                        if self.in_explicit[start] {
+                            self.break_dead[start - 1] = true;
+                        } else if self.break_dead[start - 1]
+                            && let Some(prev) = (0..start - 1).rev().find(|&k| {
+                                !self.deleted[k] && tokens[k].token != Token::Whitespace
+                            })
+                            && self.unscored_list_end[prev]
+                            && !self.break_trail_single[start - 1]
+                        {
+                            self.break_dead[start - 1] = false;
+                            self.break_trail_single[start - 1] = true;
+                        }
                     }
                 }
             }
@@ -6782,11 +6790,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                     self.block_interior[defline.start..content_end].fill(true);
                     self.quote_interior[defline.start..content_end].fill(true);
                     if gpos == 0 {
-                        let prev_is_item_lead = idx > 0
-                            && self.item_content[lines[idx - 1].start];
-                        if !prev_is_item_lead {
-                            self.block_boundary[defline.start] = true;
-                        }
+                        self.block_boundary[defline.start] = true;
                     }
                 }
                 saw_raw_deflist = true;
@@ -6857,6 +6861,23 @@ impl<'t> WikidotTokenNumbering<'t> {
                 .break_idx
                 .is_some_and(|b| self.tokens[b].token == Token::ParagraphBreak);
             let outer_bare_list = self.list_is_outer_bare(region);
+            let bare_for_quote = outer_bare_list
+                || (!region.in_block
+                    && region.parent.is_none()
+                    && (0..region.start)
+                        .rev()
+                        .find(|&k| self.no_para_event[k] != 0)
+                        .is_none_or(|k| self.no_para_event[k] == 2)
+                    && (0..region.start)
+                        .rev()
+                        .take_while(|&k| {
+                            self.tokens[k].token != Token::ParagraphBreak
+                                || self.skip_para_boundary[k]
+                        })
+                        .all(|k| {
+                            !self.skip_para_boundary[k]
+                                || self.skip_tableadv_boundary[k]
+                        }));
             match prev_depth {
                 None => {
                     opens += depth;
@@ -6865,7 +6886,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                         && ((is_deflist && outer_bare_list)
                             || (!is_deflist
                                 && (next_is_para_break
-                                    || (outer_bare_list && !quote_from_lead))))
+                                    || (bare_for_quote && !quote_from_lead))))
                     {
                         self.block_boundary[line.start] = true;
                     }
@@ -7243,6 +7264,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         let mut newline_count = 0usize;
         let mut math_count = 0usize;
         let mut run_list_events = 0usize;
+        let mut last_list_event = 0u8;
         let mut ranks = Vec::with_capacity(placeholders.len());
         let mut target_idx = 0usize;
         let push_newline_ranks =
@@ -7358,19 +7380,37 @@ impl<'t> WikidotTokenNumbering<'t> {
                 if !in_scored_span_with_tail {
                     if self.skip_tableadv_boundary[i]
                         && run_list_events > 0
+                        && last_list_event == 1
                         && !had_content_in_para
                         && !skip_current_para
                     {
                         paragraph_blocks += 1;
                     }
-                    skip_current_para = true;
+                    skip_current_para = self.no_para_event[i] != 2
+                        || !self.in_explicit[i]
+                        || i == 0
+                        || tokens[i - 1].token != Token::ParagraphBreak
+                        || !tokens
+                            .get(i + 1)
+                            .is_some_and(|t| t.token == Token::LineBreak)
+                        || tokens.get(i + 2).is_none_or(|t| {
+                            t.token != Token::LeftBlockEnd
+                                || !wikidot_block_delimiter_parts(
+                                    tokens,
+                                    i + 2,
+                                    source,
+                                )
+                                .is_some_and(|d| {
+                                    matches!(d.name.as_str(), "span" | "size")
+                                })
+                        });
                     had_content_in_para = false;
                     block_first_content = None;
                     block_outside_pair = false;
                     run_list_events = 0;
                 }
                 apply_no_para_event(&mut no_para_stack, self.no_para_event[i]);
-                had_content_on_line = true;
+                had_content_on_line = skip_current_para;
                 in_simple_table = false;
                 on_simple_table_line = false;
                 i += 1;
@@ -7399,8 +7439,16 @@ impl<'t> WikidotTokenNumbering<'t> {
                         && !(block_first_content.is_some_and(|f| self.item_content[f])
                             && self.item_content[block_last_content]
                             && !(self.item_content[i]
-                                && self.quote_interior[i]
-                                && token.token == Token::Quote))
+                                && ((self.quote_interior[i]
+                                    && token.token == Token::Quote)
+                                    || token.token == Token::Heading)))
+                        && !(token.token == Token::Colon
+                            && self.in_explicit[i]
+                            && self.item_content[i]
+                            && self.item_content[block_last_content]
+                            && (i..tokens.len())
+                                .take_while(|&k| !self.explicit_delim[k])
+                                .any(|k| tokens[k].token == Token::ParagraphBreak))
                         && !contains_region;
                     paragraph_blocks += usize::from(counts);
                 }
@@ -7641,6 +7689,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             if raw_state == 0 && self.explicit_delim[i] {
                 if self.list_event[i] != 0 {
                     run_list_events += 1;
+                    last_list_event = self.list_event[i];
                     if self.list_event[i] == 1
                         && skip_current_para
                         && (0..i)
@@ -7650,8 +7699,49 @@ impl<'t> WikidotTokenNumbering<'t> {
                                     || self.no_para_event[k] != 0
                             })
                             .is_some_and(|k| self.skip_tableadv_boundary[k])
+                        && (i + 1..tokens.len())
+                            .take_while(|&k| !self.skip_para_boundary[k])
+                            .any(|k| {
+                                self.quote_interior[k]
+                                    && tokens[k].token == Token::Quote
+                            })
                     {
                         skip_current_para = false;
+                    }
+                    if self.list_event[i] == 2
+                        && !had_content_in_para
+                        && (0..i)
+                            .rev()
+                            .find(|&k| {
+                                !self.deleted[k]
+                                    && !self.explicit_delim[k]
+                                    && !matches!(
+                                        self.tokens[k].token,
+                                        Token::LineBreak
+                                            | Token::ParagraphBreak
+                                            | Token::Whitespace
+                                    )
+                            })
+                            .is_some_and(|k| self.native_interior[k])
+                        && (i + 1..tokens.len())
+                            .find(|&k| {
+                                !self.deleted[k]
+                                    && !self.explicit_delim[k]
+                                    && tokens[k].token != Token::Whitespace
+                            })
+                            .is_some_and(|k| {
+                                tokens[k].token == Token::ParagraphBreak
+                                    && (k + 1..tokens.len())
+                                        .find(|&m| {
+                                            !self.deleted[m]
+                                                && tokens[m].token != Token::Whitespace
+                                        })
+                                        .is_some_and(|m| self.no_para_event[m] == 2)
+                            })
+                    {
+                        had_content_in_para = true;
+                        block_first_content.get_or_insert(i);
+                        block_last_content = i;
                     }
                 }
                 i += 1;

@@ -24,16 +24,16 @@ pub fn render_standalone_button(ctx: &mut HtmlContext, button: &StandaloneButton
         let class = button.class.as_deref().unwrap_or("wiki-standalone-button");
         let onclick = wikidot_onclick(&button.action);
         let mut anchor = ctx.html().a();
-        anchor.attr(attr!(
-            "class" => class,
-            "href" => "javascript:;",
-            "onclick" => &onclick,
-        ));
+        anchor.attr(attr!("class" => class));
         if let Some(style) = &button.style
             && (style.is_empty() || is_safe_standalone_button_style(style))
         {
             anchor.attr(attr!("style" => style));
         }
+        anchor.attr(attr!(
+            "href" => "javascript:;",
+            "onclick" => &onclick,
+        ));
         anchor.contents(&button.label);
         return;
     }

@@ -168,7 +168,7 @@ fn legacy_and_wikijump_layouts_emit_static_controls_with_typed_hooks() {
     assert!(!legacy.body.contains(legacy_id));
     assert_eq!(
         legacy.body,
-        r#"<p><a class="print-control" href="javascript:;" onclick="WIKIDOT.page.listeners.printClick(event)" style="color:red">Print</a></p>"#
+        r#"<p><a class="print-control" style="color:red" href="javascript:;" onclick="WIKIDOT.page.listeners.printClick(event)">Print</a></p>"#
     );
 
     let wikijump = render(

@@ -4868,3 +4868,56 @@ fn refcorr369_nested_list_trims_following_leading_space() {
         "<ul>\n<li>a<br />\n\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>",
     );
 }
+
+#[test]
+fn refcorr371_explicit_list_drops_break_before_scored_anchor_heading() {
+    for source in [
+        "[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n[[a_ href=\"#x\"]]\n+ H\n[[/a]]",
+        "[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[a_ href=\"#x\"]]\n+ H\n[[/a]]",
+        "[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n\n[[a_ href=\"#x\"]]\n+ H\n[[/a]]",
+    ] {
+        assert_eq!(
+            render_wikidot(source),
+            "<ul>\n<li>a</li>\n</ul><h1 id=\"toc0\"><a href=\"#x\"><span>H</span></a></h1>",
+            "{source:?}",
+        );
+    }
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]a\n[[div]]b[[/div]]\n[[/li]]\n[[/ul]]\n\n[[a_ href=\"#x\"]]\n+ H\n[[/a]]"
+        ),
+        "<ul>\n<li>a<br />\n[[div]]b[[/div]]<br /></li>\n</ul><h1 id=\"toc0\"><a href=\"#x\"><span>H</span></a></h1>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ol]]\n[[li]]a[[/li]]\n[[/ol]]\n\n[[a_ href=\"#x\"]]\n+ H\n[[/a]]"
+        ),
+        "<ol>\n<li>a</li>\n</ol><h1 id=\"toc0\"><a href=\"#x\"><span>H</span></a></h1>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "pre\n[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n\n[[a_ href=\"#x\"]]\n+ H\n[[/a]]"
+        ),
+        "pre<br />\n<ul>\n<li>a</li>\n</ul><h1 id=\"toc0\"><a href=\"#x\"><span>H</span></a></h1>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n[[a_ href=\"#x\"]]\n+* H\n[[/a]]"
+        ),
+        "<ul>\n<li>a</li>\n</ul><h1><a href=\"#x\"><span>H</span></a></h1>",
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n[[a_ href=\"#x\"]]\n++ H\n[[/a]]"
+        ),
+        "<ul>\n<li>a</li>\n</ul><h2 id=\"toc0\"><a href=\"#x\"><span>H</span></a></h2>",
+    );
+    assert_eq!(
+        render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n+ [[a href=\"#x\"]]H[[/a]]"),
+        "<ul>\n<li>a</li>\n</ul><br />\n<h1 id=\"toc0\"><span><a href=\"#x\">H</a></span></h1>",
+    );
+    assert_eq!(
+        render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n+ [[a_ href=\"#x\"]]H[[/a]]"),
+        "<ul>\n<li>a</li>\n</ul><br />\n<h1 id=\"toc0\"><span><a href=\"#x\">H</a></span></h1>",
+    );
+}

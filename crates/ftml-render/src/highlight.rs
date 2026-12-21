@@ -435,100 +435,34 @@ fn find_css_selector(text: &str, pos: usize) -> Option<CustomHit> {
     }
 }
 
-/// Matches `q`, `qw`, or `qq` quote-like operator openers. `two_letter`
-/// selects the `q[wq]` rule versus the plain-`q` rule; the engine tries both
-/// and keeps the leftmost match, breaking ties by rule order, exactly like
-/// the upstream alternation.
-///
-/// Upstream's opener regex is
-/// `\b(q[wq]?\s*(\{|...|(<)|([\W\S])))(?=...closing-delimiter...)`. Inside the
-/// combined per-state alternation the conditional lookahead collapses in two
-/// different ways, and live output follows that:
-///
-/// - a named bracket delimiter (`{`, `(`, `[`, `<`) needs no matching close
-///   (an unterminated `qw(a b` still opens a region at end of input);
-/// - an arbitrary delimiter still requires a closing occurrence, and PCRE
-///   backtracks the `\s*` run so that a space itself can be the delimiter
-///   (`q = 1` opens with the space, not the `=`).
+/// PEAR's combined Perl alternation uses ungreedy whitespace and its
+/// conditional backreferences point outside the quote rule (REFCORR377).
 fn find_perl_qquote(text: &str, pos: usize, two_letter: bool) -> Option<CustomHit> {
     let bytes = text.as_bytes();
-    let mut search = pos;
-    while search < bytes.len() {
-        let byte = bytes[search];
-        if byte != b'q' && byte != b'Q' {
-            search = next_boundary(text, search + 1);
+    for (offset, _) in text[pos..].match_indices('q') {
+        let start = pos + offset;
+        if start > 0
+            && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_')
+        {
             continue;
         }
-        if search > 0 {
-            let prev = bytes[search - 1];
-            if prev.is_ascii_alphanumeric() || prev == b'_' {
-                search = next_boundary(text, search + 1);
-                continue;
-            }
-        }
-        let mut op_end = search + 1;
+        let mut delimiter = start + 1;
         if two_letter {
-            let &second = bytes.get(op_end)?;
-            if !matches!(second, b'w' | b'q' | b'W' | b'Q') {
-                search = next_boundary(text, search + 1);
+            if !matches!(bytes.get(delimiter), Some(b'w' | b'q')) {
                 continue;
             }
-            op_end += 1;
+            delimiter += 1;
         }
-        let mut ws_end = op_end;
-        while ws_end < bytes.len() && is_perl_space(bytes[ws_end]) {
-            ws_end += 1;
-        }
-        if ws_end >= bytes.len() {
-            return None;
-        }
-        for delim_pos in (op_end..=ws_end).rev() {
-            let delim = bytes[delim_pos];
-            let opener_end = delim_pos + 1;
-            if !text.is_char_boundary(opener_end) {
-                continue;
-            }
-            let bracket_close = match delim {
-                b'{' => Some(b'}'),
-                b'(' => Some(b')'),
-                b'[' => Some(b']'),
-                b'<' => Some(b'>'),
-                _ => None,
-            };
-            match bracket_close {
-                Some(_) => {}
-                None if bytes[opener_end..].contains(&delim) => {}
-                None => continue,
-            }
-            let bracket_group = match delim {
-                b'{' => 3,
-                b'(' => 4,
-                b'[' => 5,
-                b'<' => 6,
-                _ => 0,
-            };
-            let mut groups = vec![
-                Some((search, opener_end)),
-                Some((search, opener_end)),
-                Some((delim_pos, opener_end)),
-                None,
-                None,
-                None,
-                None,
-                None,
-            ];
-            if bracket_group >= 3 {
-                groups[bracket_group] = Some((delim_pos, opener_end));
-            } else {
-                groups[7] = Some((delim_pos, opener_end));
-            }
-            return Some(CustomHit {
-                start: search,
-                end: opener_end,
-                groups,
-            });
-        }
-        search = next_boundary(text, search + 1);
+        let end = delimiter + text[delimiter..].chars().next()?.len_utf8();
+        return Some(CustomHit {
+            start,
+            end,
+            groups: vec![
+                Some((start, end)),
+                Some((start, end)),
+                Some((delimiter, end)),
+            ],
+        });
     }
     None
 }
@@ -619,19 +553,6 @@ fn find_custom_end(id: HlCustomEnd, text: &str, pos: usize) -> Option<(usize, us
     }
 }
 
-fn preg_quote(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch);
-        } else {
-            out.push('\\');
-            out.push(ch);
-        }
-    }
-    out
-}
-
 fn matching_brackets(text: &str) -> String {
     text.chars()
         .map(|ch| match ch {
@@ -690,8 +611,11 @@ fn substitute_end(
     let mut out = pattern.to_string();
     for k in 0..=count {
         let value = group_text(text, groups, k);
-        out = out.replace(&format!("%{k}%"), &preg_quote(value));
-        out = out.replace(&format!("%b{k}%"), &preg_quote(&matching_brackets(value)));
+        out = out.replace(&format!("%{k}%"), &regex::escape(value));
+        out = out.replace(
+            &format!("%b{k}%"),
+            &regex::escape(&matching_brackets(value)),
+        );
     }
     out
 }
@@ -758,9 +682,6 @@ fn find_rule(
         }
     }
     for (rule_index, rule) in table_rules.iter().enumerate() {
-        if rule.custom == HlCustom::None {
-            continue;
-        }
         if let Some(hit) = find_custom(rule.custom, text, pos) {
             consider(rule_index, hit.start, hit.end, hit.groups);
         }

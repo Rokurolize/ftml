@@ -7,8 +7,10 @@ from scripts.refcorr_diff import (
     REF_INCLUDE_PAGES,
     REF_PAGE_TITLES,
     _ftml_payload_case,
+    _php_payload_case,
     discover_modern_suites,
     normalize_html,
+    run_php_oracle,
 )
 
 
@@ -45,6 +47,28 @@ class DiscoverModernSuitesTest(unittest.TestCase):
                 discover_modern_suites(Path("/tmp/repo"), "origin/main", min_suite=200),
                 ["refcorr220"],
             )
+
+
+class UserDirectoryPayloadTest(unittest.TestCase):
+    def test_both_renderers_receive_resolved_and_absent_users(self):
+        case = {"id": "directory", "source": "[[user xay]] [[user xiy]]"}
+        for build in (_ftml_payload_case, _php_payload_case):
+            self.assertNotIn("users", build(case))
+            users = {"xay": {"id": 4710858, "name": "xay"}, "xiy": None}
+            self.assertEqual(build(dict(case, users=users))["users"], users)
+
+    @mock.patch("scripts.refcorr_diff._git_rev_parse", return_value="sha")
+    @mock.patch("scripts.refcorr_diff._save_php_oracle_cache")
+    @mock.patch("scripts.refcorr_diff._load_php_oracle_cache")
+    @mock.patch("scripts.refcorr_diff._run_php_batch_once")
+    def test_user_directory_does_not_reuse_synthetic_user_cache(self, batch, load, save, rev):
+        case = {"id": "user", "source": "[[user xiy]]", "users": {"xiy": None}}
+        load.return_value = {"user": "synthetic"}
+        batch.return_value = {"user": "absent"}
+        self.assertEqual(run_php_oracle(Path("."), "main", [case], {}), {"user": "absent"})
+        self.assertEqual(run_php_oracle(Path("."), "main", [case], {}), {"user": "absent"})
+        batch.assert_called_once()
+        self.assertEqual(load.return_value["user"], "synthetic")
 
 
 class NormalizeHtmlHarnessNoiseTest(unittest.TestCase):

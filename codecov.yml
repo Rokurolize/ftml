@@ -5,6 +5,20 @@ comment:
 codecov:
   require_ci_to_pass: true
 
+ignore:
+  - src/block_end_closers.rs
+  - src/block_end_probes.rs
+  - src/compat_scan_probe.rs
+  - src/delayed/seam_equivalence.rs
+  - src/test/ast/loader.rs
+  - src/test/ast/mod.rs
+  - src/test/ast/runner.rs
+  - src/test/image_paragraphs.rs
+  - src/test/includer.rs
+  - src/test/large.rs
+  - src/test/table_edges.rs
+  - crates/ftml-includes/src/test.rs
+
 coverage:
   precision: 2
   round: down

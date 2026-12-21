@@ -188,17 +188,11 @@ pub(super) fn append_wikidot_line_close_space(
     elements: Elements<'_>,
     wikidot: bool,
 ) -> Elements<'_> {
-    let closes_at_line_start = wikidot
-        && matches!(
-            &elements,
-            Elements::Single(element) if container_closes_at_line_start(element)
-        );
-    if !closes_at_line_start {
-        return elements;
-    }
     match elements {
-        Elements::Single(element) => Elements::Multiple(vec![element, text!(" ")]),
-        _ => unreachable!("line-close check requires one container"),
+        Elements::Single(element) if wikidot && container_closes_at_line_start(&element) => {
+            Elements::Multiple(vec![element, text!(" ")])
+        }
+        other => other,
     }
 }
 

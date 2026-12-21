@@ -3988,18 +3988,13 @@ fn try_consume_inner_with<'r, 't>(
                         let mut state =
                             CellState::new(r, c, e, &mut pending_inline_scopes);
                         let boundary = cell_boundary(p, &mut state, cell_start, next)?;
-                        let (finish_row, finish_cell) = match boundary {
+                        match boundary {
                             CellBoundary::FinishTable => {
                                 swallow_wikidot_mid_list_table_tail(parser)?;
                                 return finish_simple_table(rows, errors);
                             }
-                            CellBoundary::FinishRow => (true, false),
-                            CellBoundary::ContinueCell => (false, true),
-                        };
-                        match (finish_row, finish_cell) {
-                            (true, _) => break 'row std::convert::identity(()),
-                            (_, true) => break 'cell std::convert::identity(()),
-                            _ => unreachable!("cell boundary must finish row or cell"),
+                            CellBoundary::FinishRow => break 'row,
+                            CellBoundary::ContinueCell => break 'cell,
                         }
                     }
 

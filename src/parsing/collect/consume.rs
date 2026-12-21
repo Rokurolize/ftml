@@ -443,24 +443,17 @@ fn wikidot_format_body_post_list_blank<'r, 't>(
     all_elements: &mut Vec<Element<'t>>,
     kind: Option<ParseErrorKind>,
 ) -> ParseResult<'r, 't, ()> {
-    let list_index = all_elements.iter().rposition(|element| {
-        !matches!(element, Element::LineBreak | Element::LineBreaks(_))
-    });
-    let post_list_gap = matches!(
-        list_index.and_then(|index| all_elements.get(index)),
-        Some(Element::List {
-            wikidot_explicit_block: true,
-            ..
-        })
-    );
-    if !post_list_gap {
+    let last = all_elements
+        .iter_mut()
+        .rev()
+        .find(|element| !matches!(element, Element::LineBreak | Element::LineBreaks(_)));
+    let Some(Element::List {
+        wikidot_explicit_block: true,
+        attributes,
+        ..
+    }) = last
+    else {
         return Err(parser.make_err(kind.unwrap_or(ParseErrorKind::RuleFailed)));
-    }
-    let Some(index) = list_index else {
-        unreachable!("post-list gap requires an explicit list");
-    };
-    let Some(Element::List { attributes, .. }) = all_elements.get_mut(index) else {
-        unreachable!("post-list gap requires an explicit list");
     };
     attributes.insert(
         crate::tree::WIKIDOT_LIST_POST_BLANK_GAP_MARKER,

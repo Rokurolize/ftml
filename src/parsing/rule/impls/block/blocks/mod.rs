@@ -1123,7 +1123,7 @@ pub(crate) fn wikidot_scored_div_close_compatible<'r, 't>(
 where
     'r: 't,
 {
-    parser.wikidot_alias_has_compatible_close(&BLOCK_DIV, head_byte)
+    parser.wikidot_div_has_compatible_close(head_byte)
 }
 
 pub(crate) fn wikidot_scan_pairs_head(

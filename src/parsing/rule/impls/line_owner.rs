@@ -792,11 +792,7 @@ where
         // live when a bare list close is ahead (the evaporation
         // family). Do not hoist the list to the top level; let the
         // quote run dissolve it instead.
-        if matches!(owner, LineOwner::Quote { .. }) {
-            let physical_depth = match owner {
-                LineOwner::Quote { depth } => depth,
-                _ => unreachable!(),
-            };
+        if let LineOwner::Quote { depth: physical_depth } = owner {
             let (_, absolute_depth) =
                 entry_parser.native_blockquote_depths(physical_depth);
             let block_rule = if view.eq_ignore_ascii_case("ul") {

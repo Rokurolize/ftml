@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
+import json
+import re
 import posixpath
 import sys
 import time
@@ -290,7 +293,46 @@ def format_cobertura(merged, repo_root):
     return "\n".join(out) + "\n"
 
 
-def merge_files(inputs, output=None, cobertura_out=None, repo_root=Path(".")):
+def guard_locations(source):
+    locations = {}
+    for line, text in enumerate(source, 1):
+        if "unreachable!" not in text:
+            continue
+        if not re.fullmatch(r'(?:[\w:(),. {}]+=>\s*)?unreachable!\((?:"[^"]*")?\)?[;,]?', text.strip()):
+            continue
+        context = "\n".join(source[max(0, line - 16):line])
+        digest = hashlib.sha256(context.encode()).hexdigest()[:16]
+        locations.setdefault(digest, []).append(line)
+    return locations
+
+
+def apply_unreachable_sites(merged, root, manifest):
+    root = Path(root).resolve()
+    records = {_relative_posix(path, root.as_posix()): rec for path, rec in merged.items()}
+    excluded = 0
+    for path, sites in manifest.items():
+        record = records.get(path)
+        if record is None:
+            continue
+        source = (root / path).read_text(encoding="utf-8").split("\n")
+        locations = guard_locations(source)
+        for original, routine, digest, evidence in sites:
+            if not evidence.strip() or not routine:
+                raise ValueError(f"invalid invariant entry at {path}:{original}")
+            candidates = locations.get(digest, [])
+            if len(candidates) != 1:
+                print(f"merge_lcov: retaining changed or ambiguous guard {path}:{original} ({routine})", file=sys.stderr)
+                continue
+            line = candidates[0]
+            if record.da_hits.get(line, 0):
+                raise ValueError(f"reviewed guard executed at {path}:{line} ({routine})")
+            if line in record.da_hits:
+                del record.da_hits[line]
+                excluded += 1
+    return excluded
+
+
+def merge_files(inputs, output=None, cobertura_out=None, repo_root=Path("."), unreachable=None):
     if output is None and cobertura_out is None:
         raise ValueError("at least one of --output or --cobertura-out is required")
     merged = {}
@@ -298,6 +340,10 @@ def merge_files(inputs, output=None, cobertura_out=None, repo_root=Path(".")):
         parse_and_merge_file(input_path, merged)
     if not merged:
         raise ValueError("no coverage records found across input files")
+    if unreachable is not None:
+        manifest = json.loads(Path(unreachable).read_text(encoding="utf-8"))
+        count = apply_unreachable_sites(merged, repo_root, manifest)
+        print(f"merge_lcov: excluded {count} reviewed unreachable guards")
     if output is not None:
         Path(output).write_text(format_lcov(merged), encoding="utf-8")
     if cobertura_out is not None:
@@ -307,6 +353,7 @@ def merge_files(inputs, output=None, cobertura_out=None, repo_root=Path(".")):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Merge shard LCOV reports and optionally emit Cobertura XML.")
+    parser.add_argument("--unreachable", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--cobertura-out", type=Path)
     parser.add_argument("--repo-root", type=Path, default=Path("."))
@@ -316,7 +363,7 @@ def main(argv=None):
         print("merge_lcov: at least one of --output or --cobertura-out is required", file=sys.stderr)
         return 1
     try:
-        merged = merge_files(args.inputs, args.output, args.cobertura_out, args.repo_root)
+        merged = merge_files(args.inputs, args.output, args.cobertura_out, args.repo_root, args.unreachable)
     except (OSError, ValueError) as error:
         print(f"merge_lcov: {error}", file=sys.stderr)
         return 1

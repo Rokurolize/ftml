@@ -4,6 +4,9 @@ mod proptest_fixed_bugs;
 #[path = "wikidot_2568_crossed_closers.rs"]
 mod wikidot_2568_crossed_closers;
 
+#[path = "wikidot_refcorr377.rs"]
+mod wikidot_refcorr377;
+
 #[path = "wikidot_refcorr365_crossed_tail.rs"]
 mod wikidot_refcorr365_crossed_tail;
 

@@ -18,6 +18,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#[path = "support/user_directory.rs"]
+mod user_directory;
+
 use ftml::data::{PageInfo, PageRef, ScoreValue};
 use ftml::includes::{FetchedPage, IncludeRef, Includer};
 use ftml::layout::Layout;
@@ -60,6 +63,7 @@ struct SyntaxCase {
     page_context: Option<PageContext>,
     layout: Option<InputLayout>,
     existing_pages: Option<Vec<String>>,
+    users: Option<user_directory::UserDirectory>,
     page_titles: Option<HashMap<String, String>>,
     include_pages: Option<HashMap<String, String>>,
     tags: Option<Vec<String>>,
@@ -219,21 +223,30 @@ fn render_case(case: SyntaxCase, html_only: bool) -> RenderResult {
     ftml::preprocess_for_layout(&mut source, settings.layout);
     let tokenization = ftml::tokenize(&source);
     let (tree, parse_errors) = ftml::parse(&tokenization, &page_info, &settings).into();
-    let html = if case.existing_pages.is_some() || case.page_titles.is_some() {
-        let resolver = PageFixtureResolver {
-            pages: case
-                .existing_pages
-                .unwrap_or_default()
-                .into_iter()
-                .collect(),
-            titles: case.page_titles.unwrap_or_default(),
-        };
-        HtmlRender
-            .render_with_page_existence(&tree, &page_info, &settings, &resolver)
-            .body
-    } else {
-        HtmlRender.render(&tree, &page_info, &settings).body
-    };
+    let pages =
+        (case.existing_pages.is_some() || case.page_titles.is_some()).then(|| {
+            PageFixtureResolver {
+                pages: case
+                    .existing_pages
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
+                titles: case.page_titles.unwrap_or_default(),
+            }
+        });
+    let html = match (&pages, &case.users) {
+        (Some(pages), Some(users)) => {
+            HtmlRender.render_with_resolvers(&tree, &page_info, &settings, pages, users)
+        }
+        (Some(pages), None) => {
+            HtmlRender.render_with_page_existence(&tree, &page_info, &settings, pages)
+        }
+        (None, Some(users)) => {
+            HtmlRender.render_with_user_info(&tree, &page_info, &settings, users)
+        }
+        (None, None) => HtmlRender.render(&tree, &page_info, &settings),
+    }
+    .body;
     let text = (!html_only).then(|| TextRender.render(&tree, &page_info, &settings));
 
     RenderResult {

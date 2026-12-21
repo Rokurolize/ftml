@@ -387,6 +387,45 @@ fn refcorr373_footnoteblock_before_nested_scored_anchor_and_following_paragraph(
         html,
         "<p><sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p><div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. f</div></div><a href=\"\"></a><a href=\"\">x</a><p><a href=\"\" target=\"\">a</a></p><p><a href=\"\">a</a></p><p><a href=\"a:b-c\">x</a></p><hr>",
     );
+
+    for (source, expected) in [
+        (
+            "[[div]]\ny\n[[/div]]\n\n[[a_]]\n[[a]]x[[/a]]\n[[/a]]\n\np",
+            "<div><p>y</p></div><a href=\"\"></a><a href=\"\">x</a><p>p</p>",
+        ),
+        (
+            "----\n\n[[a_]]\n[[a]]x[[/a]]\n[[/a]]\n\np",
+            "<hr><a href=\"\"></a><a href=\"\">x</a><p>p</p>",
+        ),
+        (
+            "+ H\n\n[[a_]]\n[[a]]x[[/a]]\n[[/a]]\n\np",
+            "<h1 id=\"toc0\"><span>H</span></h1><a href=\"\"></a><a href=\"\">x</a><p>p</p>",
+        ),
+        (
+            "~~~~\n\n[[a_]]\n[[a]]x[[/a]]\n[[/a]]\n\np",
+            "<div style=\"clear:both; height: 0px; font-size: 1px\"></div><a href=\"\"></a><a href=\"\">x</a><p>p</p>",
+        ),
+        (
+            "[[bibliography]]\n: k : r\n[[/bibliography]]\n\n[[a_]]\n[[a]]x[[/a]]\n[[/a]]\n\np",
+            "<div class=\"bibitems\"><div class=\"title\">Bibliography</div><div class=\"bibitem\" id=\"bibitem-1\">1. r</div></div><a href=\"\"></a><a href=\"\">x</a><p>p</p>",
+        ),
+        (
+            "[[note]]\ny\n[[/note]]\n\n[[a_]]\n[[a]]x[[/a]]\n[[/a]]\n\np",
+            "<div class=\"wiki-note\"><p>y</p></div><a href=\"\"></a><a href=\"\">x</a><p>p</p>",
+        ),
+        (
+            "> y\n\n[[a_]]\n[[a]]x[[/a]]\n[[/a]]\n\np",
+            "<blockquote><p>y</p></blockquote><a href=\"\"></a><a href=\"\">x</a><p>p</p>",
+        ),
+        (
+            "[[div_ class=\"a\"]]\nd\n[[/div]]\n[[a_ href=\"http://example.com\"]]  link inner  [[/a]] \nafter",
+            "<div class=\"a\">d</div><a href=\"http://example.com\">link inner</a><br />\nafter",
+        ),
+    ] {
+        let (rendered, errs) = render_wikidot(source);
+        assert!(errs.is_empty(), "{source:?}: {errs:#?}");
+        assert_eq!(rendered, expected, "{source:?}");
+    }
 }
 
 #[test]

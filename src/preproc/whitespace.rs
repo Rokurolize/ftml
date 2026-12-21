@@ -381,8 +381,9 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
                     line_has_content = true;
                     document_has_content = true;
                 } else if paired_tag_tokens
-                    .iter()
-                    .find(|tag| tag.start == escape_start)
+                    .binary_search_by_key(&escape_start, |tag| tag.start)
+                    .ok()
+                    .map(|idx| &paired_tag_tokens[idx])
                     .is_some_and(|paired| {
                         let body = &text[paired.body_start..paired.body_end];
                         let sentinel = super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL;
@@ -395,8 +396,11 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
                             }
                             WikidotPairedTagKind::Inline
                                 if body.bytes().all(|b| matches!(b, b' ' | b'\t'))
-                                    || (!body.contains("[[")
-                                        && !body.contains(['\r', '\n', '\u{fffd}'])) =>
+                                    || (!body.contains(['\r', '\n', '\u{fffd}'])
+                                        && !body.contains("@@")
+                                        && !body.contains("@<")
+                                        && !body.contains("``")
+                                        && !wikidot_body_has_known_inline_tag(body)) =>
                             {
                                 output.push(sentinel);
                                 output.push_str(&paired.open_id.to_string());
@@ -414,6 +418,28 @@ pub(super) fn expose_wikidot_replacement_markers(text: &mut String) {
                                 output.push_str(&paired.close_id.to_string());
                                 output.push(sentinel);
                                 output.push_str(&text[paired.start..paired.end]);
+                            }
+                            WikidotPairedTagKind::Div
+                                if let Some(para_id) = paired.first_para_id
+                                    && !body.contains("[[")
+                                    && !body.contains('\u{fffd}') =>
+                            {
+                                let trimmed = body.trim_matches(['\r', '\n']);
+                                output.push(sentinel);
+                                output.push_str(&paired.open_id.to_string());
+                                output.push_str(&para_id.to_string());
+                                output.push(sentinel);
+                                if let Some((first, rest)) =
+                                    split_first_blank_line(trimmed)
+                                {
+                                    output.push_str(first);
+                                    output.push_str("[[div]]\n\n[[/div]]\n\n");
+                                    output.push_str(rest);
+                                    output.push('\n');
+                                } else {
+                                    output.push_str(trimmed.trim_end());
+                                }
+                                output.push_str("[[div]]\n\n[[/div]]");
                             }
                             _ => return false,
                         }
@@ -455,12 +481,17 @@ fn wikidot_paired_tag_tokens(
     blocked.extend(code_ranges.iter().cloned());
     blocked.extend(raw_escapes.iter().map(|escape| escape.start..escape.end));
     let blocked = super::merge_sorted_ranges(blocked);
-    let mut next_id = raw_escapes
+    let active_code_count = crate::wikidot_code::active_ranges(text).len();
+    let raw_html_count = raw_escapes
+        .iter()
+        .filter(|escape| text[escape.start..].starts_with("@<"))
+        .count();
+    let max_raw = raw_escapes
         .iter()
         .map(|escape| escape.ordinal)
         .max()
-        .unwrap_or(0)
-        + 1;
+        .unwrap_or(0);
+    let mut next_id = max_raw.max(raw_html_count + active_code_count) + 1;
     let mut tags = Vec::new();
     for pass in [WikidotPairedTagKind::Inline, WikidotPairedTagKind::Div] {
         let mut blocked_idx = 0usize;
@@ -494,6 +525,7 @@ fn wikidot_paired_tag_tokens(
                             end: close_end,
                             open_id: next_id,
                             close_id: next_id + 1,
+                            first_para_id: None,
                         });
                         next_id += 2;
                     }
@@ -511,7 +543,74 @@ fn wikidot_paired_tag_tokens(
             pos += 2;
         }
     }
+    tags.sort_unstable_by_key(|tag| tag.start);
+    for tag in &mut tags {
+        if tag.kind == WikidotPairedTagKind::Div {
+            let trimmed = text[tag.body_start..tag.body_end].trim_matches(['\r', '\n']);
+            if !trimmed
+                .bytes()
+                .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+            {
+                tag.first_para_id = Some(next_id);
+                next_id += count_blank_line_paragraphs(trimmed) * 2;
+            }
+        }
+    }
     tags
+}
+
+fn split_first_blank_line(text: &str) -> Option<(&str, &str)> {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            let mut j = i + 1;
+            while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\r') {
+                j += 1;
+            }
+            if j >= bytes.len() || bytes[j] != b'\n' {
+                i += 1;
+                continue;
+            }
+            let mut k = j + 1;
+            while k < bytes.len() && matches!(bytes[k], b'\r' | b'\n') {
+                k += 1;
+            }
+            return Some((&text[..i], &text[k..]));
+        }
+        i += 1;
+    }
+    None
+}
+
+fn count_blank_line_paragraphs(trimmed: &str) -> usize {
+    let mut count = 1usize;
+    let mut rest = trimmed;
+    while let Some((_, tail)) = split_first_blank_line(rest) {
+        count += 1;
+        rest = tail;
+    }
+    count
+}
+
+fn wikidot_body_has_known_inline_tag(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(pos) = rest.find("[[") {
+        let after = &rest[pos + 2..];
+        let tag = after.strip_prefix('/').unwrap_or(after);
+        if [
+            "span", "size", "a ", "a_", "a]", "raw", "code", "html", "math", "footnote",
+            "bibcite", "module", "image",
+        ]
+        .iter()
+        .any(|prefix| tag.starts_with(prefix))
+        {
+            return true;
+        }
+        rest = after;
+    }
+    false
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -528,6 +627,7 @@ struct WikidotPairedTagToken {
     end: usize,
     open_id: usize,
     close_id: usize,
+    first_para_id: Option<usize>,
 }
 
 fn match_paired_tag_open(
@@ -560,10 +660,6 @@ fn match_paired_tag_open(
                 continue;
             }
             let close_rel = rest[after..].find("]]")?;
-            let line_part = &rest[after..after + close_rel];
-            if line_part.contains(['\r', '\n']) {
-                continue;
-            }
             return Some((kind, name, start + 2 + after + close_rel + 2));
         }
     }
@@ -4071,16 +4167,25 @@ mod tests {
             ("a\u{fffd}[[div_]]\n\n[[/div]]b", "a12b"),
             (
                 "[[code]]\n[[span]][[/span]]\n[[/code]]\n\na\u{fffd}[[span]][[/span]]b",
-                "<div class=\"code\">\n<pre><code>[[span]][[/span]]</code></pre></div><p>a12b</p>",
+                "<div class=\"code\">\n<pre><code>[[span]][[/span]]</code></pre></div><p>a23b</p>",
+            ),
+            (
+                "@<r>@\n\n[[code]]\nc\n[[/code]]\n\na\u{fffd}[[span]][[/span]]b",
+                "<p><span style=\"white-space: pre-wrap;\">r</span></p><div class=\"code\">\n<pre><code>c</code></pre></div><p>a34b</p>",
             ),
             (
                 "a\u{fffd}[[span]]x[[b]][[/b]][[/span]]b",
-                "<p>a<span>x[[b]][[/b]]</span>b</p>",
+                "<p>a1x[[b]][[/b]]b</p>",
             ),
+            ("a\u{fffd}[[div]]\nx\n[[/div]]b", "a13xb"),
+            ("a\u{fffd}[[div]]\nx\n\ny\n[[/div]]b", "a13x<p>y</p>\nb"),
+            ("a\u{fffd}[[div]]\nx\n \n\ny\n[[/div]]b", "a13x<p>y</p>\nb"),
+            ("a\u{fffd}[[div]]\nx\n \n[[/div]]b", "a13xb"),
             (
-                "a\u{fffd}[[div]]\nx\n[[/div]]b",
-                "a\n<div><p>x</p></div>\nb",
+                "a\u{fffd}[[div]]\nx\n[[/div]]\n\na\u{fffd}[[div]]\n\n[[/div]]b",
+                "a15xa34b",
             ),
+            ("a\u{fffd}[[div]]\nx\n[[/div]]", "a13x"),
             ("a\u{fffd}[[/span]]b", "<p>a[[/span]]b</p>"),
             (
                 "a\u{fffd}[[spanx]][[/span]]b",
@@ -4090,7 +4195,11 @@ mod tests {
                 "a\u{fffd}[[span\n]][[/span]]b",
                 "<p>a[[span<br />\n]][[/span]]b</p>",
             ),
-            ("a\u{fffd}[[span x\n]][[/span]]b", "<p>ab</p>"),
+            ("a\u{fffd}[[span x\n]][[/span]]b", "<p>a12b</p>"),
+            (
+                "a\u{fffd}[[span]]x[[span]][[/span]][[/span]]b",
+                "<p>a<span>x</span>b</p>",
+            ),
             (
                 "@@a@@\n\na\u{fffd}[[span]][[/span]]b",
                 "<p><span style=\"white-space: pre-wrap;\">a</span></p><p>a23b</p>",

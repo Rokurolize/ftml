@@ -25,7 +25,8 @@ use crate::tree::{
     WIKIDOT_EMPTY_VALUE_ATTRIBUTE_MARKER, WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER,
     WIKIDOT_GENERATED_EMPTY_CLASS_MARKER, WIKIDOT_HEADING_BARRIER_MARKER,
     WIKIDOT_HEADING_EMPTIED_MARKER, WIKIDOT_HEADING_REOPEN_MARKER,
-    WIKIDOT_QUOTE_LIST_REPAIR_MARKER, WIKIDOT_TAB_PANEL_MARKER, WikidotInternalFlags,
+    WIKIDOT_HEADING_SWALLOWED_TOC_MARKER, WIKIDOT_QUOTE_LIST_REPAIR_MARKER,
+    WIKIDOT_TAB_PANEL_MARKER, WikidotInternalFlags,
 };
 
 pub fn render_container(ctx: &mut HtmlContext, container: &Container) {
@@ -187,6 +188,17 @@ fn render_plain_div_chain(ctx: &mut HtmlContext, container: &Container) -> bool 
 
 pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
     let layout = ctx.layout();
+    if layout.legacy()
+        && let ContainerType::Header(heading) = container.ctype()
+        && heading.has_toc
+        && container
+            .attributes()
+            .get()
+            .contains_key(WIKIDOT_HEADING_SWALLOWED_TOC_MARKER)
+    {
+        let _ = container.ctype().html_tag(layout, ctx);
+        return;
+    }
     if layout.legacy()
         && let ContainerType::Header(heading) = container.ctype()
         && !heading.has_toc

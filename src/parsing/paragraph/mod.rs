@@ -209,9 +209,8 @@ where
     let mut walk_visited: Vec<(usize, BodyWalkKey)> = Vec::new();
     let mut walk_started = false;
     let mut literal_gallery_pending = false;
-    let mut prev_was_clear_float = false;
-    let mut prev_bibliography_end: Option<usize> = None;
-    let mut prev_footnote_block_end: Option<usize> = None;
+    let mut prev_inline_block_before_scored_anchor = false;
+    let mut prev_nested_block_before_scored_anchor = false;
     let mut absorb_stray_break_neutralized = false;
     let mut line_prefix_whitespace_only = true;
     let mut saw_post_head_hoisted_row = false;
@@ -1259,102 +1258,60 @@ where
             }
             let single_line_break =
                 matches!(elements, Elements::Single(Element::LineBreak));
-            let is_clear_float =
-                matches!(elements, Elements::Single(Element::ClearFloat(_)));
-            let bibliography_end = matches!(
+            let inline_block_before_scored_anchor = matches!(
                 elements,
-                Elements::Single(Element::BibliographyBlock { .. })
-            )
-            .then_some(parser.current().span.start);
-            let footnote_block_end = (parser.footnote_count() > 0
+                Elements::Single(
+                    Element::ClearFloat(_) | Element::BibliographyBlock { .. }
+                )
+            ) || (parser.footnote_count() > 0
                 && matches!(
                     elements.as_ref().first(),
                     Some(Element::FootnoteBlock { .. })
-                ))
-            .then_some(parser.current().span.start);
-            let scored_anchor_after_clear_float = prev_was_clear_float
-                && parser.settings().layout.legacy()
-                && close_condition_fn.is_none()
-                && stack.current_empty()
-                && matches!(
-                    elements.as_ref().first(),
-                    Some(Element::Partial(crate::tree::PartialElement::InlineAnchorOpen(
-                        attributes,
-                        _,
-                    ))) if attributes.get().contains_key(
-                        crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
-                    )
+                ));
+            let nested_block_before_scored_anchor = inline_block_before_scored_anchor
+                || matches!(elements, Elements::Single(Element::HorizontalRule))
+                || matches!(
+                    elements.as_ref().last(),
+                    Some(Element::Container(container))
+                        if matches!(
+                            container.ctype(),
+                            ContainerType::Div
+                                | ContainerType::Note
+                                | ContainerType::Blockquote
+                                | ContainerType::Header(_)
+                        )
                 );
-            let scored_anchor_after_bibliography = prev_bibliography_end.is_some_and(
-                |_| {
-                    parser
+            let is_inline_scored_anchor = matches!(
+                elements.as_ref().first(),
+                Some(Element::Partial(crate::tree::PartialElement::InlineAnchorOpen(
+                    attributes,
+                    _,
+                ))) if attributes.get().contains_key(
+                    crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+                )
+            );
+            let is_nested_scored_anchor =
+                matches!(elements.as_ref().first(), Some(Element::Anchor { .. }))
+                    && parser
                         .full_text()
                         .inner()
-                        .get(..rule_start)
-                        .is_some_and(|before| {
-                            let trimmed =
-                                before.trim_end_matches([' ', '\t', '\r', '\n']);
-                            before[trimmed.len()..]
-                                .bytes()
-                                .filter(|&b| b == b'\n')
-                                .count()
-                                <= 2
-                        })
-                },
-            ) && parser.settings().layout.legacy()
+                        .get(rule_start..)
+                        .is_some_and(|rest| {
+                            rest.get(..4)
+                                .is_some_and(|head| head.eq_ignore_ascii_case("[[a_"))
+                                && rest
+                                    .as_bytes()
+                                    .get(4)
+                                    .is_some_and(|b| matches!(b, b']' | b' ' | b'\t'))
+                        });
+            let scored_anchor_after_block = parser.settings().layout.legacy()
                 && close_condition_fn.is_none()
                 && stack.current_empty()
-                && matches!(
-                    elements.as_ref().first(),
-                    Some(Element::Partial(crate::tree::PartialElement::InlineAnchorOpen(
-                        attributes,
-                        _,
-                    ))) if attributes.get().contains_key(
-                        crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
-                    )
-                );
-            let scored_anchor_after_footnote_block = prev_footnote_block_end.is_some()
-                && parser
-                    .full_text()
-                    .inner()
-                    .get(..rule_start)
-                    .is_some_and(|before| {
-                        let trimmed = before.trim_end_matches([' ', '\t', '\r', '\n']);
-                        before[trimmed.len()..]
-                            .bytes()
-                            .filter(|&b| b == b'\n')
-                            .count()
-                            <= 3
-                    })
-                && parser.settings().layout.legacy()
-                && close_condition_fn.is_none()
-                && stack.current_empty()
-                && (matches!(
-                    elements.as_ref().first(),
-                    Some(Element::Partial(crate::tree::PartialElement::InlineAnchorOpen(
-                        attributes,
-                        _,
-                    ))) if attributes.get().contains_key(
-                        crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
-                    )
-                ) || (matches!(
-                    elements.as_ref().first(),
-                    Some(Element::Anchor { .. })
-                ) && parser
-                    .full_text()
-                    .inner()
-                    .get(rule_start..)
-                    .is_some_and(|rest| {
-                        rest.get(..4)
-                            .is_some_and(|head| head.eq_ignore_ascii_case("[[a_"))
-                            && rest
-                                .as_bytes()
-                                .get(4)
-                                .is_some_and(|b| matches!(b, b']' | b' ' | b'\t'))
-                    })));
-            prev_was_clear_float = is_clear_float;
-            prev_bibliography_end = bibliography_end;
-            prev_footnote_block_end = footnote_block_end;
+                && ((prev_inline_block_before_scored_anchor && is_inline_scored_anchor)
+                    || (prev_nested_block_before_scored_anchor
+                        && is_nested_scored_anchor));
+            prev_inline_block_before_scored_anchor = inline_block_before_scored_anchor;
+            prev_nested_block_before_scored_anchor = nested_block_before_scored_anchor;
             if empty_quote_control && !paragraph_safe && elements.is_empty() {
                 stack.end_paragraph();
             } else {
@@ -1758,9 +1715,7 @@ where
                 parser.step()?;
             }
             if literal_list_item
-                || scored_anchor_after_clear_float
-                || scored_anchor_after_bibliography
-                || scored_anchor_after_footnote_block
+                || scored_anchor_after_block
                 || (parser.settings().layout.legacy()
                     && close_condition_fn.is_none()
                     && parser.current().token == Token::InputEnd
@@ -1829,7 +1784,6 @@ where
         match iteration_token {
             Token::InputStart | Token::LineBreak | Token::ParagraphBreak => {
                 line_prefix_whitespace_only = true;
-                prev_was_clear_float = false;
             }
             Token::Whitespace
             | Token::LeftComment

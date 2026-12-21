@@ -1709,9 +1709,15 @@ where
                 let mut peek = parser.clone();
                 peek.step()?;
                 if !starts_definition_item(&peek) {
+                    let ends_with_horiz_ws = parser
+                        .full_text()
+                        .inner()
+                        .get(..last.span.start)
+                        .is_some_and(|prefix| prefix.ends_with([' ', '\t']));
                     if parser.settings().layout.legacy()
                         && !in_wikidot_bibliography_body(parser)
                         && !parser.bibliography_split_tail()
+                        && !ends_with_horiz_ws
                         && crate::parsing::paragraph::ParagraphStack::wikidot_run_ends_with_scored_alias(
                             &key_elements,
                         )
@@ -1723,9 +1729,34 @@ where
                             Token::LineBreak | Token::ParagraphBreak
                         ) && probe.step().is_ok()
                         {}
+                        if probe.current().token == Token::InputEnd {
+                            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                        }
+                        let mut swallowed_toc_heading = None;
                         let swallowed = if probe.current().token == Token::Heading
-                            && super::header::consume_header_once(&mut probe).is_ok()
+                            && let Ok(success) =
+                                super::header::consume_header_once(&mut probe)
                         {
+                            let (elems, _, _) = success.into();
+                            if let Some(Element::Container(container)) =
+                                elems.as_ref().first()
+                                && let ContainerType::Header(heading) =
+                                    container.ctype()
+                                && heading.has_toc
+                            {
+                                let mut attrs = AttributeMap::new();
+                                attrs.insert(
+                                    crate::tree::WIKIDOT_HEADING_SWALLOWED_TOC_MARKER,
+                                    cow!(""),
+                                );
+                                swallowed_toc_heading = Some(vec![Element::Container(
+                                    crate::tree::Container::new(
+                                        ContainerType::Header(heading),
+                                        Vec::new(),
+                                        attrs,
+                                    ),
+                                )]);
+                            }
                             true
                         } else if matches!(
                             probe.current().token,
@@ -1741,18 +1772,40 @@ where
                                 let _ = probe.step();
                             }
                             true
+                        } else if probe.current().token == Token::TripleDash
+                            && super::horizontal_rule::RULE_HORIZONTAL_RULE
+                                .try_consume(&mut probe)
+                                .is_ok()
+                        {
+                            true
+                        } else if !matches!(
+                            probe.current().token,
+                            Token::Quote
+                                | Token::BulletItem
+                                | Token::NumberedItem
+                                | Token::TableColumn
+                                | Token::TableColumnTitle
+                                | Token::LeftBlock
+                                | Token::Colon
+                        ) {
+                            while !matches!(
+                                probe.current().token,
+                                Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+                            ) && probe.step().is_ok()
+                            {}
+                            if probe.current().token == Token::LineBreak {
+                                let _ = probe.step();
+                            }
+                            true
                         } else {
-                            probe.current().token == Token::TripleDash
-                                && super::horizontal_rule::RULE_HORIZONTAL_RULE
-                                    .try_consume(&mut probe)
-                                    .is_ok()
+                            false
                         };
                         if swallowed {
                             parser.update(&probe);
                             return Ok(KeyScan::Residue(Box::new(ResidueElements {
                                 swallowed_span_close: None,
                                 swallowed_inline_open: None,
-                                collapsible_body: None,
+                                collapsible_body: swallowed_toc_heading,
                             })));
                         }
                     }
@@ -1778,6 +1831,22 @@ where
                 parser.step()?;
             }
             Token::InputEnd => {
+                let ends_with_horiz_ws = parser
+                    .full_text()
+                    .inner()
+                    .get(..last.span.start)
+                    .is_some_and(|prefix| prefix.ends_with([' ', '\t']));
+                if parser.settings().layout.legacy()
+                    && !in_wikidot_bibliography_body(parser)
+                    && !parser.bibliography_split_tail()
+                    && !ends_with_horiz_ws
+                    && crate::parsing::paragraph::ParagraphStack::wikidot_run_ends_with_scored_alias(
+                        &key_elements,
+                    )
+                    && !has_unclosed_inline_anchor_open(&key_elements)
+                {
+                    return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                }
                 return Ok(KeyScan::Residue(Box::new(ResidueElements {
                     swallowed_span_close: take_swallowed_span_close(&key_elements),
                     swallowed_inline_open: take_swallowed_inline_open(&key_elements),
@@ -2979,16 +3048,31 @@ mod tests {
 
         for (source, expected) in [
             (": [[span_]]x[[/span]]\n+ h", ""),
+            (": [[span_]]x[[/span]]\n+* h", ""),
             (": [[span_]]x[[/span]]\n\n+ h", ""),
             (
                 ": [[span_]]x[[/span]]\n+ h\n+ h2",
-                "<h1 id=\"toc0\"><span>h2</span></h1>",
+                "<h1 id=\"toc1\"><span>h2</span></h1>",
+            ),
+            (
+                "[[toc]]\n\n: [[span_]]x[[/span]]\n+ h\n+ h2",
+                "<table style=\"margin:0; padding:0\"><tr><td style=\"margin:0; padding:0\"><div id=\"toc\"><div id=\"toc-action-bar\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.foldToc(event)\">Fold</a><a style=\"display: none\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.unfoldToc(event)\">Unfold</a></div><div class=\"title\">Table of Contents</div><div id=\"toc-list\"><div style=\"margin-left: 1em;\"><a href=\"#toc0\">h</a></div><div style=\"margin-left: 1em;\"><a href=\"#toc1\">h2</a></div></div></div></td></tr></table><h1 id=\"toc1\"><span>h2</span></h1>",
             ),
             (": [[span_]]x[[/span]]\n----", ""),
+            (": [[span_]]x[[/span]]\n> q", "<p>q</p>"),
             (": [[span_]]x[[/span]]\n~~~~", ""),
             (": [[span_]]x[[/span]]\n~~~~\np", "<p>p</p>"),
-            (": [[span_]]x[[/span]]\n", ""),
-            (": [[span_]]x[[/span]]\np", "<p>p</p>"),
+            (": [[span_]]x[[/span]]\n", ": <span>x</span>"),
+            (": [[span_]]x[[/span]]", ": <span>x</span>"),
+            (": [[span_]]x[[/span]] ", ""),
+            (": [[span_]]x[[/span]]\n\n", ": <span>x</span>"),
+            (": [[span_]]x[[/span]]\np", ""),
+            (": [[span_]]x[[/span]]\np\np2", "<p>p2</p>"),
+            (": [[span_]]x[[/span]]\n\np", ""),
+            (": [[span_]]x[[/span]] \n", ""),
+            (": [[span_]]x[[/span]] \np", "<p>p</p>"),
+            (": [[a_]]x[[/a]]\n", ": <a href=\"\">x</a>"),
+            (": [[a_]]x[[/a]]\np", ""),
             (": [[a_]]x[[/a]]\n+ h", ""),
             (
                 ": [[span]]x[[/span]]\n+ h",
@@ -2996,6 +3080,19 @@ mod tests {
             ),
         ] {
             assert_eq!(render(source), expected, "{source:?}");
+        }
+
+        {
+            use crate::render::{Render, html::HtmlRender};
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let tokenization = crate::tokenize(": [[span_]]x[[/span]]\n");
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            assert_eq!(
+                HtmlRender.render(&tree, &page_info, &settings).body,
+                ": <span>x</span>",
+            );
         }
     }
 }

@@ -203,6 +203,8 @@ pub(crate) const WIKIDOT_WS_MONO_VANISH_MARKER: &str = "data-ftml-ws-mono-vanish
 pub(crate) const WIKIDOT_HEADING_BARRIER_MARKER: &str = "data-ftml-heading-barrier";
 pub(crate) const WIKIDOT_HEADING_REOPEN_MARKER: &str = "data-ftml-heading-reopen";
 pub(crate) const WIKIDOT_HEADING_EMPTIED_MARKER: &str = "data-ftml-heading-emptied";
+pub(crate) const WIKIDOT_HEADING_SWALLOWED_TOC_MARKER: &str =
+    "data-ftml-heading-swallowed-toc";
 /// Marks the first body paragraph after a collapsible head that ended a
 /// heading line: the heading line ends there, so the body is an ordinary
 /// paragraph chunk in live's output and must not be flattened into the

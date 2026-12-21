@@ -195,6 +195,11 @@ class NormalizeHtmlHarnessNoiseTest(unittest.TestCase):
             with_empty_page["page_context"],
             {"site": "syntax-differential", "page": ""},
         )
+        self.assertNotIn("tags", plain)
+        with_tags = _ftml_payload_case(
+            {"id": "c5", "source": "[[iftags a]]yes[[/iftags]]", "tags": ["a"]}
+        )
+        self.assertEqual(with_tags["tags"], ["a"])
 
 
 if __name__ == "__main__":

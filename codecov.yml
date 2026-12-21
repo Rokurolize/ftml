@@ -113,3 +113,6 @@ component_management:
 flags:
   ftml:
     carryforward: false
+  branch-experiment:
+    carryforward: false
+    joined: false

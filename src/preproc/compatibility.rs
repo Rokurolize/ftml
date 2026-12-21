@@ -602,15 +602,21 @@ pub(super) fn substitute_for_layout(text: &mut String, wikidot: bool) {
         remove_tight_quote_lines(&mut lines, &literal_lines);
     }
     canonicalize_root_collapsible_inline_quoted_closers(&mut lines, &literal_lines);
-    if wikidot {
+    *text = lines.concat();
+    if wikidot
+        && text
+            .as_bytes()
+            .windows(b"collapsible".len())
+            .any(|word| word.eq_ignore_ascii_case(b"collapsible"))
+    {
+        lines = text.split_inclusive('\n').map(str::to_owned).collect();
         split_div_collapsible_div_lines(&mut lines);
         canonicalize_early_closed_div_wrapped_collapsible(&mut lines);
         canonicalize_early_closed_align_wrapped_collapsible(&mut lines);
         canonicalize_collapsible_closers_sharing_lines(&mut lines);
         close_unclosed_divs_before_collapsible_close(&mut lines);
+        *text = lines.concat();
     }
-
-    *text = lines.concat();
 }
 
 pub(super) fn substitute_wikidot(text: &mut String) {
@@ -1625,8 +1631,8 @@ fn resplit_lines(lines: &mut Vec<String>) -> Vec<bool> {
     literal_line_mask(lines)
 }
 
-fn split_div_collapsible_div_lines(lines: &mut Vec<String>) {
-    let literal_lines = resplit_lines(lines);
+fn split_div_collapsible_div_lines(lines: &mut [String]) {
+    let literal_lines = literal_line_mask(lines);
     for (line, literal) in lines.iter_mut().zip(literal_lines.iter()) {
         if *literal {
             continue;
@@ -2476,20 +2482,17 @@ fn canonicalize_crossed_collapsible_div_closers(
 
 fn standalone_named_block_marker(line: &str, prefix: &str, name: &str) -> Option<bool> {
     let (body, _) = split_line(line);
-    let marker_start = body.find("[[")?;
-    if &body[..marker_start] != prefix
-        || !prefix.chars().all(|ch| matches!(ch, '>' | ' ' | '\t'))
-    {
+    let marker = body
+        .strip_prefix(prefix)?
+        .strip_prefix("[[")?
+        .strip_suffix("]]")?;
+    if !prefix.bytes().all(|ch| matches!(ch, b'>' | b' ' | b'\t')) {
         return None;
     }
-    let marker = body[marker_start..].to_ascii_lowercase();
-    let opener = format!("[[{name}]]");
-    let opener_with_head = format!("[[{name} ");
-    let closer = format!("[[/{name}]]");
-    if marker == opener || marker.starts_with(&opener_with_head) && marker.ends_with("]]")
-    {
+    let head = marker.split_once(' ').map_or(marker, |(head, _)| head);
+    if head.eq_ignore_ascii_case(name) {
         Some(true)
-    } else if marker == closer {
+    } else if marker.strip_prefix('/')?.eq_ignore_ascii_case(name) {
         Some(false)
     } else {
         None
@@ -3800,6 +3803,21 @@ mod tests {
     use crate::layout::Layout;
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn named_markers_require_the_exact_prefix_and_space_before_attributes() {
+        for (line, expected) in [
+            ("> [[DiV]]\n", Some(true)),
+            ("> [[DIV class]]", Some(true)),
+            ("> [[/Div]]", Some(false)),
+            ("> [[div\tclass]]", None),
+            (">  [[div]]", None),
+            ("> [[divé]]", None),
+            ("> [[/div extra]]", None),
+        ] {
+            assert_eq!(standalone_named_block_marker(line, "> ", "div"), expected);
+        }
+    }
 
     #[test]
     fn wikidot_div_prefilter_joins_closer_and_next_opener() {

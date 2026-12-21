@@ -101,32 +101,45 @@ def normalize_html(
 ) -> str:
     """Normalize non-structural harness/format differences for parity diffing."""
     s = html.replace("\r\n", "\n").strip()
-    s = BIBCITE_SEED_ID_RE.sub(r'id="bibcite-\1-ID"', s)
-    s = BIBCITE_ID_RE.sub(r'id="bibcite-\1-ID"', s)
-    s = SEED_REF_ID_RE.sub(r'\1-\2', s)
-    s = HTML_IFRAME_SLUG_RE.sub('src="/html/', s)
-    s = HTML_IFRAME_HASH_RAND_RE.sub(r'src="/html/\1-RAND"', s)
-    s = LOCAL_FILES_PAGE_SLUG_RE.sub('src="/local--files/PAGE/', s)
-    s = HEADING_TOC_ID_RE.sub(r'\1', s)
-    s = GALLERY_BOX_ID_RE.sub("gallery-box-ID", s)
-    s = CDN_JS_RE.sub(r"\1", s)
-    s = TABVIEW_ID_RE.sub('id="wiki-tabview-ID"', s)
-    s = TABVIEW_JS_SRC_RE.sub("", s)
-    s = TABVIEW_INIT_SCRIPT_RE.sub("", s)
-    s = PRINTUSER_HREF_RE.sub(r'href="\1"', s)
-    s = PRINTUSER_UID_RE.sub("WIKIDOT.page.listeners.userInfo(0)", s)
-    s = NEWPAGE_CLASS_RE.sub(r"\1", s)
-    s = TARGET_HREF_ORDER_RE.sub(r'<a href="\1" target="_blank">', s)
+    if "bibcite-" in s:
+        s = BIBCITE_SEED_ID_RE.sub(r'id="bibcite-\1-ID"', s)
+        s = BIBCITE_ID_RE.sub(r'id="bibcite-\1-ID"', s)
+    if "footnote" in s or "bibitem-" in s or "equation-" in s:
+        s = SEED_REF_ID_RE.sub(r'\1-\2', s)
+    if 'src="' in s:
+        s = HTML_IFRAME_SLUG_RE.sub('src="/html/', s)
+        s = HTML_IFRAME_HASH_RAND_RE.sub(r'src="/html/\1-RAND"', s)
+        s = LOCAL_FILES_PAGE_SLUG_RE.sub('src="/local--files/PAGE/', s)
+    if 'id="toc' in s:
+        s = HEADING_TOC_ID_RE.sub(r'\1', s)
+    if "gallery-box-" in s:
+        s = GALLERY_BOX_ID_RE.sub("gallery-box-ID", s)
+    if ".cloudfront.net/" in s:
+        s = CDN_JS_RE.sub(r"\1", s)
+    if "tabview" in s or "TabView" in s:
+        s = TABVIEW_ID_RE.sub('id="wiki-tabview-ID"', s)
+        s = TABVIEW_JS_SRC_RE.sub("", s)
+        s = TABVIEW_INIT_SCRIPT_RE.sub("", s)
+    if "/user:info/" in s:
+        s = PRINTUSER_HREF_RE.sub(r'href="\1"', s)
+    if "userInfo(" in s:
+        s = PRINTUSER_UID_RE.sub("WIKIDOT.page.listeners.userInfo(0)", s)
+    if "newpage" in s:
+        s = NEWPAGE_CLASS_RE.sub(r"\1", s)
+    if 'target="_blank"' in s:
+        s = TARGET_HREF_ORDER_RE.sub(r'<a href="\1" target="_blank">', s)
     s = s.replace("&#39;", "'")
-    s = HR_SELF_CLOSING_RE.sub("<hr>", s)
-    s = IMG_SELF_CLOSING_RE.sub(r"\1>", s)
+    if "<hr" in s:
+        s = HR_SELF_CLOSING_RE.sub("<hr>", s)
+    if "<img" in s:
+        s = IMG_SELF_CLOSING_RE.sub(r"\1>", s)
     s = INTERTAG_WHITESPACE_RE.sub("><", s)
     s = CLOSING_TAG_NEWLINE_RE.sub(r"\1", s)
     s = OPEN_TAG_NEWLINE_RE.sub(r"\1", s)
     s = s.replace("<br />\n", "<br />")
     s = BLOCK_OPEN_NEWLINE_RE.sub(r"\1", s)
     s = BLOCK_CLOSE_NEWLINE_RE.sub(r"\1", s)
-    if normalize_email_probe_counter:
+    if normalize_email_probe_counter and "wiki-email" in s:
         s = WIKI_EMAIL_PROBE_COUNTER_RE.sub("\\1#\ufffdN\ufffd\\2", s)
     return s.strip()
 
@@ -629,10 +642,11 @@ def _run_php_batch_once(
     if target_sha is not None:
         target = target_sha
     payload = "\n".join(json.dumps(_php_payload_case(c), ensure_ascii=False) for c in cases) + "\n"
+    php = ["php", "-d", "pcov.enabled=0"]
     batch_php = repo / "harness" / "batch.php"
     if _read_from_disk(repo, head, target) and batch_php.is_file():
         proc = subprocess.run(
-            ["php", str(batch_php), "render"],
+            [*php, str(batch_php), "render"],
             input=payload,
             text=True,
             capture_output=True,
@@ -651,7 +665,7 @@ def _run_php_batch_once(
             if archive.wait() != 0:
                 raise RuntimeError("git archive failed")
             proc = subprocess.run(
-                ["php", f"{tmp}/harness/batch.php", "render"],
+                [*php, f"{tmp}/harness/batch.php", "render"],
                 input=payload,
                 text=True,
                 capture_output=True,
@@ -661,7 +675,7 @@ def _run_php_batch_once(
         return _parse_php_rows(proc.stdout)
     if batch_php.is_file():
         proc = subprocess.run(
-            ["php", str(batch_php), "render"],
+            [*php, str(batch_php), "render"],
             input=payload,
             text=True,
             capture_output=True,

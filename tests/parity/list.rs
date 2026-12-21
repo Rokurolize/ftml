@@ -4736,6 +4736,21 @@ fn wikidot_email_placeholder_counter_tableadv_and_expl_lists() {
             "[[ul]]\n[[li]]x\n|| a ||[[/li]][[/ul]]\ny\nplain",
             16,
         ),
+        (
+            "fn_math_tight",
+            "lead[[footnote]]f\n\n[[ul]]\n[[li]]p\n\nq[[/li]]\n[[/ul]]\n[[math]]\ny\n[[/math]][[/footnote]]",
+            20,
+        ),
+        (
+            "anchor_nested_tbl",
+            "* h\n[[a_ href=\"#p\"]]\nmid [[a href=\"#q\"]]in[[/a]] end\n[[/a]]\n|| c ||",
+            18,
+        ),
+        (
+            "tadv_ws_both_sides",
+            "[[table]][[row]][[cell]]\n [[table]][[row]][[cell]]mid[[/cell]][[/row]][[/table]] \n [[/cell]][[/row]][[/table]]",
+            18,
+        ),
     ];
     for (id, body, expected) in cases {
         let input = format!("{body}{tail}");

@@ -179,6 +179,21 @@ class NormalizeHtmlHarnessNoiseTest(unittest.TestCase):
             {"id": "c2", "source": "[[include muse-probe-r2link-free-exists]]"}
         )
         self.assertEqual(with_inc["include_pages"], REF_INCLUDE_PAGES)
+        self.assertNotIn("page_context", plain)
+        with_page = _ftml_payload_case(
+            {"id": "c3", "source": "[[image a.png]]", "page": "wpr-p7r32-05"}
+        )
+        self.assertEqual(
+            with_page["page_context"],
+            {"site": "syntax-differential", "page": "wpr-p7r32-05"},
+        )
+        with_empty_page = _ftml_payload_case(
+            {"id": "c4", "source": "[[image a.png]]", "page": ""}
+        )
+        self.assertEqual(
+            with_empty_page["page_context"],
+            {"site": "syntax-differential", "page": ""},
+        )
 
 
 if __name__ == "__main__":

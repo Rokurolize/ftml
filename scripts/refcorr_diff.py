@@ -564,6 +564,12 @@ def _ftml_payload_case(case: dict) -> dict:
     }
     if "[[include" in source.lower():
         payload["include_pages"] = REF_INCLUDE_PAGES
+    page = case.get("page")
+    if isinstance(page, str):
+        payload["page_context"] = {
+            "site": "syntax-differential",
+            "page": page,
+        }
     return payload
 
 

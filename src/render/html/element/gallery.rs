@@ -294,6 +294,15 @@ fn render_wikidot_gallery(
     gallery: &Gallery<'_>,
     entries: &[GalleryEntry<'_>],
 ) {
+    if entries
+        .iter()
+        .any(|entry| entry.image().source().contains("flickr:"))
+    {
+        ctx.push_raw_str(
+            "<div class=\"error-block\">Error fetching flickr image (id: $s) info. The file does not exist, is private or other problem.</div>",
+        );
+        return;
+    }
     let size = match gallery_argument(gallery, "size") {
         Some("small") => "small",
         Some("medium") => "medium",
@@ -511,5 +520,40 @@ mod wave46_gallery_tests {
             "{html}"
         );
         assert!(!html.contains("class=\"with-lb\""), "{html}");
+    }
+
+    #[test]
+    fn refcorr369_gal_flickr_emits_error_block() {
+        let expected = "<div class=\"error-block\">Error fetching flickr image (id: $s) info. The file does not exist, is private or other problem.</div>";
+        assert_eq!(
+            render_wikidot(
+                "wpr-p7r32-04",
+                "[[gallery size=\"original\"]]\n: flickr:999999999999\n: flickr:notanid\n[[/gallery]]",
+            ),
+            expected,
+        );
+        assert_eq!(
+            render_wikidot(
+                "wpr-p7r32-04-mixed",
+                "[[gallery viewer=\"false\"]]\n: a.png\n: *flickr:123\n[[/gallery]]",
+            ),
+            expected,
+        );
+        assert_eq!(
+            render_wikidot(
+                "wpr-p7r32-04-http",
+                "[[gallery viewer=\"false\"]]\n: https://example.com/flickr:1\n[[/gallery]]",
+            ),
+            expected,
+        );
+        let non_flickr = render_wikidot(
+            "wpr-p7r32-04-case",
+            "[[gallery viewer=\"false\"]]\n: FLICKR:123\n[[/gallery]]",
+        );
+        assert!(non_flickr.contains("class=\"gallery-box\""), "{non_flickr}");
+        assert!(
+            !non_flickr.contains("Error fetching flickr"),
+            "{non_flickr}"
+        );
     }
 }

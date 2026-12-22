@@ -13535,6 +13535,7 @@ mod tests {
             "[[note]]body",
             "[[/[[footnote]]",
             "[[/foot[[iftags -z]][[/iftags]]note]]",
+            "\u{5b}\u{5b}/\u{65e5}]]",
         ];
         fn end_heads(source: &str) -> Vec<(usize, usize)> {
             let mut heads = Vec::new();
@@ -13694,7 +13695,13 @@ mod tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let input = (0..256)
-            .map(|index| format!("> body-{index}\n"))
+            .map(|index| {
+                if index == 255 {
+                    format!("> body-{index}")
+                } else {
+                    format!("> body-{index}\n")
+                }
+            })
             .collect::<String>();
         let tokenization = crate::tokenize(&input);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
@@ -14089,6 +14096,7 @@ mod tests {
                 Ok(("span".to_owned(), true)),
             );
         }
+        assert!(head_word_raw("\u{5b}\u{5b}", Layout::Wikidot).is_err());
     }
 
     #[test]
@@ -14505,10 +14513,6 @@ mod targeted_parser_helpers_tests {
                 let _ = parser.has_inline_quoted_unquoted_list_close();
                 let _ = parser.unquoted_list_close_ahead(&BLOCK_LI);
                 let _ = parser.quote_boundary_starts_body_end(&BLOCK_DIV);
-                let _ =
-                    parser.has_native_blockquote_body_end_with_mode(&BLOCK_DIV, 1, false);
-                let _ =
-                    parser.has_native_blockquote_body_end_with_mode(&BLOCK_DIV, 1, true);
                 let _ = parser.has_native_blockquote_body_end_tolerant(&BLOCK_DIV);
                 let _ = parser.get_head_map_with_body_start(&BLOCK_DIV, true);
                 let _ = parser.get_module_head_name_map_with_body_start_wikidot(
@@ -16161,5 +16165,2065 @@ mod targeted_parser_helpers_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod residual_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::parser::{UnquotedListKind, WikidotLiHead};
+    use crate::parsing::rule::impls::block::blocks::{
+        BLOCK_CODE, BLOCK_COLLAPSIBLE, BLOCK_DATE, BLOCK_DIV, BLOCK_FOOTNOTE,
+        BLOCK_IFTAGS, BLOCK_IMAGE, BLOCK_LI, BLOCK_MATH, BLOCK_MODULE, BLOCK_OL,
+        BLOCK_UL,
+    };
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::AcceptsPartial;
+
+    fn page_settings(layout: Layout) -> (PageInfo<'static>, WikitextSettings) {
+        (
+            PageInfo::dummy(),
+            WikitextSettings::from_mode(WikitextMode::Page, layout),
+        )
+    }
+
+    fn tok(
+        token: Token,
+        slice: &'static str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'static> {
+        ExtractedToken { token, slice, span }
+    }
+
+    #[test]
+    fn residual_direct_guards_and_attribute_helpers() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let base = crate::tokenize("x");
+        let synthetic =
+            base.with_tokens(vec![tok(Token::LeftBlock, "\u{5b}\u{5b}", 1..2)]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        assert!(!wikidot_head_at_user(&parser));
+
+        let base = crate::tokenize("\u{5b}\u{5b}/a]]");
+        let mut tokens = base.tokens().to_vec();
+        let last = tokens.last_mut().expect("input end");
+        last.span = 0..0;
+        let synthetic = base.with_tokens(tokens);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        parser.step().expect("left block end");
+        assert_eq!(
+            try_consume_wikidot_earlier_construct(&mut parser, false, false).ok(),
+            Some(false),
+        );
+
+        let mut output = String::new();
+        push_wikidot_attribute_plain(&mut output, "abcdef", 0..6, &[2..3, 4..5, 8..9]);
+        assert_eq!(output, "abdf");
+        let mut output = String::new();
+        push_wikidot_attribute_plain(&mut output, "abcdef", 0..6, &[0..2, 1..4]);
+        assert_eq!(output, "ef");
+
+        let counts = [(1usize, true, ParagraphSplitKind::Paragraph)];
+        let mut segments = vec![Vec::new()];
+        let mut empty_safe: Vec<bool> = Vec::new();
+        distribute_paragraph_split(
+            &mut segments,
+            Some(&mut empty_safe),
+            None,
+            Vec::new(),
+            &counts,
+        );
+        assert_eq!(segments.len(), 1);
+
+        let base = crate::tokenize("[!--");
+        let synthetic = base.with_tokens(vec![tok(Token::LeftComment, "[!--", 0..4)]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        assert_eq!(
+            parser.take_wikidot_crossed_tail_sentinel("x").ok(),
+            Some(false),
+        );
+
+        let base = crate::tokenize("\u{000b} x");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::DiscardedControl {
+            parser.step().expect("control token");
+        }
+        assert_eq!(parser.skip_head_discarded_controls().ok(), Some(()));
+        assert_eq!(parser.current().token, Token::Identifier);
+
+        let (_, wikijump) = page_settings(Layout::Wikijump);
+        let base = crate::tokenize("\u{5b}\u{5b}\u{5b}!--");
+        let synthetic = base.with_tokens(vec![
+            tok(Token::LeftBlock, "\u{5b}\u{5b}", 0..2),
+            tok(Token::LeftComment, "[!--", 2..6),
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &wikijump);
+        parser.step().expect("left block");
+        parser
+            .get_optional_token(Token::LeftBlock)
+            .expect("second block");
+        assert!(
+            parser
+                .get_head_word(ParseErrorKind::BlockMissingName)
+                .is_err()
+        );
+
+        let source =
+            "\u{5b}\u{5b}foot\u{5b}\u{5b}iftags -zzz]]a b\u{5b}\u{5b}/iftags]]note]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        parser.set_block(&BLOCK_DATE);
+        parser.step().expect("left block");
+        parser
+            .get_optional_token(Token::LeftBlock)
+            .expect("block marker");
+        parser.get_optional_space().expect("space");
+        assert_eq!(
+            parser
+                .get_head_word(ParseErrorKind::BlockMissingName)
+                .map(|(name, _)| name.into_owned())
+                .ok(),
+            Some("foota".to_owned()),
+        );
+
+        let base = crate::tokenize("\u{5b}\u{5b}/div]]");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("end token");
+        }
+        assert!(parser.get_wikidot_fused_end_block(&BLOCK_DIV).is_err());
+    }
+
+    #[test]
+    fn residual_verify_end_block_edges() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let base = crate::tokenize("= \u{5b}\u{5b}/div]] \n");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Equals {
+            parser.step().expect("equals");
+        }
+        assert!(
+            parser
+                .verify_end_block(true, &BLOCK_DIV, false, false)
+                .is_some()
+        );
+
+        let base = crate::tokenize("\u{5b}\u{5b}/iftags_]]");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("end token");
+        }
+        parser.set_discarding_hidden_body(true);
+        assert!(
+            parser
+                .verify_end_block(true, &BLOCK_IFTAGS, false, false)
+                .is_none()
+        );
+
+        let base = crate::tokenize("\u{5b}\u{5b}/=]]x");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("end token");
+        }
+        parser.enter_wikidot_center_body();
+        parser.install_quote_body_cursor_at_current_line(1);
+        assert!(
+            parser
+                .verify_end_block(true, &BLOCK_COLLAPSIBLE, true, false)
+                .is_none()
+        );
+
+        let base = crate::tokenize("\u{5b}\u{5b}/ footnote]]");
+        let tokens: Vec<ExtractedToken<'_>> = base
+            .tokens()
+            .iter()
+            .filter(|token| token.token != Token::Whitespace)
+            .cloned()
+            .collect();
+        let synthetic = base.with_tokens(tokens);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("end token");
+        }
+        assert!(
+            parser
+                .verify_end_block(true, &BLOCK_FOOTNOTE, false, false)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn residual_truncated_scan_errors() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let sources = [
+            "> a\n> \u{5b}\u{5b}/ul]]\n",
+            "> \u{5b}\u{5b}li]]\n> x\n> \u{5b}\u{5b}/li]]\n> \u{5b}\u{5b}/ul]]\n",
+            "x\n\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n",
+            "> \u{5b}\u{5b}/li]]\n> \u{5b}\u{5b}/ul]]\n",
+            "\u{5b}\u{5b}li]]\n> * a\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n",
+            "> * \u{5b}\u{5b}/center]]\n> \u{5b}\u{5b}/li]]\n",
+            "> \u{5b}\u{5b}iftags -x]]\n> x\n> \u{5b}\u{5b}/iftags]]\n",
+            "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]x\n\u{5b}\u{5b}/ul]]\n",
+        ];
+        let rules = [
+            &BLOCK_DIV,
+            &BLOCK_LI,
+            &BLOCK_UL,
+            &BLOCK_IFTAGS,
+            &BLOCK_COLLAPSIBLE,
+        ];
+        for source in sources {
+            let original = crate::tokenize(source);
+            for cut in 1..original.tokens().len() {
+                let tokens = original.tokens()[..cut].to_vec();
+                let truncated = original.with_tokens(tokens);
+                let base = Parser::new(&truncated, &page_info, &settings);
+                for index in 1..truncated.tokens().len() {
+                    let mut parser = base.clone();
+                    parser.step_n(index).expect("index exists");
+                    let before = parser.current().span.start;
+                    let scan = parser.clone();
+                    scan.record_wikidot_yield_orphan_closes(1, 1);
+                    scan.compute_wikidot_li_pairing();
+                    scan.compute_wikidot_li_cross_scan();
+                    let _ = scan.wikidot_li_close_before_floor(1, 0);
+                    let _ = scan.wikidot_li_blank_is_trailing(&BLOCK_LI);
+                    let mut quote = parser.clone();
+                    quote.set_native_blockquote_depth(Some(1));
+                    quote.install_quote_body_cursor(1);
+                    for rule in rules {
+                        let _ = quote.has_surplus_quote_list_close(rule, 1);
+                        let _ = quote.has_shallower_quote_list_close(rule, 1);
+                        let _ = quote.has_shallower_quote_li_close(1);
+                        let _ = quote.has_shallower_quote_text_line(rule, 1);
+                        let _ = quote.has_deeper_blank_row_before_content(rule, 1);
+                        let _ = quote.has_shallower_quote_evaporation(rule, 1);
+                        let _ = quote.evaporation_blank_prefix_armed(rule, 1);
+                        let _ = quote.shallower_text_list_close_ahead(rule);
+                        let _ = quote.shallower_text_list_close_depth_ahead(rule);
+                        let _ = quote.evaporation_list_close_ahead_depth(rule);
+                        let _ = quote.has_li_close_before_list_close(1);
+                        let _ = quote.shallower_li_quoted_list_close_ahead(rule);
+                        let _ = quote.has_inline_quoted_unquoted_list_close();
+                        let _ = quote.quotes_then_block_end(rule);
+                        let _ = quote.headless_unquoted_close_region(rule);
+                        let _ = quote.headless_depth0_close_follower(rule);
+                        let _ = quote.shallower_text_region_has_quoted_list_close(
+                            rule, 1, &parser, false,
+                        );
+                        let _ = quote.shallower_text_region_list_close_depth(
+                            rule, 1, &parser, false,
+                        );
+                        let _ = Parser::<'_, '_>::scan_unquoted_close_shallow_lines(
+                            &parser, false,
+                        );
+                        let _ = Parser::<'_, '_>::unquoted_merge_follow_decision(
+                            &parser, false,
+                        );
+                        let _ = Parser::<'_, '_>::unquoted_merge_follow_decision(
+                            &parser, true,
+                        );
+                        let _ = Parser::<'_, '_>::unquoted_list_close_ahead_after_head(
+                            &parser,
+                        );
+                        let mut hoist = parser.clone();
+                        let _ = hoist.hoist_unquoted_close_shallow_text(rule);
+                    }
+                    let _ = Parser::<'_, '_>::line_contains_li_head(&parser);
+                    let _ = Parser::<'_, '_>::row_has_block_marker(&parser);
+                    let mut surplus = parser.clone();
+                    surplus.set_native_blockquote_depth(Some(1));
+                    let mut segment = Vec::new();
+                    surplus.extend_noblank_ulc_surplus(&mut segment, false);
+                    surplus.extend_noblank_ulc_surplus(&mut segment, true);
+                    let _ = parser.tab_structure_follows_blank();
+                    assert_eq!(parser.current().span.start, before);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn residual_truncated_synthetic_predicates() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let base = crate::tokenize("x");
+        for token in [
+            tok(Token::LeftBlock, "\u{5b}\u{5b}", 0..2),
+            tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 0..3),
+            tok(Token::Identifier, "x", 0..1),
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::Whitespace, " ", 0..1),
+            tok(Token::Quote, ">", 0..1),
+        ] {
+            let synthetic = base.with_tokens(vec![token]);
+            let parser = Parser::new(&synthetic, &page_info, &settings);
+            parser.record_wikidot_yield_orphan_closes(1, 1);
+            parser.compute_wikidot_li_pairing();
+            parser.compute_wikidot_li_cross_scan();
+            let _ = parser.wikidot_li_close_before_floor(1, 0);
+            let _ = parser.wikidot_li_blank_is_trailing(&BLOCK_LI);
+            let mut partial = parser.clone();
+            partial.set_accepts_partial(AcceptsPartial::ListItem);
+            let _ = partial.terminate_at_wikidot_list_close(&BLOCK_DIV, false);
+            let _ = parser.has_native_blockquote_body_end_with_mode(&BLOCK_DIV, 1, true);
+            let _ = parser.wikidot_head_space_region(0, false);
+            let _ = parser.wikidot_head_region_is_empty(0);
+            let mut quote = parser.clone();
+            quote.install_quote_body_cursor_with_literal_residuals(1);
+            let _ = quote.quotes_then_block_end(&BLOCK_LI);
+        }
+
+        let base = crate::tokenize("x");
+        let synthetic = base.with_tokens(vec![
+            tok(Token::Quote, ">", 0..1),
+            tok(Token::Whitespace, " ", 1..2),
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        let mut segments = Vec::new();
+        parser.set_native_blockquote_depth(Some(1));
+        parser.extend_noblank_ulc_surplus(&mut segments, false);
+        let original = crate::tokenize("x");
+        let synthetic = original.with_tokens(vec![
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 0..3),
+        ]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        assert!(!parser.wikidot_nested_list_opener_ahead());
+
+        let synthetic = base.with_tokens(vec![tok(Token::Quote, ">", 0..1)]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        parser.set_native_blockquote_depth(Some(1));
+        for inline in [false, true] {
+            assert!(
+                !parser.has_native_blockquote_body_end_with_mode(&BLOCK_DIV, 2, inline,)
+            );
+        }
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        assert!(!parser.wikidot_nested_list_opener_ahead());
+    }
+
+    #[test]
+    fn residual_li_disposition_and_tail_helpers() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let base = crate::tokenize("x");
+        let parser = Parser::new(&base, &page_info, &settings);
+
+        parser.set_wikidot_li_stream(
+            vec![
+                WikidotLiHead { pos: 10, depth: 1 },
+                WikidotLiHead { pos: 40, depth: 2 },
+            ],
+            vec![
+                crate::parsing::parser::WikidotLiClose {
+                    pos: 20,
+                    depth: 1,
+                    paired: Some(99),
+                    prev_paired: None,
+                },
+                crate::parsing::parser::WikidotLiClose {
+                    pos: 30,
+                    depth: 2,
+                    paired: Some(40),
+                    prev_paired: None,
+                },
+            ],
+        );
+        assert_eq!(
+            parser.wikidot_li_close_disposition_for_item(10, 20),
+            WikidotLiCloseDisposition::End,
+        );
+        parser.push_wikidot_li_collect(Some(10));
+        assert_eq!(
+            parser.wikidot_li_close_disposition_for_item(10, 30),
+            WikidotLiCloseDisposition::Literal,
+        );
+        parser.pop_wikidot_li_collect();
+
+        let source = "   \u{5b}\u{5b}/li]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("li close");
+        }
+        parser.set_wikidot_li_stream(
+            vec![
+                WikidotLiHead { pos: 5, depth: 1 },
+                WikidotLiHead { pos: 10, depth: 2 },
+            ],
+            vec![crate::parsing::parser::WikidotLiClose {
+                pos: parser.current().span.start,
+                depth: 2,
+                paired: Some(5),
+                prev_paired: None,
+            }],
+        );
+        parser.push_wikidot_li_collect(Some(10));
+        assert_eq!(
+            parser.wikidot_li_close_disposition_for_item(10, parser.current().span.start),
+            WikidotLiCloseDisposition::Silent,
+        );
+
+        let source = "   \u{5b}\u{5b}/li]]x";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("li close");
+        }
+        parser.set_wikidot_li_stream(
+            vec![
+                WikidotLiHead { pos: 10, depth: 1 },
+                WikidotLiHead { pos: 31, depth: 2 },
+            ],
+            vec![crate::parsing::parser::WikidotLiClose {
+                pos: parser.current().span.start,
+                depth: 2,
+                paired: Some(31),
+                prev_paired: None,
+            }],
+        );
+        parser.push_wikidot_li_collect(Some(10));
+        assert_eq!(
+            parser.wikidot_li_close_disposition_for_item(10, parser.current().span.start),
+            WikidotLiCloseDisposition::Literal,
+        );
+        parser.pop_wikidot_li_collect();
+
+        let base = crate::tokenize("prev\n> \u{5b}\u{5b}/ul]]");
+        let parser = Parser::new(&base, &page_info, &settings);
+        let close = "prev\n> \u{5b}\u{5b}/ul]]"
+            .find("\u{5b}\u{5b}/ul]]")
+            .expect("closer");
+        assert!(parser.wikidot_tail_join_line(close).is_some());
+        assert!(!parser.wikidot_tail_own_line_is(5, 1, "div"));
+        let base = crate::tokenize("> previous\n\u{5b}\u{5b}/ul]]");
+        let parser = Parser::new(&base, &page_info, &settings);
+        let close = "> previous\n\u{5b}\u{5b}/ul]]"
+            .find("\u{5b}\u{5b}/ul]]")
+            .expect("closer");
+        assert!(parser.wikidot_tail_join_line(close).is_some());
+
+        let base = crate::tokenize("x\r\n");
+        let synthetic = base.with_tokens(vec![tok(Token::LineBreak, "\r\n", 1..3)]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        assert!(!parser.wikidot_current_break_spans_blank());
+        let base = crate::tokenize("x\rx");
+        let synthetic = base.with_tokens(vec![tok(Token::LineBreak, "\r", 1..2)]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        assert!(!parser.wikidot_current_break_spans_blank());
+        let synthetic = base.with_tokens(vec![tok(Token::LineBreak, "rx", 1..3)]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        assert!(!parser.wikidot_current_break_spans_blank());
+
+        let (_, wikijump) = page_settings(Layout::Wikijump);
+        let base = crate::tokenize("x");
+        let mut parser = Parser::new(&base, &page_info, &wikijump);
+        parser.step().expect("x");
+        parser.set_wikidot_li_stream(Vec::new(), Vec::new());
+        assert_eq!(
+            parser
+                .get_module_head_name_map_with_body_start_wikidot(&BLOCK_MODULE, false,)
+                .err()
+                .map(|error| error.kind()),
+            Some(ParseErrorKind::BlockMissingName),
+        );
+    }
+
+    #[test]
+    fn residual_stash_chrome_and_break_helpers() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let base = crate::tokenize("xxxxxxxxxxxxxxxxxxxx");
+        let synthetic = base.with_tokens(vec![
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::Whitespace, " ", 1..2),
+            tok(Token::LineBreak, "\n", 2..3),
+            tok(Token::ParagraphBreak, "\n\n", 3..5),
+            tok(Token::LeftMath, "\u{5b}\u{5b}$", 5..8),
+        ]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        assert_eq!(
+            parser.wikidot_stash_follower_chrome(),
+            WikidotStashFollowerChrome::Drop,
+        );
+
+        let synthetic = base.with_tokens(vec![
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::LeftBlock, "\u{5b}\u{5b}", 1..3),
+            tok(Token::Whitespace, " ", 3..4),
+            tok(Token::Identifier, "div", 4..7),
+            tok(Token::RightBlock, "]]", 7..9),
+            tok(Token::LineBreak, "\n", 9..10),
+        ]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        assert_eq!(
+            parser.wikidot_stash_follower_chrome(),
+            WikidotStashFollowerChrome::KeepClosed,
+        );
+
+        let synthetic = base.with_tokens(vec![
+            tok(Token::ParagraphBreak, "\n\n", 0..2),
+            tok(Token::Whitespace, " ", 2..3),
+            tok(Token::ParagraphBreak, "\n\n", 3..5),
+            tok(Token::LeftBlock, "\u{5b}\u{5b}", 5..7),
+        ]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        assert!(parser.wikidot_next_skipping_blanks_is_block());
+
+        let synthetic = base.with_tokens(vec![
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::Whitespace, " ", 1..2),
+            tok(Token::LineBreak, "\n", 2..3),
+        ]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        assert!(!parser.wikidot_next_line_has_content_skipping_blanks());
+        assert!(!Parser::wikidot_post_list_quote_head_is_leaf(
+            std::iter::empty()
+        ));
+
+        let base = crate::tokenize("x");
+        let synthetic = base.with_tokens(vec![
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::ParagraphBreak, "\n\n", 1..3),
+            tok(Token::Identifier, "y", 3..4),
+        ]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        assert!(!parser.wikidot_next_line_opens_list_break_block());
+        assert_eq!(
+            parser.wikidot_stash_follower_chrome(),
+            WikidotStashFollowerChrome::Drop
+        );
+    }
+
+    #[test]
+    fn residual_math_module_and_quote_body_paths() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let source = "x\u{5b}\u{5b}math]]\na\n\u{5b}\u{5b}math]]\nb\n\u{5b}\u{5b}/math]]\n\u{5b}\u{5b}/math]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        parser.set_block(&BLOCK_MATH);
+        while parser.current().token != Token::Identifier || parser.current().slice != "a"
+        {
+            parser.step().expect("math body");
+        }
+        assert!(parser.get_body_generic(&BLOCK_MATH, |_| Ok(())).is_ok());
+
+        let source = "\u{5b}\u{5b}module foo]]\n> \u{5b}\u{5b}/module]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("module body break");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        assert!(
+            parser
+                .get_wikidot_module_optional_body(&BLOCK_MODULE)
+                .is_ok()
+        );
+
+        let source = "\u{5b}\u{5b}module foo]]\nbody\u{5b}\u{5b}/module]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("module body break");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        let _ = parser.get_wikidot_module_optional_body(&BLOCK_MODULE);
+
+        let source = "\u{5b}\u{5b}module foo]]\nbody\u{5b}\u{5b}/module]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Identifier
+            || parser.current().slice != "body"
+        {
+            parser.step().expect("module body");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        let _ = parser.get_wikidot_module_optional_body(&BLOCK_MODULE);
+
+        let source = "> body \u{5b}\u{5b}/module]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Quote {
+            parser.step().expect("quote");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        parser.install_quote_body_cursor(1);
+        assert!(parser.get_body_text(&BLOCK_MODULE).is_ok());
+
+        let source = "\u{5b}\u{5b}code]]x\\\n\u{5b}\u{5b}/code]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Identifier || parser.current().slice != "x"
+        {
+            parser.step().expect("code body");
+        }
+        assert!(
+            parser
+                .get_body_text_after_skipping_end_blocks(&BLOCK_CODE, 0)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn residual_iftags_segment_paths_and_quote_gates() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let sources = [
+            "plain\n* a",
+            "\n* a",
+            "* \u{5b}\u{5b}iftags -x]]a\u{5b}\u{5b}/iftags]]\n",
+            "* a\\\nb",
+            "* \u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]\n* b\n",
+            "> \u{5b}\u{5b}iftags -x]]\n> a\n> b\n> \u{5b}\u{5b}/iftags]]\n",
+            "\u{5b}\u{5b}div]]\n\n\u{5b}\u{5b}/div]]",
+            "\n\u{5b}\u{5b}/div]]",
+        ];
+        let rules = [&BLOCK_IFTAGS, &BLOCK_LI, &BLOCK_UL, &BLOCK_DIV];
+        for source in sources {
+            let base = crate::tokenize(source);
+            for index in 1..base.tokens().len() {
+                for rule in rules {
+                    let mut parser = Parser::new(&base, &page_info, &settings);
+                    parser.step_n(index).expect("index exists");
+                    parser.set_gate_items_allowed(true);
+                    parser.set_in_wikidot_single_line_content(true);
+                    parser.set_in_wikidot_definition_list_line(true);
+                    let _ = parser.get_body_element_segments_iftags(rule);
+                    let mut parser = Parser::new(&base, &page_info, &settings);
+                    parser.step_n(index).expect("index exists");
+                    parser.install_quote_body_cursor(1);
+                    let _ = parser.get_body_element_segments_iftags(rule);
+                    let mut parser = Parser::new(&base, &page_info, &settings);
+                    parser.step_n(index).expect("index exists");
+                    parser.set_discarding_hidden_body(true);
+                    parser.push_hidden_body_boundary(&["iftags"], true);
+                    parser.push_hidden_body_boundary(&["div"], true);
+                    let _ = parser.get_body_element_segments_iftags(rule);
+                    let mut parser = Parser::new(&base, &page_info, &settings);
+                    parser.step_n(index).expect("index exists");
+                    parser.set_native_blockquote_depth(Some(1));
+                    parser.install_quote_body_cursor_with_literal_residuals(1);
+                    let _ = parser.get_body_element_segments_iftags_in_quote(rule, 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn residual_head_and_field_map_paths() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let head_sources = [
+            " div]]]]",
+            " div]] ]]\n",
+            " collapsible \u{5b}\u{5b}size 50%\u{5b}\u{5b}/size]]\n",
+            " collapsible \u{5b}\u{5b}size 50%]]]x\u{5b}\u{5b}/collapsible]]",
+            " \u{5b}\u{5b}collapsible \u{5b}\u{5b}footnote x\u{5b}\u{5b}/footnote]]\n",
+            " \u{5b}\u{5b}iftags -x]]x\u{5b}\u{5b}/iftags]]",
+            " \u{5b}\u{5b}footnote x\u{5b}\u{5b}/footnote]]",
+            " \u{5b}\u{5b}user x]]",
+            " \u{5b}\u{5b}image x]]",
+        ];
+        let rules = [
+            &BLOCK_DIV,
+            &BLOCK_COLLAPSIBLE,
+            &BLOCK_CODE,
+            &BLOCK_MODULE,
+            &BLOCK_IFTAGS,
+        ];
+        for source in head_sources {
+            let base = crate::tokenize(source);
+            for index in 1..base.tokens().len() {
+                for rule in rules {
+                    for same_line in [false, true] {
+                        let mut parser = Parser::new(&base, &page_info, &settings);
+                        parser.step_n(index).expect("index exists");
+                        let _ = parser.get_head_map_with_body_start_wikidot_custom(
+                            rule,
+                            true,
+                            parse_wikidot_attribute_field,
+                            same_line,
+                        );
+                    }
+                }
+            }
+        }
+
+        let base = crate::tokenize("\u{5b}\u{5b}code]]");
+        let tokens: Vec<ExtractedToken<'_>> = base
+            .tokens()
+            .iter()
+            .map(|token| {
+                if token.token == Token::RightBlock {
+                    tok(
+                        Token::RightBracket,
+                        "]",
+                        token.span.start..token.span.start + 1,
+                    )
+                } else {
+                    token.clone()
+                }
+            })
+            .collect();
+        let synthetic = base.with_tokens(tokens);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        while parser.current().token != Token::Identifier {
+            parser.step().expect("code head");
+        }
+        let _ = parser.get_head_map_with_body_start_wikidot_custom(
+            &BLOCK_CODE,
+            true,
+            parse_wikidot_attribute_field,
+            false,
+        );
+
+        let base = crate::tokenize("\u{5b}\u{5b}div [!--");
+        let synthetic = base.with_tokens(vec![tok(Token::LeftComment, "[!--", 6..10)]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = parser.get_head_map_with_body_start(&BLOCK_DIV, true);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = parser.get_head_field_map(&BLOCK_DIV, true);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = parser.get_head_field_map_wikidot(&BLOCK_IMAGE, true);
+
+        let base = crate::tokenize("\u{5b}\u{5b}div [!--c--] x]]");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftComment {
+            parser.step().expect("comment");
+        }
+        let _ = parser.get_head_field_map(&BLOCK_DIV, true);
+
+        let base = crate::tokenize("\u{5b}\u{5b}module\u{000b}foo]]");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::DiscardedControl {
+            parser.step().expect("control");
+        }
+        let _ =
+            parser.get_module_head_name_map_with_body_start_wikidot(&BLOCK_MODULE, true);
+
+        let base = crate::tokenize("\u{5b}\u{5b}image\u{000b} x]]");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::DiscardedControl {
+            parser.step().expect("control");
+        }
+        let _ = parser.get_head_field_map_wikidot(&BLOCK_IMAGE, true);
+
+        let base = crate::tokenize("\u{5b}\u{5b}image [!--x\u{5b}\u{5b} ]]");
+        let synthetic = base.with_tokens(vec![
+            tok(Token::LeftComment, "[!--", 8..12),
+            tok(Token::Identifier, "x", 12..13),
+            tok(Token::Identifier, "\u{5b}\u{5b}", 13..15),
+            tok(Token::Whitespace, " ", 15..16),
+            tok(Token::RightBlock, "]]", 16..18),
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = parser.get_head_field_map_wikidot(&BLOCK_IMAGE, true);
+
+        let base = crate::tokenize("x]]");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        parser.step().expect("x");
+        let _ = parser.get_gate_head_with_body_start(
+            &BLOCK_IFTAGS,
+            true,
+            true,
+            |_, _| Ok(()),
+        );
+
+        let base = crate::tokenize("   ");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Whitespace {
+            parser.step().expect("whitespace");
+        }
+        let _ = parser.wikidot_head_space_region(0, false);
+        let _ = parser.wikidot_head_region_is_empty(0);
+        let source = "\u{5b}\u{5b}div [!--x]]";
+        let base = crate::tokenize(source);
+        let synthetic = base.with_tokens(vec![tok(Token::RightBlock, "]]", 11..13)]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        assert!(matches!(
+            parser.wikidot_head_space_region(0, false),
+            WikidotHeadSpaceRegion::Other
+        ));
+        assert_eq!(parser.wikidot_head_region_is_empty(0), None);
+
+        let base = crate::tokenize("\u{5b}\u{5b}div [!--");
+        let synthetic = base.with_tokens(vec![tok(Token::LeftComment, "[!--", 6..10)]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = parser.wikidot_head_space_region(0, false);
+        let _ = parser.wikidot_head_region_is_empty(0);
+    }
+
+    #[test]
+    fn residual_consume_body_paths() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let source = "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}/ul]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("line break");
+        }
+        let close_span = source.find("\u{5b}\u{5b}/ul]]").expect("close span");
+        parser.set_wikidot_pending_unquoted_evaporation_close(Some(
+            crate::parsing::parser::UnquotedCloseAftermath::HeadlessHoisted {
+                list: UnquotedListKind::Ul,
+                close_span,
+            },
+        ));
+        parser.install_quote_body_cursor_with_literal_residuals(1);
+        let _ = parser.consume_body_no_paragraphs(&BLOCK_UL, false, false, |_| {});
+        assert!(parser.current().span.start <= source.len());
+
+        let source = ">> \u{5b}\u{5b}/li]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Quote {
+            parser.step().expect("quote");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        parser.install_quote_body_cursor_with_literal_residuals(1);
+        let _ = parser.consume_body_no_paragraphs(&BLOCK_LI, false, false, |_| {});
+
+        let source = "\u{5b}\u{5b}div]]\u{5b}\u{5b}/bibliography]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("closer");
+        }
+        parser.enter_wikidot_bibliography_body();
+        let _ = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
+
+        let source = "x\u{5b}\u{5b}/div]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Identifier {
+            parser.step().expect("x");
+        }
+        parser.set_wikidot_iftags_body_end(Some(0));
+        let _ = parser.consume_wikidot_li_body_segments(&BLOCK_IFTAGS, None);
+
+        let source = "\u{5b}\u{5b}li]]\n\u{5b}\u{5b}/li]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::ParagraphBreak
+            && parser.current().token != Token::LineBreak
+        {
+            parser.step().expect("break");
+        }
+        parser.enter_wikidot_span_body(false);
+        let _ = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
+
+        let source = "\u{5b}\u{5b}li]]\ntext\n\u{5b}\u{5b}/li]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("line break");
+        }
+        parser.enter_wikidot_span_body(false);
+        let tokens = base.tokens().to_vec();
+        let synthetic = base.with_tokens(tokens);
+        let mut span_parser = Parser::new(&synthetic, &page_info, &settings);
+        while span_parser.current().token != Token::LineBreak {
+            span_parser.step().expect("line break");
+        }
+        let move_span = span_parser.current().span.clone();
+        let synthetic = base.with_tokens(vec![ExtractedToken {
+            token: Token::ParagraphBreak,
+            slice: "\r\nx",
+            span: move_span,
+        }]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        parser.enter_wikidot_span_body(false);
+        let _ = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
+
+        let source = "x";
+        let base = crate::tokenize(source);
+        let synthetic = base.with_tokens(vec![
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::Whitespace, " ", 1..2),
+        ]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        assert!(!parser.wikidot_li_blank_is_trailing(&BLOCK_LI));
+        let synthetic = base.with_tokens(vec![tok(Token::LineBreak, "\n", 0..1)]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        assert!(!parser.wikidot_li_blank_is_trailing(&BLOCK_LI));
+
+        let base = crate::tokenize("x");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        assert!(
+            parser
+                .discard_body_elements_with_context_policy(
+                    &BLOCK_DIV,
+                    BlockBodyStart::NextPhysicalLine,
+                    false,
+                )
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn residual_discard_and_inline_body_helpers() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let source = "\u{5b}\u{5b}div]]x";
+        let base = crate::tokenize(source);
+        let synthetic = base.with_tokens(vec![
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 1..4),
+        ]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        assert!(!parser.inline_body_same_name_may_form(&BLOCK_DIV, "div"));
+
+        let source = "> x\n> \u{5b}\u{5b}/div]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Quote {
+            parser.step().expect("quote");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        let _ = parser.discard_body_elements_with_literal_quote_context(
+            &BLOCK_DIV,
+            BlockBodyStart::NextPhysicalLine,
+        );
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Quote {
+            parser.step().expect("quote");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        let _ = parser.discard_body_elements_with_context_policy(
+            &BLOCK_DIV,
+            BlockBodyStart::NextPhysicalLine,
+            false,
+        );
+
+        let (_, wikijump) = page_settings(Layout::Wikijump);
+        let source = "\u{5b}\u{5b}div]]\nx\n\u{5b}\u{5b}/div]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &wikijump);
+        let _ = parser.get_body_element_segments(&BLOCK_DIV);
+        let source = "plain";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Identifier
+            || parser.current().slice != "plain"
+        {
+            parser.step().expect("plain");
+        }
+        parser.install_quote_body_cursor(1);
+        assert_eq!(
+            parser.prepare_quote_body_line().ok(),
+            Some(QuoteBodyLineStatus::Boundary),
+        );
+        let _ = Parser::<'_, '_>::unquoted_merge_follow_decision(&parser, false);
+    }
+
+    #[test]
+    fn residual_second_wave_li_cross_and_math() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let cross_sources = [
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}li]]x\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}div]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/div]] \u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}li]]x\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}footnote]]\nx\n\u{5b}\u{5b}/footnote]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}li]]x\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ol]]\n",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}li]]x\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]\u{5b}\u{5b}div]]x\u{5b}\u{5b}/li]]\u{5b}\u{5b}/div]]\u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]\u{5b}\u{5b}div]]x\u{5b}\u{5b}/li]]\u{5b}\u{5b}/div]]",
+        ];
+        for source in cross_sources {
+            let original = crate::tokenize(source);
+            for cut in 1..=original.tokens().len() {
+                let tokens = original.tokens()[..cut].to_vec();
+                let truncated = original.with_tokens(tokens);
+                let base = Parser::new(&truncated, &page_info, &settings);
+                for index in 1..truncated.tokens().len() {
+                    let mut parser = base.clone();
+                    parser.step_n(index).expect("index exists");
+                    parser.compute_wikidot_li_cross_scan();
+                    parser.compute_wikidot_li_pairing();
+                    let _ = parser.wikidot_nested_list_opener_ahead();
+                }
+            }
+        }
+        let base = crate::tokenize("[!--");
+        let synthetic = base.with_tokens(vec![
+            tok(Token::LeftComment, "[!--", 0..4),
+            tok(Token::InputEnd, "", 4..4),
+        ]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        parser.compute_wikidot_li_cross_scan();
+        let source = "\u{5b}\u{5b}li]]\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\n\u{5b}\u{5b}div]]y\u{5b}\u{5b}/div]]\u{5b}\u{5b}/li]]";
+        let base = crate::tokenize(source);
+        let body_pos = source.find("\u{5b}\u{5b}ul]]").expect("nested list");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().span.start < body_pos {
+            parser.step().expect("body start");
+        }
+        let _ = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
+        let source = "> \u{5b}\u{5b}/li]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Quote {
+            parser.step().expect("quote");
+        }
+        parser.install_quote_body_cursor_with_literal_residuals(1);
+        let result = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
+        assert!(result.is_ok());
+        let source = "\u{5b}\u{5b}/li]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("li close");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        parser.install_quote_body_cursor_with_literal_residuals(1);
+        let result = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
+        assert!(result.is_ok());
+        let source = "x\r\nx";
+        let base = crate::tokenize(source);
+        let synthetic = base.with_tokens(vec![
+            tok(Token::ParagraphBreak, "x\r\n", 0..3),
+            tok(Token::InputEnd, "", 4..4),
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        parser.enter_wikidot_span_body(false);
+        let _ = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
+        let source = "[!-- \u{5b}\u{5b}/x";
+        let base = crate::tokenize(source);
+        let synthetic = base.with_tokens(vec![
+            tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 5..8),
+            tok(Token::Identifier, "x", 8..9),
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        parser.set_discarding_hidden_body(true);
+        parser.set_wikidot_iftags_body_end(Some(5));
+        let _ = parser.consume_wikidot_li_body_segments(&BLOCK_DIV, None);
+        let source = "x\u{5b}\u{5b}math]]\na\n\u{5b}\u{5b}math]]\nb\n\u{5b}\u{5b}/math]]\n\u{5b}\u{5b}/math]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        parser.set_block(&BLOCK_MATH);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("math head break");
+        }
+        assert!(parser.get_body_generic(&BLOCK_MATH, |_| Ok(())).is_ok());
+        for source in [
+            "\u{5b}\u{5b}math]]\u{5b}\u{5b} ]]x\n\u{5b}\u{5b}/math]]",
+            "\u{5b}\u{5b}math]]\u{5b}\u{5b}iftags -x]]visible\u{5b}\u{5b}/iftags]]\n\u{5b}\u{5b}/math]]",
+            "\u{5b}\u{5b}math]]\u{5b}\u{5b}iftags]]x\n\u{5b}\u{5b}/math]]",
+            "\u{5b}\u{5b}math]]\u{5b}\u{5b}iftags +x]]h\u{5b}\u{5b}/iftags]]x\n\u{5b}\u{5b}/math]]",
+            "\u{5b}\u{5b}math]]\u{5b}\u{5b}div]]x\n\u{5b}\u{5b}/math]]",
+        ] {
+            let base = crate::tokenize(source);
+            for index in 1..base.tokens().len() {
+                let mut parser = Parser::new(&base, &page_info, &settings);
+                parser.step_n(index).expect("math token");
+                let _ = parser.get_math_body_text(&BLOCK_MATH);
+            }
+        }
+        let source = "\u{5b}\u{5b}math]]\u{5b}\u{5b}div]]x\n\u{5b}\u{5b}/math]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        parser.set_in_wikidot_iftags_span(true);
+        parser.set_wikidot_iftags_body_end(Some(usize::MAX));
+        let _ = parser.get_math_body_text(&BLOCK_MATH);
+
+        let source = "\u{5b}\u{5b}module foo]]\nx\u{5b}\u{5b}/]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Identifier || parser.current().slice != "x"
+        {
+            parser.step().expect("module body");
+        }
+        assert_eq!(
+            parser
+                .consume_wikidot_module_same_line_close(&BLOCK_MODULE)
+                .ok(),
+            Some(false),
+        );
+        let source = "> body \u{5b}\u{5b}/div]] \u{5b}\u{5b}/module]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Quote {
+            parser.step().expect("quote");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        parser.install_quote_body_cursor(1);
+        assert!(parser.get_body_text(&BLOCK_MODULE).is_ok());
+        let source = "> body\n\n> \u{5b}\u{5b}/module]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Quote {
+            parser.step().expect("quote");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        parser.install_quote_body_cursor(1);
+        let _ = parser.get_body_text(&BLOCK_MODULE);
+        let source = "x";
+        let base = crate::tokenize(source);
+        let synthetic = base.with_tokens(vec![tok(Token::Identifier, "x", 0..1)]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        parser.set_native_blockquote_depth(Some(1));
+        let _ = parser.get_body_elements_with_context(
+            &BLOCK_COLLAPSIBLE,
+            false,
+            BlockBodyStart::Inline,
+            None,
+        );
+        let source = "body\n> \u{5b}\u{5b}/collapsible]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Identifier {
+            parser.step().expect("body");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        let _ = parser.get_body_elements_with_context(
+            &BLOCK_COLLAPSIBLE,
+            false,
+            BlockBodyStart::Inline,
+            None,
+        );
+    }
+
+    #[test]
+    fn residual_second_wave_body_and_head_paths() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let source = "> \u{5b}\u{5b}/li]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Quote {
+            parser.step().expect("quote");
+        }
+        parser.install_quote_body_cursor_with_literal_residuals(1);
+        let result = parser.consume_body_no_paragraphs(&BLOCK_LI, false, false, |_| {});
+        assert!(result.is_ok());
+
+        let source = "x";
+        let base = crate::tokenize(source);
+        for tokens in [
+            vec![tok(Token::ParagraphBreak, "\n\n", 0..1)],
+            vec![
+                tok(Token::ParagraphBreak, "\n\n", 0..1),
+                tok(Token::LineBreak, "\n", 0..1),
+            ],
+        ] {
+            let synthetic = base.with_tokens(tokens);
+            let mut parser = Parser::new(&synthetic, &page_info, &settings);
+            parser.set_native_blockquote_depth(Some(1));
+            let _ = parser.tab_structure_follows_blank();
+        }
+
+        let source = "\u{5b}\u{5b}/li]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("li close");
+        }
+        let close_pos = parser.current().span.start;
+        let cross = crate::parsing::parser::block_pairs::WikidotLiCrossScan {
+            divcoll_pairs: std::collections::BTreeMap::new(),
+            redundant: std::iter::once(close_pos).collect(),
+            implicit_li: std::collections::BTreeSet::new(),
+            region_start: 0,
+            region_end: source.len(),
+            tail_list_close: None,
+            tail_li_close: None,
+            tail_join_line: None,
+            tail_ol_close: None,
+            tail_li_pre_join: None,
+            tail_br_blanks: Vec::new(),
+            tail_terminator: None,
+            tail_has_content: false,
+            tail_blank_before_list_close: false,
+        };
+        parser.shared.store.memos.borrow_mut().wikidot_li_cross_scan = Some(cross);
+        let result = parser.consume_body_no_paragraphs(&BLOCK_DIV, false, false, |_| {});
+        assert!(result.is_ok());
+
+        let source = "\u{5b}\u{5b}/ x]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("end token");
+        }
+        let pos = parser.current().span.start;
+        parser
+            .shared
+            .store
+            .cursor
+            .borrow_mut()
+            .wikidot_yield_orphan_closes
+            .insert(pos);
+        let _ = parser.consume_body_no_paragraphs(&BLOCK_DIV, false, false, |_| {});
+
+        let source = "\u{5b}\u{5b}div_]]x\u{5b}\u{5b}/cell]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("cell close");
+        }
+        parser.push_body_end_boundary(&["cell"], false);
+        parser.push_body_end_boundary(&["div"], false);
+        let result = parser.consume_body_no_paragraphs(&BLOCK_DIV, false, false, |_| {});
+        assert!(result.is_ok());
+
+        let base = crate::tokenize("[!--");
+        let synthetic = base.with_tokens(vec![tok(Token::LeftComment, "[!--", 0..4)]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        assert!(!parser.skip_wikidot_bibliography_opaque_segment());
+
+        for source in [
+            "\u{5b}\u{5b}span_]]]x\u{5b}\u{5b}/span]]",
+            "\u{5b}\u{5b}span_]]\u{5b}\u{5b}span_]]x\u{5b}\u{5b}/span]]\u{5b}\u{5b}/span]]",
+            "\u{5b}\u{5b}span]]x\u{5b}\u{5b}/span]]",
+        ] {
+            let base = crate::tokenize(source);
+            let mut parser = Parser::new(&base, &page_info, &settings);
+            while parser.current().token != Token::LeftBlock {
+                parser.step().expect("span opener");
+            }
+            let _ = parser.wikidot_alias_has_compatible_close(
+                &crate::parsing::rule::impls::block::blocks::BLOCK_SPAN,
+                "block-span-alias-pair",
+                parser.current().span.start,
+            );
+        }
+
+        let source = "\u{5b}\u{5b}iftags +x]]h\u{5b}\u{5b}/iftags]] \u{5b}\u{5b}/div]]";
+        let base = crate::tokenize(source);
+        let parser = Parser::new(&base, &page_info, &settings);
+        let _ = parser.has_body_end_block_on_line(&BLOCK_DIV);
+
+        let source = "\n>>\u{5b}\u{5b}/ul]]x";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("line break");
+        }
+        let mut segment = Vec::new();
+        parser.extend_noblank_ulc_surplus(&mut segment, false);
+
+        let base = crate::tokenize("x");
+        let synthetic =
+            base.with_tokens(vec![tok(Token::LeftBlock, "\u{5b}\u{5b}", 0..2)]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        assert_eq!(
+            parser.try_consume_fused_iftags_head_segment().ok(),
+            Some(None)
+        );
+        assert_eq!(
+            parser.try_consume_collapsible_head_footnote().ok(),
+            Some(None)
+        );
+        assert_eq!(parser.try_consume_collapsible_head_size().ok(), Some(None));
+
+        let base = crate::tokenize("x");
+        let synthetic = base.with_tokens(vec![tok(Token::Identifier, "x", 0..1)]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        assert_eq!(
+            parser.try_consume_fused_iftags_head_segment().ok(),
+            Some(None)
+        );
+        assert_eq!(
+            parser.try_consume_collapsible_head_footnote().ok(),
+            Some(None)
+        );
+        assert_eq!(parser.try_consume_collapsible_head_size().ok(), Some(None));
+
+        let base = crate::tokenize("x");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        parser.step().expect("x");
+        assert_eq!(
+            parser
+                .get_module_head_name_map_with_body_start_wikidot(&BLOCK_MODULE, false)
+                .err()
+                .map(|error| error.kind()),
+            Some(ParseErrorKind::BlockMissingName),
+        );
+    }
+
+    #[test]
+    fn residual_second_wave_head_custom_and_field_paths() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        for source in [
+            " div]]]]",
+            " code]]]]",
+            " collapsible \u{5b}\u{5b}size 50%]]]x\u{5b}\u{5b}/collapsible]]",
+            " collapsible \u{5b}\u{5b}size 50%]]]]x\u{5b}\u{5b}/collapsible]]",
+            " collapsible \u{5b}\u{5b}footnote x\u{5b}\u{5b}/footnote]]x\u{5b}\u{5b}/collapsible]]",
+            " \u{5b}\u{5b}iftags -x]]x\u{5b}\u{5b}/iftags]] \u{5b}\u{5b}/div]]",
+        ] {
+            let base = crate::tokenize(source);
+            for index in 1..base.tokens().len() {
+                for rule in [
+                    &BLOCK_DIV,
+                    &BLOCK_CODE,
+                    &BLOCK_COLLAPSIBLE,
+                    &BLOCK_MODULE,
+                    &BLOCK_IFTAGS,
+                ] {
+                    for same_line in [false, true] {
+                        let mut parser = Parser::new(&base, &page_info, &settings);
+                        parser.step_n(index).expect("head token");
+                        let _ = parser.get_head_map_with_body_start_wikidot_custom(
+                            rule,
+                            true,
+                            parse_wikidot_attribute_field,
+                            same_line,
+                        );
+                    }
+                }
+            }
+        }
+
+        let base = crate::tokenize("\u{5b}\u{5b}code]]");
+        let tokens: Vec<ExtractedToken<'_>> = base
+            .tokens()
+            .iter()
+            .map(|token| {
+                if token.token == Token::RightBlock {
+                    tok(
+                        Token::RightBracket,
+                        "]",
+                        token.span.start..token.span.start + 1,
+                    )
+                } else {
+                    token.clone()
+                }
+            })
+            .collect();
+        let synthetic = base.with_tokens(tokens);
+        for index in 1..synthetic.tokens().len() {
+            let mut parser = Parser::new(&synthetic, &page_info, &settings);
+            parser.step_n(index).expect("code head");
+            let _ = parser.get_head_map_with_body_start_wikidot_custom(
+                &BLOCK_CODE,
+                true,
+                parse_wikidot_attribute_field,
+                false,
+            );
+        }
+
+        let base = crate::tokenize("\u{5b}\u{5b}\u{000b}module foo]]");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::DiscardedControl {
+            parser.step().expect("control");
+        }
+        let _ =
+            parser.get_module_head_name_map_with_body_start_wikidot(&BLOCK_MODULE, true);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::DiscardedControl {
+            parser.step().expect("control");
+        }
+        let _ = parser.get_head_name_map_wikidot_same_line_attrs(&BLOCK_MODULE, true);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::DiscardedControl {
+            parser.step().expect("control");
+        }
+        let _ = parser.get_head_field_map_wikidot(&BLOCK_IMAGE, true);
+
+        let base = crate::tokenize("\u{5b}\u{5b}div [!--c--] x]]");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftComment {
+            parser.step().expect("comment");
+        }
+        let _ = parser.get_head_field_map(&BLOCK_DIV, true);
+
+        let base =
+            crate::tokenize("\u{5b}\u{5b}div \u{5b}\u{5b}span]]x\u{5b}\u{5b}/span]]");
+        let synthetic = base.with_tokens(vec![
+            tok(Token::LeftComment, "[!--c--]", 6..15),
+            tok(Token::Whitespace, " ", 15..16),
+            tok(Token::RightBlock, "]]", 16..18),
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = parser.get_head_field_map(&BLOCK_DIV, true);
+    }
+
+    #[test]
+    fn residual_third_wave_direct_edges() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+
+        let source = "\u{5b}\u{5b}/li\u{5b}\u{5b}iftags -zzz]]x\u{5b}\u{5b}/iftags]]]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("end token");
+        }
+        let _ = parser.exact_wikidot_li_close_end();
+
+        let source = "\u{5b}\u{5b}module foo]]\nx\u{5b}\u{5b}/ ]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Identifier || parser.current().slice != "x"
+        {
+            parser.step().expect("module body");
+        }
+        assert_eq!(
+            parser
+                .consume_wikidot_module_same_line_close(&BLOCK_MODULE)
+                .ok(),
+            Some(false),
+        );
+
+        let source = "x";
+        let base = crate::tokenize(source);
+        let synthetic = base.with_tokens(vec![
+            tok(Token::ParagraphBreak, "\n\n", 0..1),
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::Quote, ">", 0..1),
+            tok(Token::InputEnd, "", 1..1),
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        parser.set_native_blockquote_depth(Some(1));
+        let _ = parser.tab_structure_follows_blank();
+
+        let source = "> \u{5b}\u{5b}/div]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Quote {
+            parser.step().expect("quote");
+        }
+        parser.install_quote_body_cursor_with_literal_residuals(1);
+        let _ = parser.consume_wikidot_li_body_segments(&BLOCK_DIV, None);
+
+        let source = "\u{5b}\u{5b}/ul]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("ul close");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        parser.install_quote_body_cursor_with_literal_residuals(1);
+        let _ = parser.consume_wikidot_li_body_segments(&BLOCK_UL, None);
+
+        let source = "x\rx";
+        let base = crate::tokenize(source);
+        let synthetic = base.with_tokens(vec![
+            tok(Token::ParagraphBreak, "x\rx", 0..3),
+            tok(Token::InputEnd, "", 3..3),
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        parser.enter_wikidot_span_body(false);
+        let _ = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
+
+        for source in [
+            "\u{5b}\u{5b}li]]\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\n\n\u{5b}\u{5b}div]]y\u{5b}\u{5b}/div]]\u{5b}\u{5b}/li]]",
+            "\u{5b}\u{5b}li]]\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n \n\u{5b}\u{5b}div]]y\u{5b}\u{5b}/div]]\u{5b}\u{5b}/li]]",
+        ] {
+            let base = crate::tokenize(source);
+            let body_pos = source.find("\u{5b}\u{5b}ul]]").expect("nested list");
+            let mut parser = Parser::new(&base, &page_info, &settings);
+            while parser.current().span.start < body_pos {
+                parser.step().expect("body start");
+            }
+            let _ = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
+        }
+
+        let source = "[!-- \u{5b}\u{5b}/ x";
+        let base = crate::tokenize(source);
+        let synthetic = base.with_tokens(vec![
+            tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 5..8),
+            tok(Token::Whitespace, " ", 8..9),
+            tok(Token::Identifier, "x", 9..10),
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        parser.set_discarding_hidden_body(true);
+        parser.set_wikidot_iftags_body_end(Some(5));
+        let _ = parser.consume_wikidot_li_body_segments(&BLOCK_DIV, None);
+
+        let source = "\u{5b}\u{5b}/ul]]\n\n";
+        let base = crate::tokenize(source);
+        let tokens: Vec<ExtractedToken<'_>> = base
+            .tokens()
+            .iter()
+            .filter(|token| token.token != Token::InputEnd)
+            .cloned()
+            .collect();
+        let synthetic = base.with_tokens(tokens);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("ul close");
+        }
+        let _ = parser.headless_depth0_close_follower(&BLOCK_UL);
+
+        for source in ["\u{5b}\u{5b}/ul]]\n\nx", "\u{5b}\u{5b}/ul]]\nx"] {
+            let base = crate::tokenize(source);
+            let tokens: Vec<ExtractedToken<'_>> = base
+                .tokens()
+                .iter()
+                .filter(|token| token.token != Token::InputEnd)
+                .cloned()
+                .collect();
+            let synthetic = base.with_tokens(tokens);
+            let mut parser = Parser::new(&synthetic, &page_info, &settings);
+            while parser.current().token != Token::LeftBlockEnd {
+                parser.step().expect("ul close");
+            }
+            let _ = parser.headless_depth0_close_follower(&BLOCK_UL);
+        }
+
+        let xbase = crate::tokenize("x");
+        let synthetic = xbase.with_tokens(vec![
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::ParagraphBreak, "\n\n", 1..3),
+        ]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = parser.has_deeper_blank_row_before_content(&BLOCK_UL, 1);
+        for rest in [
+            vec![tok(Token::Identifier, "x", 0..1)],
+            vec![
+                tok(Token::Identifier, "x", 0..1),
+                tok(Token::LineBreak, "\n", 1..2),
+            ],
+            vec![
+                tok(Token::Quote, ">", 0..1),
+                tok(Token::Identifier, "x", 1..2),
+                tok(Token::ParagraphBreak, "\n\n", 2..4),
+                tok(Token::InputEnd, "", 4..4),
+            ],
+        ] {
+            let synthetic = xbase.with_tokens(rest);
+            let parser = Parser::new(&synthetic, &page_info, &settings);
+            let _ = parser.has_deeper_blank_row_before_content(&BLOCK_UL, 1);
+        }
+
+        let synthetic = xbase.with_tokens(vec![tok(Token::LineBreak, "\n", 0..1)]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        parser.install_quote_body_cursor_with_literal_residuals(0);
+        assert!(!parser.shallower_text_list_close_ahead(&BLOCK_UL));
+        assert_eq!(
+            parser.shallower_text_list_close_depth_ahead(&BLOCK_UL),
+            None
+        );
+        assert_eq!(parser.evaporation_list_close_ahead_depth(&BLOCK_UL), None);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        parser.install_quote_body_cursor_with_literal_residuals(1);
+        assert!(!parser.shallower_text_list_close_ahead(&BLOCK_UL));
+        assert_eq!(
+            parser.shallower_text_list_close_depth_ahead(&BLOCK_UL),
+            None
+        );
+        assert_eq!(parser.evaporation_list_close_ahead_depth(&BLOCK_UL), None);
+
+        let source = "\u{5b}\u{5b}/div]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("div close");
+        }
+        parser.install_quote_body_cursor_at_current_line_with_literal_residuals(1);
+        assert!(!parser.shallower_li_quoted_list_close_ahead(&BLOCK_UL));
+        let synthetic = xbase.with_tokens(vec![tok(Token::Quote, ">", 0..1)]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        parser.install_quote_body_cursor_with_literal_residuals(1);
+        assert!(!parser.shallower_li_quoted_list_close_ahead(&BLOCK_UL));
+
+        let synthetic = xbase.with_tokens(vec![
+            tok(Token::Quote, ">", 0..1),
+            tok(Token::Whitespace, " ", 1..2),
+        ]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = parser.has_native_blockquote_body_end_with_mode(&BLOCK_DIV, 2, false);
+
+        let source = "\u{5b}\u{5b}/x]]y";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("end token");
+        }
+        let _ = Parser::<'_, '_>::unquoted_merge_follow_decision(&parser, false);
+        let source = "x\n\ny";
+        let base = crate::tokenize(source);
+        let tokens: Vec<ExtractedToken<'_>> = base
+            .tokens()
+            .iter()
+            .filter(|token| token.token != Token::InputEnd)
+            .cloned()
+            .collect();
+        let synthetic = base.with_tokens(tokens);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        while parser.current().token != Token::Identifier {
+            parser.step().expect("x");
+        }
+        let _ = Parser::<'_, '_>::unquoted_merge_follow_decision(&parser, false);
+        let synthetic = xbase.with_tokens(vec![
+            tok(Token::Identifier, "x", 0..1),
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::LineBreak, "\n", 0..1),
+        ]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = Parser::<'_, '_>::unquoted_merge_follow_decision(&parser, false);
+
+        let source =
+            "\u{5b}\u{5b}iftags +missing]]h\u{5b}\u{5b}/iftags]] \u{5b}\u{5b}/div]]";
+        let base = crate::tokenize(source);
+        let parser = Parser::new(&base, &page_info, &settings);
+        let _ = parser.has_body_end_block_on_line(&BLOCK_DIV);
+
+        let base = crate::tokenize("a");
+        let tokens: Vec<ExtractedToken<'_>> = base
+            .tokens()
+            .iter()
+            .filter(|token| token.token != Token::InputEnd)
+            .cloned()
+            .collect();
+        let synthetic = base.with_tokens(tokens);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = parser.wikidot_iftags_pairing_end_reference();
+    }
+
+    #[test]
+    fn residual_third_wave_head_math_and_iftags_shapes() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let base = crate::tokenize("x");
+        let synthetic = base.with_tokens(vec![
+            tok(Token::RightBlock, "]]", 0..2),
+            tok(Token::RightBracket, "]", 2..3),
+            tok(Token::InputEnd, "", 3..3),
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = parser.get_head_map_with_body_start_wikidot_custom(
+            &BLOCK_DIV,
+            true,
+            parse_wikidot_attribute_field,
+            false,
+        );
+
+        for source in [
+            "\u{5b}\u{5b}size 50%]]]x",
+            "\u{5b}\u{5b}size 50%]]x\u{5b}\u{5b}/size]]]",
+            "\u{5b}\u{5b}size 50%]]x\u{5b}\u{5b}/size]]]]",
+        ] {
+            let base = crate::tokenize(source);
+            let mut parser = Parser::new(&base, &page_info, &settings);
+            while parser.current().token != Token::LeftBlock {
+                parser.step().expect("size opener");
+            }
+            let _ = parser.try_consume_collapsible_head_size();
+        }
+        for source in [
+            " \u{5b}\u{5b}collapsible \u{5b}\u{5b}size 50%]]x\u{5b}\u{5b}/size]]]]",
+            " \u{5b}\u{5b}collapsible \u{5b}\u{5b}size 50%]]]x\u{5b}\u{5b}/size]]]]",
+        ] {
+            let base = crate::tokenize(source);
+            for index in 1..base.tokens().len() {
+                let mut parser = Parser::new(&base, &page_info, &settings);
+                parser.step_n(index).expect("head token");
+                let _ = parser.get_head_map_with_body_start_wikidot_custom(
+                    &BLOCK_COLLAPSIBLE,
+                    true,
+                    parse_wikidot_attribute_field,
+                    false,
+                );
+            }
+        }
+        for source in [
+            "\u{5b}\u{5b}iftags -x]]body\u{5b}\u{5b}/iftags]]",
+            "\u{5b}\u{5b}iftags -x]]body\u{5b}\u{5b}/iftags]]]",
+            "\u{5b}\u{5b}iftags -x]]body\u{5b}\u{5b}/iftags]]]]",
+            "\u{5b}\u{5b}iftags]]body\u{5b}\u{5b}/iftags]]",
+        ] {
+            let base = crate::tokenize(source);
+            let mut parser = Parser::new(&base, &page_info, &settings);
+            while parser.current().token != Token::LeftBlock {
+                parser.step().expect("iftags opener");
+            }
+            let _ = parser.try_consume_fused_iftags_head_segment();
+        }
+
+        for source in [
+            "\u{5b}\u{5b}math]]\u{5b}\u{5b}\n\u{5b}\u{5b}/math]]",
+            "\u{5b}\u{5b}math]]\u{5b}\u{5b}]]\n\u{5b}\u{5b}/math]]",
+            "\u{5b}\u{5b}math]] \u{5b}\u{5b}\n\u{5b}\u{5b}/math]]",
+            "\u{5b}\u{5b}math]]\u{5b}\u{5b}iftags -x]]\u{5b}\u{5b}div]]a\u{5b}\u{5b}/div]]\u{5b}\u{5b}/iftags]]\n\u{5b}\u{5b}/math]]",
+            "\u{5b}\u{5b}math]]\u{5b}\u{5b}iftags -x]]a\n\u{5b}\u{5b}/math]]",
+            "\u{5b}\u{5b}math]]\u{5b}\u{5b}iftags -x]]a\u{5b}\u{5b}/iftags]]\n\u{5b}\u{5b}/math]]",
+        ] {
+            let base = crate::tokenize(source);
+            for index in 1..base.tokens().len() {
+                let mut parser = Parser::new(&base, &page_info, &settings);
+                parser.step_n(index).expect("math token");
+                let _ = parser.get_math_body_text(&BLOCK_MATH);
+            }
+        }
+
+        let base = crate::tokenize("\u{5b}\u{5b}div [!--c--]x]]");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftComment {
+            parser.step().expect("comment");
+        }
+        let _ = parser.get_head_field_map(&BLOCK_DIV, true);
+        let base = crate::tokenize("\u{5b}\u{5b}div [!--c--]x]]");
+        let synthetic = base.with_tokens(vec![
+            tok(Token::LeftComment, "[!--c--]", 6..14),
+            tok(Token::Identifier, "x", 14..15),
+            tok(Token::RightBlock, "]]", 15..17),
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = parser.get_head_field_map(&BLOCK_DIV, true);
+
+        for source in ["x\n\n\u{5b}\u{5b}/ul]]\n", "   \n"] {
+            let base = crate::tokenize(source);
+            let tokens: Vec<ExtractedToken<'_>> = base
+                .tokens()
+                .iter()
+                .filter(|token| token.token != Token::InputEnd)
+                .cloned()
+                .collect();
+            let synthetic = base.with_tokens(tokens);
+            for index in 1..synthetic.tokens().len() {
+                let mut parser = Parser::new(&synthetic, &page_info, &settings);
+                parser.step_n(index).expect("scan token");
+                let _ =
+                    Parser::<'_, '_>::scan_unquoted_close_shallow_lines(&parser, true);
+                let _ =
+                    Parser::<'_, '_>::scan_unquoted_close_shallow_lines(&parser, false);
+            }
+        }
+    }
+
+    #[test]
+    fn residual_third_wave_iftags_and_quote_candidates() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let list_sources = [
+            "* \u{5b}\u{5b}size 50%]]a\u{5b}\u{5b}/size]]\n",
+            "* \u{5b}\u{5b}size 50%]]a\nb\u{5b}\u{5b}/size]]\n",
+            "* \u{5b}\u{5b}span]]a\nb\u{5b}\u{5b}/span]]\n",
+            "* a\u{5b}\u{5b}span]]b\nc\u{5b}\u{5b}/span]]\n",
+            "* \u{5b}\u{5b}iftags -x]]a\u{5b}\u{5b}/iftags]]\n",
+            "* \u{5b}\u{5b}iftags -x]]a\nb\u{5b}\u{5b}/iftags]]\n",
+            "* \u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]\n* b\n",
+            "* \u{5b}\u{5b}ul]]\n* \u{5b}\u{5b}li]]x\n* a\n",
+        ];
+        for source in list_sources {
+            let base = crate::tokenize(source);
+            for index in 1..base.tokens().len() {
+                let mut parser = Parser::new(&base, &page_info, &settings);
+                parser.step_n(index).expect("list token");
+                parser.set_gate_items_allowed(true);
+                parser.set_in_wikidot_single_line_content(true);
+                parser.set_in_wikidot_definition_list_line(true);
+                let _ = parser.get_body_element_segments_iftags(&BLOCK_IFTAGS);
+            }
+        }
+
+        let quote_sources = [
+            "> \u{5b}\u{5b}iftags -x]]\n> a\n\n> \u{5b}\u{5b}/iftags]]\n",
+            ">> \n> x\n> \u{5b}\u{5b}/iftags]]\n",
+            "> \n> x\n> \u{5b}\u{5b}/iftags]]\n",
+            ">> x\n> y\n> \u{5b}\u{5b}/iftags]]\n",
+            "> a\n> b\n\n> c\n> \u{5b}\u{5b}/iftags]]\n",
+            "> \u{5b}\u{5b}li]]\n> x\n> \u{5b}\u{5b}/ul]]\n",
+            "> \u{5b}\u{5b}iftags -x]]\n> x\n> \u{5b}\u{5b}/iftags]]\n",
+            "> \u{5b}\u{5b}/div]]\n",
+            "> \u{5b}\u{5b}iftags -x]]\n>\u{5b}\u{5b}/iftags]]\n",
+            "> a\n\n> \u{5b}\u{5b}/iftags]]\n",
+        ];
+        for source in quote_sources {
+            let base = crate::tokenize(source);
+            for index in 1..base.tokens().len() {
+                for rule in [&BLOCK_IFTAGS, &BLOCK_DIV, &BLOCK_UL, &BLOCK_LI] {
+                    let mut parser = Parser::new(&base, &page_info, &settings);
+                    parser.step_n(index).expect("quote token");
+                    parser.set_native_blockquote_depth(Some(1));
+                    parser.install_quote_body_cursor_with_literal_residuals(1);
+                    let _ = parser.get_body_element_segments_iftags_in_quote(rule, 1);
+                    parser.set_native_blockquote_depth(Some(2));
+                    let _ = parser.get_body_element_segments_iftags_in_quote(rule, 2);
+                    parser.set_discarding_hidden_body(true);
+                    parser.push_hidden_body_boundary(&["iftags"], true);
+                    parser.push_hidden_body_boundary(&["div"], true);
+                    let _ = parser.get_body_element_segments_iftags_in_quote(rule, 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn residual_fourth_wave_variants() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+
+        let source =
+            "\u{5b}\u{5b}/foot\u{5b}\u{5b}iftags +zzz]]x\u{5b}\u{5b}/iftags]]note]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("end token");
+        }
+        assert!(parser.exact_wikidot_li_close_end().is_none());
+
+        for source in [
+            "* \u{5b}\u{5b}li]]\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\n\u{5b}\u{5b}div]]y\u{5b}\u{5b}/div]]\u{5b}\u{5b}/li]]",
+            "\u{5b}\u{5b}li]]text\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\n\u{5b}\u{5b}div]]y\u{5b}\u{5b}/div]]\u{5b}\u{5b}/li]]",
+            "\u{5b}\u{5b}li]]\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\n\u{5b}\u{5b}note]]y\u{5b}\u{5b}/note]]\u{5b}\u{5b}/li]]",
+        ] {
+            let base = crate::tokenize(source);
+            for index in 1..base.tokens().len() {
+                let mut parser = Parser::new(&base, &page_info, &settings);
+                parser.step_n(index).expect("body token");
+                let _ = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
+            }
+        }
+
+        let source = "[!-- \u{5b}\u{5b}/div]]";
+        let base = crate::tokenize(source);
+        let synthetic = base.with_tokens(vec![
+            tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 5..8),
+            tok(Token::Identifier, "div", 8..11),
+            tok(Token::RightBlock, "]]", 11..13),
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        parser.set_discarding_hidden_body(true);
+        parser.push_body_end_boundary(&["div"], false);
+        parser.set_wikidot_iftags_body_end(Some(5));
+        let _ = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
+
+        let text = "\u{5b}\u{5b}math]]\n\u{5b}\u{5b}/math]]\n\u{5b}\u{5b}/math]]";
+        let body_start = text.find('\n').expect("newline") + 1;
+        let first_close = text.find("\u{5b}\u{5b}/math]]").expect("closer");
+        let blocked_range = first_close..first_close + 9;
+        let blocked = std::slice::from_ref(&blocked_range);
+        let _ =
+            Parser::wikidot_math_designated_end_with_blocked(text, body_start, blocked);
+
+        let source = "\u{5b}\u{5b}span_]]x\u{5b}\u{5b}span_]]y\u{5b}\u{5b}/span_]]z\u{5b}\u{5b}/span_]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("span opener");
+        }
+        let _ = parser.wikidot_alias_has_compatible_close(
+            &crate::parsing::rule::impls::block::blocks::BLOCK_SPAN,
+            "block-span-alias-pair",
+            parser.current().span.start,
+        );
+
+        let source = "\u{5b}\u{5b}div]]\n# h\n\u{5b}\u{5b}/cell]]\n\u{5b}\u{5b}/div]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        let cell_close = source.find("\u{5b}\u{5b}/cell]]").expect("cell close");
+        while parser.current().span.start < cell_close {
+            parser.step().expect("cell close token");
+        }
+        parser.push_body_end_boundary(&["cell"], false);
+        parser.push_body_end_boundary(&["div"], false);
+        let _ = parser.consume_body_no_paragraphs(&BLOCK_DIV, false, false, |_| {});
+
+        let source = "x";
+        let base = crate::tokenize(source);
+        let synthetic = base.with_tokens(vec![
+            tok(Token::RightBlock, "]]", 0..1),
+            tok(Token::RightBracket, "]", 0..1),
+            tok(Token::InputEnd, "", 0..0),
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = parser.get_head_map_with_body_start_wikidot_custom(
+            &BLOCK_MODULE,
+            true,
+            parse_wikidot_attribute_field,
+            false,
+        );
+
+        for source in [
+            " collapsible \u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]y",
+            " collapsible \u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]]y",
+        ] {
+            let base = crate::tokenize(source);
+            let opener = source.find('\u{5b}').expect("footnote opener");
+            let mut parser = Parser::new(&base, &page_info, &settings);
+            while parser.current().span.start < opener {
+                parser.step().expect("head token");
+            }
+            let _ = parser.get_head_map_with_body_start_wikidot_custom(
+                &BLOCK_COLLAPSIBLE,
+                true,
+                parse_wikidot_attribute_field,
+                true,
+            );
+        }
+        for source in [
+            " collapsible \u{5b}\u{5b}iftags -x]]a\u{5b}\u{5b}/iftags]]",
+            " collapsible \u{5b}\u{5b}iftags -x]]a\u{5b}\u{5b}/iftags]]]",
+            " collapsible \u{5b}\u{5b}iftags -x]]a\u{5b}\u{5b}/iftags]]]]",
+        ] {
+            let base = crate::tokenize(source);
+            let opener = source.find('\u{5b}').expect("iftags opener");
+            let mut parser = Parser::new(&base, &page_info, &settings);
+            while parser.current().span.start < opener {
+                parser.step().expect("head token");
+            }
+            let _ = parser.get_head_map_with_body_start_wikidot_custom(
+                &BLOCK_COLLAPSIBLE,
+                true,
+                parse_wikidot_attribute_field,
+                true,
+            );
+        }
+
+        let source = "\u{5b}\u{5b}size 50%]]x\u{5b}\u{5b}/size]]]";
+        let base = crate::tokenize(source);
+        let tokens: Vec<ExtractedToken<'_>> = base
+            .tokens()
+            .iter()
+            .map(|token| {
+                if token.slice.contains("]]]") {
+                    tok(Token::RightBlock, "]]", token.span.clone())
+                } else {
+                    token.clone()
+                }
+            })
+            .collect();
+        let synthetic = base.with_tokens(tokens);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("size opener");
+        }
+        let _ = parser.try_consume_collapsible_head_size();
+
+        let source = "\u{5b}\u{5b}/x]]y";
+        let base = crate::tokenize(source);
+        let tokens: Vec<ExtractedToken<'_>> = base
+            .tokens()
+            .iter()
+            .filter(|token| token.token != Token::InputEnd)
+            .cloned()
+            .collect();
+        let synthetic = base.with_tokens(tokens);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("end token");
+        }
+        let _ = Parser::<'_, '_>::unquoted_merge_follow_decision(&parser, false);
+
+        let synthetic = base.with_tokens(vec![
+            tok(Token::Identifier, "x", 0..1),
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::Identifier, "y", 0..1),
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::InputEnd, "", 0..0),
+        ]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = Parser::<'_, '_>::unquoted_merge_follow_decision(&parser, false);
+
+        let source = "x\n\u{5b}\u{5b}/ul]]\n";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Identifier || parser.current().slice != "x"
+        {
+            parser.step().expect("x");
+        }
+        let _ = Parser::<'_, '_>::unquoted_merge_follow_decision(&parser, true);
+
+        let base = crate::tokenize("x");
+        let synthetic = base.with_tokens(vec![
+            tok(Token::Quote, ">", 0..1),
+            tok(Token::LineBreak, "\n", 0..1),
+        ]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = parser.has_deeper_blank_row_before_content(&BLOCK_UL, 1);
+
+        for (rule, source) in [
+            (&BLOCK_OL, "x\n\u{5b}\u{5b}/ul]]"),
+            (&BLOCK_UL, "x\n\u{5b}\u{5b}/ul]]"),
+            (&BLOCK_OL, "x\n\u{5b}\u{5b}/ul]]\ny"),
+            (&BLOCK_UL, "x\n\u{5b}\u{5b}/ul]]\ny"),
+            (&BLOCK_UL, "x\n\n\u{5b}\u{5b}/ul]]"),
+            (&BLOCK_LI, "x\n\n\u{5b}\u{5b}/li]]"),
+        ] {
+            let base = crate::tokenize(source);
+            for index in 1..base.tokens().len() {
+                let mut parser = Parser::new(&base, &page_info, &settings);
+                parser.step_n(index).expect("hoist token");
+                let _ = parser.hoist_unquoted_close_shallow_text(rule);
+            }
+        }
+    }
+
+    #[test]
+    fn residual_fifth_wave_small_gaps() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+
+        let source = "> \u{5b}\u{5b}/ul_]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::Quote {
+            parser.step().expect("quote");
+        }
+        parser.install_quote_body_cursor_with_literal_residuals(1);
+        let _ = parser.consume_body_no_paragraphs(&BLOCK_UL, false, false, |_| {});
+
+        let base = crate::tokenize("x");
+        let synthetic = base.with_tokens(vec![tok(Token::LineBreak, "\n", 0..1)]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        parser.install_quote_body_cursor_with_literal_residuals(0);
+        assert!(!parser.shallower_li_quoted_list_close_ahead(&BLOCK_UL));
+
+        let base = crate::tokenize("x");
+        let synthetic = base.with_tokens(vec![
+            tok(Token::Identifier, "x", 0..1),
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::Identifier, "y", 0..1),
+            tok(Token::InputEnd, "", 0..0),
+        ]);
+        let parser = Parser::new(&synthetic, &page_info, &settings);
+        let _ = Parser::<'_, '_>::unquoted_merge_follow_decision(&parser, false);
+
+        for source in [
+            "x\n* a",
+            "x\n\n* a",
+            "x\n\n\n* a",
+            "x\n* \u{5b}\u{5b}size 50%]]a\nb\u{5b}\u{5b}/size]]\n",
+            "\n* a",
+        ] {
+            let base = crate::tokenize(source);
+            for index in 1..base.tokens().len() {
+                let mut parser = Parser::new(&base, &page_info, &settings);
+                parser.step_n(index).expect("list token");
+                parser.mark_virtual_start_of_line();
+                parser.set_gate_items_allowed(true);
+                parser.set_in_wikidot_single_line_content(true);
+                parser.set_in_wikidot_definition_list_line(true);
+                let _ = parser.get_body_element_segments_iftags(&BLOCK_IFTAGS);
+            }
+        }
+    }
+
+    #[test]
+    fn residual_sixth_wave_cross_and_hidden_quote() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let sources = [
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}li]]x\u{5b}\u{5b}/div]]\n\n",
+            "\u{5b}\u{5b}div]]\u{5b}\u{5b}ul]]\u{5b}\u{5b}/div]]\u{5b}\u{5b}/ul]]\u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}div]]\u{5b}\u{5b}/ul]]\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\u{5b}\u{5b}ul]]\u{5b}\u{5b}li_]]x\u{5b}\u{5b}/div]]\u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}div]]\u{5b}\u{5b}ul]]\u{5b}\u{5b}/div]]\u{5b}\u{5b}/ul]]\u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/ul]]\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/li]]\n",
+        ];
+        for source in sources {
+            let original = crate::tokenize(source);
+            for cut in 1..=original.tokens().len() {
+                let tokens = original.tokens()[..cut].to_vec();
+                let truncated = original.with_tokens(tokens);
+                let base = Parser::new(&truncated, &page_info, &settings);
+                for index in 1..truncated.tokens().len() {
+                    let mut parser = base.clone();
+                    parser.step_n(index).expect("index exists");
+                    parser.compute_wikidot_li_cross_scan();
+                    parser.compute_wikidot_li_pairing();
+                }
+            }
+        }
+
+        let source = "> \u{5b}\u{5b}/div]]";
+        let base = crate::tokenize(source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("div close");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        parser.install_quote_body_cursor_at_current_line_with_literal_residuals(1);
+        parser.set_discarding_hidden_body(true);
+        parser.push_hidden_body_boundary(&["iftags"], true);
+        parser.push_hidden_body_boundary(&["div"], true);
+        parser.push_hidden_body_boundary(&["extra"], true);
+        let _ = parser.get_body_element_segments_iftags_in_quote(&BLOCK_IFTAGS, 1);
     }
 }

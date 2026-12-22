@@ -2084,3 +2084,95 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn bibliography_same_line_and_footnote_quoted_shapes() {
+        assert_eq!(
+            parse_same_line_bibliography_entry_source(":label:value", 0),
+            Some(("label".to_owned(), 7))
+        );
+        assert_eq!(
+            find_adjacent_preceding_scored_list_body("[[ul_x]][[/ul]]", 15),
+            None
+        );
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[footnote]]\n> [[bibliography]]text[[/bibliography]][[/footnote]]",
+            "[[footnote]]\n> [[bibliography]]\ntext\n[[/bibliography]][[/footnote]]",
+            "[[footnote]]\n[[bibliography]]\ntext\n[[/bibliography]][[/footnote]]",
+            "[[footnote]]\n[[bibliography]]\ntext[[/bibliography]][[/footnote]]",
+            "[[bibliography]]\n: alpha : first _\nsecond\n[[/bibliography]]",
+            "[[bibliography]]\n: alpha : first _\nsecond _\n[[/bibliography]]",
+            "[[bibliography]][[bibliography]]\n: a : A\n[[/bibliography]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = HtmlRender.render(&tree, &page_info, &settings);
+        }
+    }
+
+    #[test]
+    fn bibliography_tail_and_orphan_helper_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\n";
+        let tokenization = crate::tokenize(source).with_tokens(vec![token(
+            Token::LineBreak,
+            "\n",
+            0..1,
+        )]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(
+            wikidot_consume_footnote_opened_in_body(&mut parser, source, 0).is_none()
+        );
+        assert!(wikidot_take_plain_tail_line(&mut parser, source).is_none());
+
+        let source = "\nx";
+        let tokenization = crate::tokenize(source).with_tokens(vec![
+            token(Token::LineBreak, "\n", 0..1),
+            token(Token::Other, "x", 1..2),
+        ]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert_eq!(
+            wikidot_take_plain_tail_line(&mut parser, source).as_deref(),
+            Some("x")
+        );
+
+        let source = "\n";
+        let tokenization = crate::tokenize(source).with_tokens(vec![token(
+            Token::LineBreak,
+            "\n",
+            0..1,
+        )]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        wikidot_skip_orphan_closers_after_bibliography_body(&mut parser);
+
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.set_discarding_hidden_body(true);
+        wikidot_skip_orphan_closers_after_bibliography_body(&mut parser);
+    }
+}

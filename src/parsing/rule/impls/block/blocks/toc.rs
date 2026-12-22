@@ -426,3 +426,48 @@ mod targeted_toc_tests {
         assert!(!wikidot_toc_opener_line_start("x [[toc]]", 2));
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn toc_suffix_table_multiple_elements_and_error_path() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[toc]]||[[note]]\nx\n[[/note]]||",
+            "[[toc]]|| [[collapsible]]\nx\n[[/collapsible]] ||",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < 7 {
+                parser.step().unwrap();
+            }
+            let result = (crate::parsing::rule::impls::table::RULE_TABLE.try_consume_fn)(
+                &mut parser,
+            );
+            assert!(result.is_ok(), "{source}");
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+        }
+
+        let source = "[[toc]]||";
+        let tokenization = crate::tokenize(source);
+        let tokens: Vec<_> = tokenization
+            .tokens()
+            .iter()
+            .filter(|token| token.token != Token::InputEnd)
+            .cloned()
+            .collect();
+        let custom = tokenization.with_tokens(tokens);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        while parser.current().span.start < 5 {
+            parser.step().unwrap();
+        }
+        let _ = parse_fn(&mut parser, "toc", 0, false, false, false);
+    }
+}

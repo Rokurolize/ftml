@@ -559,3 +559,60 @@ mod targeted_iframe_tests {
         assert!(html_spans("\n[[html]]x[[/html]]x[[/html]] ").len() == 1);
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn iframe_control_separator_reaches_end_without_boundary() {
+        let source = "https://e.com";
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source).with_tokens(vec![token(
+            Token::Url,
+            source,
+            0..source.len(),
+        )]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!iframe_control_separator_precedes_boundary(&parser));
+    }
+
+    #[test]
+    fn iframe_greedy_consume_breaks_when_token_does_not_advance() {
+        let source = "abc";
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source).with_tokens(vec![
+            token(Token::Other, source, 0..3),
+            token(Token::Other, source, 0..3),
+            token(Token::InputEnd, "", 3..3),
+        ]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(consume_greedy_tail(&mut parser, 5).is_ok());
+    }
+
+    #[test]
+    fn iframe_greedy_tail_merges_overlapping_elisions_and_breaks_on_unclosed_code() {
+        let source = "https://e.com]]abc[[/iframe]]";
+        let result = wikidot_greedy_tail(source, "https://e.com", 13, &[15..17, 16..18]);
+        assert!(result.is_some());
+        assert!(code_spans("[[code ").is_empty());
+    }
+}

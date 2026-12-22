@@ -639,3 +639,55 @@ mod targeted_file_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn wikidot_file_head_consumes_iftags_segments_before_elisions() {
+        let source = "[[file [[iftags +none]]x[[/iftags]]elements.tsv]]";
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let iftags = source.find("[[iftags").unwrap();
+        while parser.current().span.start < iftags {
+            parser.step().unwrap();
+        }
+        let head = parse_wikidot_file_head(&mut parser, 0, "file", true).unwrap();
+        assert_eq!(head.file.as_ref(), "elements.tsv");
+    }
+
+    #[test]
+    fn wikidot_file_head_nested_user_without_pipe_keeps_label() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[file [[user a]]]]",
+            "[[file [[user a]]x]]",
+            "[[file [[*user a]]]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(!tree.elements.is_empty());
+        }
+        for source in [
+            "[[file a.pdf [[user alice]]]]",
+            "[[file a.pdf [[user alice]]] tail]]",
+            "[[file [[user a]]]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < 7 {
+                parser.step().unwrap();
+            }
+            let _ = parse_wikidot_file_head(&mut parser, 0, "file", true);
+        }
+    }
+}

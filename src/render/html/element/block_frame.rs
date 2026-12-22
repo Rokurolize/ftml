@@ -123,4 +123,39 @@ mod tests {
         );
         assert!(output.body.contains("Show"), "{}", output.body);
     }
+
+    #[test]
+    fn block_frame_heading_link_without_id_renders_plain_heading() {
+        let tree = SyntaxTree {
+            elements: vec![Element::WikidotBlockFrame(Box::new(
+                WikidotBlockFrameElement {
+                    attributes: AttributeMap::new(),
+                    children: vec![Element::Text(cow!("body"))],
+                    collapsible_link: Some(WikidotFrameLink {
+                        text: Some(cow!("Show")),
+                        show: true,
+                        spans: Vec::new(),
+                        heading: Some(HeadingReopen {
+                            level: HeadingLevel::Two,
+                            id: None,
+                            label_empty: false,
+                            label_had_trailing_space: false,
+                        }),
+                    }),
+                    omit_close: false,
+                    outer_close_eof: false,
+                },
+            ))],
+            ..SyntaxTree::default()
+        };
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let output = HtmlRender.render(&tree, &page_info, &settings);
+        assert!(output.body.contains("<h2>"), "{}", output.body);
+        assert!(
+            !output.body.contains(r#"id="reopen-id""#),
+            "{}",
+            output.body
+        );
+    }
 }

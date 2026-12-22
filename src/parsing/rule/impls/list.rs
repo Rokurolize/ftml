@@ -4246,6 +4246,27 @@ mod tests {
     }
 
     #[test]
+    fn empty_marker_and_deep_later_item_paths() {
+        let (page_info, settings) = settings();
+        for source in ["* ****", "* **", "* __", "*  \n"] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            parser.step().unwrap();
+            parser.set_rule(RULE_LIST);
+            let _ = RULE_LIST.try_consume(&mut parser);
+        }
+        let input = format!("* a\n{}* deep", " ".repeat(MAX_LIST_DEPTH + 1));
+        let tokenization = crate::tokenize(&input);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        parser.set_rule(RULE_LIST);
+        let error = RULE_LIST
+            .try_consume(&mut parser)
+            .expect_err("deep later item should fail");
+        assert_eq!(error.kind(), ParseErrorKind::ListDepthExceeded);
+    }
+
+    #[test]
     fn footnote_run_and_embed_helpers() {
         let block = footnote_block_element();
         assert!(wikidot_item_is_only_footnote_block(&[
@@ -4786,6 +4807,131 @@ mod tests {
             panic!("expected one list, got {elements:?}");
         };
         assert_eq!(items.len(), 2);
+    }
+
+    #[test]
+    fn aligned_image_edges_and_control_only_visible_item() {
+        let inner_list = Element::List {
+            ltype: ListType::Bullet,
+            items: Vec::new(),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let mut outer = Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![
+                    inner_list.clone(),
+                    aligned_image_element(),
+                    text!("lead  "),
+                ],
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        split_wikidot_list_aligned_images(std::slice::from_mut(&mut outer));
+        let mut trailing = Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![aligned_image_element(), inner_list, text!("tail")],
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        split_wikidot_list_aligned_images(std::slice::from_mut(&mut trailing));
+        assert!(matches!(outer, Element::List { .. }));
+        assert!(matches!(trailing, Element::List { .. }));
+
+        let mut visible = vec![Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                elements: vec![
+                    Element::Delayed(
+                        crate::delayed::DelayedElement::discarded_control_boundary(),
+                    ),
+                    text!("shown"),
+                ],
+                attributes: AttributeMap::new(),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }];
+        mark_wikidot_control_only_list_items(&mut visible);
+        assert!(matches!(
+            &visible[0],
+            Element::List { items, .. }
+                if matches!(&items[0], ListItem::Elements { elements, .. }
+                    if elements == &vec![
+                        Element::Delayed(
+                            crate::delayed::DelayedElement::discarded_control_boundary()
+                        ),
+                        text!("shown"),
+                    ])
+        ));
+    }
+
+    #[test]
+    fn footnote_only_list_and_control_marker_parse_shapes() {
+        for source in [
+            "* \n[[footnote]]f[[/footnote]]",
+            "# \n[[footnote]]f[[/footnote]]",
+            "* a\n[[footnote]]f[[/footnote]]",
+            "* a\n* [[footnote]]f[[/footnote]]",
+            "* \n",
+            "* \u{1}",
+        ] {
+            let (page_info, settings) = settings();
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            parser.step().unwrap();
+            parser.set_rule(RULE_LIST);
+            assert!(RULE_LIST.try_consume(&mut parser).is_ok());
+        }
+    }
+
+    #[test]
+    fn residual_absorb_and_container_helper_paths() {
+        assert!(
+            wikidot_split_scored_anchor_blockquote(&mut vec![text!("plain")]).is_none()
+        );
+        assert!(!wikidot_unscored_crossed_container_open_here("[[divx]]", 0));
+
+        let mut parser = leaked_parser_with_layout("[[/div]]\nplain", Layout::Wikidot);
+        while parser.current().token != Token::LeftBlockEnd
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let mut elements = Vec::new();
+        let mut errors = Vec::new();
+        assert!(
+            !absorb_scored_div_close_line_before_list(
+                &mut parser,
+                &mut elements,
+                &mut errors
+            )
+            .unwrap()
+        );
+
+        let mut parser = leaked_parser_with_layout("[[/span]]\\\r\nx", Layout::Wikidot);
+        while parser.current().token != Token::LeftBlockEnd
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let mut elements = Vec::new();
+        assert!(absorb_empty_span_close_line(&mut parser, &mut elements).unwrap());
+        assert_eq!(elements.len(), 1);
     }
 }
 

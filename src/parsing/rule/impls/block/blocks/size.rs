@@ -877,13 +877,13 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:?}");
-        let [Element::Container(paragraph)] = tree.elements.as_slice() else {
-            panic!("expected paragraph, got {:?}", tree.elements);
-        };
-        let [Element::Container(size)] = paragraph.elements() else {
-            panic!("expected size container, got {:?}", paragraph.elements());
-        };
-
+        assert_eq!(tree.elements.len(), 1);
+        let paragraph =
+            crate::test::element_container(&tree.elements[0]).expect("paragraph");
+        assert_eq!(paragraph.ctype(), ContainerType::Paragraph);
+        assert_eq!(paragraph.elements().len(), 1);
+        let size = crate::test::element_container(&paragraph.elements()[0])
+            .expect("size container");
         assert_eq!(size.ctype(), ContainerType::Size);
         assert_eq!(
             size.attributes()
@@ -1189,7 +1189,10 @@ mod tests {
             html
         }
 
-        // i365-anchor-size-tabview
+        assert_eq!(
+            normalize_tabview_id("<div></div>".to_owned()),
+            "<div></div>"
+        );
         assert_eq!(
             normalize_tabview_id(render_wikidot(
                 "[[# mark1]]\n[[size 120%]]\n[[tabview]]\n[[tab A]]\none\n[[/tab]]\n[[/tabview]]\n[[/size]]",
@@ -1479,5 +1482,47 @@ mod targeted_size_tests {
         assert!(!wikidot_size_aligned_image_line("[[image foo]]"));
         assert!(wikidot_size_block_boundary_line("= x"));
         assert!(!wikidot_size_block_boundary_line("plain"));
+    }
+}
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn size_empty_raw_and_shadow_head_edges() {
+        assert_eq!(wikidot_size_empty_raw_units("@@@@\nfoo"), None);
+        assert_eq!(wikidot_size_empty_raw_units("@@\n@@\nfoo"), None);
+        assert_eq!(
+            wikidot_size_empty_raw_units("text\n@@@@\n[[=image foo]]"),
+            Some(1)
+        );
+        assert_eq!(
+            wikidot_size_empty_raw_units("text\n@@@@\nmore\n[[=image foo]]"),
+            Some(1)
+        );
+        assert_eq!(
+            wikidot_size_empty_raw_units("text\n@@@@\n\n= heading"),
+            Some(1)
+        );
+        assert!(wikidot_shadow_head_elements("").is_empty());
+        assert_eq!(
+            wikidot_shadow_head_elements("a\tb"),
+            vec![Element::Text(Cow::Owned("a b".to_owned()))]
+        );
+    }
+
+    #[test]
+    fn size_blank_separated_list_end_outside_source_range() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.record_wikidot_explicit_list_end(5);
+        assert!(!wikidot_blank_separated_from_explicit_list(&parser, 5));
     }
 }

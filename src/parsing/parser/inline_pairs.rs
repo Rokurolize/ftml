@@ -1770,4 +1770,165 @@ mod tests {
             markers.role_at_byte(bold_bytes[0])
         );
     }
+
+    fn marker_token<'a>(
+        token: Token,
+        slice: &'a str,
+        start: usize,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token,
+            slice,
+            span: start..start + slice.len(),
+        }
+    }
+
+    #[test]
+    fn classify_block_covers_unpaired_block_shapes() {
+        let pairs = block_pairs::WikidotBlockPairs::default();
+        let tokens = [
+            marker_token(Token::LeftBlock, "[[", 0),
+            marker_token(Token::Identifier, "collapsible", 2),
+            marker_token(Token::RightBlock, "]]", 13),
+        ];
+        assert!(matches!(
+            classify_block(&tokens, 0, &pairs),
+            TokenClass::Opaque
+        ));
+
+        let tokens = [
+            marker_token(Token::LeftBlockEnd, "[[/", 0),
+            marker_token(Token::Identifier, "collapsible", 3),
+            marker_token(Token::RightBlock, "]]", 14),
+        ];
+        assert!(matches!(
+            classify_block(&tokens, 0, &pairs),
+            TokenClass::Opaque
+        ));
+
+        let tokens = [
+            marker_token(Token::Other, "!", 0),
+            marker_token(Token::Identifier, "collapsible", 1),
+            marker_token(Token::RightBlock, "]]", 12),
+        ];
+        assert!(matches!(
+            classify_block(&tokens, 0, &pairs),
+            TokenClass::Opaque
+        ));
+
+        let source = "[[div]]\nx\n[[/div]]";
+        let tokenization = crate::tokenize(source);
+        let pairs = block_pairs::compute_wikidot_block_pairs(
+            tokenization.tokens(),
+            source,
+            &PageInfo::dummy(),
+        );
+        let tokens = tokenization.tokens();
+        let head = tokens
+            .iter()
+            .position(|token| token.token == Token::LeftBlock)
+            .expect("div head");
+        assert!(matches!(
+            classify_block(tokens, head, &pairs),
+            TokenClass::Barrier(_)
+        ));
+        let close = tokens
+            .iter()
+            .position(|token| token.token == Token::LeftBlockEnd)
+            .expect("div close");
+        assert!(matches!(
+            classify_block(tokens, close, &pairs),
+            TokenClass::Barrier(_)
+        ));
+    }
+
+    #[test]
+    fn padded_rescue_covers_guard_and_walk_breaks() {
+        let mut markers = WikidotInlineMarkers::default();
+        let tokens = [marker_token(Token::Bold, "**", 0)];
+        rescue_padded_opener_across_list(&tokens, &mut markers, 0, 0);
+        assert!(markers.roles.is_empty());
+
+        let tokens = [
+            marker_token(Token::Bold, "**", 0),
+            marker_token(Token::Identifier, "a", 2),
+            marker_token(Token::Whitespace, " ", 3),
+            marker_token(Token::Bold, "**", 4),
+            marker_token(Token::Identifier, "b", 6),
+            marker_token(Token::Whitespace, " ", 7),
+            marker_token(Token::LeftBlock, "[[", 8),
+            marker_token(Token::Identifier, "ul", 10),
+            marker_token(Token::RightBlock, "]]", 12),
+            marker_token(Token::LeftBlock, "[[", 14),
+            marker_token(Token::Identifier, "div", 16),
+            marker_token(Token::RightBlock, "]]", 19),
+            marker_token(Token::LeftBlockEnd, "[[/", 21),
+            marker_token(Token::Identifier, "div", 24),
+            marker_token(Token::RightBlock, "]]", 27),
+        ];
+        rescue_padded_opener_across_list(&tokens, &mut markers, 0, 6);
+        assert!(markers.roles.is_empty());
+
+        let tokens = [
+            marker_token(Token::Bold, "**", 0),
+            marker_token(Token::Identifier, "a", 2),
+            marker_token(Token::Whitespace, " ", 3),
+            marker_token(Token::Bold, "**", 4),
+            marker_token(Token::Identifier, "b", 6),
+            marker_token(Token::Whitespace, " ", 7),
+            marker_token(Token::LeftBlock, "[[", 8),
+            marker_token(Token::Identifier, "ul", 10),
+            marker_token(Token::RightBlock, "]]", 12),
+            marker_token(Token::Bold, "**", 14),
+        ];
+        markers.roles.insert(14, InlineMarkerRole::Literal);
+        rescue_padded_opener_across_list(&tokens, &mut markers, 0, 6);
+        assert_eq!(markers.role_at_byte(14), Some(&InlineMarkerRole::Literal));
+    }
+
+    #[test]
+    fn removed_bold_before_footnote_keeps_footnote_rule_branch() {
+        let source = "a****[[footnote]]x[[/footnote]]";
+        let tokenization = crate::tokenize(source);
+        let pairs = block_pairs::compute_wikidot_block_pairs(
+            tokenization.tokens(),
+            source,
+            &PageInfo::dummy(),
+        );
+        let markers = compute_wikidot_inline_markers(tokenization.tokens(), &pairs);
+        assert!(markers.role_at_byte(1).is_none());
+        assert!(markers.role_at_byte(3).is_none());
+    }
+
+    #[test]
+    fn remapped_bold_roles_cross_ul_block_edges() {
+        let source = "//a__b//c__ ****[[ul]]\n[[li]]x[[/li]]\n[[/ul]]";
+        let tokenization = crate::tokenize(source);
+        let pairs = block_pairs::compute_wikidot_block_pairs(
+            tokenization.tokens(),
+            source,
+            &PageInfo::dummy(),
+        );
+        let markers = compute_wikidot_inline_markers(tokenization.tokens(), &pairs);
+        let mut roles: Vec<(usize, InlineMarkerRole)> = markers
+            .roles
+            .iter()
+            .map(|(&byte, role)| (byte, role.clone()))
+            .collect();
+        roles.sort_unstable_by_key(|(byte, _)| *byte);
+        assert!(!roles.is_empty());
+        assert!(roles.iter().all(|(_, role)| !matches!(
+            role,
+            InlineMarkerRole::Open(InlineFormatKind::Bold)
+                | InlineMarkerRole::Close(InlineFormatKind::Bold)
+        )));
+        for (byte, role) in roles {
+            if source[byte..].starts_with("**") {
+                assert!(
+                    !matches!(role, InlineMarkerRole::Literal),
+                    "bold at {byte} has a partner across the block, got {role:?}"
+                );
+            }
+        }
+    }
 }

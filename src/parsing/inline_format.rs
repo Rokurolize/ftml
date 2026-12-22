@@ -8097,4 +8097,382 @@ mod tests {
             (0..projection.len()).map(|_| None).collect();
         let _ = pair_color_markers(&projection, &mut roles, PairSegmentCtx::default());
     }
+
+    #[test]
+    fn targeted_inline_format_deinject_and_monospace_padding_paths() {
+        let mut elements = vec![text("**"), text("**"), text("**")];
+        deinject_resumed_segment_spaces(&mut elements);
+        assert_eq!(elements.len(), 3);
+
+        let mut elements =
+            vec![text("x"), text("{{"), text(" "), link_element(), text("}}")];
+        assert!(repair_monospace_link_close_pass(&mut elements));
+        assert_eq!(elements[0], text("x"));
+        assert!(elements.iter().any(|element| matches!(
+            element,
+            Element::Container(container) if container.ctype() == ContainerType::Monospace
+        )));
+    }
+
+    #[test]
+    fn targeted_inline_format_segment_helpers_cover_plain_fallbacks() {
+        let mut plain = text("x");
+        assert!(segment_vecs_mut(&mut plain).is_empty());
+        let mut sublist = list_element(
+            vec![ListItem::SubList {
+                element: Box::new(text("x")),
+            }],
+            false,
+        );
+        assert!(segment_vecs_mut(&mut sublist).is_empty());
+        let mut cursor = 0;
+        assert_eq!(
+            apply_marker_stream_list(text("x"), &[], &mut cursor),
+            text("x")
+        );
+
+        let mut split = vec![
+            vec![Element::Partial(PartialElement::InlineFormatClose(
+                InlineFormatKind::Strikethrough,
+            ))],
+            vec![text(" "), text("y")],
+        ];
+        strip_crossed_dash_closer_space(&mut split);
+        assert_eq!(split[1], vec![text("y")]);
+    }
+
+    #[test]
+    fn targeted_inline_format_fifo_triple_combinations() {
+        let middle_inner = strike(vec![
+            text("x"),
+            text("**"),
+            text(" "),
+            text("z"),
+            text("__"),
+            text("tail"),
+        ]);
+        let mut elements = vec![
+            text("**"),
+            text("pre"),
+            text("__"),
+            text("mid"),
+            middle_inner,
+        ];
+        assert!(repair_fifo_triples_pass(&mut elements));
+
+        let outer_middle = italics(vec![
+            text("x"),
+            text("__"),
+            text("z"),
+            text("--"),
+            text("tail"),
+        ]);
+        let mut elements = vec![
+            text("__"),
+            text("pre"),
+            text("--"),
+            text("mid"),
+            outer_middle,
+        ];
+        assert!(repair_fifo_triples_pass(&mut elements));
+
+        let continued = italics(vec![
+            text("x"),
+            text("**"),
+            text("z"),
+            text("__"),
+            text("tail"),
+        ]);
+        let mut elements =
+            vec![text("**"), text("pre"), text("__"), text("mid"), continued];
+        assert!(repair_fifo_triples_pass(&mut elements));
+    }
+
+    #[test]
+    fn targeted_inline_format_strike_split_close_shapes() {
+        let split = strike_split_close(&[Element::LineBreak, text("\n----x")], false)
+            .expect("linebreak dash closer was not split");
+        assert_eq!(split.child_index, 1);
+        assert_eq!(split.prefix, "\n");
+        assert_eq!(split.suffix, "--x");
+
+        let split = strike_split_close(&[Element::LineBreak, text("\n--x")], true)
+            .expect("linked linebreak dash closer was not split");
+        assert_eq!(split.prefix, "\n");
+        assert_eq!(split.suffix, "x");
+
+        let split = strike_split_close(&[Element::LineBreak, text("----")], false)
+            .expect("trailing dash closer was not split");
+        assert_eq!(split.child_index, 1);
+        assert_eq!(split.prefix, "");
+        assert_eq!(split.suffix, "--");
+
+        let split = strike_split_close(&[text("x\n"), text("--")], true)
+            .expect("newline text dash closer was not split");
+        assert_eq!(split.child_index, 1);
+        assert_eq!(split.suffix, "");
+
+        let mut elements = vec![strike(vec![Element::LineBreak, text("\n----x")])];
+        assert!(repair_strike_split_close_pass(&mut elements));
+        assert!(matches!(
+            &elements[0],
+            Element::Container(container)
+                if container.ctype() == ContainerType::Strikethrough
+                    && container.elements().last().is_some_and(|element| matches!(
+                        element,
+                        Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                    ))
+        ));
+
+        assert!(shed_text_pair_at(&Element::LineBreak, "x").is_none());
+    }
+
+    #[test]
+    fn targeted_inline_format_pair_helpers_cover_edge_and_role_branches() {
+        let projection = [ProjItem::EdgeClose(InlineFormatKind::Bold)];
+        let mut roles = vec![None];
+        let _ = pair_symmetric_markers(
+            &projection,
+            &mut roles,
+            InlineFormatKind::Bold,
+            false,
+            None,
+            None,
+            PairScopes::default(),
+        );
+
+        let projection = [ProjItem::Text("**"), ProjItem::Text("**")];
+        let mut roles = vec![None, Some(PairRole::LiteralText("x"))];
+        assert!(!pair_symmetric_markers(
+            &projection,
+            &mut roles,
+            InlineFormatKind::Bold,
+            false,
+            None,
+            None,
+            PairScopes {
+                flags: None,
+                segments: PairSegmentCtx {
+                    starts: &[1],
+                    padded_starts: &[],
+                },
+            },
+        ));
+
+        let projection = [
+            ProjItem::Text("**"),
+            ProjItem::EdgeOpen(InlineFormatKind::Bold),
+            ProjItem::EdgeClose(InlineFormatKind::Bold),
+            ProjItem::EdgeOpen(InlineFormatKind::Bold),
+            ProjItem::Text("x"),
+            ProjItem::Text("**"),
+        ];
+        let mut roles: Vec<Option<PairRole<'_>>> =
+            projection.iter().map(|_| None).collect();
+        assert!(pair_symmetric_markers(
+            &projection,
+            &mut roles,
+            InlineFormatKind::Bold,
+            false,
+            None,
+            None,
+            PairScopes::default(),
+        ));
+        assert!(matches!(roles[1], Some(PairRole::LiteralMarker(_))));
+        assert!(matches!(roles[2], Some(PairRole::LiteralMarker(_))));
+        assert!(matches!(roles[3], Some(PairRole::LiteralMarker(_))));
+
+        let projection = [ProjItem::Text("{{"), ProjItem::Text("}}")];
+        let mut roles = vec![None, Some(PairRole::LiteralText("x"))];
+        assert!(!pair_monospace_markers(
+            &projection,
+            &mut roles,
+            None,
+            None,
+            None,
+            PairSegmentCtx {
+                starts: &[1],
+                padded_starts: &[],
+            },
+        ));
+
+        let projection = [
+            ProjItem::Text("{{"),
+            ProjItem::Text("x"),
+            ProjItem::Text("}}"),
+        ];
+        let mut roles = vec![None, None, Some(PairRole::LiteralText("x"))];
+        assert!(!pair_monospace_markers(
+            &projection,
+            &mut roles,
+            None,
+            None,
+            None,
+            PairSegmentCtx::default(),
+        ));
+
+        let projection = [ProjItem::ColorEdgeClose];
+        let mut roles = vec![None];
+        assert!(!pair_color_markers(
+            &projection,
+            &mut roles,
+            PairSegmentCtx::default()
+        ));
+
+        let projection = [
+            ProjItem::ColorEdgeOpen,
+            ProjItem::Text("x"),
+            ProjItem::Text("##"),
+        ];
+        let mut roles: Vec<Option<PairRole<'_>>> =
+            projection.iter().map(|_| None).collect();
+        let _ = pair_color_markers(&projection, &mut roles, PairSegmentCtx::default());
+
+        let projection = [
+            ProjItem::Text("##"),
+            ProjItem::Text("red"),
+            ProjItem::Text("|"),
+            ProjItem::Text("x"),
+            ProjItem::Text("##"),
+        ];
+        let mut roles = vec![Some(PairRole::LiteralText("y")), None, None, None, None];
+        assert!(!pair_color_markers(
+            &projection,
+            &mut roles,
+            PairSegmentCtx::default()
+        ));
+
+        let projection = [
+            ProjItem::Text("##"),
+            ProjItem::Text("red"),
+            ProjItem::Text("|"),
+            ProjItem::Text("##"),
+        ];
+        let mut roles = vec![Some(PairRole::LiteralText("y")), None, None, None];
+        assert!(!pair_color_markers(
+            &projection,
+            &mut roles,
+            PairSegmentCtx {
+                starts: &[3],
+                padded_starts: &[],
+            },
+        ));
+    }
+
+    #[test]
+    fn targeted_inline_format_foster_and_segment_deep_helpers() {
+        let mut single = vec![text("{{"), text("x"), text("}}")];
+        let mut segments = [single.as_mut()];
+        assert!(!repair_literal_marker_pairs_segments(
+            &mut segments,
+            true,
+            0,
+            &[],
+        ));
+        assert_eq!(single.len(), 3);
+
+        let mut single = vec![text("{{"), text("x"), text("}}")];
+        let mut segments = [single.as_mut()];
+        assert!(!repair_literal_marker_pairs_segments_with_foster(
+            &mut segments,
+            true,
+            0,
+            0,
+        ));
+
+        let mut head = vec![text("**"), text("x")];
+        let mut tail = vec![text("**")];
+        let mut segments = [head.as_mut(), tail.as_mut()];
+        assert!(repair_literal_marker_pairs_segments_with_foster(
+            &mut segments,
+            false,
+            1,
+            0,
+        ));
+
+        let mut native = vec![
+            list_element(
+                vec![ListItem::Elements {
+                    elements: vec![text("**"), text("x")],
+                    attributes: AttributeMap::new(),
+                }],
+                false,
+            ),
+            text("tail"),
+        ];
+        let mut tail = vec![text("**")];
+        let mut segments = [native.as_mut(), tail.as_mut()];
+        assert!(repair_literal_marker_pairs_segments_with_foster(
+            &mut segments,
+            false,
+            1,
+            0,
+        ));
+    }
+
+    #[test]
+    fn targeted_inline_format_color_and_dash_edge_helpers() {
+        let mut output = Vec::new();
+        push_edge_replacement(
+            &mut output,
+            &None,
+            Expansion::Color,
+            &FormatShell::Container {
+                kind: FormatKind::Bold,
+                ctype: ContainerType::Bold,
+                attributes: AttributeMap::new(),
+            },
+            true,
+        );
+        assert!(output.is_empty());
+
+        let mut elements = vec![text("a"), text("b--")];
+        assert!(strip_cross_boundary_dash_open(&mut elements));
+        assert_eq!(elements, vec![text("a"), text("b")]);
+        let mut triple = vec![text("---"), text("b--")];
+        assert!(!strip_cross_boundary_dash_open(&mut triple));
+        let mut odd = vec![text("a--"), text("b--")];
+        assert!(!strip_cross_boundary_dash_open(&mut odd));
+
+        let mut flat = Vec::new();
+        dash_deep_apply(vec![italics(vec![text("x")])], false, &mut flat);
+        assert_eq!(flat.len(), 1);
+
+        let mut input = vec![Some(text("x"))];
+        assert!(truncate_strike_deep(&mut input, 0).is_none());
+        let mut input = vec![Some(italics(vec![text("x")]))];
+        assert!(truncate_strike_deep(&mut input, 0).is_none());
+        let mut input = vec![Some(strike(vec![text("----")]))];
+        assert!(truncate_strike_deep(&mut input, 0).is_none());
+        let mut input = vec![Some(strike(vec![italics(vec![text(" --x")])]))];
+        assert!(truncate_strike_deep(&mut input, 0).is_none());
+        let mut input = vec![Some(strike(vec![
+            italics(vec![text("x --y")]),
+            Element::HorizontalRule,
+        ]))];
+        assert!(truncate_strike_deep(&mut input, 0).is_none());
+
+        let mut input = vec![Some(text("----"))];
+        let scan = build_dash_scan(
+            &|index| input.get(index).and_then(Option::as_ref),
+            input.len(),
+            0,
+            false,
+        );
+        let mut output = Vec::new();
+        emit_dash_pairs(&mut input, &scan, &[(0, 2)], &mut output);
+        assert!(output.is_empty());
+
+        let mut input = vec![Some(text(" ")), Some(strike(vec![text("y")]))];
+        let scan = build_dash_scan(
+            &|index| input.get(index).and_then(Option::as_ref),
+            input.len(),
+            0,
+            false,
+        );
+        let mut output = Vec::new();
+        assert!(
+            expand_dash_strike_container(&mut input, 0, &scan, &mut output).is_none()
+        );
+    }
 }

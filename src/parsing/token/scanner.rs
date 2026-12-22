@@ -1449,4 +1449,84 @@ mod tests {
         assert_eq!(glued[1].token, Token::Email);
         assert_eq!(glued[1].slice, "user@example.comhttps");
     }
+
+    #[test]
+    fn rewritten_raw_runs_cover_angle_and_overlap_shapes() {
+        let mut tokens = Vec::new();
+        let angle_end_positions = [0, 3, 0, 0];
+        let ordinary_close_exists = [false; 4];
+        let close_owned = [false; 4];
+        push_rewritten_at_run(
+            &mut tokens,
+            "@@<",
+            0,
+            3,
+            &close_owned,
+            &angle_end_positions,
+            &ordinary_close_exists,
+        );
+        let kinds: Vec<_> = tokens.iter().map(|token| token.token).collect();
+        assert_eq!(kinds, vec![Token::Other, Token::LeftRaw]);
+
+        let text = "@@x@@<>@";
+        let rewritten = rewrite_pest_raw_overlap_tokens(
+            text,
+            vec![ExtractedToken {
+                token: Token::Other,
+                slice: "@",
+                span: 3..4,
+            }],
+        );
+        let kinds: Vec<_> = rewritten
+            .iter()
+            .map(|token| (token.token, token.slice))
+            .collect();
+        assert_eq!(kinds, vec![(Token::Raw, "@@"), (Token::Other, "<")]);
+
+        let text = "@@<x>@";
+        let rewritten = rewrite_pest_raw_overlap_tokens(
+            text,
+            vec![ExtractedToken {
+                token: Token::Raw,
+                slice: "@@",
+                span: 0..2,
+            }],
+        );
+        let kinds: Vec<_> = rewritten
+            .iter()
+            .map(|token| (token.token, token.slice))
+            .collect();
+        assert_eq!(kinds, vec![(Token::Other, "@"), (Token::LeftRaw, "@<")]);
+
+        let text = "@<x>@@@";
+        let rewritten = rewrite_pest_raw_overlap_tokens(
+            text,
+            vec![ExtractedToken {
+                token: Token::Quote,
+                slice: ">",
+                span: 3..4,
+            }],
+        );
+        let kinds: Vec<_> = rewritten
+            .iter()
+            .map(|token| (token.token, token.slice))
+            .collect();
+        assert_eq!(kinds, vec![(Token::RightRaw, ">@"), (Token::Raw, "@@")]);
+    }
+
+    #[test]
+    fn unicode_control_and_invalid_utf8_helpers_cover_edges() {
+        assert!(wikidot_trailing_del(&[0x7f, 0xc0], 0));
+        assert!(wikidot_trailing_del("\u{7f}\u{3000}".as_bytes(), 0));
+        assert!(wikidot_trailing_del("\u{7f}é".as_bytes(), 0));
+        assert_eq!(
+            wikidot_trailing_format_pair_end("**\u{3000}**".as_bytes(), 0),
+            None
+        );
+        assert_eq!(char_at(b"\xc0\x80", 0), None);
+        assert_eq!(double_raw_close_at(b"\rxx", 0), None);
+        assert!(!leading_at_run_closes_span(b"^^\xc0", 0));
+        assert!(!leading_at_run_closes_span("^^\u{3000}".as_bytes(), 0));
+        assert!(leading_at_run_closes_span("^^é@@".as_bytes(), 0));
+    }
 }

@@ -3156,3 +3156,583 @@ mod targeted_footnote_block_tests {
         assert!(!wikidot_footnote_blank_line_before("[[footnote]]x", 0, 13));
     }
 }
+
+#[cfg(test)]
+mod targeted_footnote_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, Container, ContainerType, Element, InlineFormatKind,
+        PartialElement, WikidotBlockCloseKind, WikidotBlockFrameElement,
+        WikidotBlockShell,
+    };
+    use std::borrow::Cow;
+
+    fn text(value: &'static str) -> Element<'static> {
+        Element::Text(Cow::Borrowed(value))
+    }
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn wiki(source: &str) -> String {
+        source.replace("<<", "\u{5b}\u{5b}")
+    }
+
+    #[test]
+    fn footnote_batch4_string_and_div_format_helpers() {
+        assert_eq!(wikidot_footnote_trailing_center_line("a\n= \u{00a0}"), None);
+        let mut elements = vec![text("ab")];
+        assert!(!wikidot_footnote_strip_trailing_marker(&mut elements, "x"));
+        let mut elements = vec![text("*")];
+        assert!(!wikidot_footnote_strip_trailing_marker(&mut elements, "**"));
+        assert!(!wikidot_empty_body_list_close("\u{5b}\u{5b}/footnote]]", 0));
+        assert!(!wikidot_footnote_blank_line_before(
+            "\u{5b}\u{5b}footnote",
+            0,
+            99
+        ));
+        assert!(!wikidot_contains_closed_explicit_table(
+            "\u{5b}\u{5b}tablex]]"
+        ));
+        assert!(wikidot_contains_closed_explicit_table(
+            "\u{5b}\u{5b}table]]\nx\n\u{5b}\u{5b}/table]]"
+        ));
+        assert!(!wikidot_contains_closed_explicit_table(
+            "\u{5b}\u{5b}table]]\nx"
+        ));
+        assert!(!wikidot_source_has_footnote_after("no close", 0));
+
+        let children = vec![text("--")];
+        assert_eq!(
+            literal_div_format_close("tail", &children, "--"),
+            Some(("tail".to_owned(), true))
+        );
+        assert_eq!(
+            literal_div_format_close("abc--", &[], "--"),
+            Some(("abc".to_owned(), false))
+        );
+        assert_eq!(literal_div_format_close("abc", &[], "--"), None);
+
+        let elements = vec![text("x"), text("--")];
+        assert_eq!(literal_div_format_opener(&elements, 2, "--"), Some(1));
+        let elements = vec![text("x")];
+        assert_eq!(literal_div_format_opener(&elements, 1, "--"), None);
+        let elements = vec![Element::HorizontalRule];
+        assert_eq!(literal_div_format_opener(&elements, 1, "--"), None);
+    }
+
+    #[test]
+    fn footnote_batch4_block_parser_predicates() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for (source, expected) in [
+            ("<<footnoteblock", false),
+            ("<<footnoteblock]]  \r\nbody", true),
+            ("<<footnoteblock]]  \r\n", false),
+            ("<<footnoteblock]]\nbody", false),
+            ("<<footnoteblock]] \nbody", true),
+        ] {
+            let source = wiki(source);
+            let tokenization = crate::tokenize(&source);
+            let parser = Parser::new(&tokenization, &page_info, &settings);
+            assert_eq!(
+                wikidot_footnote_block_has_trailing_ws_before_newline(&parser, 0),
+                expected,
+                "{source:?}"
+            );
+        }
+
+        for (source, expected) in [
+            ("<<footnoteblock", false),
+            ("<<footnoteblock]] \r\n", true),
+            ("<<footnoteblock]] x", false),
+            ("<<footnoteblock]] \n+* h", true),
+        ] {
+            let source = wiki(source);
+            let tokenization = crate::tokenize(&source);
+            let parser = Parser::new(&tokenization, &page_info, &settings);
+            assert_eq!(
+                wikidot_footnote_block_trailing_ws_followed_by_blank_or_heading(
+                    &parser, 0
+                ),
+                expected,
+                "{source:?}"
+            );
+        }
+
+        for (source, expected) in [
+            ("<<footnoteblock]]\n<<ul_]]x<</ul]]", None),
+            ("<<footnoteblock]]\nbody", Some(true)),
+        ] {
+            let source = wiki(source);
+            let tokenization = crate::tokenize(&source);
+            let parser = Parser::new(&tokenization, &page_info, &settings);
+            assert_eq!(
+                wikidot_empty_bof_footnoteblock_trailing_ws_break(&parser, 0),
+                expected,
+                "{source:?}"
+            );
+        }
+
+        for (source, expected) in [
+            ("<<footnoteblock", false),
+            ("<<footnoteblock]]x", false),
+            ("<<footnoteblock]]\n<<ul_]]x", true),
+        ] {
+            let source = wiki(source);
+            let tokenization = crate::tokenize(&source);
+            let parser = Parser::new(&tokenization, &page_info, &settings);
+            assert_eq!(
+                wikidot_footnote_block_followed_by_scored_list(&parser, 0),
+                expected,
+                "{source:?}"
+            );
+        }
+
+        for (source, expected) in [
+            ("<<footnoteblock", false),
+            ("<<footnoteblock]]x", false),
+            ("<<footnoteblock]]\n<<ul]]x", true),
+        ] {
+            let source = wiki(source);
+            let tokenization = crate::tokenize(&source);
+            let parser = Parser::new(&tokenization, &page_info, &settings);
+            assert_eq!(
+                wikidot_footnote_block_followed_by_unscored_list(&parser, 0),
+                expected,
+                "{source:?}"
+            );
+        }
+
+        let tokenization = crate::tokenize("abc");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_footnote_block_preceded_by_block_line(&parser, 0));
+        let tokenization = crate::tokenize("<<footnote]]x<</footnote]]  ");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(wikidot_footnote_closer_line_marker(&parser, 0).is_none());
+
+        for source in [
+            "",
+            "<</div]]x",
+            "[!-- c --]x",
+            "<</footnote]]x",
+            "a\n",
+            "<<div]]\nx",
+        ] {
+            let source = wiki(source);
+            let tokenization = crate::tokenize(&source);
+            let parser = Parser::new(&tokenization, &page_info, &settings);
+            let _ = wikidot_footnote_zone_end(&parser);
+        }
+    }
+
+    #[test]
+    fn footnote_batch4_literal_div_tail_merges() {
+        let mut elements = vec![
+            paragraph(vec![text("x")]),
+            Element::Text(Cow::Borrowed("\n\u{5b}\u{5b}div]]body\u{5b}\u{5b}/div]]")),
+        ];
+        merge_wikidot_footnote_literal_div_tail(&mut elements);
+        assert_eq!(elements.len(), 1);
+        let container = crate::test::element_container(&elements[0]).expect("paragraph");
+        assert!(container.elements().iter().any(
+            |element| matches!(element, Element::Text(text) if text.contains("\u{5b}\u{5b}div]]"))
+        ));
+
+        let mut elements = vec![
+            text("--"),
+            text("\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]"),
+            paragraph(vec![text("tail"), text("--")]),
+        ];
+        merge_wikidot_footnote_literal_div_tail(&mut elements);
+        assert!(matches!(
+            elements.first(),
+            Some(Element::Container(container))
+                if container.ctype() == ContainerType::Strikethrough
+        ));
+
+        let mut elements = vec![
+            text("--"),
+            text("\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]"),
+            paragraph(vec![text("tail--"), text("child")]),
+        ];
+        merge_wikidot_footnote_literal_div_tail(&mut elements);
+        assert!(matches!(
+            elements.first(),
+            Some(Element::Container(container))
+                if container.ctype() == ContainerType::Strikethrough
+        ));
+        assert!(elements.len() >= 2);
+
+        let mut elements = vec![
+            text("\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]"),
+            paragraph(vec![text("plain")]),
+        ];
+        merge_wikidot_footnote_literal_div_tail(&mut elements);
+        assert_eq!(elements.len(), 1);
+
+        let mut elements = vec![
+            text(",,"),
+            text("\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]"),
+            paragraph(vec![text("tail,,")]),
+        ];
+        merge_wikidot_footnote_literal_div_tail(&mut elements);
+        assert!(matches!(
+            elements.first(),
+            Some(Element::Container(container))
+                if container.ctype() == ContainerType::Subscript
+        ));
+    }
+
+    #[test]
+    fn footnote_batch4_bibliography_marker_and_spent_quote_tail() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("* \u{5b}\u{5b}/bibliography]]");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let mut elements = vec![
+            text("\u{5b}\u{5b}bibliography]]"),
+            Element::LineBreak,
+            paragraph(vec![text("\u{5b}\u{5b}/bibliography]]")]),
+        ];
+        repair_wikidot_footnote_bibliography_marker_line(&parser, &mut elements);
+        assert!(matches!(elements.last(), Some(Element::List { .. })));
+
+        let tokenization = crate::tokenize("> \u{5b}\u{5b}/bibliography]]");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let mut elements = vec![
+            text("\u{5b}\u{5b}bibliography]]"),
+            paragraph(vec![text("\u{5b}\u{5b}/bibliography]]")]),
+        ];
+        repair_wikidot_footnote_bibliography_marker_line(&parser, &mut elements);
+        assert!(matches!(
+            elements.last(),
+            Some(Element::Container(container))
+                if container.ctype() == ContainerType::Blockquote
+        ));
+
+        let mut elements = vec![
+            text(">"),
+            Element::HorizontalRule,
+            Element::Container(Container::new(
+                ContainerType::Blockquote,
+                vec![paragraph(vec![text("a")]), paragraph(vec![text("b")])],
+                AttributeMap::new(),
+            )),
+        ];
+        bare_wikidot_footnote_spent_quote_tail(&mut elements);
+        assert!(
+            elements
+                .iter()
+                .filter(|element| matches!(element, Element::LineBreak))
+                .count()
+                >= 2
+        );
+    }
+
+    #[test]
+    fn footnote_batch4_scope_open_scan_variants() {
+        let attrs = AttributeMap::new();
+        let span_open = || {
+            Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                Cow::Borrowed("\u{5b}\u{5b}span]]"),
+                false,
+            ))
+        };
+        let elements = vec![
+            span_open(),
+            Element::Partial(PartialElement::InlineSpanClose(Cow::Borrowed(
+                "\u{5b}\u{5b}/span]]",
+            ))),
+            Element::Partial(PartialElement::InlineSizeOpen(
+                Cow::Borrowed("\u{5b}\u{5b}size 1]]"),
+                Cow::Borrowed("1"),
+                None,
+            )),
+            Element::Partial(PartialElement::InlineSizeClose(Cow::Borrowed(
+                "\u{5b}\u{5b}/size]]",
+            ))),
+            Element::Partial(PartialElement::InlineColorOpen(
+                Cow::Borrowed("\u{5b}\u{5b}color red]]"),
+                false,
+            )),
+            Element::Partial(PartialElement::InlineColorClose),
+            Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
+            Element::Partial(PartialElement::InlineAnchorClose(Cow::Borrowed(
+                "\u{5b}\u{5b}/a]]",
+            ))),
+            Element::Partial(PartialElement::InlineFormatOpen(InlineFormatKind::Bold)),
+            Element::Partial(PartialElement::InlineFormatOpen(InlineFormatKind::Bold)),
+            Element::Partial(PartialElement::InlineFormatClose(InlineFormatKind::Bold)),
+            Element::Partial(PartialElement::InlineFormatClose(
+                InlineFormatKind::Italics,
+            )),
+            Element::Partial(PartialElement::WikidotBlockOpen(WikidotBlockShell::Note {
+                head: 0,
+                outer_close_eof: false,
+            })),
+            Element::Partial(PartialElement::WikidotBlockClose(
+                WikidotBlockCloseKind::Note { head: 0 },
+            )),
+            paragraph(vec![span_open()]),
+            Element::WikidotBlockFrame(Box::new(WikidotBlockFrameElement {
+                attributes: attrs.clone(),
+                children: vec![span_open()],
+                collapsible_link: None,
+                omit_close: false,
+                outer_close_eof: false,
+            })),
+            Element::Partial(PartialElement::WikidotFoster(vec![span_open()])),
+            Element::Partial(PartialElement::WikidotCollapsibleTail(vec![span_open()])),
+        ];
+        assert!(wikidot_scope_open_at(&elements));
+        let elements = vec![
+            Element::Partial(PartialElement::InlineSpanClose(Cow::Borrowed(
+                "\u{5b}\u{5b}/span]]",
+            ))),
+            Element::Partial(PartialElement::InlineSizeClose(Cow::Borrowed(
+                "\u{5b}\u{5b}/size]]",
+            ))),
+            Element::Partial(PartialElement::InlineColorClose),
+            Element::Partial(PartialElement::InlineAnchorClose(Cow::Borrowed(
+                "\u{5b}\u{5b}/a]]",
+            ))),
+            Element::Partial(PartialElement::InlineFormatClose(InlineFormatKind::Bold)),
+            Element::Partial(PartialElement::WikidotBlockClose(
+                WikidotBlockCloseKind::Note { head: 0 },
+            )),
+            Element::Text(Cow::Borrowed("plain")),
+        ];
+        assert!(!wikidot_scope_open_at(&elements));
+    }
+}
+
+#[cfg(all(test, feature = "html"))]
+mod targeted_footnote_batch4_parse_tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn wiki(source: &str) -> String {
+        source.replace("<<", "\u{5b}\u{5b}")
+    }
+
+    #[test]
+    fn footnote_batch4_parse_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "<<bibliography]]\n: a : b <<footnote]]x\n<</bibliography]]",
+            "<<footnote]]\nx\n= center<</footnote]]",
+            "<<footnote]]\n= center<</footnote]]",
+            "<<footnote]]\nx\n\n*<</footnote]]",
+            "<<footnote]]\nx\n * <</footnote]]",
+            "<<footnote]]\nx\n* <</footnote]]",
+            "<<footnote]]\nx\n#<</footnote]]",
+            "<<footnote]]\nx\n\n#<</footnote]]",
+            "<<footnote]]\nx\n=<</footnote]]",
+            "<<footnote]]\n=<</footnote]]",
+            "<<footnote]]\nx\n+<</footnote]]",
+            "<<footnote]]\nx\n----<</footnote]]",
+            "<<footnote]]\nx\n====<</footnote]]",
+            "<<footnote]]\nx\n~~~~<</footnote]]",
+            "<<footnote]]\nx\n~~~~<<//footnote]]",
+            "<<footnote]]\n~~~~<</footnote]]",
+            "<<footnote]]\nx\n: term<</footnote]]",
+            "<<footnote]]\n: term<</footnote]]",
+            "<<footnote]]\n> *<</footnote]]",
+            "<<footnote]]\n> <</div]]<</footnote]]",
+            "<<footnote]]\nx\n\n<</div]]<</footnote]]",
+            "<<span]]\u{0008}<<footnote]]x<</footnote]]#<</span]]",
+            "<<collapsible]]\u{0008}<<footnote]]x<</footnote]]#",
+            "\u{0008}<<footnote]]x<</footnote]]",
+            "<<footnote]]x<</footnote]] tail",
+            "> <<footnote]]x<</footnote]]",
+            "> <<footnote]]x\n> <</footnote]] tail",
+            "<<footnote]]\nx\n<</footnote]] tail",
+            "<<footnote]]x\n\n<</footnote]]",
+            "<<footnote]]<</footnote]]",
+            "<<footnoteblock]]\n<</footnoteblock]]",
+            "<<footnoteblock title=\"a\nb\"]]\nbody\n<</footnoteblock]]",
+        ] {
+            let input = wiki(source);
+            let tokenization = crate::tokenize(&input);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+        }
+    }
+}
+
+#[cfg(test)]
+mod targeted_footnote_batch4_extra_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::ExtractedToken;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{AttributeMap, Element, PartialElement};
+    use std::borrow::Cow;
+
+    fn tok<'a>(
+        token: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken { token, slice, span }
+    }
+
+    #[test]
+    fn footnote_batch4_zone_end_multiline_tokens() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let base = crate::tokenize("a\nb");
+        let custom = base.with_tokens(vec![
+            tok(Token::Other, "a\nb", 0..3),
+            tok(Token::InputEnd, "", 3..3),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert_eq!(wikidot_footnote_zone_end(&parser), 2);
+
+        let base = crate::tokenize("\n b");
+        let custom = base.with_tokens(vec![
+            tok(Token::Other, "\n b", 0..3),
+            tok(Token::InputEnd, "", 3..3),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert_eq!(wikidot_footnote_zone_end(&parser), usize::MAX);
+
+        let base = crate::tokenize("x\n y");
+        let custom = base.with_tokens(vec![
+            tok(Token::Other, "x", 0..1),
+            tok(Token::Other, "\n y", 1..4),
+            tok(Token::InputEnd, "", 4..4),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert_eq!(wikidot_footnote_zone_end(&parser), 2);
+    }
+
+    #[test]
+    fn footnote_batch4_row_tail_scope_open() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.set_wikidot_row_suffix_at(0);
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                Cow::Borrowed("\u{5b}\u{5b}span]]"),
+                false,
+            )),
+            Element::Text(Cow::Borrowed("||")),
+        ];
+        assert!(footnote_row_tail(&mut parser, &mut elements).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod targeted_footnote_batch4_more_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::ExtractedToken;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn tok<'a>(
+        token: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken { token, slice, span }
+    }
+
+    fn wiki(source: &str) -> String {
+        source.replace("<<", "\u{5b}\u{5b}")
+    }
+
+    #[test]
+    fn footnote_batch4_closer_marker_and_parse_candidates() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "<<bibliography]]\n<<footnote]]x\n<</bibliography]]",
+            "<<bibliography]]\nfoo\n<<footnote]]x\n<</bibliography]]",
+            "<<footnote]]x\n= center<</footnote]]",
+            "<<footnote]]x\n= center \n<</footnote]]",
+            "<<footnote]]x\n\n= center<</footnote]]",
+            "<<footnote]]x\n= center y\n<</footnote]]",
+            "<<footnote]]x\n* item\n\n*<</footnote]]",
+            "<<footnote]]x\n\n*<</footnote]]",
+            "<<footnote]]x\n\n=<</footnote]]",
+            "<<footnote]]x\n\n= <</footnote]]",
+            "<<footnote]]\n= <</footnote]]",
+            "<<footnote]]\n=\t<</footnote]]",
+            "<<footnote]]\n\n= <</footnote]]",
+            "<<footnote]]\n: term<</footnote]]",
+            "<<footnote]]\n \n: term<</footnote]]",
+            "<<footnote]]\n\n: term<</footnote]]",
+            "<<span]]\u{0008}<<footnote]]x<</span]]",
+            "<<collapsible]]\u{0008}<<footnote]]x<</collapsible]]",
+            "<<div]]\u{0008}<<footnote]]x\n<</div]]",
+            "<<span]]\u{0008}<<footnote]]x<</footnote]]]<</span]]",
+            "<<span]]\u{0008}<<footnote]]x<</footnote]]] <</span]]",
+            "<<span]]\u{0008}<<footnote]]x<</footnote]]]x<</span]]",
+            "<<collapsible]]\u{0008}<<footnote]]x<</footnote]]]<</collapsible]]",
+            "<<footnote]]x\n= center\n<</footnote]]",
+            "<<footnote]]x\n\n= center<</footnote]]",
+            "<<footnote]]\nx\n= center<</footnote]]",
+            "<<footnote]]x\n* item\n*<</footnote]]",
+            "<<footnote]]\n*<</footnote]]",
+            "<<footnote]]x\n\n#<</footnote]]",
+            "<<footnote]]x\n\n= <</footnote]]",
+            "<<footnote]]\n= <</footnote]]",
+            "<<footnote]]\n\n: term<</footnote]]",
+            "<<footnote]]\n \n: term<</footnote]]",
+        ] {
+            let input = wiki(source);
+            let tokenization = crate::tokenize(&input);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+        }
+    }
+
+    #[test]
+    fn footnote_batch4_zone_scan_synthetic_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let base = crate::tokenize("x");
+        let custom = base.with_tokens(vec![tok(Token::Other, "x", 0..1)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert_eq!(wikidot_footnote_zone_end(&parser), usize::MAX);
+
+        let base = crate::tokenize("[!-- --]");
+        let custom = base.with_tokens(vec![
+            tok(Token::LeftComment, "[!--", 0..4),
+            tok(Token::Other, "--", 4..6),
+            tok(Token::RightBracket, "]", 6..7),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert_eq!(wikidot_footnote_zone_end(&parser), usize::MAX);
+
+        let base = crate::tokenize("x]]   ");
+        let custom = base.with_tokens(vec![tok(Token::InputEnd, "", 7..7)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(wikidot_footnote_closer_line_marker(&parser, 0).is_none());
+
+        let source = wiki("<<footnote]]x<</footnote]] tail");
+        let base = crate::tokenize(&source);
+        let custom = base.with_tokens(vec![tok(Token::InputEnd, "", source.len()..5)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!wikidot_quote_close_tail_at(&parser, 0));
+    }
+}

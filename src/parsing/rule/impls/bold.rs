@@ -1572,3 +1572,137 @@ mod targeted_bold_tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{ListItem, ListType};
+
+    fn tok(
+        token: Token,
+        slice: &str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'_> {
+        ExtractedToken { token, slice, span }
+    }
+
+    fn explicit_list() -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![text!("item")],
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    fn blank_gap_parser<'r, 't>(
+        tokenization: &'r crate::tokenizer::Tokenization<'t>,
+        page_info: &'r PageInfo<'t>,
+        settings: &'r WikitextSettings,
+    ) -> Parser<'r, 't> {
+        Parser::new(tokenization, page_info, settings)
+    }
+
+    #[test]
+    fn bold_split_delimiter_whitespace_and_embed_hoist_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "*[[iftags -zzz]][[/iftags]]* word**";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::BulletItem
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        assert!(try_consume_split_delimiter(&mut parser).is_err());
+
+        let error_div =
+            Element::Container(Container::new(ContainerType::Div, vec![text!("err")], {
+                let mut attrs = AttributeMap::new();
+                attrs.insert("class", cow!("error-block"));
+                attrs
+            }));
+        let plain_div =
+            Element::Container(Container::new(ContainerType::Div, vec![text!("ok")], {
+                let mut attrs = AttributeMap::new();
+                attrs.insert("class", cow!("plain"));
+                attrs
+            }));
+        let elements = Elements::Single(Element::Container(Container::new(
+            ContainerType::Bold,
+            vec![plain_div, error_div, text!("after")],
+            AttributeMap::new(),
+        )));
+        let (hoisted, changed) = hoist_wikidot_embed_error_blocks(elements);
+        assert!(changed);
+        assert!(!matches!(hoisted, Elements::None));
+    }
+
+    #[test]
+    fn bold_span_list_stamping_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let shape = crate::tokenize("xxxxxxxx");
+        let tokenization = shape.with_tokens(vec![
+            tok(Token::ParagraphBreak, "\n\n", 0..2),
+            tok(Token::LeftBlock, "[[", 2..4),
+            tok(Token::Identifier, "ul", 4..6),
+            tok(Token::RightBlock, "]]", 6..8),
+            tok(Token::InputEnd, "", 8..8),
+        ]);
+        let mut parser = blank_gap_parser(&tokenization, &page_info, &settings);
+        parser.enter_wikidot_span_body(false);
+        let parser = parser;
+        let color_with_post = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![explicit_list(), text!("post")],
+            attributes: AttributeMap::new(),
+        };
+        let stamped =
+            mark_format_stop_at_list(&parser, false, Elements::Single(color_with_post));
+        assert!(matches!(stamped, Elements::Single(Element::Color { .. })));
+
+        let color_only_list = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![explicit_list()],
+            attributes: AttributeMap::new(),
+        };
+        let stamped =
+            mark_format_stop_at_list(&parser, false, Elements::Single(color_only_list));
+        assert!(matches!(stamped, Elements::Single(Element::Color { .. })));
+
+        let plain =
+            mark_format_stop_at_list(&parser, false, Elements::Single(text!("plain")));
+        assert_eq!(plain, Elements::Single(text!("plain")));
+
+        let underline = Element::Container(Container::new(
+            ContainerType::Underline,
+            vec![explicit_list()],
+            AttributeMap::new(),
+        ));
+        let stamped =
+            mark_format_stop_at_list(&parser, false, Elements::Single(underline));
+        assert!(matches!(
+            stamped,
+            Elements::Single(Element::Container(container))
+                if container.ctype() == ContainerType::Underline
+        ));
+
+        let none = mark_span_list_close_tail(&parser, false, Elements::None);
+        assert!(matches!(none, Elements::None));
+        assert!(find_color_stop_at_list_info(&Elements::None, false).is_none());
+        assert!(find_color_stop_at_list_attrs_mut(&mut Elements::None).is_none());
+    }
+}

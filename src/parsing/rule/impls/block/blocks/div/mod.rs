@@ -4792,4 +4792,137 @@ mod targeted_div_tests {
             let (_tree, _errors) = crate::parse(&tokenization, &info, &modern).into();
         }
     }
+
+    #[test]
+    fn div_remaining_helper_branches_cover_heads_recovery_and_comments() {
+        assert!(!wikidot_line_head_resolves_to_div(
+            "\u{5b}\u{5b}[!--c--]div"
+        ));
+        assert!(!wikidot_line_head_resolves_to_div(
+            "\u{5b}\u{5b}[!--c--]\u{5b}\u{5b}iftags x"
+        ));
+        assert_eq!(
+            wikidot_literal_list_item_close_name("\u{5b}\u{5b}/]]"),
+            None
+        );
+
+        let (tokenization, page_info, settings) = parser_for("\u{5b}\u{5b}div]]x");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::RightBlock {
+            parser.step().expect("advance to right block");
+        }
+        parser.set_head_had_segment(true);
+        let mut arguments = Arguments::new();
+        let result = try_recover_wikidot_div_literal(
+            &mut parser,
+            &mut arguments,
+            DivLiteralRecoveryContext {
+                owner_start: 0,
+                body_start: BlockBodyStart::Inline,
+                flag_score: false,
+                follows_inline_structural_close: false,
+                inline_surplus: false,
+            },
+        );
+        assert!(matches!(result, Ok(None)));
+
+        for source in [
+            "[!-- unclosed",
+            "[!--x--]",
+            "[!--x--]\n",
+            "[!--x--] \n",
+            "[!--x--]\ntext",
+            "[!--x--] [!--y--]\n",
+        ] {
+            let (tokenization, page_info, settings) = parser_for(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::LeftComment
+                && parser.current().token != Token::InputEnd
+            {
+                parser.step().expect("advance to comment");
+            }
+            skip_wikidot_scored_div_leading_comments(&mut parser);
+        }
+
+        assert!(!wikidot_enclosing_span_has_id("\u{5b}\u{5b}span]]x", 3));
+        assert!(wikidot_enclosing_span_has_id("\u{5b}\u{5b}span id=x]]", 13));
+        assert!(!wikidot_enclosing_span_has_id("\u{5b}\u{5b}span id=x", 6));
+        assert!(
+            wikidot_enclosing_unscored_anchor_before_scored_div("\u{5b}\u{5b}a]]x", 3)
+                .is_none()
+        );
+        let anchor_div = "\u{5b}\u{5b}a href=\"x\"]]\n\u{5b}\u{5b}div_]]";
+        assert!(
+            wikidot_enclosing_unscored_anchor_before_scored_div(
+                anchor_div,
+                anchor_div.find("\u{5b}\u{5b}div_]]").expect("div opener")
+            )
+            .is_some()
+        );
+        assert!(
+            wikidot_enclosing_unscored_anchor_before_scored_div(
+                "\u{5b}\u{5b}a href=\"x\"]]x",
+                4
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn div_parse_covers_cache_footnote_fused_and_finalize_branches() {
+        let info = PageInfo::dummy();
+        let modern = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let source = "\u{5b}\u{5b}div]]x";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &modern);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("advance to left block");
+        }
+        let snapshot = parser.clone();
+        let first =
+            crate::parsing::rule::impls::block::RULE_BLOCK.try_consume(&mut parser);
+        parser.update(&snapshot);
+        let second =
+            crate::parsing::rule::impls::block::RULE_BLOCK.try_consume(&mut parser);
+        assert!(first.is_err());
+        assert!(second.is_err());
+
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let sources = [
+            "\u{5b}\u{5b}div x]]\u{5b}\u{5b}footnote]]\n \u{5b}\u{5b}/footnote]]",
+            "\u{5b}\u{5b}span]]\n\u{5b}\u{5b}div]]\n@@@@\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/span]]",
+            "\u{5b}\u{5b}span_]]\n\u{5b}\u{5b}div]]\n@@@@\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/span]]",
+            ": k : v\\\n\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]",
+            ": k : v\\\n\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}div]]y\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div_]]\na\n* l\n\u{5b}\u{5b}/div]]\n# next",
+            "\u{5b}\u{5b}div_]]\na\n: k : v\n\u{5b}\u{5b}/div]]\n* next",
+            "\u{5b}\u{5b}div_]]\na\n* l\n\u{5b}\u{5b}/div]]\n* next",
+            "\u{5b}\u{5b}div_]]\na\n# l\n\u{5b}\u{5b}/div]]\n# next",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}div]]\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div_]]\nx\n||a||b||\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div_]]\nx\n||a||b||\n\u{5b}\u{5b}/div]]]",
+            "> \u{5b}\u{5b}div_]]\n> \u{5b}\u{5b}a_ href=\"#x\"]]x\u{5b}\u{5b}/a]]\n> \u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div_]]\n\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div_]]\n\u{5b}\u{5b}ol]]\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ol]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div_]]\n\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}a_ href=\"#x\"]]x\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}a href=\"#x\"]]x\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"x\"]] tail \u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}collapsible show=\"a\" hide=\"b\"]]\nx\n\u{5b}\u{5b}/collapsible]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}collapsible show=\"a\" hide=\"b\"]]\nx\n\u{5b}\u{5b}/collapsible]]\n* \u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n* \u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ul]]\n* \u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ul]]\n* \u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]item\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]item\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]item\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}span id=\"x\"]]\n\u{5b}\u{5b}div]]\nx\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/span]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}span id=\"x\"]]\n\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/div]]",
+        ];
+        for source in sources {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
+        }
+    }
 }

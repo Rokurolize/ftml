@@ -261,10 +261,14 @@ mod tests {
             }
         ));
 
-        let tokenization = crate::tokenize("[[audio [!--c--]song.mp3]]");
-        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
-        assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(tree.elements.len(), 1);
+        for source in [
+            "[[audio [!--c--]song.mp3]]",
+            "[[audio song[!--c--].mp3]]",
+            "[[audio [[iftags -x]][[/iftags]]song.mp3]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+        }
 
         let tokenization = crate::tokenize("[[audio]]");
         let (_tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();

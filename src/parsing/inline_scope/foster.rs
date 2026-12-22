@@ -372,4 +372,26 @@ mod targeted_foster_tests {
                 .contains_key(WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_FOLD_MARKER)
         );
     }
+
+    #[test]
+    fn foster_unpoisoned_understrike_blank_list_stamps_marker() {
+        let mut attributes = AttributeMap::new();
+        attributes.insert(
+            WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER,
+            Cow::Borrowed(""),
+        );
+        let mut element = format_element(
+            ContainerType::Underline,
+            attributes,
+            vec![list(vec![item(vec![text!("body")])])],
+        );
+        let output = foster_sole_explicit_list(&mut element)
+            .expect("understrike blank foster candidate was not rewritten");
+        let attributes = test_list_attributes(&output[0]).unwrap();
+        assert!(
+            attributes
+                .get()
+                .contains_key(WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER)
+        );
+    }
 }

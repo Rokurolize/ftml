@@ -3114,4 +3114,146 @@ mod targeted_tests {
             ]
         )));
     }
+
+    #[test]
+    fn plain_rows_then_unquoted_close_li_scan_step_error_returns_false() {
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        let source = "[[/li]]x";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            tok(Token::LeftBlockEnd, &source[0..3], 0..3),
+            tok(Token::Other, &source[3..5], 3..5),
+            tok(Token::RightBlock, &source[5..7], 5..7),
+            tok(Token::Other, &source[7..8], 7..8),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!plain_rows_then_unquoted_close(
+            &parser,
+            UnquotedListKind::Ul
+        ));
+    }
+
+    #[test]
+    fn iftags_head_helper_rejects_mid_char_span() {
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        let tokenization = crate::tokenize("あ");
+        let custom = tokenization.with_tokens(vec![tok(Token::Other, "", 1..1)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!wikidot_iftags_head_followed_by_underscore_break(&parser));
+    }
+
+    #[test]
+    fn comment_gap_skipping_covers_indented_comment_and_linebreak_error() {
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        {
+            let text = "\n [[!--x--]]\n|| a ||";
+            let tokenization = crate::tokenize(text);
+            let tokens: Vec<_> = tokenization
+                .tokens()
+                .iter()
+                .filter(|token| {
+                    !matches!(token.token, Token::InputStart | Token::InputEnd)
+                })
+                .cloned()
+                .collect();
+            let custom = tokenization.with_tokens(tokens);
+            let parser = Parser::new(&custom, &page_info, &settings);
+            assert!(wikidot_skip_comment_gap_before_paired_div(&parser).is_none());
+        }
+        {
+            let text = "\n[[!--x--]]\n";
+            let tokenization = crate::tokenize(text);
+            let tokens: Vec<_> = tokenization
+                .tokens()
+                .iter()
+                .filter(|token| {
+                    !matches!(token.token, Token::InputStart | Token::InputEnd)
+                })
+                .cloned()
+                .collect();
+            let custom = tokenization.with_tokens(tokens);
+            let parser = Parser::new(&custom, &page_info, &settings);
+            assert!(wikidot_skip_comment_gap_before_paired_div(&parser).is_none());
+        }
+    }
+
+    #[test]
+    fn gather_merge_follow_paragraph_break_step_error() {
+        use crate::parsing::rule::impls::RULE_PAGE;
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        let tokenization = crate::tokenize("\n\n");
+        let custom =
+            tokenization.with_tokens(vec![tok(Token::ParagraphBreak, "\n\n", 0..2)]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        parser.set_wikidot_merge_follow();
+        let result = gather_paragraphs(&mut parser, RULE_PAGE, no_close_condition());
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn gather_split_post_head_rows_accepts_paragraph_break() {
+        use crate::parsing::rule::impls::RULE_PAGE;
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        let text = "a\n\nb\n[[/ul]]\n";
+        let tokenization = crate::tokenize(text);
+        let custom = tokenization.with_tokens(vec![
+            tok(Token::Other, &text[0..1], 0..1),
+            tok(Token::LineBreak, &text[1..2], 1..2),
+            tok(Token::ParagraphBreak, &text[2..3], 2..3),
+            tok(Token::Other, &text[3..4], 3..4),
+            tok(Token::LineBreak, &text[4..5], 4..5),
+            tok(Token::LeftBlockEnd, &text[5..8], 5..8),
+            tok(Token::Other, &text[8..10], 8..10),
+            tok(Token::RightBlock, &text[10..12], 10..12),
+            tok(Token::LineBreak, &text[12..13], 12..13),
+            tok(Token::InputEnd, "", 13..13),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        parser.set_wikidot_pending_unquoted_evaporation_close(Some(
+            UnquotedCloseAftermath::Closed {
+                list: UnquotedListKind::Ul,
+            },
+        ));
+        let result = gather_paragraphs(&mut parser, RULE_PAGE, no_close_condition());
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn gather_tail_stray_closer_step_error_returns_error() {
+        use crate::parsing::rule::impls::RULE_PAGE;
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        let tokenization = crate::tokenize("[[/ul]]");
+        let custom = tokenization.with_tokens(vec![tok(Token::LineBreak, "\n", 0..1)]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        parser.set_wikidot_tail_mode(0);
+        let result = gather_paragraphs(&mut parser, RULE_PAGE, no_close_condition());
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn gather_iftags_designated_end_swallow_steps_linebreak() {
+        use crate::parsing::rule::impls::RULE_PAGE;
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        let text = "\n[[/x]]\n";
+        let tokenization = crate::tokenize(text);
+        let custom = tokenization.with_tokens(vec![
+            tok(Token::LineBreak, &text[0..1], 0..1),
+            tok(Token::LeftBlockEnd, &text[1..4], 1..4),
+            tok(Token::Other, &text[4..5], 4..5),
+            tok(Token::RightBlock, &text[5..7], 5..7),
+            tok(Token::LineBreak, &text[7..8], 7..8),
+            tok(Token::InputEnd, "", 8..8),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        parser.push_pending_iftags_end_swallow(1);
+        let result = gather_paragraphs(&mut parser, RULE_PAGE, no_close_condition());
+        assert!(result.is_ok());
+    }
 }

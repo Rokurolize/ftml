@@ -232,3 +232,40 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn simple_table_triple_comma_scans_linebreak_and_column() {
+        let source = "x\n||,,,";
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source).with_tokens(vec![
+            token(Token::Other, &source[0..1], 0..1),
+            token(Token::LineBreak, &source[1..2], 1..2),
+            token(Token::TableColumn, &source[2..4], 2..4),
+            token(Token::Other, &source[4..7], 4..7),
+            token(Token::InputEnd, "", 7..7),
+        ]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(simple_table_has_following_triple_comma(&parser));
+    }
+}

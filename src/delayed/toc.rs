@@ -336,5 +336,11 @@ mod targeted_toc_branch_tests {
         );
         let debug = format!("{:?}", tree.table_of_contents);
         assert!(debug.contains("delayed"), "{debug}");
+
+        let plain = SyntaxTree {
+            elements: vec![heading(true, vec![Element::Text(Cow::Borrowed("plain"))])],
+            ..SyntaxTree::default()
+        };
+        assert!(entry_indices(&plain).is_empty());
     }
 }

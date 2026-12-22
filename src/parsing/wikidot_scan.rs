@@ -1084,6 +1084,8 @@ mod tests {
             WikidotLineKind::BlockTagClose
         );
         assert_eq!(classify_wikidot_line("plain text"), WikidotLineKind::Other);
+        assert_eq!(classify_wikidot_line("+x"), WikidotLineKind::Other);
+        assert_eq!(classify_wikidot_line("+++++++ x"), WikidotLineKind::Other);
     }
 
     #[test]

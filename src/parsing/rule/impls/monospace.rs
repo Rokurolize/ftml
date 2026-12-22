@@ -744,3 +744,83 @@ mod targeted_monospace_tests {
         let _ = parse("{{ 1   }}");
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn monospace_footnote_literal_close_and_code_rejections() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "{{[[/footnote]]}}";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            crate::parsing::ExtractedToken {
+                token: Token::LeftMonospace,
+                slice: "{{",
+                span: 0..2,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::Other,
+                slice: "[[/footnote]]",
+                span: 2..15,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::RightMonospace,
+                slice: "}}",
+                span: 15..17,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 17..17,
+            },
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        parser.set_footnote_flag(true);
+        assert!(try_consume_fn(&mut parser).is_err());
+
+        for source in [
+            "{{ x\n[[code]]y[[/code]] }}",
+            "{{ [[ul_]][[li]]x\n[[code]]y[[/code]][[/li]][[/ul]] }}",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = HtmlRender.render(&tree, &page_info, &settings);
+        }
+    }
+
+    #[test]
+    fn monospace_shed_close_prefix_suffix_and_trailing_space_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "{{ [[[https://example.com label]]]x&#125;&#125;tail }}",
+            "{{ [[[https://example.com label]]]x&#125;&#125;tail }} ",
+            "{{ [[[https://example.com label]]]x&#125;&#125;tail &#125;&#125; }}",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = HtmlRender.render(&tree, &page_info, &settings);
+        }
+        let mut elements = vec![
+            Element::Link {
+                ltype: crate::tree::LinkType::Direct,
+                link: crate::tree::LinkLocation::Url(cow!("https://example.com")),
+                label: crate::tree::LinkLabel::Url,
+                target: None,
+            },
+            text!("!}}tail"),
+        ];
+        assert!(wikidot_shed_close(&elements).is_some());
+        elements.push(text!(" "));
+        assert!(wikidot_shed_close(&elements).is_some());
+    }
+}

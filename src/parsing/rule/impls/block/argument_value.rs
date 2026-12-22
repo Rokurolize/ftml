@@ -220,8 +220,8 @@ mod tests {
     use super::quote_ends_block_argument;
     use crate::data::PageInfo;
     use crate::layout::Layout;
-    use crate::parsing::Parser;
     use crate::parsing::rule::impls::block::blocks::{BLOCK_CODE, BLOCK_IMAGE};
+    use crate::parsing::{ExtractedToken, ParseErrorKind, Parser, Token};
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::Element;
@@ -401,5 +401,157 @@ mod tests {
 
         assert!(errors.is_empty(), "{errors:#?}");
         assert!(html.contains("collapsible-block"), "{html}");
+    }
+
+    #[test]
+    fn block_argument_value_and_probe_cover_invalid_comment_tokens() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let base = crate::tokenize("foo[!--]]");
+        let tokenization = base.with_tokens(vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "foo",
+                span: 0..3,
+            },
+            ExtractedToken {
+                token: Token::LeftComment,
+                slice: "[!--",
+                span: 3..7,
+            },
+            ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 7..9,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 9..9,
+            },
+        ]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("bare value token");
+        let value = parser
+            .get_block_argument_value(&BLOCK_IMAGE, "link")
+            .expect("bare value should parse");
+        assert_eq!(value.as_ref(), "foo[!--");
+
+        let base = crate::tokenize("\"[!--]]");
+        let tokenization = base.with_tokens(vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::DoubleQuote,
+                slice: "\"",
+                span: 0..1,
+            },
+            ExtractedToken {
+                token: Token::LeftComment,
+                slice: "[!--",
+                span: 1..5,
+            },
+            ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 5..7,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 7..7,
+            },
+        ]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("opening quote token");
+        let error = parser
+            .get_block_argument_value(&BLOCK_IMAGE, "link")
+            .expect_err("invalid comment must not close the quoted value");
+        assert_eq!(error.kind(), ParseErrorKind::BlockMalformedArguments);
+
+        let base = crate::tokenize("\" ");
+        let tokenization = base.with_tokens(vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::DoubleQuote,
+                slice: "\"",
+                span: 0..1,
+            },
+            ExtractedToken {
+                token: Token::Whitespace,
+                slice: " ",
+                span: 1..2,
+            },
+        ]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("opening quote token");
+        assert!(!quote_ends_block_argument(&parser));
+
+        let base = crate::tokenize("\"[!--");
+        let tokenization = base.with_tokens(vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::DoubleQuote,
+                slice: "\"",
+                span: 0..1,
+            },
+            ExtractedToken {
+                token: Token::LeftComment,
+                slice: "[!--",
+                span: 1..5,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 5..5,
+            },
+        ]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("opening quote token");
+        assert!(!quote_ends_block_argument(&parser));
+
+        let base = crate::tokenize("\" key");
+        let tokenization = base.with_tokens(vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::DoubleQuote,
+                slice: "\"",
+                span: 0..1,
+            },
+            ExtractedToken {
+                token: Token::Whitespace,
+                slice: " ",
+                span: 1..2,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "key",
+                span: 2..5,
+            },
+        ]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("opening quote token");
+        assert!(!quote_ends_block_argument(&parser));
     }
 }

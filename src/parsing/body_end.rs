@@ -854,4 +854,22 @@ mod targeted_body_end_tests {
             }
         }
     }
+
+    #[test]
+    fn pair_accepts_close_name_rejects_unlisted_block_kinds() {
+        let pair = WikidotBlockPair {
+            kind: WikidotBlockKind::Table,
+            scored: false,
+            head: 0,
+            head_end: 0,
+            head_byte: 0,
+            closer: 0,
+            closer_end: 0,
+            closer_byte: 0,
+            flat: false,
+            exhibited: false,
+            body_start_byte: 0,
+        };
+        assert!(!wikidot_pair_accepts_close_name(&pair, "div"));
+    }
 }

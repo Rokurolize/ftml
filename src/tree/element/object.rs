@@ -1266,7 +1266,10 @@ mod targeted_tests {
             vec![Element::Text(cow!("equation"))],
         ));
         let mut visited = 0usize;
+        let mut equation = equation;
         equation.visit_child_slices(|children| visited += children.len());
+        assert_eq!(visited, 0);
+        equation.visit_child_slices_mut(|children| visited += children.len());
         assert_eq!(visited, 0);
     }
 }

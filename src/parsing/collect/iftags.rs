@@ -510,4 +510,29 @@ mod tests {
         assert!(segment.include_body);
         assert_eq!(&parser.full_text().inner()[segment.body.clone()], "body");
     }
+
+    #[test]
+    fn iftags_segment_scans_nested_blocks_and_stops_past_token_limit() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[iftags +a]]x[[span]]y[[/span]][[/iftags]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("reach the iftags opener");
+        }
+        let segment = iftags_segment(&parser).expect("nested span is a segment");
+        assert_eq!(
+            &parser.full_text().inner()[segment.body.clone()],
+            "x[[span]]y[[/span]]",
+        );
+
+        let source = format!("[[iftags +a]]{}[[/iftags]]", "a ".repeat(5000));
+        let tokenization = crate::tokenize(&source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("reach the iftags opener");
+        }
+        assert!(iftags_segment(&parser).is_none());
+    }
 }

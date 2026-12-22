@@ -1923,6 +1923,18 @@ mod targeted_comment_edge_tests {
         );
         assert!(out.is_empty());
         assert!(invalidated.contains(&2));
+
+        let tight = "[[code ] ]]";
+        let mut out = Vec::new();
+        let mut invalidated = BTreeSet::new();
+        refine_comment_literal_ranges(
+            tight,
+            0,
+            std::slice::from_ref(&(0..tight.len())),
+            &mut out,
+            &mut invalidated,
+        );
+        assert!(out.is_empty());
     }
 
     #[test]
@@ -2066,6 +2078,10 @@ mod targeted_comment_edge_tests {
         let mut output = String::new();
         push_slice_with_barriers(&mut output, "abcdef", 0..3, &[1, 5]);
         assert_eq!(output, "a\0bc");
+
+        let mut empty_output = String::new();
+        push_slice_with_barriers(&mut empty_output, "abcdef", 2..2, &[]);
+        assert!(empty_output.is_empty());
     }
 
     #[test]
@@ -2118,5 +2134,8 @@ mod targeted_comment_edge_tests {
 
         let source = "[[module CSS]] plain\n";
         assert!(module_head_comment_starts(source).is_empty());
+
+        let unclosed = "[[module CSS";
+        assert!(module_head_comment_starts(unclosed).is_empty());
     }
 }

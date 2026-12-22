@@ -1123,4 +1123,34 @@ mod targeted_void_body_tests {
             let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
         }
     }
+
+    #[test]
+    fn scored_anchor_block_body_covers_paragraph_trims_and_tail_consumption() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "* [[a_ href=\"#x\"]]\nline1\nline2\n[[/a]]\n> quote",
+            "* [[a_ href=\"#x\"]]text\n[[/a]]\n> quote",
+            "[[a_ href=\"#x\"]]\n\nline\n\n[[/a]]",
+            "[[a_ href=\"#x\"]]\n\nline1\nline2\n\n[[/a]]",
+            "[[a_ href=\"#x\"]]\ntext\n+ heading\n[[/a]]",
+            "[[a_ href=\"#x\"]]\n+ heading\ntext\n[[/a]]",
+            "[[a_ href=\"#x\"]]\n----\ntext\n----\n[[/a]]",
+            "[[a_ href=\"#x\"]]\ntext\n----\ntext2\n----\ntext3\n[[/a]]",
+            "[[a_ href=\"#x\"]]\n----\ntext\nmore\n[[/a]]",
+            "[[a_ href=\"#x\"]]\n----\ntext[[/a]]",
+            "[[a_ href=\"#x\"]]\n----\ntext\n\n[[/a]]",
+            "[[a_ href=\"#x\"]]\n+ heading\n----\ntext\n[[/a]]",
+            "[[a_ href=\"#x\"]]\n----\ntext\nline2\n[[/a]]",
+            "[[a_ href=\"#x\"]]\n----\ntext\n----\nmore\n[[/a]]",
+            "[[a_ href=\"#x\"]]\n----\ntext\n[[/a]]\nmore",
+            "[[a_ href=\"#x\"]]\ntext\n----\ntail\n[[/a]]\nmore\nline",
+            "[[a_ href=\"#x\"]]\n----\ntext\n[[/a]]\n----",
+            "[[a_ href=\"#x\"]]\n----\ntext\n[[/a]]\n> quote",
+            "[[a_ href=\"#x\"]]\n----\ntext\n[[/a]]\n[[div]]x[[/div]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
+        }
+    }
 }

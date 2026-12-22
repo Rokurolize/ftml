@@ -1143,3 +1143,42 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn css_module_quoted_closer_trims_crlf_and_closer_helper_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[module CSS]]\r\n.a{color:red}\r\n[[/module]]",
+            "[[module CSS]]\n[[module ListPages]][[/module]]\n[[/module]]",
+            "[[module CSS]]\n[[module ListPages]]\n[[/module]]",
+            "[[module CSS]]\n.x{}",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = HtmlRender.render(&tree, &page_info, &settings);
+        }
+        assert_eq!(
+            wikidot_css_closer("x[[/module]]", 0, "x[[/module]]".len()),
+            Some("[[/module]]")
+        );
+        assert_eq!(
+            wikidot_css_closer("x[[/other]]", 0, "x[[/other]]".len()),
+            None
+        );
+        assert_eq!(
+            wikidot_css_closer("x[[/module", 0, "x[[/module".len()),
+            None
+        );
+    }
+}

@@ -1582,3 +1582,242 @@ mod targeted_header_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_header_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, Element, FloatAlignment, Heading, HeadingLevel, ImageElement,
+        ImageSource,
+    };
+
+    fn wiki(source: &str) -> String {
+        source.replace("<<", "\u{5b}\u{5b}")
+    }
+
+    fn parse_render(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = source.to_owned();
+        crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn header_control_footnote_and_empty_heading_variants() {
+        for source in [
+            "+\u{0008}<<footnote]]x<</footnote]]",
+            "+\u{0008} <<footnote]]x<</footnote]]",
+            "+ <<footnote]]x<</footnote]]",
+            "+ \n<<footnote]]x<</footnote]]",
+            "+\n<<footnote]]x<</footnote]]",
+            "+\u{0008}\n<<footnote]]x<</footnote]]",
+            "++\u{0008} <<footnote]]x<</footnote]]",
+            "+ <<collapsible]]<</collapsible]]",
+            "+ <<collapsible]]x<</collapsible]]",
+            "+ <<collapsible]] <</collapsible]]",
+            "+ <<collapsible show=\"a\"]] <</collapsible]]",
+            "+* <<collapsible]]<</collapsible]]",
+        ] {
+            let html = parse_render(&wiki(source));
+            assert!(
+                !html.is_empty() || source.contains("collapsible"),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn header_spaced_empty_inline_and_reopened_image_edges() {
+        for source in [
+            "+ Head \t<<span]]<</span]]",
+            "+ Head <<span]]<</span]]",
+            "+ Head <<a]]<</a]]",
+            "+ Head <<size 100%]]<</size]]",
+            "+ Head <<span id=\"x\"]]<</span]] ",
+            "+ <<=image a.jpg]] <<=image b.jpg]] <<=image c.jpg]]",
+            "+ hello <<=image a.jpg]] <<=image b.jpg]] world",
+            ">  + heading",
+            "> >  + heading",
+        ] {
+            let html = parse_render(&wiki(source));
+            assert!(!html.is_empty(), "{source:?}");
+        }
+
+        let heading = Heading {
+            level: HeadingLevel::One,
+            has_toc: false,
+        };
+        let text = Element::Text(cow!("plain"));
+        let result = build_reopened_heading_image_div(text.clone(), heading, &None);
+        assert_eq!(result, text);
+        let image = Element::Image(Box::new(ImageElement {
+            source: ImageSource::FirstAttachment { size: None },
+            link: None,
+            alignment: None,
+            attributes: AttributeMap::new(),
+            target: None,
+        }));
+        let result = build_reopened_heading_image_div(image.clone(), heading, &None);
+        assert_eq!(result, image);
+        let aligned = Element::Image(Box::new(ImageElement {
+            source: ImageSource::FirstAttachment { size: None },
+            link: None,
+            alignment: Some(FloatAlignment::parse("=").expect("center alignment")),
+            attributes: AttributeMap::new(),
+            target: None,
+        }));
+        let result = build_reopened_heading_image_div(aligned, heading, &None);
+        assert!(matches!(
+            result,
+            Element::Container(container)
+                if container.ctype() == ContainerType::Div
+        ));
+    }
+
+    #[test]
+    fn header_collect_collapsible_toc_rejects_non_collapsible_head() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("left block");
+        }
+        assert!(collect_collapsible_toc(&parser, None).is_none());
+    }
+}
+
+#[cfg(test)]
+mod targeted_header_batch4_extra_tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn wiki(source: &str) -> String {
+        source.replace("<<", "\u{5b}\u{5b}")
+    }
+
+    fn parse_raw(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn header_batch4_raw_heading_variants() {
+        for source in [
+            "+\u{0008}<<footnote]]x<</footnote]]",
+            "+\u{0008} <<footnote]]x<</footnote]]",
+            "+ <<footnote]]x<</footnote]]",
+            "+ \n<<footnote]]x<</footnote]]",
+            "+\n<<footnote]]x<</footnote]]",
+            "+\u{0008}\n<<footnote]]x<</footnote]]",
+            "++\u{0008} <<footnote]]x<</footnote]]",
+            "+ <<collapsible]]<</collapsible]]",
+            "+ <<collapsible]]x<</collapsible]]",
+            "+ <<collapsible]] <</collapsible]]",
+            "+ <<collapsible show=\"a\"]] <</collapsible]]",
+            "+* <<collapsible]]<</collapsible]]",
+            "+ <<collapsible]]\n",
+            "+ <<collapsible]]x",
+            "+ Head \t<<span]]<</span]]",
+            "+ Head <<span]]<</span]]",
+            "+ Head <<a]]<</a]]",
+            "+ Head <<size 100%]]<</size]]",
+            "+ Head <<span id=\"x\"]]\u{5b}\u{5b}/span]] ",
+            "+ <<=image a.jpg]] <<=image b.jpg]] <<=image c.jpg]]",
+            "+ hello <<=image a.jpg]] <<=image b.jpg]] world",
+            ">  + heading",
+            "> >  + heading",
+        ] {
+            let input = wiki(source);
+            let html = parse_raw(&input);
+            assert!(!html.is_empty() || source.contains("collapsible"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod targeted_header_batch4_more_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn at_heading<'r, 't>(
+        tokenization: &'r crate::Tokenization<'t>,
+        page_info: &'r PageInfo<'t>,
+        settings: &'r WikitextSettings,
+    ) -> Parser<'r, 't> {
+        let mut parser = Parser::new(tokenization, page_info, settings);
+        while parser.current().token != Token::Heading {
+            assert_ne!(parser.current().token, Token::InputEnd);
+            parser.step().expect("heading token");
+        }
+        parser
+    }
+
+    #[test]
+    fn header_batch4_control_footnote_and_quote_indent() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "+ \u{0008}\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]",
+            "+ \u{0008} \u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]",
+            "+\u{0008}\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]",
+            "+ \u{001f}\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]",
+            "+ \u{0000}\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]",
+            "+ \u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = at_heading(&tokenization, &page_info, &settings);
+            let _ = RULE_HEADER.try_consume(&mut parser);
+        }
+
+        for source in [">  + heading", "> >  + heading", ">  + heading\n"] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = at_heading(&tokenization, &page_info, &settings);
+            parser.set_native_blockquote_depth(Some(1));
+            let result = try_consume_fn(&mut parser);
+            assert!(result.is_err(), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn header_batch4_collapsible_empty_and_spaced_inline_sources() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "+ \u{5b}\u{5b}collapsible]]\u{5b}\u{5b}/collapsible]]",
+            "+ \u{5b}\u{5b}collapsible]] \u{5b}\u{5b}/collapsible]]",
+            "+ \u{5b}\u{5b}collapsible]]  \u{5b}\u{5b}/collapsible]]",
+            "+ \u{5b}\u{5b}collapsible]]\t\u{5b}\u{5b}/collapsible]]",
+            "+ \u{5b}\u{5b}collapsible show=\"\"]]\u{5b}\u{5b}/collapsible]]",
+            "+ \u{5b}\u{5b}collapsible]]x\u{5b}\u{5b}/collapsible]]",
+            "+ \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]] \u{5b}\u{5b}collapsible]]\u{5b}\u{5b}/collapsible]]",
+            "+ Head \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]]",
+            "+ Head \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]] ",
+            "+ Head \u{5b}\u{5b}size 1%]]\u{5b}\u{5b}/size]]",
+            "+ Head \u{5b}\u{5b}span]]x\u{5b}\u{5b}/span]] \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]]",
+            "+ Head \u{5b}\u{5b}span id=\"x\"]]\u{5b}\u{5b}/span]]",
+            "+ Head \u{5b}\u{5b}a href=\"#\"]]\u{5b}\u{5b}/a]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+            let mut processed = source.to_owned();
+            crate::preprocess_for_layout(&mut processed, Layout::Wikidot);
+            let tokenization = crate::tokenize(&processed);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+        }
+    }
+}

@@ -2274,6 +2274,24 @@ mod targeted_parser_function_edge_tests {
             );
             assert!(matches!(result, ConditionalSearch::CrossingLink(_)));
         }
+
+        for source in [
+            "[[#if [[x]] | y | z]]",
+            "[[#ifexpr 1 || 2 | y | z]]",
+            "[[#ifexpr 1 | y | z | w]]",
+        ] {
+            let literal = LiteralRegionIndex::for_parser_functions(source);
+            let delimiter = WikidotDelimiterIndex::new(source, &literal);
+            let mut scan = ConditionalScanBudget::new(source.len() * 32);
+            let result = find_conditional_parts_indexed(
+                source,
+                source.find(' ').unwrap() + 1,
+                &literal,
+                &delimiter,
+                &mut scan,
+            );
+            assert!(!matches!(result, ConditionalSearch::Exhausted));
+        }
     }
 
     #[test]
@@ -2287,6 +2305,9 @@ mod targeted_parser_function_edge_tests {
         let mut untouched = "x".to_owned();
         guard_synthesized_block_openers("abc", &mut untouched, "]]");
         assert_eq!(untouched, "x");
+        let mut no_close = "de".to_owned();
+        guard_synthesized_block_openers("[[co", &mut no_close, "x");
+        assert_eq!(no_close, "de");
 
         let literal = LiteralRegionIndex::default();
         let mut empty = String::new();

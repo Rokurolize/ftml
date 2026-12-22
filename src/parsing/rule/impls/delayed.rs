@@ -176,6 +176,21 @@ mod targeted_delayed_tests {
     }
 
     #[test]
+    fn conditional_rule_rejects_condition_without_pipe() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
+        let tokenization = crate::tokenize("[[#if true]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser
+            .step()
+            .expect("conditional opener should follow input start");
+        let error = RULE_DELAYED_CONDITIONAL
+            .try_consume(&mut parser)
+            .expect_err("missing pipe should fail the conditional rule");
+        assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
+    }
+
+    #[test]
     fn conditional_error_branches_cover_malformed_shapes() {
         parse_markers(
             "[[#if %%title_linked%% | X | Y]]",

@@ -158,14 +158,13 @@ mod tests {
         assert!(success.paragraph_safe);
         assert!(success.errors.is_empty());
 
-        match success.item {
-            Elements::Single(Element::Container(container)) => {
-                assert_eq!(container.ctype(), ContainerType::Bold);
-                assert_eq!(container.elements(), &[text!("alpha")]);
-                assert!(container.attributes().get().is_empty());
-            }
-            other => panic!("expected one container, got {other:?}"),
-        }
+        let slices: &[Element<'_>] = success.item.as_ref();
+        assert_eq!(slices.len(), 1);
+        let container =
+            crate::test::element_container(&slices[0]).expect("container element");
+        assert_eq!(container.ctype(), ContainerType::Bold);
+        assert_eq!(container.elements(), &[text!("alpha")]);
+        assert!(container.attributes().get().is_empty());
 
         assert_eq!(parser.current().slice, "tail");
     }

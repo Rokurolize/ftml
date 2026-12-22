@@ -519,5 +519,10 @@ mod targeted_tests {
         assert_eq!(bibliography.citation_at(0), 1);
         assert!(nested >= 1);
         assert!(!Bibliography::is_residual("alpha"));
+
+        let mut split = Bibliography::new();
+        split.add(cow!("alpha"), Vec::new());
+        assert_eq!(split.allocate_split_tail_citation(), 2);
+        assert_eq!(split.allocate_split_tail_citation(), 3);
     }
 }

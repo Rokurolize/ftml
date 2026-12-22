@@ -1406,4 +1406,44 @@ mod targeted_anchor_scope_tests {
         let container = test_container(&children[2]).unwrap();
         assert_eq!(container.elements().len(), 4);
     }
+
+    #[test]
+    fn swallow_simple_table_anchor_close_before_break_is_kept() {
+        let table = Element::Table(Table {
+            table_type: TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        });
+        let mut attributes = AttributeMap::new();
+        attributes.insert(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE, Cow::Borrowed(""));
+        let mut elements = vec![
+            table,
+            Element::Partial(PartialElement::InlineAnchorOpen(attributes, None)),
+            anchor_close(),
+        ];
+        swallow_wikidot_simple_table_multiline_scored_anchor(&mut elements);
+        assert_eq!(elements.len(), 3);
+    }
+
+    #[test]
+    fn split_scored_anchor_after_blank_without_span_close_is_kept() {
+        let mut elements = vec![paragraph(vec![text!("\n\n")])];
+        split_scored_anchor_after_blank_anchor(&mut elements);
+        assert_eq!(elements.len(), 1);
+        let container = test_container(&elements[0]).unwrap();
+        assert_eq!(container.elements(), &[text!("\n\n")]);
+    }
+
+    #[test]
+    fn finalize_scored_anchor_wrap_keeps_non_anchor_header_after_rule() {
+        let mut children = vec![
+            paragraph(vec![text!("a"), anchor(Vec::new())]),
+            Element::HorizontalRule,
+            header(vec![text!("plain")]),
+        ];
+        finalize_frame_scored_anchor_block_wrap(&mut children);
+        let header = test_container(children.last().unwrap()).unwrap();
+        assert!(matches!(header.ctype(), ContainerType::Header(_)));
+        assert_eq!(header.elements(), &[text!("plain")]);
+    }
 }

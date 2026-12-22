@@ -1288,3 +1288,58 @@ mod targeted_color_tests {
         assert!(!has_crossed_bold_close(&parser));
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn color_leading_space_crossed_bold_and_swallowed_url_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "##orange| **x##**",
+            "x ##orange| **x##**",
+            "##orange| **ORANGE##-PRIME:**",
+            "##orange| **x##** ",
+            "##blue|[!--c--] https://example.com/x##",
+            "##blue|{{}} https://example.com/x##",
+            "##blue|#####[!--c--]##",
+            "##blue|#####name\u{000b}|body##",
+            "##blue|#####red|{{}}##",
+            "##blue|x ##red|y https://example.com/a###",
+            "##blue|[[!--c--]]https://example.com/a###",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = HtmlRender.render(&tree, &page_info, &settings);
+        }
+        let _ = Parser::new(&crate::tokenize("x"), &page_info, &settings);
+    }
+
+    #[test]
+    fn color_swallowed_url_close_collector_direct_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "##blue|a\n\nhttps://example.com/x##";
+        let tokenization = crate::tokenize(source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let _ = HtmlRender.render(&tree, &page_info, &settings);
+        let source = "##blue|x ##red|y https://example.com/a###";
+        let tokenization = crate::tokenize(source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let _ = HtmlRender.render(&tree, &page_info, &settings);
+        let mut elements = vec![text!("x##tail")];
+        assert_eq!(
+            strip_swallowed_color_close(&mut elements),
+            Some("tail".to_owned())
+        );
+    }
+}

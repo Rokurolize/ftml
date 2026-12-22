@@ -1727,3 +1727,33 @@ mod targeted_tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn separate_label_iftags_with_tags_and_fused_closer() {
+        let mut page_info = PageInfo::dummy();
+        page_info.tags = vec![cow!("x")];
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "label[[iftags +x]]body[[/iftags]] ]]]",
+            "label[[iftags +x]]body[[/iftags]]]]]",
+            "label[[iftags +x]]body[[/iftags]]",
+            "label[[iftags -x]]body[[/iftags]] ]]]",
+            "label[[iftags -x]]body[[/iftags]]]]]",
+            "[[table]]x[[/table]]label[[iftags +x]]body[[/iftags]]]]]",
+            "label[[iftags +x]]body[[/iftags]]]x",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            parser.step().unwrap();
+            let _ = collect_wikidot_separate_label(&mut parser, 0);
+        }
+    }
+}

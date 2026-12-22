@@ -861,4 +861,17 @@ mod targeted_builder_tests {
         assert!(!output.body.contains("added"), "{}", output.body);
         assert!(!output.body.contains("saved"), "{}", output.body);
     }
+
+    #[test]
+    #[should_panic(expected = "Already in tag contents")]
+    fn builder_rejects_a_second_content_start() {
+        let info = PageInfo::dummy();
+        static WIKIDOT: LazyLock<WikitextSettings> = LazyLock::new(|| {
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+        });
+        let mut ctx = context_for(&info, &WIKIDOT);
+        let mut tag = ctx.html().div();
+        tag.contents("first");
+        tag.contents("second");
+    }
 }

@@ -2367,3 +2367,87 @@ mod targeted_tests {
         assert!(!wikidot_literal_scored_closer_at(&parser, source, 0));
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn url_elements_propagates_error_and_expands_star_and_scheme_multiple() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "http://x";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Url, source, 0..source.len()),
+            token(Token::GeneratedPageLink, "", source.len()..source.len()),
+            token(Token::InputEnd, "", source.len()..source.len()),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert!(wikidot_url_elements(&mut parser).is_err());
+
+        let source = "a*http://example.com/.";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::UrlStar, &source[1..], 1..source.len()),
+            token(Token::InputEnd, "", source.len()..source.len()),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let elements = wikidot_url_elements(&mut parser).unwrap();
+        assert!(matches!(elements, Elements::Multiple(_)));
+
+        let source = "http://x/.";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Url, source, 0..source.len()),
+            token(Token::InputEnd, "", source.len()..source.len()),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let fallback = wikidot_star_link_fallback(&mut parser)
+            .expect("url fallback")
+            .unwrap();
+        assert!(matches!(fallback.item, Elements::Multiple(_)));
+
+        for source in [
+            "1http://example.com/.",
+            "1http://example.com/--",
+            "https://example.com/...",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = tree;
+        }
+    }
+
+    #[test]
+    fn url_href_tail_helpers_and_scheme_multiple_paths() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "1http://x/.";
+        let tokenization = crate::tokenize(source).with_tokens(vec![
+            token(Token::Identifier, &source[..5], 0..5),
+            token(Token::Other, &source[5..], 5..source.len()),
+            token(Token::InputEnd, "", source.len()..source.len()),
+        ]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let result = wikidot_scheme_url(&mut parser);
+        assert!(result.is_ok());
+    }
+}

@@ -3010,4 +3010,77 @@ mod tests {
             attributes: AttributeMap::new(),
         }]));
     }
+
+    #[test]
+    fn borrowed_closer_record_without_outer_guard_is_noop() {
+        let parser = leaked_parser("x");
+        wikidot_record_parent_borrowed_list_closer(&parser);
+        let _guard = WikidotBorrowedListCloserGuard::push(&parser);
+        wikidot_record_parent_borrowed_list_closer(&parser);
+        assert!(!wikidot_take_borrowed_list_closer(&parser));
+    }
+
+    #[test]
+    fn adjacent_blank_li_with_leading_empty_line_is_rejected() {
+        assert!(!wikidot_after_list_is_adjacent_blank_li_explicit_list(
+            "[[ul]]\n[[li]]\n\nmore[[/li]]"
+        ));
+    }
+
+    #[test]
+    fn literal_li_tail_rejects_unscored_reopened_li_close() {
+        let mut items = vec![table_item()];
+        assert!(!restore_wikidot_pipe_table_swallowed_literal_li_tail(
+            &mut items,
+            "|| a ||\n[[/li]]\n[[li]]x[[/LI]]\n[[/ul]]",
+            false,
+        ));
+    }
+
+    #[test]
+    fn post_table_unclosed_list_tail_skips_blank_line() {
+        let before = "[[table]][[ul]][[li]]a[[/table]]";
+        let source: &'static str =
+            Box::leak(format!("{before}[[ul]]\n\nx[[/ul]]").into_boxed_str());
+        let mut parser = leaked_parser(source);
+        let result =
+            try_consume_wikidot_post_table_unclosed_list_tail(&mut parser, before.len());
+        assert!(matches!(result, Some(Elements::Multiple(_))));
+    }
+
+    #[test]
+    fn wrap_inline_line_drops_leading_break_before_literal_pair() {
+        let mut segment = vec![
+            plain_list(vec![ListItem::Elements {
+                elements: vec![Element::Text(Cow::Borrowed("a"))],
+                attributes: AttributeMap::new(),
+            }]),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed("[[div]]x[[/div]]")),
+        ];
+        wrap_inline_line_after_list(
+            &mut segment,
+            PostListInlineWrapContext {
+                formation_present: false,
+                in_cell: false,
+                doc_final: DocFinalSignals {
+                    literal: true,
+                    plain: false,
+                },
+                segment_is_last: true,
+                terminated_at_cross_close: false,
+                run_followed_by_blank: false,
+                followed_by_loose_tail: false,
+            },
+        );
+        assert_eq!(segment.len(), 2);
+        assert!(matches!(&segment[1], Element::Text(t) if &**t == "[[div]]x[[/div]]"));
+    }
+
+    #[test]
+    fn stamp_deflist_tail_blank_ignores_non_container() {
+        let mut element = Element::LineBreak;
+        stamp_wikidot_deflist_tail_blank(&mut element);
+        assert!(matches!(element, Element::LineBreak));
+    }
 }

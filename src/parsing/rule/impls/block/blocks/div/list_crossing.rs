@@ -1167,7 +1167,7 @@ mod targeted_list_crossing_tests {
     use super::*;
     use crate::data::PageInfo;
     use crate::layout::Layout;
-    use crate::parsing::Parser;
+    use crate::parsing::{Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{
         AttributeMap, Container, ContainerType, Element, ListItem, ListType,
@@ -1331,6 +1331,167 @@ mod targeted_list_crossing_tests {
             )
             .expect("valid range")
             .is_none()
+        );
+    }
+
+    #[test]
+    fn scored_list_tail_helpers_cover_closers_and_cell_branches() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[ul_]][[li]]item[[/li]][[/ul]]\n[[/div]]";
+        let closer = source.find("[[/ul]]").expect("list closer");
+        let item = source.find("item").expect("item text");
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < item {
+            parser.step().expect("advance to item");
+        }
+        assert!(
+            consume_wikidot_crossed_scored_list_tail(&mut parser, 0, closer)
+                .expect("tail parse")
+                .is_some()
+        );
+
+        for source in [
+            "[[ul]][[div]][[li]]first[[/li]]\ntail\n[[/ul]]\n[[/div]]",
+            "[[ul]][[div]][[li]]first[[/li]][[li]]second[[/li]][[/ul]][[/div]]",
+            "[[ol]][[div]][[li_]]first[[/li]]\n\ntail[[/ol]]\n[[/div]]",
+            "[[ol]][[div]][[li]]first[[/li]]\n\n[[/ol]]\n[[/hcell]]",
+            "[[ol]][[div]][[li]]first[[/li]]\n[[/ol]]\n[[/cell]]",
+            "[[ol]][[div]][[li_]]x[[/li]]\n\ntail[[/ol]]\n[[/div]]",
+            "[[ul]][[div]][[li]]first[[/li]][[/ul]][[/div]]",
+            "[[ul]][[div]][[li]]first[[/li]]\n[[/ul]]\n[[/div]]",
+        ] {
+            let target = source.find("[[/li]]").expect("li closer");
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < target {
+                parser.step().expect("advance to tail");
+            }
+            let _ = consume_wikidot_crossed_scored_list_nested_div_tail(
+                &mut parser,
+                0,
+                source.len(),
+            );
+        }
+    }
+
+    #[test]
+    fn unscored_list_tail_helpers_cover_blank_para_and_raw_tokens() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[ol]][[div]][[li_]]x[[/li]]\n\n[[/ol]]\n[[/div]]",
+            "[[ol]][[div]][[li]]x[[/li]]\n[[/ol]]\n[[/div]]",
+            "[[ol]][[div]][[li]]x[[/li]]\n[[/ol]]\n[[/div]]",
+            "[[ul]][[div]][[li_]]x[[/li]]\n[[/ul]]\n[[/div]]",
+            "[[ol]][[div]][[li_]]x[[/li]]\n\ntail[[/ol]]\n[[/div]]",
+            "[[ol]][[div]][[li_]]x[[/li]]\n\n[[/ol]]\n[[/div]]",
+        ] {
+            let target = source.find("[[/li]]").expect("li closer");
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < target {
+                parser.step().expect("advance to tail");
+            }
+            let _ = consume_wikidot_crossed_scored_div_unscored_list_tail(
+                &mut parser,
+                0,
+                source.len(),
+                true,
+            );
+        }
+        let source = "\n\n[[ol]][[div]][[li_]]x[[/li]]\n[[/ol]]\ntail[[/div]]";
+        let li_close = source.find("[[/li]]").expect("li closer");
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < li_close {
+            parser.step().expect("advance to li closer");
+        }
+        let _ = consume_wikidot_crossed_scored_div_unscored_list_tail(
+            &mut parser,
+            0,
+            source.len(),
+            true,
+        );
+        let source = "[[ol]][[div]][[li_]]x[[/li]]\n[[/ol]]\n[[/div]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::ParagraphBreak
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().expect("advance to break");
+        }
+        let _ = consume_wikidot_crossed_scored_div_unscored_list_tail(
+            &mut parser,
+            0,
+            source.len(),
+            true,
+        );
+    }
+
+    #[test]
+    fn crossed_tail_helpers_cover_cell_siblings_and_blank_paragraphs() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let sources = [
+            "[[ol]][[div]][[li]]first[[/li]][[/ol]]\n[[/div]][[/hcell]]",
+            "[[ol]][[div]][[li]]first[[/li]][[/ol]]\n[[/div]][[/cell]]",
+            "[[ol]][[div]][[li]]first[[/li]][[li]]second[[/li]]tail\n[[/ol]]\n[[/div]]",
+            "[[ul]][[div]][[li]]first[[/li]][[li]]second[[/li]]tail\n[[/ul]]\n[[/div]]",
+            "[[ul]][[div]][[li]]first[[/li]]\n[[span]]x[[/span]]\n[[/ul]]\n[[/div]]",
+            "[[ul]][[div]][[li]]first[[/li]]\n[[span\n[[/ul]]\n[[/div]]",
+            "[[ul]][[div]][[li]]first[[/li]]\nplain\n[[/ul]]\n[[/div]]",
+        ];
+        for source in sources {
+            let target = source.find("[[/li]]").expect("li closer");
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < target {
+                parser.step().expect("advance to tail");
+            }
+            let _ = consume_wikidot_crossed_scored_list_nested_div_tail(
+                &mut parser,
+                0,
+                source.len(),
+            );
+        }
+        let sources = [
+            "[[ol]][[div]][[li_]]x[[/li]]\n\ntail[[/ol]]\n[[/div]]",
+            "[[ol]][[div]][[li_]]x[[/li]]\n[[/ol]]\n[[/div]]",
+            "[[ul]][[div]][[li_]]x[[/li]]\n[[/ul]]\n[[/div]]",
+            "[[ol]][[div]][[li_]]x[[/li]]\n\n[[/ol]]\n[[/div]]",
+            "[[ol]][[div]][[li_]]x[[/li]]\n[[/ol]]\n[[/div]]tail",
+            "[[ul]][[div]][[li_]]x[[/li]]\n[[/ul]]\n[[/div]]tail",
+            "[[ol]][[div]][[li_]]x[[/li]]\n[[/ol]]\ntail[[/div]]",
+            "[[ul]][[div]][[li_]]x[[/li]]\n[[/ul]]\ntail[[/div]]",
+        ];
+        for source in sources {
+            let target = source.find("[[/li]]").expect("li closer");
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < target {
+                parser.step().expect("advance to tail");
+            }
+            let _ = consume_wikidot_crossed_scored_div_unscored_list_tail(
+                &mut parser,
+                0,
+                source.len(),
+                true,
+            );
+        }
+        let source = "[[ol]][[div]][[li_]]x\n\n[[/li]]\n[[/ol]]\ntail[[/div]]";
+        let closer_byte = source.find("[[/ol]]").expect("ol closer");
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::ParagraphBreak {
+            parser.step().expect("advance to paragraph break");
+        }
+        let _ = consume_wikidot_crossed_scored_div_unscored_list_tail(
+            &mut parser,
+            0,
+            closer_byte,
+            true,
         );
     }
 }

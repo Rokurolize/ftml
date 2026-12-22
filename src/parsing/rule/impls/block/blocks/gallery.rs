@@ -1291,4 +1291,171 @@ mod targeted_gallery_tests {
                 crate::parse(&tokenization, &page_info, &modern).into();
         }
     }
+
+    #[test]
+    fn gallery_parse_entry_helpers_cover_short_heads_and_segmented_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in ["[[gallery", "[[galleryx]]"] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            let _ = parse_fn(&mut parser, "gallery", 0, false, false, false);
+        }
+
+        let tokenization = crate::tokenize("[[gal");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(
+            parse_segmented_arg_gallery(&mut parser, "gallery", 0, 9, false).is_none()
+        );
+        let tokenization = crate::tokenize("[[gallery ");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let _ = parse_segmented_arg_gallery(&mut parser, "gallery", 0, 9, false);
+        for source in [
+            "[[gallery [[iftags -x]]y[[/iftags]]]]]",
+            "[[gallery [[iftags -x]]y[[/iftags]]]]]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            let _ = parse_segmented_arg_gallery(&mut parser, "gallery", 0, 9, false);
+        }
+        let tokenization = crate::tokenize("[[gallery [[iftags]]x[[/iftags]] ]]");
+        let tokens: Vec<_> = tokenization
+            .tokens()
+            .iter()
+            .cloned()
+            .map(|mut token| {
+                if token.span.start == 2 {
+                    token.token = Token::RuntimeText;
+                }
+                token
+            })
+            .collect();
+        let custom = tokenization.with_tokens(tokens);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let result = parse_segmented_arg_gallery(&mut parser, "gallery", 0, 9, false);
+        assert!(matches!(result, Some(Err(_))));
+
+        let tokenization = crate::tokenize("[[gallery]]");
+        let tokens: Vec<_> = tokenization
+            .tokens()
+            .iter()
+            .cloned()
+            .map(|mut token| {
+                if token.span.start == 2 {
+                    token.token = Token::RuntimeText;
+                }
+                token
+            })
+            .collect();
+        let custom = tokenization.with_tokens(tokens);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert!(parse_fn(&mut parser, "gallery", 0, false, false, false).is_err());
+
+        let tokenization = crate::tokenize("[[gallery]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::RightBlock {
+            parser.step().expect("right block token");
+        }
+        assert_eq!(seamed_head_end(&parser), Some(11));
+        let source = "[[gallery]]x]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let result =
+            parse_seamed_gallery(&mut parser, "gallery", 0, 2, source.len(), false);
+        assert!(result.is_err());
+
+        let tokenization = crate::tokenize("[[gallery]]x]]");
+        let tokens: Vec<_> = tokenization
+            .tokens()
+            .iter()
+            .cloned()
+            .map(|mut token| {
+                if token.span.start == 0 {
+                    token.token = Token::RuntimeText;
+                }
+                token
+            })
+            .collect();
+        let custom = tokenization.with_tokens(tokens);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let result = parse_seamed_gallery(&mut parser, "gallery", 0, 2, 14, false);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn gallery_finish_and_helpers_cover_textless_iftags_and_parser_positions() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[gallery]][[iftags]][[/iftags]]\n: a.png\n[[/gallery]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 9 {
+            parser.step().expect("advance into head");
+        }
+        let result = finish_gallery(&mut parser, 0, 11, Vec::new(), None, false, false);
+        assert!(result.is_ok());
+
+        let source = "[[gallery]]\n: a.png\n[[/gallery]]";
+        let tokenization = crate::tokenize(source);
+        let tokens: Vec<_> = tokenization
+            .tokens()
+            .iter()
+            .cloned()
+            .map(|mut token| {
+                if token.span.start == 12 {
+                    token.token = Token::RuntimeText;
+                }
+                token
+            })
+            .collect();
+        let custom = tokenization.with_tokens(tokens);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        while parser.current().span.start < 11 {
+            parser.step().expect("advance past head");
+        }
+        let result = finish_gallery(
+            &mut parser,
+            0,
+            11,
+            Vec::new(),
+            Some("[[gallery]]".to_owned()),
+            false,
+            false,
+        );
+        assert!(result.is_err());
+
+        let source = "[[gallery]]\nx y";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let snapshot = parser.clone();
+        while parser.current().span.start < 13 {
+            parser.step().expect("advance past body start");
+        }
+        normalize_degraded_position(&mut parser, &snapshot, source, 11);
+        assert_eq!(parser.current().span.start, 12);
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let snapshot = parser.clone();
+        normalize_degraded_position(&mut parser, &snapshot, source, 11);
+        assert_eq!(parser.current().span.start, 0);
+
+        let source = "[[gallery]]\n: a.png\n";
+        let tokenization = crate::tokenize("");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!consume_fused_gallery_entries(&mut parser, source, 11));
+
+        let source = "plain";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(resolved_gallery_closer(&parser, source, 0, "plain", 5).is_none());
+
+        let source = ": [[iftags]]a b[[/iftags]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 2 {
+            parser.step().expect("advance to entry body");
+        }
+        let mut splices = Vec::new();
+        let _ = resolve_gallery_entry(&parser, source, 0, source.len(), &mut splices);
+    }
 }

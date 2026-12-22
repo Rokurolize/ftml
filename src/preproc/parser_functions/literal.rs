@@ -1805,13 +1805,17 @@ mod targeted_literal_edge_tests {
 
     #[test]
     fn post_comment_parser_function_ranges_skip_literal_comment_openers() {
-        let source = "[[code]][!--x--][[/code]][!--y--]";
+        let source = "[[code]]\n[!--x--]\n[[/code]]\n[!--y--]";
         let index = LiteralRegionIndex::for_post_comment_parser_functions(source);
         assert!(index.contains(source.find("y").unwrap()));
 
         let nested = "[!--a\n[[code]]\n--] x\n[[/code]]\n--]";
         let index = LiteralRegionIndex::for_post_comment_parser_functions(nested);
         assert!(index.contains(nested.find('x').unwrap()));
+
+        let quoted = "> [[html]]\n> [[html]]\n";
+        let index = LiteralRegionIndex::for_comments(quoted);
+        assert!(index.ranges.is_empty());
     }
 
     #[test]
@@ -1890,5 +1894,14 @@ mod targeted_literal_edge_tests {
             &mut ranges,
         );
         assert_eq!(ranges, vec![0..html.len() - 1]);
+
+        let blank = "[[module foo]]\n\n[[/module]]\n";
+        let mut ranges = Vec::new();
+        collect_wikidot_module_body_ranges(
+            blank,
+            &LiteralRegionIndex::default(),
+            &mut ranges,
+        );
+        assert!(ranges.is_empty());
     }
 }

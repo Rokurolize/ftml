@@ -462,6 +462,8 @@ mod tests {
     fn split_italics_opener_rejects_whitespace_after_split_match() {
         let (html, _errors) = render("/[[iftags -zzz]][[/iftags]]/ word//");
         assert!(html.contains("/ word//"), "{html}");
+        let (html, _errors) = render("/[[iftags +missing]][[/iftags]]/ word//");
+        assert!(html.contains("/ word//"), "{html}");
         let (html, _errors) = render("//[!--x--]//");
         assert_eq!(html, "");
     }

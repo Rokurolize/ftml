@@ -579,7 +579,7 @@ mod targeted_tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;
     use crate::parsing::Parser;
-    use crate::parsing::rule::impls::{RULE_BOLD, RULE_TEXT};
+    use crate::parsing::rule::impls::{RULE_BOLD, RULE_LIST, RULE_TEXT};
     use crate::settings::{WikitextMode, WikitextSettings};
 
     #[test]
@@ -638,6 +638,41 @@ mod targeted_tests {
             .err()
             .expect("collection should reach input end");
         assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
+
+        let wikijump = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization = crate::tokenize("[[div]]x");
+        let mut parser = Parser::new(&tokenization, &page_info, &wikijump);
+        parser
+            .step()
+            .expect("block opener should follow input start");
+        let result = collect_consume_keep_split(
+            &mut parser,
+            RULE_BOLD,
+            &[ParseCondition::current(Token::InputEnd)],
+            &[],
+            None,
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn split_collect_drops_comment_line_breaks_in_escape_and_item_paths() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization = crate::tokenize("\n+ H\nplain\n[!--c--]\nX");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("line break should follow input start");
+        parser.enter_wikidot_span_body(false);
+        parser.push_body_end_boundary(&["li"], false);
+        let result = collect_consume_keep_split(&mut parser, RULE_LIST, &[], &[], None);
+        assert!(result.is_err());
+
+        let tokenization = crate::tokenize("\n[!--c--]\nX");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("line break should follow input start");
+        let result = collect_consume_keep_split(&mut parser, RULE_LIST, &[], &[], None);
+        assert!(result.is_err());
     }
 
     #[test]

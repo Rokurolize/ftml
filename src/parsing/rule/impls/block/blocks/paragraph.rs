@@ -96,5 +96,10 @@ paragraph text
         let body_debug = format!("{:?}", paragraph.elements());
         assert!(body_debug.contains("paragraph"), "{body_debug}");
         assert!(body_debug.contains("text"), "{body_debug}");
+
+        let tokenization =
+            crate::tokenize("[[p class=\"lead\"]]\n[[div]]x[[/div]]\n[[/p]]");
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let _ = tree;
     }
 }

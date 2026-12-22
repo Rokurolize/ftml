@@ -781,3 +781,56 @@ mod targeted_strikethrough_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn strikethrough_vtff_multiple_elements_and_interrupted_control() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "--a\u{000b}b\u{000b}------",
+            "--a\n\u{000b}------",
+            "--a\u{000b}b\u{000c}c\u{000b}------",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(!tree.elements.is_empty());
+        }
+    }
+
+    #[test]
+    fn strikethrough_across_scored_list_validation_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "--open\n[[ul_x]]\n[[/ul_x]]",
+            "--open\n[[ol_x]]\n[[/ol_x]]",
+            "--open\n[[ul_]]\n[[/ul]]",
+            "--open\n[[ul_]]\n[[/ul]]\n\n--close",
+            "--open\n[[ul_]]\n[[/ul]]\n\nclose",
+            "--open\n[[ul_]]\n[[li]][[/li]]\n[[/ul]]\n\nclose--",
+            "--open\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\nclose--",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::DoubleDash
+                && parser.current().token != Token::InputEnd
+            {
+                parser.step().unwrap();
+            }
+            let _ = try_consume_wikidot_strike_across_scored_list(&mut parser);
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(!tree.elements.is_empty());
+        }
+    }
+}

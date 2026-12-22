@@ -324,10 +324,11 @@ pub fn render_link(
     macro_rules! write_a {
         ($attr:expr) => {{
             let mut tag = ctx.html().a();
+            let attributes = $attr;
             if layout == Layout::Wikidot {
-                tag.attr_wikidot($attr);
+                tag.attr_wikidot(attributes);
             } else {
-                tag.attr($attr);
+                tag.attr(attributes);
             }
             if let LinkLabel::TextPreservingNul(text) = label {
                 tag.inner(|ctx| {

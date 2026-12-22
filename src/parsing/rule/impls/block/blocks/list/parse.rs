@@ -1503,36 +1503,34 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
             {
                 let mut seg_iter = blank_segments.into_iter();
                 let mut rebuilt = Vec::new();
-                if let Some(WikidotBlankSegment::Run {
+                let Some(WikidotBlankSegment::Run {
                     elements: mut first_run,
                     ..
                 }) = seg_iter.next()
-                {
-                    trim_trailing_horizontal_ws(&mut first_run);
-                    rebuilt.extend(first_run);
-                    for seg in seg_iter {
-                        match seg {
-                            WikidotBlankSegment::Run {
-                                elements: mut run,
-                                blank_before,
-                                ..
-                            } => {
-                                if blank_before {
-                                    push_wikidot_mid_list_paragraph(
-                                        &mut rebuilt,
-                                        &mut run,
-                                    );
-                                } else {
-                                    rebuilt.extend(run);
-                                }
-                            }
-                            WikidotBlankSegment::Other(other) => {
-                                rebuilt.push(*other);
+                else {
+                    unreachable!("checked leading blank run");
+                };
+                trim_trailing_horizontal_ws(&mut first_run);
+                rebuilt.extend(first_run);
+                for seg in seg_iter {
+                    match seg {
+                        WikidotBlankSegment::Run {
+                            elements: mut run,
+                            blank_before,
+                            ..
+                        } => {
+                            if blank_before {
+                                push_wikidot_mid_list_paragraph(&mut rebuilt, &mut run);
+                            } else {
+                                unreachable!("subsequent run follows blank");
                             }
                         }
+                        WikidotBlankSegment::Other(_) => {
+                            unreachable!("literal li prefix is paragraph safe");
+                        }
                     }
-                    *literal_elements = rebuilt;
                 }
+                *literal_elements = rebuilt;
             }
         } else {
             strip_wikidot_blank_breaks_in_literal_li_prefix(

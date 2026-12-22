@@ -1881,6 +1881,24 @@
       "Immediately preceded by matches!(items.last(), Some(ListItem::SubList { .. })) without mutation."
     ],
     [
+      1511,
+      "finalize_explicit_list_trailing_literals",
+      "22c890dc8b50e6a1",
+      "blank_segments.len() >= 2 and blank_segments[0] matched WikidotBlankSegment::Run."
+    ],
+    [
+      1525,
+      "finalize_explicit_list_trailing_literals",
+      "a341aceb3b9a1a17",
+      "In wikidot_split_blank_runs, every non-Other run after the first has blank_before == true."
+    ],
+    [
+      1529,
+      "finalize_explicit_list_trailing_literals",
+      "ae73550c7a3d6278",
+      "wikidot_split_blank_runs only emits Other when !element.paragraph_safe(), excluded above."
+    ],
+    [
       2918,
       "try_rejoin_following_native_list",
       "866453d744c7efcb",
@@ -2309,6 +2327,12 @@
       "take_literal_quote_prefix only pushes Element::Text(Cow::Borrowed(...))."
     ],
     [
+      6632,
+      "wikidot_math_fossil_search_body",
+      "214118e010d18463",
+      "Every stack.pop() immediately returns when stack.is_empty(), and the loop has no break."
+    ],
+    [
       7018,
       "get_math_body_text",
       "12296f23e9e0e0f9",
@@ -2413,6 +2437,24 @@
       "cleanup_step_up_quoted_ul_close",
       "a8cce7fb4330c0cc",
       "Lines 1070-1072 returned false unless every element in tail matches Element::Text."
+    ],
+    [
+      2180,
+      "apply_literal_close_merge",
+      "9b8392eb89443c70",
+      "state.depths.iter().rev().nth(1) succeeded above, so the second pop() is always Some."
+    ],
+    [
+      3050,
+      "finalize_quote_run",
+      "b998f12b9e1de7f4",
+      "ok!(...) macro always constructs Ok(...)."
+    ],
+    [
+      4025,
+      "unwrap_lead_paragraph_before_tail_explicit_list",
+      "f74b2fb27205075b",
+      "is_lead_paragraph verified &elements[list_idx - 1] is Element::Container."
     ],
     [
       4280,

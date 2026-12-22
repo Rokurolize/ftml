@@ -2176,18 +2176,19 @@ fn apply_literal_close_merge<'t>(
     {
         if depth == merge_depth && paragraph_safe {
             let _ = state.depths.pop();
-            if let Some((_, _, closer_row)) = state.depths.pop() {
-                let mut merged = Vec::new();
-                for element in closer_row.elements {
-                    if !matches!(element, Element::LineBreak | Element::LineBreaks(_)) {
-                        merged.push(element);
-                    }
+            let Some((_, _, closer_row)) = state.depths.pop() else {
+                unreachable!("two depths verified above");
+            };
+            let mut merged = Vec::new();
+            for element in closer_row.elements {
+                if !matches!(element, Element::LineBreak | Element::LineBreaks(_)) {
+                    merged.push(element);
                 }
-                merged.push(Element::Text(std::borrow::Cow::Borrowed(" ")));
-                merged.append(elements);
-                *elements = merged;
-                *paragraph_split = None;
             }
+            merged.push(Element::Text(std::borrow::Cow::Borrowed(" ")));
+            merged.append(elements);
+            *elements = merged;
+            *paragraph_split = None;
         } else if depth == merge_depth + 1
             && let Some((_, _, closer_row)) = state.depths.iter_mut().rev().nth(1)
         {
@@ -3045,9 +3046,10 @@ fn finalize_quote_run<'r, 't>(
         last.0 += 1;
     }
     let mut result = ok!(false; elements, state.errors);
-    if let Ok(success) = &mut result {
-        success.paragraph_split = Some(split_counts);
-    }
+    let Ok(success) = &mut result else {
+        unreachable!("ok macro always returns Ok");
+    };
+    success.paragraph_split = Some(split_counts);
     result
 }
 
@@ -4019,11 +4021,12 @@ fn unwrap_lead_paragraph_before_tail_explicit_list(
     if !is_lead_paragraph {
         return elements;
     }
-    if let Element::Container(mut container) = elements.remove(list_idx - 1) {
-        let mut inner = Vec::new();
-        std::mem::swap(&mut inner, container.elements_mut());
-        elements.splice(list_idx - 1..list_idx - 1, inner);
-    }
+    let Element::Container(mut container) = elements.remove(list_idx - 1) else {
+        unreachable!("lead paragraph checked above");
+    };
+    let mut inner = Vec::new();
+    std::mem::swap(&mut inner, container.elements_mut());
+    elements.splice(list_idx - 1..list_idx - 1, inner);
     elements
 }
 

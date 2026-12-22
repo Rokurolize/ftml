@@ -1259,7 +1259,7 @@ impl<'a, 't> Scanner<'a, 't> {
                         index = next;
                         continue;
                     }
-                    None => return usize::MAX,
+                    None => unreachable!(),
                 },
                 Token::LineBreak | Token::ParagraphBreak => {
                     if line_has_content {
@@ -2127,7 +2127,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 }
                 Token::LeftComment if saw_break => {
                     let Some(after_comment) = self.skip_comment(idx) else {
-                        break;
+                        unreachable!()
                     };
                     let mut probe = after_comment;
                     while matches!(
@@ -2222,7 +2222,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 }
                 Token::LeftComment if saw_break => {
                     let Some(after_comment) = self.skip_comment(idx) else {
-                        break;
+                        unreachable!()
                     };
                     let mut probe = after_comment;
                     while probe < end && self.tokens[probe].token == Token::Whitespace {
@@ -4036,7 +4036,7 @@ impl<'a, 't> Scanner<'a, 't> {
             match self.tokens[i].token {
                 Token::LeftComment => match self.skip_comment(i) {
                     Some(next) => i = next,
-                    None => i += 1,
+                    None => unreachable!(),
                 },
                 Token::LeftBlock | Token::LeftBlockStar => {
                     i = self.scan_head(i, end, depth, events);
@@ -8841,6 +8841,7 @@ mod tests {
             "[[footnote]]\n[!-- unclosed",
             "[[div]]\n[!-- unclosed",
             "[[div]]\n[[span style=\"a\"]]x[[/span",
+            "[[div]]\n[[span_ style=\"a\"]]x[[/span",
             "[[div class=\"a\"]]\n[!-- unclosed",
             "[!-- unclosed",
             "[[tabview]]\n[[tab a]]\n[[code]]\nx\n[[/code]]\n[[/tab]]\n[[/tabview]]",

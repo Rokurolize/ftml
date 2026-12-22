@@ -35,6 +35,14 @@
       "rewrite_elements pushes only text or classified suppressions. The suppression arm continues before the text destructure."
     ]
   ],
+  "src/parsing/collect/consume.rs": [
+    [
+      483,
+      "collapse_post_list_break_pair",
+      "e28b960b438555ab",
+      "Inside if matches!(&elements[index], Element::List { wikidot_explicit_block: true, .. })."
+    ]
+  ],
   "src/parsing/footnote.rs": [
     [
       219,
@@ -123,6 +131,24 @@
       "Preceding guard matches Element::Container with ContainerType::Paragraph."
     ],
     [
+      692,
+      "deinject_resumed_segment_spaces",
+      "87f8b8ba62f3d519",
+      "Preceding check guaranteed Container/FormatShell/link/star invariant."
+    ],
+    [
+      1036,
+      "join_native_list_with_next_scored_explicit_list",
+      "abd9e99371f8b486",
+      "Preceding check guaranteed Container/FormatShell/link/star invariant."
+    ],
+    [
+      1051,
+      "join_native_list_with_next_scored_explicit_list",
+      "2ecae32a7942142f",
+      "Preceding check guaranteed Container/FormatShell/link/star invariant."
+    ],
+    [
       1088,
       "join_native_list_with_next_scored_explicit_list",
       "a0b51648a681c6ab",
@@ -133,6 +159,12 @@
       "join_native_list_with_next_scored_explicit_list",
       "22421bc693cd5c33",
       "The join predicate matches both the current container and the peeked bridge before consuming either."
+    ],
+    [
+      1103,
+      "join_native_list_with_next_scored_explicit_list",
+      "378a85f74d5508f9",
+      "Preceding check guaranteed Container/FormatShell/link/star invariant."
     ],
     [
       1416,
@@ -225,6 +257,24 @@
       "The peek predicate matches Text with the requested prefix before next consumes it."
     ],
     [
+      3158,
+      "repair_wikidot_scheme_star_pass",
+      "f5d5d98c2841283e",
+      "Preceding check guaranteed Container/FormatShell/link/star invariant."
+    ],
+    [
+      3161,
+      "repair_wikidot_scheme_star_pass",
+      "36b4555f2d4f2382",
+      "Preceding check guaranteed Container/FormatShell/link/star invariant."
+    ],
+    [
+      3169,
+      "repair_wikidot_scheme_star_pass",
+      "8fd2f5e0d824bfc4",
+      "Preceding check guaranteed Container/FormatShell/link/star invariant."
+    ],
+    [
       3457,
       "table_cell_segment",
       "55ad00c602569897",
@@ -253,6 +303,12 @@
       "pair_color_markers",
       "db212f50e33fdd91",
       "The literal head branch takes the checked pending color head without assigning a different head."
+    ],
+    [
+      5198,
+      "boundary_shell",
+      "0317cf87054d79c0",
+      "Preceding check guaranteed Container/FormatShell/link/star invariant."
     ],
     [
       5217,
@@ -295,6 +351,12 @@
       "next_crossed_indices",
       "61cc3966957e3ffe",
       "FormatShell::from_element only returns Some when formatter_children is Some."
+    ],
+    [
+      6698,
+      "unwrap_wikidot_bare_color_ol_lead_paragraphs",
+      "16fed84fe23c1e88",
+      "Preceding check guaranteed Container/FormatShell/link/star invariant."
     ]
   ],
   "src/parsing/inline_scope/anchor_scope.rs": [
@@ -343,6 +405,12 @@
       "Enclosing match already confirmed Element::Color."
     ],
     [
+      519,
+      "format_explicit_list_segments",
+      "b4bbf5b4ef6cf752",
+      "Enclosing match already confirmed Element::Color."
+    ],
+    [
       542,
       "format_explicit_list_segments",
       "16d2af8ef73bdd68",
@@ -367,16 +435,16 @@
       "The color arm already matched the element before taking the color payload."
     ],
     [
-      721,
+      622,
       "format_explicit_list_segments",
-      "65874b74d9d44c9e",
-      "understrike_list_close_tail_of returns Break, Bare, Lead or Fold. Blank is tracked by a different predicate."
+      "3594e52b93ab2eab",
+      "Enclosing match already confirmed Element::Color."
     ],
     [
-      723,
+      704,
       "format_explicit_list_segments",
-      "cc420a2333e5c19c",
-      "Enclosing match already confirmed Element::Color."
+      "5ca7a984bd1211ba",
+      "understrike_list_close_tail_of returns Break, Bare, Lead or Fold. Blank is tracked by a different predicate."
     ],
     [
       761,
@@ -435,6 +503,12 @@
       "foster_sole_explicit_list rejects non-containers on entry. The element variant is unchanged at the second borrow."
     ],
     [
+      186,
+      "foster_sole_explicit_list",
+      "40597b50e986ae10",
+      "children.remove(0) is the explicit Element::List located by list_index."
+    ],
+    [
       200,
       "foster_sole_explicit_list",
       "3593a61699485c5d",
@@ -473,10 +547,34 @@
       "A block chunk prefix is recognized only on the previously matched container."
     ],
     [
-      2145,
+      2101,
       "rewrite_list_close_tail_paragraphs",
-      "609cd8a626be9300",
+      "cd3afb10488caaac",
+      "tail is Some only when derived from Element::List."
+    ],
+    [
+      2115,
+      "rewrite_list_close_tail_paragraphs",
+      "a92d28a3630daa34",
+      "tail is Some only when derived from Element::List."
+    ],
+    [
+      2137,
+      "rewrite_list_close_tail_paragraphs",
+      "8fe4bde33835851b",
+      "tail is Some only when derived from Element::List."
+    ],
+    [
+      2148,
+      "rewrite_list_close_tail_paragraphs",
+      "741b41d6fd91307c",
       "The tail paragraph predicate checks paragraph_at before replacing that slot."
+    ],
+    [
+      2160,
+      "rewrite_list_close_tail_paragraphs",
+      "b0d4c523dfd0f1ab",
+      "tail is Some only when derived from Element::List."
     ],
     [
       2548,
@@ -527,16 +625,52 @@
       "The label action requires a leading label container and removes that head."
     ],
     [
+      11922,
+      "lower_children",
+      "e1cb5cfe432770cf",
+      "children[1] inner blockquote matched above."
+    ],
+    [
+      11926,
+      "lower_children",
+      "bd354fc9afe0ff47",
+      "children[0] paragraph matched above."
+    ],
+    [
       12732,
       "unwrap_scored_frame_edges",
       "5d76ccbdeb855f76",
       "The edge test matches the indexed container before taking its children."
     ],
     [
+      13343,
+      "unwrap_paragraph_before_close",
+      "b9a86621116b183a",
+      "is_paragraph verified Element::Container(Paragraph) above."
+    ],
+    [
+      13536,
+      "force_close_stray_divs",
+      "2d6e66cbd89c6c70",
+      "Preceding guard returned when self.stack.is_empty()."
+    ],
+    [
       14143,
       "dissolve_post_list_segments",
       "f6bcb74bf0dbff22",
       "is_closer_literal_span requires a span container. The split arm reuses the checked child."
+    ],
+    [
+      14198,
+      "dissolve_element",
+      "06e729f487a53b1e",
+      "Inside Element::List arm."
+    ],
+    [
+      14221,
+      "dissolve_span_children",
+      "2d9c2e21b5408198",
+      "Inside Element::List arm."
     ]
   ],
   "src/parsing/mod.rs": [
@@ -545,6 +679,12 @@
       "unwrap_wikidot_bare_div_definition_paragraph",
       "2ad635940df877b2",
       "elements.len() == 1 and is_paragraph confirmed the single Element::Container before pop()."
+    ],
+    [
+      4757,
+      "restore_wikidot_quoted_div_residuals_in_elements",
+      "fc983cfc917d10b0",
+      "is_div verified children.get(index) is Container(Div) before inserting before it."
     ]
   ],
   "src/parsing/paragraph/explicit_list.rs": [
@@ -557,6 +697,12 @@
   ],
   "src/parsing/paragraph/scored_anchor.rs": [
     [
+      100,
+      "lower_wikidot_unsplit_and_distant_scored_anchors",
+      "f8dc56abfbd4f31e",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
       146,
       "lower_wikidot_unsplit_and_distant_scored_anchors",
       "b1f68f1f7df1fa09",
@@ -567,6 +713,60 @@
       "lower_wikidot_unsplit_and_distant_scored_anchors",
       "e4f0548a09ebc951",
       "The paragraph predicate checks slot i and later removals affect only subsequent indices."
+    ],
+    [
+      447,
+      "lower_wikidot_blockquote_scored_anchor_joins",
+      "4f56bdf3a5cb5e94",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      450,
+      "lower_wikidot_blockquote_scored_anchor_joins",
+      "3d6fac7764047dab",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      471,
+      "lower_wikidot_blockquote_scored_anchor_joins",
+      "d68575aab89d7395",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      474,
+      "lower_wikidot_blockquote_scored_anchor_joins",
+      "0c3dd632a63b5597",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      496,
+      "lower_wikidot_blockquote_scored_anchor_joins",
+      "d47941eb99aa1fd6",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      502,
+      "lower_wikidot_blockquote_scored_anchor_joins",
+      "7df2e147c0cb8a1d",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      521,
+      "lower_wikidot_blockquote_scored_anchor_joins",
+      "95d905dc9590fffb",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      527,
+      "lower_wikidot_blockquote_scored_anchor_joins",
+      "595d1b137bdebe6a",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      544,
+      "lower_wikidot_blockquote_scored_anchor_joins",
+      "96283465845d3e8a",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
     ],
     [
       711,
@@ -641,6 +841,12 @@
       "The following paragraph check matches a container at i + 1 immediately before remove."
     ],
     [
+      1143,
+      "merge_wikidot_scored_anchor_html_paragraphs",
+      "71334dedc6ade6b2",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
       1156,
       "merge_wikidot_scored_anchor_html_paragraphs",
       "1499ca1bb5bd29e1",
@@ -653,39 +859,99 @@
       "elems[idx] matched is_anchor_open (InlineAnchorOpen)."
     ],
     [
-      1689,
+      1492,
+      "lower_wikidot_anchor_table_and_tail_fixes",
+      "16cb2c935c6876ee",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      1615,
+      "lower_wikidot_anchor_table_and_tail_fixes",
+      "8e132ba8769110e6",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      1622,
+      "lower_wikidot_anchor_table_and_tail_fixes",
+      "558deefdd968b4e7",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      1672,
       "lower_wikidot_unscored_outer_bq_inner_scored",
-      "a5f2a3170d63aebc",
+      "4ab86e046caa2e2a",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      1678,
+      "lower_wikidot_unscored_outer_bq_inner_scored",
+      "4a25ee48c7d952f7",
       "The nested quote shape check requires paragraph heads and inline anchor openers at the positions consumed by the corresponding branch."
     ],
     [
-      1698,
+      1687,
       "lower_wikidot_unscored_outer_bq_inner_scored",
-      "77527d205d4db289",
+      "6ecb6bb07946037f",
       "The nested quote shape check requires paragraph heads and inline anchor openers at the positions consumed by the corresponding branch."
     ],
     [
-      1709,
+      1696,
       "lower_wikidot_unscored_outer_bq_inner_scored",
-      "da552e8b9c615954",
+      "99c801d83e56a616",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      1700,
+      "lower_wikidot_unscored_outer_bq_inner_scored",
+      "1dbfa3b475a22f01",
       "The nested quote shape check requires paragraph heads and inline anchor openers at the positions consumed by the corresponding branch."
     ],
     [
-      1767,
+      1753,
       "lower_wikidot_unscored_outer_bq_inner_scored",
-      "b528bc4d832da04e",
+      "b0fef3c68f6ac3ab",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      1758,
+      "lower_wikidot_unscored_outer_bq_inner_scored",
+      "37d0400ad640d726",
       "The nested quote shape check requires paragraph heads and inline anchor openers at the positions consumed by the corresponding branch."
     ],
     [
-      1781,
+      1772,
       "lower_wikidot_unscored_outer_bq_inner_scored",
-      "2b8c06061bc12b9a",
+      "456db1d576795d0e",
       "The nested quote shape check requires paragraph heads and inline anchor openers at the positions consumed by the corresponding branch."
     ],
     [
-      1868,
+      1825,
       "lower_wikidot_cross_blockquote_anchors",
-      "bb79aa81c4f9379b",
+      "f711985fc231a85d",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      1829,
+      "lower_wikidot_cross_blockquote_anchors",
+      "a9f6228cf5574ecb",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      1855,
+      "lower_wikidot_cross_blockquote_anchors",
+      "8a988fd54bbc5a11",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      1859,
+      "lower_wikidot_cross_blockquote_anchors",
+      "cc555e78a737b3ee",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      1863,
+      "lower_wikidot_cross_blockquote_anchors",
+      "ecb1f8a98f71d45e",
       "The crossing candidate requires the leading paragraph in the adjacent quote."
     ],
     [
@@ -695,21 +961,111 @@
       "is_intermediate requires the first child to be the next blockquote container."
     ],
     [
-      2125,
+      1987,
       "lower_wikidot_blockquote_anchor_tree",
-      "6737c786ad2e76fa",
+      "6e4d832254cbe187",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      1996,
+      "lower_wikidot_blockquote_anchor_tree",
+      "6fc2fdf1f2b554a9",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      2005,
+      "lower_wikidot_blockquote_anchor_tree",
+      "2f35da791425f833",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      2008,
+      "lower_wikidot_blockquote_anchor_tree",
+      "7c74d8f9b6345cc4",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      2031,
+      "lower_wikidot_blockquote_anchor_tree",
+      "512cb5deb681b4eb",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      2040,
+      "lower_wikidot_blockquote_anchor_tree",
+      "a39e0a15d6401f41",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      2066,
+      "lower_wikidot_blockquote_anchor_tree",
+      "5965d73428f698b0",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      2069,
+      "lower_wikidot_blockquote_anchor_tree",
+      "af5dd3a156394886",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      2074,
+      "lower_wikidot_blockquote_anchor_tree",
+      "62285809a4d196e9",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      2110,
+      "lower_wikidot_blockquote_anchor_tree",
+      "160982eee4b59f65",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      2114,
+      "lower_wikidot_blockquote_anchor_tree",
+      "98a60e3c8aba3274",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      2128,
+      "lower_wikidot_blockquote_anchor_tree",
+      "8916d86b68f07c96",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      2132,
+      "lower_wikidot_blockquote_anchor_tree",
+      "702e38cfd6af6806",
       "The matched anchor-tree shape requires the paragraph children removed by this branch."
     ],
     [
-      2151,
+      2153,
       "lower_wikidot_blockquote_anchor_tree",
-      "d8cd8d02d4c96240",
+      "a9f68ba7d4a5787e",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      2158,
+      "lower_wikidot_blockquote_anchor_tree",
+      "19aef4f47d3451a1",
       "The matched anchor-tree shape requires the paragraph children removed by this branch."
     ],
     [
-      2182,
+      2184,
       "lower_wikidot_blockquote_anchor_tree",
-      "2a78143d8ddec2bf",
+      "da2a3d2a4366b63d",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      2188,
+      "lower_wikidot_blockquote_anchor_tree",
+      "4ede13338cf04e55",
+      "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
+    ],
+    [
+      2192,
+      "lower_wikidot_blockquote_anchor_tree",
+      "58ff60df6cfdae91",
       "The matched anchor-tree shape requires the paragraph children removed by this branch."
     ],
     [
@@ -765,9 +1121,39 @@
       "insert_tab_split_segment_runs",
       "52b4288f2f82a57a",
       "segment_has_tab_panel checks the same nested blockquote and marker structure as tab_split_panel_children."
+    ],
+    [
+      5000,
+      "cache_rule_attempt_success",
+      "68783bbb9d600e40",
+      "coldest is built from cache.rule_attempt_successes.iter(), so every key is present."
     ]
   ],
   "src/parsing/parser/block_pairs.rs": [
+    [
+      1262,
+      "footnote_zone_end_from",
+      "52b394aa89d7c360",
+      "skip_comment only returns None when self.tokens.get(index) is None."
+    ],
+    [
+      2130,
+      "scored_alias_literal_div_head",
+      "ddae6ca3aef34291",
+      "skip_comment only returns None when self.tokens.get(idx) is None."
+    ],
+    [
+      2225,
+      "scored_alias_swallowed_close_end",
+      "87c8c05bd61bd44f",
+      "skip_comment only returns None when self.tokens.get(idx) is None."
+    ],
+    [
+      4039,
+      "walk_range",
+      "6b35afe6aa4369ab",
+      "skip_comment only returns None when self.tokens.get(i) is None."
+    ],
     [
       4779,
       "align_slot",
@@ -789,6 +1175,12 @@
       "parse_alignment_block",
       "8ec8f8006aa36e0c",
       "pre_body_probe is initialized from heading_line_closer_byte, already checked Some above."
+    ],
+    [
+      513,
+      "align_salvage_segment",
+      "728022f56e838aaa",
+      "collect_container always returns Elements::Single(Element::Container(_))."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/anchor/lookahead.rs": [
@@ -797,6 +1189,12 @@
       "wikidot_scored_anchor_leads_explicit_list_with_scored_tail",
       "460408edb3ebf895",
       "Preceding guard already returned false unless tag_rest.ends_with(\"]]\")."
+    ],
+    [
+      244,
+      "wikidot_immediately_after_explicit_list",
+      "770a799ae5bf9173",
+      "last_end <= opener_start <= source.len() on valid token spans."
     ],
     [
       826,
@@ -811,10 +1209,22 @@
       "ASCII b'/' byte verified at idx + 2, so name_start is a valid UTF-8 boundary."
     ],
     [
+      866,
+      "wikidot_unshielded_anchor_has_closer",
+      "28b4e60d7e067ebb",
+      "find matched ASCII \"[[\" at idx, so idx + 2 is a valid UTF-8 boundary."
+    ],
+    [
       901,
       "anchor_closers_eaten_by_code_token",
       "1fdc23caa9b9b4a8",
       "find matched ASCII \"[[/\" at start, so start + 3 is a valid UTF-8 boundary."
+    ],
+    [
+      1825,
+      "wikidot_next_line_is_scored_anchor_inline_cont",
+      "1097066d72be6100",
+      "after_nl_start = parser.current().span.end <= source.len()."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/anchor/scored_split.rs": [
@@ -1073,6 +1483,12 @@
       "The matching literal text was read from the same index before removal."
     ],
     [
+      1413,
+      "wikidot_joined_definition_term_swallows_footnote",
+      "8d28c2eb94e018aa",
+      "line_start is 0 or after ASCII newline and <= opener_start <= source.len()."
+    ],
+    [
       1851,
       "merge_wikidot_footnote_literal_div_tail",
       "01f1607316687f4c",
@@ -1141,6 +1557,12 @@
       "wikidot_remaining_list_closers_ahead",
       "358f3de01f9105d9",
       "get_end_block() consumes at least [[/name]], advancing span.start."
+    ],
+    [
+      208,
+      "wikidot_remaining_list_closers_ahead",
+      "5b3b1f76428fdd45",
+      "Line 191 breaks on Token::InputEnd, so scan.step() cannot fail."
     ],
     [
       269,
@@ -1231,6 +1653,12 @@
       "line_is_single_literal_div_note_pair",
       "2af8d7a04d1e0948",
       "Offset came from find() plus needle length on the same &str."
+    ],
+    [
+      2124,
+      "apply_wikidot_never_close_tail",
+      "b16cc94248142a97",
+      "Inside while token != Token::InputEnd on LineBreak/ParagraphBreak/Whitespace, so step() cannot fail."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/list/parse.rs": [
@@ -1259,10 +1687,70 @@
       "Preceding guard requires non-overlapping \"[[\" prefix and \"]]\" suffix."
     ],
     [
+      5255,
+      "same_kind_closers_ahead",
+      "2125008b0d8dcec3",
+      "get_end_block() consumes [[/name]], advancing span.start."
+    ],
+    [
+      5263,
+      "same_kind_closers_ahead",
+      "e05d50c0e39d60b8",
+      "Token::InputEnd breaks the loop above, so scan.step() cannot fail."
+    ],
+    [
+      5685,
+      "wikidot_single_nl_followed_by_tabview",
+      "7f5833a2842a00b4",
+      "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
+    ],
+    [
+      5689,
+      "wikidot_single_nl_followed_by_tabview",
+      "e880086f48e2d8f5",
+      "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
+    ],
+    [
+      5707,
+      "wikidot_single_nl_followed_by_tabview",
+      "034b3c52e9885785",
+      "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
+    ],
+    [
+      5726,
+      "wikidot_blank_separated_from_explicit_table_or_div",
+      "afda477b5f1f5bde",
+      "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
+    ],
+    [
+      5732,
+      "wikidot_blank_separated_from_explicit_table_or_div",
+      "dd09f8b178fa6195",
+      "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
+    ],
+    [
+      5753,
+      "wikidot_blank_separated_from_explicit_table_or_div",
+      "707809bda69c2818",
+      "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
+    ],
+    [
+      5758,
+      "wikidot_blank_separated_from_explicit_table_or_div",
+      "4aba0f484f260f86",
+      "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
+    ],
+    [
       6850,
       "splice_dissolved_formation_run",
       "84a9b2e2f180a064",
       "elements.last() matched Element::List immediately before pop()."
+    ],
+    [
+      6858,
+      "splice_dissolved_formation_run",
+      "4e7816add98c9841",
+      "spliceable required every item in items to match ListItem::Elements."
     ],
     [
       6886,
@@ -1291,6 +1779,12 @@
       "elements.last() matched Some(Element::Container(_)) without mutation before pop()."
     ],
     [
+      721,
+      "reconcile_wikidot_nested_scored_literal_li_close",
+      "a8782ac7d54f5b39",
+      "strip_wikidot_blank_breaks_in_literal_li_prefix only removes LineBreak/LineBreaks, never Text."
+    ],
+    [
       903,
       "wikidot_after_scored_close_has_blank_line_prose",
       "f53b4149d82bd114",
@@ -1309,6 +1803,12 @@
       "wikidot_math_has_later_own_line_close",
       "6e52e86f5a4e13c6",
       "lowered.find(CLOSER) guarantees after_adjacent <= lowered.len() on ASCII \"[[/math]]\"."
+    ],
+    [
+      251,
+      "get_math_head",
+      "db654eeed45c6bd8",
+      "Preceding guard returned when !in_head, so get_head_value_resolved_multiline passes Some."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/mod.rs": [
@@ -1425,6 +1925,18 @@
   ],
   "src/parsing/rule/impls/block/blocks/tabs.rs": [
     [
+      687,
+      "normalize_wikidot_tab_leading_scored_anchor",
+      "df452f57c74cda0e",
+      "first_is_single_anchor_para verified elements[0] is a paragraph Container."
+    ],
+    [
+      698,
+      "normalize_wikidot_tab_leading_scored_anchor",
+      "7705ae1fba143f89",
+      "After remove(0), the Container verified at index 1 is now first_mut()."
+    ],
+    [
       1081,
       "parse_tabview",
       "77111ec9e685a2ae",
@@ -1435,6 +1947,12 @@
       "parse_tabview",
       "7bcef19474e5a5c8",
       "The item matches Tab immediately before replacement."
+    ],
+    [
+      1463,
+      "append_blockquote_tail",
+      "079ffeb5afcfad59",
+      "Preceding guard matched Blockquote Container at elements.last()."
     ]
   ],
   "src/parsing/rule/impls/block/parser.rs": [
@@ -1565,9 +2083,9 @@
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
-      11375,
+      11379,
       "scan_unquoted_close_shallow_lines",
-      "4457a03f61f2500f",
+      "7b29ddd68d9848b1",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ]
   ],
@@ -1615,6 +2133,18 @@
       "repair_quoted_tabview_native_lists",
       "5e59db86867ca848",
       "is_single_item_native_list requires a list before ownership is taken."
+    ],
+    [
+      4650,
+      "merge_native_list_rows",
+      "e88b6f9e301a12f0",
+      "native_list_element only returns Some when row.elements starts with Element::List."
+    ],
+    [
+      4683,
+      "merge_native_list_rows",
+      "728bf24eb11d1028",
+      "native_list_element only returns Some when current_list starts with Element::List."
     ],
     [
       4738,
@@ -1705,6 +2235,18 @@
       "split_swallowed_mono_close",
       "00f0d1da108c42e9",
       "The split search requires a monospace container and searches its children for text containing the hash pair."
+    ],
+    [
+      769,
+      "unform_strike_ate_close",
+      "3bc7c1f5f59701a1",
+      "path only pushes indices where here.last() matched Element::Container(_)."
+    ],
+    [
+      774,
+      "unform_strike_ate_close",
+      "cf2451940fc52b66",
+      "Preceding match requires ContainerType::Strikethrough at end of here."
     ]
   ],
   "src/parsing/rule/impls/definition_list.rs": [
@@ -1843,6 +2385,12 @@
       "Preceding all whitespace check guarantees trim_end_matches is never empty."
     ],
     [
+      1093,
+      "parse_next_list_item",
+      "0a067184508a1410",
+      "split_off(boundary + 1) leaves at least one element before pop()."
+    ],
+    [
       1156,
       "parse_next_list_item",
       "b44ae3532b39fdbd",
@@ -1861,6 +2409,78 @@
       "before_bytes is a valid UTF-8 slice split before ASCII \"[[/a]]\"."
     ],
     [
+      1462,
+      "next_line_opens_list",
+      "deca70c1b5c5644f",
+      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
+    ],
+    [
+      1493,
+      "absorb_scored_div_close_line_before_list",
+      "954df5e81a2b4962",
+      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
+    ],
+    [
+      1507,
+      "absorb_scored_div_close_line_before_list",
+      "38eeed54f02a9f05",
+      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
+    ],
+    [
+      1562,
+      "absorb_empty_span_close_line",
+      "e84c3848e0d58281",
+      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
+    ],
+    [
+      1567,
+      "absorb_empty_span_close_line",
+      "3f40971f2b4a2490",
+      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
+    ],
+    [
+      1577,
+      "absorb_empty_span_close_line",
+      "8a61d2d721c38f0f",
+      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
+    ],
+    [
+      1794,
+      "absorb_scored_anchor_close_line",
+      "ccbdfffb164464d6",
+      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
+    ],
+    [
+      1798,
+      "absorb_scored_anchor_close_line",
+      "c09d7675c3e2056a",
+      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
+    ],
+    [
+      1928,
+      "next_line_is_plain_continuation",
+      "490a503462c48ccf",
+      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
+    ],
+    [
+      1932,
+      "next_line_is_plain_continuation",
+      "5fd4b73ec62cfa50",
+      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
+    ],
+    [
+      1965,
+      "next_line_is_orphan_closer",
+      "3fb23cc92c5e3b92",
+      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
+    ],
+    [
+      2057,
+      "at_lost_owner_close",
+      "7f94828377ebeda5",
+      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
+    ],
+    [
       2507,
       "wikidot_split_scored_anchor_blockquote",
       "872be742202f6a70",
@@ -1873,6 +2493,18 @@
       "is_plain_para_div verified elements.last() is Some(Element::Container(Div))."
     ],
     [
+      2637,
+      "absorb_wikidot_scored_prespan_block",
+      "f0ec22c95349c8da",
+      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
+    ],
+    [
+      3045,
+      "fuse_run_leaf_list",
+      "85558a63b997c253",
+      "!fusable returned above; fusable matched elements[list_count - 1] as Element::List."
+    ],
+    [
       3334,
       "fuse_wikidot_run_item",
       "2e59f274bed055b1",
@@ -1883,6 +2515,20 @@
       "fuse_wikidot_run_item",
       "3478ec348cba8384",
       "Preceding guard requires elements.len() == 1 before pop()."
+    ],
+    [
+      3439,
+      "flatten_wikidot_run_partial",
+      "ac353f4dbb6587ad",
+      "Line 3393 guarantees inner is ListItem::Elements."
+    ]
+  ],
+  "src/parsing/rule/impls/monospace.rs": [
+    [
+      341,
+      "unform_strike_ate_close",
+      "912fc5f47948f529",
+      "elements.last() just matched Some(Element::Container(_)) without mutation."
     ]
   ],
   "src/parsing/rule/impls/raw.rs": [
@@ -2127,6 +2773,20 @@
       "wikidot_footnote_tiers",
       "a9974998700eab9c",
       "frame_index came from list_positions filtered by matches!(element, Element::List { .. })."
+    ]
+  ],
+  "src/render/html/element/tabs.rs": [
+    [
+      493,
+      "simulate_tabview_navs",
+      "f9b184794bcccf98",
+      "close_pos is only set after flat.push inside NavMarker::TabOpen loop, so flat is non-empty."
+    ],
+    [
+      505,
+      "simulate_tabview_navs",
+      "649a259cba46cfd2",
+      "flat only records indices matched by while let NavMarker::TabOpen(_)."
     ]
   ]
 }

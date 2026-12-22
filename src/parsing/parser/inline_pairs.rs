@@ -2026,6 +2026,7 @@ mod tests {
         for source in [
             "**[[div]] x [[/div]]**",
             "**[[collapsible]] x [[/collapsible]]**",
+            "**[[unknownblock]] x [[/unknownblock]]**",
         ] {
             let tokenization = crate::tokenize(source);
             let pairs = block_pairs::compute_wikidot_block_pairs(

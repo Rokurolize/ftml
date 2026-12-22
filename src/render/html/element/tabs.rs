@@ -490,8 +490,7 @@ fn simulate_tabview_navs(
                 continue;
             };
             if flat.is_empty() {
-                scan += 1;
-                continue;
+                unreachable!();
             }
             consumed[scan] = true;
             consumed[close_pos] = true;
@@ -503,7 +502,7 @@ fn simulate_tabview_navs(
                 .iter()
                 .filter_map(|(open, _)| match events[*open] {
                     NavMarker::TabOpen(index) => Some(index),
-                    _ => None,
+                    _ => unreachable!(),
                 })
                 .collect::<Vec<_>>();
             if assignments[view_index].is_some() {

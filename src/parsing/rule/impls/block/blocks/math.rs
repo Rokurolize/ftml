@@ -248,10 +248,7 @@ where
 
     parser.get_head_value_resolved_multiline(&BLOCK_MATH, in_head, |_, value| {
         let Some(source) = value else {
-            return Ok(MathHead {
-                name: None,
-                environment: None,
-            });
+            unreachable!();
         };
         Ok(match source {
             Cow::Borrowed(text) => match parse_wikidot_math_head(text.trim()) {

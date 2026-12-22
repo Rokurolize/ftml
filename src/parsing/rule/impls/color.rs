@@ -766,12 +766,12 @@ fn unform_strike_ate_close<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     let mut slot: &mut Vec<Element<'t>> = elements;
     for index in path {
         let Element::Container(container) = &mut slot[index] else {
-            return false;
+            unreachable!();
         };
         slot = container.elements_mut();
     }
     let Some(Element::Container(strike)) = slot.pop() else {
-        return false;
+        unreachable!();
     };
     let mut children: Vec<Element<'t>> = strike.into();
     children.pop();

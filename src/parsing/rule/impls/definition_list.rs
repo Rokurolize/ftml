@@ -3873,4 +3873,20 @@ mod targeted_definition_batch5_tests {
             );
         }
     }
+
+    #[test]
+    fn definition_batch8_scored_alias_clear_float_hr_and_heading() {
+        for source in [
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n~~~~",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n~~~~\nnext",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n<~~~",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n~~~>",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n----",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n----\nnext",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n+ H\n",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n+ H",
+        ] {
+            parse_wikidot(source);
+        }
+    }
 }

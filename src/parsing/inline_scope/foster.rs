@@ -181,7 +181,10 @@ pub(super) fn foster_sole_explicit_list<'t>(
     let mut list = children.remove(0);
     if !stops_at_list {
         wrap_explicit_list_items(&mut list, ctype);
-    } else if let Element::List { attributes, .. } = &mut list {
+    } else {
+        let Element::List { attributes, .. } = &mut list else {
+            unreachable!();
+        };
         // The foster applies only when the pair holds nothing but breaks and
         // the list, so a stopped pair here has no post-list segment: live
         // retires the enclosing span/size scope right after the item reopen

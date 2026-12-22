@@ -8034,10 +8034,11 @@ where
             }
 
             if !self.discarding_hidden_body() && self.at_body_end_boundary() {
-                if let Some(last) = segments.last_mut() {
-                    while matches!(last.last(), Some(Element::LineBreak)) {
-                        last.pop();
-                    }
+                let last = segments
+                    .last_mut()
+                    .expect("segments always has a current segment");
+                while matches!(last.last(), Some(Element::LineBreak)) {
+                    last.pop();
                 }
                 break;
             }
@@ -8205,9 +8206,10 @@ where
                         );
                     }
                     None => {
-                        if let Some(current) = segment_safe.last_mut() {
-                            *current &= safe;
-                        }
+                        let current = segment_safe
+                            .last_mut()
+                            .expect("segment_safe always has a current segment");
+                        *current &= safe;
                         segments
                             .last_mut()
                             .expect("segments always has a current segment")
@@ -8225,9 +8227,10 @@ where
                                 if let Some(stripped) = text.strip_prefix('\n') {
                                     *text = Cow::Owned(stripped.to_owned());
                                 }
-                                if let Some(current) = segment_safe.last_mut() {
-                                    *current = true;
-                                }
+                                let current = segment_safe
+                                    .last_mut()
+                                    .expect("segment_safe always has a current segment");
+                                *current = true;
                             }
                         }
                     }
@@ -11361,9 +11364,10 @@ where
                 }
                 continue;
             }
-            if let Some(segment) = segments.last_mut() {
-                segment.push((line_start, line_end));
-            }
+            let segment = segments
+                .last_mut()
+                .expect("segments always has a current segment");
+            segment.push((line_start, line_end));
             // Advance to the next line. A ParagraphBreak terminator is
             // the blank physical line after this one: it splits the
             // segment here (BRIEF-QC89 blank-row semantics).

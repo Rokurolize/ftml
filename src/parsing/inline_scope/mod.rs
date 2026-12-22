@@ -2097,11 +2097,12 @@ fn rewrite_list_close_tail_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
                         && !paragraph.elements().is_empty()
                         && tail_paragraph_is_break_only(paragraph.elements())
             );
-            if let Element::List { attributes, .. } = &mut elements[index] {
-                strip_span_list_close_tail_markers(attributes);
-                strip_understrike_list_close_tail_markers(attributes);
-                strip_format_label_list_close_tail_markers(attributes);
-            }
+            let Element::List { attributes, .. } = &mut elements[index] else {
+                unreachable!();
+            };
+            strip_span_list_close_tail_markers(attributes);
+            strip_understrike_list_close_tail_markers(attributes);
+            strip_format_label_list_close_tail_markers(attributes);
             if drop {
                 elements.remove(paragraph_at);
             } else {
@@ -2110,11 +2111,12 @@ fn rewrite_list_close_tail_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
             continue;
         }
         if !matches!(tail, SpanListCloseTail::Bare | SpanListCloseTail::Lead) {
-            if let Element::List { attributes, .. } = &mut elements[index] {
-                strip_span_list_close_tail_markers(attributes);
-                strip_understrike_list_close_tail_markers(attributes);
-                strip_format_label_list_close_tail_markers(attributes);
-            }
+            let Element::List { attributes, .. } = &mut elements[index] else {
+                unreachable!();
+            };
+            strip_span_list_close_tail_markers(attributes);
+            strip_understrike_list_close_tail_markers(attributes);
+            strip_format_label_list_close_tail_markers(attributes);
             index += 1;
             continue;
         }
@@ -2131,11 +2133,12 @@ fn rewrite_list_close_tail_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
                     )
         );
         if !consume {
-            if let Element::List { attributes, .. } = &mut elements[index] {
-                strip_span_list_close_tail_markers(attributes);
-                strip_understrike_list_close_tail_markers(attributes);
-                strip_format_label_list_close_tail_markers(attributes);
-            }
+            let Element::List { attributes, .. } = &mut elements[index] else {
+                unreachable!();
+            };
+            strip_span_list_close_tail_markers(attributes);
+            strip_understrike_list_close_tail_markers(attributes);
+            strip_format_label_list_close_tail_markers(attributes);
             index += 1;
             continue;
         }
@@ -2153,11 +2156,12 @@ fn rewrite_list_close_tail_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
         }
         let replacement_len = replacement.len();
         elements.splice(paragraph_at..=paragraph_at, replacement);
-        if let Element::List { attributes, .. } = &mut elements[index] {
-            strip_span_list_close_tail_markers(attributes);
-            strip_understrike_list_close_tail_markers(attributes);
-            strip_format_label_list_close_tail_markers(attributes);
-        }
+        let Element::List { attributes, .. } = &mut elements[index] else {
+            unreachable!();
+        };
+        strip_span_list_close_tail_markers(attributes);
+        strip_understrike_list_close_tail_markers(attributes);
+        strip_format_label_list_close_tail_markers(attributes);
         index = paragraph_at + replacement_len;
     }
 }
@@ -11914,14 +11918,16 @@ fn lower_children<'t>(
                         )
             )
         {
-            if let Element::Container(inner_bq) = &mut children[1] {
-                inner_bq.elements_mut().remove(0);
-            }
-            if let Element::Container(mut p) = children.remove(0) {
-                let mut unwrapped = std::mem::take(p.elements_mut());
-                unwrapped.append(children);
-                *children = unwrapped;
-            }
+            let Element::Container(inner_bq) = &mut children[1] else {
+                unreachable!();
+            };
+            inner_bq.elements_mut().remove(0);
+            let Element::Container(mut p) = children.remove(0) else {
+                unreachable!();
+            };
+            let mut unwrapped = std::mem::take(p.elements_mut());
+            unwrapped.append(children);
+            *children = unwrapped;
         }
         active.in_blockquote_children = outer_in_blockquote_children;
         let barrier_pended_here =
@@ -13333,10 +13339,11 @@ impl<'t> WikidotFrameAssembly<'t> {
             return false;
         }
         let paragraph = self.top().pop();
-        if let Some(Element::Container(container)) = paragraph {
-            let children = container.elements().to_vec();
-            self.top().extend(children);
-        }
+        let Some(Element::Container(container)) = paragraph else {
+            unreachable!();
+        };
+        let children = container.elements().to_vec();
+        self.top().extend(children);
         lone_break && trailing_raw == WikidotTrailingRawShape::Pair
     }
 
@@ -13526,7 +13533,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                 return;
             }
             let Some(mut frame) = self.stack.pop() else {
-                return;
+                unreachable!();
             };
             if frame.scored_div {
                 unwrap_scored_frame_edges(&mut frame.children);
@@ -14187,9 +14194,10 @@ fn dissolve_element<'t>(element: Element<'t>) -> Vec<Element<'t>> {
         }
         Element::List { .. } => {
             let mut element = element;
-            if let Element::List { items, .. } = &mut element {
-                dissolve_list_items(items);
-            }
+            let Element::List { items, .. } = &mut element else {
+                unreachable!();
+            };
+            dissolve_list_items(items);
             vec![element]
         }
         other => vec![other],
@@ -14209,9 +14217,10 @@ fn dissolve_span_children(elements: &mut Vec<Element<'_>>) {
             }
             Element::List { .. } => {
                 let mut element = element;
-                if let Element::List { items, .. } = &mut element {
-                    dissolve_list_items(items);
-                }
+                let Element::List { items, .. } = &mut element else {
+                    unreachable!();
+                };
+                dissolve_list_items(items);
                 out.push(element);
             }
             other => out.push(other),

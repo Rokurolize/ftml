@@ -1410,7 +1410,7 @@ fn wikidot_joined_definition_term_swallows_footnote(
         .rfind('\n')
         .map_or(0, |index| index + 1);
     let Some(term) = source.get(line_start..opener_start) else {
-        return false;
+        unreachable!("line_start is 0 or after ASCII newline <= opener_start");
     };
     (term.starts_with(": ") || term.starts_with(":\t"))
         && term[2..]

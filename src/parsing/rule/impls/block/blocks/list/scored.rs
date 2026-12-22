@@ -717,12 +717,13 @@ pub(super) fn reconcile_wikidot_nested_scored_literal_li_close<'t>(
                                 item_elements,
                             );
                         }
-                        if strip_first_literal_li_close(item_elements) {
-                            if surplus_close {
-                                stripped_surplus = true;
-                            }
-                            break;
+                        if !strip_first_literal_li_close(item_elements) {
+                            unreachable!();
                         }
+                        if surplus_close {
+                            stripped_surplus = true;
+                        }
+                        break;
                     } else if !surplus_close {
                         let mut stripped_in_para = false;
                         for child in item_elements.iter_mut() {

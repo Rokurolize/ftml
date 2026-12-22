@@ -480,7 +480,7 @@ fn collapse_post_list_break_pair(elements: &mut Vec<Element<'_>>) {
                 Element::List { attributes, .. } => attributes
                     .get()
                     .contains_key(crate::tree::WIKIDOT_LIST_POST_BLANK_GAP_MARKER),
-                _ => false,
+                _ => unreachable!(),
             };
             if marked {
                 elements.remove(index + 2);

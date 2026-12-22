@@ -509,14 +509,10 @@ where
     if probe.current().span.start == closer_byte {
         let _ = probe.get_end_block();
     }
-    let children = match elements {
-        Elements::Single(Element::Container(container)) => {
-            Vec::<Element>::from(container)
-        }
-        Elements::Single(element) => vec![element],
-        Elements::Multiple(elements) => elements,
-        Elements::None => Vec::new(),
+    let Elements::Single(Element::Container(container)) = elements else {
+        unreachable!();
     };
+    let children = Vec::<Element>::from(container);
     Some((children, errors))
 }
 

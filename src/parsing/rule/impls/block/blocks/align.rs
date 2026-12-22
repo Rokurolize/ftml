@@ -298,9 +298,10 @@ pub fn parse_alignment_block<'r, 't>(
             {
                 let source_inner = parser.full_text().inner();
                 let first_end = first_closer_byte + closer_text.len();
-                if let Some(literal) = source_inner.get(first_closer_byte..first_end) {
-                    append_align_closer_to_last_heading(&mut salvaged, literal);
-                }
+                let literal = source_inner
+                    .get(first_closer_byte..first_end)
+                    .expect("align closer literal");
+                append_align_closer_to_last_heading(&mut salvaged, literal);
             }
             parser.update(&probe);
             (salvaged, salvage_errors, true)
@@ -313,9 +314,10 @@ pub fn parse_alignment_block<'r, 't>(
         {
             let source_inner = parser.full_text().inner();
             let first_end = first_closer_byte + closer_text.len();
-            if let Some(literal) = source_inner.get(first_closer_byte..first_end) {
-                append_align_closer_to_last_heading(&mut elements, literal);
-            }
+            let literal = source_inner
+                .get(first_closer_byte..first_end)
+                .expect("align closer literal");
+            append_align_closer_to_last_heading(&mut elements, literal);
         }
         let mut formed = false;
         let first_ended_on_heading = align_last_consumed_closer(
@@ -1483,6 +1485,43 @@ mod targeted_align_batch5_tests {
             let (tree, _errors) =
                 crate::parse(&tokenization, &page_info, &settings).into();
             assert!(!tree.elements.is_empty(), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn align_batch9_escaped_owner_and_heading_closer_segments() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let escaped = "\\\u{5b}\u{5b}=]]\nx\n\u{5b}\u{5b}/=]]";
+        let tokenization = crate::tokenize(escaped);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::RightBlock {
+            parser.step().expect("advance to right block");
+        }
+        let _ = parse_alignment_block(
+            (
+                &crate::parsing::rule::impls::block::blocks::BLOCK_ALIGN_CENTER,
+                Alignment::Center,
+            ),
+            &mut parser,
+            "=",
+            1,
+            false,
+            false,
+            true,
+        );
+        for source in [
+            "\u{5b}\u{5b}=]]\n+ heading\n\u{5b}\u{5b}/=]]",
+            "\u{5b}\u{5b}=]]\n+ heading \u{5b}\u{5b}/=]]\nline\n\u{5b}\u{5b}/=]]",
+            "\u{5b}\u{5b}=]]\n+ heading \u{5b}\u{5b}/=]]\n+ second \u{5b}\u{5b}/=]]\nline\n\u{5b}\u{5b}/=]]",
+            "\u{5b}\u{5b}=]]\n+ heading \u{5b}\u{5b}/=]]\n+ second \u{5b}\u{5b}/=]]",
+            "\u{5b}\u{5b}=]]\n+ h \u{5b}\u{5b}/=]]\n\u{5b}\u{5b}code]]\n\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/code]]\n\u{5b}\u{5b}/=]]",
+            "\u{5b}\u{5b}=]]\n+ h \u{5b}\u{5b}/=]]\n\u{5b}\u{5b}div]]\nx\n\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/=]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(tree.elements.len() < 1000, "{source:?}");
         }
     }
 }

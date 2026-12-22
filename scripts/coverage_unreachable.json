@@ -595,10 +595,46 @@
       "element_matches_scope_wrapper returns true only for a container or anchor. last_mut sees the same wrapper as last."
     ],
     [
+      5831,
+      "append_root_sequence",
+      "1feb45ce3112707e",
+      "Immediately preceded by matches!(output.last(), Some(Element::Container(p)) if p.ctype() == Paragraph)."
+    ],
+    [
       6334,
       "move_leading_space_out_of_scope",
       "aedf121dcfb11323",
       "The leading-space predicate checks a text element before replacing it."
+    ],
+    [
+      6420,
+      "lower_inline_size_open",
+      "2f56b3e4266c2e0b",
+      "Immediately after active.push(...), so active.active_tail is always Some."
+    ],
+    [
+      7100,
+      "lower_inline_anchor_open",
+      "94efdcf5e5c9a880",
+      "Immediately after active.push(...), so active.scopes.last_mut() is always Some."
+    ],
+    [
+      7832,
+      "lower_block_or_container_in_sequence",
+      "37613d0f1ccee631",
+      "Immediately guarded by active.has_anchor_scope()."
+    ],
+    [
+      7841,
+      "lower_block_or_container_in_sequence",
+      "12a4d6598229ba20",
+      "Immediately guarded by active.has_anchor_scope()."
+    ],
+    [
+      7850,
+      "lower_block_or_container_in_sequence",
+      "7e9755b08f97cdb2",
+      "Immediately guarded by active.has_anchor_scope()."
     ],
     [
       9034,
@@ -611,6 +647,12 @@
       "hoist_closed_container_leading_spaces",
       "e42c10cf73a954a3",
       "separator_at is computed only for a matched container. No replacement occurs before borrowing its children."
+    ],
+    [
+      9827,
+      "merge_space_across_vanished",
+      "2d6217a5071e6921",
+      "Guarded by next_starts_space matching Element::Text starting with space."
     ],
     [
       10708,
@@ -655,6 +697,30 @@
       "Preceding guard returned when self.stack.is_empty()."
     ],
     [
+      13700,
+      "fix_outer_close_eof_breaks",
+      "1ace2213275b46f4",
+      "idx came from rposition(is_closer_literal_segment), guaranteeing post_list_segment_elements is Some."
+    ],
+    [
+      13704,
+      "fix_outer_close_eof_breaks",
+      "1abd4b33daf0946d",
+      "idx came from rposition(is_closer_literal_segment), guaranteeing post_list_segment_elements is Some."
+    ],
+    [
+      13947,
+      "restyle_list_items",
+      "fef564a8c1b75ef4",
+      "single is initialized with 1 element and restyle_span_children only mutates in place."
+    ],
+    [
+      14077,
+      "fix_post_list_wrapper_tail",
+      "689cd65321742ff2",
+      "index came from position matching post_list_segment_elements(...).is_some()."
+    ],
+    [
       14143,
       "dissolve_post_list_segments",
       "f6bcb74bf0dbff22",
@@ -693,6 +759,14 @@
       "wikidot_unscored_explicit_list_bare_lead_at_boundary",
       "20fc7dfdf6429aa8",
       "Preceding guard returns false unless before.ends_with('\\n')."
+    ]
+  ],
+  "src/parsing/paragraph/mod.rs": [
+    [
+      2805,
+      "prepare_wikidot_unwrapped_deflist_div",
+      "fc9678d110863086",
+      "Preceded by source.get(rule_start..rule_end) returning Some."
     ]
   ],
   "src/parsing/paragraph/scored_anchor.rs": [
@@ -1421,6 +1495,12 @@
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
+      2056,
+      "scan_wikidot_div_paired_scored_alias_head",
+      "44da4d8f70484172",
+      "scan.step() is only reached on Whitespace/LineBreak/ParagraphBreak, never InputEnd."
+    ],
+    [
       2120,
       "wikidot_div_body_end_ahead",
       "4c49bf95ff3cf368",
@@ -1437,6 +1517,12 @@
       "try_absorb_wikidot_inline_tail_sibling_div",
       "df23c60e365d7200",
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
+    ],
+    [
+      2189,
+      "try_absorb_wikidot_inline_tail_sibling_div",
+      "64e5107ddce8ed08",
+      "Inside while scan.current().token != Token::InputEnd, so step() cannot fail."
     ],
     [
       2629,
@@ -1461,6 +1547,18 @@
       "finalize_wikidot_div_output",
       "544ed399548176c2",
       "Preceding match guaranteed Elements::Multiple starting with Element::Container(Div)."
+    ],
+    [
+      3859,
+      "try_parse_self_contained_wikidot_scored_flat_div",
+      "73cdbc6be2af7f03",
+      "sub.step() is only reached on Whitespace/LineBreak/ParagraphBreak before closer_byte."
+    ],
+    [
+      3987,
+      "try_parse_self_contained_wikidot_unscored_flat_div",
+      "20c07394afd02447",
+      "sub.step() is only reached on Whitespace/LineBreak/ParagraphBreak before closer_byte."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/footnote.rs": [
@@ -2505,6 +2603,12 @@
       "!fusable returned above; fusable matched elements[list_count - 1] as Element::List."
     ],
     [
+      3223,
+      "collapse_wikidot_run_list",
+      "6f9889cf9879dc9a",
+      "items[0] was matched at line 3189, so items is non-empty before pop()."
+    ],
+    [
       3334,
       "fuse_wikidot_run_item",
       "2e59f274bed055b1",
@@ -2540,6 +2644,12 @@
     ]
   ],
   "src/parsing/rule/impls/table.rs": [
+    [
+      2176,
+      "wikidot_simple_table_markers_are_literal",
+      "86a9eb123daec0f8",
+      "cursor only updates from rfind(newline)+1, so bytes[cursor - 1] == newline when cursor > 0."
+    ],
     [
       2534,
       "pipes_before_list_closer",

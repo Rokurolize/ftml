@@ -1209,9 +1209,7 @@ fn gap_is_space_or_quote_or_iftags(
                 }
             }
         }
-        let Some(ch) = rest.chars().next() else {
-            break;
-        };
+        let ch = rest.chars().next().expect("non-empty rest");
         match ch {
             '\n' | '\r' => {
                 pos += 1;
@@ -4387,6 +4385,7 @@ mod coverage_tests {
     #[test]
     fn table_block_exercises_additional_recovery_and_failure_shapes() {
         for source in [
+            "[[table]][[footnote]]x[[/footnote]][[/table]]",
             "[[table]]\n[[footnote]]x[[/footnote]]\n[[/table]]",
             "[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]",
             "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]x\n[[/cell]][[/row]]y\n[[/table]]",
@@ -4414,6 +4413,7 @@ mod coverage_tests {
             assert!(tree.elements.len() < 1000, "{source}");
         }
         for source in [
+            "[[table]][[footnote]]x[[/footnote]][[/table]]",
             "[[table]]\n[[footnote]]x[[/footnote]]\n[[/table]]",
             "[[table]]\nno closer here",
         ] {

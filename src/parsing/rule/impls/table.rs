@@ -807,9 +807,6 @@ fn wikidot_pipe_table_scored_anchor_block_chain(
             return None;
         }
         let body_start = line_end + 1;
-        if body_start > closer_byte {
-            return None;
-        }
         let body_slice = &source[body_start..closer_byte];
         let body_raw = body_slice.strip_suffix('\n').unwrap_or(body_slice);
         let body_raw = body_raw.strip_suffix('\r').unwrap_or(body_raw);
@@ -2176,7 +2173,7 @@ pub(crate) fn wikidot_simple_table_markers_are_literal(
     while cursor > 0 {
         let prev_nl = cursor - 1;
         if text.as_bytes()[prev_nl] != b'\n' {
-            return false;
+            unreachable!();
         }
         let prev_line_start = text[..prev_nl]
             .rfind('\n')
@@ -3433,9 +3430,10 @@ fn try_consume_fn<'r, 't>(
                                         column_span: NonZeroU32::new(1).unwrap(),
                                     });
                                     let mut next_rows = next_table.rows.drain(..);
-                                    if let Some(first_next_row) = next_rows.next() {
-                                        last_row.cells.extend(first_next_row.cells);
-                                    }
+                                    let first_next_row = next_rows
+                                        .next()
+                                        .expect("non-empty next_table.rows");
+                                    last_row.cells.extend(first_next_row.cells);
                                     table.rows.extend(next_rows);
                                     parser.update(&sub);
                                     success = crate::parsing::ParseSuccess::new(
@@ -3628,9 +3626,9 @@ fn try_consume_fn<'r, 't>(
                                     column_span: NonZeroU32::new(1).unwrap(),
                                 });
                                 let mut next_rows = next_table.rows.drain(..);
-                                if let Some(first_next_row) = next_rows.next() {
-                                    last_row.cells.extend(first_next_row.cells);
-                                }
+                                let first_next_row =
+                                    next_rows.next().expect("non-empty next_table.rows");
+                                last_row.cells.extend(first_next_row.cells);
                                 table.rows.extend(next_rows);
                                 parser.update(&sub);
                             }

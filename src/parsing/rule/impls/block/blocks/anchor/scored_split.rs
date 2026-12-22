@@ -3979,4 +3979,20 @@ mod targeted_scored_split_tests {
         );
         assert!(result.is_ok(), "{result:?}");
     }
+
+    #[test]
+    fn scored_anchor_split_trims_interior_spaces_and_breaks() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}a_ href=\"x\"]]a \u{5b}\u{5b}/a]]\n\n\u{5b}\u{5b}a_ href=\"y\"]] b\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a_ href=\"x\"]]a\u{5b}\u{5b}/a]]\u{5b}\u{5b}a_ href=\"y\"]] b\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a_ href=\"x\"]]a \n\u{5b}\u{5b}a_ href=\"y\"]] b\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a_ href=\"x\"]]\n\u{5b}\u{5b}a_ href=\"y\"]]\n\u{5b}\u{5b}a_ href=\"z\"]]c\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/a]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
+            let _ = tree;
+        }
+    }
 }

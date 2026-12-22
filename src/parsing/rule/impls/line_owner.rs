@@ -37,7 +37,7 @@ enum BlockHead<'t> {
     Div(AttributeMap<'t>),
     Align(Alignment),
     Collapsible(CollapsibleHead<'t>),
-    Note(AttributeMap<'t>),
+    Note,
 }
 
 pub(crate) fn try_consume_lost_owner_block<'r, 't>(
@@ -808,9 +808,7 @@ where
                 body_probe.current().token,
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
             ) {
-                if body_probe.step().is_err() {
-                    break;
-                }
+                body_probe.step().expect("non-InputEnd token");
             }
             if body_probe.current().token == Token::LineBreak {
                 let _ = body_probe.step();
@@ -875,8 +873,7 @@ where
         if !arguments.is_empty() {
             return Ok(None);
         }
-        let attributes = arguments.to_attribute_map(parser.settings());
-        (BlockHead::Note(attributes), "note", body_start)
+        (BlockHead::Note, "note", body_start)
     } else if let Some((block_rule, alignment, close_name)) = alignment_rule(&name) {
         parser.set_block(block_rule);
         let body_start = parser.get_head_none_with_body_start(block_rule, in_head)?;
@@ -1006,11 +1003,7 @@ where
             AttributeMap::new(),
         ))),
         BlockHead::Collapsible(head) => Some(head.into_element(Vec::new())),
-        BlockHead::Note(attributes) => Some(Element::Container(Container::new(
-            ContainerType::Note,
-            Vec::new(),
-            attributes,
-        ))),
+        BlockHead::Note => unreachable!(),
     };
     if matches!(owner, LineOwner::List { .. })
         && lost_div

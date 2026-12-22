@@ -888,9 +888,7 @@ pub(crate) fn wikidot_remaining_anchor_closer_markers(
     while let Some(rel) = source.get(pos..).and_then(|suffix| suffix.find("[[/")) {
         let marker_start = pos + rel;
         let start = marker_start + 3;
-        let Some(rest) = source.get(start..) else {
-            break;
-        };
+        let rest = &source[start..];
         if legacy && wikidot_split_close_after_end_marker(rest) {
             pos = start;
             continue;
@@ -925,10 +923,7 @@ pub(crate) fn wikidot_anchor_block_open_depth_before(
         }
         if prefix.as_bytes().get(idx + 2).copied() == Some(b'/') {
             let name_start = idx + 3;
-            let Some(tail) = prefix.get(name_start..) else {
-                search = idx + 2;
-                continue;
-            };
+            let tail = &prefix[name_start..];
             let Some(close_rel) = tail.find("]]") else {
                 break;
             };
@@ -941,18 +936,13 @@ pub(crate) fn wikidot_anchor_block_open_depth_before(
             search = name_start + close_rel + 2;
             continue;
         }
-        let Some(after) = prefix.get(idx + 2..) else {
-            break;
-        };
+        let after = &prefix[idx + 2..];
         let Some(head_rel) = after.find("]]") else {
             break;
         };
         let head = &after[..head_rel];
         let mut parts = head.split(|c: char| c.is_whitespace() || c == ']');
-        let Some(first) = parts.next() else {
-            search = idx + 2;
-            continue;
-        };
+        let first = parts.next().expect("split yields first");
         if first.is_empty() {
             search = idx + 2;
             continue;
@@ -1009,8 +999,8 @@ fn tab_split_panel_children<'a, 't>(
     if !is_quote {
         return None;
     }
-    let Element::Container(container) = elements.last_mut()? else {
-        return None;
+    let Some(Element::Container(container)) = elements.last_mut() else {
+        unreachable!()
     };
     let nested = container.elements_mut();
     if matches!(
@@ -4387,10 +4377,10 @@ impl<'r, 't> Parser<'r, 't> {
             return;
         };
         let QuoteEscapedUnit::Elements(elements, _) = &mut units[index] else {
-            return;
+            unreachable!()
         };
         let Some(current) = tab_split_panel_children(elements) else {
-            return;
+            unreachable!()
         };
         for (at, extra) in splices.into_iter().rev() {
             if extra.is_empty() {

@@ -174,7 +174,8 @@ impl WikidotDelimiterIndex {
             if bytes[cursor..].starts_with(b"[[") {
                 if unmatched_openers.len() == MAX_UNMATCHED_DELIMITERS {
                     overflowed = true;
-                } else if !overflowed {
+                } else {
+                    debug_assert!(!overflowed);
                     unmatched_openers.push(cursor);
                 }
                 cursor += 2;

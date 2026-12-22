@@ -49,7 +49,7 @@ pub(super) fn cross_li_wrap_outer<'t>(
         return vec![inner];
     };
     let crate::tree::ListItem::Elements { elements, .. } = &mut items[item_index] else {
-        return vec![inner];
+        unreachable!();
     };
     if let Some(position) = position {
         elements[position] = inner;
@@ -779,7 +779,7 @@ pub(super) fn normalize_wikidot_cell_lead_before_scored_list<'t>(
             }
             _ => false,
         }),
-        _ => false,
+        _ => unreachable!(),
     } || matches!(
         elements.get(list_idx + 1),
         Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph
@@ -944,7 +944,7 @@ pub(super) fn relocate_nested_failed_table_cell_residual<'t>(
         return;
     }
     let Element::Text(residual_raw) = elements.remove(residual_pos) else {
-        return;
+        unreachable!();
     };
     let residual = residual_raw
         .trim_matches(['\n', '\r', ' ', '\t'])
@@ -1008,7 +1008,7 @@ pub(super) fn consume_nested_table_stray_cell_closer<'t>(
     let idx = foster_idx?;
     let Element::Partial(PartialElement::WikidotFoster(ref mut fostered)) = elements[idx]
     else {
-        return None;
+        unreachable!();
     };
     let stray_is_header = match fostered.first() {
         Some(Element::Text(text)) => {

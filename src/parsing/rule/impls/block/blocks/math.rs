@@ -170,7 +170,7 @@ fn wikidot_math_has_later_own_line_close(
     };
     let after_adjacent = offset + CLOSER.len();
     let Some(tail) = lowered.get(after_adjacent..) else {
-        return false;
+        unreachable!();
     };
     let mut pos = 0;
     while let Some(rel) = tail[pos..].find(CLOSER) {

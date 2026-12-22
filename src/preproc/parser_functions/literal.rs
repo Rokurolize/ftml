@@ -636,9 +636,10 @@ fn collect_wikidot_literal_blocks(
                             active = None;
                         }
                         LiteralBlockClose::Invalid => {
-                            if let Some(block) = active.as_mut() {
-                                block.invalid_closer = true;
-                            }
+                            active
+                                .as_mut()
+                                .expect("active literal block")
+                                .invalid_closer = true;
                         }
                         LiteralBlockClose::Absent => {}
                     }

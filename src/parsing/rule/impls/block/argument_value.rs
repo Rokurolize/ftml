@@ -178,7 +178,7 @@ where
         Token::Whitespace | Token::LeftComment => {
             let mut probe = parser.clone();
             if probe.step().is_err() {
-                return true;
+                unreachable!();
             }
             let mut saw_key = false;
             loop {

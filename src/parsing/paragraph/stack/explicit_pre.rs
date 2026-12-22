@@ -226,7 +226,7 @@ impl<'t> ParagraphStack<'t> {
         let paragraph = self.finished.remove(paragraph_index);
         self.shift_wikidot_div_literal_run_before(paragraph_index);
         let Element::Container(container) = paragraph else {
-            return;
+            unreachable!();
         };
         let elements: Vec<Element<'t>> = container.into();
         for (offset, element) in elements.into_iter().enumerate() {
@@ -328,7 +328,7 @@ impl<'t> ParagraphStack<'t> {
         let paragraph = self.finished.remove(paragraph_index);
         self.shift_wikidot_div_literal_run_before(paragraph_index);
         let Element::Container(container) = paragraph else {
-            return;
+            unreachable!();
         };
         let elements: Vec<Element<'t>> = container.into();
         for (offset, element) in elements.into_iter().enumerate() {

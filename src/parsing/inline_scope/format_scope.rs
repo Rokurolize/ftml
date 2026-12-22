@@ -329,6 +329,7 @@ pub(super) fn segment_format_list_items<'t>(
 /// A pair that closes inside an item is left alone: that shape is already
 /// resolved by the inline-scope lowering (its close partial lives in the
 /// item), and re-wrapping here would double the scope.
+#[cfg(test)]
 pub(super) fn segment_color_list_items<'t>(
     list: &mut Element<'t>,
     color: Cow<'t, str>,
@@ -350,6 +351,7 @@ pub(super) fn segment_color_list_items<'t>(
     }
 }
 
+#[cfg(test)]
 pub(super) fn segment_color_run<'t>(
     elements: Vec<Element<'t>>,
     color: &Cow<'t, str>,
@@ -423,6 +425,7 @@ pub(super) fn format_close_inside_list(list: &Element<'_>, ctype: ContainerType)
     found
 }
 
+#[cfg(test)]
 pub(super) fn color_close_inside_list(list: &Element<'_>) -> bool {
     let Element::List { items, .. } = list else {
         return false;
@@ -505,11 +508,11 @@ pub(super) fn format_explicit_list_segments<'t>(
                     }
                 )
             }),
-            _ => false,
+            _ => unreachable!(),
         };
         let has_flow = match element {
             Element::Color { elements, .. } => elements.iter().any(is_wikidot_flow_block),
-            _ => false,
+            _ => unreachable!(),
         };
         if !crosses_list || has_flow {
             if let Element::Color { attributes, .. } = element {
@@ -536,7 +539,7 @@ pub(super) fn format_explicit_list_segments<'t>(
                     || subtree_contains_early_pairing_block(child)
                     || subtree_contains_flow_block(child))
             }),
-            _ => false,
+            _ => unreachable!(),
         };
         let (
             color_clone,
@@ -559,7 +562,7 @@ pub(super) fn format_explicit_list_segments<'t>(
                     .get()
                     .contains_key(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER),
             ),
-            _ => return None,
+            _ => unreachable!(),
         };
         if (subtree_contains_native_list(element) || crosses_poison_list)
             && !stops_at_list
@@ -650,13 +653,9 @@ pub(super) fn format_explicit_list_segments<'t>(
                             } else {
                                 let mut segment_children =
                                     std::mem::take(&mut current_run);
-                                let trailing = if stops_at_list {
-                                    split_trailing_breaks_after_anchor_close(
-                                        &mut segment_children,
-                                    )
-                                } else {
-                                    Vec::new()
-                                };
+                                let trailing = split_trailing_breaks_after_anchor_close(
+                                    &mut segment_children,
+                                );
                                 segmented.push(Element::Color {
                                     color: color_clone.clone(),
                                     background: bg_clone,
@@ -670,14 +669,7 @@ pub(super) fn format_explicit_list_segments<'t>(
                                 current_run.clear();
                             }
                         }
-                        let mut list = child;
-                        if !stops_at_list && !color_close_inside_list(&list) {
-                            segment_color_list_items(
-                                &mut list,
-                                color_clone.clone(),
-                                bg_clone,
-                            );
-                        }
+                        let list = child;
                         segmented.push(list);
                         seen_list = true;
                     }
@@ -686,20 +678,9 @@ pub(super) fn format_explicit_list_segments<'t>(
                     }
                 }
             }
-            if seen_list {
-                strip_leading_breaks(&mut current_run);
-            }
+            strip_leading_breaks(&mut current_run);
             if !current_run.is_empty() {
-                if stops_at_list && seen_list {
-                    segmented.append(&mut current_run);
-                } else {
-                    segmented.push(Element::Color {
-                        color: color_clone.clone(),
-                        background: bg_clone,
-                        elements: current_run,
-                        attributes: AttributeMap::new(),
-                    });
-                }
+                segmented.append(&mut current_run);
             }
             if let Some(tail_mark) = understrike_tail_mark
                 && stops_at_list
@@ -739,7 +720,7 @@ pub(super) fn format_explicit_list_segments<'t>(
             }
             return Some(segmented);
         }
-        return None;
+        unreachable!();
     }
 
     let Element::Container(container) = &element else {
@@ -973,8 +954,8 @@ pub(super) fn format_explicit_list_segments<'t>(
         let marker = match tail_mark {
             SpanListCloseTail::Break => WIKIDOT_FORMAT_LABEL_LIST_CLOSE_TAIL_BREAK_MARKER,
             SpanListCloseTail::Bare => WIKIDOT_FORMAT_LABEL_LIST_CLOSE_TAIL_BARE_MARKER,
-            SpanListCloseTail::Lead => WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_LEAD_MARKER,
-            SpanListCloseTail::Fold => WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_FOLD_MARKER,
+            SpanListCloseTail::Lead => unreachable!(),
+            SpanListCloseTail::Fold => unreachable!(),
             SpanListCloseTail::Blank => {
                 unreachable!("blank tails only stamp the span family")
             }

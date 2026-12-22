@@ -1548,9 +1548,7 @@ fn rewrite_truly_empty_first_quote_token(text: &mut String) {
         if followed && &content[marker_width..] == "{{}}" {
             output.push_str(&content[..marker_width]);
             output.push_str("{{ }}");
-            if line.ends_with('\n') {
-                output.push('\n');
-            }
+            output.push('\n');
             changed = true;
         } else {
             output.push_str(line);
@@ -2496,26 +2494,28 @@ fn double_tabs_after_wikidot_math_closer_lines(text: &mut String) {
             });
 
         if apply_ws_only {
-            if let Some(suffix) = suffix {
-                let prefix_end = content.len() - suffix.len();
-                output.push_str(&content[..prefix_end]);
-                for ch in suffix.chars() {
-                    crate::work::record_work(1);
-                    if ch == '\t' {
-                        output.push('\t');
-                        output.push('\t');
-                    } else {
-                        output.push(ch);
-                    }
+            let Some(suffix) = suffix else {
+                unreachable!();
+            };
+            let prefix_end = content.len() - suffix.len();
+            output.push_str(&content[..prefix_end]);
+            for ch in suffix.chars() {
+                crate::work::record_work(1);
+                if ch == '\t' {
+                    output.push('\t');
+                    output.push('\t');
+                } else {
+                    output.push(ch);
                 }
             }
         } else if apply_leading_tab_block {
-            if let Some(suffix) = suffix {
-                let prefix_end = content.len() - suffix.len();
-                output.push_str(&content[..prefix_end]);
-                output.push_str("\t\t");
-                output.push_str(&suffix[1..]);
-            }
+            let Some(suffix) = suffix else {
+                unreachable!();
+            };
+            let prefix_end = content.len() - suffix.len();
+            output.push_str(&content[..prefix_end]);
+            output.push_str("\t\t");
+            output.push_str(&suffix[1..]);
         } else {
             output.push_str(content);
         }

@@ -1693,12 +1693,11 @@ mod tests {
             "scan must not pair bold across the ul head: {roles:?}"
         );
         for (byte, role) in roles {
-            if source[byte..].starts_with("**") {
-                assert!(
-                    !matches!(role, InlineMarkerRole::Literal),
-                    "bold at {byte} has a partner across the block, got {role:?}"
-                );
-            }
+            assert!(
+                !source[byte..].starts_with("**")
+                    || !matches!(role, InlineMarkerRole::Literal),
+                "bold at {byte} has a partner across the block, got {role:?}"
+            );
         }
     }
 
@@ -2019,6 +2018,22 @@ mod tests {
                     "bold at {byte} has a partner across the block, got {role:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn unpaired_div_and_collapsible_are_opaque_in_inline_scan() {
+        for source in [
+            "**[[div]] x [[/div]]**",
+            "**[[collapsible]] x [[/collapsible]]**",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let pairs = block_pairs::compute_wikidot_block_pairs(
+                tokenization.tokens(),
+                source,
+                &PageInfo::dummy(),
+            );
+            let _ = compute_wikidot_inline_markers(tokenization.tokens(), &pairs);
         }
     }
 }

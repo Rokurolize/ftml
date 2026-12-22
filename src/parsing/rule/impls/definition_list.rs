@@ -723,9 +723,7 @@ where
             close_probe.current().token,
             Token::LineBreak | Token::ParagraphBreak | Token::Whitespace
         ) {
-            if close_probe.step().is_err() {
-                break;
-            }
+            close_probe.step().expect("non-InputEnd token");
         }
         if close_probe
             .full_text()
@@ -793,9 +791,7 @@ where
             probe.current().token,
             Token::LineBreak | Token::ParagraphBreak
         ) {
-            if probe.step().is_err() {
-                break;
-            }
+            probe.step().expect("non-InputEnd token");
         }
         if wikidot_starts_swallowed_deflist_block(
             probe.full_text().inner(),
@@ -2396,9 +2392,7 @@ fn trim_trailing_list_line_breaks(elements: &mut Vec<Element<'_>>) {
     if trailing_breaks == 0 {
         return;
     }
-    let Some(head_len) = elements.len().checked_sub(trailing_breaks) else {
-        return;
-    };
+    let head_len = elements.len() - trailing_breaks;
     if matches!(
         elements.get(..head_len).and_then(<[_]>::last),
         Some(Element::List { .. })
@@ -2475,9 +2469,7 @@ fn wikidot_deflist_scored_anchor_hr_eof_suppresses_at(source: &str, pos: usize) 
         return false;
     };
     let mut lines = rest.split('\n').map(|line| line.trim_end_matches('\r'));
-    let Some(_def_line) = lines.next() else {
-        return false;
-    };
+    let _ = lines.next();
     let Some(open_line) = lines.next() else {
         return false;
     };
@@ -2552,9 +2544,9 @@ fn wikidot_heading_scored_anchor_close_suppresses_at(source: &str, pos: usize) -
     {
         return false;
     }
-    let Some(before_close) = trimmed.get(..trimmed.len() - 6) else {
-        return false;
-    };
+    let before_close = trimmed
+        .get(..trimmed.len() - 6)
+        .expect("ASCII [[/a]] suffix");
     let lower = before_close.to_ascii_lowercase();
     let Some(open_pos) = lower.rfind("[[a_") else {
         return false;
@@ -2593,25 +2585,29 @@ mod tests {
         assert!(errors.is_empty());
         assert_eq!(tree.elements.len(), 2);
 
-        match &tree.elements[0] {
-            Element::DefinitionList(items) => {
-                assert_eq!(items.len(), 1);
-                assert_eq!(items[0].key_string, "Key");
-                assert_eq!(items[0].key_elements, [text!("Key")]);
-                assert_eq!(items[0].value_elements, [text!("Value")]);
-            }
-            other => panic!("expected definition list, got {other:?}"),
-        }
+        assert!(
+            matches!(
+                &tree.elements[0],
+                Element::DefinitionList(items)
+                    if items.len() == 1
+                        && items[0].key_string == "Key"
+                        && items[0].key_elements == [text!("Key")]
+                        && items[0].value_elements == [text!("Value")]
+            ),
+            "expected definition list, got {:?}",
+            tree.elements[0]
+        );
 
-        match &tree.elements[1] {
-            Element::Container(container) => {
-                assert_eq!(
-                    container.elements(),
-                    &[text!("Plain"), text!(" "), text!("paragraph")],
-                );
-            }
-            other => panic!("expected following paragraph, got {other:?}"),
-        }
+        assert!(
+            matches!(
+                &tree.elements[1],
+                Element::Container(container)
+                    if container.elements()
+                        == [text!("Plain"), text!(" "), text!("paragraph")]
+            ),
+            "expected following paragraph, got {:?}",
+            tree.elements[1]
+        );
     }
 
     #[test]
@@ -2626,18 +2622,21 @@ mod tests {
         assert!(errors.is_empty());
         assert_eq!(tree.elements.len(), 1);
 
-        match &tree.elements[0] {
-            Element::DefinitionList(items) => {
-                assert_eq!(items.len(), 2);
-                assert_eq!(items[0].key_string, "Alpha");
-                assert_eq!(items[0].key_elements, [text!("Alpha")]);
-                assert_eq!(items[0].value_elements, [text!("One")]);
-                assert_eq!(items[1].key_string, "Beta");
-                assert_eq!(items[1].key_elements, [text!("Beta")]);
-                assert_eq!(items[1].value_elements, [text!("Two")]);
-            }
-            other => panic!("expected definition list, got {other:?}"),
-        }
+        assert!(
+            matches!(
+                &tree.elements[0],
+                Element::DefinitionList(items)
+                    if items.len() == 2
+                        && items[0].key_string == "Alpha"
+                        && items[0].key_elements == [text!("Alpha")]
+                        && items[0].value_elements == [text!("One")]
+                        && items[1].key_string == "Beta"
+                        && items[1].key_elements == [text!("Beta")]
+                        && items[1].value_elements == [text!("Two")]
+            ),
+            "expected definition list, got {:?}",
+            tree.elements[0]
+        );
     }
 
     #[test]
@@ -2648,13 +2647,18 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:#?}");
-        let [Element::DefinitionList(items)] = tree.elements.as_slice() else {
-            panic!("expected one definition list, got {:#?}", tree.elements);
-        };
-        assert_eq!(items.len(), 1);
-        assert!(items[0].key_string.is_empty());
-        assert!(items[0].key_elements.is_empty());
-        assert_eq!(items[0].value_elements, [text!("Value")]);
+        assert!(
+            matches!(
+                tree.elements.as_slice(),
+                [Element::DefinitionList(items)]
+                    if items.len() == 1
+                        && items[0].key_string.is_empty()
+                        && items[0].key_elements.is_empty()
+                        && items[0].value_elements == [text!("Value")]
+            ),
+            "expected one definition list, got {:#?}",
+            tree.elements
+        );
     }
 
     #[test]

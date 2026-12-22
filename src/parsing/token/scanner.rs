@@ -709,7 +709,7 @@ fn scan_repeated_symbol(bytes: &[u8], start: usize) -> Option<(Token, usize)> {
             if plus_end > start {
                 Some((Token::Heading, plus_end))
             } else {
-                None
+                unreachable!()
             }
         }
         _ => None,
@@ -723,7 +723,7 @@ fn scan_plus_heading(bytes: &[u8], start: usize) -> usize {
     }
 
     if end == start {
-        return start;
+        unreachable!();
     }
 
     if bytes.get(end) == Some(&b'*') && bytes.get(end + 1) != Some(&b'*') {

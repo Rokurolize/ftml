@@ -395,9 +395,10 @@ fn render_wikidot_footnote_tier(
                     && tiers[index] == tier
                     && matches!(contents[index], Element::Text(_))
                 {
-                    if let Element::Text(text) = &contents[index] {
-                        run.push_str(text);
-                    }
+                    let Element::Text(text) = &contents[index] else {
+                        unreachable!();
+                    };
+                    run.push_str(text);
                     index += 1;
                 }
                 if prev_is_block {
@@ -522,7 +523,7 @@ fn wikidot_footnote_tiers(contents: &[Element]) -> Vec<FootnoteRenderTier> {
     };
     let frame_index = list_positions[frame_order];
     let Element::List { items, .. } = &contents[frame_index] else {
-        return tiers;
+        unreachable!();
     };
     let close_in_frame =
         items.len() == 1 || items.last().is_some_and(footnote_item_is_bare_marker);

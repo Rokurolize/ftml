@@ -400,7 +400,7 @@ fn substitute_wikidot_smart_quotes(text: &mut String, buffer: &mut String) {
         crate::work::record_work(1);
         let marker = format!("{sentinel_open}{index}{sentinel_close}");
         let Some(rel) = masked[masked_cursor..].find(&marker) else {
-            break;
+            unreachable!();
         };
         let at = masked_cursor + rel;
         restored.push_str(&masked[masked_cursor..at]);

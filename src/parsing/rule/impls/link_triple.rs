@@ -766,18 +766,10 @@ where
 
                 if segment.fused_closer {
                     match complete_fused_bracket_close(parser, "]]]") {
-                        Some(last) => {
-                            if preserve_source {
-                                return Ok(WikidotLabelCandidate::PreserveSource(
-                                    Cow::Borrowed(&source[source_start..last.span.end]),
-                                ));
-                            }
+                        Some(_) => {
                             return Ok(WikidotLabelCandidate::Label(Cow::Owned(
                                 visible_label.unwrap_or_default(),
                             )));
-                        }
-                        None if preserve_source => {
-                            return Err(parser.make_err(ParseErrorKind::RuleFailed));
                         }
                         None => {
                             let only_brackets_left = std::iter::once(parser.current())
@@ -1771,5 +1763,10 @@ mod targeted_batch4_tests {
         assert!(
             matches!(label, WikidotLabelCandidate::Label(ref text) if text == "labelbody")
         );
+    }
+
+    #[test]
+    fn slug_trailing_trim_non_alnum_after_interior_colon_underscore() {
+        assert_eq!(slug_trailing_trim("foo:_!:_"), "foo:_!");
     }
 }

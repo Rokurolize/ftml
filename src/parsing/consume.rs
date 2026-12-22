@@ -1386,9 +1386,7 @@ fn wikidot_dangling_span_close_feeds_labelled_token(
     {
         return false;
     }
-    let Some(rest) = source.get(marker_end..) else {
-        return false;
-    };
+    let rest = &source[marker_end..];
     if !rest.starts_with("[[") {
         return false;
     }
@@ -1432,9 +1430,7 @@ fn wikidot_dangling_span_close_bridges_invalid_anchor(
     {
         return false;
     }
-    let Some(rest) = source.get(marker_end..) else {
-        return false;
-    };
+    let rest = &source[marker_end..];
     if !rest.starts_with([' ', '\t']) {
         return false;
     }

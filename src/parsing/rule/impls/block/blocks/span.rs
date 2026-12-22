@@ -506,9 +506,10 @@ fn parse_fn<'r, 't>(
 
     let mut result =
         success_elements_with_paragraph_safety(paragraph_safe, elements, errors);
-    if let Ok(success) = result.as_mut() {
-        success.paragraph_split = paragraph_split;
-    }
+    let Ok(success) = result.as_mut() else {
+        unreachable!("success_elements_with_paragraph_safety always returns Ok");
+    };
+    success.paragraph_split = paragraph_split;
     result
 }
 

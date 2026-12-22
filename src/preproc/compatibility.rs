@@ -166,13 +166,13 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
             crate::work::record_work(1);
             let idx = literal.ranges().partition_point(|r| r.start <= p);
             if idx == 0 {
-                return limit;
+                unreachable!();
             }
             let r = &literal.ranges()[idx - 1];
             if p < r.end {
                 p = r.end;
             } else {
-                p += 1;
+                unreachable!();
             }
         }
         p
@@ -1905,7 +1905,7 @@ fn split_list_item_collapsible_close(
         return false;
     }
     let Some(head_raw) = trimmed.get(..trimmed.len() - CLOSE.len()) else {
-        return false;
+        unreachable!();
     };
     let head = head_raw.trim_end();
     let content = head.trim_start();
@@ -3310,10 +3310,8 @@ fn canonicalize_crossed_center_collapsible_closers(
                         index += 1;
                         continue;
                     };
-                    if !preserve_early_close || early + 1 == index {
-                        let (_, early_ending) = split_line(&lines[early]);
-                        lines[early] = format!("{}{early_ending}", candidate.prefix);
-                    }
+                    let (_, early_ending) = split_line(&lines[early]);
+                    lines[early] = format!("{}{early_ending}", candidate.prefix);
 
                     let (insertion_body, insertion_ending) =
                         split_line(&lines[insertion_line]);

@@ -530,9 +530,6 @@ pub(crate) fn wikidot_footnote_yields_enclosing_closer(
     else {
         return false;
     };
-    if opener_byte >= footnote_head {
-        return false;
-    }
     if !bare.eq_ignore_ascii_case("collapsible")
         && !bare.eq_ignore_ascii_case("span")
         && !wikidot_footnote_enclosing_opener_on_prior_line(

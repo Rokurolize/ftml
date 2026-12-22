@@ -402,17 +402,17 @@ where
 
         let mut probe = self.clone();
         if probe.step().is_err() {
-            return false;
+            unreachable!("look_ahead(0) confirmed next token exists");
         }
         if probe.current().token == Token::Whitespace && probe.step().is_err() {
-            return false;
+            unreachable!("look_ahead(1) confirmed iftags token exists");
         }
 
         let name_token = probe.current();
         if name_token.token != Token::Identifier
             || !name_token.slice.eq_ignore_ascii_case("iftags")
         {
-            return false;
+            unreachable!("next_name already matched iftags identifier");
         }
         let spec_start = name_token.span.end;
         if probe.step().is_err() {
@@ -685,9 +685,7 @@ fn parse_fn<'r, 't>(
                     && parser.settings().layout.legacy()
                 {
                     parser.mark_virtual_start_of_line();
-                    if parser.settings().layout.legacy() {
-                        parser.record_virtual_gate_end(parser.current().span.start);
-                    }
+                    parser.record_virtual_gate_end(parser.current().span.start);
                     let mut elements = Vec::new();
                     if pre_break && spaced_line_break {
                         elements.push(Element::LineBreak);
@@ -2289,5 +2287,39 @@ mod targeted_iftags_tests {
         let units = format!("{:?}", parser.take_quote_escaped_units());
         assert!(units.contains("plain"), "{units}");
         assert!(!units.contains("LineBreak"), "{units}");
+    }
+
+    #[test]
+    fn iftags_quote_gate_empty_body_and_trailing_input_end() {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tagged = PageInfo {
+            tags: vec![cow!("x")],
+            ..PageInfo::dummy()
+        };
+
+        let source = "> \u{5b}\u{5b}iftags +x]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &tagged, &settings);
+        while parser.current().token != Token::InputEnd {
+            parser.step().expect("advance to end");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        parser.set_wikidot_iftags_body_end(Some(source.len()));
+        parser.set_in_wikidot_iftags_span(true);
+        let result =
+            gather_iftags_body_in_quote(&mut parser, 1, BlockBodyStart::NextPhysicalLine);
+        assert!(matches!(
+            result.expect("empty quote body").item,
+            Elements::None
+        ));
+
+        for source in [
+            "\u{5b}\u{5b}iftags +x]]\nbody\n\u{5b}\u{5b}/iftags",
+            "\u{5b}\u{5b}iftags +x]]\nbody",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) = crate::parse(&tokenization, &tagged, &settings).into();
+            let _ = tree;
+        }
     }
 }

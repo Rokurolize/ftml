@@ -200,7 +200,7 @@ pub(super) fn wikidot_classify_scored_anchor_block_body(
 fn wikidot_is_void_block_mixed_body(trimmed_end: &str) -> bool {
     let mut lines = trimmed_end.split('\n');
     let Some(first) = lines.next() else {
-        return false;
+        unreachable!("str::split always yields at least one element");
     };
     if !is_wikidot_void_block_line(first) {
         return false;
@@ -313,16 +313,10 @@ fn wikidot_has_trailing_blank_lines_only(raw_body: &str) -> bool {
         return false;
     }
     // Reject internal blank lines so multi-paragraph anchors keep paragraph splitting.
-    let mut prev_blank = false;
     for line in inner.split('\n') {
-        let is_blank = line.trim_matches([' ', '\t', '\r']).is_empty();
-        if is_blank && prev_blank {
+        if line.trim_matches([' ', '\t', '\r']).is_empty() {
             return false;
         }
-        if is_blank {
-            return false;
-        }
-        prev_blank = is_blank;
     }
     true
 }

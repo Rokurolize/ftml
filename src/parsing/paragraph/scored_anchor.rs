@@ -616,7 +616,6 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
             if let Some((open_tag, close_tag, trim_newlines)) = literal_tags
                 && let Element::Container(mut c) = elements.remove(i)
             {
-                let is_div = c.ctype() == ContainerType::Div;
                 let mut inner = unwrap_single_paragraph(std::mem::take(c.elements_mut()));
                 if trim_newlines {
                     trim_wikidot_scored_div_anchor_newlines(&mut inner);
@@ -625,31 +624,6 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                 replacement.push(Element::Text(std::borrow::Cow::Borrowed(open_tag)));
                 replacement.extend(inner);
                 replacement.push(Element::Text(std::borrow::Cow::Borrowed(close_tag)));
-                if !in_blockquote
-                    && is_div
-                    && i > 0
-                    && ends_with_wikidot_scored_anchor(&elements[..i])
-                {
-                    let mut prefix_start = i;
-                    while prefix_start > 0
-                        && !is_block_like_element(&elements[prefix_start - 1])
-                    {
-                        prefix_start -= 1;
-                    }
-                    let mut p_elems: Vec<_> = elements.drain(prefix_start..i).collect();
-                    p_elems.extend(replacement);
-                    strip_wikidot_scored_inline_markers(&mut p_elems);
-                    elements.insert(
-                        prefix_start,
-                        Element::Container(Container::new(
-                            ContainerType::Paragraph,
-                            p_elems,
-                            AttributeMap::new(),
-                        )),
-                    );
-                    i = prefix_start + 1;
-                    continue;
-                }
                 let inserted = replacement.len();
                 elements.splice(i..i, replacement);
                 i += inserted;
@@ -1236,21 +1210,21 @@ pub(super) fn inspect_trailing_open_anchor<'t>(
     if idx + 1 >= elems.len() {
         return None;
     }
-    if let Element::Partial(PartialElement::InlineAnchorOpen(attrs, target)) = &elems[idx]
-    {
-        let scored = is_wikidot_scored_anchor_attrs(attrs);
-        if !scored && !is_wikidot_unscored_anchor_attrs(attrs) {
-            return None;
-        }
-        return Some((
-            idx,
-            clean_wikidot_anchor_attributes(attrs),
-            *target,
-            scored,
-            prior_pairs > 0,
-        ));
+    let Element::Partial(PartialElement::InlineAnchorOpen(attrs, target)) = &elems[idx]
+    else {
+        unreachable!();
+    };
+    let scored = is_wikidot_scored_anchor_attrs(attrs);
+    if !scored && !is_wikidot_unscored_anchor_attrs(attrs) {
+        return None;
     }
-    None
+    Some((
+        idx,
+        clean_wikidot_anchor_attributes(attrs),
+        *target,
+        scored,
+        prior_pairs > 0,
+    ))
 }
 
 /// Lowers all balanced `[Open, ..., Close]` pairs and the final unclosed
@@ -2224,7 +2198,7 @@ pub(crate) fn mark_wikidot_quote_list_repairs(
         return;
     }
     let Element::Container(container) = last else {
-        return;
+        unreachable!();
     };
     container
         .attributes_mut()
@@ -2359,9 +2333,6 @@ where
                 let base = head[..name_end].strip_suffix('_')?;
                 if !(base.eq_ignore_ascii_case("span") || base.eq_ignore_ascii_case("a"))
                 {
-                    return None;
-                }
-                if start_at_current && index == 0 {
                     return None;
                 }
                 let mut probe = parser.clone();

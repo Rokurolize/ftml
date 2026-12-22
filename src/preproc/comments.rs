@@ -866,7 +866,7 @@ fn line_start_break_drop(source: &str, open: usize) -> Option<std::ops::Range<us
     }
 
     match breaks {
-        0 => None,
+        0 => unreachable!(),
         1 => Some(latest_start..line_start),
         _ => Some(drop_start..line_start),
     }
@@ -1213,7 +1213,7 @@ fn module_head_comment_starts(source: &str) -> BTreeSet<usize> {
             at += 1;
         }
         let Some(head_tail) = source.get(at..) else {
-            break;
+            unreachable!();
         };
         if head_tail
             .get(.."module".len())

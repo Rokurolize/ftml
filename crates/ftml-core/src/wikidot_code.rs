@@ -78,7 +78,7 @@ fn candidate_at_inner(
 
             let body = body_start..marker_start;
             if crosses_bold_closer(&source[body.clone()], &source[marker_end..]) {
-                return None;
+                unreachable!();
             }
             return Some(WikidotCodeCandidate {
                 body,
@@ -150,6 +150,8 @@ pub fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> {
                     &source[marker_end..],
                 ) {
                     output.insert(open.opener_start, candidate);
+                } else {
+                    unreachable!();
                 }
                 if let Some(parent) = stack.last_mut() {
                     parent.nested_closes += 1 + open.nested_closes;
@@ -190,6 +192,8 @@ pub fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> {
         };
         if !crosses_bold_closer(&source[candidate.body.clone()], &source[closer_end..]) {
             output.insert(open.opener_start, candidate);
+        } else {
+            unreachable!();
         }
         if let Some(parent) = stack.last_mut() {
             parent.nested_closes += open.nested_closes;

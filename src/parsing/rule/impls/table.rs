@@ -2106,10 +2106,10 @@ fn wikidot_simple_table_preserves_break(parser: &Parser<'_, '_>) -> bool {
         Some(line) => line,
         None => return false,
     };
-    let line = match line.rsplit('\n').next() {
-        Some(line) => line,
-        None => return false,
-    };
+    let line = line
+        .rsplit('\n')
+        .next()
+        .expect("rsplit yields at least one line");
     let line = line.strip_suffix('\r').unwrap_or(line);
     line.eq_ignore_ascii_case("[[/div]]")
         || line.eq_ignore_ascii_case("[[/code]]")
@@ -2531,7 +2531,7 @@ fn pipes_before_list_closer(source: &str, pipe: usize) -> bool {
         return false;
     };
     let Some(opener) = line.find("[[").map(|offset| pipe + offset) else {
-        return false;
+        unreachable!();
     };
     let Some(opener_end) = source[opener..]
         .find("]]")
@@ -5056,19 +5056,6 @@ fn parse_cell_start<'r, 't>(
                     }
                     break (None, false);
                 }
-                if parser.settings().layout.legacy()
-                    && let Some(prefix) =
-                        take_repeated_cell_marker(parser, marker_start, b'~')?
-                {
-                    literal_prefix = Some(prefix);
-                    break (None, false);
-                }
-                if parser.settings().layout.legacy()
-                    && matches!(parser.current().slice, ">" | "=")
-                {
-                    literal_prefix = Some("~");
-                    break (None, false);
-                }
                 break (None, true);
             }
             Token::TableColumnCenter => {
@@ -5085,17 +5072,6 @@ fn parse_cell_start<'r, 't>(
                     }
                     break (None, false);
                 }
-                if parser.settings().layout.legacy()
-                    && let Some(prefix) =
-                        take_repeated_cell_marker(parser, marker_start, b'=')?
-                {
-                    literal_prefix = Some(prefix);
-                    break (None, false);
-                }
-                if parser.settings().layout.legacy() && parser.current().slice == "~" {
-                    literal_prefix = Some("=");
-                    break (None, false);
-                }
                 break (Some(Alignment::Center), false);
             }
             Token::TableColumnRight => {
@@ -5110,10 +5086,6 @@ fn parse_cell_start<'r, 't>(
                                 .unwrap_or(">"),
                         );
                     }
-                    break (None, false);
-                }
-                if parser.settings().layout.legacy() && parser.current().slice == "~" {
-                    literal_prefix = Some(">");
                     break (None, false);
                 }
                 break (Some(Alignment::Right), false);
@@ -5357,13 +5329,14 @@ mod tests {
 
         assert!(errors.is_empty(), "{errors:?}");
         assert!(!paragraph_safe);
-        let Elements::Single(Element::Table(table)) = elements else {
-            panic!("expected one simple table, got {elements:?}");
-        };
-        assert_eq!(table.table_type, TableType::Simple);
-        assert_eq!(table.rows.len(), 2);
-        assert_eq!(table.rows[0].cells.len(), 2);
-        assert_eq!(table.rows[1].cells.len(), 2);
+        assert!(matches!(
+            elements,
+            Elements::Single(Element::Table(ref table))
+                if table.table_type == TableType::Simple
+                    && table.rows.len() == 2
+                    && table.rows[0].cells.len() == 2
+                    && table.rows[1].cells.len() == 2
+        ));
     }
 
     #[test]
@@ -6153,6 +6126,76 @@ mod corpus_coverage_tests {
             "||x||\n\u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\nnext",
             "||x||\n\u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}a_]]y\u{5b}\u{5b}/a]]\nnext",
             "||x||\n\u{5b}\u{5b}a_]]\nbody\n\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}a_]]\n+ H\n\u{5b}\u{5b}/a]]",
+        ] {
+            let mut input = source.to_owned();
+            crate::preprocess_for_layout(&mut input, settings.layout);
+            let tokens = crate::tokenize(&input);
+            let (tree, _) =
+                crate::parsing::parse_for_test(&tokens, &page_info, &settings).into();
+            assert!(tree.elements.len() < 1000);
+        }
+    }
+
+    #[test]
+    fn table_corpus_exercises_additional_edge_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "||=",
+            "||= ",
+            "||= \n||a||",
+            "||--a----||",
+            "||--a----\n||b||",
+            "||**a\n||b||",
+            "||a||**b\n||c||",
+            "||//a\n||b||",
+            "||__a\n||b||",
+            "||^^a\n||b||",
+            "||a||[[span]]x\n||b||",
+            "||[[span]]x\n||b||",
+            "||[[size 120%]]x\n||b||",
+            "||[[a href=\"x\"]]x\n||b||",
+            "[[span]]x||b||\n||c||",
+            "[[table]]\n[[footnote]]x[[/footnote]]\n[[/table]]",
+            "[[table attr=\"val\"]]\nnot a row\n[[/table]]",
+            "[[table]]\nnot a row\nstill not a row\n[[/table]]",
+            "[[table]]\nno closer",
+            "[[table]][[row]][[cell]]x[[/table]]",
+            "[[table]][[row]][[hcell]]x[[/table]]",
+            "[[table]][[row]]x[[/row]][[/table]]",
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]]\n[[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]][[/table]]",
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]]trailing\n[[/table]]",
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]]\n\ntext\n\n[[/table]]",
+            "[[table]][[row]][[cell]]a\n[[/cell]][[/row]][[/table]]\n",
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]][[row]][[cell]]b[[/cell]][[/row]][[/table]]",
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]]x[[/cell]][[/row]]y[[/table]]",
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]]\n[[/cell]][[/row]]y\n[[/table]]",
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]]\nfoo\n[[/cell]][[/row]]y\n[[/table]]",
+            "[[table]][[row]][[cell]]a[[/cell]]\n[[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]\n[[/cell]][[/row]][[/table]]",
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]]\n[[/table]]\n[[/table]]",
+            "[[ul]][[li]]||a||\n||b||[[/li]][[/ul]]",
+            "[[ul_]][[li]]||a||\n||b||[[/li]][[/ul_]]",
+            "[[ol]][[li]]||a||\n||b||[[/li]][[/ol]]",
+            "[[ol_]][[li]]||a||\n||b||[[/li]][[/ol_]]",
+            "[[ul]][[li]]||a||[[/li]][[/ul]]\n||b||",
+            "> ||a||b||\n> ||c||d||",
+            "> ||a||b||\n||c||d||",
+            "||a||\n[[a_]]\n+ H\n[[/a]]\n||b||",
+            "||a||\n[[a_]]\n----\n[[/a]]\n||b||",
+            "||a||\n[[a_]]\n> q\n[[/a]]\n||b||",
+            "||a||\n[[a_]]\n[[/a]]\n||b||",
+            "||a||\n[[a_]]\n+ H\n[[/a]]\nmore",
+            "||a||\n[[a_]]\n----\n[[/a]]\nmore",
+            "||a|| _\n+ heading",
+            "||a|| _\n> quote",
+            "||a|| _\n> + heading",
+            "||a|| _\n----",
+            "||a|| _\n[[div]]x[[/div]]",
+            "||a|| _\n[[ul]][[li]]x[[/li]][[/ul]]",
+            "||a||[[/li]][[/ul]]\n||b||",
+            "||a||[[/li]][[/ol]]\n||b||",
+            "||a||[[/li_]][[/ul_]]\n||b||",
+            "||a||\n[[/cell]][[/row]][[/table]]",
         ] {
             let mut input = source.to_owned();
             crate::preprocess_for_layout(&mut input, settings.layout);

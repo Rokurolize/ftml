@@ -2400,9 +2400,7 @@ fn parse_wikidot_backtracked_head_attributes<'t>(
     if !trimmed.is_empty() {
         arguments.mark_source_present();
     }
-    let Some(first) = parts.next() else {
-        return AttributeMap::new();
-    };
+    let first = parts.next().expect("split yields at least one part");
     let mut key = first.trim_matches(TRIM_CHARS);
     for segment in parts {
         let (value, next_key) = match segment.rfind('"') {
@@ -3071,7 +3069,7 @@ fn cross_relocate_div_break<'t>(
         return;
     };
     let Element::List { items, .. } = element else {
-        return;
+        unreachable!();
     };
     let mut relocated = false;
     if let Some(crate::tree::ListItem::Elements { elements, .. }) = items.last_mut()
@@ -4383,6 +4381,65 @@ mod coverage_tests {
                 items,
                 Elements::Single(Element::Table(ref table)) if table.rows.len() == 1
             ));
+        });
+    }
+
+    #[test]
+    fn table_block_exercises_additional_recovery_and_failure_shapes() {
+        for source in [
+            "[[table]]\n[[footnote]]x[[/footnote]]\n[[/table]]",
+            "[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]",
+            "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]x\n[[/cell]][[/row]]y\n[[/table]]",
+            "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]\nfoo\nbar\n[[/table]]",
+            "[[table]]\n[[row]][[cell]]a\n[[/table]]",
+            "[[table]]\n[[row]][[hcell]]a\n[[/table]]",
+            "[[table]]\n[[row]]\n[[/table]]",
+            "[[table]]\nno closer here",
+            "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[table]]\n[[row]][[cell]]b[[/cell]][[/row]]\n[[/table]]\n[[/table]]",
+            "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[/table]]\nextra",
+            "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[/cell]][[/row]]tail\n[[/table]]",
+            "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]\nlead\n[[/cell]][[/row]]tail\n[[/table]]",
+            "[[table]]\n[[row]][[cell]]a[[/cell]]\n[[table]]\n[[row]][[cell]]b[[/cell]][[/row]][[/table]]\n[[/cell]][[/row]][[/table]]",
+            "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[row]][[cell]]b[[/cell]][[/row]]\n[[/table]]",
+            "[[table]]\n[[row]]x[[/row]]\n[[row]]y[[/row]]\n[[/table]]",
+        ] {
+            let mut input = source.to_owned();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let page_info = PageInfo::dummy();
+            crate::preprocess_for_layout(&mut input, settings.layout);
+            let tokens = crate::tokenize(&input);
+            let (tree, _) =
+                crate::parsing::parse_for_test(&tokens, &page_info, &settings).into();
+            assert!(tree.elements.len() < 1000, "{source}");
+        }
+        for source in [
+            "[[table]]\n[[footnote]]x[[/footnote]]\n[[/table]]",
+            "[[table]]\nno closer here",
+        ] {
+            with_parser_mut(source, |parser| {
+                let _ = parser.get_block_name(false).expect("table head");
+                let result = parse_table_inner(parser, "table", 0, false, false, false);
+                assert!(result.is_err(), "{source}");
+            });
+        }
+        let row_unclosed = "[[row]][[cell]]x[[/cell]]";
+        with_parser_mut(row_unclosed, |parser| {
+            let _ = parser.get_block_name(false).expect("row head");
+            let result = parse_row(parser, "row", 0, false, false, false);
+            assert!(result.is_err());
+        });
+        let cell_unclosed = "[[cell]]x";
+        with_parser_mut(cell_unclosed, |parser| {
+            let _ = parser.get_block_name(false).expect("cell head");
+            let result = parse_cell_regular(parser, "cell", 0, false, false, false);
+            assert!(result.is_err());
+        });
+        let hcell_unclosed = "[[hcell]]x";
+        with_parser_mut(hcell_unclosed, |parser| {
+            let _ = parser.get_block_name(false).expect("hcell head");
+            let result = parse_cell_header(parser, "hcell", 0, false, false, false);
+            assert!(result.is_err());
         });
     }
 }

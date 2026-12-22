@@ -142,11 +142,7 @@ fn trim_wikidot_flat_close_rest(rest: &mut Vec<Element>) {
         if trimmed.len() == text.len() {
             break;
         }
-        if trimmed.is_empty() {
-            rest.remove(0);
-        } else {
-            *text = trimmed.to_owned().into();
-        }
+        *text = trimmed.to_owned().into();
         break;
     }
 }
@@ -710,9 +706,8 @@ fn append_prose_to_tab_segment<'t>(
     else {
         return;
     };
-    let Some(target) = innermost_blockquote_elements(&mut segments[index].0) else {
-        return;
-    };
+    let target = innermost_blockquote_elements(&mut segments[index].0)
+        .expect("segment ends in blockquote");
     target.push(Element::LineBreak);
     target.extend(inline);
 }
@@ -731,8 +726,10 @@ fn innermost_blockquote_elements<'a, 't>(
     if !segment_ends_in_blockquote(elements) {
         return None;
     }
-    let Element::Container(container) = elements.last_mut()? else {
-        return None;
+    let Element::Container(container) =
+        elements.last_mut().expect("segment ends in blockquote")
+    else {
+        unreachable!();
     };
     let nested = container.elements_mut();
     if segment_ends_in_blockquote(nested) {
@@ -4607,9 +4604,7 @@ fn insert_native_list_item<'t>(
                     wikidot_unclosed: false,
                 });
             }
-            let Some(sublist) = last_elements.last_mut() else {
-                return false;
-            };
+            let sublist = last_elements.last_mut().expect("sublist exists");
             insert_native_list_item(sublist, depth - 1, ltype, elements)
         }
         Some(ListItem::SubList { element: sublist }) => {
@@ -4740,21 +4735,21 @@ fn merge_native_definition_list_rows<'t>(
                     )
             })
         }),
-        _ => false,
+        _ => unreachable!(),
     };
     if previous_ends_with_empty_block {
         return false;
     }
     let current_items = match current.elements.first_mut() {
         Some(Element::DefinitionList(items)) => std::mem::take(items),
-        _ => return false,
+        _ => unreachable!(),
     };
     match previous.elements.first_mut() {
         Some(Element::DefinitionList(items)) => {
             items.extend(current_items);
             true
         }
-        _ => false,
+        _ => unreachable!(),
     }
 }
 
@@ -5465,7 +5460,7 @@ fn split_wikidot_unquoted_scored_anchor_void_block<'t>(
         Element::Anchor {
             attributes, target, ..
         } => (attributes.clone(), *target),
-        _ => return false,
+        _ => unreachable!(),
     };
     let tail: Vec<Element<'t>> = elements.drain(anchor_idx + 1..).collect();
     for el in tail {
@@ -5525,11 +5520,9 @@ fn wikidot_list_scored_inline_unwraps_blockquote(
     } else {
         "[[/span]]"
     };
-    let Some(between) =
-        lower.get(open_pos + open_prefix.len()..before_nl.len() - close_tag.len())
-    else {
-        return false;
-    };
+    let between = lower
+        .get(open_pos + open_prefix.len()..before_nl.len() - close_tag.len())
+        .expect("ASCII tag boundaries");
     if between.contains(close_tag) || between.contains(open_prefix) {
         return false;
     }

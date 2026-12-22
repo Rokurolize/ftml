@@ -193,9 +193,7 @@ pub fn is_safe_attribute(attribute: UniCase<&str>) -> bool {
             continue;
         };
 
-        let Some(suffix) = attribute.get(prefix.len()..) else {
-            continue;
-        };
+        let suffix = &attribute[prefix.len()..];
 
         if !head.eq_ignore_ascii_case(prefix) {
             continue;

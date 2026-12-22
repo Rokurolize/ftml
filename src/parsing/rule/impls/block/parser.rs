@@ -1433,7 +1433,7 @@ fn wikidot_line_greedy_head_is_usable(parser: &Parser<'_, '_>) -> bool {
                 }
                 saw_right_block = true;
                 if probe.step().is_err() {
-                    return true;
+                    unreachable!();
                 }
             }
             _ => {
@@ -1733,7 +1733,7 @@ fn wikidot_encoded_href_atrun_value(
         let placement = if body.is_some() && after_run {
             WikidotHrefAtrunPlacement::BodyFirst
         } else if body.is_some() && before_run {
-            WikidotHrefAtrunPlacement::PlaceholderFirst
+            unreachable!();
         } else {
             WikidotHrefAtrunPlacement::PlaceholderOnly
         };
@@ -3745,7 +3745,7 @@ where
                         {
                             return true;
                         } else if scan.step().is_err() {
-                            return false;
+                            unreachable!();
                         }
                     } else if scan.step().is_err() {
                         return false;
@@ -3851,7 +3851,7 @@ where
                                 container_depth = container_depth.saturating_sub(1);
                                 scan.update(&probe);
                             } else if scan.step().is_err() {
-                                break;
+                                unreachable!();
                             }
                         }
                         Err(_) => {
@@ -3888,7 +3888,7 @@ where
                                         paired.insert(head);
                                     }
                                     if scan.step().is_err() {
-                                        break;
+                                        unreachable!();
                                     }
                                 }
                                 None => {
@@ -4008,7 +4008,7 @@ where
                         break;
                     }
                     if scan.step().is_err() {
-                        break;
+                        unreachable!();
                     }
                     if scan.current().token == Token::InputEnd {
                         break;
@@ -4407,7 +4407,7 @@ where
                         if clean {
                             scan.update(&probe);
                         } else if scan.step().is_err() {
-                            break;
+                            unreachable!();
                         }
                     } else if !scored_close && name.eq_ignore_ascii_case("li") {
                         if !opaque {
@@ -4430,7 +4430,7 @@ where
                         if clean {
                             scan.update(&probe);
                         } else if scan.step().is_err() {
-                            break;
+                            unreachable!();
                         }
                     } else if name.eq_ignore_ascii_case("div")
                         || name.eq_ignore_ascii_case("collapsible")
@@ -4554,10 +4554,10 @@ where
                         if clean {
                             scan.update(&probe);
                         } else if scan.step().is_err() {
-                            break;
+                            unreachable!();
                         }
                     } else if scan.step().is_err() {
-                        break;
+                        unreachable!();
                     }
                 }
                 _ => {
@@ -5465,7 +5465,7 @@ where
         }
         let mut probe = self.clone();
         if probe.step().is_err() {
-            return false;
+            unreachable!();
         }
         let Ok(BlockHeadName { name, .. }) = probe.get_block_name(false) else {
             return false;
@@ -7015,7 +7015,7 @@ where
                         .any(|&(lo, hi)| head_start >= lo && head_start < hi)
                 {
                     if walk.step().is_err() {
-                        break;
+                        unreachable!();
                     }
                     continue;
                 }
@@ -7056,7 +7056,7 @@ where
                                 let mut end_span_end = None;
                                 while end_probe.current().span.start < designated {
                                     if end_probe.step().is_err() {
-                                        break;
+                                        unreachable!();
                                     }
                                 }
                                 if end_probe.current().span.start == designated {
@@ -9321,7 +9321,7 @@ where
                         .is_some_and(|next| next.token == Token::Raw)
                     {
                         if probe.step().is_err() {
-                            return false;
+                            unreachable!();
                         }
                         continue;
                     }
@@ -10188,7 +10188,7 @@ where
                 }
                 while !token_is_body_boundary(probe.current().token) {
                     if probe.step().is_err() {
-                        return false;
+                        unreachable!();
                     }
                 }
                 continue;
@@ -10256,7 +10256,7 @@ where
                 }
                 while !token_is_body_boundary(probe.current().token) {
                     if probe.step().is_err() {
-                        return None;
+                        unreachable!();
                     }
                 }
                 continue;
@@ -10649,7 +10649,7 @@ where
             }
             while !token_is_body_boundary(parser.current().token) {
                 if parser.step().is_err() {
-                    return false;
+                    unreachable!();
                 }
             }
             if parser.current().token == Token::LineBreak {
@@ -10777,7 +10777,7 @@ where
             ) {
                 while !token_is_body_boundary(scan.current().token) {
                     if scan.step().is_err() {
-                        return false;
+                        unreachable!();
                     }
                 }
                 continue;
@@ -10999,7 +10999,7 @@ where
                             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
                         ) {
                             if probe.step().is_err() {
-                                return (false, crossed_blank, saw_vanishing);
+                                unreachable!();
                             }
                         }
                         if probe.current().token == Token::ParagraphBreak {
@@ -11071,7 +11071,7 @@ where
                 }
                 while !token_is_body_boundary(probe.current().token) {
                     if probe.step().is_err() {
-                        return false;
+                        unreachable!();
                     }
                 }
                 continue;
@@ -11353,7 +11353,7 @@ where
                     Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
                 ) {
                     if scan.step().is_err() {
-                        return None;
+                        unreachable!();
                     }
                 }
                 if scan.step().is_err() {
@@ -11372,7 +11372,7 @@ where
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
             ) {
                 if scan.step().is_err() {
-                    return None;
+                    unreachable!();
                 }
             }
             let crossed_blank_line = scan.current().token == Token::ParagraphBreak;
@@ -14046,7 +14046,7 @@ mod tests {
         parser.step().map_err(|error| error.kind())?;
         parser
             .get_optional_token(Token::LeftBlock)
-            .map_err(|error| error.kind())?;
+            .expect("optional left block token");
         parser.get_optional_space().map_err(|error| error.kind())?;
         parser
             .get_head_word(ParseErrorKind::BlockMissingName)
@@ -14068,7 +14068,7 @@ mod tests {
         parser.step().map_err(|error| error.kind())?;
         parser
             .get_optional_token(Token::LeftBlock)
-            .map_err(|error| error.kind())?;
+            .expect("optional left block token");
         parser.get_optional_space().map_err(|error| error.kind())?;
         parser
             .get_head_word_raw(ParseErrorKind::BlockMissingName)

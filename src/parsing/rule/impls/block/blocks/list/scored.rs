@@ -618,7 +618,7 @@ pub(super) fn unwrap_wikidot_scored_li_paragraphs<'t>(elements: &mut Vec<Element
         return;
     }
     let Some(Element::Container(container)) = elements.pop() else {
-        return;
+        unreachable!();
     };
     let mut tail = Vec::from(container);
     neutralize_wikidot_unmatched_double_dash(elements);
@@ -900,7 +900,7 @@ pub(super) fn wikidot_after_scored_close_has_blank_line_prose(after: &str) -> bo
         .strip_prefix("\r\n")
         .or_else(|| rest.strip_prefix('\n'))
     else {
-        return false;
+        unreachable!();
     };
     let mut offset = 0usize;
     for line in rest.split('\n') {
@@ -1126,7 +1126,7 @@ pub(super) fn wikidot_after_scored_close_has_footnote_blank_content(
         .strip_prefix("\r\n")
         .or_else(|| rest.strip_prefix('\n'))
     else {
-        return false;
+        unreachable!();
     };
     let mut offset = 0usize;
     for line in rest.split('\n') {

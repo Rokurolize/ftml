@@ -3395,18 +3395,6 @@ impl<'a, 't> Scanner<'a, 't> {
                     flat = true;
                 }
             }
-            if std::env::var("FTML_DBG_PAIRS").is_ok() {
-                let pair = &self.output.pairs[a];
-                eprintln!(
-                    "PAIR kind={:?} head_tok={} closer_tok={} head_byte={} closer_byte={} flat={}",
-                    pair.kind,
-                    pair.head,
-                    pair.closer,
-                    pair.head_byte,
-                    pair.closer_byte,
-                    flat
-                );
-            }
             self.output.pairs[a].flat = flat;
         }
         let tables: Vec<(usize, usize)> = self
@@ -8845,5 +8833,24 @@ mod tests {
             &["finding".to_string()],
             &["violation".to_string()],
         );
+    }
+
+    #[test]
+    fn block_pairs_handles_unclosed_comments_and_tabview_code() {
+        for source in [
+            "[[footnote]]\n[!-- unclosed",
+            "[[div]]\n[!-- unclosed",
+            "[[div]]\n[[span style=\"a\"]]x[[/span",
+            "[[div class=\"a\"]]\n[!-- unclosed",
+            "[!-- unclosed",
+            "[[tabview]]\n[[tab a]]\n[[code]]\nx\n[[/code]]\n[[/tab]]\n[[/tabview]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let _ = compute_wikidot_block_pairs(
+                tokenization.tokens(),
+                source,
+                &PageInfo::dummy(),
+            );
+        }
     }
 }

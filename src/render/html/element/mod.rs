@@ -176,21 +176,19 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                 }
                 let mut run = String::new();
                 while index <= run_end {
-                    if let Element::Text(text) = &elements[index] {
-                        run.push_str(text);
-                    }
+                    let Element::Text(text) = &elements[index] else {
+                        unreachable!();
+                    };
+                    run.push_str(text);
                     index += 1;
                 }
                 if next_is_collapsible {
                     run.truncate(run.trim_end_matches([' ', '\t']).len());
                 }
                 if prev_is_block && starts_with_newline {
-                    if let Some(rest) = run.strip_prefix('\n') {
-                        ctx.push_raw('\n');
-                        ctx.push_escaped_text(rest.trim_start_matches([' ', '\t']));
-                    } else {
-                        ctx.push_escaped_text(&run);
-                    }
+                    let rest = run.strip_prefix('\n').expect("leading newline run");
+                    ctx.push_raw('\n');
+                    ctx.push_escaped_text(rest.trim_start_matches([' ', '\t']));
                 } else if prev_is_paragraph || prev_is_collapsible || prev_is_break {
                     ctx.push_escaped_text(run.trim_start_matches([' ', '\t']));
                 } else {

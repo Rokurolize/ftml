@@ -1725,6 +1725,20 @@
       "The quote tail check requires a container with only paragraph children before consuming it."
     ]
   ],
+  "src/parsing/rule/impls/block/blocks/gallery.rs": [
+    [
+      163,
+      "parse_segmented_arg_gallery",
+      "b1d2c19cb6d79413",
+      "Preceding while probe.current().span.start < name_end loop guarantees collect_start >= name_end."
+    ],
+    [
+      183,
+      "parse_segmented_arg_gallery",
+      "684bfe957cffd42b",
+      "Lines 154-160 ran the same loop from a fresh parser.clone() and returned None on InputEnd or step error."
+    ]
+  ],
   "src/parsing/rule/impls/block/blocks/iftags.rs": [
     [
       405,
@@ -2673,6 +2687,12 @@
   ],
   "src/parsing/rule/impls/link_single.rs": [
     [
+      9682,
+      "wikidot_unlabeled_interwiki",
+      "4d3b52402cac70e5",
+      "collect_comment_elided_keep returns Ok only when one of closes matched."
+    ],
+    [
       9990,
       "legacy_anchor_body_has_literalized_opener",
       "2300e235b8701e61",
@@ -2883,6 +2903,14 @@
       "try_consume_fn",
       "5c855884dc0aba31",
       "The opener match assigns only Raw or RightRaw to ending_token."
+    ]
+  ],
+  "src/parsing/rule/impls/strikethrough.rs": [
+    [
+      393,
+      "try_consume_strikethrough",
+      "59857d5bd8bf1eff",
+      "collect_container always returns Elements::Single(Element::Container(...))."
     ]
   ],
   "src/parsing/rule/impls/table.rs": [

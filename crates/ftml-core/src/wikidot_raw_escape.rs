@@ -99,9 +99,10 @@ fn scan_raw_at_escapes(source: &str, html: &[RawEscape]) -> Vec<RawEscape> {
     let mut html_at = 0;
 
     while index + 1 < bytes.len() {
-        while html_at < html.len() && html[html_at].end <= index {
-            html_at += 1;
-        }
+        debug_assert!(
+            !(html_at < html.len() && html[html_at].end <= index),
+            "at-escape index never skips past html escape",
+        );
 
         if let Some(escape) = html.get(html_at)
             && index >= escape.start
@@ -113,12 +114,13 @@ fn scan_raw_at_escapes(source: &str, html: &[RawEscape]) -> Vec<RawEscape> {
         }
         if bytes[index] == b'@' && bytes[index + 1] == b'@' {
             let mut cursor = index + 2;
-            let mut cursor_html = html_at;
+            let cursor_html = html_at;
             let mut closed = None;
             while cursor + 1 < bytes.len() {
-                while cursor_html < html.len() && html[cursor_html].end <= cursor {
-                    cursor_html += 1;
-                }
+                debug_assert!(
+                    !(cursor_html < html.len() && html[cursor_html].end <= cursor),
+                    "at-escape cursor never skips past html escape",
+                );
 
                 if let Some(escape) = html.get(cursor_html)
                     && cursor >= escape.start

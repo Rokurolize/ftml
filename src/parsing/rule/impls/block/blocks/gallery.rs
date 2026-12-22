@@ -160,7 +160,7 @@ fn parse_segmented_arg_gallery<'r, 't>(
     }
     let collect_start = probe.current().span.start;
     if collect_start < name_end {
-        return None;
+        unreachable!("gallery name_end loop guarantees collect_start >= name_end");
     }
     let closes = [ParseCondition::current(Token::RightBlock)];
     let invalids = [
@@ -180,7 +180,7 @@ fn parse_segmented_arg_gallery<'r, 't>(
             let mut probe = parser.clone();
             while probe.current().span.start < name_end {
                 if probe.current().token == Token::InputEnd {
-                    return None;
+                    unreachable!("first gallery name_end loop already ruled out EOF");
                 }
                 probe.step().ok()?;
             }
@@ -1614,5 +1614,18 @@ mod targeted_batch5_tests {
             parser.step().unwrap();
         }
         let _ = finish_gallery(&mut parser, 0, 11, Vec::new(), None, false, true);
+    }
+
+    #[test]
+    fn gallery_segmented_head_malformed_arguments_errors() {
+        let page_info = PageInfo {
+            tags: vec![Cow::Borrowed("x")],
+            ..PageInfo::dummy()
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}gallery \u{5b}\u{5b}iftags +x]]size=\"bad=\"\u{5b}\u{5b}/iftags]]]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let _ = parse_segmented_arg_gallery(&mut parser, "gallery", 0, 9, false);
     }
 }

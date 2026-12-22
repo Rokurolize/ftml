@@ -389,11 +389,12 @@ fn try_consume_strikethrough<'r, 't>(
         super::inline_delimiter::format_body_is_control_only(parser, opener_end);
     let (mut elements, errors, paragraph_safe) = collected.into();
     if vtff_run.is_some() {
-        if let Elements::Single(Element::Container(container)) = &mut elements {
-            container
-                .elements_mut()
-                .push(Element::Text(std::borrow::Cow::Borrowed("-")));
-        }
+        let Elements::Single(Element::Container(container)) = &mut elements else {
+            unreachable!("collect_container always returns one container");
+        };
+        container
+            .elements_mut()
+            .push(Element::Text(std::borrow::Cow::Borrowed("-")));
         while parser.current().token == Token::DiscardedControl
             && matches!(parser.current().slice, "\u{000b}" | "\u{000c}")
         {

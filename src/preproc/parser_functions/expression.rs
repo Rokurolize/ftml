@@ -966,9 +966,7 @@ fn format_number(value: f64) -> String {
     let (mantissa, raw_exponent) = scientific
         .split_once('E')
         .expect("scientific notation contains E");
-    let Ok(exponent) = raw_exponent.parse::<i32>() else {
-        return scientific;
-    };
+    let exponent: i32 = raw_exponent.parse().expect("f64 exponent fits in i32");
     if !(-4..12).contains(&exponent) {
         let mut mantissa = mantissa.trim_end_matches('0').to_owned();
         if mantissa.ends_with('.') {

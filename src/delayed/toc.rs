@@ -170,3 +170,84 @@ mod tests {
         assert_eq!(entry_indices(&tree), vec![0]);
     }
 }
+
+#[cfg(test)]
+mod targeted_toc_tests {
+    use super::*;
+    use crate::tree::{
+        AttributeMap, Container, Element, Heading, HeadingLevel, LinkLabel, LinkLocation,
+        LinkType, ListItem, ListType,
+    };
+
+    fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
+    #[test]
+    fn heading_visits_and_toc_label_replacement_cover_sub_lists() {
+        let mut attributes = AttributeMap::new();
+        attributes.insert_raw(cow!("id"), cow!("toc1"));
+        let heading = Element::Container(Container::new(
+            ContainerType::Header(Heading {
+                level: HeadingLevel::One,
+                has_toc: false,
+            }),
+            vec![Element::Text(cow!("heading"))],
+            attributes,
+        ));
+        let mut visited = 0usize;
+        visit_headings(&[heading], &[], &mut |_| visited += 1);
+        assert_eq!(visited, 1);
+
+        let nested_item = ListItem::Elements {
+            elements: vec![
+                Element::Text(cow!("non-link")),
+                Element::Link {
+                    ltype: LinkType::TableOfContents,
+                    link: LinkLocation::Url(cow!("#toc")),
+                    label: LinkLabel::Text(cow!("old")),
+                    target: None,
+                },
+            ],
+            attributes: AttributeMap::new(),
+        };
+        let nested_list = list(vec![nested_item]);
+        let mut toc = vec![
+            Element::Text(cow!("skip")),
+            list(vec![
+                ListItem::Elements {
+                    elements: vec![
+                        Element::Text(cow!("other")),
+                        Element::Link {
+                            ltype: LinkType::TableOfContents,
+                            link: LinkLocation::Url(cow!("#toc")),
+                            label: LinkLabel::Text(cow!("first")),
+                            target: None,
+                        },
+                    ],
+                    attributes: AttributeMap::new(),
+                },
+                ListItem::SubList {
+                    element: Box::new(nested_list),
+                },
+            ]),
+        ];
+        let labels = BTreeMap::from([
+            (0usize, "new-first".to_owned()),
+            (1usize, "new-nested".to_owned()),
+        ]);
+        let mut current = 0usize;
+        replace_labels(&mut toc, &labels, &mut current);
+        assert_eq!(current, 2);
+        let debug = format!("{toc:?}");
+        assert!(debug.contains("new-first"), "{debug}");
+        assert!(debug.contains("new-nested"), "{debug}");
+    }
+}

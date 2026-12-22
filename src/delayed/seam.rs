@@ -443,3 +443,114 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_seam_tests {
+    use super::*;
+    use crate::delayed::{GeneratedInput, GeneratedKind, SlotId};
+    use crate::tree::{
+        AttributeMap, Element, IncludeElement, ListItem, PartialElement,
+        WikidotBlockFrameElement,
+    };
+    use std::ops::Range;
+
+    fn generated(range: Range<usize>) -> GeneratedInput {
+        GeneratedInput {
+            source_range: range,
+            id: SlotId::new(1),
+            kind: GeneratedKind::PageLink,
+            occurrence: 0,
+        }
+    }
+
+    #[test]
+    fn bound_suppressions_report_missing_and_mismatched_bindings() {
+        let slots = [generated(0..1)];
+        let suppressed = DelayedElement::suppressed(&slots);
+        let mut elements = vec![Element::Delayed(suppressed)];
+        let mut resolved = 0usize;
+        assert!(matches!(
+            resolve_bound_suppressions(
+                &mut elements,
+                &BTreeMap::new(),
+                &mut resolved,
+                false,
+            ),
+            Err(DelayedError::BindingSchemaMismatch)
+        ));
+        let mut bindings = BTreeMap::new();
+        bindings.insert(
+            SlotId::new(1),
+            GeneratedValue::TagLinks {
+                tags: Cow::Owned(Vec::new()),
+                separator: Cow::Borrowed(","),
+            },
+        );
+        let mut elements = vec![Element::Delayed(DelayedElement::suppressed(&slots))];
+        assert!(matches!(
+            resolve_bound_suppressions(&mut elements, &bindings, &mut resolved, false),
+            Err(DelayedError::BindingSchemaMismatch)
+        ));
+    }
+
+    #[test]
+    fn rewrite_visits_frames_and_partial_sublists() {
+        let mut elements = vec![
+            Element::WikidotBlockFrame(Box::new(WikidotBlockFrameElement {
+                attributes: AttributeMap::new(),
+                children: Vec::new(),
+                collapsible_link: None,
+                omit_close: false,
+                outer_close_eof: false,
+            })),
+            Element::Partial(PartialElement::ListItem(ListItem::SubList {
+                element: Box::new(Element::Text(Cow::Borrowed("child"))),
+            })),
+            Element::Include(Box::new(IncludeElement {
+                paragraph_safe: true,
+                variables: crate::tree::VariableMap::new(),
+                location: crate::data::PageRef::page_only("x"),
+                elements: Vec::new(),
+            })),
+        ];
+        resolve_static_suppressions(&mut elements, false);
+        assert_eq!(elements.len(), 3);
+    }
+
+    #[test]
+    fn url_owner_and_suppression_group_edges() {
+        assert!(last_element_is_url_owner(&[Element::Text(Cow::Borrowed(
+            "https://example.test/--"
+        ))]));
+        assert!(last_element_is_url_owner(&[Element::Link {
+            ltype: crate::tree::LinkType::Direct,
+            link: crate::tree::LinkLocation::Url(Cow::Borrowed("https://example.test")),
+            label: crate::tree::LinkLabel::Text(Cow::Borrowed("x")),
+            target: None,
+        }]));
+        assert!(!last_element_is_url_owner(&[]));
+        let owned = |source: &str| dash_run_is_url_owned(source, source.len() - 2);
+        assert!(owned("https://example.test/--"));
+        assert!(!owned("https://example.test/ --"));
+        assert!(!owned("https://example.test/\u{1}--"));
+        assert!(!owned("https://example.test/\"--"));
+        assert!(!owned("https://example.test/\'--"));
+        assert!(!owned("https://example.test/|--"));
+        assert!(!owned("https://example.test/[--"));
+        assert!(!owned("https://example.test/]--"));
+        assert!(!owned("https://example.test/>@--"));
+        assert!(!owned("https://example.test/@@--"));
+        assert!(!owned("no-scheme--"));
+    }
+
+    #[test]
+    #[should_panic(expected = "suppression groups contain only text and markers")]
+    fn non_text_suppression_group_panics() {
+        let mut output = Vec::new();
+        let mut group = vec![
+            (Element::LineBreak, false),
+            (Element::Text(Cow::Borrowed("x")), true),
+        ];
+        let _ = flush_group(&mut group, &mut output, false);
+    }
+}

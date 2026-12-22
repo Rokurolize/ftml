@@ -1399,3 +1399,355 @@ fn legacy_tag_source(tag: &ResolvedTagRef<'_>) -> String {
     let tag = tag.tag.replace(['[', ']'], "");
     format!("[/system:page-tags/tag/{tag} {tag}]")
 }
+
+#[cfg(test)]
+mod targeted_delayed_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, DefinitionListItem, Element, IncludeElement, ListItem, ListType,
+        PartialElement, RubyText, SyntaxTree, Tab, Table, TableCell, TableRow, TableType,
+        WikidotBlockFrameElement,
+    };
+    use std::num::NonZeroUsize;
+
+    fn generated(
+        id: u32,
+        occurrence: u32,
+        kind: GeneratedKind,
+        range: Range<usize>,
+    ) -> GeneratedInput {
+        GeneratedInput {
+            source_range: range,
+            id: SlotId::new(id),
+            kind,
+            occurrence,
+        }
+    }
+
+    fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
+    fn table() -> Element<'static> {
+        Element::Table(Table {
+            table_type: TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: vec![TableRow {
+                attributes: AttributeMap::new(),
+                cells: vec![TableCell {
+                    header: false,
+                    column_span: std::num::NonZeroU32::new(1).unwrap(),
+                    align: None,
+                    attributes: AttributeMap::new(),
+                    elements: Vec::new(),
+                }],
+            }],
+        })
+    }
+
+    fn all_shape_elements() -> Vec<Element<'static>> {
+        let cell = TableCell {
+            header: false,
+            column_span: std::num::NonZeroU32::new(1).unwrap(),
+            align: None,
+            attributes: AttributeMap::new(),
+            elements: Vec::new(),
+        };
+        vec![
+            table(),
+            Element::DefinitionList(vec![DefinitionListItem {
+                key_string: Cow::Borrowed("k"),
+                key_elements: Vec::new(),
+                value_elements: Vec::new(),
+            }]),
+            Element::Include(Box::new(IncludeElement {
+                paragraph_safe: true,
+                variables: crate::tree::VariableMap::new(),
+                location: crate::data::PageRef::page_only("x"),
+                elements: Vec::new(),
+            })),
+            Element::WikidotBlockFrame(Box::new(WikidotBlockFrameElement {
+                attributes: AttributeMap::new(),
+                children: Vec::new(),
+                collapsible_link: None,
+                omit_close: false,
+                outer_close_eof: false,
+            })),
+            list(vec![ListItem::SubList {
+                element: Box::new(Element::Text(Cow::Borrowed("x"))),
+            }]),
+            Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                elements: Vec::new(),
+                attributes: AttributeMap::new(),
+            })),
+            Element::Partial(PartialElement::ListItem(ListItem::SubList {
+                element: Box::new(Element::Text(Cow::Borrowed("x"))),
+            })),
+            Element::Partial(PartialElement::TableRow(TableRow {
+                attributes: AttributeMap::new(),
+                cells: vec![cell.clone()],
+            })),
+            Element::Partial(PartialElement::TableCell(cell)),
+            Element::Partial(PartialElement::WikidotFoster(Vec::new())),
+            Element::Partial(PartialElement::WikidotCollapsibleTail(Vec::new())),
+            Element::Partial(PartialElement::WikidotCollapsibleHeadingEnd),
+            Element::Partial(PartialElement::Tab(Tab {
+                label: Cow::Borrowed("tab"),
+                elements: Vec::new(),
+                wikidot_label_spans: Vec::new(),
+                wikidot_row_cut: None,
+            })),
+            Element::Partial(PartialElement::RubyText(RubyText {
+                attributes: AttributeMap::new(),
+                elements: Vec::new(),
+            })),
+            Element::Partial(PartialElement::WikidotEquationNumber(
+                NonZeroUsize::new(1).unwrap(),
+                Vec::new(),
+            )),
+        ]
+    }
+
+    #[test]
+    fn delayed_input_and_binding_validation_edges() {
+        assert!(matches!(
+            DelayedInput::new("x", Vec::new()),
+            Err(DelayedError::InvalidSegments)
+        ));
+        assert!(matches!(
+            DelayedInput::new("ab", vec![InputSegment::text(1..2, TextOrigin::Authored)],),
+            Err(DelayedError::InvalidSegments)
+        ));
+        let duplicate_occurrence = vec![
+            InputSegment::generated(generated(1, 0, GeneratedKind::PageLink, 0..1)),
+            InputSegment::generated(generated(1, 0, GeneratedKind::PageLink, 1..2)),
+        ];
+        assert!(matches!(
+            DelayedInput::new("ab", duplicate_occurrence),
+            Err(DelayedError::InvalidSegments)
+        ));
+        let empty_range = vec![InputSegment::generated(generated(
+            1,
+            0,
+            GeneratedKind::PageLink,
+            0..0,
+        ))];
+        assert!(matches!(
+            DelayedInput::new("", empty_range),
+            Err(DelayedError::InvalidSegments)
+        ));
+        assert!(matches!(
+            DelayedInput::new(
+                "abc",
+                vec![InputSegment::text(0..2, TextOrigin::Authored)],
+            ),
+            Err(DelayedError::InvalidSegments)
+        ));
+        let conflicting_kind = vec![
+            InputSegment::generated(generated(1, 0, GeneratedKind::PageLink, 0..1)),
+            InputSegment::generated(generated(1, 1, GeneratedKind::TagLinks, 1..2)),
+        ];
+        let input = DelayedInput::new("ab", conflicting_kind).unwrap();
+        let page = PageInfo::dummy();
+        let list_settings =
+            WikitextSettings::from_mode(WikitextMode::List, Layout::Wikijump);
+        let page_settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        assert!(matches!(
+            parse_delayed_list(&input, &page, &page_settings),
+            Err(DelayedError::WrongMode)
+        ));
+        assert!(matches!(
+            parse_delayed_list(&input, &page, &list_settings),
+            Err(DelayedError::InvalidSegments)
+        ));
+
+        let duplicate = SlotBindings::new(vec![
+            (
+                SlotId::new(1),
+                GeneratedValue::PageLink {
+                    page: crate::data::PageRef::page_only("x"),
+                    label: Cow::Borrowed("x"),
+                },
+            ),
+            (
+                SlotId::new(1),
+                GeneratedValue::PageLink {
+                    page: crate::data::PageRef::page_only("y"),
+                    label: Cow::Borrowed("y"),
+                },
+            ),
+        ]);
+        assert!(matches!(duplicate, Err(DelayedError::DuplicateBinding)));
+
+        let tree = DelayedSyntaxTree {
+            tree: SyntaxTree::default(),
+            schema: BTreeMap::from([(SlotId::new(1), GeneratedKind::PageLink)]),
+            expected_occurrences: 1,
+            delayed_toc_entries: Vec::new(),
+            errors: Vec::new(),
+            wikidot_typography: false,
+        };
+        let wrong_id = SlotBindings::new(vec![(
+            SlotId::new(2),
+            GeneratedValue::PageLink {
+                page: crate::data::PageRef::page_only("x"),
+                label: Cow::Borrowed("x"),
+            },
+        )])
+        .unwrap();
+        assert!(matches!(
+            tree.bind(&wrong_id),
+            Err(DelayedError::BindingSchemaMismatch)
+        ));
+        assert_eq!(DelayedError::InvalidSegments.to_string(), "InvalidSegments");
+    }
+
+    #[test]
+    fn delayed_element_helpers_and_resolution_cover_all_shapes() {
+        let generated = generated(1, 0, GeneratedKind::PageLink, 2..3);
+        let raw = DelayedElement::raw("abcd", 1..4, std::slice::from_ref(&generated));
+        let _ = raw.to_owned();
+        let suppressed = DelayedElement::suppressed(std::slice::from_ref(&generated));
+        assert_eq!(suppressed.occurrence_count(), 1);
+        assert_eq!(DelayedElement::runtime_text("x").occurrence_count(), 0);
+        let _ = DelayedElement::discarded_control_boundary().to_owned();
+        let _ = DelayedElement::wikidot_discarded_control_before_footnote().to_owned();
+
+        let bindings = BTreeMap::new();
+        assert!(matches!(
+            resolve_delayed(&suppressed, &bindings),
+            Err(DelayedError::UnresolvedGeneratedOwner)
+        ));
+        assert!(matches!(
+            resolve_delayed(&DelayedElement::typography_boundary(), &bindings),
+            Err(DelayedError::UnresolvedGeneratedOwner)
+        ));
+        assert!(resolve_delayed(&DelayedElement::runtime_text("x"), &bindings).is_ok());
+        let raw_active = DelayedElement {
+            node: DelayedNode::Raw {
+                atoms: vec![RecoveryAtom::Active {
+                    id: SlotId::new(1),
+                    kind: GeneratedKind::PageLink,
+                }],
+            },
+        };
+        assert!(matches!(
+            resolve_delayed(&raw_active, &bindings),
+            Err(DelayedError::BindingSchemaMismatch)
+        ));
+        let shell_legacy = DelayedElement {
+            node: DelayedNode::Shell {
+                atoms: vec![RecoveryAtom::LegacySource {
+                    id: SlotId::new(1),
+                    kind: GeneratedKind::PageLink,
+                }],
+            },
+        };
+        assert!(matches!(
+            resolve_delayed(&shell_legacy, &bindings),
+            Err(DelayedError::BindingSchemaMismatch)
+        ));
+        assert!(matches!(
+            resolve_delayed(
+                &DelayedElement::page_conditional_recovery(SlotId::new(1), "x"),
+                &bindings,
+            ),
+            Err(DelayedError::BindingSchemaMismatch)
+        ));
+        assert!(matches!(
+            resolve_delayed(
+                &DelayedElement::tag_external_label(
+                    SlotId::new(1),
+                    Cow::Borrowed("https://x")
+                ),
+                &bindings,
+            ),
+            Err(DelayedError::BindingSchemaMismatch)
+        ));
+        let label = DelayedElement::tag_external_label(
+            SlotId::new(2),
+            Cow::Borrowed("https://x"),
+        );
+        let tags = GeneratedValue::TagLinks {
+            tags: Cow::Owned(vec![
+                ResolvedTagRef {
+                    tag: Cow::Borrowed("a"),
+                },
+                ResolvedTagRef {
+                    tag: Cow::Borrowed("b"),
+                },
+            ]),
+            separator: Cow::Borrowed(","),
+        };
+        let tags_bindings = BTreeMap::from([(SlotId::new(2), tags)]);
+        assert!(resolve_delayed(&label, &tags_bindings).is_ok());
+        assert!(
+            resolve_active(SlotId::new(2), GeneratedKind::TagLinks, &tags_bindings,)
+                .is_ok()
+        );
+
+        let mut elements = all_shape_elements();
+        let mut resolved = 0usize;
+        resolve_elements(&mut elements, &bindings, &mut resolved).unwrap();
+        let mut shapes = all_shape_elements();
+        resolve_elements(&mut shapes, &bindings, &mut resolved).unwrap();
+        let check_elements = vec![
+            Element::Include(Box::new(IncludeElement {
+                paragraph_safe: true,
+                variables: crate::tree::VariableMap::new(),
+                location: crate::data::PageRef::page_only("x"),
+                elements: vec![Element::Delayed(DelayedElement::runtime_text("x"))],
+            })),
+            Element::WikidotBlockFrame(Box::new(WikidotBlockFrameElement {
+                attributes: AttributeMap::new(),
+                children: vec![Element::Delayed(DelayedElement::runtime_text("x"))],
+                collapsible_link: None,
+                omit_close: false,
+                outer_close_eof: false,
+            })),
+            Element::Partial(PartialElement::ListItem(ListItem::SubList {
+                element: Box::new(Element::Delayed(DelayedElement::runtime_text("x"))),
+            })),
+            Element::Partial(PartialElement::RubyText(RubyText {
+                attributes: AttributeMap::new(),
+                elements: vec![Element::Delayed(DelayedElement::runtime_text("x"))],
+            })),
+        ];
+        assert!(elements_contain_delayed(&check_elements));
+
+        let bound = bind_delayed_tree(
+            SyntaxTree::default(),
+            &SlotBindings::empty(),
+            1,
+            false,
+            Vec::new(),
+        );
+        assert!(matches!(bound, Err(DelayedError::UnresolvedGeneratedOwner)));
+        let bound = BoundDelayedSyntaxTree {
+            tree: SyntaxTree {
+                elements: vec![Element::Text(Cow::Borrowed("resolved"))],
+                ..SyntaxTree::default()
+            },
+            delayed_toc_entries: Vec::new(),
+        };
+        let page = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let fragment = bound.render_html_with_user_info(
+            &page,
+            &settings,
+            &crate::render::SHARED_HANDLE,
+        );
+        assert!(fragment.output.body.contains("resolved"));
+    }
+}

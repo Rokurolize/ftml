@@ -717,7 +717,7 @@ fn parse_fn<'r, 't>(
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
         ) {
             if probe.step().is_err() {
-                break;
+                unreachable!("collapsible probe step before InputEnd");
             }
         }
         parser.update(&probe);

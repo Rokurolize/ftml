@@ -48,12 +48,15 @@ pub fn work_within_quadratic_bound(inverse_factor: usize, slack: usize) -> bool 
         <= input.saturating_mul(input).saturating_add(slack)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[inline]
 pub fn record_work(units: usize) {
-    if cfg!(any(test, feature = "test-support")) {
-        WORK_UNITS.with(|counter| counter.set(counter.get().saturating_add(units)));
-    }
+    WORK_UNITS.with(|counter| counter.set(counter.get().saturating_add(units)));
 }
+
+#[cfg(not(any(test, feature = "test-support")))]
+#[inline]
+pub fn record_work(_units: usize) {}
 
 #[cfg(any(test, feature = "test-support"))]
 #[inline]
@@ -61,12 +64,15 @@ pub fn record_work_units(units: usize) {
     record_work(units);
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[inline]
 pub fn observe_input(bytes: usize) {
-    if cfg!(any(test, feature = "test-support")) {
-        INPUT_BYTES.with(|counter| counter.set(counter.get().max(bytes)));
-    }
+    INPUT_BYTES.with(|counter| counter.set(counter.get().max(bytes)));
 }
+
+#[cfg(not(any(test, feature = "test-support")))]
+#[inline]
+pub fn observe_input(_bytes: usize) {}
 
 #[cfg(test)]
 mod tests {

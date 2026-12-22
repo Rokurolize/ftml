@@ -4773,9 +4773,6 @@ fn pair_align_events(evs: &[&Event]) -> Vec<(usize, usize)> {
         block_memo: &mut [AlignMemoEntry],
         body_memo: &mut [[AlignMemoEntry; 4]],
     ) -> Option<(usize, Vec<(usize, usize)>)> {
-        if pos >= active.len() {
-            return None;
-        }
         if let Some(cached) = &block_memo[pos] {
             return cached.clone();
         }

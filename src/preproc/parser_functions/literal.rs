@@ -1744,3 +1744,57 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_literal_tests {
+    use super::*;
+
+    #[test]
+    fn literal_region_constructors_cover_comment_and_block_edges() {
+        let sources = [
+            "[[code]]x[[/code]]",
+            "[[code]]unclosed",
+            "[[code type=\"x\"]]y[[/code]]",
+            "[[html]]x[[/html]]",
+            "[[html]]x",
+            "[[form]]x[[/form]]",
+            "[[form]]x",
+            "[[module x]]",
+            "[[module x]]y[[/module]]",
+            "[[raw]]x[[/raw]]",
+            "[[nowiki]]x[[/nowiki]]",
+            "[[!-- c --]] [[$x$]]",
+            "[!-- unclosed",
+            "[!-- a [!-- nested --] b --]",
+            "[[footnote]]x[[/footnote]]",
+            "[[include x]]",
+            "[[#if 1|a|b]]",
+            "plain text",
+            "",
+            "[[code]][![--x--]]][[/code]]",
+            "[!-- [[code]] --]",
+            "[[form]][![--x--]]][[/form]]",
+            "[[module]][![--x--]]][[/module]]",
+            "[[html]][![--x--]]][[/html]]",
+            "[[math]]x[[/math]]",
+            "[[math]]x",
+        ];
+        for source in sources {
+            let base = LiteralRegionIndex::new(source);
+            let comments = LiteralRegionIndex::for_comments(source);
+            let functions = LiteralRegionIndex::for_parser_functions(source);
+            let post = LiteralRegionIndex::for_post_comment_parser_functions(source);
+            for index in [&base, &comments, &functions, &post] {
+                let _ = index.contains(0);
+                let _ = index.ranges().len();
+                let _ = wikidot_earlier_literal_ranges(source, true).len();
+            }
+        }
+        assert!(
+            LiteralRegionIndex::for_post_comment_parser_functions(
+                "[!-- comment --] [[$x$]]"
+            )
+            .contains(0)
+        );
+    }
+}

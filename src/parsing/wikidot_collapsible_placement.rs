@@ -1362,3 +1362,314 @@ mod tests {
         assert!(bottom_hide.ends_with("</div><p>AFTER</p>"), "{bottom_hide}",);
     }
 }
+
+#[cfg(test)]
+mod targeted_collapsible_placement_tests {
+    use super::*;
+    use crate::data::PageRef;
+    use crate::tree::{
+        CollapsibleElement, Element, IncludeElement, ListItem, ListType,
+        WikidotBlockFrameElement,
+    };
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
+    fn collapsible(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Collapsible(Box::new(CollapsibleElement {
+            elements,
+            unfolded_tail_start: None,
+            wikidot_label_spans: Vec::new(),
+            wikidot_bottom_label_spans: None,
+            wikidot_block_open_elements: Vec::new(),
+            attributes: AttributeMap::new(),
+            start_open: false,
+            show_text: None,
+            hide_text: None,
+            show_top: true,
+            show_bottom: true,
+        }))
+    }
+
+    fn frame(
+        attributes: AttributeMap<'static>,
+        children: Vec<Element<'static>>,
+    ) -> Element<'static> {
+        Element::WikidotBlockFrame(Box::new(WikidotBlockFrameElement {
+            attributes,
+            children,
+            collapsible_link: None,
+            omit_close: false,
+            outer_close_eof: false,
+        }))
+    }
+
+    #[test]
+    fn collapsible_placement_vector_helpers_cover_shape_branches() {
+        let mut elements = vec![list(vec![ListItem::Elements {
+            elements: vec![collapsible(vec![paragraph(vec![Element::Text(cow!(
+                "tail"
+            ))])])],
+            attributes: AttributeMap::new(),
+        }])];
+        relocate_empty_collapsible_list_tail(&mut elements);
+        assert_eq!(elements.len(), 2);
+        relocate_empty_collapsible_list_tail(&mut Vec::new());
+
+        let lead = Element::Text(cow!("lead "));
+        let mut elements = vec![
+            lead,
+            collapsible(Vec::new()),
+            Element::Text(cow!("body")),
+            Element::Text(cow!("next")),
+        ];
+        restore_quoted_collapsible_bodies(&mut elements);
+        assert_eq!(elements.len(), 3);
+        let mut elements = vec![
+            Element::Text(cow!("lead")),
+            collapsible(vec![Element::Text(cow!("old"))]),
+            Element::Text(cow!("\n")),
+            Element::Text(cow!("new")),
+        ];
+        restore_quoted_collapsible_bodies(&mut elements);
+        let mut elements = vec![
+            Element::Text(cow!("lead")),
+            collapsible(vec![Element::Text(cow!("old"))]),
+            Element::Text(cow!("next")),
+        ];
+        restore_quoted_collapsible_bodies(&mut elements);
+
+        let mut attrs = AttributeMap::new();
+        attrs.insert_raw(
+            cow!(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER),
+            cow!(""),
+        );
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(cow!("tail"))],
+            attrs,
+        ))];
+        unwrap_heading_tail_paragraphs(&mut elements);
+        assert_eq!(elements.len(), 1);
+        unwrap_heading_tail_paragraphs(&mut Vec::new());
+
+        let mut elements = vec![
+            collapsible(Vec::new()),
+            Element::Container(Container::new(
+                ContainerType::Span,
+                vec![Element::LineBreak, Element::Text(cow!("\nrest"))],
+                AttributeMap::new(),
+            )),
+            collapsible(Vec::new()),
+            Element::Container(Container::new(
+                ContainerType::Span,
+                vec![Element::LineBreak, Element::Text(cow!("\n"))],
+                AttributeMap::new(),
+            )),
+        ];
+        paragraph_heading_collapsible_continuation(&mut elements);
+        assert_eq!(elements.len(), 4);
+        paragraph_heading_collapsible_continuation(&mut Vec::new());
+
+        let mut attrs = AttributeMap::new();
+        attrs.insert_raw(
+            cow!(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_BODY_MARKER),
+            cow!(""),
+        );
+        attrs.insert_raw(
+            cow!(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER),
+            cow!(""),
+        );
+        let body_owner = Element::Container(Container::new(
+            ContainerType::Paragraph,
+            Vec::new(),
+            attrs,
+        ));
+        let mut elements = vec![
+            body_owner.clone(),
+            Element::Container(Container::new(
+                ContainerType::Span,
+                vec![Element::LineBreak, Element::Text(cow!("\nrest"))],
+                AttributeMap::new(),
+            )),
+            body_owner,
+            Element::Container(Container::new(
+                ContainerType::Span,
+                vec![Element::LineBreak, Element::Text(cow!("\n"))],
+                AttributeMap::new(),
+            )),
+        ];
+        paragraph_heading_body_continuation(&mut elements);
+        assert_eq!(elements.len(), 4);
+        paragraph_heading_body_continuation(&mut Vec::new());
+
+        let mut elements = vec![
+            paragraph(vec![Element::Text(cow!("a"))]),
+            Element::Text(cow!(">")),
+        ];
+        unwrap_literal_continuation_paragraph(&mut elements);
+        assert!(elements.iter().any(|e| matches!(e, Element::LineBreak)));
+        unwrap_literal_continuation_paragraph(&mut vec![Element::Text(cow!(">"))]);
+        unwrap_literal_continuation_paragraph(&mut vec![
+            Element::Text(cow!("a")),
+            Element::Text(cow!(">")),
+        ]);
+
+        let mut elements = vec![
+            Element::Text(cow!("a")),
+            Element::Text(cow!("b")),
+            collapsible(Vec::new()),
+        ];
+        wrap_text_before_collapsible(&mut elements);
+        assert_eq!(elements.len(), 2);
+
+        let toc = Element::TableOfContents {
+            align: None,
+            attributes: AttributeMap::new(),
+        };
+        let mut elements = Vec::new();
+        insert_break_after_root_toc(&mut elements);
+        let mut elements = vec![toc.clone(), Element::LineBreak];
+        insert_break_after_root_toc(&mut elements);
+        let mut elements = vec![toc, Element::Text(cow!("x"))];
+        insert_break_after_root_toc(&mut elements);
+        assert!(matches!(elements[1], Element::LineBreak));
+    }
+
+    #[test]
+    fn collapsible_source_and_visibility_helpers_cover_edges() {
+        assert!(source_has_nonempty_heading_collapsible(
+            "++ [[collapsible]] body [[/collapsible]]"
+        ));
+        assert!(!source_has_nonempty_heading_collapsible(
+            "+ [[collapsiblex]]"
+        ));
+        assert!(!source_has_nonempty_heading_collapsible(
+            "+ [[collapsible]]"
+        ));
+        assert_eq!(empty_collapsible_tail("plain"), None);
+        assert_eq!(empty_collapsible_tail("[[collapsible ]]rest"), None);
+        assert_eq!(
+            empty_collapsible_tail("[[collapsible]][[/collapsible]]rest"),
+            Some("rest")
+        );
+        assert!(source_has_quote_list_empty_collapsible_tail(
+            "> * [[collapsible]][[/collapsible]]x"
+        ));
+        assert!(!source_has_quote_list_empty_collapsible_tail("> x"));
+        assert!(source_has_literal_quote_collapsible_continuation(
+            "> text\n> > [[collapsible]][[/collapsible]]x"
+        ));
+        assert!(!source_has_literal_quote_collapsible_continuation("> x"));
+
+        let visible = Element::Text(cow!("x"));
+        let invisible = Element::Text(cow!("   "));
+        assert!(element_has_visible_text(&visible));
+        assert!(!element_has_visible_text(&invisible));
+        assert!(element_has_visible_text(&paragraph(vec![visible.clone()])));
+        assert!(element_has_visible_text(&Element::Anchor {
+            elements: vec![visible.clone()],
+            attributes: AttributeMap::new(),
+            target: None,
+        }));
+        assert!(element_has_visible_text(&Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![visible.clone()],
+            attributes: AttributeMap::new(),
+        }));
+        assert!(element_has_visible_text(&collapsible(vec![
+            visible.clone()
+        ])));
+        assert!(element_has_visible_text(&Element::Include(Box::new(
+            IncludeElement {
+                paragraph_safe: true,
+                variables: crate::tree::VariableMap::new(),
+                location: PageRef::page_only("x"),
+                elements: vec![visible.clone()],
+            }
+        ))));
+        assert!(element_has_visible_text(&frame(
+            AttributeMap::new(),
+            vec![visible],
+        )));
+        assert!(!element_has_visible_text(&Element::LineBreak));
+    }
+
+    #[test]
+    fn collapsible_frame_push_and_quote_recursion_cover_children() {
+        let mut class_attrs = AttributeMap::new();
+        class_attrs.insert("class", cow!("collapsible-block-content"));
+        let mut empty_frame = frame(class_attrs.clone(), Vec::new());
+        assert!(push_into_empty_collapsible_content(
+            &mut empty_frame,
+            paragraph(Vec::new()),
+        ));
+        let nested_frame = frame(class_attrs.clone(), Vec::new());
+        let mut outer_frame = frame(AttributeMap::new(), vec![nested_frame]);
+        assert!(push_into_empty_collapsible_content(
+            &mut outer_frame,
+            paragraph(Vec::new()),
+        ));
+        let mut container = paragraph(vec![frame(class_attrs.clone(), Vec::new())]);
+        assert!(push_into_empty_collapsible_content(
+            &mut container,
+            paragraph(Vec::new()),
+        ));
+        let mut list_element = list(vec![ListItem::Elements {
+            elements: vec![frame(class_attrs.clone(), Vec::new())],
+            attributes: AttributeMap::new(),
+        }]);
+        assert!(push_into_empty_collapsible_content(
+            &mut list_element,
+            paragraph(Vec::new()),
+        ));
+        let mut sublist = list(vec![ListItem::SubList {
+            element: Box::new(frame(class_attrs, Vec::new())),
+        }]);
+        assert!(push_into_empty_collapsible_content(
+            &mut sublist,
+            paragraph(Vec::new()),
+        ));
+        let mut no_content = frame(AttributeMap::new(), Vec::new());
+        assert!(!push_into_empty_collapsible_content(
+            &mut no_content,
+            paragraph(Vec::new()),
+        ));
+        let mut container_no_content = paragraph(Vec::new());
+        assert!(!push_into_empty_collapsible_content(
+            &mut container_no_content,
+            paragraph(Vec::new()),
+        ));
+
+        let flags = QuoteRepairFlags {
+            empty_list_tail: false,
+            nonempty_collapsible_tail: false,
+            text_then_collapsible: false,
+            literal_continuation: false,
+        };
+        let mut elements = vec![Element::Include(Box::new(IncludeElement {
+            paragraph_safe: true,
+            variables: crate::tree::VariableMap::new(),
+            location: PageRef::page_only("x"),
+            elements: vec![Element::Text(cow!("x"))],
+        }))];
+        repair_quote_elements_inner(&mut elements, true, flags);
+    }
+}

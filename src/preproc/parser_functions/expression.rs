@@ -1720,3 +1720,74 @@ mod targeted_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_expression_tests {
+    use super::*;
+
+    #[test]
+    fn evaluate_syntax_and_format_edges() {
+        let options = WikidotParserFunctionOptions::default();
+        for expression in [
+            "* )",
+            "* ,",
+            "* (",
+            "* (1",
+            "1 +",
+            "1 + )",
+            "1 + (",
+            "1 + (2",
+            "@",
+            "1 @",
+            "1,",
+            "1 .",
+            "1..",
+            "(1))",
+            ".a",
+            "(.)",
+            "1?",
+            "1 + ?",
+            "1+2)",
+            "2(3).5",
+            "(2) .5",
+            "(1,2",
+            "1, ",
+            "1,,2",
+            "1 + 2 3",
+            "1 + )2",
+            "((1)",
+            "abs(1,2,3)",
+            "min(1,2,3,4)",
+            "foo(1)",
+            "PI()",
+            "1/0.0",
+            "1%0.0",
+        ] {
+            let _ = evaluate(expression, options);
+        }
+        assert_eq!(format_number(f64::NEG_INFINITY), "-INF");
+        assert_eq!(format_number(f64::INFINITY), "INF");
+        assert_eq!(format_number(f64::NAN), "NAN");
+        assert_eq!(format_number(-0.0), "-0");
+        assert_eq!(format_number(0.0), "0");
+        assert!(format_number(1e20).contains('E'));
+        assert!(format_number(1e-10).contains('E'));
+        assert_eq!(format_value(Value::Boolean(true)), "true");
+        assert_eq!(format_value(Value::Null), "");
+        assert!(compare_values(
+            ">=",
+            Value::Boolean(true),
+            Value::Boolean(false)
+        ));
+        assert!(compare_values("<=", Value::Null, Value::Number(0.0)));
+        assert!(compare_values("==", Value::Number(1.0), Value::Number(1.0)));
+        assert!(compare_values("!=", Value::Number(1.0), Value::Number(2.0)));
+        assert!(compare_values(">", Value::Number(2.0), Value::Number(1.0)));
+        assert!(compare_values("<", Value::Number(1.0), Value::Number(2.0)));
+        assert_eq!(leading_identifier(""), None);
+        assert_eq!(leading_identifier("_x"), Some("_x"));
+        assert!(leading_number(".5"));
+        assert!(!leading_number("."));
+        assert_eq!(syntax_tail("a\u{0}b", 0), "ab");
+    }
+}

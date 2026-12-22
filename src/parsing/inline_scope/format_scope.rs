@@ -1103,3 +1103,216 @@ pub(super) fn subtree_has_color<'t>(elements: &[Element<'t>]) -> bool {
     }
     false
 }
+
+#[cfg(test)]
+mod targeted_format_scope_tests {
+    use super::*;
+    use crate::tree::{
+        AttributeMap, CodeBlock, Container, ContainerType, Element, InlineFormatKind,
+        ListItem, ListType, PartialElement,
+    };
+
+    fn list(items: Vec<ListItem<'static>>, explicit: bool) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: explicit,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
+    fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            elements,
+            attributes: AttributeMap::new(),
+        }
+    }
+
+    #[test]
+    fn segment_color_and_literalised_helpers_cover_list_branches() {
+        let color = cow!("red");
+        let elements = vec![
+            Element::LineBreak,
+            Element::Text(cow!("a")),
+            list(
+                vec![
+                    item(vec![
+                        Element::Partial(PartialElement::InlineColorClose),
+                        Element::Text(cow!("inner")),
+                    ]),
+                    ListItem::SubList {
+                        element: Box::new(list(
+                            vec![item(vec![Element::Text(cow!("sub"))])],
+                            true,
+                        )),
+                    },
+                ],
+                true,
+            ),
+            Element::LineBreak,
+            Element::Text(cow!("b")),
+        ];
+        let output = segment_color_run(elements, &color, true);
+        assert!(output.len() >= 3);
+        let plain = vec![
+            Element::Text(cow!("x")),
+            list(vec![item(vec![Element::Text(cow!("y"))])], true),
+        ];
+        let _ = segment_color_run(plain, &color, false);
+        let mut non_list = Element::Text(cow!("x"));
+        segment_color_list_items(&mut non_list, color.clone(), false);
+        assert!(!color_close_inside_list(&non_list));
+        let mut nested = list(
+            vec![item(vec![list(
+                vec![item(vec![Element::Partial(
+                    PartialElement::InlineColorClose,
+                )])],
+                true,
+            )])],
+            true,
+        );
+        assert!(color_close_inside_list(&nested));
+        let mut sublist = list(
+            vec![ListItem::SubList {
+                element: Box::new(list(
+                    vec![item(vec![Element::Partial(
+                        PartialElement::InlineColorClose,
+                    )])],
+                    true,
+                )),
+            }],
+            true,
+        );
+        assert!(color_close_inside_list(&sublist));
+        segment_color_list_items(&mut nested, color.clone(), true);
+        segment_color_list_items(&mut sublist, color.clone(), true);
+
+        assert_eq!(literalised_color(&color, true, Vec::new()).len(), 2);
+        assert_eq!(literalised_color(&color, false, Vec::new()).len(), 2);
+    }
+
+    #[test]
+    fn format_segment_list_and_subtree_helpers_cover_shapes() {
+        let mut formed = false;
+        let mut output = Vec::new();
+        let mut run = vec![Element::LineBreak, Element::Text(cow!("a"))];
+        seal_format_segment(
+            &mut output,
+            &mut run,
+            &mut formed,
+            FormatSegmentFlags {
+                ctype: ContainerType::Bold,
+                stop_at_list: false,
+                boundary_seen: true,
+                keep_leading_breaks: false,
+                wrap_lead: false,
+                keep_one_leading_break: false,
+            },
+        );
+        assert_eq!(run.len(), 0);
+        let mut run = vec![
+            Element::LineBreak,
+            Element::LineBreak,
+            Element::Text(cow!("a")),
+        ];
+        seal_format_segment(
+            &mut output,
+            &mut run,
+            &mut formed,
+            FormatSegmentFlags {
+                ctype: ContainerType::Bold,
+                stop_at_list: false,
+                boundary_seen: true,
+                keep_leading_breaks: false,
+                wrap_lead: false,
+                keep_one_leading_break: true,
+            },
+        );
+        assert_eq!(run.len(), 0);
+
+        let mut non_list = Element::Text(cow!("x"));
+        segment_format_list_items(
+            &mut non_list,
+            ContainerType::Bold,
+            &mut formed,
+            false,
+            false,
+        );
+        let mut list_element = list(
+            vec![
+                item(vec![
+                    Element::Partial(PartialElement::InlineFormatClose(
+                        InlineFormatKind::Bold,
+                    )),
+                    Element::Text(cow!("x")),
+                ]),
+                ListItem::SubList {
+                    element: Box::new(list(
+                        vec![item(vec![Element::Text(cow!("sub"))])],
+                        true,
+                    )),
+                },
+            ],
+            true,
+        );
+        assert!(format_close_inside_list(&list_element, ContainerType::Bold));
+        assert!(!format_close_inside_list(
+            &list_element,
+            ContainerType::Paragraph
+        ));
+        segment_format_list_items(
+            &mut list_element,
+            ContainerType::Bold,
+            &mut formed,
+            false,
+            true,
+        );
+
+        let code = Element::Code(Box::new(CodeBlock {
+            contents: cow!("x"),
+            language: None,
+            name: None,
+            show_lines: None,
+            show_link: None,
+            wikidot_block_open_elements: Vec::new(),
+            wikidot_label_spans: Vec::new(),
+            wikidot_code_format_wrappers: Vec::new(),
+        }));
+        let _ = segment_format_run(
+            vec![
+                Element::LineBreak,
+                Element::LineBreak,
+                Element::Text(cow!("pre")),
+                list(vec![item(vec![Element::Text(cow!("item"))])], true),
+                Element::LineBreak,
+                Element::Text(cow!("post")),
+                code,
+            ],
+            ContainerType::Bold,
+            &mut formed,
+            false,
+        );
+        let _ = sequence_has_formed_format(&[
+            Element::Text(cow!("x")),
+            Element::Color {
+                color: cow!("red"),
+                background: false,
+                elements: vec![Element::Text(cow!("y"))],
+                attributes: AttributeMap::new(),
+            },
+        ]);
+        let nested = Container::new(
+            ContainerType::Hidden,
+            vec![Element::Color {
+                color: cow!("red"),
+                background: false,
+                elements: Vec::new(),
+                attributes: AttributeMap::new(),
+            }],
+            AttributeMap::new(),
+        );
+        assert!(subtree_has_color(&[Element::Container(nested)]));
+    }
+}

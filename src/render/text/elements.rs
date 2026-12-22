@@ -573,3 +573,78 @@ fn text_render_tolerates_partial_elements() {
         "partial\nafter",
     );
 }
+
+#[cfg(test)]
+mod targeted_text_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::delayed::DelayedElement;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::text::{TextRender, TitleRefs};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{Bibliography, BibliographyList, PartialElement, SyntaxTree};
+    use std::collections::HashMap;
+    use std::num::NonZeroUsize;
+
+    #[test]
+    fn text_title_emails_bibliography_and_equation_number_partials() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let elements = vec![
+            Element::EmailDescribed {
+                email: cow!("a@example.com"),
+                label: cow!("a"),
+                claimed_placeholder: Some(1),
+                newline_placeholders: Vec::new(),
+            },
+            Element::EmailDescribed {
+                email: cow!("plain"),
+                label: cow!("plain-label"),
+                claimed_placeholder: None,
+                newline_placeholders: Vec::new(),
+            },
+            Element::BibliographyCite {
+                label: cow!("alpha"),
+                brackets: true,
+                inline: false,
+            },
+            Element::Partial(PartialElement::WikidotEquationNumber(
+                NonZeroUsize::new(3).unwrap(),
+                Vec::new(),
+            )),
+        ];
+        let mut bibliography = Bibliography::new();
+        bibliography.add(cow!("alpha"), vec![Element::Text(cow!("entry"))]);
+        let mut bibliographies = BibliographyList::new();
+        bibliographies.push(bibliography);
+        let equations = HashMap::new();
+        let refs = TitleRefs {
+            equation_numbers: &equations,
+            bibliographies: &bibliographies,
+        };
+        let title = TextRender.render_partial_title_with_refs(
+            &elements,
+            &info,
+            &settings,
+            0,
+            &crate::render::Handle,
+            refs,
+        );
+        assert!(title.contains("[1]"), "{title}");
+        let plain = TextRender.render_partial(&elements, &info, &settings, 0);
+        assert!(plain.contains("(3)"), "{plain}");
+    }
+
+    #[test]
+    #[should_panic(expected = "unbound delayed element reached the text renderer")]
+    fn unbound_delayed_element_panics_in_text() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tree = SyntaxTree {
+            elements: vec![Element::Delayed(DelayedElement::runtime_text("x"))],
+            ..SyntaxTree::default()
+        };
+        let _ = TextRender.render(&tree, &info, &settings);
+    }
+}

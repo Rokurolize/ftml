@@ -599,3 +599,50 @@ mod wave46_gallery_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_gallery_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn gallery_entry_argument_parser_edges_and_size_rendering() {
+        assert_eq!(
+            parse_wikidot_entry_argument(": image.png alt='x'", "alt").as_deref(),
+            Some("x")
+        );
+        assert_eq!(
+            parse_wikidot_entry_argument(": image.png alt='x'   ", "alt").as_deref(),
+            Some("x")
+        );
+        assert_eq!(
+            parse_wikidot_entry_argument(": image.png alt ='x'", "alt").as_deref(),
+            Some("x")
+        );
+        assert_eq!(
+            parse_wikidot_entry_argument(": image.png alt= 'x'", "alt").as_deref(),
+            Some("x")
+        );
+        assert_eq!(
+            parse_wikidot_entry_argument(": image.png alt=", "alt"),
+            None
+        );
+        assert_eq!(unquoted_gallery_source("\"quoted.png\""), "quoted.png");
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for size in ["medium", "square"] {
+            let source = format!(
+                "[[gallery size=\"{size}\"]]\n: https://example.com/a.png\n[[/gallery]]"
+            );
+            let mut preprocessed = source.clone();
+            crate::preprocess_for_layout(&mut preprocessed, Layout::Wikidot);
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            let output = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(!output.is_empty(), "{size}: {output}");
+        }
+    }
+}

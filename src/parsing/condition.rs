@@ -124,3 +124,20 @@ pub(crate) fn paragraph_break_in_post_list_gap(source: &str, break_byte: usize) 
     skip_gap(&mut pos);
     !(pos < 3 || &bytes[pos - 3..pos] != b"[[/")
 }
+
+#[cfg(test)]
+mod targeted_condition_tests {
+    use super::*;
+
+    #[test]
+    fn post_list_gap_matches_only_closed_list_closers() {
+        assert!(paragraph_break_in_post_list_gap("[[/ul]]", 7));
+        assert!(paragraph_break_in_post_list_gap("[[/ul]]  \r\n", 11));
+        assert!(paragraph_break_in_post_list_gap("[[/ol]]", 7));
+        assert!(!paragraph_break_in_post_list_gap("plain", 5));
+        assert!(!paragraph_break_in_post_list_gap("[[/div]]", 8));
+        assert!(!paragraph_break_in_post_list_gap("[[/ul", 5));
+        assert!(!paragraph_break_in_post_list_gap("[[/ul]]", 0));
+        assert!(!paragraph_break_in_post_list_gap("]]", 2));
+    }
+}

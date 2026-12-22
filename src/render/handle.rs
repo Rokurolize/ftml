@@ -869,3 +869,156 @@ fn handle_localizes_all_render_messages_to_japanese() {
     }
     assert_eq!(handle.get_message("ja-JP", "unknown-key"), "?");
 }
+
+#[cfg(test)]
+mod targeted_residual_tests {
+    use super::*;
+    use crate::layout::Layout;
+    use crate::settings::WikitextMode;
+
+    #[test]
+    fn handle_residual_contract_branches() {
+        crate::test::logging::enable_trace_logging();
+        let handle = Handle;
+        let info = PageInfo::dummy();
+        let legacy_settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let wj_settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+
+        let debug = format!("{:?}", UserInfoResolverRef::new(&handle));
+        assert!(debug.contains("UserInfoResolverRef"));
+
+        let mut module_output = String::new();
+        handle.render_module(&mut module_output, &Module::Rate);
+        let _ = handle.get_page_title("sandbox", "page");
+        let _ = handle.get_page_exists("sandbox", "missing");
+        let _ = handle.get_user_info("ExampleUser");
+        assert_eq!(handle.get_message("default", "unknown-key"), "?");
+
+        assert_eq!(
+            handle
+                .get_file_link(
+                    &FileSource::File1 {
+                        file: cow!("/leading.png"),
+                    },
+                    &info,
+                    &legacy_settings,
+                )
+                .as_deref(),
+            Some("/local--files/leading.png"),
+        );
+        assert_eq!(
+            handle
+                .get_local_file_path_link("page/file.png", &info, &wj_settings)
+                .as_deref(),
+            Some("https://sandbox.wjfiles.com/local--files/page/file.png"),
+        );
+
+        let mut blocked_settings = legacy_settings.clone();
+        blocked_settings.allow_local_paths = false;
+        assert!(
+            handle
+                .get_local_file_path_link("page/file.png", &info, &blocked_settings)
+                .is_none()
+        );
+        assert!(
+            handle
+                .get_file_link(
+                    &FileSource::Url(cow!("/local--files/blocked.png")),
+                    &info,
+                    &blocked_settings,
+                )
+                .is_none()
+        );
+        assert!(
+            handle
+                .get_implicit_attachment_image_links(
+                    "file.png",
+                    None,
+                    ImageSize::Medium,
+                    &info,
+                    &wj_settings,
+                )
+                .is_none()
+        );
+        assert!(
+            handle
+                .get_implicit_attachment_image_links(
+                    "file.png",
+                    None,
+                    ImageSize::Medium,
+                    &info,
+                    &blocked_settings,
+                )
+                .is_none()
+        );
+
+        let mut default_category_info = PageInfo::dummy();
+        default_category_info.category = Some(cow!("_default"));
+        assert_eq!(
+            handle.get_implicit_attachment_image_links(
+                "file.png",
+                None,
+                ImageSize::Square,
+                &default_category_info,
+                &legacy_settings,
+            ),
+            Some((
+                "/local--resized-images/some-page/file.png/square.jpg".to_owned(),
+                "/local--files/some-page/file.png".to_owned(),
+            )),
+        );
+        assert_eq!(
+            handle.get_implicit_attachment_image_links(
+                "data:image/png;base64,abc",
+                Some(""),
+                ImageSize::Thumbnail,
+                &default_category_info,
+                &legacy_settings,
+            ),
+            Some((
+                "/local--resized-images/data:image/png;base64,abc/thumbnail.jpg"
+                    .to_owned(),
+                "/local--files/data:image/png;base64,abc".to_owned(),
+            )),
+        );
+        assert_eq!(
+            handle.get_implicit_attachment_image_links(
+                "'quoted/file.png'",
+                Some(""),
+                ImageSize::Small,
+                &default_category_info,
+                &legacy_settings,
+            ),
+            Some((
+                "/local--resized-images/'quoted/file.png'/small.jpg".to_owned(),
+                "/local--files/'quoted/file.png'".to_owned(),
+            )),
+        );
+
+        let mut label = String::new();
+        let page_ref = crate::data::PageRef::parse("target-page").unwrap();
+        handle.get_link_label(
+            "sandbox",
+            &LinkLocation::Page(page_ref),
+            &LinkLabel::Url,
+            |text| label.push_str(text),
+        );
+        assert_eq!(label, "target-page");
+        label.clear();
+        handle.get_link_label(
+            "sandbox",
+            &LinkLocation::Url(cow!("https://example.com")),
+            &LinkLabel::Page,
+            |text| label.push_str(text),
+        );
+        assert_eq!(label, "https://example.com");
+
+        let expected = [0xffu8];
+        assert_eq!(
+            handle.post_html_wikidot(&info, "abc", &[100, 0, 0]),
+            handle.post_html_bytes(&info, &expected),
+        );
+    }
+}

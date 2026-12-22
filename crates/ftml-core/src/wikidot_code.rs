@@ -589,6 +589,17 @@ mod tests {
             assert!(candidate.body.end <= candidate.owner_end);
         }
     }
+    #[test]
+    fn marker_helpers_cover_nested_and_unclosed_bold_closers() {
+        assert!(crosses_bold_closer("[[span]][[bold]]", "[[/bold]]"));
+        assert!(!crosses_bold_closer("[[bold]][[/bold]]", "[[/bold]]"));
+        let inner = "x[[code]]\n[[bold]]\n[[/code]][[/bold]]";
+        assert!(candidate_at_owned_opener(inner, 1, true).is_none());
+        let leading = "[[code]]\n[[bold]]\n[[/code]][[/bold]]";
+        assert!(candidates(leading).is_empty());
+        let nested = "[[code]]\n[[bold]]\n[[code]]\ninner\n[[/code]][[/bold]]";
+        let _ = candidates(nested);
+    }
 }
 
 #[cfg(test)]

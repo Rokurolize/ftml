@@ -518,4 +518,87 @@ mod tests {
         assert_eq!(ordinal_after(source, "``y``"), 2);
         assert_eq!(ordinal_after("``y``\n@@x@@", "@@x@@"), 1);
     }
+    #[test]
+    fn raw_escape_scanners_cover_unclosed_and_junction_paths() {
+        for source in [
+            "@<x>@a@@b@@",
+            "@<unclosed\n@@b@@",
+            "@<x>@@@a@@",
+            "@@a\nb@@",
+            "@@a@@@@b@@",
+            "@@a @<x>@ b@@",
+            "@@x@@@@",
+        ] {
+            let html = scan_raw_html_escapes(source);
+            assert_eq!(
+                scan_raw_at_escapes(source, &html),
+                reference_raw_at_escapes_for_test(source),
+                "at-escape scan differs for {source:?}",
+            );
+        }
+        let mut output = String::new();
+        push_percent_encoded_placeholders(
+            &mut output,
+            &format!("{PLACEHOLDER_OPEN}1x{PLACEHOLDER_CLOSE}"),
+        );
+        assert!(output.contains('x'));
+        let mut output = String::new();
+        push_percent_encoded_placeholders(
+            &mut output,
+            &format!("{PLACEHOLDER_OPEN}12{PLACEHOLDER_CLOSE}"),
+        );
+        assert_eq!(output, "%FF12%FF");
+    }
+
+    fn reference_raw_at_escapes_for_test(source: &str) -> Vec<RawEscape> {
+        let bytes = source.as_bytes();
+        let html = scan_raw_html_escapes(source);
+        let mut escapes = Vec::new();
+        let mut index = 0;
+        while index + 1 < bytes.len() {
+            if html
+                .iter()
+                .any(|escape| index >= escape.start && index < escape.end)
+            {
+                index += 1;
+                continue;
+            }
+            if bytes[index] == b'@' && bytes[index + 1] == b'@' {
+                let mut cursor = index + 2;
+                let mut closed = None;
+                while cursor + 1 < bytes.len() {
+                    if html
+                        .iter()
+                        .any(|escape| cursor >= escape.start && cursor < escape.end)
+                    {
+                        break;
+                    }
+                    if matches!(bytes[cursor], b'\n' | b'\r') {
+                        break;
+                    }
+                    if bytes[cursor] == b'@' && bytes[cursor + 1] == b'@' {
+                        closed = Some(cursor);
+                        break;
+                    }
+                    cursor += 1;
+                }
+                if let Some(close) = closed {
+                    escapes.push(RawEscape {
+                        start: index,
+                        end: close + 2,
+                    });
+                    index = close + 2;
+                    while index + 1 < bytes.len()
+                        && bytes[index] == b'@'
+                        && bytes[index + 1] == b'@'
+                    {
+                        index += 2;
+                    }
+                    continue;
+                }
+            }
+            index += 1;
+        }
+        escapes
+    }
 }

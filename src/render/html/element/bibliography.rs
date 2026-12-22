@@ -1063,3 +1063,59 @@ mod targeted_tests {
         assert!(output.body.contains("missing"));
     }
 }
+
+#[cfg(test)]
+mod targeted_bibliography_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{AttributeMap, DefinitionListItem, Table, TableType};
+    use std::sync::LazyLock;
+
+    #[test]
+    fn bibliography_helpers_cover_deflist_table_color_and_empty_title() {
+        let table = Element::Table(Table {
+            table_type: TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        });
+        let deflist = Element::DefinitionList(vec![DefinitionListItem {
+            key_string: cow!("k"),
+            key_elements: Vec::new(),
+            value_elements: vec![table],
+        }]);
+        assert!(element_contains_outer_table(&deflist));
+        let color = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![Element::Text(cow!("x"))],
+            attributes: AttributeMap::new(),
+        };
+        assert_eq!(bibliography_scope_children(&color).len(), 1);
+
+        let info = PageInfo::dummy();
+        static WIKIDOT: LazyLock<WikitextSettings> = LazyLock::new(|| {
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+        });
+        let settings = &*WIKIDOT;
+        let bibliographies = crate::tree::BibliographyList::new();
+        let mut wikidot_ctx = HtmlContext::new(
+            &info,
+            &crate::render::Handle,
+            settings,
+            &[],
+            &[],
+            &bibliographies,
+            0,
+        );
+        render_bibliography(
+            &mut wikidot_ctx,
+            Some(crate::tree::WIKIDOT_EXPLICIT_EMPTY_LABEL_MARKER),
+            0,
+            &Bibliography::new(),
+        );
+        let output = crate::render::html::output::HtmlOutput::from(wikidot_ctx);
+        assert!(output.body.contains("bibitems"), "{}", output.body);
+    }
+}

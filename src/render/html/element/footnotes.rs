@@ -833,3 +833,124 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_footnote_tests {
+    use super::*;
+    use crate::data::{PageInfo, PageRef};
+    use crate::layout::Layout;
+    use crate::render::html::test_utils::context;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, Container, Element, Heading, HeadingLevel, IncludeElement,
+        VariableMap,
+    };
+    use std::sync::LazyLock;
+
+    fn wikidot_context<'a>(
+        info: &'a PageInfo<'a>,
+        settings: &'static WikitextSettings,
+    ) -> HtmlContext<'a, 'static, 'static, 'static> {
+        static HANDLE: crate::render::Handle = crate::render::Handle;
+        static ELEMENTS: [Element<'static>; 0] = [];
+        static FOOTNOTES: [Vec<Element<'static>>; 0] = [];
+        static BIBLIOGRAPHIES: LazyLock<crate::tree::BibliographyList<'static>> =
+            LazyLock::new(crate::tree::BibliographyList::new);
+        HtmlContext::new(
+            info,
+            &HANDLE,
+            settings,
+            &ELEMENTS,
+            &FOOTNOTES,
+            &BIBLIOGRAPHIES,
+            0,
+        )
+    }
+
+    #[test]
+    fn footnote_helpers_cover_missing_refs_tiers_and_wrappers() {
+        let info = PageInfo::dummy();
+        let mut ctx = context(&info);
+        render_footnote(&mut ctx, 0, false);
+        let output = crate::render::html::output::HtmlOutput::from(ctx);
+        assert!(output.body.contains("error"), "{}", output.body);
+
+        assert!(!wikidot_footnote_separator_space(
+            &[Element::Text(cow!("x"))],
+            &[FootnoteRenderTier::AfterFooter],
+        ));
+        let empty_paragraph = Element::Container(Container::new(
+            crate::tree::ContainerType::Paragraph,
+            Vec::new(),
+            AttributeMap::new(),
+        ));
+        assert!(!wikidot_footnote_separator_space(
+            std::slice::from_ref(&empty_paragraph),
+            &[FootnoteRenderTier::InsideFooter],
+        ));
+        let filled_paragraph = Element::Container(Container::new(
+            crate::tree::ContainerType::Paragraph,
+            vec![Element::Text(cow!("x"))],
+            AttributeMap::new(),
+        ));
+        assert!(wikidot_footnote_separator_space(
+            &[filled_paragraph],
+            &[FootnoteRenderTier::InsideFooter],
+        ));
+        assert!(!footnote_list_contains_frame(&Element::Text(cow!("x"))));
+        assert!(!footnote_item_is_bare_marker(&ListItem::SubList {
+            element: Box::new(Element::Text(cow!("x"))),
+        }));
+        assert!(!footnote_element_contains_frame(&Element::Include(
+            Box::new(IncludeElement {
+                paragraph_safe: true,
+                variables: VariableMap::new(),
+                location: PageRef::page_only("x"),
+                elements: Vec::new(),
+            }),
+        )));
+
+        static WIKIDOT: LazyLock<WikitextSettings> = LazyLock::new(|| {
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+        });
+        let wrappers = [
+            BibliographyScopeWrapper::Color {
+                color: cow!("red"),
+                background: true,
+            },
+            BibliographyScopeWrapper::Color {
+                color: cow!("blue"),
+                background: false,
+            },
+            BibliographyScopeWrapper::Container {
+                ctype: crate::tree::ContainerType::Note,
+                attributes: AttributeMap::new(),
+            },
+            BibliographyScopeWrapper::Container {
+                ctype: crate::tree::ContainerType::Align(crate::tree::Alignment::Left),
+                attributes: AttributeMap::new(),
+            },
+            BibliographyScopeWrapper::Container {
+                ctype: crate::tree::ContainerType::Header(Heading {
+                    level: HeadingLevel::One,
+                    has_toc: true,
+                }),
+                attributes: AttributeMap::new(),
+            },
+        ];
+        let mut ctx = wikidot_context(&info, &WIKIDOT);
+        render_wikidot_wrapped(&mut ctx, &wrappers, &mut |ctx| {
+            ctx.push_raw_str("body");
+        });
+        let output = crate::render::html::output::HtmlOutput::from(ctx);
+        assert!(
+            output.body.contains("background-color: red"),
+            "{}",
+            output.body
+        );
+        assert!(output.body.contains("color: blue"), "{}", output.body);
+        assert!(output.body.contains("wiki-note"), "{}", output.body);
+        assert!(output.body.contains("text-align: left"), "{}", output.body);
+        assert!(output.body.contains(r#"id="toc0""#), "{}", output.body);
+    }
+}

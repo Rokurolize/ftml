@@ -762,3 +762,77 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_builder_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Handle;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::Element;
+    use std::sync::LazyLock;
+
+    fn context_for<'a>(
+        info: &'a PageInfo<'a>,
+        settings: &'static WikitextSettings,
+    ) -> HtmlContext<'a, 'static, 'static, 'static> {
+        static HANDLE: Handle = Handle;
+        static ELEMENTS: [Element<'static>; 0] = [];
+        static FOOTNOTES: [Vec<Element<'static>>; 0] = [];
+        static BIBLIOGRAPHIES: LazyLock<crate::tree::BibliographyList<'static>> =
+            LazyLock::new(crate::tree::BibliographyList::new);
+        HtmlContext::new(
+            info,
+            &HANDLE,
+            settings,
+            &ELEMENTS,
+            &FOOTNOTES,
+            &BIBLIOGRAPHIES,
+            0,
+        )
+    }
+
+    #[test]
+    fn builder_helpers_cover_attributes_and_css_normalization() {
+        let info = PageInfo::dummy();
+        static WIKIDOT: LazyLock<WikitextSettings> = LazyLock::new(|| {
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+        });
+        static WIKIJUMP: LazyLock<WikitextSettings> = LazyLock::new(|| {
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump)
+        });
+        let mut ctx = context_for(&info, &WIKIDOT);
+        ctx.html().div().attr_quoted("style", "color:red");
+        ctx.html().div().attr_single("data-x", &["a&b"]);
+        ctx.html().div().attr_single("disabled", &[]);
+        {
+            let mut tag = ctx.html().div();
+            tag.attr_single_mode("class", &["a\0b"], true, true);
+        }
+        let output = crate::render::html::output::HtmlOutput::from(ctx);
+        assert!(
+            output.body.contains("data-x=\"a&amp;b\""),
+            "{}",
+            output.body
+        );
+        assert!(output.body.contains("disabled"), "{}", output.body);
+
+        let mut ctx = context_for(&info, &WIKIJUMP);
+        ctx.html()
+            .div()
+            .attr_quoted("style", "background:url(javascript:alert(1))");
+        let output = crate::render::html::output::HtmlOutput::from(ctx);
+        assert!(!output.body.contains("background"), "{}", output.body);
+
+        assert_eq!(normalize_css_for_security_probe("/*a*/x"), "x");
+        assert_eq!(normalize_css_for_security_probe("\\"), "");
+        assert_eq!(normalize_css_for_security_probe("\\41\r\nB"), "ab");
+        assert_eq!(normalize_css_for_security_probe("\\41 B"), "ab");
+        assert_eq!(normalize_css_for_security_probe("\\\"X"), "x");
+        assert_eq!(normalize_css_for_security_probe("x\u{0}y"), "xy");
+        assert!(has_unsafe_inline_style(
+            "background:url(javascript:alert(1))"
+        ));
+    }
+}

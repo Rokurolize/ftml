@@ -724,3 +724,40 @@ mod inline_math_whitespace_tests {
         assert_eq!(html, "<p><span class=\"math-inline\">$a b c d$</span></p>");
     }
 }
+
+#[cfg(test)]
+mod targeted_math_helpers_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::render::html::test_utils::context;
+
+    #[test]
+    fn math_body_opaque_scanners_and_equation_open_elements() {
+        assert!(!wikidot_math_body_has_line_block("[[code x", "code"));
+        assert!(!wikidot_math_body_has_line_block("[[code x]y", "code"));
+        assert!(wikidot_math_body_has_line_block(
+            "[[code]]x[[/code]]y[[/code]]",
+            "code",
+        ));
+        assert!(!wikidot_math_body_has_iframe("[[iframehttp://example"));
+        assert!(wikidot_math_body_has_iframe("[[iframe http://example]]"));
+        assert!(wikidot_math_body_has_date("[[date   x]]"));
+        assert!(!wikidot_math_body_has_date("[[date abc]]"));
+        assert!(wikidot_math_body_has_date("[[date 12]]"));
+
+        let info = PageInfo::dummy();
+        let mut ctx = context(&info);
+        let open = [
+            Element::Text(cow!("pre")),
+            Element::Anchor {
+                elements: Vec::new(),
+                attributes: AttributeMap::new(),
+                target: Some(AnchorTarget::NewTab),
+            },
+        ];
+        render_wikidot_equation_number(&mut ctx, NonZeroUsize::new(1).unwrap(), &open);
+        let output = crate::render::html::output::HtmlOutput::from(ctx);
+        assert!(output.body.contains("pre"), "{}", output.body);
+        assert!(output.body.contains("target=\"_blank\""), "{}", output.body);
+    }
+}

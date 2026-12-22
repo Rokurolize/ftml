@@ -143,3 +143,14 @@ fn deserialize_without_spaced_empty_separator_defaults_to_false() {
 
     assert!(!include.has_spaced_empty_separator());
 }
+
+#[test]
+fn new_populates_arguments_from_variables() {
+    let mut variables = VariableMap::new();
+    variables.insert(Cow::Borrowed("a"), Cow::Borrowed("1"));
+    let include = IncludeRef::new(PageRef::page_only("scp-001"), variables);
+    assert_eq!(
+        include.arguments(),
+        &[(Cow::Borrowed("a"), Cow::Borrowed("1"))]
+    );
+}

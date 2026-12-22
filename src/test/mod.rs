@@ -26,5 +26,6 @@ mod id_prefix;
 mod image_paragraphs;
 mod includer;
 mod large;
+pub(crate) mod logging;
 mod settings;
 mod table_edges;

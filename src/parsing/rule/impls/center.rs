@@ -1101,3 +1101,116 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_center_tests {
+    use super::*;
+    use crate::tree::{AttributeMap, Element, PartialElement};
+
+    #[test]
+    fn div_helper_and_attribute_parsing_edges() {
+        assert_eq!(find_ascii_case_insensitive("abc", "", 0), None);
+        assert_eq!(find_ascii_case_insensitive("abc", "a", 4), None);
+        assert_eq!(find_ascii_case_insensitive("abc", "abcd", 0), None);
+        assert_eq!(find_ascii_case_insensitive("xxAbC", "abc", 0), Some(2));
+
+        assert_eq!(wikidot_div_opener_event_end("[[div]]\n", 0), Some(8));
+        assert!(wikidot_div_opener_event_end("[[div_]] \r\n", 0).is_some());
+        assert_eq!(
+            wikidot_div_opener_event_end("[[div class=x]]   \n", 0),
+            Some(19)
+        );
+        assert_eq!(wikidot_div_opener_event_end("[[divx", 0), None);
+        assert_eq!(wikidot_div_opener_event_end("[[div]]x", 0), None);
+        assert!(wikidot_div_opener_event_end("[[div]]x]]\n", 0).is_some());
+
+        assert!(find_matching_wikidot_div_closer("[[/div]]", 0).is_some());
+        assert!(
+            find_matching_wikidot_div_closer("[[div]]x[[/div]][[/div]]", 0).is_some()
+        );
+        assert_eq!(find_matching_wikidot_div_closer("[[div]]x", 0), None);
+        assert_eq!(find_matching_wikidot_div_closer("none", 0), None);
+        assert_eq!(find_matching_wikidot_div_closer("[[divx]]x", 0), None);
+
+        assert_eq!(php_stripslashes("a\\b"), "ab");
+        assert_eq!(php_stripslashes("a\\"), "a\\");
+        let attrs =
+            php_div_get_attrs(" class=\"a b\" id=\"x\" class=\"c\" bad=\"unterminated ");
+        assert!(attrs.iter().any(|(k, v)| k == "class" && v == "c"));
+        assert_eq!(
+            php_div_get_attrs("  id=\"x\"  "),
+            vec![("id".to_owned(), "x".to_owned())]
+        );
+        let _ = php_div_get_attrs("=oops");
+    }
+
+    #[test]
+    fn inline_space_trimming_helpers_cover_removal_and_truncation() {
+        let mut elements = vec![Element::Text(cow!("a  ")), Element::Text(cow!("   "))];
+        trim_trailing_ascii_space_elements(&mut elements);
+        assert_eq!(elements, vec![Element::Text(cow!("a"))]);
+        let mut elements = vec![Element::Text(cow!("a   "))];
+        trim_trailing_ascii_space_elements(&mut elements);
+        assert_eq!(elements, vec![Element::Text(cow!("a"))]);
+        let mut elements = vec![
+            Element::Text(cow!("a")),
+            Element::Partial(PartialElement::InlineSizeClose(cow!("[[/size]]"))),
+        ];
+        trim_trailing_ascii_space_elements(&mut elements);
+        assert_eq!(elements.len(), 2);
+
+        let mut elements = vec![
+            Element::Text(cow!("x   ")),
+            Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                cow!("[[span]]"),
+                false,
+            )),
+        ];
+        trim_trailing_ascii_space_before_inline_opens(&mut elements);
+        assert_eq!(elements.len(), 2);
+        let mut elements = vec![
+            Element::Text(cow!("x   ")),
+            Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                cow!("[[span]]"),
+                false,
+            )),
+        ];
+        trim_trailing_ascii_space_before_inline_opens(&mut elements);
+        let mut elements = vec![
+            Element::Text(cow!("   ")),
+            Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                cow!("[[span]]"),
+                false,
+            )),
+        ];
+        trim_trailing_ascii_space_before_inline_opens(&mut elements);
+        assert_eq!(elements.len(), 1);
+        let mut elements = vec![Element::Text(cow!("stop")), Element::Text(cow!("x"))];
+        trim_trailing_ascii_space_before_inline_opens(&mut elements);
+        assert_eq!(elements.len(), 2);
+
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+            Element::Text(cow!("   x")),
+        ];
+        trim_leading_ascii_space_after_inline_closes(&mut elements);
+        assert_eq!(elements.len(), 2);
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+            Element::Text(cow!("   ")),
+            Element::Text(cow!("keep")),
+        ];
+        trim_leading_ascii_space_after_inline_closes(&mut elements);
+        assert_eq!(elements.len(), 2);
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+            Element::Text(cow!("plain")),
+        ];
+        trim_leading_ascii_space_after_inline_closes(&mut elements);
+        assert_eq!(elements.len(), 3);
+    }
+}

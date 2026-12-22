@@ -313,4 +313,32 @@ mod tests {
     }
 
     include!("../../../verification/render/emission/mathml.rs");
+    #[test]
+    fn mathml_sanitizer_covers_malformed_and_remaining_tag_paths() {
+        assert_eq!(sanitize_mathml("<"), "&lt;");
+        assert_eq!(sanitize_mathml("<!DOCTYPE>"), "&lt;!DOCTYPE&gt;");
+        assert!(sanitize_mathml("<?xml?>").contains("&lt;?xml?&gt;"));
+        assert!(sanitize_mathml("</math >").contains("&lt;/math &gt;"));
+        assert!(sanitize_mathml("<math =1>").contains("&lt;math =1&gt;"));
+        assert!(sanitize_mathml("<math xmlns>").contains("&lt;math xmlns&gt;"));
+        assert!(sanitize_mathml("<math xmlns=\"unclosed>").contains("&lt;math"));
+        assert!(sanitize_mathml("<math xmlns=\"x\">").contains("<math xmlns=\"x\">"));
+        assert!(sanitize_mathml("<math xmlns=>").contains("&lt;math xmlns=&gt;"));
+        assert!(sanitize_mathml("<mi>'\"\0</mi>").contains("&#39;&quot; "));
+        let tags = "<mroot></mroot><mstyle></mstyle><msubsup></msubsup><munder></munder><munderover></munderover><mover></mover>";
+        let sanitized = sanitize_mathml(tags);
+        for tag in [
+            "mroot",
+            "mstyle",
+            "msubsup",
+            "munder",
+            "munderover",
+            "mover",
+        ] {
+            assert!(
+                sanitized.contains(&format!("<{tag}></{tag}>")),
+                "{tag}: {sanitized}"
+            );
+        }
+    }
 }

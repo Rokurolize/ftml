@@ -725,3 +725,79 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_link_tests {
+    use super::*;
+    use crate::data::{PageInfo, PageRef};
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{Element, SyntaxTree};
+    use std::borrow::Cow;
+
+    #[test]
+    fn link_targets_labels_and_toc_labels_cover_all_branches() {
+        let page_info = PageInfo::dummy();
+        let marker = crate::tree::WIKIDOT_TOC_COLLAPSIBLE_NBSP_MARKER;
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+            let mut attributes = AttributeMap::new();
+            attributes.insert_wikidot_iframe_attribute("data-extra", cow!("v"));
+            let tree = SyntaxTree {
+                elements: vec![
+                    Element::Link {
+                        ltype: LinkType::Interwiki,
+                        link: LinkLocation::Url(cow!("https://example.com/a\"b<c>d")),
+                        label: LinkLabel::TextPreservingNul(cow!("a\0b")),
+                        target: Some(AnchorTarget::NewTab),
+                    },
+                    Element::Link {
+                        ltype: LinkType::Freelink,
+                        link: LinkLocation::Url(cow!("https://example.com/f")),
+                        label: LinkLabel::Text(cow!("f")),
+                        target: Some(AnchorTarget::Parent),
+                    },
+                    Element::Link {
+                        ltype: LinkType::Direct,
+                        link: LinkLocation::Url(cow!("https://example.com/d")),
+                        label: LinkLabel::Text(cow!("d")),
+                        target: Some(AnchorTarget::Top),
+                    },
+                    Element::Link {
+                        ltype: LinkType::Freelink,
+                        link: LinkLocation::Page(PageRef::page_only("missing")),
+                        label: LinkLabel::Text(cow!("p")),
+                        target: Some(AnchorTarget::Same),
+                    },
+                    Element::Link {
+                        ltype: LinkType::Direct,
+                        link: LinkLocation::Page(PageRef::page_only("missing")),
+                        label: LinkLabel::Text(cow!("p2")),
+                        target: Some(AnchorTarget::Same),
+                    },
+                    Element::Link {
+                        ltype: LinkType::TableOfContents,
+                        link: LinkLocation::Url(cow!("#toc")),
+                        label: LinkLabel::Text(Cow::Owned(format!("a{marker}b"))),
+                        target: None,
+                    },
+                    Element::Anchor {
+                        elements: vec![Element::Text(cow!("anchor"))],
+                        attributes,
+                        target: None,
+                    },
+                ],
+                ..SyntaxTree::default()
+            };
+            let output = HtmlRender.render(&tree, &page_info, &settings).body;
+            if layout == Layout::Wikidot {
+                assert!(output.contains("&nbsp;"), "{output}");
+                assert!(output.contains("a\0b"), "{output}");
+                assert!(output.contains("data-extra"), "{output}");
+            } else {
+                assert!(output.contains("wj-link-external"), "{output}");
+            }
+        }
+    }
+}

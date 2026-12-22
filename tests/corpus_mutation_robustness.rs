@@ -4,13 +4,37 @@ use ftml::render::Render;
 use ftml::render::html::HtmlRender;
 use ftml::render::text::TextRender;
 use ftml::settings::{WikitextMode, WikitextSettings};
+use log::{LevelFilter, Log, Metadata, Record};
 use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Once;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const MUTANT_COUNT: usize = 20_000;
+
+struct DiscardLogger;
+
+impl Log for DiscardLogger {
+    fn enabled(&self, _metadata: &Metadata<'_>) -> bool {
+        true
+    }
+
+    fn log(&self, _record: &Record<'_>) {}
+
+    fn flush(&self) {}
+}
+
+fn enable_trace_logging() {
+    static INIT: Once = Once::new();
+    INIT.call_once(|| {
+        if log::set_logger(&DiscardLogger).is_ok() {
+            log::set_max_level(LevelFilter::Trace);
+        }
+        log::logger().flush();
+    });
+}
 
 const MUTATION_FRAGMENTS: &[&str] = &[
     "[[",
@@ -277,6 +301,7 @@ fn exercise_pipeline(source: &str) {
 
 #[test]
 fn corpus_mutation_robustness_pipeline() {
+    enable_trace_logging();
     let sources = corpus_sources();
     assert!(sources.len() > 4_000);
     let worker_count = std::thread::available_parallelism()
@@ -316,6 +341,7 @@ fn corpus_mutation_robustness_pipeline() {
 
 #[test]
 fn branch_corpus_robustness_pipeline() {
+    enable_trace_logging();
     let data = include_str!("fixtures/corpus-mutation/branch-corpus.jsonl");
     let sources: Vec<String> = data
         .lines()

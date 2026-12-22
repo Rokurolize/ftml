@@ -893,3 +893,44 @@ fn internal_ftml_markers_never_emit_as_html_attributes() {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_container_tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, Container, ContainerType, Element, Heading, HeadingLevel,
+        SyntaxTree,
+    };
+
+    #[test]
+    fn reopen_marker_header_and_background_color_render() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut attributes = AttributeMap::new();
+        attributes.insert_raw(cow!(crate::tree::WIKIDOT_HEADING_REOPEN_MARKER), cow!(""));
+        let header = Element::Container(Container::new(
+            ContainerType::Header(Heading {
+                level: HeadingLevel::One,
+                has_toc: false,
+            }),
+            Vec::new(),
+            attributes,
+        ));
+        let color = Element::Color {
+            color: cow!("red"),
+            background: true,
+            elements: vec![Element::Text(cow!("body"))],
+            attributes: AttributeMap::new(),
+        };
+        let tree = SyntaxTree {
+            elements: vec![header, color],
+            ..SyntaxTree::default()
+        };
+        let output = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(!output.contains("<h1"), "{output}");
+        assert!(output.contains("background-color: red"), "{output}");
+    }
+}

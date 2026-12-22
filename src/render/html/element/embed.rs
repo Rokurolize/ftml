@@ -81,6 +81,7 @@ pub fn render_embed(ctx: &mut HtmlContext, embed: &Embed) {
 
 #[test]
 fn embed_renders_script_variants() {
+    crate::test::logging::enable_trace_logging();
     use crate::data::PageInfo;
     use crate::layout::Layout;
     use crate::render::Render;

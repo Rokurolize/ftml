@@ -448,3 +448,33 @@ fn wikidot_preproc_ifexpr_preserves_third_newline_refcorr196_i455() {
         assert_eq!(text, expected, "refcorr196 #455 preproc case {id}");
     }
 }
+
+#[test]
+fn replacer_helpers_cover_regex_replace_and_surround() {
+    let replace = Replacer::RegexReplace {
+        regex: Regex::new("(?P<repl>a)").unwrap(),
+        replacement: "x",
+    };
+    let mut text = "aba".to_owned();
+    let mut buffer = String::new();
+    replace.replace(&mut text, &mut buffer);
+    assert_eq!(text, "xbx");
+
+    let surround = Replacer::RegexSurround {
+        regex: Regex::new("(b)").unwrap(),
+        begin: "[",
+        end: "]",
+    };
+    let mut text = "aba".to_owned();
+    let mut buffer = String::new();
+    surround.replace(&mut text, &mut buffer);
+    assert_eq!(text, "a[b]a");
+    assert_eq!(surround.regex().as_str(), "(b)");
+    let mut empty = "zzz".to_owned();
+    let mut buffer = String::new();
+    surround.replace(&mut empty, &mut buffer);
+    assert_eq!(empty, "zzz");
+    let mut empty_replace = "zzz".to_owned();
+    replace.replace(&mut empty_replace, &mut buffer);
+    assert_eq!(empty_replace, "zzz");
+}

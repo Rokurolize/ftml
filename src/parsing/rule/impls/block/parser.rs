@@ -14427,3 +14427,45 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_parser_helpers_tests {
+    use super::*;
+
+    #[test]
+    fn math_closer_helper_scans_cover_clean_blocked_and_unterminated() {
+        assert_eq!(
+            Parser::wikidot_math_prev_valid_closer("[[/math]]\nbody", 13, &[]),
+            Some(0)
+        );
+        assert_eq!(
+            Parser::wikidot_math_prev_valid_closer("[[/math]]\r\nbody", 14, &[]),
+            Some(0)
+        );
+        assert_eq!(
+            Parser::wikidot_math_prev_valid_closer("[[/math]]x\nbody", 14, &[]),
+            None
+        );
+        assert_eq!(
+            Parser::wikidot_math_prev_valid_closer(
+                "[[/math]]\nbody",
+                13,
+                std::slice::from_ref(&(0..1)),
+            ),
+            None
+        );
+        assert!(!Parser::wikidot_math_later_clean_closer("[[/math]]", 0));
+        assert!(!Parser::wikidot_math_later_clean_closer(
+            "[[/math]]\n[[/math]]",
+            0
+        ));
+        assert!(Parser::wikidot_math_later_clean_closer(
+            "[[/math]]\nnot clean\n[[/math]]",
+            0
+        ));
+        assert!(!Parser::wikidot_math_later_clean_closer(
+            "[[/math]]\n[[/math]]x\nlast",
+            0
+        ));
+    }
+}

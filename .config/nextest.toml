@@ -78,3 +78,8 @@ priority = 90
 [[profile.default.overrides]]
 filter = 'test(=wikidot_named_anchor_marker::dense_long_and_adversarial_anchor_inputs_stay_bounded) or test(=wikijump_underclosed_owners::unmatched_monospace_beside_spans_stays_within_budget) or test(=security_regressions::hostile_wikidot_lookahead_families_remain_bounded) or test(=raw_url_delimiter::repeated_nested_raw_url_delimiters_parse_in_bounded_time) or test(=wikidot_css_module_scope::repeated_literal_and_empty_css_recovery_stays_bounded) or test(=test::delayed::deep_delayed_binding_does_not_inherit_a_small_caller_stack) or test(=parsing::parser::block_pairs::tests::block_pairs_hostile_scanning_stays_bounded)'
 priority = 50
+
+[[profile.default.overrides]]
+filter = 'test(corpus_mutation_robustness::)'
+slow-timeout = { period = "120s", terminate-after = 1 }
+test-group = 'cpu-heavy'

@@ -113,3 +113,16 @@ fn html_id() {
         "{bibcite_id}",
     );
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+
+    #[test]
+    fn embed_video_id_has_renderer_prefix() {
+        let mut random = Random::default();
+        let id = random.generate_embed_video_id();
+        assert!(id.starts_with("wj-embed-video-"));
+        assert_eq!(id.len(), "wj-embed-video-".len() + 32);
+    }
+}

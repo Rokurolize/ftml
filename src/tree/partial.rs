@@ -697,3 +697,120 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+
+    #[test]
+    fn wikidot_block_shell_and_close_variants_copy_and_count_frames() {
+        let attributes = AttributeMap::new();
+        let shells = [
+            WikidotBlockShell::Div {
+                head: 3,
+                attributes: attributes.clone(),
+                scored: true,
+                outer_close_eof: false,
+            },
+            WikidotBlockShell::Collapsible {
+                head: 4,
+                start_open: true,
+                show_text: Some(Cow::Borrowed("show")),
+                hide_text: Some(Cow::Borrowed("hide")),
+                show_top: true,
+                show_bottom: false,
+                reopen_heading: Some(HeadingReopen {
+                    level: HeadingLevel::One,
+                    id: Some(Cow::Borrowed("id")),
+                    label_empty: false,
+                    label_had_trailing_space: true,
+                }),
+                outer_close_eof: true,
+            },
+            WikidotBlockShell::Note {
+                head: 5,
+                outer_close_eof: true,
+            },
+            WikidotBlockShell::Align {
+                head: 6,
+                alignment: Alignment::Center,
+                outer_close_eof: false,
+            },
+        ];
+        for shell in shells {
+            let owned = shell.to_owned();
+            assert_eq!(owned, shell);
+            assert_eq!(owned.head_byte(), shell.head_byte());
+        }
+        let closers = [
+            (
+                WikidotBlockCloseKind::Div {
+                    head: 1,
+                    scored: false,
+                    keep_trailing_break: true,
+                    trailing_raw: WikidotTrailingRawShape::Pair,
+                    pipe_suffix_spaced: false,
+                },
+                1,
+            ),
+            (WikidotBlockCloseKind::Collapsible { head: 2 }, 3),
+            (
+                WikidotBlockCloseKind::CollapsibleCrossedBottom {
+                    head: 3,
+                    hide_text: Some(Cow::Borrowed("hide")),
+                },
+                3,
+            ),
+            (WikidotBlockCloseKind::Note { head: 4 }, 1),
+            (
+                WikidotBlockCloseKind::Align {
+                    head: 5,
+                    crossed_blockquote: true,
+                    crossed_li_tail: false,
+                },
+                1,
+            ),
+            (
+                WikidotBlockCloseKind::BibliographyCrossed { head: 6, frames: 2 },
+                0,
+            ),
+        ];
+        for (closer, frames) in closers {
+            assert_eq!(closer.rendered_frames(), frames);
+            assert_eq!(closer.to_owned(), closer);
+            assert_eq!(closer.head(), closer.head_byte());
+        }
+    }
+
+    #[test]
+    fn partial_element_remaining_variants_have_names_and_copy() {
+        let size = std::num::NonZeroUsize::new(2).unwrap();
+        let partials = [
+            PartialElement::WikidotEmptyInlineOwner,
+            PartialElement::WikidotBlockOpen(WikidotBlockShell::Note {
+                head: 1,
+                outer_close_eof: false,
+            }),
+            PartialElement::WikidotBlockClose(WikidotBlockCloseKind::Note { head: 2 }),
+            PartialElement::WikidotFoster(vec![text!("foster")]),
+            PartialElement::WikidotCollapsibleTail(vec![text!("tail")]),
+            PartialElement::WikidotCollapsibleHeadingEnd,
+            PartialElement::WikidotEquationNumber(size, vec![text!("equation")]),
+        ];
+        let names = [
+            "WikidotEmptyInlineOwner",
+            "WikidotBlockOpen",
+            "WikidotBlockClose",
+            "WikidotFoster",
+            "WikidotCollapsibleTail",
+            "WikidotCollapsibleHeadingEnd",
+            "WikidotEquationNumber",
+        ];
+        for (partial, name) in partials.into_iter().zip(names) {
+            assert_eq!(partial.name(), name);
+            assert_eq!(partial.parse_error_kind(), ParseErrorKind::NoRulesMatch);
+            assert_eq!(partial.to_owned(), partial);
+            assert_eq!(partial.paragraph_safe(), partial.is_inline_format_control());
+        }
+    }
+}

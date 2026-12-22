@@ -974,3 +974,44 @@ fn date_format_supports_full_regression_matrix_in_japanese() {
         "[a 金] [A 金曜日] [b 12月] [B 12月] [c 2009/12/25 8:18:05] [d 25] [D 12/25/09] [e 25] [H 08] [I 08] [m 12] [M 18] [O 7 日前] [p 午前] [P 午前] [r 午前8:18:05] [R 08:18] [S 05] [T 08:18:05] [x 2009/12/25] [X 8:18:05] [y 09] [Y 2009] [z GMT+02] [Z GMT+02]"
     );
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+
+    #[test]
+    fn timestamp_timezone_and_month_fallback_paths() {
+        let offset = UtcOffset::from_hms(1, 2, 3).unwrap();
+        assert_eq!(
+            DateItem::Timestamp(10).add_timezone(offset),
+            Some(DateItem::Timestamp(10 + 3723))
+        );
+        for month in [
+            time::Month::January,
+            time::Month::February,
+            time::Month::March,
+            time::Month::April,
+            time::Month::May,
+            time::Month::June,
+            time::Month::July,
+            time::Month::August,
+            time::Month::September,
+            time::Month::October,
+            time::Month::November,
+            time::Month::December,
+        ] {
+            assert_eq!(wikidot_month_abbreviation(month).len(), 3);
+        }
+        let error = date_format_error_fallback(
+            &io::Error::other("first"),
+            &io::Error::other("fallback"),
+        );
+        assert_eq!(error, "<ERROR>");
+    }
+
+    #[test]
+    #[should_panic(expected = "Timestamp cannot convert to OffsetDateTime")]
+    fn timestamp_cannot_convert_to_datetime_tz() {
+        let _ = DateItem::Timestamp(0).to_datetime_tz();
+    }
+}

@@ -421,4 +421,142 @@ mod tests {
             "wiki-tabview-x');alert(1)//".to_owned(),
         );
     }
+
+    fn embed_video() -> EmbedVideo<'static> {
+        let source = "[[embedvideo]]payload[[/embedvideo]]";
+        let hash = {
+            let digest = ftml_core_sha256(source);
+            let mut hex = String::new();
+            for byte in digest {
+                hex.push_str(&format!("{byte:02x}"));
+            }
+            hex
+        };
+        let value = serde_json::json!({
+            "source": source,
+            "payload": "payload",
+            "source-sha256": hash,
+        });
+        serde_json::from_value(value).unwrap()
+    }
+
+    fn ftml_core_sha256(source: &str) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(source.as_bytes()).into()
+    }
+
+    #[test]
+    fn requirements_cover_every_getter_and_id_validator() {
+        let ids = [
+            "0123456789abcdef0123456789abcdef",
+            "0123456789abcdef0123456789abcdeZ",
+        ];
+        for suffix in ids {
+            let valid = suffix != "0123456789abcdef0123456789abcdeZ";
+            assert_eq!(valid_gallery_id(&format!("wj-gallery-{suffix}")), valid);
+            assert_eq!(valid_social_id(&format!("wj-social-{suffix}")), valid);
+            assert_eq!(
+                valid_embed_video_id(&format!("wj-embed-video-{suffix}")),
+                valid
+            );
+            assert_eq!(
+                valid_standalone_button_id(&format!("wj-button-{suffix}")),
+                valid
+            );
+            assert_eq!(
+                valid_wikidot_tab_view_id(&format!("wiki-tabview-{suffix}")),
+                valid
+            );
+        }
+        assert!(!valid_gallery_id("wrong"));
+        assert!(!valid_social_id("wrong"));
+        assert!(!valid_embed_video_id("wrong"));
+        assert!(!valid_standalone_button_id("wrong"));
+        assert!(!valid_wikidot_tab_view_id("wrong"));
+
+        let embed_video = embed_video();
+        let embed = HtmlResourceRequirement::embed_video(
+            "wj-embed-video-0123456789abcdef0123456789abcdef".to_owned(),
+            &embed_video,
+        );
+        let gallery = Gallery::new_cow(
+            std::borrow::Cow::Borrowed("[[gallery]]"),
+            Vec::new(),
+            crate::tree::GallerySelection::CurrentPageFiles,
+        );
+        let gallery = HtmlResourceRequirement::gallery(
+            "wj-gallery-0123456789abcdef0123456789abcdef".to_owned(),
+            &gallery,
+        );
+        let social = HtmlResourceRequirement::social(
+            "wj-social-0123456789abcdef0123456789abcdef".to_owned(),
+            &SocialButtons::parse("reddit"),
+        );
+        let button = HtmlResourceRequirement::standalone_button(
+            "wj-button-0123456789abcdef0123456789abcdef".to_owned(),
+            &StandaloneButtonAction::Print,
+        );
+        let tab = HtmlResourceRequirement::wikidot_tab_view(
+            "wiki-tabview-0123456789abcdef0123456789abcdef".to_owned(),
+        );
+        let requirements = [embed, gallery, social, button, tab];
+        let embed_req = requirements[0]
+            .embed_video_requirement()
+            .expect("embed requirement");
+        assert_eq!(
+            embed_req.id(),
+            "wj-embed-video-0123456789abcdef0123456789abcdef"
+        );
+        assert_eq!(embed_req.embed_video(), &embed_video);
+        let gallery_req = requirements[1]
+            .gallery_requirement()
+            .expect("gallery requirement");
+        assert_eq!(
+            gallery_req.id(),
+            "wj-gallery-0123456789abcdef0123456789abcdef"
+        );
+        assert_eq!(gallery_req.gallery().source(), "[[gallery]]");
+        let social_req = requirements[2]
+            .social_requirement()
+            .expect("social requirement");
+        assert_eq!(
+            social_req.id(),
+            "wj-social-0123456789abcdef0123456789abcdef"
+        );
+        assert_eq!(social_req.social().selection().unwrap().len(), 1);
+        let button_req = requirements[3]
+            .standalone_button_requirement()
+            .expect("button requirement");
+        assert_eq!(
+            button_req.id(),
+            "wj-button-0123456789abcdef0123456789abcdef"
+        );
+        assert!(matches!(button_req.action(), StandaloneButtonAction::Print));
+        let tab_req = requirements[4]
+            .wikidot_tab_view_requirement()
+            .expect("tab requirement");
+        assert_eq!(
+            tab_req.id(),
+            "wiki-tabview-0123456789abcdef0123456789abcdef"
+        );
+        for (index, requirement) in requirements.iter().enumerate() {
+            assert_eq!(requirement.embed_video_requirement().is_some(), index == 0);
+            assert_eq!(requirement.gallery_requirement().is_some(), index == 1);
+            assert_eq!(requirement.social_requirement().is_some(), index == 2);
+            assert_eq!(
+                requirement.standalone_button_requirement().is_some(),
+                index == 3
+            );
+            assert_eq!(
+                requirement.wikidot_tab_view_requirement().is_some(),
+                index == 4
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "embedvideo requirement id must be renderer-generated")]
+    fn embed_video_requirement_rejects_authored_script_data() {
+        HtmlResourceRequirement::embed_video("wrong".to_owned(), &embed_video());
+    }
 }

@@ -1555,3 +1555,168 @@ mod tests {
         assert!(!truthy(evaluate("min(1,)", options).unwrap()));
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+
+    #[test]
+    fn evaluate_error_and_operator_boundaries() {
+        let options = WikidotParserFunctionOptions::default();
+        assert!(matches!(
+            evaluate(&"1".repeat(MAX_EXPRESSION_BYTES + 1), options),
+            Err(ExpressionError::ResourceLimit)
+        ));
+        assert!(matches!(
+            evaluate("() 1", options),
+            Err(ExpressionError::Invalid)
+        ));
+        assert!(matches!(
+            evaluate("*", options),
+            Err(ExpressionError::TooFewParameters("*", 2, 0))
+        ));
+        assert!(matches!(
+            evaluate("* *", options),
+            Err(ExpressionError::TooFewParameters("*", 2, 0))
+        ));
+        assert!(matches!(
+            evaluate("* 1", options),
+            Err(ExpressionError::TooFewParameters("*", 2, 1))
+        ));
+        assert!(matches!(
+            evaluate("* ()", options),
+            Err(ExpressionError::TooFewParameters("*", 2, 0))
+        ));
+        assert!(matches!(
+            evaluate("* .x", options),
+            Err(ExpressionError::SyntaxNear(tail)) if tail == ".x"
+        ));
+        assert!(matches!(
+            evaluate("* (1", options),
+            Err(ExpressionError::UnclosedParenthesis)
+        ));
+        assert!(matches!(
+            evaluate("", options),
+            Err(ExpressionError::Invalid)
+        ));
+        assert!(matches!(
+            evaluate(",", options),
+            Err(ExpressionError::MisplacedComma)
+        ));
+        assert!(matches!(
+            evaluate("1 2 ", options),
+            Err(ExpressionError::TooManyValues)
+        ));
+        assert!(matches!(
+            evaluate("1)", options),
+            Err(ExpressionError::UnexpectedRightParen)
+        ));
+        assert!(matches!(
+            evaluate("1 ,", options),
+            Err(ExpressionError::MisplacedComma)
+        ));
+        assert!(matches!(
+            evaluate("1 ?", options),
+            Err(ExpressionError::SyntaxNear(tail)) if tail == "?"
+        ));
+        assert_eq!(evaluate("(())", options), Ok(Value::Null));
+        assert!(matches!(
+            evaluate("(1,2)", options),
+            Err(ExpressionError::TooManyValues)
+        ));
+        assert_eq!(evaluate("()", options), Ok(Value::Null));
+        assert_eq!(
+            evaluate("!", options),
+            Err(ExpressionError::TooFewParameters("!", 1, 0))
+        );
+        assert_eq!(
+            evaluate("-", options),
+            Err(ExpressionError::TooFewParameters("-", 1, 0))
+        );
+        assert_eq!(
+            evaluate("+", options),
+            Err(ExpressionError::TooFewParameters("+", 1, 0))
+        );
+        assert_eq!(
+            evaluate("1/0", options),
+            Err(ExpressionError::DivisionByZero)
+        );
+        assert_eq!(
+            evaluate("1%0", options),
+            Err(ExpressionError::RemainderByZero)
+        );
+        let zero = WikidotParserFunctionOptions {
+            zero_operator_policy: WikidotZeroOperatorPolicy::ReplaceOperationWithZero,
+        };
+        assert_eq!(evaluate("1/0", zero), Ok(Value::Number(0.0)));
+        assert_eq!(evaluate("1%0", zero), Ok(Value::Number(0.0)));
+        assert_eq!(evaluate("1/0.5", options), Ok(Value::Number(2.0)));
+        assert_eq!(evaluate("1%0.5", options), Ok(Value::Boolean(false)));
+        assert_eq!(evaluate("1/true", options), Ok(Value::Number(1.0)));
+        assert_eq!(evaluate("1/null", options), Ok(Value::Boolean(false)));
+        assert_eq!(evaluate("2(3)", options), Ok(Value::Number(6.0)));
+        assert_eq!(evaluate("(2)3", options), Ok(Value::Number(6.0)));
+        assert_eq!(
+            evaluate("abs()", options),
+            Err(ExpressionError::TooFewArguments("abs".to_owned(), 1, 0))
+        );
+        assert_eq!(
+            evaluate("abs(1,2)", options),
+            Err(ExpressionError::TooManyArguments("abs".to_owned(), 1, 2))
+        );
+        assert_eq!(
+            evaluate("min(1)", options),
+            Err(ExpressionError::TooFewArguments("min".to_owned(), 2, 1))
+        );
+        assert_eq!(
+            evaluate("PI", options),
+            Ok(Value::Number(std::f64::consts::PI))
+        );
+        assert_eq!(evaluate("true", options), Ok(Value::Boolean(true)));
+        assert_eq!(evaluate("false", options), Ok(Value::Boolean(false)));
+        assert_eq!(evaluate("NULL", options), Ok(Value::Null));
+        assert_eq!(evaluate("1+2*3^2", options), Ok(Value::Number(19.0)));
+        assert_eq!(
+            evaluate("1 . 2", options),
+            Err(ExpressionError::SyntaxNear(". 2".to_owned()))
+        );
+        assert_eq!(
+            evaluate(".", options),
+            Err(ExpressionError::SyntaxNear(".".to_owned()))
+        );
+        assert!(matches!(
+            evaluate("(1,", options),
+            Err(ExpressionError::UnclosedParenthesis)
+        ));
+        assert!(matches!(
+            evaluate("abs(1", options),
+            Err(ExpressionError::UnclosedParenthesis)
+        ));
+        assert!(matches!(
+            evaluate("abs(", options),
+            Err(ExpressionError::UnclosedParenthesis)
+        ));
+        assert!(matches!(
+            evaluate("(1", options),
+            Err(ExpressionError::UnclosedParenthesis)
+        ));
+        assert!(matches!(
+            evaluate("1 2", options),
+            Err(ExpressionError::TooManyValues)
+        ));
+        assert_eq!(evaluate("abs(-2)", options), Ok(Value::Number(2.0)));
+        assert_eq!(evaluate("min(1,2,3)", options), Ok(Value::Number(1.0)));
+        assert_eq!(evaluate("max(1,2,3)", options), Ok(Value::Number(3.0)));
+        assert_eq!(
+            evaluate("!", options),
+            Err(ExpressionError::TooFewParameters("!", 1, 0))
+        );
+        assert_eq!(evaluate("-null", options), Ok(Value::Null));
+        assert_eq!(evaluate("+null", options), Ok(Value::Null));
+        assert_eq!(evaluate("!null", options), Ok(Value::Null));
+        assert_eq!(
+            evaluate("abs(,)", options),
+            Err(ExpressionError::TooManyArguments("abs".to_owned(), 1, 2))
+        );
+    }
+}

@@ -1,3 +1,6 @@
+#[path = "corpus_mutation_robustness.rs"]
+mod corpus_mutation_robustness;
+
 #[path = "proptest_fixed_bugs.rs"]
 mod proptest_fixed_bugs;
 

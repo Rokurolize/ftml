@@ -822,3 +822,57 @@ fn user_references_collect_nested_names_once() {
 
     assert_eq!(tree.user_references(), ["SYSTEM", "account-name"]);
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+
+    #[test]
+    fn collapsible_label_and_tree_equality_and_user_references() {
+        assert_eq!(
+            normalize_wikidot_collapsible_label("a\tb\nc\0d"),
+            "a\u{00a0}\u{00a0}\u{00a0}\u{00a0}b cd",
+        );
+        let mut tree = SyntaxTree::default();
+        let other = SyntaxTree {
+            elements: vec![Element::Text(cow!("x"))],
+            ..SyntaxTree::default()
+        };
+        assert_ne!(tree, other);
+        tree.elements = other.elements.clone();
+        assert_eq!(tree, other);
+        tree.table_of_contents = vec![Element::Text(cow!("toc"))];
+        assert_ne!(tree, other);
+        tree = other.clone();
+        tree.html_blocks = vec![cow!("html")];
+        assert_ne!(tree, other);
+        tree = other.clone();
+        tree.code_blocks = vec![CodeBlock::default()];
+        assert_ne!(tree, other);
+        tree = other.clone();
+        tree.footnotes = vec![vec![Element::Text(cow!("fn"))]];
+        assert_ne!(tree, other);
+        tree = other.clone();
+        tree.needs_footnote_block = !other.needs_footnote_block;
+        assert_ne!(tree, other);
+        tree = other.clone();
+        tree.bibliographies.push(Bibliography::new());
+        assert_ne!(tree, other);
+
+        let mut bibliography = Bibliography::new();
+        bibliography.add(
+            cow!("ref"),
+            vec![Element::User {
+                name: cow!("ResolvedUser"),
+                show_avatar: false,
+            }],
+        );
+        let mut bibliographies = BibliographyList::new();
+        bibliographies.push(bibliography);
+        let tree = SyntaxTree {
+            bibliographies,
+            ..SyntaxTree::default()
+        };
+        assert_eq!(tree.user_references(), vec!["ResolvedUser".to_owned()]);
+    }
+}

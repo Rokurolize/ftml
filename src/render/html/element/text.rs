@@ -520,3 +520,114 @@ mod tests {
         assert!(!valid_code_link_name(&"é".repeat(33)));
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Handle;
+    use crate::render::html::output::HtmlOutput;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::BibliographyList;
+    use crate::tree::InlineFormatKind;
+
+    #[test]
+    fn text_render_helpers_cover_wikijump_and_email_escapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let bibliographies = BibliographyList::new();
+        let elements: [Element<'_>; 0] = [];
+        let footnotes: [Vec<Element<'_>>; 0] = [];
+        let handle = Handle;
+        let mut ctx = HtmlContext::new(
+            &page_info,
+            &handle,
+            &settings,
+            &elements,
+            &footnotes,
+            &bibliographies,
+            0,
+        );
+        render_form_line(&mut ctx, "line");
+        render_wikitext_raw(&mut ctx, "raw");
+        render_wikitext_angle_raw(&mut ctx, "<angle>");
+        render_email(&mut ctx, "a@b.example");
+        render_email_described(&mut ctx, "a@b.example", "label", None, &[]);
+        let output = HtmlOutput::from(ctx);
+        assert!(output.body.contains("wj-raw"));
+        assert!(output.body.contains("wj-email"));
+        assert_eq!(escape_wikidot_email("a&b<c>d"), "a&amp;b&lt;c&gt;d");
+    }
+
+    #[test]
+    fn wikidot_code_contents_cover_all_format_wrappers() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let bibliographies = BibliographyList::new();
+        let elements: [Element<'_>; 0] = [];
+        let footnotes: [Vec<Element<'_>>; 0] = [];
+        let handle = Handle;
+        let wrappers = [
+            InlineFormatKind::Bold,
+            InlineFormatKind::Italics,
+            InlineFormatKind::Underline,
+            InlineFormatKind::Strikethrough,
+            InlineFormatKind::Superscript,
+            InlineFormatKind::Subscript,
+            InlineFormatKind::Monospace,
+        ];
+        for kind in wrappers {
+            let mut ctx = HtmlContext::new(
+                &page_info,
+                &handle,
+                &settings,
+                &elements,
+                &footnotes,
+                &bibliographies,
+                0,
+            );
+            let label_spans = [crate::tree::AttributeMap::new()];
+            render_wikidot_code_contents(&mut ctx, &label_spans, &[kind], &mut |ctx| {
+                ctx.push_raw_str("body");
+            });
+            let output = HtmlOutput::from(ctx);
+            assert!(output.body.contains("body"));
+            assert!(output.body.contains("<span"));
+        }
+    }
+
+    #[test]
+    fn render_code_handles_missing_language_and_names() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let bibliographies = BibliographyList::new();
+        let elements: [Element<'_>; 0] = [];
+        let footnotes: [Vec<Element<'_>>; 0] = [];
+        let handle = Handle;
+        let mut ctx = HtmlContext::new(
+            &page_info,
+            &handle,
+            &settings,
+            &elements,
+            &footnotes,
+            &bibliographies,
+            0,
+        );
+        render_code(
+            &mut ctx,
+            None,
+            "plain code",
+            CodeDisplay {
+                name: None,
+                show_lines: false,
+                show_link: false,
+            },
+            &[],
+            &[],
+            &[],
+        );
+        let output = HtmlOutput::from(ctx);
+        assert!(output.body.contains("plain code"));
+    }
+}

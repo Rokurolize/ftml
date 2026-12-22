@@ -590,3 +590,48 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+
+    #[test]
+    fn candidate_owned_opener_and_inner_paths_cover_nesting_and_rejection() {
+        let owned = "[[code]]\nbody\n[[/code]]";
+        assert!(candidate_at_owned_opener(owned, 0, false).is_some());
+        assert!(
+            candidate_at_owned_opener("x[[code]]\nbody\n[[/code]]", 1, false).is_none()
+        );
+        assert!(
+            candidate_at_owned_opener("x[[code]]\nbody\n[[/code]]", 1, true).is_some()
+        );
+        let nested = "x[[code]]\n[[code]]\ninner\n[[/code]]\n[[/code]]";
+        let candidate = candidate_at_owned_opener(nested, 1, true).unwrap();
+        assert_eq!(candidate.end_blocks_to_skip, 1);
+        let bold = "x[[code]]\nbody\n[[/code]][[/bold]]";
+        assert!(candidate_at_owned_opener(bold, 1, true).is_none());
+        assert!(candidate_at_owned_opener("x[[span]]", 1, true).is_none());
+        let fallback = "x[[code]]\n[[code]]\na\n[[/code]]\nx[[code]]\nb\n[[/code]]";
+        let nested_candidates = candidates(fallback);
+        assert_eq!(nested_candidates.len(), 1);
+        let nested_candidate = candidates("x[[code]]\n[[code]]\na\n[[/code]]\n[[/code]]");
+        assert_eq!(nested_candidate.len(), 1);
+    }
+
+    #[test]
+    fn marker_helpers_reject_nonbold_blank_and_unclosed_markers() {
+        assert!(!crosses_bold_closer("[[bold]]", "[[/span]]"));
+        assert!(!crosses_bold_closer("[[bold]]", "[[span]]"));
+        assert!(crosses_bold_closer("[[bold]]", "[[/bold]]"));
+        assert!(!crosses_bold_closer("[[bold]]x[[/bold]]", "[[/bold]]"));
+        assert!(!crosses_bold_closer("[[bold]] [[/bold]]", "[[/bold]]"));
+        assert!(!crosses_bold_closer("[[  ]]", "[[/bold]]"));
+        assert!(!crosses_bold_closer("[[bl", "[[/bold]]"));
+        assert_eq!(marker_at("[[  ]]", 0), None);
+        assert_eq!(marker_at("[[name]]", 0), Some((false, "name", 8)));
+        assert_eq!(marker_at("[[/ name ]]", 0), Some((true, "name", 11)));
+        assert_eq!(marker_at("not", 0), None);
+        assert_eq!(marker_at("[[unclosed", 0), None);
+        assert_eq!(candidates("[[code]]\nbody\n[[/code]][[/bold]]").len(), 0);
+    }
+}

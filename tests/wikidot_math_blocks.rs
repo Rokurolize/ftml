@@ -326,6 +326,7 @@ fn wikidot_math_environment_gate_matches_live_allowlist_and_counter() {
         "bmatrix",
         "smallmatrix",
         "array",
+        "subarray",
         "Bmatrix",
         "vmatrix",
         "Vmatrix",

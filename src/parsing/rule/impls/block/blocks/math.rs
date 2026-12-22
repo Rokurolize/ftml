@@ -699,6 +699,20 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
         assert!(html.contains("\\begin{align} x \\end{align}"), "{html}");
 
+        let (html, errors) = render_wikidot("[[math type=\"subarray\"]]\nx\n[[/math]]");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            html.contains("\\begin{subarray} x \\end{subarray}"),
+            "{html}"
+        );
+        let (html, errors) =
+            render_wikidot("[[math]]\n\\begin{subarray} x \\end{subarray}\n[[/math]]");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            html.contains("\\begin{subarray} x \\end{subarray}"),
+            "{html}"
+        );
+
         let (html, errors) =
             render_wikidot("[[math a type=\"gather\"]]\nx\n[[/math]]\n[[eref a]]");
         assert!(errors.is_empty(), "{errors:#?}");

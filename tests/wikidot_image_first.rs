@@ -17,6 +17,15 @@ impl PageExistenceResolver for CurrentImages {
 }
 
 fn render(page: &'static str, source: &str, files: &[&str]) -> String {
+    render_with_local_paths(page, source, files, true)
+}
+
+fn render_with_local_paths(
+    page: &'static str,
+    source: &str,
+    files: &[&str],
+    allow_local_paths: bool,
+) -> String {
     let page_info = PageInfo {
         page: Cow::Borrowed(page),
         category: None,
@@ -27,7 +36,8 @@ fn render(page: &'static str, source: &str, files: &[&str]) -> String {
         tags: Vec::new(),
         language: Cow::Borrowed("en"),
     };
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    settings.allow_local_paths = allow_local_paths;
     let mut source = source.to_owned();
     ftml::preprocess_for_layout(&mut source, settings.layout);
     let tokenization = ftml::tokenize(&source);
@@ -146,6 +156,15 @@ fn first_attachment_renders_nothing_without_attachment_files() {
     assert_eq!(render(page, "[[image :first]]", &[]), "");
     assert_eq!(
         render(page, r#"[[image :first size="thumbnail"]]"#, &[]),
+        "",
+    );
+    assert_eq!(
+        render_with_local_paths(
+            page,
+            r#"[[image :first size="thumbnail"]]"#,
+            &["exampleimage.jpg"],
+            false,
+        ),
         "",
     );
 }

@@ -318,6 +318,32 @@ mod tests {
     }
 
     #[test]
+    fn invalid_image_source_data_reports_its_type() {
+        for (json, kind) in [
+            (r#"{"type":"direct","data":{"photo_id":"123"}}"#, "direct"),
+            (
+                r#"{"type":"implicit-attachment","data":{"photo_id":"123"}}"#,
+                "implicit-attachment",
+            ),
+            (
+                r#"{"type":"first-attachment","data":{"photo_id":"123"}}"#,
+                "first-attachment",
+            ),
+            (r#"{"type":"flickr","data":{"size":"thumbnail"}}"#, "flickr"),
+            (
+                r#"{"type":"unknown","data":{"size":"thumbnail"}}"#,
+                "unknown",
+            ),
+        ] {
+            let error = serde_json::from_str::<ImageSource>(json).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("invalid image source data for type `{kind}`"),
+            );
+        }
+    }
+
+    #[test]
     fn other_image_source_variants_keep_their_serialized_shapes() {
         for (json, expected) in [
             (

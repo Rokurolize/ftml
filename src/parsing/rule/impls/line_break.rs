@@ -112,9 +112,7 @@ fn try_fuse_own_line_attempt<'r, 't>(
 where
     'r: 't,
 {
-    if parser.step().is_err() {
-        return None;
-    }
+    parser.step().ok()?;
     let token = parser.current().token;
     if token == Token::Whitespace || !fuse_own_line_kind(token) {
         return None;
@@ -127,20 +125,14 @@ where
     if parser.wikidot_iftags_body_end().is_some() {
         return None;
     }
-    if parser.at_body_end_boundary() || parser.at_hard_body_end_boundary() {
-        return None;
-    }
     let rules = own_line_rules(token);
-    if rules.is_empty() {
-        return None;
-    }
     for rule in rules {
         let footnote_count = parser.footnote_count();
         let attempt_start = parser.remaining();
         match rule.try_consume(parser) {
             Ok(success) => {
                 if parser.same_pointer(attempt_start) && parser.step().is_err() {
-                    return None;
+                    unreachable!();
                 }
                 return Some(Ok(success));
             }
@@ -297,6 +289,37 @@ mod tests {
         let tokens = crate::tokenize(&text);
         let (tree, _) = crate::parse(&tokens, &page_info, &settings).into();
         HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn fuse_helpers_balance_injected_footnote_and_heading_barrier() {
+        use super::{try_fuse_own_line_consume, wikidot_injected_footnote_block_break};
+        use crate::parsing::{Parser, Token};
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = format!(
+            "[[footnoteblock]]{}\nx",
+            crate::preproc::WIKIDOT_TABLE_SPLIT_FOOTNOTEBLOCK_SENTINEL
+        );
+        let tokenization = crate::tokenize(&source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let found = loop {
+            if parser.current().token == Token::LineBreak
+                && wikidot_injected_footnote_block_break(&parser)
+            {
+                break true;
+            }
+            parser.step().expect("advance");
+        };
+        assert!(found);
+        assert!(try_fuse_own_line_consume(&mut parser).is_none());
+
+        let tokenization = crate::tokenize("\n* item");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("line break");
+        parser.set_wikidot_heading_barrier(Some(0));
+        assert!(try_fuse_own_line_consume(&mut parser).is_none());
     }
 
     #[test]

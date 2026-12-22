@@ -4484,3 +4484,124 @@ mod tests {
         let _ = &*DOS_MAC_NEWLINES;
     }
 }
+
+#[cfg(test)]
+mod targeted_whitespace_tests {
+    use super::*;
+
+    #[test]
+    fn replacement_marker_exposure_covers_paragraphs_and_merged_list_items() {
+        let mut text = "a\n\n* item\u{fffd}".to_owned();
+        expose_wikidot_replacement_markers(&mut text);
+        assert_eq!(text, "a\n\n* item4");
+
+        for (source, expected) in [
+            ("* a\u{fffd}\n  * b", "* a34b"),
+            ("* a\u{fffd}\n  *", "* a34"),
+        ] {
+            let mut text = source.to_owned();
+            expose_wikidot_replacement_markers(&mut text);
+            assert_eq!(text, expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn whitespace_helpers_cover_marker_bib_and_module_edges() {
+        assert!(wikidot_body_has_known_inline_tag("[[code]]"));
+        assert!(!wikidot_body_has_known_inline_tag("plain"));
+
+        let mut ranges = Vec::new();
+        wikidot_replacement_construct_shielded_ranges("x [y] [[url]]", &mut ranges);
+        assert!(ranges.is_empty());
+        assert!(wikidot_replacement_bib_ranges("[[bibliography").is_empty());
+        assert!(wikidot_replacement_bib_ranges("[[bibliography]]\nbody").is_empty());
+        assert!(!wikidot_exact_marker("abc", 10, "[[x]]"));
+        assert!(!wikidot_user_block_head("x"));
+        assert!(wikidot_user_block_head("[[user]]"));
+        assert!(!wikidot_line_end_required_module_opener("[[module foo"));
+        assert!(wikidot_line_end_required_module_opener("[[module foo]]"));
+        assert!(!wikidot_continued_math_opener_with_body("[[mathX\nx"));
+        assert!(!wikidot_continued_math_opener_with_body("[[math x\nx"));
+        assert!(wikidot_continued_math_opener_with_body(
+            "[[math x]] y\n[[/math]]"
+        ));
+
+        let mut unchanged = "abc".to_owned();
+        join_continued_lines_wikidot(&mut unchanged);
+        assert_eq!(unchanged, "abc");
+    }
+
+    #[test]
+    fn empty_first_quote_token_rewrites_before_following_quote_line() {
+        let mut text = "> {{}}\n> x".to_owned();
+        rewrite_truly_empty_first_quote_token(&mut text);
+        assert_eq!(text, "> {{ }}\n> x");
+    }
+
+    #[test]
+    fn remove_space_before_footnote_covers_closer_and_plain_removals() {
+        let mut closer = "[[/code]]\n\n[[footnote]]x[[/footnote]]".to_owned();
+        remove_wikidot_space_before_footnote(&mut closer);
+        assert_eq!(closer, "[[/code]]\n[[footnote]]x[[/footnote]]");
+
+        let mut plain = "a [[footnote]]x[[/footnote]]".to_owned();
+        remove_wikidot_space_before_footnote(&mut plain);
+        assert_eq!(plain, "a[[footnote]]x[[/footnote]]");
+    }
+
+    #[test]
+    fn math_closer_tabs_and_bibliography_prefixes_are_preserved() {
+        let mut tabs = "[[/math]] \t\n[[/math]]\t[[x]]\n".to_owned();
+        double_tabs_after_wikidot_math_closer_lines(&mut tabs);
+        assert_eq!(tabs, "[[/math]] \t\t\n[[/math]]\t\t[[x]]\n",);
+
+        let mut bibliography = concat!(
+            "[[bibliography]]\n",
+            ":\tLabel: value\n",
+            ":\tBad! value\n",
+            ":\t: value\n",
+            "[[/bibliography]]\n",
+        )
+        .to_owned();
+        preserve_wikidot_bibliography_tab_prefix(&mut bibliography);
+        assert_eq!(
+            bibliography,
+            concat!(
+                "[[bibliography]]\n",
+                ": \tLabel: value\n",
+                ":\tBad! value\n",
+                ":\t: value\n",
+                "[[/bibliography]]\n",
+            ),
+        );
+    }
+
+    #[test]
+    fn pre_concatlines_barriers_cover_iframe_and_spaced_block_splits() {
+        assert!(
+            wikidot_pre_concatlines_block_continuation_barriers("[[if\\\nrame]]")
+                .is_empty()
+        );
+        let iframe =
+            wikidot_pre_concatlines_block_continuation_barriers("[[if\\\nrame x]\\\n]");
+        assert!(iframe.contains(&14));
+        let code =
+            wikidot_pre_concatlines_block_continuation_barriers("[[co\\\nde x]\\\n]");
+        assert!(code.contains(&12));
+    }
+
+    #[test]
+    fn continued_line_joining_covers_html_heading_and_iframe_edges() {
+        let mut html = "[[html]]x[[/html]]\na\\\nb".to_owned();
+        join_continued_lines_wikidot(&mut html);
+        assert_eq!(html, "[[html]]x[[/html]]\nab");
+
+        let mut marked = "> \\\n[[code]]\n[[/code]]\n".to_owned();
+        join_continued_lines_wikidot(&mut marked);
+        assert_eq!(marked, "> [[code]]\n[[/code]]\n");
+
+        let mut iframe = "[[iframe https://example.com/a\\\nb\\\nc]]".to_owned();
+        wikidot_truncate_iframe_url_continuations(&mut iframe);
+        assert_eq!(iframe, "[[iframe https://example.com/a\\]]");
+    }
+}

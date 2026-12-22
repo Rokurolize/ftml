@@ -1486,6 +1486,119 @@ mod scored_deflist_tests {
     }
 
     #[test]
+    fn scored_wrap_skips_empty_paragraph_line() {
+        let mut elements = vec![
+            text!("[[li_]]"),
+            Element::LineBreak,
+            text!("[[li_]]"),
+            Element::LineBreak,
+            Element::LineBreak,
+            text!("[[/li]]"),
+        ];
+        wrap_wikidot_malformed_scored_items(&mut elements, false);
+        assert_eq!(elements.len(), 3);
+        assert!(matches!(elements[0], Element::Text(_)));
+        assert!(matches!(elements[1], Element::Container(_)));
+        assert!(matches!(&elements[2], Element::Text(t) if &**t == "[[/li]]"));
+    }
+
+    #[test]
+    fn reconcile_nested_scored_strips_literal_li_close() {
+        let mut elements = vec![Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                elements: vec![text!("a[[/li]]b")],
+                attributes: AttributeMap::new(),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }];
+        reconcile_wikidot_nested_scored_literal_li_close(&mut elements, false, "", false);
+        assert!(matches!(
+            &elements[0],
+            Element::List { items, .. }
+                if matches!(&items[0], ListItem::Elements { elements, .. }
+                    if matches!(&elements[..], [Element::Text(t)] if &**t == "ab"))
+        ));
+    }
+
+    #[test]
+    fn scored_blank_runs_split_and_drop_breaks() {
+        let source = "x\n\ny";
+        let b_tail = Element::Text(std::borrow::Cow::Borrowed(&source[3..4]));
+        let mut pending = vec![Element::LineBreak, b_tail.clone()];
+        wikidot_wrap_scored_blank_runs(source, &mut pending);
+        assert_eq!(pending, vec![b_tail]);
+
+        let source = "a\n\nb";
+        let a = Element::Text(std::borrow::Cow::Borrowed(&source[0..1]));
+        let b = Element::Text(std::borrow::Cow::Borrowed(&source[3..4]));
+        let mut pending = vec![a.clone(), Element::LineBreak, b.clone()];
+        wikidot_wrap_scored_blank_runs(source, &mut pending);
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[0], a);
+        assert!(matches!(
+            &pending[1],
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+                    && matches!(container.elements(), [el] if *el == b)
+        ));
+    }
+
+    #[test]
+    fn scored_close_space_blank_content_requires_following_content() {
+        assert!(!wikidot_after_scored_close_has_space_blank_content(" \n "));
+        assert!(wikidot_after_scored_close_has_space_blank_content(
+            " \n\ntext"
+        ));
+    }
+
+    #[test]
+    fn scored_trailing_unwrap_processes_partial_item_paragraph() {
+        use crate::parsing::parser::Parser;
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let source = "[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let mut items = vec![ListItem::Elements {
+            elements: vec![
+                text!("x"),
+                Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    vec![text!("tail")],
+                    AttributeMap::new(),
+                )),
+            ],
+            attributes: AttributeMap::new(),
+        }];
+        apply_wikidot_scored_trailing_unwrap(
+            &parser,
+            source.len(),
+            true,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            &mut items,
+            &[0],
+            &[],
+        );
+        assert!(matches!(
+            &items[0],
+            ListItem::Elements { elements, .. }
+                if matches!(elements.as_slice(), [Element::Text(_), Element::Text(_)])
+        ));
+    }
+
+    #[test]
     fn neutralize_unterminated_explicit_item_shapes() {
         let mut items = vec![
             ListItem::Elements {

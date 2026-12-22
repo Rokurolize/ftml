@@ -7243,3 +7243,454 @@ mod deflist_span_tests {
         assert!(matches!(tail[3], Element::LineBreak));
     }
 }
+
+#[cfg(test)]
+mod targeted_batch3d_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn legacy_settings() -> WikitextSettings {
+        WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+    }
+
+    fn token<'a>(
+        token: Token,
+        slice: &'a str,
+        start: usize,
+        end: usize,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token,
+            slice,
+            span: start..end,
+        }
+    }
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(crate::tree::Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn container(
+        ctype: ContainerType,
+        elements: Vec<Element<'static>>,
+    ) -> Element<'static> {
+        Element::Container(crate::tree::Container::new(
+            ctype,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn bullet_list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    #[test]
+    fn math_swallows_position_rejects_out_of_bounds_target() {
+        assert!(!wikidot_math_swallows_position("abc", 3));
+        assert!(!wikidot_math_swallows_position("abc", 10));
+        assert!(!wikidot_math_swallows_position("[[math]]x[[/math]]", 1));
+    }
+
+    #[test]
+    fn footnoteblock_head_end_rejects_truncated_token_lists() {
+        let tokens = [
+            token(Token::LeftBlock, "[[", 0, 2),
+            token(Token::Identifier, "footnoteblock", 2, 14),
+        ];
+        assert_eq!(footnoteblock_head_end(&tokens, 0), None);
+        assert_eq!(footnoteblock_head_end(&tokens, 5), None);
+        let tokens = [
+            token(Token::LeftBlock, "[[", 0, 2),
+            token(Token::Identifier, "other", 2, 7),
+        ];
+        assert_eq!(footnoteblock_head_end(&tokens, 0), None);
+    }
+
+    #[test]
+    fn single_bracket_url_footnoteblock_range_rejects_missing_closer() {
+        let base = crate::tokenize("[[footnoteblock");
+        let tokens = base.tokens();
+        let tokenization = base.with_tokens(tokens[..3].to_vec());
+        assert_eq!(single_bracket_url_footnoteblock_range(&tokenization), None);
+    }
+
+    #[test]
+    fn bracket_run_head_closes_with_right_block_edges() {
+        assert!(!bracket_run_head_closes_with_right_block(&[], 0));
+        let only_name = [token(Token::Identifier, "x", 0, 1)];
+        assert!(!bracket_run_head_closes_with_right_block(&only_name, 0));
+        let tokens = [
+            token(Token::Identifier, "x", 0, 1),
+            token(Token::Whitespace, " ", 1, 2),
+            token(Token::Identifier, "y", 2, 3),
+        ];
+        assert!(!bracket_run_head_closes_with_right_block(&tokens, 0));
+        let tokens = [
+            token(Token::Identifier, "ul", 0, 2),
+            token(Token::Other, "_", 2, 3),
+            token(Token::RightBlock, "]]", 3, 5),
+        ];
+        assert!(bracket_run_head_closes_with_right_block(&tokens, 0));
+    }
+
+    #[test]
+    fn bracket_run_iftags_closer_may_match_edges() {
+        let tokens = [
+            token(Token::LeftBlockEnd, "[[/", 0, 3),
+            token(Token::Whitespace, " ", 3, 4),
+        ];
+        assert!(bracket_run_iftags_closer_may_match(&tokens, "", 0));
+
+        let mut long = vec![token(Token::LeftBlockEnd, "[[/", 0, 3)];
+        for index in 0..70 {
+            long.push(token(Token::Identifier, "x", 4 + index, 5 + index));
+        }
+        assert!(bracket_run_iftags_closer_may_match(&long, "", 0));
+
+        let tokens = [
+            token(Token::LeftBlockEnd, "[[/", 0, 1),
+            token(Token::Identifier, "a", 1, 2),
+        ];
+        assert!(bracket_run_iftags_closer_may_match(&tokens, "é", 0));
+
+        let tokens = [
+            token(Token::LeftBlockEnd, "[[/", 0, 3),
+            token(Token::Identifier, "iftags", 3, 9),
+            token(Token::RightBlock, "]]", 9, 11),
+        ];
+        assert!(bracket_run_iftags_closer_may_match(
+            &tokens,
+            "[[/iftags]]",
+            0
+        ));
+    }
+
+    #[test]
+    fn bracket_run_residual_opener_may_form_handles_out_of_range() {
+        assert!(!bracket_run_residual_opener_may_form(
+            "x",
+            5,
+            Layout::Wikidot
+        ));
+        assert!(bracket_run_residual_opener_may_form(
+            "[[embedvideo]]]",
+            0,
+            Layout::Wikidot
+        ));
+        assert!(!bracket_run_residual_opener_may_form(
+            "[[embedvideo]]]",
+            0,
+            Layout::Wikijump
+        ));
+    }
+
+    #[test]
+    fn head_name_may_form_covers_scan_and_cache_edges() {
+        let layout = Layout::Wikidot;
+        let mut gate = BracketRunNameGate::default();
+        assert!(!gate.head_name_may_form(&[], "", 0, layout));
+
+        let ended = [token(Token::InputEnd, "", 0, 0)];
+        let mut gate = BracketRunNameGate::default();
+        assert!(!gate.head_name_may_form(&ended, "", 0, layout));
+
+        let tokens = [token(Token::Identifier, "x", 0, 1)];
+        let mut gate = BracketRunNameGate {
+            stretch: Some(BracketRunNameStretch {
+                head_index: 0,
+                terminator: 3,
+                window_end: 1,
+                skipped_comment: true,
+                first_letter: None,
+            }),
+        };
+        assert!(!gate.head_name_may_form(&tokens, "x", 0, layout));
+
+        let mut gate = BracketRunNameGate {
+            stretch: Some(BracketRunNameStretch {
+                head_index: 0,
+                terminator: 1,
+                window_end: 1,
+                skipped_comment: false,
+                first_letter: None,
+            }),
+        };
+        assert!(!gate.head_name_may_form(&tokens, "x", 0, layout));
+
+        let comment = [token(Token::LeftComment, "[!--", 0, 4)];
+        let mut gate = BracketRunNameGate::default();
+        assert!(!gate.head_name_may_form(&comment, "x", 0, layout));
+
+        let spaced = [
+            token(Token::Identifier, "x", 0, 1),
+            token(Token::Whitespace, " ", 5, 5),
+        ];
+        let mut gate = BracketRunNameGate::default();
+        assert!(gate.head_name_may_form(&spaced, "x", 0, layout));
+
+        let mut gate = BracketRunNameGate::default();
+        let mut many = Vec::with_capacity(16386);
+        for _ in 0..16386 {
+            many.push(token(Token::Identifier, "x", 0, 1));
+        }
+        assert!(gate.head_name_may_form(&many, "x", 0, layout));
+    }
+
+    #[test]
+    fn bracket_run_comment_end_handles_generated_and_input_end() {
+        let generated = [
+            token(Token::LeftComment, "[!--", 0, 4),
+            token(Token::GeneratedPageLink, "", 4, 4),
+        ];
+        assert_eq!(bracket_run_comment_end(&generated, "x", 0), None);
+        let ended = [
+            token(Token::LeftComment, "[!--", 0, 4),
+            token(Token::InputEnd, "", 4, 4),
+        ];
+        assert_eq!(bracket_run_comment_end(&ended, "x", 0), None);
+    }
+
+    #[test]
+    fn bracket_run_iftags_head_may_start_skips_spaces() {
+        let tokens = [token(Token::LeftBlock, "[[", 0, 0)];
+        assert!(bracket_run_iftags_head_may_start(&tokens, 0, "  iftags"));
+        assert!(!bracket_run_iftags_head_may_start(&tokens, 0, "  other"));
+    }
+
+    #[test]
+    fn bracket_run_parse_probes_report_step_errors() {
+        let page_info = PageInfo::dummy();
+        let settings = legacy_settings();
+        let base = crate::tokenize("");
+        let tokens = vec![token(Token::InputStart, "", 0, 0)];
+        let tokenization = base.with_tokens(tokens.clone());
+        assert!(!bracket_run_block_parses(
+            &tokens,
+            1,
+            &tokenization,
+            &page_info,
+            &settings
+        ));
+        assert!(!bracket_run_comment_head_resolves(
+            &tokens,
+            1,
+            &tokenization,
+            &page_info,
+            &settings
+        ));
+        assert!(!bracket_run_segment_prefix(
+            &tokens,
+            1,
+            &tokenization,
+            &page_info,
+            &settings,
+            ""
+        ));
+    }
+
+    #[test]
+    fn bracket_run_segment_prefix_builds_words_from_body_and_tail() {
+        let page_info = PageInfo {
+            tags: vec!["a".into()],
+            ..PageInfo::dummy()
+        };
+        let settings = legacy_settings();
+        let source = "[[iftags +a]]word[[/iftags]]]";
+        let tokenization = crate::tokenize(source);
+        let tokens = tokenization.tokens();
+        let index = tokens
+            .iter()
+            .position(|token| token.token == Token::LeftBlock)
+            .expect("iftags opener should exist");
+        assert!(bracket_run_segment_prefix(
+            tokens,
+            index,
+            &tokenization,
+            &page_info,
+            &settings,
+            source
+        ));
+
+        let source = "[[iftags +x]]word[[/iftags]]]";
+        let tokenization = crate::tokenize(source);
+        let tokens = tokenization.tokens();
+        let index = tokens
+            .iter()
+            .position(|token| token.token == Token::LeftBlock)
+            .expect("iftags opener should exist");
+        assert!(!bracket_run_segment_prefix(
+            tokens,
+            index,
+            &tokenization,
+            &page_info,
+            &settings,
+            source
+        ));
+    }
+
+    #[test]
+    fn div_footnote_first_footer_only_rejects_missing_parts() {
+        assert!(!wikidot_div_footnote_first_footer_only("[[div "));
+        assert!(!wikidot_div_footnote_first_footer_only(
+            "[[div class=\"x\"]] [[footnote]]body"
+        ));
+    }
+
+    #[test]
+    fn list_and_div_unwrap_helpers_cover_shape_branches() {
+        let mut items = vec![ListItem::SubList {
+            element: Box::new(bullet_list(vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![text!("x")],
+            }])),
+        }];
+        strip_wikidot_centered_list_item_close_breaks_in_items(&mut items);
+
+        let mut elements = vec![
+            paragraph(vec![Element::Text(Cow::Borrowed("[[div]]"))]),
+            bullet_list(Vec::new()),
+        ];
+        unwrap_wikidot_literal_div_lead_before_eof_list(
+            &mut elements,
+            "[[div]][[ul]]\n[[/ul]]",
+        );
+        assert_eq!(elements[0], Element::Text(Cow::Borrowed("[[div]]")));
+
+        let mut elements = vec![paragraph(vec![Element::Text(Cow::Borrowed("x"))])];
+        unwrap_wikidot_bare_div_definition_paragraph(&mut elements, "[[div]]x\n: y");
+        assert_eq!(elements, vec![Element::Text(Cow::Borrowed("x"))]);
+
+        let mut elements = vec![Element::Text(Cow::Borrowed("x"))];
+        unwrap_wikidot_bare_div_definition_paragraph(&mut elements, "[[div]]x\n: y");
+        assert_eq!(elements, vec![Element::Text(Cow::Borrowed("x"))]);
+    }
+
+    #[test]
+    fn residual_replacement_and_restoration_cover_nested_containers() {
+        let mut direct = vec![paragraph(vec![
+            Element::Text(Cow::Borrowed(">")),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(">")),
+        ])];
+        assert!(replace_wikidot_close_residual_text(&mut direct, "x"));
+        assert!(matches!(
+            &direct[0],
+            Element::Container(container)
+                if container.elements().last()
+                    == Some(&Element::Text(Cow::Borrowed("x")))
+        ));
+
+        let mut nested = vec![container(
+            ContainerType::Div,
+            vec![paragraph(vec![
+                Element::Text(Cow::Borrowed(">")),
+                Element::LineBreak,
+                Element::Text(Cow::Borrowed(">")),
+            ])],
+        )];
+        assert!(replace_wikidot_close_residual_text(&mut nested, "x"));
+
+        let mut plain = vec![Element::Text(Cow::Borrowed("x"))];
+        assert!(!replace_wikidot_close_residual_text(&mut plain, "x"));
+
+        let mut quoted = vec![container(
+            ContainerType::Blockquote,
+            vec![
+                Element::Text(Cow::Borrowed(">")),
+                container(
+                    ContainerType::Div,
+                    vec![paragraph(vec![
+                        Element::Text(Cow::Borrowed(">")),
+                        Element::LineBreak,
+                        Element::Text(Cow::Borrowed(">")),
+                    ])],
+                ),
+            ],
+        )];
+        assert!(restore_wikidot_quoted_div_residuals_in_elements(
+            &mut quoted,
+            "x"
+        ));
+
+        let mut nested_quote = vec![container(
+            ContainerType::Div,
+            vec![container(
+                ContainerType::Blockquote,
+                vec![
+                    Element::Text(Cow::Borrowed(">")),
+                    container(
+                        ContainerType::Div,
+                        vec![paragraph(vec![
+                            Element::Text(Cow::Borrowed(">")),
+                            Element::LineBreak,
+                            Element::Text(Cow::Borrowed(">")),
+                        ])],
+                    ),
+                ],
+            )],
+        )];
+        assert!(restore_wikidot_quoted_div_residuals_in_elements(
+            &mut nested_quote,
+            "x"
+        ));
+
+        let mut plain = vec![Element::Text(Cow::Borrowed("x"))];
+        assert!(!restore_wikidot_quoted_div_residuals_in_elements(
+            &mut plain, "x"
+        ));
+    }
+
+    #[test]
+    fn strip_typography_boundaries_descends_sublists() {
+        let inner = bullet_list(vec![ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements: vec![text!("x")],
+        }]);
+        let mut elements = vec![bullet_list(vec![ListItem::SubList {
+            element: Box::new(inner),
+        }])];
+        strip_typography_boundaries(&mut elements);
+        assert_eq!(elements.len(), 1);
+    }
+
+    #[test]
+    fn repair_bracket_run_tokenization_splits_fused_space_open() {
+        let page_info = PageInfo::dummy();
+        let settings = legacy_settings();
+        let source = "[[span ]]]";
+        let base = crate::tokenize(source);
+        let tokens = vec![
+            token(Token::InputStart, "", 0, 0),
+            token(Token::LeftBlock, "[[", 0, 2),
+            token(Token::Identifier, "span", 2, 6),
+            token(Token::Whitespace, " ", 6, 7),
+            token(Token::RightBlock, "]]", 7, 9),
+            token(Token::Other, "]", 9, 10),
+            token(Token::InputEnd, "", 10, 10),
+        ];
+        let tokenization = base.with_tokens(tokens);
+        let repaired =
+            repair_bracket_run_tokenization(&tokenization, &page_info, &settings)
+                .expect("fused space opener should be repaired");
+        assert!(
+            repaired
+                .tokens()
+                .iter()
+                .any(|token| token.token == Token::RightLink)
+        );
+    }
+}

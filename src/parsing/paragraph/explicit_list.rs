@@ -1184,4 +1184,104 @@ mod tests {
         // A source with no block head at all is rejected.
         assert!(!wikidot_scored_explicit_list_has_horizontal_rule("----"));
     }
+
+    fn wikidot_parser<'r, 't>(
+        tokenization: &'r crate::tokenizer::Tokenization<'t>,
+        page_info: &'r crate::data::PageInfo<'t>,
+        settings: &'r crate::settings::WikitextSettings,
+    ) -> Parser<'r, 't> {
+        Parser::new(tokenization, page_info, settings)
+    }
+
+    #[test]
+    fn swallowed_list_close_mismatched_source_clears_state() {
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let tokenization = crate::tokenize("abc");
+        let mut parser = wikidot_parser(&tokenization, &page_info, &settings);
+        set_wikidot_pipe_swallowed_list_close(&parser, 999, 0, 0);
+        assert!(!consume_wikidot_pipe_swallowed_list_close(&mut parser).unwrap());
+        assert!(!consume_wikidot_pipe_swallowed_list_close(&mut parser).unwrap());
+    }
+
+    #[test]
+    fn boundary_heuristics_reject_out_of_range_and_blank_consumed_spans() {
+        assert!(wikidot_unscored_explicit_list_has_internal_blank_at_eof(
+            "a\n\n[[ul]]\nb\n\n",
+            0,
+            11,
+        ));
+        assert!(!wikidot_unscored_explicit_list_bare_lead_at_boundary(
+            "x", 10, 10
+        ));
+        assert!(!wikidot_unscored_explicit_list_bare_lead_at_boundary(
+            "x\nab\n\ncd\n",
+            2,
+            7,
+        ));
+    }
+
+    #[test]
+    fn note_head_and_span_end_helpers_reject_malformed_inputs() {
+        assert!(!wikidot_note_head_eaten_by_scored_anchor("abc", 10));
+        assert!(!wikidot_note_head_eaten_by_scored_anchor("[[note", 0));
+        assert!(!wikidot_note_head_eaten_by_scored_anchor("[[div]]\n", 0));
+        assert!(wikidot_scored_explicit_list_span_end("[[ul_x").is_none());
+        let list = "[[ul_]]\n[[/ul]]";
+        assert_eq!(
+            wikidot_scored_explicit_list_span_end(list),
+            Some(list.len()),
+        );
+    }
+
+    #[test]
+    fn trailing_prose_and_anchor_tail_helpers_cover_heading_and_same_line_tails() {
+        assert!(!wikidot_scored_explicit_list_has_trailing_prose(
+            "abc", 10, 10
+        ));
+        let heading_follow = "lead\n[[ul_]]\n+ item";
+        assert!(!wikidot_scored_explicit_list_has_trailing_prose(
+            heading_follow,
+            5,
+            12,
+        ));
+        assert!(wikidot_after_scored_anchor_has_trailing_text(
+            "[[a_]]x[[/a]] tail"
+        ));
+    }
+
+    #[test]
+    fn demoted_div_rejects_out_of_range_span_and_anchor_wrapper_reports_unscored() {
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let tokenization = crate::tokenize("abc");
+        let mut tokens = tokenization.tokens().to_vec();
+        tokens[0].span = 9..9;
+        let custom = tokenization.with_tokens(tokens);
+        let parser = wikidot_parser(&custom, &page_info, &settings);
+        assert!(!wikidot_continued_div_is_demoted(&parser));
+
+        let text = "[[a]]\n[[ul_]]\n[[/ul]]\n[[/a]]";
+        let rule_start = text.find("[[ul_]]").unwrap();
+        let after_start = text.find("\n[[/a]]").unwrap();
+        assert!(wikidot_scored_explicit_list_should_suppress_pre_dissolve(
+            text,
+            rule_start,
+            after_start,
+        ));
+    }
+
+    #[test]
+    fn internal_blank_detection_rejects_missing_close_and_sees_blank_after_content() {
+        assert!(!wikidot_scored_explicit_list_has_internal_blank("no close"));
+        assert!(wikidot_scored_explicit_list_has_internal_blank(
+            "[[ul_]]\na\n\nb\n[[/ul]]"
+        ));
+    }
 }

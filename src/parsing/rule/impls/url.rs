@@ -2184,3 +2184,186 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::delayed::{GeneratedInput, GeneratedKind, InputSegment, SlotId};
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn strict_url_helpers_cover_generated_comments_and_delimiters() {
+        assert!(!strict_url_token_continues(">@", 0..2, Some('>')));
+        assert!(!strict_url_token_continues("@@", 0..2, Some('@')));
+        assert!(strict_url_token_continues("abc", 0..3, None));
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "x";
+        let inputs = [InputSegment::generated(GeneratedInput {
+            source_range: 0..0,
+            id: SlotId::new(1),
+            kind: GeneratedKind::TagLinks,
+            occurrence: 0,
+        })];
+        let tokenization = crate::tokenizer::tokenize_delayed_segments(source, &inputs);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(strict_url_past_comments(&parser, source, 0, 0).is_none());
+
+        let source = "http://x[!--";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Url, &source[0..8], 0..8),
+            token(Token::LeftComment, &source[8..12], 8..12),
+            token(Token::InputEnd, "", 12..12),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(strict_url_past_comments(&parser, source, 0, 8).is_none());
+
+        assert!(wikidot_url_has_host("mailto:a@example.com"));
+        assert!(!wikidot_url_has_host("mailto:"));
+        assert!(wikidot_url_has_host("https://example.com"));
+    }
+
+    #[test]
+    fn wikidot_scheme_helpers_cover_glued_and_wrapper_branches() {
+        assert_eq!(glued_scheme_url_start("1http:/x", 0, 5), None);
+        assert_eq!(glued_scheme_url_start("1http://x", 0, 5), Some(1));
+
+        let page_info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let native = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization = crate::tokenize("foo");
+        let mut native_parser = Parser::new(&tokenization, &page_info, &native);
+        native_parser.step().unwrap();
+        assert!(wikidot_scheme_url(&mut native_parser).is_err());
+        let mut legacy_parser = Parser::new(&tokenization, &page_info, &legacy);
+        legacy_parser.step().unwrap();
+        assert!(wikidot_scheme_url(&mut legacy_parser).is_err());
+
+        let source = "x";
+        let tokenization = crate::tokenize(source);
+        let custom =
+            tokenization.with_tokens(vec![token(Token::GeneratedPageLink, "x", 0..1)]);
+        let mut parser = Parser::new(&custom, &page_info, &legacy);
+        assert!(
+            wikidot_url_elements_rest(&mut parser, source, 0, 0, 1, false, Vec::new())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn wikidot_url_elements_handle_code_tokens_and_rawold_stops() {
+        let page_info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "a*http://x/``a``.";
+        let end = source.len();
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::UrlStar, &source[1..end], 1..end),
+            token(Token::InputEnd, &source[end..end], end..end),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &legacy);
+        let elements = wikidot_url_elements(&mut parser)
+            .expect("url with embedded code token should consume");
+        assert!(matches!(elements, Elements::Multiple(list) if list.len() >= 3));
+
+        let source = "``a``";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Other, "`", 0..1),
+            token(Token::InputEnd, "", 5..5),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &legacy);
+        let elements =
+            wikidot_url_elements_rest(&mut parser, source, 0, 0, 0, true, Vec::new())
+                .expect("starred rawold stop should return literal text");
+        assert_eq!(elements, Elements::Single(text!("*")));
+    }
+
+    #[test]
+    fn wikidot_url_strips_bibliography_markers_before_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "http://example.com/a...[[/bibliography]]";
+        let url_end = source.find("[[/bibliography]]").unwrap();
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(
+                Token::LeftBlockEnd,
+                &source[url_end..],
+                url_end..source.len(),
+            ),
+            token(Token::InputEnd, "", source.len()..source.len()),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        parser.enter_wikidot_bibliography_body();
+        let elements = wikidot_url_elements_rest(
+            &mut parser,
+            source,
+            0,
+            0,
+            url_end,
+            false,
+            Vec::new(),
+        )
+        .expect("bibliography URL should consume");
+        assert!(matches!(
+            elements,
+            Elements::Multiple(ref list)
+                if matches!(list.first(), Some(Element::Link { .. }))
+        ));
+    }
+
+    #[test]
+    fn wikidot_url_helpers_cover_guards_and_terminal_control_restoration() {
+        assert!(!wikidot_closed_wikilink_at("abc", 0));
+        assert!(!wikidot_closed_wikilink_at("[[[]]", 0));
+        assert!(wikidot_closed_wikilink_at("[[[x]]]", 0));
+
+        assert_eq!(
+            url_with_leading_host_control(cow!("abc\u{0001}")),
+            cow!("abc"),
+        );
+        assert_eq!(
+            url_with_leading_host_control(cow!("http://\u{0001}x")),
+            cow!("http://\u{0001}x"),
+        );
+
+        assert!(!wikidot_bibcite_starts_here("((bibcite", 0));
+        assert!(!wikidot_bibcite_starts_here("((bibcitex))", 0));
+        assert!(wikidot_bibcite_starts_here("((bibcite x))", 0));
+        assert!(!wikidot_bibcite_starts_here("plain", 0));
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        assert!(!wikidot_pipe_precedes_raw(&mut parser));
+
+        let source = "x";
+        let tokenization = crate::tokenize(source);
+        let custom =
+            tokenization.with_tokens(vec![token(Token::LeftBlockEnd, "x", 0..1)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!wikidot_wrapper_final_body_close(&parser, source, 0));
+        assert!(!wikidot_literal_scored_closer_at(&parser, source, 0));
+    }
+}

@@ -2030,3 +2030,270 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_parser_function_edge_tests {
+    use super::*;
+
+    #[test]
+    fn budgets_and_delimiter_index_cover_exhaustion_and_overflow() {
+        let mut scan = ConditionalScanBudget { remaining: 0 };
+        assert!(!scan.take());
+        let mut candidate = CandidateBudget { remaining: 0 };
+        assert!(!candidate.take());
+
+        let overflow = "[[".repeat(MAX_UNMATCHED_DELIMITERS + 1);
+        let literal = LiteralRegionIndex::for_parser_functions(&overflow);
+        let delimiter = WikidotDelimiterIndex::new(&overflow, &literal);
+        assert!(!delimiter.is_unmatched_opener(0));
+
+        let source = "[[a]] [[b";
+        let literal = LiteralRegionIndex::for_parser_functions(source);
+        let delimiter = WikidotDelimiterIndex::new(source, &literal);
+        assert!(delimiter.is_unmatched_opener(6));
+    }
+
+    #[test]
+    fn post_comment_pass_resolves_expressions() {
+        let source = "[[#expr 1+1]]";
+        let mut budget = CandidateBudget::default();
+        let mut scan = ConditionalScanBudget::new(source.len());
+        let resolved = resolve_function_pass(
+            source,
+            WikidotParserFunctionOptions::default(),
+            true,
+            false,
+            false,
+            &mut budget,
+            &mut scan,
+        );
+        assert_eq!(resolved, "2");
+    }
+
+    #[test]
+    fn conditional_resolution_reports_exhausted_scan_branches() {
+        let options = WikidotParserFunctionOptions::default();
+        let source = "[[#if 1 | x | y]]";
+        let body_start = "[[#if ".len();
+        let close = source.find("]]").unwrap();
+        let literal = LiteralRegionIndex::for_parser_functions(source);
+        let delimiter = WikidotDelimiterIndex::new(source, &literal);
+        let candidate = ParserFunctionCandidate {
+            body_start,
+            kind: ParserFunctionKind::If,
+        };
+        let mut scan = ConditionalScanBudget {
+            remaining: close - body_start + 1,
+        };
+        let result = resolve_conditional_candidate(
+            source, candidate, options, '\u{fffd}', &literal, &delimiter, &mut scan,
+        );
+        assert!(matches!(result, ScanResult::Exhausted));
+
+        let crossing = "[[#if 1 | [[a href=\"/x\" | y]] | z]]";
+        let close = crossing.find("]]").unwrap();
+        let literal = LiteralRegionIndex::for_parser_functions(crossing);
+        let delimiter = WikidotDelimiterIndex::new(crossing, &literal);
+        let candidate = ParserFunctionCandidate {
+            body_start,
+            kind: ParserFunctionKind::If,
+        };
+        let mut scan = ConditionalScanBudget {
+            remaining: close - body_start + 1,
+        };
+        let result = resolve_conditional_candidate(
+            crossing, candidate, options, '\u{fffd}', &literal, &delimiter, &mut scan,
+        );
+        assert!(matches!(result, ScanResult::Exhausted));
+    }
+
+    #[test]
+    fn ifexpr_invalid_condition_returns_not_found() {
+        let source = "[[#ifexpr () 1 | yes | no]]";
+        let literal = LiteralRegionIndex::for_parser_functions(source);
+        let delimiter = WikidotDelimiterIndex::new(source, &literal);
+        let candidate = ParserFunctionCandidate {
+            body_start: "[[#ifexpr ".len(),
+            kind: ParserFunctionKind::IfExpr,
+        };
+        let mut scan = ConditionalScanBudget::new(source.len());
+        let result = resolve_conditional_candidate(
+            source,
+            candidate,
+            WikidotParserFunctionOptions::default(),
+            '\u{fffd}',
+            &literal,
+            &delimiter,
+            &mut scan,
+        );
+        assert!(matches!(result, ScanResult::NotFound));
+    }
+
+    #[test]
+    fn residual_recovery_and_syntax_helpers_cover_rejections() {
+        let literal = LiteralRegionIndex::for_parser_functions("]]");
+        let mut scan = ConditionalScanBudget::new(8);
+        assert_eq!(
+            recover_branch_residual("]]", 0, "[[#expr a@]]", &literal, &mut scan),
+            None,
+        );
+        let mut scan = ConditionalScanBudget::new(8);
+        assert_eq!(
+            recover_branch_residual("a@]]", 0, "[[#expr 1", &literal, &mut scan),
+            None,
+        );
+        assert_eq!(find_syntax_error_offset("abc", ""), None);
+        assert_eq!(find_syntax_error_offset("abc", "bc"), Some(1));
+        assert_eq!(find_syntax_error_offset("xbc y", "bc"), Some(1));
+    }
+
+    #[test]
+    fn helper_scans_return_exhausted_when_budget_is_zero() {
+        let literal = LiteralRegionIndex::default();
+        let delimiter = WikidotDelimiterIndex::new("", &literal);
+        let candidate = ParserFunctionCandidate {
+            body_start: 0,
+            kind: ParserFunctionKind::Expr,
+        };
+        let mut scan = ConditionalScanBudget { remaining: 0 };
+        assert!(matches!(
+            find_flat_conditional_parts("[[#if 1 | x | y]]", 6, &literal, &mut scan),
+            ScanResult::Exhausted,
+        ));
+        let mut scan = ConditionalScanBudget { remaining: 0 };
+        assert!(matches!(
+            contains_wikidot_double_bracket_link("[[a]]", 0, 3, &mut scan),
+            ScanResult::Exhausted,
+        ));
+        let mut scan = ConditionalScanBudget { remaining: 0 };
+        assert!(matches!(
+            resolve_expression_candidate(
+                "[[#expr 1]]",
+                candidate,
+                WikidotParserFunctionOptions::default(),
+                '\u{fffd}',
+                &literal,
+                &mut scan,
+            ),
+            ScanResult::Exhausted,
+        ));
+        let mut scan = ConditionalScanBudget { remaining: 0 };
+        assert!(matches!(
+            resolve_empty_candidate("abc]]", candidate, &literal, &mut scan),
+            ScanResult::Exhausted,
+        ));
+        let mut scan = ConditionalScanBudget { remaining: 0 };
+        assert!(matches!(
+            resolve_single_bracket_candidate("abc", candidate, &literal, &mut scan),
+            ScanResult::Exhausted,
+        ));
+        let mut scan = ConditionalScanBudget { remaining: 0 };
+        assert!(matches!(
+            find_closer("]]", 0, &literal, &mut scan),
+            ScanResult::Exhausted,
+        ));
+        let mut scan = ConditionalScanBudget { remaining: 0 };
+        assert!(matches!(
+            find_bytes("abc", 0, b"b", &mut scan),
+            ScanResult::Exhausted,
+        ));
+        let mut scan = ConditionalScanBudget { remaining: 0 };
+        assert!(matches!(
+            find_conditional_parts_indexed("abc", 0, &literal, &delimiter, &mut scan),
+            ConditionalSearch::Exhausted,
+        ));
+    }
+
+    #[test]
+    fn indexed_conditional_scan_covers_literal_skips_and_double_pipes() {
+        let literal_source = "@@abc@@";
+        let literal = LiteralRegionIndex::for_parser_functions(literal_source);
+        let delimiter = WikidotDelimiterIndex::new(literal_source, &literal);
+        let mut scan = ConditionalScanBudget::new(literal_source.len() * 32);
+        let result = find_conditional_parts_indexed(
+            literal_source,
+            1,
+            &literal,
+            &delimiter,
+            &mut scan,
+        );
+        assert!(matches!(result, ConditionalSearch::NotFound));
+
+        let source = "[[#if 1 | [[x]] | y]]";
+        let literal = LiteralRegionIndex::for_parser_functions(source);
+        let delimiter = WikidotDelimiterIndex::new(source, &literal);
+        let mut scan = ConditionalScanBudget::new(source.len() * 32);
+        let result = find_conditional_parts_indexed(
+            source,
+            "[[#if ".len(),
+            &literal,
+            &delimiter,
+            &mut scan,
+        );
+        assert!(matches!(result, ConditionalSearch::Found(_)));
+
+        let no_separator = "[[#if 1]]";
+        let literal = LiteralRegionIndex::for_parser_functions(no_separator);
+        let delimiter = WikidotDelimiterIndex::new(no_separator, &literal);
+        let mut scan = ConditionalScanBudget::new(no_separator.len() * 32);
+        let result = find_conditional_parts_indexed(
+            no_separator,
+            "[[#if ".len(),
+            &literal,
+            &delimiter,
+            &mut scan,
+        );
+        assert!(matches!(result, ConditionalSearch::NotFound));
+
+        let pipes = "[[#ifexpr 1 | x || y | z]]";
+        let literal = LiteralRegionIndex::for_parser_functions(pipes);
+        let delimiter = WikidotDelimiterIndex::new(pipes, &literal);
+        let mut scan = ConditionalScanBudget::new(pipes.len() * 32);
+        let result = find_conditional_parts_indexed(
+            pipes,
+            "[[#ifexpr ".len(),
+            &literal,
+            &delimiter,
+            &mut scan,
+        );
+        assert!(matches!(result, ConditionalSearch::Found(_)));
+
+        for suffix in [" ||", "x"] {
+            let confirmed = format!(
+                "[[#ifexpr 0 | [[a href=\"/x\" | hidden ]][[#if 1 | adjacent | no]]{suffix}"
+            );
+            let literal = LiteralRegionIndex::for_parser_functions(&confirmed);
+            let delimiter = WikidotDelimiterIndex::new(&confirmed, &literal);
+            let mut scan = ConditionalScanBudget::new(confirmed.len() * 32);
+            let result = find_conditional_parts_indexed(
+                &confirmed,
+                "[[#ifexpr ".len(),
+                &literal,
+                &delimiter,
+                &mut scan,
+            );
+            assert!(matches!(result, ConditionalSearch::CrossingLink(_)));
+        }
+    }
+
+    #[test]
+    fn synthesized_guard_helpers_cover_split_blocks_and_raw_seams() {
+        let mut code = "de".to_owned();
+        guard_synthesized_block_openers("[[co", &mut code, "]]");
+        assert_eq!(code, "@@@@de");
+        let mut module = "le ".to_owned();
+        guard_synthesized_block_openers("[[modu", &mut module, "x]]");
+        assert_eq!(module, "@@@@le ");
+        let mut untouched = "x".to_owned();
+        guard_synthesized_block_openers("abc", &mut untouched, "]]");
+        assert_eq!(untouched, "x");
+
+        let literal = LiteralRegionIndex::default();
+        let mut empty = String::new();
+        guard_synthesized_raw_seams("@", &mut empty, "@", 1, &literal);
+        assert_eq!(empty, "{{}}");
+        let mut raw = "@x".to_owned();
+        guard_synthesized_raw_seams("@", &mut raw, "", 1, &literal);
+        assert_eq!(raw, "{{}}@x");
+    }
+}

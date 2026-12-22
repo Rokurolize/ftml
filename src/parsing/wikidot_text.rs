@@ -72,5 +72,15 @@ mod tests {
     fn legacy_text_helpers_preserve_nbsp_and_delete_discarded_c0() {
         assert_eq!(trim_wikidot_ascii(" \t\u{a0}x\u{a0}\t "), "\u{a0}x\u{a0}");
         assert_eq!(discard_wikidot_controls(Cow::Borrowed("A\0\u{b}B")), "AB");
+        assert_eq!(trim_cow(Cow::Owned(" x ".to_owned())), "x");
+        assert_eq!(trim_cow(Cow::Borrowed(" x ")), "x");
+        assert_eq!(trim_wikidot_ascii_cow(Cow::Owned(" x ".to_owned())), "x");
+        assert_eq!(trim_wikidot_ascii_cow(Cow::Borrowed(" x ")), "x");
+        assert_eq!(
+            trim_wikidot_ascii_end_cow(Cow::Owned("x \t".to_owned())),
+            "x"
+        );
+        assert_eq!(trim_wikidot_ascii_end_cow(Cow::Owned("x".to_owned())), "x");
+        assert_eq!(trim_wikidot_ascii_end_cow(Cow::Borrowed("x ")), "x");
     }
 }

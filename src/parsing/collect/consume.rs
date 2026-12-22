@@ -572,3 +572,84 @@ mod tests {
         assert!(paragraph_safe);
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::parsing::rule::impls::{RULE_BOLD, RULE_TEXT};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn triple_run_preamble_merges_into_existing_text_and_starts_new_text() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization = crate::tokenize("x*");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("identifier should follow input start");
+        let close = ParseCondition::TripleRunClose {
+            token: Token::BulletItem,
+            open_end: 1,
+            run_start: 1,
+            close_byte: 2,
+        };
+        let error = collect_consume_keep(&mut parser, RULE_TEXT, &[close], &[], None)
+            .expect_err("collection should end at input end");
+        assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
+
+        let tokenization = crate::tokenize("*");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser
+            .step()
+            .expect("bullet token should follow input start");
+        let close = ParseCondition::TripleRunClose {
+            token: Token::BulletItem,
+            open_end: 0,
+            run_start: 0,
+            close_byte: 1,
+        };
+        let error = collect_consume_keep(&mut parser, RULE_TEXT, &[close], &[], None)
+            .expect_err("collection should end at input end");
+        assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
+    }
+
+    #[test]
+    fn split_collect_uses_inert_block_head_and_tracks_comment_line() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization = crate::tokenize("[[div]]x");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser
+            .step()
+            .expect("block opener should follow input start");
+        let error = collect_consume_keep_split(&mut parser, RULE_BOLD, &[], &[], None)
+            .err()
+            .expect("collection should reach input end");
+        assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
+
+        let tokenization = crate::tokenize("[!--c--]\n\nx");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("comment should follow input start");
+        let error = collect_consume_keep_split(&mut parser, RULE_BOLD, &[], &[], None)
+            .err()
+            .expect("collection should reach input end");
+        assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
+    }
+
+    #[test]
+    fn elements_into_vec_handles_none() {
+        assert!(elements_into_vec(Elements::None).is_empty());
+        assert_eq!(
+            elements_into_vec(Elements::Single(text!("a"))),
+            vec![text!("a")]
+        );
+        assert_eq!(
+            elements_into_vec(Elements::Multiple(vec![text!("a"), text!("b")])),
+            vec![text!("a"), text!("b")]
+        );
+    }
+}

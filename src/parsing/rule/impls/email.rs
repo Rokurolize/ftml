@@ -32,3 +32,29 @@ fn try_consume_fn<'r, 't>(
     debug!("Consuming token as an email");
     ok!(Element::Email(cow!(parser.current().slice)))
 }
+
+#[cfg(test)]
+mod targeted_email_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn email_rule_consumes_email_token() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("abc@example.com");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("email token");
+        parser.set_rule(RULE_EMAIL);
+        let elements = RULE_EMAIL
+            .try_consume(&mut parser)
+            .expect("email rule should consume")
+            .item;
+        assert_eq!(
+            elements,
+            Elements::Single(Element::Email(cow!("abc@example.com")))
+        );
+    }
+}

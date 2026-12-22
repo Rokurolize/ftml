@@ -251,3 +251,90 @@ mod targeted_toc_tests {
         assert!(debug.contains("new-nested"), "{debug}");
     }
 }
+
+#[cfg(test)]
+mod targeted_toc_branch_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, Container, Element, Heading, HeadingLevel, LinkLabel, LinkLocation,
+        LinkType, ListItem, ListType,
+    };
+
+    fn heading(has_toc: bool, elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Header(Heading {
+                level: HeadingLevel::One,
+                has_toc,
+            }),
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    #[test]
+    fn toc_visitors_cover_non_delayed_headings_and_missing_footnotes() {
+        let plain = heading(true, vec![Element::Text(Cow::Borrowed("plain"))]);
+        let mut visited = 0usize;
+        visit_headings(&[plain], &[], &mut |_| visited += 1);
+        assert_eq!(visited, 1);
+        let tree = SyntaxTree {
+            elements: vec![Element::Footnote(1.into())],
+            footnotes: Vec::new(),
+            ..SyntaxTree::default()
+        };
+        assert!(entry_indices(&tree).is_empty());
+
+        let delayed_heading =
+            heading(true, vec![Element::Text(Cow::Borrowed("delayed"))]);
+        let plain_heading = heading(true, vec![Element::Text(Cow::Borrowed("p"))]);
+        let toc_item = ListItem::Elements {
+            elements: vec![
+                Element::Text(Cow::Borrowed("x")),
+                Element::Link {
+                    ltype: LinkType::TableOfContents,
+                    link: LinkLocation::Url(Cow::Borrowed("#toc")),
+                    label: LinkLabel::Text(Cow::Borrowed("old")),
+                    target: None,
+                },
+            ],
+            attributes: AttributeMap::new(),
+        };
+        let mut tree = SyntaxTree {
+            elements: vec![plain_heading, delayed_heading],
+            table_of_contents: vec![Element::List {
+                ltype: ListType::Bullet,
+                items: vec![
+                    toc_item,
+                    ListItem::Elements {
+                        elements: vec![Element::Link {
+                            ltype: LinkType::TableOfContents,
+                            link: LinkLocation::Url(Cow::Borrowed("#toc")),
+                            label: LinkLabel::Text(Cow::Borrowed("old2")),
+                            target: None,
+                        }],
+                        attributes: AttributeMap::new(),
+                    },
+                ],
+                attributes: AttributeMap::new(),
+                wikidot_explicit_block: false,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            }],
+            ..SyntaxTree::default()
+        };
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        bind_labels(
+            &mut tree,
+            &[1],
+            &page_info,
+            &settings,
+            &crate::render::SHARED_HANDLE,
+        );
+        let debug = format!("{:?}", tree.table_of_contents);
+        assert!(debug.contains("delayed"), "{debug}");
+    }
+}

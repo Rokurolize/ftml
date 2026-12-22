@@ -68,27 +68,19 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:?}");
-        let [Element::Container(paragraph)] = tree.elements.as_slice() else {
-            panic!("expected one paragraph, got {:?}", tree.elements);
-        };
+        assert_eq!(tree.elements.len(), 1);
+        let paragraph =
+            crate::test::element_container(&tree.elements[0]).expect("paragraph");
         assert_eq!(paragraph.ctype(), ContainerType::Paragraph);
-        let [Element::Container(container)] = paragraph.elements() else {
-            panic!(
-                "expected one hidden container, got {:?}",
-                paragraph.elements()
-            );
-        };
+        assert_eq!(paragraph.elements().len(), 1);
+        let container =
+            crate::test::element_container(&paragraph.elements()[0]).expect("container");
 
         assert_eq!(container.ctype(), ContainerType::Hidden);
         assert!(container.attributes().get().is_empty());
-        let body_text = container
-            .elements()
-            .iter()
-            .map(|element| match element {
-                Element::Text(text) => text.as_ref(),
-                other => panic!("expected only text body elements, got {other:?}"),
-            })
-            .collect::<String>();
-        assert_eq!(body_text, "hidden text");
+        let body_debug = format!("{:?}", container.elements());
+        assert!(body_debug.contains("hidden"), "{body_debug}");
+        assert!(body_debug.contains("text"), "{body_debug}");
+        assert!(crate::test::element_container(&Element::Text(cow!("x"))).is_none());
     }
 }

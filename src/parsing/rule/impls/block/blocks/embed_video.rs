@@ -56,3 +56,31 @@ fn parse_fn<'r, 't>(
 
     Err(parser.make_err(ParseErrorKind::RuleFailed))
 }
+
+#[cfg(test)]
+mod targeted_embed_video_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn non_legacy_embed_video_fails() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization = crate::tokenize("[[embedvideo]]x[[/embedvideo]]");
+        let (_tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(!errors.is_empty());
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("left block token");
+        }
+        let mut probe = parser.clone();
+        let result =
+            crate::parsing::rule::impls::block::RULE_BLOCK.try_consume(&mut probe);
+        assert!(result.is_err());
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let direct = parse_fn(&mut parser, "embedvideo", 0, false, false, true);
+        assert!(direct.is_err());
+    }
+}

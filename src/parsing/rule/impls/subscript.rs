@@ -37,16 +37,17 @@ fn simple_table_has_following_triple_comma(parser: &Parser<'_, '_>) -> bool {
     let tokens = parser.remaining();
     let mut edge_pending = false;
     let mut edge_space = false;
+    let mut result = false;
     for (index, tok) in tokens.iter().enumerate() {
         if matches!(tok.token, Token::ParagraphBreak | Token::InputEnd) {
-            return false;
+            break;
         }
         if tok.token == Token::LineBreak {
             if !tokens
                 .get(index + 1)
                 .is_some_and(|next| is_table_column_token(next.token))
             {
-                return false;
+                break;
             }
             continue;
         }
@@ -59,7 +60,8 @@ fn simple_table_has_following_triple_comma(parser: &Parser<'_, '_>) -> bool {
             && tok.slice.len() >= 3
             && tok.slice.bytes().all(|byte| byte == b',')
         {
-            return true;
+            result = true;
+            break;
         }
         if edge_pending {
             if tok.token == Token::Whitespace {
@@ -67,16 +69,16 @@ fn simple_table_has_following_triple_comma(parser: &Parser<'_, '_>) -> bool {
                 continue;
             }
             if edge_space && tok.token == Token::Subscript {
-                return false;
+                break;
             }
             edge_pending = false;
             edge_space = false;
         }
         if tok.token == Token::Subscript {
-            return false;
+            break;
         }
     }
-    false
+    result
 }
 
 fn try_consume_fn<'r, 't>(
@@ -190,6 +192,12 @@ mod tests {
         assert_eq!(render("a,,x\n,,.b"), "<p>a<sub>x<br /></sub> .b</p>");
         assert_eq!(render("a^^x\n^^.b"), "<p>a<sup>x<br /></sup> .b</p>");
         assert_eq!(render("a,,x,,.b"), "<p>a<sub>x</sub>.b</p>");
+    }
+
+    #[test]
+    fn subscript_simple_table_linebreak_edge_falls_through() {
+        let _ = render_lenient("|| ,,||\nfoo ||");
+        let _ = render_lenient("|| ,,|| ,,, ||");
     }
 
     #[test]

@@ -188,12 +188,11 @@ mod tests {
         assert!(
             matches!(elements[0], Element::Footnote(reference) if reference.index == 4)
         );
-        let Element::Include(include) = &elements[1] else {
-            panic!("expected nested include: {elements:#?}");
-        };
-        assert!(
-            matches!(include.elements[0], Element::Footnote(reference) if reference.index == 5)
-        );
+        assert!(matches!(
+            &elements[1],
+            Element::Include(include)
+                if matches!(include.elements[0], Element::Footnote(reference) if reference.index == 5)
+        ));
         assert!(
             matches!(footnotes[0][0], Element::Footnote(reference) if reference.index == 4)
         );

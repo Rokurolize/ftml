@@ -1604,3 +1604,233 @@ where
         errors,
     ))
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn with_parser_mut<R>(
+        input: &'static str,
+        run: impl FnOnce(&mut Parser<'static, 'static>) -> R,
+    ) -> R {
+        let tokenization: &'static _ = Box::leak(Box::new(crate::tokenize(input)));
+        let page_info: &'static PageInfo<'static> =
+            Box::leak(Box::new(PageInfo::dummy()));
+        let settings: &'static _ = Box::leak(Box::new(WikitextSettings::from_mode(
+            WikitextMode::Page,
+            Layout::Wikidot,
+        )));
+        let mut parser = Parser::new(tokenization, page_info, settings);
+        parser
+            .step()
+            .expect("first token should follow input start");
+        run(&mut parser)
+    }
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    #[test]
+    fn trim_and_closer_helpers_cover_guard_branches() {
+        assert_eq!(
+            count_leading_row_closers(&[Element::AnchorName(cow!("anchor"))]),
+            0
+        );
+        assert_eq!(count_leading_row_closers(&[text!("[[/row]]")]), 1);
+
+        let mut tail = vec![text!("   "), text!("x")];
+        trim_inter_row_gap(&mut tail);
+        assert_eq!(tail, vec![text!("x")]);
+
+        let mut tail = vec![text!("  x  ")];
+        trim_inter_row_gap(&mut tail);
+        assert_eq!(tail, vec![text!("x")]);
+
+        assert_eq!(strip_trailing_container_closer("x", Some("[[tab]]")), None);
+        assert_eq!(strip_trailing_sibling_cell("[[cellX]]"), None);
+        assert_eq!(
+            strip_trailing_sibling_cell("[[cell]]a[[/cell]]tail"),
+            Some("tail")
+        );
+
+        assert!(!is_trailing_cell_row_closers("[[/div]]", None));
+        assert!(is_trailing_cell_row_closers(
+            "[[/cell]][[/div]][[/row]]",
+            None
+        ));
+        assert!(is_trailing_cell_row_closers(
+            "[[/cell]][[cell]]x[[/cell]][[/row]]",
+            None
+        ));
+
+        assert!(has_enclosing_table_closers_after("abc", 0, 0));
+        assert!(!has_enclosing_table_closers_after("abc", 99, 1));
+        assert!(!has_enclosing_table_closers_after("abc", 0, 1));
+        assert!(has_enclosing_table_closers_after(
+            "[[/cell]][[/row]][[/table]]",
+            0,
+            1
+        ));
+
+        assert!(has_table_structure_opener("[[row]]"));
+        assert!(!has_table_structure_opener("plain"));
+
+        assert_eq!(
+            split_trailing_text_before_cell_row_closer("[[/cell]][[/row]]"),
+            None
+        );
+        assert!(
+            split_trailing_text_before_cell_row_closer("lead[[/cell]][[/row]]").is_some()
+        );
+
+        let mut flat = vec![text!("a[[/row]]")];
+        assert!(strip_trailing_text_suffix(&mut flat, "[[/row]]"));
+        assert_eq!(flat, vec![text!("a")]);
+
+        let mut flat = vec![text!("abc")];
+        assert!(!strip_trailing_text_suffix(&mut flat, "[[/row]]"));
+        assert_eq!(flat, vec![text!("abc")]);
+
+        let extracted = extract_leading_elements_before_cell_row_closer(vec![
+            text!("a"),
+            paragraph(vec![text!("b")]),
+            text!("[[/cell]][[/row]]"),
+        ]);
+        assert!(!extracted.is_empty());
+
+        let full = "[[/cell]][[/row]][[/table]]";
+        assert_eq!(
+            match_outer_nested_failed_table_close_end(full, 0),
+            Some(full.len())
+        );
+        assert_eq!(match_outer_nested_failed_table_close_end(full, 99), None);
+
+        let mut ejected = Vec::new();
+        let mut foster = Vec::new();
+        let mut inter_row = false;
+        push_wikidot_trailing_gap_lines(
+            "[[/a]]\nplain",
+            "",
+            &mut foster,
+            &mut inter_row,
+            Some(&mut ejected),
+        );
+        assert_eq!(ejected.len(), 1);
+        assert!(inter_row);
+
+        assert_eq!(
+            wikidot_table_unclosed_explicit_list_item("[[ul]][[xabcdef"),
+            None
+        );
+        assert_eq!(wikidot_skip_blank_line_prefix(" \t\n \t\nx"), Some(6));
+        assert_eq!(wikidot_skip_blank_line_prefix("\n\n"), None);
+    }
+
+    #[test]
+    fn collapse_blank_lines_covers_two_and_many_segments() {
+        let mut elements = vec![text!("a"), Element::LineBreak, text!("b")];
+        collapse_wikidot_tableadv_blank_lines(&mut elements, Some("a\n\nb"));
+        assert_eq!(elements, vec![text!("a"), text!("b")]);
+
+        let mut elements = vec![
+            text!("a"),
+            Element::LineBreak,
+            text!("b"),
+            Element::LineBreak,
+            text!("c"),
+        ];
+        collapse_wikidot_tableadv_blank_lines(&mut elements, Some("a\n\nb\n\nc"));
+        assert!(elements.iter().any(|el| matches!(
+            el,
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+        )));
+        assert_eq!(elements.last(), Some(&text!("c")));
+    }
+
+    #[test]
+    fn crossed_explicit_list_tail_helpers_cover_success_and_guards() {
+        with_parser_mut("\n\nx[[/li]][[/ul]]\n\ny", |parser| {
+            assert!(
+                consume_wikidot_post_table_crossed_explicit_list_tail(
+                    parser, false, false
+                )
+                .is_some()
+            );
+        });
+        with_parser_mut("\n\nx[[/li]][[/ul]]\n\ny", |parser| {
+            assert!(
+                consume_wikidot_post_table_crossed_explicit_list_tail(
+                    parser, false, true
+                )
+                .is_some()
+            );
+        });
+        with_parser_mut("\n\nx[[/li]][[/ol]]\n\ny", |parser| {
+            assert!(
+                consume_wikidot_post_table_crossed_explicit_list_tail(
+                    parser, true, false
+                )
+                .is_some()
+            );
+        });
+        with_parser_mut("\n\n[[/li]][[/ul]]\n\ny", |parser| {
+            assert!(
+                consume_wikidot_post_table_crossed_explicit_list_tail(
+                    parser, false, false
+                )
+                .is_none()
+            );
+        });
+        with_parser_mut("\n\n[[/cell]]x[[/li]][[/ul]]\n\ny", |parser| {
+            let _ = consume_wikidot_post_table_crossed_explicit_list_tail(
+                parser, false, false,
+            );
+        });
+        with_parser_mut("\n\n[[div]]x[[/li]][[/ul]]\n\ny", |parser| {
+            let _ = consume_wikidot_post_table_crossed_explicit_list_tail(
+                parser, false, false,
+            );
+        });
+        with_parser_mut("\n\nx[[/li]][[/ul]]\n\ny\nz", |parser| {
+            assert!(
+                consume_wikidot_post_table_crossed_explicit_list_tail(
+                    parser, false, false
+                )
+                .is_some()
+            );
+        });
+    }
+
+    #[test]
+    fn spaced_paragraph_helpers_cover_guard_and_empty_paths() {
+        with_parser_mut(" \n x", |parser| {
+            parser.shared.store.cursor.borrow().in_spaced_tail.set(true);
+            assert!(consume_wikidot_post_table_spaced_paragraph(parser).is_none());
+            parser
+                .shared
+                .store
+                .cursor
+                .borrow()
+                .in_spaced_tail
+                .set(false);
+        });
+        with_parser_mut(" \n x", |parser| {
+            assert!(consume_wikidot_post_table_spaced_paragraph(parser).is_some());
+        });
+        with_parser_mut(" \n", |parser| {
+            assert!(consume_wikidot_post_table_spaced_paragraph(parser).is_none());
+        });
+        with_parser_mut(" \n [[div]]x[[/div]]", |parser| {
+            let _ = consume_wikidot_post_table_spaced_paragraph(parser);
+        });
+    }
+}

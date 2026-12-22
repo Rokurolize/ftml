@@ -1863,3 +1863,551 @@ fn append_borrowed_table_row_closer_attempt<'r, 't>(
         None => BorrowedRowCloserAppend::RowOnly,
     })
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        ListItem, ListType, WikidotBlockCloseKind, WikidotTrailingRawShape,
+    };
+
+    fn with_parser<R>(input: &str, run: impl FnOnce(&Parser<'_, '_>) -> R) -> R {
+        let tokenization = crate::tokenize(input);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser
+            .step()
+            .expect("first token should follow input start");
+        run(&parser)
+    }
+
+    fn cell(elements: Vec<Element<'static>>) -> TableCell<'static> {
+        TableCell {
+            header: false,
+            column_span: NonZeroU32::MIN,
+            align: None,
+            attributes: AttributeMap::new(),
+            elements,
+        }
+    }
+
+    fn cell_element(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Partial(PartialElement::TableCell(cell(elements)))
+    }
+
+    fn list_element(ltype: ListType, items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    fn elements_item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements,
+        }
+    }
+
+    fn table_element() -> Element<'static> {
+        Element::Table(Table {
+            table_type: TableType::Advanced,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        })
+    }
+
+    fn block_open() -> Element<'static> {
+        Element::Partial(PartialElement::WikidotBlockOpen(WikidotBlockShell::Div {
+            head: 0,
+            attributes: AttributeMap::new(),
+            scored: false,
+            outer_close_eof: false,
+        }))
+    }
+
+    fn block_close() -> Element<'static> {
+        Element::Partial(PartialElement::WikidotBlockClose(
+            WikidotBlockCloseKind::Div {
+                head: 0,
+                scored: false,
+                keep_trailing_break: false,
+                trailing_raw: WikidotTrailingRawShape::Other,
+                pipe_suffix_spaced: false,
+            },
+        ))
+    }
+
+    fn centered_paragraph() -> Element<'static> {
+        let mut attributes = AttributeMap::new();
+        assert!(attributes.insert("style", cow!("text-align: center;")));
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![text!("center")],
+            attributes,
+        ))
+    }
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    #[test]
+    fn cross_li_wrap_outer_covers_sublist_and_nested_list() {
+        let inner = text!("inner");
+        let outer = list_element(
+            ListType::Bullet,
+            vec![ListItem::SubList {
+                element: Box::new(list_element(
+                    ListType::Bullet,
+                    vec![elements_item(vec![text!("nested")])],
+                )),
+            }],
+        );
+        let wrapped = cross_li_wrap_outer(Some(outer), inner.clone());
+        assert_eq!(wrapped, vec![inner.clone()]);
+
+        let nested_list =
+            list_element(ListType::Bullet, vec![elements_item(vec![text!("deep")])]);
+        let outer = list_element(
+            ListType::Bullet,
+            vec![elements_item(vec![text!("head"), nested_list.clone()])],
+        );
+        let wrapped = cross_li_wrap_outer(Some(outer), inner.clone());
+        assert!(matches!(
+            wrapped.as_slice(),
+            [Element::List { items, .. }]
+                if matches!(
+                    items.as_slice(),
+                    [ListItem::Elements { elements, .. }]
+                        if elements == &vec![text!("head"), inner]
+                )
+        ));
+    }
+
+    #[test]
+    fn splice_helpers_cover_sublist_and_non_list_paths() {
+        let nested = list_element(
+            ListType::Bullet,
+            vec![elements_item(vec![text!("x"), Element::LineBreak])],
+        );
+        let mut items = vec![ListItem::SubList {
+            element: Box::new(nested),
+        }];
+        trim_spliced_li_close_break_items(&mut items);
+        assert!(matches!(
+            items.as_slice(),
+            [ListItem::SubList { element }]
+                if matches!(
+                    element.as_ref(),
+                    Element::List { items, .. }
+                        if matches!(
+                            items.as_slice(),
+                            [ListItem::Elements { elements, .. }]
+                                if elements == &vec![text!("x")]
+                        )
+                )
+        ));
+
+        let mut empty_items: Vec<ListItem<'static>> = Vec::new();
+        trim_spliced_li_close_break_items(&mut empty_items);
+        assert!(empty_items.is_empty());
+
+        let flattened = flatten_list_item(ListItem::SubList {
+            element: Box::new(text!("sub")),
+        });
+        assert_eq!(flattened, vec![text!("sub")]);
+
+        let carrying = list_element(
+            ListType::Bullet,
+            vec![ListItem::SubList {
+                element: Box::new(list_element(
+                    ListType::Bullet,
+                    vec![elements_item(vec![text!("[[cell]]")])],
+                )),
+            }],
+        );
+        assert!(list_carries_splice_tokens(&carrying));
+        assert!(!list_carries_splice_tokens(&text!("plain")));
+    }
+
+    #[test]
+    fn push_foster_run_covers_nonempty_and_whitespace_runs() {
+        let mut run = vec![text!("content")];
+        let mut pre = Vec::new();
+        push_foster_run(&mut run, &mut pre);
+        assert!(run.is_empty());
+        assert_eq!(pre.len(), 1);
+
+        let mut run = vec![text!("   ")];
+        let mut pre = Vec::new();
+        push_foster_run(&mut run, &mut pre);
+        assert!(run.is_empty());
+        assert!(pre.is_empty());
+
+        let fixed = partition_wikidot_foster(vec![text!("tail")]);
+        assert_eq!(fixed.len(), 1);
+    }
+
+    #[test]
+    fn extract_table_cells_covers_transfer_and_fresh_tail_branches() {
+        with_parser("ab", |parser| {
+            let elements = vec![
+                cell_element(vec![text!("a")]),
+                list_element(ListType::Bullet, vec![elements_item(vec![text!("b")])]),
+            ];
+            let result = extract_table_cells(
+                parser,
+                elements,
+                false,
+                Some(text!("transfer")),
+                false,
+                Vec::new(),
+                None,
+                &[],
+                0,
+            );
+            let (cells, residuals, foster) = result.expect("transfer row parses");
+            assert_eq!(cells.len(), 1);
+            assert!(residuals.is_empty());
+            assert_eq!(foster.len(), 2);
+
+            let elements = vec![
+                cell_element(vec![text!("a"), Element::LineBreak]),
+                list_element(ListType::Bullet, vec![elements_item(vec![text!("fresh")])]),
+            ];
+            let result = extract_table_cells(
+                parser,
+                elements,
+                false,
+                None,
+                true,
+                Vec::new(),
+                None,
+                &[],
+                0,
+            );
+            let (cells, residuals, foster) = result.expect("fresh tail parses");
+            assert_eq!(cells.len(), 1);
+            assert!(residuals.is_empty());
+            assert_eq!(foster.len(), 1);
+            assert_eq!(cells[0].elements, vec![text!("a")]);
+
+            let result = extract_table_cells(
+                parser,
+                Vec::new(),
+                false,
+                Some(text!("leftover")),
+                false,
+                Vec::new(),
+                None,
+                &[],
+                0,
+            );
+            let (cells, residuals, foster) = result.expect("leftover transfer parses");
+            assert!(cells.is_empty());
+            assert!(residuals.is_empty());
+            assert_eq!(foster.len(), 1);
+
+            let result = extract_table_cells(
+                parser,
+                Vec::new(),
+                false,
+                None,
+                true,
+                Vec::new(),
+                None,
+                &[],
+                0,
+            );
+            assert!(result.is_ok());
+        });
+    }
+
+    #[test]
+    fn extract_table_cells_covers_open_div_foster_paths() {
+        with_parser("abc", |parser| {
+            let splice_list = list_element(
+                ListType::Bullet,
+                vec![
+                    elements_item(vec![text!("pre[[")]),
+                    elements_item(vec![text!("head"), block_open()]),
+                    elements_item(vec![text!("rest")]),
+                ],
+            );
+            let elements = vec![
+                cell_element(vec![text!("cell")]),
+                splice_list.clone(),
+                block_open(),
+                block_close(),
+                block_close(),
+            ];
+            let result = extract_table_cells(
+                parser,
+                elements,
+                false,
+                None,
+                true,
+                Vec::new(),
+                None,
+                &[],
+                0,
+            );
+            let (cells, residuals, foster) = result.expect("div foster parses");
+            assert_eq!(cells.len(), 1);
+            assert!(residuals.is_empty());
+            assert!(foster.len() >= 2);
+
+            let elements =
+                vec![cell_element(vec![text!("cell")]), splice_list, block_open()];
+            let result = extract_table_cells(
+                parser,
+                elements,
+                false,
+                None,
+                true,
+                Vec::new(),
+                None,
+                &[],
+                0,
+            );
+            let (_, _, foster) = result.expect("unclosed div parses");
+            assert!(foster.len() >= 2);
+
+            let elements = vec![
+                cell_element(vec![text!("cell")]),
+                list_element(ListType::Numbered, vec![elements_item(vec![text!("x")])]),
+            ];
+            let result = extract_table_cells(
+                parser,
+                elements,
+                false,
+                None,
+                false,
+                Vec::new(),
+                None,
+                &[],
+                0,
+            );
+            assert!(result.is_ok());
+        });
+    }
+
+    #[test]
+    fn normalize_cell_lead_covers_sublist_and_paragraph_paths() {
+        let list = list_element(
+            ListType::Bullet,
+            vec![ListItem::SubList {
+                element: Box::new(list_element(
+                    ListType::Bullet,
+                    vec![elements_item(vec![text!("item")])],
+                )),
+            }],
+        );
+        let mut elements = vec![
+            paragraph(vec![text!("lead"), Element::LineBreak]),
+            list.clone(),
+        ];
+        normalize_wikidot_cell_lead_before_scored_list(&mut elements, "lead\n[[ul_]]\n");
+        assert_eq!(elements, vec![text!("lead"), list.clone()]);
+
+        let para_list = list_element(
+            ListType::Bullet,
+            vec![elements_item(vec![paragraph(vec![text!("inside")])])],
+        );
+        let mut elements = vec![text!("lead"), para_list.clone()];
+        normalize_wikidot_cell_lead_before_scored_list(&mut elements, "lead\n[[ul_]]\n");
+        assert_eq!(elements.len(), 2);
+
+        let mut elements = vec![list.clone()];
+        normalize_wikidot_cell_lead_before_scored_list(&mut elements, "lead\n[[ul_]]\n");
+        assert_eq!(elements, vec![list]);
+    }
+
+    #[test]
+    fn nested_table_residual_helpers_cover_guard_paths() {
+        let mut elements = vec![Element::Table(Table {
+            table_type: TableType::Advanced,
+            attributes: AttributeMap::new(),
+            rows: vec![TableRow {
+                attributes: AttributeMap::new(),
+                cells: Vec::new(),
+            }],
+        })];
+        lift_triple_nested_table_stray_closer(&mut elements);
+        assert_eq!(elements.len(), 1);
+
+        let mut elements = vec![Element::Table(Table {
+            table_type: TableType::Advanced,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        })];
+        lift_triple_nested_table_stray_closer(&mut elements);
+        assert_eq!(elements.len(), 1);
+
+        let mut elements = vec![
+            table_element(),
+            text!("[[/cell]]\n\n[[/row]]"),
+            text!("after"),
+        ];
+        relocate_nested_failed_table_cell_residual(&mut elements);
+        assert!(elements.iter().any(|el| matches!(el, Element::LineBreak)));
+        assert!(elements.iter().any(|el| el == &text!("[[/row]]")));
+
+        let mut elements = vec![text!("no table")];
+        append_nested_table_stray_outer_closer(&mut elements, "[[/cell]]".into());
+        assert_eq!(elements, vec![text!("no table")]);
+
+        let mut elements = vec![
+            table_element(),
+            paragraph(vec![text!("tail")]),
+            text!("extra"),
+        ];
+        append_nested_table_stray_outer_closer(&mut elements, "[[/cell]]".into());
+        assert!(elements.iter().any(|el| el == &text!("[[/cell]]")));
+    }
+
+    #[test]
+    fn absorb_sibling_cells_covers_guard_returns() {
+        let mut cells = vec![cell(vec![text!("only")]), cell(vec![text!("two")])];
+        let spans = [(0usize, 3usize), (4usize, 7usize)];
+        absorb_nested_failed_table_sibling_cells("abc def", &mut cells, &spans, 7);
+        assert_eq!(cells.len(), 2);
+
+        let mut cells = vec![
+            cell(vec![table_element(), text!("[[/hcell]][[/row]]")]),
+            cell(vec![text!("two")]),
+        ];
+        absorb_nested_failed_table_sibling_cells("abc", &mut cells, &spans, 3);
+        assert_eq!(cells.len(), 2);
+
+        let mut cells = vec![
+            cell(vec![table_element(), text!("[[/cell]][[/row]]")]),
+            cell(vec![text!("two")]),
+        ];
+        let spans = [(0usize, 3usize), (1usize, 3usize)];
+        absorb_nested_failed_table_sibling_cells("abc", &mut cells, &spans, 3);
+        assert_eq!(cells.len(), 2);
+
+        let spans = [(0usize, 1usize), (2usize, 3usize)];
+        absorb_nested_failed_table_sibling_cells("a b", &mut cells, &spans, 3);
+        assert_eq!(cells.len(), 2);
+
+        let spans = [(5usize, 1usize), (2usize, 4usize)];
+        absorb_nested_failed_table_sibling_cells("a  b", &mut cells, &spans, 4);
+        assert_eq!(cells.len(), 2);
+
+        let mut hcell_source = String::from("x[[/hcell]]   [[/row]]");
+        let mut cells = vec![
+            cell(vec![table_element(), text!("\n[[/hcell]][[/row]]")]),
+            cell(vec![text!("two")]),
+        ];
+        let spans = [(0usize, 11usize), (14usize, 22usize)];
+        absorb_nested_failed_table_sibling_cells(&hcell_source, &mut cells, &spans, 22);
+        assert_eq!(cells.len(), 1);
+
+        let mut cells = vec![
+            cell(vec![table_element(), text!("[[/cell]][[/row]]")]),
+            cell(vec![text!("two")]),
+        ];
+        hcell_source = String::from("abc   [[/row]]");
+        let spans = [(0usize, 3usize), (6usize, 14usize)];
+        absorb_nested_failed_table_sibling_cells(&hcell_source, &mut cells, &spans, 14);
+        assert_eq!(cells.len(), 2);
+
+        let mut cells = vec![
+            cell(vec![table_element(), text!("[[/hcell]][[/row]]")]),
+            cell(vec![text!("two")]),
+        ];
+        let mut source = String::from("x[[/hcell]]   [[/row]]");
+        let spans = [(0usize, 11usize), (14usize, 22usize)];
+        absorb_nested_failed_table_sibling_cells(&source, &mut cells, &spans, 0);
+        assert_eq!(cells.len(), 2);
+
+        let mut cells = vec![
+            cell(vec![table_element(), text!("[[/cell]][[/row]]")]),
+            cell(vec![text!("two")]),
+        ];
+        source = String::from("x[[/cell]]   xx");
+        let spans = [(0usize, 10usize), (13usize, 15usize)];
+        absorb_nested_failed_table_sibling_cells(&source, &mut cells, &spans, 15);
+        assert_eq!(cells.len(), 2);
+    }
+
+    #[test]
+    fn cell_paragraph_helpers_cover_centered_and_dissolved_paths() {
+        let mut elements = vec![
+            paragraph(vec![text!("x")]),
+            paragraph(vec![Element::LineBreak]),
+        ];
+        strip_cell_paragraph_boundaries(&mut elements);
+        assert_eq!(elements.len(), 1);
+
+        let mut elements = vec![text!("plain"), centered_paragraph()];
+        unwrap_cell_paragraph_before_centered(&mut elements);
+        assert_eq!(elements.len(), 2);
+
+        let mut attrs = AttributeMap::new();
+        assert!(attrs.insert("class", cow!("lead")));
+        let mut elements = vec![
+            Element::Container(Container::new(
+                ContainerType::Paragraph,
+                vec![text!("x")],
+                attrs,
+            )),
+            centered_paragraph(),
+        ];
+        unwrap_cell_paragraph_before_centered(&mut elements);
+        assert_eq!(elements.len(), 2);
+
+        let mut elements = vec![paragraph(vec![text!("lead")]), centered_paragraph()];
+        unwrap_cell_paragraph_before_centered(&mut elements);
+        assert_eq!(elements.len(), 3);
+
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Div,
+            vec![text!("div")],
+            AttributeMap::new(),
+        ))];
+        unwrap_cell_paragraph_before_dissolved_break(&mut elements);
+        assert_eq!(elements.len(), 1);
+
+        let mut elements = vec![paragraph(vec![text!("lead")])];
+        unwrap_cell_paragraph_before_dissolved_break(&mut elements);
+        assert_eq!(elements, vec![text!("lead"), Element::LineBreak]);
+
+        let cell_value = cell(vec![text!("[[row]][[cell]]")]);
+        assert!(demoted_row_split(&cell_value).is_none());
+
+        let cell_value = cell(vec![text!("[[row]][[cell]]x[[/cell]]")]);
+        assert!(demoted_row_split(&cell_value).is_none());
+    }
+
+    #[test]
+    fn borrowed_table_closer_helpers_cover_shape_branches() {
+        let mut elements = vec![text!("no table")];
+        append_borrowed_table_cell_closer(&mut elements, "[[/cell]]");
+        assert_eq!(elements, vec![text!("no table")]);
+
+        let mut elements = vec![table_element(), text!("\ntail")];
+        append_borrowed_table_cell_closer(&mut elements, "[[/cell]]");
+        assert_eq!(elements.len(), 4);
+        assert_eq!(elements.last(), Some(&text!("[[/cell]]")));
+
+        let mut elements = vec![table_element(), paragraph(vec![text!("tail")])];
+        append_borrowed_table_cell_closer(&mut elements, "[[/hcell]]");
+        assert_eq!(elements.last(), Some(&text!("[[/hcell]]")));
+    }
+}

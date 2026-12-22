@@ -3795,3 +3795,226 @@ fn make_break_only_paragraph<'t>() -> Element<'t> {
         AttributeMap::new(),
     ))
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{FootnoteRef, ListItem, ListType};
+
+    fn with_parser_mut<R>(
+        input: &'static str,
+        run: impl FnOnce(&mut Parser<'static, 'static>) -> R,
+    ) -> R {
+        let tokenization: &'static _ = Box::leak(Box::new(crate::tokenize(input)));
+        let page_info: &'static PageInfo<'static> =
+            Box::leak(Box::new(PageInfo::dummy()));
+        let settings: &'static _ = Box::leak(Box::new(WikitextSettings::from_mode(
+            WikitextMode::Page,
+            Layout::Wikidot,
+        )));
+        let mut parser = Parser::new(tokenization, page_info, settings);
+        parser
+            .step()
+            .expect("first token should follow input start");
+        run(&mut parser)
+    }
+
+    fn list_element(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    #[test]
+    fn small_pure_table_helpers_cover_residual_branches() {
+        assert_eq!(find_ignore_ascii_case("abc", ""), Some(0));
+        assert_eq!(find_ignore_ascii_case("abc", "B"), Some(1));
+
+        assert_eq!(stripslashes(r"\0a\"), Cow::<str>::Owned("\0a".to_owned()));
+
+        assert_eq!(
+            strip_wikidot_comments("a[!--unterminated"),
+            "a[!--unterminated"
+        );
+        assert_eq!(strip_wikidot_comments("a[!--x--]b"), "ab");
+
+        assert!(!has_trailing_nested_table_break_paragraph(
+            "[[/table]] [!--unterminated"
+        ));
+        assert!(has_trailing_nested_table_break_paragraph(
+            "[[/table]] [!--x--]\n  "
+        ));
+        assert!(!has_trailing_nested_table_break_paragraph("[[/table]] x"));
+
+        assert!(table_body_opens_with_footnote(&[
+            Element::LineBreak,
+            text!("  "),
+            Element::Footnote(FootnoteRef::new(1)),
+        ]));
+        assert!(!table_body_opens_with_footnote(&[text!("x")]));
+
+        assert!(!wikidot_table_span_drops_below_quote_depth("abc", 5, 2, 1));
+        assert!(!wikidot_table_cell_closer_swallowed_by_pipe_anchor(
+            "abc", 5, 2
+        ));
+        assert!(!cell_closer_joined_via_scored_anchor_to_list_or_deflist(
+            "abc", 0, 0
+        ));
+        assert!(!cell_closer_joined_via_scored_anchor_to_list_or_deflist(
+            "abc", 9, 0
+        ));
+    }
+
+    #[test]
+    fn backtracked_head_attributes_cover_unquoted_segments() {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let map = parse_wikidot_backtracked_head_attributes(
+            "class=\"x\" data-a=\"unterminated next",
+            &settings,
+        );
+        assert!(map.get().contains_key("class"));
+        let map = parse_wikidot_backtracked_head_attributes(
+            "rowspan=\"2\" style=\"color:red\" tail",
+            &settings,
+        );
+        assert!(map.get().contains_key("style"));
+        let map = parse_wikidot_backtracked_head_attributes("", &settings);
+        assert!(map.get().is_empty());
+    }
+
+    #[test]
+    fn legacy_region_scan_reuses_cached_end() {
+        with_parser_mut("[[table]]\nx\n[[/table]]", |parser| {
+            let first = legacy_table_region_end(parser, 0);
+            let second = legacy_table_region_end(parser, 0);
+            assert_eq!(first, second);
+        });
+    }
+
+    #[test]
+    fn raw_segment_and_table_inner_single_line_guards() {
+        with_parser_mut("", |parser| {
+            let _ = wikidot_table_line_raw_segment_end(parser);
+        });
+        with_parser_mut("@@raw@@", |parser| {
+            let _ = wikidot_table_line_raw_segment_end(parser);
+        });
+        with_parser_mut("plain", |parser| {
+            let _ = wikidot_table_line_raw_segment_end(parser);
+        });
+        with_parser_mut(
+            "[[table]]\n[[row]][[cell]]x[[/cell]][[/row]]\n[[/table]]",
+            |parser| {
+                parser.set_in_wikidot_single_line_content(true);
+                let result = parse_table_inner(parser, "table", 0, false, false, false);
+                assert!(result.is_err());
+            },
+        );
+    }
+
+    #[test]
+    fn recover_legacy_attributed_table_scans_rows_and_end() {
+        with_parser_mut("[[row]][[cell]]x[[/cell]][[/row]][[/table]]", |parser| {
+            let mut wrap = ParserWrap::new(parser, AcceptsPartial::TableRow);
+            let recovered = recover_legacy_attributed_table(&mut wrap);
+            assert!(recovered.is_some());
+        });
+        with_parser_mut("[[row]][[cell]]x[[/cell]][[/row]]", |parser| {
+            let mut wrap = ParserWrap::new(parser, AcceptsPartial::TableRow);
+            let recovered = recover_legacy_attributed_table(&mut wrap);
+            assert!(recovered.is_none());
+        });
+        with_parser_mut(
+            "text[[row]][[cell]]x[[/cell]][[/row]][[/table]]",
+            |parser| {
+                let mut wrap = ParserWrap::new(parser, AcceptsPartial::TableRow);
+                let recovered = recover_legacy_attributed_table(&mut wrap);
+                assert!(recovered.is_some());
+            },
+        );
+    }
+
+    #[test]
+    fn nested_anchor_and_cross_li_helpers_cover_list_paths() {
+        let mut elements = vec![Element::Partial(PartialElement::InlineAnchorOpen(
+            AttributeMap::new(),
+            None,
+        ))];
+        assert_eq!(close_nested_anchor_scopes(&mut elements), 1);
+        assert_eq!(elements.len(), 2);
+
+        with_parser_mut("x", |parser| {
+            parser.set_wikidot_cross_li_fired();
+            let mut elements = vec![text!("x")];
+            cross_relocate_div_break(parser, &mut elements);
+            assert_eq!(elements, vec![text!("x")]);
+
+            parser.record_wikidot_div_list_ordinal(0);
+            let mut elements = vec![text!("x")];
+            cross_relocate_div_break(parser, &mut elements);
+            assert_eq!(elements, vec![text!("x")]);
+
+            let mut elements = vec![
+                text!("before"),
+                list_element(vec![ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![text!("item"), Element::LineBreak],
+                }]),
+            ];
+            cross_relocate_div_break(parser, &mut elements);
+            assert!(matches!(
+                elements.as_slice(),
+                [_, Element::List { items, .. }]
+                    if matches!(
+                        items.as_slice(),
+                        [ListItem::Elements { elements, .. }]
+                            if elements == &vec![text!("item")]
+                    )
+            ));
+        });
+    }
+
+    #[test]
+    fn cell_close_recovery_clears_zero_spans_and_parses_body() {
+        let source =
+            "[[cell colspan=\"0\" rowspan=\"0\"]]body\n* x[[/cell]] [[/row]][[/table]]";
+        with_parser_mut(source, |parser| {
+            let probe = parser.clone();
+            let recovered = try_recover_line_block_cell_close(
+                parser,
+                &probe,
+                0,
+                false,
+                &BLOCK_TABLE_CELL_BODY,
+            );
+            assert!(recovered.is_some());
+        });
+    }
+
+    #[test]
+    fn parse_cell_with_body_source_runs_legacy_post_processing() {
+        let outcome = parse_cell(
+            vec![text!("lead"), text!("\n[[table]]")],
+            AttributeMap::new(),
+            Vec::new(),
+            CellParseConfig {
+                header: false,
+                wikidot_paragraphs: true,
+                preserve_single_paragraph: false,
+                legacy: true,
+                cell_body_source: Some("lead\n[[table]]"),
+                nested_stray_outer_closer: None,
+            },
+            Vec::new(),
+        );
+        assert!(outcome.is_ok());
+    }
+}

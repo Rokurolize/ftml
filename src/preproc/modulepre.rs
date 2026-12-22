@@ -117,3 +117,44 @@ pub(crate) fn rewrite(text: &mut String) {
         *text = output;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_helpers_reject_out_of_range_and_empty_needles() {
+        assert_eq!(find_from(b"abc", 4, b"a"), None);
+        assert_eq!(find_from(b"abc", 0, b""), None);
+        assert_eq!(find_ignore_case_from(b"abc", 4, b"a"), None);
+        assert_eq!(find_ignore_case_from(b"abc", 0, b""), None);
+        assert_eq!(find_from(b"abcabc", 1, b"bc"), Some(1));
+        assert_eq!(find_ignore_case_from(b"abcABC", 1, b"BC"), Some(1));
+    }
+
+    #[test]
+    fn match_end_requires_newline_after_uppercase_opener() {
+        let source = b"[[MODULE654 CSS]] x\nbody\n[[/module]]";
+        assert_eq!(match_end(source, 0, true), None);
+        let source = b"[[MODULE654 CSS]] \t\nbody\n[[/module]]";
+        assert_eq!(match_end(source, 0, true), Some(source.len()));
+        let lower = b"[[module654 css]] body [[/module]]";
+        assert_eq!(match_end(lower, 0, false), Some(lower.len()));
+        assert_eq!(match_end(b"[[module654 ]]", 0, false), None);
+        assert_eq!(match_end(b"[[module654 css", 0, false), None);
+    }
+
+    #[test]
+    fn rewrite_handles_case_and_line_starts() {
+        let mut text =
+            "[[MODULE654 CSS]]\nbody\n[[/module]]\n[[module654 rate]]".to_owned();
+        rewrite(&mut text);
+        assert_eq!(text, "[[module CSS]]\nbody\n[[/module]]\n[[module rate]]",);
+        let mut lower = "[[module654 css]] body [[/module]]".to_owned();
+        rewrite(&mut lower);
+        assert_eq!(lower, "[[module css]] body [[/module]]");
+        let mut unchanged = "x [[module654 css]]".to_owned();
+        rewrite(&mut unchanged);
+        assert_eq!(unchanged, "x [[module654 css]]");
+    }
+}

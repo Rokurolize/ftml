@@ -1339,6 +1339,7 @@ mod tests {
     use crate::layout::Layout;
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::Container;
 
     #[test]
     fn wikidot_bibliography_closer_accepts_trailing_line_blanks() {
@@ -1417,14 +1418,13 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty());
-        match tree.elements.as_slice() {
-            [Element::BibliographyBlock { index, title, hide }] => {
-                assert_eq!(*index, 0);
-                assert_eq!(title.as_deref(), Some("Works"));
-                assert!(*hide);
-            }
-            other => panic!("expected bibliography block, got {other:?}"),
-        }
+        assert!(matches!(
+            &tree.elements[0],
+            Element::BibliographyBlock { index, title, hide }
+                if *index == 0
+                    && title.as_deref() == Some("Works")
+                    && *hide
+        ));
 
         let (reference_index, reference_elements) = tree
             .bibliographies
@@ -1820,5 +1820,267 @@ mod tests {
             html.ends_with("</div><p><br />\na</p>"),
             "underscore break after [[/bibliography]] should not lose its leading space: {html}"
         );
+    }
+    #[test]
+    fn bibliography_same_line_entry_and_underscore_helpers_cover_rejections() {
+        assert_eq!(
+            parse_same_line_bibliography_entry_source(": alpha: text", 0),
+            Some(("alpha".to_owned(), 9)),
+        );
+        assert_eq!(
+            parse_same_line_bibliography_entry_source(": alpha : text", 0),
+            Some(("alpha".to_owned(), 10)),
+        );
+        assert_eq!(
+            parse_same_line_bibliography_entry_source(":  alpha: text", 0),
+            None,
+        );
+        assert_eq!(
+            parse_same_line_bibliography_entry_source(": : text", 0),
+            None
+        );
+        assert_eq!(
+            parse_same_line_bibliography_entry_source(": alpha text", 0),
+            None,
+        );
+        assert_eq!(parse_same_line_bibliography_entry_source("x", 0), None);
+
+        let mut elements = Vec::new();
+        lift_same_line_bibliography_entry(": alpha: value", 0, &mut elements);
+        assert!(elements.is_empty());
+
+        let mut elements = vec![text!(": alpha: value long")];
+        lift_same_line_bibliography_entry(": alpha: value", 0, &mut elements);
+        assert_eq!(elements, vec![text!(": alpha: value long")]);
+
+        let mut elements = vec![text!(": alpha: "), text!("value")];
+        lift_same_line_bibliography_entry(": alpha: value", 0, &mut elements);
+        assert!(matches!(
+            elements.as_slice(),
+            [Element::DefinitionList(items)]
+                if items.len() == 1 && items[0].value_elements == vec![text!("value")]
+        ));
+
+        assert!(!wikidot_bib_item_has_underscore_continuation(
+            ": alpha text\n",
+            "alpha"
+        ));
+        assert!(wikidot_bib_item_has_underscore_continuation(
+            ": alpha : text _\n",
+            "alpha"
+        ));
+    }
+
+    #[test]
+    fn bibliography_format_and_marker_helpers_cover_edge_shapes() {
+        use crate::tree::{CodeBlock, InlineFormatKind};
+
+        let joined = Container::new(
+            ContainerType::Bold,
+            vec![Element::LineBreak, text!("")],
+            AttributeMap::new(),
+        );
+        assert_eq!(wikidot_joined_marker_literal(&joined), None);
+        let joined = Container::new(
+            ContainerType::Bold,
+            vec![Element::LineBreak, text!("x\ny")],
+            AttributeMap::new(),
+        );
+        assert_eq!(wikidot_joined_marker_literal(&joined), None);
+        let joined = Container::new(
+            ContainerType::Div,
+            vec![Element::LineBreak, text!("x")],
+            AttributeMap::new(),
+        );
+        assert_eq!(wikidot_joined_marker_literal(&joined), None);
+        let joined = Container::new(
+            ContainerType::Bold,
+            vec![Element::LineBreak, text!("x")],
+            AttributeMap::new(),
+        );
+        assert_eq!(
+            wikidot_joined_marker_literal(&joined),
+            Some("** x**".to_owned())
+        );
+
+        let mut first = CodeBlock::default();
+        first
+            .wikidot_code_format_wrappers
+            .push(InlineFormatKind::Bold);
+        let second = CodeBlock::default();
+        let mut elements = vec![
+            text!("**"),
+            Element::Code(Box::new(first)),
+            text!("\n"),
+            text!(" "),
+            text!("mid"),
+            Element::Code(Box::new(second)),
+            text!("**"),
+        ];
+        pair_formats_across_code(&mut elements);
+        assert!(elements.iter().any(|element| matches!(
+            element,
+            Element::Text(text) if text.as_ref() == "mid"
+        )));
+        assert_eq!(
+            elements
+                .iter()
+                .filter(|element| matches!(element, Element::Code(_)))
+                .count(),
+            2,
+        );
+
+        let mut residual = vec![text!("!"), text!("x")];
+        rebuild_bibliography_residual_bracket_links(&mut residual);
+        assert_eq!(residual, vec![text!("!"), text!("x")]);
+    }
+
+    #[test]
+    fn bibliography_bracket_link_and_nested_item_helpers_cover_empty_values() {
+        let link = Element::Link {
+            ltype: LinkType::Direct,
+            link: LinkLocation::Url(cow!("https://example.com")),
+            label: LinkLabel::Url,
+            target: None,
+        };
+        let mut elements = vec![text!("["), link, text!("label]x")];
+        rebuild_bibliography_residual_bracket_links(&mut elements);
+        assert_eq!(elements.len(), 3);
+
+        let mut item = DefinitionListItem {
+            key_string: cow!("k"),
+            key_elements: Vec::new(),
+            value_elements: Vec::new(),
+        };
+        let mut element = Element::Container(Container::new(
+            ContainerType::Div,
+            vec![Element::DefinitionList(vec![item.clone()])],
+            AttributeMap::new(),
+        ));
+        let mut bibliography = Bibliography::new();
+        convert_nested_bibliography_items(&mut element, &mut bibliography);
+        item.value_elements.push(text!("value"));
+        let mut element = Element::Container(Container::new(
+            ContainerType::Div,
+            vec![Element::DefinitionList(vec![item])],
+            AttributeMap::new(),
+        ));
+        convert_nested_bibliography_items(&mut element, &mut bibliography);
+        assert_eq!(bibliography.slice().len(), 2);
+    }
+
+    #[test]
+    fn bibliography_split_items_and_list_body_helpers_cover_edges() {
+        use crate::parsing::Parser;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let split = wikidot_split_tail_bibitems(
+            &mut parser,
+            vec![DefinitionListItem {
+                key_string: cow!("empty"),
+                key_elements: Vec::new(),
+                value_elements: Vec::new(),
+            }],
+        );
+        assert_eq!(split.len(), 1);
+
+        assert_eq!(
+            find_adjacent_following_scored_list_body("[[ul_!]]body[[/ul]]", 0),
+            None,
+        );
+        assert_eq!(
+            find_adjacent_following_scored_list_body("[[ul_]]a\n\nb[[/ul]]", 0),
+            None,
+        );
+        assert_eq!(
+            find_adjacent_following_scored_list_body("[[ul_]]body[[/ul]]", 0),
+            Some("body"),
+        );
+        assert_eq!(
+            find_adjacent_preceding_scored_list_body("[[ul_!]]body[[/ul]]", 24),
+            None,
+        );
+        assert_eq!(
+            find_adjacent_preceding_scored_list_body("[[ul_]]body[[/ul]]", 18),
+            Some("body"),
+        );
+    }
+
+    #[test]
+    fn bibliography_footnote_and_collapsible_helpers_cover_short_sources() {
+        use crate::parsing::Parser;
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_crossed_footnote_close("x", 100));
+        assert!(!wikidot_footnote_opener_unclosed("abc", 10, 20));
+        assert_eq!(
+            wikidot_crossed_collapsible_bottom("[[div]]", &parser, 0),
+            None,
+        );
+        let non_legacy =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization = crate::tokenize("x");
+        let parser = Parser::new(&tokenization, &page_info, &non_legacy);
+        assert_eq!(
+            wikidot_crossed_collapsible_bottom(
+                "[[collapsible hideLocation=\"invalid\"]]",
+                &parser,
+                0,
+            ),
+            None,
+        );
+        assert_eq!(
+            wikidot_crossed_collapsible_bottom(
+                "[[collapsible hideLocation=\"bottom\"]]",
+                &parser,
+                0,
+            ),
+            Some(None),
+        );
+
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("\n[[div]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &legacy);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("line break token");
+        }
+        assert_eq!(wikidot_take_plain_tail_line(&mut parser, "\n[[div]]"), None);
+
+        let tokenization = crate::tokenize("\nplain line");
+        let mut parser = Parser::new(&tokenization, &page_info, &legacy);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("line break token");
+        }
+        assert_eq!(
+            wikidot_take_plain_tail_line(&mut parser, "\nplain line").as_deref(),
+            Some("plain line"),
+        );
+    }
+
+    #[test]
+    fn wikidot_bibliography_footnote_and_continuation_parse_branches() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[footnote]]\n> [[bibliography]]text[[/bibliography]][[/footnote]]",
+            "[[footnote]]\n> [[bibliography]]\ntext\n[[/bibliography]][[/footnote]]",
+            "[[footnote]]\n[[bibliography]]\ntext\n[[/bibliography]][[/footnote]]",
+            "[[footnote]]\n[[bibliography]]\ntext[[/bibliography]][[/footnote]]",
+            "[[bibliography]]\n: alpha : first _\nsecond\n[[/bibliography]]",
+            "[[bibliography]]\n: alpha : first _\n: beta : other\n[[/bibliography]]",
+        ] {
+            let mut prepped = source.to_owned();
+            crate::preprocess_for_layout(&mut prepped, Layout::Wikidot);
+            let tokenization = crate::tokenize(&prepped);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            let _ = (html, errors);
+        }
     }
 }

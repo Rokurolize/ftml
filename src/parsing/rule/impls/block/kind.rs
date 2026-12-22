@@ -177,3 +177,17 @@ impl BlockKind {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_kind_tests {
+    use super::*;
+
+    #[test]
+    fn block_kind_names_cover_cell_body_and_test_custom() {
+        assert_eq!(
+            BlockKind::TableCellBody.canonical_name(),
+            "block-table-cell-body"
+        );
+        assert_eq!(BlockKind::TestCustom.canonical_name(), "block-test-custom");
+    }
+}

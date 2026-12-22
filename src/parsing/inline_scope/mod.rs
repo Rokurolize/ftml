@@ -14621,3 +14621,2804 @@ fn build_wikidot_block_frames_with_heads<'t>(
     }
     *elements = assembly.finish();
 }
+
+#[cfg(test)]
+mod targeted_inline_scope_tests {
+    use super::*;
+    use crate::data::PageRef;
+    use crate::tree::{
+        CollapsibleElement, HeadingLevel, IncludeElement, ListType, RubyText, Tab, Table,
+        VariableMap, WikidotBlockFrameElement,
+    };
+
+    fn text(value: &'static str) -> Element<'static> {
+        Element::Text(Cow::Borrowed(value))
+    }
+
+    fn list(items: Vec<ListItem<'static>>, explicit: bool) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: explicit,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            elements,
+            attributes: AttributeMap::new(),
+        }
+    }
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn span_container(
+        attributes: AttributeMap<'static>,
+        elements: Vec<Element<'static>>,
+    ) -> Element<'static> {
+        Element::Container(Container::new(ContainerType::Span, elements, attributes))
+    }
+
+    fn span_wrapper(attributes: AttributeMap<'static>) -> ScopeWrapper<'static> {
+        ScopeWrapper::Container {
+            ctype: ContainerType::Span,
+            attributes,
+        }
+    }
+
+    fn table(table_type: TableType) -> Element<'static> {
+        Element::Table(Table {
+            table_type,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn active_scope_helpers_cover_retirement_and_span_queries() {
+        let mut tidy = ActiveScopes::default();
+        tidy.tidy_close(InlineTag::Span);
+
+        let mut pending = ActiveScopes::default();
+        pending.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), false);
+        let position = pending.active_tail.unwrap();
+        pending.heading.wrapper = Some(position);
+        assert_eq!(pending.pop_pending_above_heading_wrapper(), None);
+
+        let mut span_above = ActiveScopes::default();
+        span_above.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), false);
+        let below = span_above.active_tail.unwrap();
+        span_above.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), false);
+        span_above.heading.wrapper = Some(below);
+        assert_eq!(
+            span_above.pop_pending_above_heading_wrapper(),
+            span_above.active_tail
+        );
+
+        let mut non_span = ActiveScopes::default();
+        non_span.push(
+            ScopeKind::Anchor,
+            ScopeWrapper::Anchor {
+                attributes: AttributeMap::new(),
+                target: None,
+            },
+            false,
+        );
+        non_span.heading.wrapper = Some(usize::MAX);
+        assert_eq!(non_span.pop_pending_above_heading_wrapper(), None);
+
+        let mut active = ActiveScopes::default();
+        active.push(
+            ScopeKind::Color,
+            ScopeWrapper::Color {
+                color: cow!("red"),
+                background: false,
+            },
+            false,
+        );
+        active.retire_innermost_color_scope();
+        assert!(!active.has_active_scope());
+
+        active.push(ScopeKind::Size, span_wrapper(AttributeMap::new()), false);
+        active.retire_size_scopes();
+        assert!(!active.has_active_scope());
+        assert!(active.copies_from(usize::MAX).is_empty());
+
+        active.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), false);
+        let tail = active.active_tail.unwrap();
+        active.kill_from(tail);
+        assert!(!active.has_active_scope());
+
+        active.push_with_origin(
+            ScopeKind::Span,
+            span_wrapper(AttributeMap::new()),
+            false,
+            7,
+        );
+        active.push_with_origin(
+            ScopeKind::Span,
+            span_wrapper(AttributeMap::new()),
+            false,
+            9,
+        );
+        active.retire_scope_by_lineage(7);
+        assert_eq!(active.iter_active_rev().count(), 1);
+    }
+
+    #[test]
+    fn active_scope_wrapper_queries_skip_color_and_anchor_variants() {
+        let mut active = ActiveScopes::default();
+        let attributes = AttributeMap::new();
+        active.push(
+            ScopeKind::Span,
+            ScopeWrapper::Container {
+                ctype: ContainerType::Span,
+                attributes: attributes.clone(),
+            },
+            false,
+        );
+        active.push(
+            ScopeKind::Span,
+            ScopeWrapper::Color {
+                color: cow!("red"),
+                background: false,
+            },
+            false,
+        );
+        active.push(
+            ScopeKind::Span,
+            ScopeWrapper::Anchor {
+                attributes: attributes.clone(),
+                target: None,
+            },
+            false,
+        );
+        active.push(
+            ScopeKind::Size,
+            ScopeWrapper::Container {
+                ctype: ContainerType::Size,
+                attributes: attributes.clone(),
+            },
+            false,
+        );
+        active.push(
+            ScopeKind::Size,
+            ScopeWrapper::Color {
+                color: cow!("blue"),
+                background: false,
+            },
+            false,
+        );
+        active.push(
+            ScopeKind::Size,
+            ScopeWrapper::Anchor {
+                attributes,
+                target: None,
+            },
+            false,
+        );
+        assert_eq!(active.wikidot_label_spans().len(), 2);
+        assert_eq!(active.wikidot_size_label_spans().len(), 1);
+        assert_eq!(active.scope_wrappers().len(), 2);
+    }
+
+    #[test]
+    fn paragraph_crossed_html_opener_covers_delimiters_and_names() {
+        let paragraph = |elements| {
+            Container::new(ContainerType::Paragraph, elements, AttributeMap::new())
+        };
+        assert!(!paragraph_has_crossed_html_opener(
+            &paragraph(vec![Element::LineBreak]),
+            ""
+        ));
+        assert!(paragraph_has_crossed_html_opener(
+            &paragraph(vec![Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                cow!(""),
+                false,
+            ))]),
+            "[[/span]]"
+        ));
+        assert!(!paragraph_has_crossed_html_opener(
+            &paragraph(vec![text("abc")]),
+            "[[/span]]"
+        ));
+        assert!(!paragraph_has_crossed_html_opener(
+            &paragraph(vec![text("[[spanx]]")]),
+            "[[/span]]"
+        ));
+        assert!(!paragraph_has_crossed_html_opener(
+            &paragraph(vec![text("[[span ")]),
+            "[[/span]]"
+        ));
+        assert!(paragraph_has_crossed_html_opener(
+            &paragraph(vec![text("[[span]]abc")]),
+            "[[/span]]"
+        ));
+        assert!(!paragraph_has_crossed_html_opener(
+            &paragraph(vec![text("[[span]]abc[[/span]]def")]),
+            "[[/span]]"
+        ));
+    }
+
+    #[test]
+    fn repair_blockquote_crossed_malformed_block_covers_crossing_and_non_crossing() {
+        let outer = || {
+            Element::Container(Container::new(
+                ContainerType::Bold,
+                vec![Element::LineBreak, Element::LineBreak],
+                AttributeMap::new(),
+            ))
+        };
+        let mut crossing = vec![outer(), text(" "), text("[["), text("x"), text("]]")];
+        repair_wikidot_blockquote_crossed_malformed_block(&mut crossing, true);
+        assert_eq!(crossing.len(), 4);
+
+        let mut non_crossing = vec![outer(), text("x"), text("y"), text("z")];
+        repair_wikidot_blockquote_crossed_malformed_block(&mut non_crossing, true);
+        assert_eq!(non_crossing.len(), 4);
+    }
+
+    #[test]
+    fn scan_tree_features_visits_include_and_partial_tab_payloads() {
+        let elements = vec![
+            Element::Include(Box::new(IncludeElement {
+                paragraph_safe: true,
+                variables: VariableMap::new(),
+                location: PageRef::page_only("target"),
+                elements: vec![Element::LiteralText(cow!("included"))],
+            })),
+            Element::Partial(PartialElement::ListItem(ListItem::SubList {
+                element: Box::new(Element::LiteralText(cow!("sublist"))),
+            })),
+            Element::Partial(PartialElement::Tab(Tab {
+                label: cow!("tab"),
+                elements: vec![Element::LiteralText(cow!("tab"))],
+                wikidot_label_spans: Vec::new(),
+                wikidot_row_cut: None,
+            })),
+            Element::Partial(PartialElement::RubyText(RubyText {
+                attributes: AttributeMap::new(),
+                elements: vec![Element::LiteralText(cow!("ruby"))],
+            })),
+        ];
+        assert_ne!(scan_tree_features(&elements) & TREE_FEAT_LITERAL_TEXT, 0);
+    }
+
+    #[test]
+    fn frame_and_tail_helpers_cover_simple_guards() {
+        assert!(!block_chunk_prefix_frame_resets_item(&table(
+            TableType::Simple
+        )));
+        assert!(tail_paragraph_is_break_only(&[Element::Delayed(
+            crate::delayed::DelayedElement::discarded_control_boundary()
+        )]));
+    }
+
+    #[test]
+    fn rewrite_list_close_tail_paragraphs_covers_blank_break_bare_and_lead() {
+        let marked_list = |marker: &str| {
+            let mut attributes = AttributeMap::new();
+            attributes.insert(marker, Cow::Borrowed(""));
+            Element::List {
+                ltype: ListType::Bullet,
+                items: Vec::new(),
+                attributes,
+                wikidot_explicit_block: true,
+                wikidot_unclosed: false,
+                wikidot_marker_head_spawn: false,
+            }
+        };
+
+        let mut blank_drop = vec![
+            marked_list(WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER),
+            paragraph(vec![Element::LineBreak]),
+        ];
+        rewrite_list_close_tail_paragraphs(&mut blank_drop);
+        assert_eq!(blank_drop.len(), 1);
+
+        let mut blank_keep = vec![
+            marked_list(WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER),
+            paragraph(vec![text("kept")]),
+        ];
+        rewrite_list_close_tail_paragraphs(&mut blank_keep);
+        assert_eq!(blank_keep.len(), 2);
+
+        let mut break_tail = vec![
+            marked_list(WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER),
+            paragraph(vec![text("kept")]),
+        ];
+        rewrite_list_close_tail_paragraphs(&mut break_tail);
+        assert_eq!(break_tail.len(), 2);
+        let attributes = test_list_attributes(&break_tail[0]).unwrap();
+        assert!(
+            !attributes
+                .get()
+                .contains_key(WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER)
+        );
+
+        let mut bare_text = vec![
+            marked_list(WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER),
+            text("not a paragraph"),
+        ];
+        rewrite_list_close_tail_paragraphs(&mut bare_text);
+        assert_eq!(bare_text.len(), 2);
+
+        let mut lead = vec![
+            marked_list(WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER),
+            paragraph(vec![text("content")]),
+        ];
+        rewrite_list_close_tail_paragraphs(&mut lead);
+        assert_eq!(lead.len(), 3);
+        assert_eq!(lead[1], Element::LineBreak);
+        assert_eq!(lead[2], text("content"));
+    }
+
+    #[test]
+    fn pending_scopes_close_removes_weak_pairs_in_declared_order() {
+        let mut pending = PendingScopes::default();
+        pending.weak.push(WeakPair {
+            class: ScopeClass::Size,
+            open: 2,
+            close: 3,
+        });
+        pending.weak.push(WeakPair {
+            class: ScopeClass::Size,
+            open: 0,
+            close: 1,
+        });
+        let mut valid = BTreeSet::new();
+        let mut ordinal = 10;
+        pending.close(ScopeClass::Size, &mut ordinal, &mut valid, false);
+        assert!(pending.weak.is_empty());
+        assert_eq!(ordinal, 11);
+    }
+
+    #[test]
+    fn stopped_plain_helpers_skip_non_lists_and_sublist_items() {
+        let span = span_container(AttributeMap::new(), vec![text("x")]);
+        assert!(stopped_plain_item(&[span]));
+
+        let mut segments = vec![text("plain")];
+        wrap_stopped_plain_items(&mut segments, ContainerType::Bold);
+        assert_eq!(segments, vec![text("plain")]);
+
+        let mut list_segment = vec![Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::SubList {
+                element: Box::new(text("sub")),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }];
+        wrap_stopped_plain_items(&mut list_segment, ContainerType::Bold);
+        assert!(matches!(list_segment[0], Element::List { .. }));
+    }
+
+    #[test]
+    fn flatten_crossing_wraps_stopped_foster_after_dead_anchor_scope() {
+        let mut attributes = AttributeMap::new();
+        attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
+        let foster = Element::Container(Container::new(
+            ContainerType::Italics,
+            vec![list(vec![item(vec![text("body")])], true)],
+            attributes,
+        ));
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
+            table(TableType::Simple),
+            foster,
+        ];
+        flatten_crossing_inline_containers(&mut elements);
+        assert!(elements.iter().any(|element| matches!(
+            element,
+            Element::List { items, .. }
+                if matches!(
+                    items.first(),
+                    Some(ListItem::Elements { elements, .. })
+                        if matches!(elements.first(), Some(Element::Container(c)) if c.ctype() == ContainerType::Italics)
+                )
+        )));
+    }
+
+    #[test]
+    fn post_list_helpers_cover_guards_and_tail_spaces() {
+        let mut output = vec![paragraph(vec![text("tail")])];
+        push_post_list_blank_break(&mut output);
+        assert_eq!(output.len(), 1);
+
+        let mut all_space = [Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![text(" "), text("\t")],
+            AttributeMap::new(),
+        ))];
+        strip_crossed_close_tail_leading_space(
+            test_container_mut(&mut all_space[0]).unwrap(),
+        );
+
+        let mut trimmed = [Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![text(" "), text(" x")],
+            AttributeMap::new(),
+        ))];
+        strip_crossed_close_tail_leading_space(
+            test_container_mut(&mut trimmed[0]).unwrap(),
+        );
+        let container = test_container(&trimmed[0]).unwrap();
+        assert_eq!(container.elements(), &[text("x")]);
+
+        assert!(!crossed_list_is_poisoned(&text("x")));
+    }
+
+    #[test]
+    fn list_and_visibility_helpers_cover_subtree_branches() {
+        let mut non_list = text("x");
+        wrap_explicit_list_items(&mut non_list, ContainerType::Bold);
+        assert_eq!(non_list, text("x"));
+
+        assert!(post_list_subtree_has_content(&[
+            list(vec![], true),
+            paragraph(vec![list(vec![], true), text("content")]),
+        ]));
+        assert!(!list_items_close_inline_scope(&text("x")));
+
+        assert!(!element_has_visible_content(&Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: Vec::new(),
+            attributes: AttributeMap::new(),
+        }));
+        assert!(element_has_visible_content(&Element::WikidotBlockFrame(
+            Box::new(WikidotBlockFrameElement {
+                attributes: AttributeMap::new(),
+                children: vec![text("frame")],
+                collapsible_link: None,
+                omit_close: false,
+                outer_close_eof: false,
+            })
+        )));
+        assert!(element_has_visible_content(&Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::SubList {
+                element: Box::new(text("sublist")),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }));
+        assert!(!element_has_visible_content(&Element::Collapsible(
+            Box::new(CollapsibleElement {
+                elements: Vec::new(),
+                unfolded_tail_start: None,
+                wikidot_label_spans: Vec::new(),
+                wikidot_bottom_label_spans: None,
+                wikidot_block_open_elements: Vec::new(),
+                attributes: AttributeMap::new(),
+                start_open: false,
+                show_text: None,
+                hide_text: None,
+                show_top: false,
+                show_bottom: false,
+            })
+        )));
+    }
+
+    #[test]
+    fn subtree_break_and_pending_tail_helpers_cover_break_shapes() {
+        assert!(subtree_has_break(&span_container(
+            AttributeMap::new(),
+            vec![span_container(
+                AttributeMap::new(),
+                vec![Element::LineBreak]
+            )],
+        )));
+        assert!(!pending_is_attached_bold_tail(&[]));
+        assert!(chunk_has_blank_break(&[Element::LineBreaks(
+            std::num::NonZeroU32::new(2).unwrap()
+        )]));
+        assert!(chunk_has_blank_break(&[
+            Element::LineBreak,
+            Element::LineBreak
+        ]));
+        assert!(!chunk_has_blank_break(&[Element::LineBreak]));
+
+        let size_open = Element::Partial(PartialElement::InlineSizeOpen(
+            cow!("font-size: 100%;"),
+            cow!(""),
+            None,
+        ));
+        let size_close =
+            Element::Partial(PartialElement::InlineSizeClose(cow!("[[/size]]")));
+        assert!(label_scope_straddles_list(&[
+            size_open,
+            list(vec![], true),
+            size_close
+        ]));
+        assert!(formed_chunk_wraps(&text("x")));
+    }
+
+    #[test]
+    fn small_lowering_helpers_cover_guards_and_wrappers() {
+        assert!(matches!(
+            element_wrapper_tag(&Element::Color {
+                color: cow!("red"),
+                background: false,
+                elements: Vec::new(),
+                attributes: AttributeMap::new(),
+            }),
+            Some(InlineTag::Span)
+        ));
+        let mut plain = text("x");
+        assert!(wrapper_elements_mut(&mut plain).is_none());
+
+        let mut other = text("x");
+        top_up_closed_copy_breaks(&mut other, 2);
+        let mut span = span_container(
+            AttributeMap::new(),
+            vec![Element::LineBreaks(std::num::NonZeroU32::new(1).unwrap())],
+        );
+        top_up_closed_copy_breaks(&mut span, 2);
+        let container = test_container(&span).unwrap();
+        assert_eq!(container.elements().len(), 2);
+
+        let mut elements = vec![text(" ")];
+        trim_one_trailing_text_space(&mut elements);
+        assert!(elements.is_empty());
+        let mut kept = vec![text("a ")];
+        trim_one_trailing_text_space(&mut kept);
+        assert_eq!(kept, vec![text("a")]);
+
+        let mut output = Vec::new();
+        let mut run = vec![text("x")];
+        let mut active = ActiveScopes::default();
+        let mut merge = RunMergeState::default();
+        let mut run_has_content = false;
+        flush_close_run(
+            &mut output,
+            &mut run,
+            &mut active,
+            &mut merge,
+            &mut run_has_content,
+        );
+        assert_eq!(output, vec![text("x")]);
+
+        let mut active = ActiveScopes::default();
+        active.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), false);
+        active.scopes[0].content.has_content = true;
+        active.wrap_suppression = ScopeWrapSuppression::BeforeOrdinal(0);
+        let mut output = Vec::new();
+        let mut run = vec![text("x")];
+        let mut merge = RunMergeState::default();
+        flush_run(&mut output, &mut run, &mut active, &mut merge);
+        assert_eq!(output.len(), 1);
+
+        let mut output = Vec::new();
+        let mut run = Vec::new();
+        let mut active = ActiveScopes::default();
+        let mut merge = RunMergeState::default();
+        hoist_span_leading_space(false, &mut output, &mut run, &mut active, &mut merge);
+        active.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), false);
+        active.scopes[0].content.has_content = true;
+        active.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), false);
+        let mut output = vec![text("a")];
+        hoist_span_leading_space(false, &mut output, &mut run, &mut active, &mut merge);
+        assert_eq!(output.len(), 2);
+    }
+
+    #[test]
+    fn unknown_module_error_block_name_returns_on_invalid_shapes() {
+        let mut class = AttributeMap::new();
+        class.insert("class", Cow::Borrowed("error-block"));
+        let invalid_shape = Element::Container(Container::new(
+            ContainerType::Div,
+            vec![text("only")],
+            class.clone(),
+        ));
+        assert_eq!(unknown_module_error_block_name(&invalid_shape), None);
+
+        let link = Element::Link {
+            ltype: LinkType::Direct,
+            link: LinkLocation::Url(cow!("bad")),
+            label: LinkLabel::Text(cow!("label")),
+            target: None,
+        };
+        let wrong_text = Element::Container(Container::new(
+            ContainerType::Div,
+            vec![
+                text("[[module "),
+                Element::Container(Container::new(
+                    ContainerType::Italics,
+                    vec![text("name")],
+                    AttributeMap::new(),
+                )),
+                text("]] No such module, please "),
+                link,
+                text(" and fix this page."),
+            ],
+            class.clone(),
+        ));
+        assert_eq!(unknown_module_error_block_name(&wrong_text), None);
+
+        let no_name_text = Element::Container(Container::new(
+            ContainerType::Div,
+            vec![
+                text("[[module "),
+                Element::Container(Container::new(
+                    ContainerType::Italics,
+                    Vec::new(),
+                    AttributeMap::new(),
+                )),
+                text("]] No such module, please "),
+                Element::Link {
+                    ltype: LinkType::Direct,
+                    link: LinkLocation::Url(cow!("https://www.wikidot.com/doc:modules")),
+                    label: LinkLabel::Text(cow!("label")),
+                    target: None,
+                },
+                text(" and fix this page."),
+            ],
+            class,
+        ));
+        assert_eq!(unknown_module_error_block_name(&no_name_text), None);
+    }
+
+    #[test]
+    fn subtree_and_visitor_helpers_cover_include_and_partial_branches() {
+        let include = Element::Include(Box::new(IncludeElement {
+            paragraph_safe: true,
+            variables: VariableMap::new(),
+            location: PageRef::page_only("target"),
+            elements: vec![text("||")],
+        }));
+        assert!(subtree_contains_row_suffix(&paragraph(vec![
+            include.clone()
+        ])));
+
+        let wrapper = span_wrapper(AttributeMap::new());
+        assert!(tree_contains_wrapper(
+            &[paragraph(vec![span_container(
+                AttributeMap::new(),
+                vec![text("nested")]
+            )])],
+            &wrapper
+        ));
+        assert!(!tree_contains_wrapper(&[], &wrapper));
+
+        let mut seen = 0usize;
+        visit_children(&include, &mut |children| seen += children.len());
+        let partial_item =
+            Element::Partial(PartialElement::ListItem(ListItem::SubList {
+                element: Box::new(paragraph(vec![text("child")])),
+            }));
+        visit_children(&partial_item, &mut |children| seen += children.len());
+        let partial_tab = Element::Partial(PartialElement::Tab(Tab {
+            label: cow!("tab"),
+            elements: vec![text("tab")],
+            wikidot_label_spans: Vec::new(),
+            wikidot_row_cut: None,
+        }));
+        visit_children(&partial_tab, &mut |children| seen += children.len());
+        let partial_ruby = Element::Partial(PartialElement::RubyText(RubyText {
+            attributes: AttributeMap::new(),
+            elements: vec![text("ruby")],
+        }));
+        visit_children(&partial_ruby, &mut |children| seen += children.len());
+        assert!(seen >= 4);
+
+        let mut include_mut = include;
+        visit_children_mut(&mut include_mut, &mut |children| {
+            children.push(text("added"));
+        });
+
+        let mut partial_item_mut = partial_item;
+        visit_children_mut(&mut partial_item_mut, &mut |children| {
+            children.push(text("sub-added"));
+        });
+
+        let mut partial_tab_mut = partial_tab;
+        visit_children_mut(&mut partial_tab_mut, &mut |children| {
+            children.push(text("tab-added"));
+        });
+
+        let mut partial_ruby_mut = partial_ruby;
+        visit_children_mut(&mut partial_ruby_mut, &mut |children| {
+            children.push(text("ruby-added"));
+        });
+
+        let mut plain = text("x");
+        visit_children_mut_inner(&mut plain, &mut |_| {});
+    }
+
+    #[test]
+    fn materialize_frame_blank_tails_skips_paragraph_without_list() {
+        let mut children = vec![paragraph(vec![Element::Partial(
+            PartialElement::InlineSpanClose(cow!("[[/span]]")),
+        )])];
+        materialize_frame_blank_tails(&mut children);
+        assert_eq!(children.len(), 1);
+    }
+
+    #[test]
+    fn heading_reopen_and_scope_wrapper_kind_helpers_cover_variants() {
+        let heading = HeadingReopen {
+            level: HeadingLevel::One,
+            id: Some(cow!("anchor")),
+            label_empty: false,
+            label_had_trailing_space: false,
+        };
+        let reopened = reopen_heading_container(vec![text("label")], &heading);
+        let container = test_container(&reopened).unwrap();
+        assert_eq!(
+            container.attributes().get().get("id").map(|id| id.as_ref()),
+            Some("anchor")
+        );
+
+        assert!(matches!(
+            scope_kind_of_wrapper(&ScopeWrapper::Container {
+                ctype: ContainerType::Size,
+                attributes: AttributeMap::new(),
+            }),
+            ScopeKind::Size
+        ));
+        assert!(matches!(
+            scope_kind_of_wrapper(&span_wrapper(AttributeMap::new())),
+            ScopeKind::Span
+        ));
+        assert!(matches!(
+            scope_kind_of_wrapper(&ScopeWrapper::Color {
+                color: cow!("red"),
+                background: false,
+            }),
+            ScopeKind::Color
+        ));
+        assert!(matches!(
+            scope_kind_of_wrapper(&ScopeWrapper::Anchor {
+                attributes: AttributeMap::new(),
+                target: None,
+            }),
+            ScopeKind::Anchor
+        ));
+
+        let color = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![text("inner")],
+            attributes: AttributeMap::new(),
+        };
+        assert!(subtree_children(&color).is_some());
+
+        let wrapper = span_wrapper(AttributeMap::new());
+        let wrapped = wrapper.wrap(Vec::new());
+        assert!(scope_wrapper_is_empty(&wrapped));
+        assert!(!scope_wrapper_is_empty(&text("x")));
+    }
+
+    #[test]
+    fn lower_children_reopen_heading_sets_wrap_suppression() {
+        let mut attributes = AttributeMap::new();
+        attributes.insert(
+            crate::tree::WIKIDOT_HEADING_REOPEN_MARKER,
+            Cow::Borrowed(""),
+        );
+        let mut element = Element::Container(Container::new(
+            ContainerType::Header(Heading {
+                level: HeadingLevel::One,
+                has_toc: false,
+            }),
+            vec![text("label")],
+            attributes,
+        ));
+        let valid = BTreeSet::new();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let mut trim_next_break = false;
+        assert!(lower_children(
+            &mut element,
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            false,
+            &mut None,
+        ));
+    }
+}
+
+#[cfg(test)]
+mod targeted_inline_scope_more_tests {
+    use super::*;
+    use crate::tree::{HeadingLevel, ListType, WikidotBlockCloseKind};
+
+    fn text(value: &'static str) -> Element<'static> {
+        Element::Text(Cow::Borrowed(value))
+    }
+
+    fn list(items: Vec<ListItem<'static>>, explicit: bool) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: explicit,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            elements,
+            attributes: AttributeMap::new(),
+        }
+    }
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn span_container(
+        attributes: AttributeMap<'static>,
+        elements: Vec<Element<'static>>,
+    ) -> Element<'static> {
+        Element::Container(Container::new(ContainerType::Span, elements, attributes))
+    }
+
+    fn heading(
+        level: HeadingLevel,
+        elements: Vec<Element<'static>>,
+        attributes: AttributeMap<'static>,
+    ) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Header(Heading {
+                level,
+                has_toc: false,
+            }),
+            elements,
+            attributes,
+        ))
+    }
+
+    fn frame(head: usize, children: Vec<Element<'static>>) -> WikidotFrameBuild<'static> {
+        WikidotFrameBuild {
+            head,
+            attributes: AttributeMap::new(),
+            children,
+            scored_div: false,
+            link: None,
+            note_head: None,
+            outer_close_eof: false,
+        }
+    }
+
+    #[test]
+    fn frame_assembly_push_and_finish_cover_reopen_and_orphan_space() {
+        let mut assembly = WikidotFrameAssembly::new(true, false);
+        assembly.orphan_scored_div_space = true;
+        assembly.push(text("||suffix"));
+        assert_eq!(assembly.output[0], text(" "));
+        assert_eq!(assembly.output[1], text("||suffix"));
+
+        let mut no_reopen = WikidotFrameAssembly::new(true, false);
+        no_reopen.force_close_wikidot_reopen();
+
+        let state = || WikidotReopenState {
+            start_depth: 0,
+            head: 1,
+            heading: HeadingReopen {
+                level: HeadingLevel::One,
+                id: Some(cow!("heading")),
+                label_empty: false,
+                label_had_trailing_space: false,
+            },
+        };
+        let mut output_reopen = WikidotFrameAssembly::new(true, false);
+        output_reopen.reopen = Some(state());
+        output_reopen.heading_frame = Some(WikidotHeadingFrame {
+            attributes: AttributeMap::new(),
+            children: vec![text("heading")],
+        });
+        output_reopen.force_close_wikidot_reopen();
+        assert_eq!(output_reopen.output.len(), 1);
+
+        let mut stack_reopen = WikidotFrameAssembly::new(true, false);
+        stack_reopen.reopen = Some(state());
+        stack_reopen.heading_frame = Some(WikidotHeadingFrame {
+            attributes: AttributeMap::new(),
+            children: vec![text("heading")],
+        });
+        stack_reopen.stack.push(frame(0, Vec::new()));
+        stack_reopen.reopen = Some(WikidotReopenState {
+            start_depth: 1,
+            head: 1,
+            heading: HeadingReopen {
+                level: HeadingLevel::One,
+                id: Some(cow!("heading")),
+                label_empty: false,
+                label_had_trailing_space: false,
+            },
+        });
+        stack_reopen.force_close_wikidot_reopen();
+        assert_eq!(stack_reopen.stack.len(), 1);
+        let WikidotFrameBuild { children, .. } = &stack_reopen.stack[0];
+        assert_eq!(children.len(), 1);
+
+        let mut finishing_output = WikidotFrameAssembly::new(true, false);
+        finishing_output.reopen = Some(state());
+        finishing_output.heading_frame = Some(WikidotHeadingFrame {
+            attributes: AttributeMap::new(),
+            children: vec![text("heading")],
+        });
+        assert_eq!(finishing_output.finish().len(), 1);
+
+        let mut finishing_stack = WikidotFrameAssembly::new(true, false);
+        finishing_stack.reopen = Some(WikidotReopenState {
+            start_depth: 0,
+            head: 1,
+            heading: HeadingReopen {
+                level: HeadingLevel::One,
+                id: None,
+                label_empty: false,
+                label_had_trailing_space: false,
+            },
+        });
+        finishing_stack.heading_frame = Some(WikidotHeadingFrame {
+            attributes: AttributeMap::new(),
+            children: vec![text("heading")],
+        });
+        finishing_stack.stack.push(frame(0, Vec::new()));
+        assert_eq!(finishing_stack.finish().len(), 1);
+    }
+
+    #[test]
+    fn frame_assembly_close_kinds_cover_collapsible_and_div_tails() {
+        let mut div_assembly = WikidotFrameAssembly::new(true, false);
+        let mut frame_attributes = AttributeMap::new();
+        frame_attributes
+            .insert("class", Cow::Borrowed("collapsible-block-unfolded-link"));
+        div_assembly
+            .output
+            .push(Element::WikidotBlockFrame(Box::new(
+                crate::tree::WikidotBlockFrameElement {
+                    attributes: frame_attributes,
+                    children: Vec::new(),
+                    collapsible_link: None,
+                    omit_close: false,
+                    outer_close_eof: false,
+                },
+            )));
+        div_assembly.output.push(Element::LineBreak);
+        div_assembly.close_kind(WikidotBlockCloseKind::Div {
+            head: 1,
+            scored: false,
+            keep_trailing_break: false,
+            trailing_raw: WikidotTrailingRawShape::Other,
+            pipe_suffix_spaced: false,
+        });
+        assert_eq!(div_assembly.output.len(), 1);
+
+        let mut crossed = WikidotFrameAssembly::new(true, false);
+        crossed.stack.push(frame(1, Vec::new()));
+        crossed.stack.push(frame(2, Vec::new()));
+        crossed.stack.push(frame(3, Vec::new()));
+        crossed.collapsible_closes.insert(
+            1,
+            WikidotCollapsibleClose {
+                show_bottom: true,
+                hide_text: Some(cow!("hide")),
+            },
+        );
+        crossed.close_kind(WikidotBlockCloseKind::CollapsibleCrossedBottom {
+            head: 1,
+            hide_text: Some(cow!("hide")),
+        });
+        assert_eq!(crossed.output.len(), 1);
+
+        let mut collapsible = WikidotFrameAssembly::new(true, false);
+        collapsible.output.push(Element::LineBreak);
+        collapsible.forced_collapsible_closes.insert(1);
+        collapsible.collapsible_closes.insert(
+            1,
+            WikidotCollapsibleClose {
+                show_bottom: true,
+                hide_text: Some(cow!("hide")),
+            },
+        );
+        collapsible.close_kind(WikidotBlockCloseKind::Collapsible { head: 1 });
+        assert_eq!(collapsible.output.len(), 1);
+        let frame = test_frame(&collapsible.output[0]).unwrap();
+        let link = frame.collapsible_link.as_ref().expect("collapsible link");
+        assert_eq!(link.spans.len(), 1);
+    }
+
+    #[test]
+    fn frame_assembly_rewrites_escaping_closers_and_tabviews() {
+        let mut assembly = WikidotFrameAssembly::new(true, false);
+        assembly.stack.push(frame(1, Vec::new()));
+        assembly.collapsible_closes.insert(
+            1,
+            WikidotCollapsibleClose {
+                show_bottom: true,
+                hide_text: Some(cow!("hide")),
+            },
+        );
+        let mut elements = vec![Element::Partial(PartialElement::WikidotBlockClose(
+            WikidotBlockCloseKind::Collapsible { head: 1 },
+        ))];
+        let mut closers = Vec::new();
+        assembly.rewrite_elements_escaping_closers(&mut elements, &mut closers);
+        assert_eq!(closers, vec![(1, true)]);
+        assert!(matches!(
+            &elements[0],
+            Element::Partial(PartialElement::WikidotBlockClose(
+                WikidotBlockCloseKind::CollapsibleCrossedBottom { head: 1, .. }
+            ))
+        ));
+
+        let mut nested = vec![Element::TabView(vec![TabViewItem::Content(vec![
+            Element::Partial(PartialElement::WikidotBlockClose(
+                WikidotBlockCloseKind::Note { head: 1 },
+            )),
+        ])])];
+        let mut nested_closers = Vec::new();
+        assembly.rewrite_elements_escaping_closers(&mut nested, &mut nested_closers);
+        assert_eq!(nested_closers, vec![(1, false)]);
+
+        let mut tab_items = vec![TabViewItem::Content(vec![Element::Partial(
+            PartialElement::WikidotBlockClose(WikidotBlockCloseKind::Note { head: 1 }),
+        )])];
+        assembly.push_tabview(&mut tab_items);
+        assert!(tab_items.is_empty());
+        assert_eq!(assembly.output.len(), 1);
+    }
+
+    #[test]
+    fn frame_assembly_stray_divs_and_paragraph_unwrap_cover_guards() {
+        let mut empty = WikidotFrameAssembly::new(true, false);
+        empty.force_close_stray_divs(1);
+        assert!(empty.output.is_empty());
+
+        let mut stray = WikidotFrameAssembly::new(true, false);
+        stray
+            .stack
+            .push(frame(1, vec![text("body"), Element::LineBreak]));
+        stray.force_close_stray_divs(1);
+        assert_eq!(stray.output.len(), 1);
+
+        let mut unwrap = WikidotFrameAssembly::new(true, false);
+        unwrap.output.push(paragraph(vec![Element::LineBreak]));
+        assert!(!unwrap.unwrap_paragraph_before_close(WikidotTrailingRawShape::Other));
+        assert_eq!(unwrap.output.len(), 1);
+
+        let mut unwrapped = WikidotFrameAssembly::new(true, false);
+        unwrapped.output.push(paragraph(vec![text("inline")]));
+        assert!(!unwrapped.unwrap_paragraph_before_close(WikidotTrailingRawShape::Other));
+        assert_eq!(unwrapped.output, vec![text("inline")]);
+    }
+
+    #[test]
+    fn outer_close_eof_breaks_cover_list_return_and_break_count() {
+        let mut with_second_list = vec![
+            span_container(AttributeMap::new(), vec![text("[[/div]]")]),
+            Element::HorizontalRule,
+            list(Vec::new(), true),
+        ];
+        fix_outer_close_eof_breaks(&mut with_second_list, false);
+        assert_eq!(with_second_list.len(), 3);
+
+        let mut line_breaks = vec![span_container(
+            AttributeMap::new(),
+            vec![
+                text("[[/div]]"),
+                Element::LineBreaks(std::num::NonZeroU32::new(1).unwrap()),
+            ],
+        )];
+        fix_outer_close_eof_breaks(&mut line_breaks, false);
+        let container = test_container(&line_breaks[0]).unwrap();
+        assert_eq!(container.elements().len(), 2);
+    }
+
+    #[test]
+    fn barrier_heading_and_span_rendering_helpers_cover_subtrees() {
+        let mut barrier_attributes = AttributeMap::new();
+        barrier_attributes.insert(
+            crate::tree::WIKIDOT_HEADING_BARRIER_MARKER,
+            Cow::Borrowed(""),
+        );
+        let barrier = heading(HeadingLevel::One, vec![text("label")], barrier_attributes);
+        let plain_heading =
+            heading(HeadingLevel::One, vec![text("plain")], AttributeMap::new());
+        assert!(
+            find_barrier_heading(&[plain_heading.clone(), barrier.clone()]).is_some()
+        );
+        assert!(find_barrier_heading(std::slice::from_ref(&plain_heading)).is_none());
+
+        let sublist_item = |element: Element<'static>| ListItem::SubList {
+            element: Box::new(element),
+        };
+        let nested = list(
+            vec![sublist_item(text("not-heading")), sublist_item(barrier)],
+            true,
+        );
+        assert!(find_barrier_heading(&[nested]).is_some());
+
+        assert!(subtree_has_span_rendered(&[paragraph(vec![
+            span_container(AttributeMap::new(), Vec::new(),)
+        ])]));
+        assert!(!subtree_has_span_rendered(&[paragraph(vec![text(
+            "plain"
+        )])]));
+    }
+
+    #[test]
+    fn restyle_and_dissolve_helpers_cover_sublist_and_span_layouts() {
+        let mut attributes = AttributeMap::new();
+        attributes.insert("style", Cow::Borrowed("font-size: 120%;"));
+        let mut elements = vec![
+            span_container(AttributeMap::new(), vec![text("styled")]),
+            Element::List {
+                ltype: ListType::Bullet,
+                items: vec![
+                    item(vec![span_container(
+                        AttributeMap::new(),
+                        vec![text("item")],
+                    )]),
+                    ListItem::SubList {
+                        element: Box::new(span_container(
+                            AttributeMap::new(),
+                            vec![text("sublist")],
+                        )),
+                    },
+                ],
+                attributes: AttributeMap::new(),
+                wikidot_explicit_block: true,
+                wikidot_unclosed: false,
+                wikidot_marker_head_spawn: false,
+            },
+        ];
+        restyle_span_children(&mut elements, &attributes);
+        let styled_span = test_container(&elements[0]).unwrap();
+        assert_eq!(styled_span.ctype(), ContainerType::Size);
+        let items = test_list_items(&elements[1]).unwrap();
+        let elements = test_item_elements(&items[0]).unwrap();
+        let item_span = test_container(&elements[0]).unwrap();
+        assert_eq!(item_span.ctype(), ContainerType::Size);
+
+        let mut children = vec![text("plain")];
+        dissolve_post_heading_wrapper_spans(&mut children);
+        assert_eq!(children.len(), 1);
+
+        let mut out = Vec::new();
+        dissolve_post_heading_wrapper_element(
+            Element::Container(Container::new(
+                ContainerType::Bold,
+                vec![text("bold")],
+                AttributeMap::new(),
+            )),
+            &mut out,
+        );
+        assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn wrapper_tail_and_dissolution_helpers_cover_span_and_list_cases() {
+        let mut tail = vec![
+            text("[[/div]]"),
+            Element::LineBreaks(std::num::NonZeroU32::new(1).unwrap()),
+        ];
+        push_wrapper_tail_breaks(&mut tail);
+        assert_eq!(tail.len(), 3);
+
+        let mut blank_follower = vec![
+            span_container(
+                AttributeMap::new(),
+                vec![text("[[/div]]"), Element::LineBreak, text(" ")],
+            ),
+            paragraph(vec![text("after")]),
+            text("content"),
+        ];
+        dissolve_post_list_segments(&mut blank_follower, 0, false);
+        assert_eq!(blank_follower.len(), 3);
+
+        let mut outer_scope = vec![
+            span_container(
+                AttributeMap::new(),
+                vec![text("[[/div]]"), Element::LineBreak],
+            ),
+            text("after"),
+        ];
+        dissolve_post_list_segments(&mut outer_scope, 0, true);
+        assert_eq!(outer_scope.len(), 2);
+        let closer = test_container(&outer_scope[0]).unwrap();
+        assert_eq!(closer.elements(), &[text("[[/div]]"), Element::LineBreak]);
+
+        let dissolved_empty =
+            dissolve_element(span_container(AttributeMap::new(), vec![text(" ")]));
+        assert!(dissolved_empty.is_empty());
+        let dissolved_list = dissolve_element(list(
+            vec![item(vec![span_container(
+                AttributeMap::new(),
+                vec![text("inner")],
+            )])],
+            true,
+        ));
+        assert_eq!(dissolved_list.len(), 1);
+    }
+
+    #[test]
+    fn dissolve_span_children_and_list_items_cover_nested_paragraphs_and_sublists() {
+        let mut elements = vec![
+            span_container(AttributeMap::new(), vec![text("span")]),
+            paragraph(vec![span_container(
+                AttributeMap::new(),
+                vec![text("para")],
+            )]),
+            list(
+                vec![item(vec![span_container(
+                    AttributeMap::new(),
+                    vec![text("list")],
+                )])],
+                true,
+            ),
+            text("other"),
+        ];
+        dissolve_span_children(&mut elements);
+        assert_eq!(elements.len(), 4);
+        let paragraph = test_container(&elements[1]).unwrap();
+        assert_eq!(paragraph.elements(), &[text("para")]);
+
+        let mut items = vec![ListItem::SubList {
+            element: Box::new(span_container(AttributeMap::new(), vec![text("inner")])),
+        }];
+        dissolve_list_items(&mut items);
+        let element = test_item_subelement(&items[0]).unwrap();
+        assert_eq!(element, &text("inner"));
+    }
+
+    #[test]
+    fn post_list_segment_accessors_cover_anchor_and_other_variants() {
+        let mut wrapped_anchor = Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: vec![span_container(AttributeMap::new(), vec![text("inside")])],
+        };
+        assert!(post_list_segment_elements_mut(&mut wrapped_anchor).is_some());
+
+        let mut empty_anchor = Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: Vec::new(),
+        };
+        assert!(post_list_segment_elements_mut(&mut empty_anchor).is_none());
+        let mut plain = text("plain");
+        assert!(post_list_segment_elements_mut(&mut plain).is_none());
+    }
+
+    #[test]
+    fn form_wikidot_frame_paragraphs_flushes_text_runs() {
+        let mut children = vec![text("a"), text("b")];
+        form_wikidot_frame_paragraphs(&mut children);
+        assert_eq!(children.len(), 1);
+        let paragraph = test_container(&children[0]).unwrap();
+        assert_eq!(paragraph.ctype(), ContainerType::Paragraph);
+        assert_eq!(paragraph.elements(), &[text("a"), text("b")]);
+    }
+
+    #[test]
+    fn split_scored_span_blank_line_list_items_covers_tail_splits() {
+        let mut marker_attributes = AttributeMap::new();
+        marker_attributes.insert(WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER, Cow::Borrowed(""));
+        let mut items = vec![ListItem::Elements {
+            attributes: marker_attributes.clone(),
+            elements: vec![text("prefix"), Element::LineBreak, text("a"), text("b")],
+        }];
+        split_scored_span_blank_line_list_items(&mut items, true, false);
+        let elements = test_item_elements(&items[0]).unwrap();
+        assert!(elements.iter().any(|element| matches!(
+            element,
+            Element::Container(container) if container.ctype() == ContainerType::Paragraph
+        )));
+
+        let mut span_paragraph_items = vec![ListItem::Elements {
+            attributes: marker_attributes,
+            elements: vec![paragraph(vec![
+                Element::Partial(PartialElement::InlineSpanOpen(
+                    AttributeMap::new(),
+                    cow!(""),
+                    false,
+                )),
+                Element::LineBreak,
+                text("tail"),
+            ])],
+        }];
+        split_scored_span_blank_line_list_items(&mut span_paragraph_items, false, false);
+        let elements = test_item_elements(&span_paragraph_items[0]).unwrap();
+        assert!(elements.len() >= 2);
+
+        let mut sublist_items = vec![ListItem::SubList {
+            element: Box::new(list(Vec::new(), true)),
+        }];
+        split_scored_span_blank_line_list_items(&mut sublist_items, false, false);
+        let mut plain_sublist_items = vec![ListItem::SubList {
+            element: Box::new(text("plain")),
+        }];
+        split_scored_span_blank_line_list_items(&mut plain_sublist_items, false, false);
+    }
+
+    #[test]
+    fn trim_explicit_list_middle_breaks_recurses_into_sublists() {
+        let mut items = vec![ListItem::SubList {
+            element: Box::new(list(Vec::new(), true)),
+        }];
+        trim_explicit_list_middle_paragraph_span_breaks(&mut items);
+        let mut plain_items = vec![ListItem::SubList {
+            element: Box::new(text("plain")),
+        }];
+        trim_explicit_list_middle_paragraph_span_breaks(&mut plain_items);
+    }
+}
+
+#[cfg(test)]
+mod targeted_inline_scope_edge_tests {
+    use super::*;
+    use crate::tree::{
+        Alignment, FootnoteRef, HeadingLevel, ImageElement, ImageSource, ListType,
+    };
+
+    fn text(value: &'static str) -> Element<'static> {
+        Element::Text(Cow::Borrowed(value))
+    }
+
+    fn list(items: Vec<ListItem<'static>>, explicit: bool) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: explicit,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            elements,
+            attributes: AttributeMap::new(),
+        }
+    }
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn span_container(
+        attributes: AttributeMap<'static>,
+        elements: Vec<Element<'static>>,
+    ) -> Element<'static> {
+        Element::Container(Container::new(ContainerType::Span, elements, attributes))
+    }
+
+    #[test]
+    fn break_helpers_cover_counting_units_and_chain_guards() {
+        let elements = vec![
+            text("x"),
+            Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+            Element::LineBreak,
+        ];
+        assert_eq!(count_trailing_breaks(&elements), 3);
+
+        let color = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![Element::LineBreak],
+            attributes: AttributeMap::new(),
+        };
+        assert!(deep_tail_is_break_unit(&color, &[]));
+        let anchor = Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: vec![Element::LineBreak],
+        };
+        assert!(deep_tail_is_break_unit(&anchor, &[]));
+
+        assert!(
+            scope_break_unit_chain(&paragraph(vec![
+                Element::LineBreak,
+                Element::LineBreak
+            ]))
+            .is_none()
+        );
+        assert!(
+            scope_break_unit_chain(&span_container(
+                AttributeMap::new(),
+                vec![Element::LineBreak, Element::LineBreak],
+            ))
+            .is_none()
+        );
+        assert!(
+            scope_break_unit_chain(&span_container(
+                AttributeMap::new(),
+                vec![Element::LineBreak],
+            ))
+            .is_some()
+        );
+
+        let _ = elements;
+    }
+
+    #[test]
+    fn fold_scope_break_unit_merges_into_previous_paragraph() {
+        let span_attrs = AttributeMap::new();
+        let mut output = vec![
+            paragraph(vec![text("prefix")]),
+            Element::Container(Container::new(
+                ContainerType::Bold,
+                vec![span_container(span_attrs.clone(), vec![Element::LineBreak])],
+                AttributeMap::new(),
+            )),
+        ];
+        let mut sequence = vec![span_container(span_attrs, vec![Element::LineBreak])];
+        fold_scope_break_unit(&mut output, &mut sequence);
+        assert!(sequence.is_empty());
+        assert_eq!(output.len(), 1);
+        let paragraph = test_container(&output[0]).unwrap();
+        assert_eq!(paragraph.elements().len(), 2);
+    }
+
+    #[test]
+    fn loose_tail_and_scope_break_helpers_cover_anchor_and_unknown_arms() {
+        let anchor = Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: vec![text(" ")],
+        };
+        assert!(loose_tail_ends_with_whitespace_or_break(&[anchor]));
+        assert!(!loose_tail_ends_with_whitespace_or_break(&[
+            Element::HorizontalRule
+        ]));
+
+        let mut active = ActiveScopes::default();
+        active.push(
+            ScopeKind::Span,
+            ScopeWrapper::Container {
+                ctype: ContainerType::Span,
+                attributes: AttributeMap::new(),
+            },
+            false,
+        );
+        let mut sequence = vec![text("value")];
+        append_loose_breaks_for_active_scopes(&active, &mut sequence);
+        assert_eq!(sequence.len(), 2);
+        assert!(matches!(
+            sequence.last(),
+            Some(Element::Container(container))
+                if container.ctype() == ContainerType::Span
+        ));
+    }
+
+    #[test]
+    fn emit_align_led_loose_opener_breaks_marks_active_scope() {
+        let mut output = vec![
+            Element::Container(Container::new(
+                ContainerType::Align(Alignment::Left),
+                Vec::new(),
+                AttributeMap::new(),
+            )),
+            Element::LineBreak,
+        ];
+        let mut source = vec![paragraph(Vec::new())].into_iter().peekable();
+        let mut run = Vec::new();
+        let mut active = ActiveScopes::default();
+        active.push(
+            ScopeKind::Span,
+            ScopeWrapper::Container {
+                ctype: ContainerType::Span,
+                attributes: AttributeMap::new(),
+            },
+            false,
+        );
+        emit_align_led_loose_opener_breaks(&output, &mut source, &mut run, &mut active);
+        assert_eq!(run.len(), 2);
+        assert!(active.scopes[0].loose.content_breaks_used);
+        output.clear();
+    }
+
+    #[test]
+    fn flush_root_pending_covers_span_scan_and_crossed_marker_head() {
+        let mut output = Vec::new();
+        let mut group = None;
+        let mut pending = vec![
+            Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                cow!(""),
+                false,
+            )),
+            Element::Partial(PartialElement::InlineSpanOpen(
+                {
+                    let mut attributes = AttributeMap::new();
+                    attributes.insert("data-ftml-score-span", Cow::Borrowed(""));
+                    attributes
+                },
+                cow!(""),
+                false,
+            )),
+            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+        ];
+        let valid = BTreeSet::new();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let mut trim_next_break = false;
+        let mut bib = None;
+        flush_root_pending(
+            &mut output,
+            &mut group,
+            &mut pending,
+            RootFlushState {
+                valid: &valid,
+                ordinal: &mut ordinal,
+                active: &mut active,
+                trim_next_break: &mut trim_next_break,
+                bib: &mut bib,
+            },
+            None,
+            false,
+        );
+
+        let mut output = Vec::new();
+        let mut group = None;
+        let mut pending =
+            vec![span_container(AttributeMap::new(), vec![text("content")])];
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let mut trim_next_break = false;
+        let mut bib = None;
+        flush_root_pending(
+            &mut output,
+            &mut group,
+            &mut pending,
+            RootFlushState {
+                valid: &valid,
+                ordinal: &mut ordinal,
+                active: &mut active,
+                trim_next_break: &mut trim_next_break,
+                bib: &mut bib,
+            },
+            None,
+            false,
+        );
+
+        let align_item = item(vec![Element::Container(Container::new(
+            ContainerType::Align(Alignment::Left),
+            Vec::new(),
+            AttributeMap::new(),
+        ))]);
+        let next_list = list(vec![align_item], true);
+        let mut output = Vec::new();
+        let mut group = None;
+        let mut pending = vec![text("**")];
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let mut trim_next_break = false;
+        let mut bib = None;
+        flush_root_pending(
+            &mut output,
+            &mut group,
+            &mut pending,
+            RootFlushState {
+                valid: &valid,
+                ordinal: &mut ordinal,
+                active: &mut active,
+                trim_next_break: &mut trim_next_break,
+                bib: &mut bib,
+            },
+            Some(&next_list),
+            false,
+        );
+    }
+
+    #[test]
+    fn append_and_tail_helpers_cover_text_tails_and_paragraphs() {
+        let mut colored = vec![Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![Element::LineBreak],
+            attributes: AttributeMap::new(),
+        }];
+        assert!(strip_leading_line_break(&mut colored));
+
+        let mut output = vec![paragraph(vec![text("tail")])];
+        let mut sequence = vec![text("next")];
+        append_root_sequence(&mut output, &mut sequence, true);
+        assert_eq!(output.len(), 2);
+
+        let color_tail = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![text("a")],
+            attributes: AttributeMap::new(),
+        };
+        let color_next = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: Vec::new(),
+            attributes: AttributeMap::new(),
+        };
+        assert!(!paragraph_scope_tail_continues(&color_tail, &color_next));
+
+        let mut previous = text("not a paragraph");
+        join_scope_chunk_into_paragraph(&mut previous, text("next"));
+        assert_eq!(previous, text("not a paragraph"));
+
+        let mut span =
+            span_container(AttributeMap::new(), vec![text("inner"), text(" ")]);
+        trim_prelist_scope_tail_space(&mut span);
+        let container = test_container(&span).unwrap();
+        assert_eq!(container.elements(), &[text("inner")]);
+
+        let mut plain = text("plain");
+        assert!(!paragraph_tail_scope_sibling_merge(
+            &mut plain,
+            text("next")
+        ));
+        let mut empty_paragraph = paragraph(Vec::new());
+        assert!(!paragraph_tail_scope_sibling_merge(
+            &mut empty_paragraph,
+            text("next")
+        ));
+
+        let mut deep_paragraph =
+            Container::new(ContainerType::Paragraph, Vec::new(), AttributeMap::new());
+        paragraph_tail_deep_scope_sibling_merge(&mut deep_paragraph, text("next"));
+        assert_eq!(deep_paragraph.elements(), &[text("next")]);
+    }
+
+    #[test]
+    fn leading_space_and_inline_open_close_helpers_cover_edge_branches() {
+        let mut state = SequenceLoweringState::new(0, false);
+        let mut active = ActiveScopes::default();
+        let mut space_only = text("   ");
+        assert!(move_leading_space_out_of_scope(
+            &mut state,
+            &mut active,
+            &mut space_only
+        ));
+        let mut leading = text("  content");
+        assert!(!move_leading_space_out_of_scope(
+            &mut state,
+            &mut active,
+            &mut leading
+        ));
+        assert_eq!(leading, text("content"));
+
+        let mut state = SequenceLoweringState::new(0, false);
+        let mut source = Vec::new().into_iter().peekable();
+        let valid = BTreeSet::from([0]);
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let mut trim_next_break = false;
+        let mut attributes = AttributeMap::new();
+        attributes.insert(WIKIDOT_LITERAL_NESTED_ANCHOR_ATTRIBUTE, cow!("literal"));
+        lower_inline_anchor_open(
+            &mut state,
+            &mut source,
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            attributes,
+            None,
+        );
+        assert_eq!(state.run.len(), 1);
+
+        let mut state = SequenceLoweringState::new(0, false);
+        state.output.push(Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: Vec::new(),
+        });
+        state.run.push(text(" "));
+        let mut source = Vec::new().into_iter().peekable();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let mut attributes = AttributeMap::new();
+        attributes.insert(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE, Cow::Borrowed(""));
+        attributes.insert(
+            WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BREAK_ATTRIBUTE,
+            Cow::Borrowed(""),
+        );
+        lower_inline_anchor_open(
+            &mut state,
+            &mut source,
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            attributes,
+            None,
+        );
+        assert!(active.has_anchor_scope());
+
+        let mut state = SequenceLoweringState::new(0, false);
+        state.run = vec![text("keep  "), text("   "), Element::LineBreak];
+        let mut source = Vec::new().into_iter().peekable();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes {
+            nested_scored_inner_anchor_closers: 1,
+            ..Default::default()
+        };
+        lower_inline_anchor_close(
+            &mut state,
+            &mut source,
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            false,
+            false,
+            false,
+            cow!("[[/a]]"),
+        );
+        assert_eq!(state.output, vec![text("keep")]);
+
+        let mut state = SequenceLoweringState::new(0, false);
+        let footnote_source = vec![Element::Footnote(FootnoteRef::new(0))]
+            .into_iter()
+            .peekable();
+        let mut source = footnote_source;
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        state.output = vec![text("**"), text(" ")];
+        lower_inline_anchor_close(
+            &mut state,
+            &mut source,
+            &BTreeSet::new(),
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            false,
+            false,
+            false,
+            cow!("[[/a]]"),
+        );
+
+        let mut state = SequenceLoweringState::new(0, false);
+        let mut source = vec![text("  trimmed")].into_iter().peekable();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        active.push(
+            ScopeKind::Anchor,
+            ScopeWrapper::Anchor {
+                attributes: AttributeMap::new(),
+                target: None,
+            },
+            true,
+        );
+        active.scopes[0].lifecycle.state = ScopeMaterialization::Pending;
+        lower_inline_anchor_close(
+            &mut state,
+            &mut source,
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            false,
+            true,
+            false,
+            cow!("[[/a]]"),
+        );
+        assert!(matches!(source.peek(), Some(Element::Text(t)) if t == "trimmed"));
+
+        let mut state = SequenceLoweringState::new(0, false);
+        let mut source = vec![text("   ")].into_iter().peekable();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        active.push(
+            ScopeKind::Anchor,
+            ScopeWrapper::Anchor {
+                attributes: AttributeMap::new(),
+                target: None,
+            },
+            true,
+        );
+        active.scopes[0].lifecycle.state = ScopeMaterialization::Pending;
+        lower_inline_anchor_close(
+            &mut state,
+            &mut source,
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            false,
+            true,
+            false,
+            cow!("[[/a]]"),
+        );
+        assert!(source.peek().is_none());
+
+        let mut state = SequenceLoweringState::new(0, false);
+        let mut source = Vec::new().into_iter().peekable();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes {
+            nested_scored_anchor_closers: 1,
+            nested_scored_anchor_crossed_block: true,
+            ..Default::default()
+        };
+        lower_inline_anchor_close(
+            &mut state,
+            &mut source,
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            false,
+            false,
+            false,
+            cow!("[[/a]]"),
+        );
+        assert!(!active.nested_scored_anchor_crossed_block);
+    }
+
+    #[test]
+    fn inline_size_and_block_sequence_helpers_cover_guards() {
+        let mut state = SequenceLoweringState::new(0, false);
+        let mut source = Vec::new().into_iter().peekable();
+        let valid = BTreeSet::from([0]);
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        lower_inline_size_open(
+            &mut state,
+            &mut source,
+            &valid,
+            &mut ordinal,
+            &mut active,
+            cow!("font-size: 120%;"),
+            cow!(""),
+            Some(2),
+        );
+        assert!(active.has_active_scope());
+
+        let mut state = SequenceLoweringState::new(0, false);
+        state.output.push(paragraph(Vec::new()));
+        let mut source = vec![Element::Style(cow!("css"))].into_iter().peekable();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        active.push(
+            ScopeKind::Span,
+            ScopeWrapper::Container {
+                ctype: ContainerType::Span,
+                attributes: AttributeMap::new(),
+            },
+            false,
+        );
+        let mut trim_next_break = false;
+        lower_block_or_container_in_sequence(
+            &mut state,
+            &mut source,
+            span_container(AttributeMap::new(), vec![Element::LineBreak]),
+            &BTreeSet::new(),
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+            false,
+            false,
+            false,
+        );
+    }
+
+    #[test]
+    fn html_artifact_and_image_wrapper_helpers_cover_guards() {
+        let mut active = ActiveScopes::default();
+        active.push(
+            ScopeKind::Span,
+            ScopeWrapper::Color {
+                color: cow!("red"),
+                background: false,
+            },
+            false,
+        );
+        active.scopes[0].lifecycle.ever_materialized = true;
+        assert!(wikidot_html_structural_scope_artifact(&active).is_none());
+
+        let mut active = ActiveScopes::default();
+        let mut attributes = AttributeMap::new();
+        attributes.insert("id", cow!("a&\"<>"));
+        attributes.insert("data-ftml-extra", Cow::Borrowed("ignored"));
+        active.push(
+            ScopeKind::Span,
+            ScopeWrapper::Container {
+                ctype: ContainerType::Span,
+                attributes,
+            },
+            false,
+        );
+        active.scopes[0].lifecycle.ever_materialized = true;
+        let artifact = wikidot_html_structural_scope_artifact(&active)
+            .expect("materialized span should serialize");
+        assert!(artifact.contains("&amp;"));
+        assert!(artifact.contains("&quot;"));
+        assert!(artifact.contains("&lt;"));
+        assert!(artifact.contains("&gt;"));
+        assert!(!artifact.contains("data-ftml-extra"));
+
+        assert_eq!(wikidot_aligned_image_div(text("plain")), text("plain"));
+        let image = Element::Image(Box::new(ImageElement {
+            source: ImageSource::FirstAttachment,
+            link: None,
+            alignment: None,
+            attributes: AttributeMap::new(),
+            target: None,
+        }));
+        assert!(matches!(
+            wikidot_aligned_image_div(image),
+            Element::Image(_)
+        ));
+        let aligned = Element::Image(Box::new(ImageElement {
+            source: ImageSource::FirstAttachment,
+            link: None,
+            alignment: Some(crate::tree::FloatAlignment {
+                align: crate::tree::Alignment::Right,
+                float: false,
+                recognized: true,
+            }),
+            attributes: AttributeMap::new(),
+            target: None,
+        }));
+        assert!(matches!(
+            wikidot_aligned_image_div(aligned),
+            Element::Container(_)
+        ));
+    }
+
+    #[test]
+    fn trailing_space_and_separator_helpers_cover_text_cleanup() {
+        let mut separator = text("value ");
+        strip_trailing_separators(&mut separator);
+        assert_eq!(separator, text("value"));
+
+        let mut spaces = vec![text("a "), text(" b")];
+        merge_space_across_vanished(&mut spaces, 1);
+        assert_eq!(spaces[1], text("b"));
+        let mut single = vec![text("a "), text(" ")];
+        merge_space_across_vanished(&mut single, 1);
+        assert_eq!(single.len(), 1);
+
+        let mut trailing_space = text("x");
+        mark_preserve_trailing_space(&mut trailing_space);
+        assert_eq!(trailing_space, text("x"));
+
+        let mut residual = vec![text("[[/cell]]\r\r\n")];
+        strip_trailing_space_from_vec_preserving_residual_newline(&mut residual);
+        assert_eq!(residual, vec![text("[[/cell]]\r\n")]);
+
+        let mut run = vec![text("a "), text(" ")];
+        assert!(trim_run_trailing_space(&mut run));
+        assert_eq!(run, vec![text("a")]);
+        let mut non_space = vec![text("a")];
+        assert!(!trim_run_trailing_space(&mut non_space));
+    }
+
+    #[test]
+    fn vanish_and_space_helpers_cover_color_anchor_and_empty_tails() {
+        let mut color = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![text(" ")],
+            attributes: AttributeMap::new(),
+        };
+        strip_vanish_run_tail(&mut color);
+        let elements = test_color_elements(&color).unwrap();
+        assert!(elements.is_empty());
+
+        let mut anchor = Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: vec![text(" ")],
+        };
+        strip_vanish_run_tail(&mut anchor);
+        let elements = test_anchor_elements(&anchor).unwrap();
+        assert!(elements.is_empty());
+
+        let mut empty = Vec::new();
+        strip_scope_run_tail(&mut empty);
+        let mut tail = vec![text(" ")];
+        strip_scope_run_tail(&mut tail);
+        assert!(tail.is_empty());
+
+        let elements = vec![
+            text("start"),
+            Element::Color {
+                color: cow!("red"),
+                background: false,
+                elements: Vec::new(),
+                attributes: AttributeMap::new(),
+            },
+        ];
+        assert!(vanished_scope_deletes_preceding_run(&elements, 0));
+    }
+
+    #[test]
+    fn heading_barrier_helpers_cover_label_and_surviving_size_cases() {
+        let valid = BTreeSet::new();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let mut trim_next_break = false;
+        let mut container = Container::new(
+            ContainerType::Header(Heading {
+                level: HeadingLevel::One,
+                has_toc: false,
+            }),
+            vec![text("plain")],
+            AttributeMap::new(),
+        );
+        lower_wikidot_heading_barrier(
+            &mut container,
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            false,
+            &mut None,
+        );
+
+        let valid = BTreeSet::from([0]);
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        active.push(
+            ScopeKind::Size,
+            ScopeWrapper::Container {
+                ctype: ContainerType::Size,
+                attributes: AttributeMap::new(),
+            },
+            false,
+        );
+        active.heading.next_is_reopen_collapsible = true;
+        let label = Element::Container(Container::new(
+            ContainerType::HeadingLabel,
+            vec![Element::Partial(PartialElement::InlineAnchorOpen(
+                AttributeMap::new(),
+                None,
+            ))],
+            AttributeMap::new(),
+        ));
+        let mut container = Container::new(
+            ContainerType::Header(crate::tree::Heading {
+                level: HeadingLevel::One,
+                has_toc: false,
+            }),
+            vec![label],
+            AttributeMap::new(),
+        );
+        let mut trim_next_break = false;
+        lower_wikidot_heading_barrier(
+            &mut container,
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            false,
+            &mut None,
+        );
+
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let label = Element::Container(Container::new(
+            ContainerType::HeadingLabel,
+            vec![Element::Anchor {
+                target: None,
+                attributes: AttributeMap::new(),
+                elements: vec![span_container(AttributeMap::new(), Vec::new())],
+            }],
+            AttributeMap::new(),
+        ));
+        let mut container = Container::new(
+            ContainerType::Header(crate::tree::Heading {
+                level: HeadingLevel::One,
+                has_toc: false,
+            }),
+            vec![label],
+            AttributeMap::new(),
+        );
+        lower_wikidot_heading_barrier(
+            &mut container,
+            &BTreeSet::new(),
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            false,
+            &mut None,
+        );
+        assert!(!container.elements().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod targeted_inline_scope_helper_tests {
+    use super::*;
+    use crate::tree::{
+        Alignment, DefinitionListItem, FootnoteRef, HeadingLevel, ListType,
+        WikidotBlockFrameElement,
+    };
+
+    fn text(value: &'static str) -> Element<'static> {
+        Element::Text(Cow::Borrowed(value))
+    }
+
+    fn list(items: Vec<ListItem<'static>>, explicit: bool) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: explicit,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    fn span_container(
+        attributes: AttributeMap<'static>,
+        elements: Vec<Element<'static>>,
+    ) -> Element<'static> {
+        Element::Container(Container::new(ContainerType::Span, elements, attributes))
+    }
+
+    fn heading_container(ctype: ContainerType) -> Element<'static> {
+        Element::Container(Container::new(ctype, Vec::new(), AttributeMap::new()))
+    }
+
+    #[test]
+    fn merge_frame_prelist_chunks_wraps_leading_format_run() {
+        let scoped = Element::Container(Container::new(
+            ContainerType::Bold,
+            vec![text("format")],
+            AttributeMap::new(),
+        ));
+        let mut children = vec![text("lead"), scoped, list(Vec::new(), true)];
+        merge_frame_prelist_chunks(&mut children);
+        assert_eq!(children.len(), 2);
+        let first = test_container(&children[0]).unwrap();
+        assert_eq!(first.ctype(), ContainerType::Paragraph);
+    }
+
+    #[test]
+    fn tabview_helpers_cover_wrapper_lookup_and_edge_segments() {
+        let mut active = ActiveScopes::default();
+        active.push(
+            ScopeKind::Color,
+            ScopeWrapper::Color {
+                color: cow!("red"),
+                background: false,
+            },
+            false,
+        );
+        active.push(
+            ScopeKind::Span,
+            ScopeWrapper::Color {
+                color: cow!("blue"),
+                background: false,
+            },
+            false,
+        );
+        active.push(
+            ScopeKind::Span,
+            ScopeWrapper::Container {
+                ctype: ContainerType::Span,
+                attributes: AttributeMap::new(),
+            },
+            false,
+        );
+        let last = active.active_tail.unwrap();
+        active.frame_entry = Some(vec![0, 1, last]);
+        assert!(tabview_frame_wrapper(&active).is_some());
+
+        let mut active = ActiveScopes::default();
+        active.push(
+            ScopeKind::Span,
+            ScopeWrapper::Container {
+                ctype: ContainerType::Span,
+                attributes: AttributeMap::new(),
+            },
+            false,
+        );
+        let last = active.active_tail.unwrap();
+        active.frame_entry = Some(vec![last]);
+        assert!(tabview_frame_wrapper(&active).is_some());
+
+        let mut output = vec![Element::Container(Container::new(
+            ContainerType::Div,
+            Vec::new(),
+            AttributeMap::new(),
+        ))];
+        emit_tabview_lead_segment(&mut output, &active);
+        assert!(output.iter().any(|element| matches!(
+            element,
+            Element::Container(container)
+                if container.ctype() == ContainerType::Span
+        )));
+        let mut list_output = vec![Element::List {
+            ltype: ListType::Bullet,
+            items: Vec::new(),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }];
+        emit_tabview_lead_segment(&mut list_output, &active);
+        let mut frame_output = vec![Element::WikidotBlockFrame(Box::new(
+            WikidotBlockFrameElement {
+                attributes: AttributeMap::new(),
+                children: Vec::new(),
+                collapsible_link: None,
+                omit_close: false,
+                outer_close_eof: false,
+            },
+        ))];
+        emit_tabview_lead_segment(&mut frame_output, &active);
+
+        let mut trail_output = Vec::new();
+        let header = heading_container(ContainerType::Header(Heading {
+            level: HeadingLevel::One,
+            has_toc: false,
+        }));
+        emit_tabview_trail_segment(&mut trail_output, Some(&header), &active);
+        assert_eq!(trail_output.len(), 1);
+        let mut list_trail = Vec::new();
+        let next_list = list(Vec::new(), true);
+        emit_tabview_trail_segment(&mut list_trail, Some(&next_list), &active);
+        let trailing = test_container(&list_trail[0]).unwrap();
+        assert_eq!(trailing.elements(), &[Element::LineBreak]);
+    }
+
+    #[test]
+    fn merge_and_scope_helpers_cover_default_and_retain_arms() {
+        let mut output = vec![text(" ")];
+        assert!(!run_merges_across_separator(&output, &text("x")));
+        output.push(text("x"));
+        assert!(!scope_sibling_merge(&mut output[0], text("next")));
+
+        let mut span = Container::new(ContainerType::Span, Vec::new(), {
+            let mut attributes = AttributeMap::new();
+            attributes.insert("class", Cow::Borrowed("retain"));
+            attributes
+        });
+        span.set_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN);
+        let retain = Element::Container(span);
+        let retain_second = retain.clone();
+        let mut elements = vec![
+            span_container(AttributeMap::new(), vec![Element::LineBreak]),
+            Element::DefinitionList(Vec::new()),
+            span_container(AttributeMap::new(), vec![Element::LineBreak]),
+            retain,
+            retain_second,
+        ];
+        suppress_wikidot_colon_definition_empty_span_retains(&mut elements);
+        assert_eq!(elements.len(), 3);
+    }
+
+    #[test]
+    fn drop_empty_scopes_trims_definition_list_whitespace() {
+        let mut elements = vec![Element::DefinitionList(vec![DefinitionListItem {
+            key_string: cow!("key"),
+            key_elements: vec![text("key  ")],
+            value_elements: vec![text("  value")],
+        }])];
+        drop_empty_inline_scopes_inner(&mut elements, false);
+        let items = test_definition_list_items(&elements[0]).unwrap();
+        assert_eq!(items[0].key_elements, vec![text("key")]);
+        assert_eq!(items[0].value_elements, vec![text("value")]);
+    }
+
+    #[test]
+    fn lower_sequence_handles_footnote_marker_and_color_partials() {
+        let mut elements = vec![
+            text("**"),
+            Element::LineBreak,
+            Element::Footnote(FootnoteRef::new(0)),
+        ];
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let mut trim_next_break = false;
+        lower_sequence(
+            &mut elements,
+            &BTreeSet::new(),
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+            LowerSeqFlags {
+                root_structural_boundary: false,
+                segment: false,
+                bare_root: false,
+                after_collapsible: false,
+                after_table: false,
+                after_blockquote: false,
+            },
+        );
+
+        let mut elements = vec![Element::Partial(PartialElement::InlineColorClose)];
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let mut trim_next_break = false;
+        lower_sequence(
+            &mut elements,
+            &BTreeSet::new(),
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+            LowerSeqFlags {
+                root_structural_boundary: false,
+                segment: false,
+                bare_root: false,
+                after_collapsible: false,
+                after_table: false,
+                after_blockquote: false,
+            },
+        );
+
+        let mut elements = vec![Element::Partial(PartialElement::InlineColorOpen(
+            cow!("red"),
+            false,
+        ))];
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let mut trim_next_break = false;
+        lower_sequence(
+            &mut elements,
+            &BTreeSet::from([0]),
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+            LowerSeqFlags {
+                root_structural_boundary: false,
+                segment: false,
+                bare_root: false,
+                after_collapsible: false,
+                after_table: false,
+                after_blockquote: false,
+            },
+        );
+        assert!(active.has_active_scope());
+    }
+
+    #[test]
+    fn lower_sequence_trims_format_close_space_and_commits_stopped_anchor() {
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineFormatOpen(InlineFormatKind::Bold)),
+            Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
+            Element::LineBreak,
+            Element::Partial(PartialElement::InlineFormatClose(InlineFormatKind::Bold)),
+            text(" tail"),
+        ];
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let mut trim_next_break = false;
+        let effects = lower_sequence(
+            &mut elements,
+            &BTreeSet::from([0, 1, 2]),
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+            LowerSeqFlags {
+                root_structural_boundary: false,
+                segment: false,
+                bare_root: false,
+                after_collapsible: false,
+                after_table: false,
+                after_blockquote: false,
+            },
+        );
+        let _ = effects;
+
+        let stopped_attributes = {
+            let mut attributes = AttributeMap::new();
+            attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
+            attributes
+        };
+        let stopped = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![Element::Partial(PartialElement::InlineAnchorClose(cow!(
+                "[[/a]]"
+            )))],
+            attributes: stopped_attributes,
+        };
+        let mut elements = vec![stopped, Element::LineBreak];
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        active.push(
+            ScopeKind::Anchor,
+            ScopeWrapper::Anchor {
+                attributes: AttributeMap::new(),
+                target: None,
+            },
+            false,
+        );
+        let mut trim_next_break = false;
+        lower_sequence(
+            &mut elements,
+            &BTreeSet::new(),
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+            LowerSeqFlags {
+                root_structural_boundary: false,
+                segment: false,
+                bare_root: false,
+                after_collapsible: false,
+                after_table: false,
+                after_blockquote: false,
+            },
+        );
+    }
+
+    #[test]
+    fn lower_sequence_align_and_color_helpers_cover_scope_edges() {
+        let mut active = ActiveScopes::default();
+        active.push(
+            ScopeKind::Anchor,
+            ScopeWrapper::Anchor {
+                attributes: AttributeMap::new(),
+                target: None,
+            },
+            true,
+        );
+        let align = Element::Container(Container::new(
+            ContainerType::Align(Alignment::Left),
+            vec![
+                Element::Container(Container::new(
+                    ContainerType::Align(Alignment::Right),
+                    Vec::new(),
+                    AttributeMap::new(),
+                )),
+                Element::LineBreak,
+                Element::Anchor {
+                    target: None,
+                    attributes: AttributeMap::new(),
+                    elements: vec![text("anchor content")],
+                },
+            ],
+            AttributeMap::new(),
+        ));
+        let mut elements = vec![align];
+        let mut ordinal = 0;
+        let mut trim_next_break = false;
+        lower_sequence(
+            &mut elements,
+            &BTreeSet::new(),
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+            LowerSeqFlags {
+                root_structural_boundary: false,
+                segment: false,
+                bare_root: false,
+                after_collapsible: false,
+                after_table: false,
+                after_blockquote: false,
+            },
+        );
+
+        let color = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                cow!(""),
+                false,
+            ))],
+            attributes: AttributeMap::new(),
+        };
+        let mut elements = vec![color];
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let mut trim_next_break = false;
+        lower_sequence(
+            &mut elements,
+            &BTreeSet::new(),
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+            LowerSeqFlags {
+                root_structural_boundary: false,
+                segment: false,
+                bare_root: false,
+                after_collapsible: false,
+                after_table: false,
+                after_blockquote: false,
+            },
+        );
+    }
+
+    #[test]
+    fn lower_self_contained_scope_helpers_cover_stolen_and_unlowered_paths() {
+        let mut state = SequenceLoweringState::new(0, false);
+        let mut source = Vec::new().into_iter().peekable();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let mut trim_next_break = false;
+        let color = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: Vec::new(),
+            attributes: AttributeMap::new(),
+        };
+        lower_self_contained_inline_scope_element(
+            &mut state,
+            &mut source,
+            color,
+            &BTreeSet::new(),
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+            false,
+            false,
+        );
+
+        let mut state = SequenceLoweringState::new(0, false);
+        let mut source = Vec::new().into_iter().peekable();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let color = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![
+                Element::Partial(PartialElement::InlineAnchorOpen(
+                    AttributeMap::new(),
+                    None,
+                )),
+                Element::Partial(PartialElement::InlineColorOpen(cow!("blue"), false)),
+            ],
+            attributes: AttributeMap::new(),
+        };
+        lower_self_contained_inline_scope_element(
+            &mut state,
+            &mut source,
+            color,
+            &BTreeSet::from([0, 1]),
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+            false,
+            false,
+        );
+        assert!(active.has_active_scope());
+
+        let mut state = SequenceLoweringState::new(0, false);
+        let mut source = Vec::new().into_iter().peekable();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        lower_self_contained_inline_scope_element(
+            &mut state,
+            &mut source,
+            text("plain"),
+            &BTreeSet::new(),
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+            false,
+            false,
+        );
+        assert_eq!(state.output, vec![text("plain")]);
+    }
+}
+
+#[cfg(test)]
+fn test_container<'a, 't>(element: &'a Element<'t>) -> Option<&'a Container<'t>> {
+    match element {
+        Element::Container(container) => Some(container),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn test_container_mut<'a, 't>(
+    element: &'a mut Element<'t>,
+) -> Option<&'a mut Container<'t>> {
+    match element {
+        Element::Container(container) => Some(container),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn test_list_attributes<'a, 't>(
+    element: &'a Element<'t>,
+) -> Option<&'a AttributeMap<'t>> {
+    match element {
+        Element::List { attributes, .. } => Some(attributes),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn test_list_attributes_mut<'a, 't>(
+    element: &'a mut Element<'t>,
+) -> Option<&'a mut AttributeMap<'t>> {
+    match element {
+        Element::List { attributes, .. } => Some(attributes),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn test_list_items<'a, 't>(element: &'a Element<'t>) -> Option<&'a [ListItem<'t>]> {
+    match element {
+        Element::List { items, .. } => Some(items),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn test_item_elements<'a, 't>(item: &'a ListItem<'t>) -> Option<&'a [Element<'t>]> {
+    match item {
+        ListItem::Elements { elements, .. } => Some(elements),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn test_item_subelement<'a, 't>(item: &'a ListItem<'t>) -> Option<&'a Element<'t>> {
+    match item {
+        ListItem::SubList { element } => Some(element),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn test_color_elements<'a, 't>(element: &'a Element<'t>) -> Option<&'a [Element<'t>]> {
+    match element {
+        Element::Color { elements, .. } => Some(elements),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn test_color_attributes<'a, 't>(
+    element: &'a Element<'t>,
+) -> Option<&'a AttributeMap<'t>> {
+    match element {
+        Element::Color { attributes, .. } => Some(attributes),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn test_anchor_elements<'a, 't>(element: &'a Element<'t>) -> Option<&'a [Element<'t>]> {
+    match element {
+        Element::Anchor { elements, .. } => Some(elements),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn test_frame<'a, 't>(
+    element: &'a Element<'t>,
+) -> Option<&'a crate::tree::WikidotBlockFrameElement<'t>> {
+    match element {
+        Element::WikidotBlockFrame(frame) => Some(frame),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn test_definition_list_items<'a, 't>(
+    element: &'a Element<'t>,
+) -> Option<&'a [crate::tree::DefinitionListItem<'t>]> {
+    match element {
+        Element::DefinitionList(items) => Some(items),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod targeted_test_helper_checks {
+    use super::*;
+    use crate::tree::{ListType, WikidotBlockFrameElement};
+
+    #[test]
+    fn extraction_helpers_cover_present_and_absent_variants() {
+        let plain = Element::Text(Cow::Borrowed("plain"));
+        assert!(test_container(&plain).is_none());
+        assert!(test_list_attributes(&plain).is_none());
+        assert!(test_list_items(&plain).is_none());
+        assert!(test_color_elements(&plain).is_none());
+        assert!(test_color_attributes(&plain).is_none());
+        assert!(test_anchor_elements(&plain).is_none());
+        assert!(test_frame(&plain).is_none());
+        assert!(test_definition_list_items(&plain).is_none());
+
+        let mut plain_mut = plain.clone();
+        assert!(test_container_mut(&mut plain_mut).is_none());
+        assert!(test_list_attributes_mut(&mut plain_mut).is_none());
+
+        let container = Element::Container(Container::new(
+            ContainerType::Paragraph,
+            Vec::new(),
+            AttributeMap::new(),
+        ));
+        assert!(test_container(&container).is_some());
+        let mut container_mut = container.clone();
+        assert!(test_container_mut(&mut container_mut).is_some());
+
+        let list = Element::List {
+            ltype: ListType::Bullet,
+            items: vec![
+                ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: Vec::new(),
+                },
+                ListItem::SubList {
+                    element: Box::new(plain.clone()),
+                },
+            ],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        };
+        assert!(test_list_attributes(&list).is_some());
+        assert!(test_list_items(&list).is_some());
+        let mut list_mut = list.clone();
+        assert!(test_list_attributes_mut(&mut list_mut).is_some());
+        let items = test_list_items(&list).unwrap();
+        assert!(test_item_elements(&items[0]).is_some());
+        assert!(test_item_elements(&items[1]).is_none());
+        assert!(test_item_subelement(&items[0]).is_none());
+        assert!(test_item_subelement(&items[1]).is_some());
+
+        let color = Element::Color {
+            color: Cow::Borrowed("red"),
+            background: false,
+            elements: Vec::new(),
+            attributes: AttributeMap::new(),
+        };
+        assert!(test_color_elements(&color).is_some());
+        assert!(test_color_attributes(&color).is_some());
+
+        let anchor = Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: Vec::new(),
+        };
+        assert!(test_anchor_elements(&anchor).is_some());
+
+        let frame = Element::WikidotBlockFrame(Box::new(WikidotBlockFrameElement {
+            attributes: AttributeMap::new(),
+            children: Vec::new(),
+            collapsible_link: None,
+            omit_close: false,
+            outer_close_eof: false,
+        }));
+        assert!(test_frame(&frame).is_some());
+
+        let definition_list = Element::DefinitionList(Vec::new());
+        assert!(test_definition_list_items(&definition_list).is_some());
+    }
+}

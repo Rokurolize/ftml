@@ -1063,3 +1063,232 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_gallery_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn gallery_pure_helpers_cover_comment_span_and_blank_line_edges() {
+        assert!(gallery_following_line_blank("a\r\n\n", 1));
+        assert!(gallery_following_line_blank("a\n\n", 1));
+        assert!(!gallery_following_line_blank("a\nx", 1));
+        assert!(!gallery_comment_only_line("[!-- open"));
+        assert!(!gallery_comment_only_line("x [!-- closed --]"));
+        assert!(gallery_comment_only_line("[!-- a --] [!-- b --]"));
+
+        assert_eq!(
+            gallery_entry_source_span(": \t  'quoted name' tail"),
+            Some((5, 18))
+        );
+        assert_eq!(gallery_entry_source_span(": \"open"), None);
+        assert_eq!(gallery_entry_source_span("plain"), None);
+        assert_eq!(
+            gallery_entry_source_span(": [[iftags]]a[[/iftags]] tail"),
+            Some((2, 24))
+        );
+        assert_eq!(gallery_segment_span_end("x[[iftags]]", 1), None);
+        assert!(!gallery_entry_line_has_seam("plain"));
+        assert!(gallery_entry_line_has_seam(": a[!--x--]"));
+        assert!(!gallery_body_has_seamed_entries("[[gallery]]x", 11, 20));
+    }
+
+    #[test]
+    fn gallery_stored_source_and_spliced_cover_trailing_and_invalid_splices() {
+        let source = "[[gallery]]\n: a.png\n[[/gallery]] tail";
+        let fix = ResolvedGalleryCloserFix {
+            content_start: 12,
+            closer_end: 32,
+            keep_trailing: false,
+        };
+        let stored = gallery_stored_source(
+            source,
+            0,
+            11,
+            source.len(),
+            Some("[[gallery]]"),
+            Some(fix),
+            &[],
+        );
+        assert!(matches!(stored, Cow::Owned(ref text) if text.contains("[[/gallery]]")));
+        let fix_keep = ResolvedGalleryCloserFix {
+            content_start: 12,
+            closer_end: 32,
+            keep_trailing: true,
+        };
+        let stored_keep =
+            gallery_stored_source(source, 0, 11, source.len(), None, Some(fix_keep), &[]);
+        assert!(matches!(stored_keep, Cow::Owned(ref text) if text.ends_with(" tail")));
+
+        let mut stored = String::new();
+        push_spliced(
+            &mut stored,
+            "abcdef",
+            1,
+            5,
+            &[
+                GallerySplice {
+                    start: 0,
+                    end: 2,
+                    replacement: "X".to_owned(),
+                },
+                GallerySplice {
+                    start: 2,
+                    end: 3,
+                    replacement: "Y".to_owned(),
+                },
+            ],
+        );
+        assert_eq!(stored, "bYde");
+    }
+
+    #[test]
+    fn gallery_physical_line_ownership_covers_quoted_and_indented_lines() {
+        assert!(gallery_owns_physical_line("[[gallery]]", 0, false, true));
+        assert!(gallery_owns_physical_line("  [[gallery]]", 2, false, false));
+        assert!(!gallery_owns_physical_line("x[[gallery]]", 1, false, true));
+        assert!(gallery_owns_physical_line("> [[gallery]]", 2, true, true));
+        assert!(!gallery_owns_physical_line(">x [[gallery]]", 3, true, true));
+    }
+
+    #[test]
+    fn gallery_parser_helpers_cover_resolved_closer_and_entry_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[gallery]]\n[[/gallery]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 12 {
+            parser.step().expect("advance to gallery closer");
+        }
+        assert!(
+            resolved_gallery_closer(&parser, source, 100, "[[/gallery]]", 112).is_none()
+        );
+        let normal = resolved_gallery_closer(&parser, source, 12, "[[/gallery]]", 24)
+            .expect("normal closer");
+        assert!(!normal.residual_close_bracket);
+
+        let source = "[[gallery]]\n[[/gallery]] ]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 12 {
+            parser.step().expect("advance to gallery closer");
+        }
+        let residual = resolved_gallery_closer(&parser, source, 12, "[[/gallery]] ]", 26);
+        assert!(matches!(
+            residual,
+            Some(ResolvedGalleryCloser {
+                residual_close_bracket: true,
+                ..
+            })
+        ));
+
+        let source = "[[gallery]]\n[[/gallery]] tail";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 12 {
+            parser.step().expect("advance to gallery closer");
+        }
+        let trailing =
+            resolved_gallery_closer(&parser, source, 12, "[[/gallery]] tail", 29);
+        assert!(trailing.is_none());
+
+        let source = "[[gallery]]\n[[/gallery  ]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 12 {
+            parser.step().expect("advance to gallery closer");
+        }
+        assert!(
+            resolved_gallery_closer(&parser, source, 12, "[[/gallery  ]]", 26).is_none()
+        );
+
+        let empty_source = "";
+        let tokenization = crate::tokenize(empty_source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let mut splices = Vec::new();
+        assert!(
+            resolve_gallery_entry(&parser, ": abc", 100, 105, &mut splices).is_none()
+        );
+        let tokenization = crate::tokenize(": abc");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("advance past start");
+        assert!(resolve_gallery_entry(&parser, ": abc", 1, 5, &mut splices).is_none());
+    }
+
+    #[test]
+    fn gallery_parser_helpers_cover_fused_entries_and_textless_iftags() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[gallery]]\n: a.png\n\n\n";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(consume_fused_gallery_entries(&mut parser, source, 11));
+        let source = "[[gallery]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!consume_fused_gallery_entries(&mut parser, source, 11));
+
+        let tagged = PageInfo {
+            tags: vec![Cow::Borrowed("tag")],
+            ..PageInfo::dummy()
+        };
+        let source = "[[gallery]]\n[[iftags +tag]]x[[/iftags]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &tagged, &settings);
+        while parser.current().span.start < 12 {
+            parser.step().expect("advance to iftags");
+        }
+        assert!(textless_iftags_end_after_gallery_head(&parser, 12).is_none());
+        let source = "[[gallery]]\n[[iftags +tag]][[/iftags]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &tagged, &settings);
+        while parser.current().span.start < 12 {
+            parser.step().expect("advance to iftags");
+        }
+        assert!(textless_iftags_end_after_gallery_head(&parser, 12).is_some());
+        assert!(textless_iftags_end_after_gallery_head(&parser, 0).is_none());
+
+        let source = "[[gallery]]\nx";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let snapshot = parser.clone();
+        while parser.current().span.start < 12 {
+            parser.step().expect("advance past body start");
+        }
+        normalize_degraded_position(&mut parser, &snapshot, source, 11);
+        assert_eq!(parser.current().span.start, 12);
+    }
+
+    #[test]
+    fn gallery_parse_rejects_bad_heads_and_handles_seamed_inputs() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[gallery",
+            "[[galleryx]]",
+            "[[gallery [[span]]x[[/span]]]]",
+            "[[gallery]]\n[[iftags]][[/iftags]]\n: a.png\n[[/gallery]]",
+            "[[gallery]]]\n: a.png\n[[/gallery]]",
+            "[[gallery]]x",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+        }
+        let modern = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        for source in [
+            "[[gallery]]\n: a.png\n[[/gallery]]",
+            "[[gallery]]]\n: a.png\n[[/gallery]]",
+            "[[gallery [[span]]x[[/span]]]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) =
+                crate::parse(&tokenization, &page_info, &modern).into();
+        }
+    }
+}

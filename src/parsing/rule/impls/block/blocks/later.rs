@@ -59,9 +59,9 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:?}");
-        let [Element::Container(paragraph)] = tree.elements.as_slice() else {
-            panic!("expected one paragraph, got {:?}", tree.elements);
-        };
+        assert_eq!(tree.elements.len(), 1);
+        let paragraph =
+            crate::test::element_container(&tree.elements[0]).expect("paragraph");
         assert_eq!(paragraph.ctype(), ContainerType::Paragraph);
         assert_eq!(paragraph.elements(), &[Element::Text(cow!("later."))]);
     }

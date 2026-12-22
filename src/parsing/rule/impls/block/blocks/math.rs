@@ -1102,4 +1102,68 @@ mod tests {
             "{html_ctrl}"
         );
     }
+    #[test]
+    fn math_boundary_helpers_cover_short_sources_and_missing_markers() {
+        use super::{
+            wikidot_math_adjacent_footnote_close, wikidot_math_crosses_bold_owner,
+            wikidot_math_has_close_before_footnote_close,
+            wikidot_math_has_forbidden_latex, wikidot_math_has_later_own_line_close,
+        };
+        use crate::parsing::Parser;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("[[math]]");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_math_adjacent_footnote_close(&parser, 100));
+        assert!(!wikidot_math_has_later_own_line_close(&parser, 100));
+        assert!(!wikidot_math_has_close_before_footnote_close(&parser, 100));
+
+        let tokenization = crate::tokenize("[[math]]");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_math_has_later_own_line_close(&parser, 0));
+        assert!(wikidot_math_has_close_before_footnote_close(&parser, 0));
+
+        let tokenization = crate::tokenize("[[math]]\n[[/math]]\n[[/math]] tail");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_math_has_later_own_line_close(&parser, 0));
+
+        let tokenization = crate::tokenize("[[/bold]]");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(wikidot_math_crosses_bold_owner(&parser, "[[bold]]"));
+
+        let tokenization = crate::tokenize("x[[/bold]]");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_math_crosses_bold_owner(&parser, "[[bold]]"));
+
+        let tokenization = crate::tokenize("[[/bold");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_math_crosses_bold_owner(&parser, "[[bold]]"));
+
+        let tokenization = crate::tokenize("[[/div]]");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_math_crosses_bold_owner(&parser, "[[bold]]"));
+        assert!(!wikidot_math_crosses_bold_owner(&parser, "x"));
+
+        assert!(!wikidot_math_has_forbidden_latex("@<include{x}>@"));
+        assert!(wikidot_math_has_forbidden_latex("\\include{x} @@y@@"));
+    }
+
+    #[test]
+    fn wikidot_fused_math_head_and_bold_owner_parse_boundaries() {
+        for source in [
+            "[[math]]]\nx\n[[/math]]",
+            "[[math]]]",
+            "[[math]]]x[[/math]]",
+            "[[math a[!--c--]]]\nx\n[[/math]]",
+            "[[math[!--c--]]]\nx\n[[/math]]",
+            "[[math a [!--c--] type=\"align\"]]\nx\n[[/math]]",
+            "[[math a [[iftags -z]][[/iftags]]]]\nx\n[[/math]]",
+            "[[math [[iftags -z]][[/iftags]]]]\nx\n[[/math]]",
+            "[[math]]\n[[bold]]x\n[[/math]]\n[[/bold]]",
+        ] {
+            let (html, errors) = render_wikidot(source);
+            let _ = (html, errors);
+        }
+    }
 }

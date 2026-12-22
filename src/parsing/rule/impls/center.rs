@@ -1214,3 +1214,107 @@ mod targeted_center_tests {
         assert_eq!(elements.len(), 3);
     }
 }
+
+#[cfg(test)]
+mod targeted_center_extra_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn targeted_center_helper_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("= ****");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_self_removing_run_body(&parser, 99));
+        assert!(wikidot_self_removing_run_body(&parser, 2));
+        assert!(!wikidot_self_removing_run_body(&parser, 1));
+        assert!(!wikidot_leading_padding_only_monospace(&parser, 99));
+        assert!(!wikidot_leading_padding_only_monospace(&parser, 0));
+        assert!(wikidot_center_line_followed_by_list_item_close(
+            "= x\r\n  [[/li]]",
+            0
+        ));
+        assert!(wikidot_center_line_followed_by_list_item_close(
+            "= x\n[[/li]]",
+            0
+        ));
+        assert!(!wikidot_center_line_followed_by_list_item_close("= x", 0));
+        assert!(!wikidot_list_item_scaffold_suppresses_center_line("", 0));
+        assert!(wikidot_list_item_scaffold_suppresses_center_line(
+            "[[li]]\n\n= x",
+            8
+        ));
+        assert!(!wikidot_list_item_scaffold_suppresses_center_line(
+            "[[li]] \n= x",
+            8
+        ));
+        assert!(find_matching_wikidot_div_closer("[[div]]\nx\n[[/div]]", 0).is_none());
+        assert!(find_matching_wikidot_div_closer("[[div]]\n[[div]]\n", 0).is_none());
+        assert_eq!(
+            find_matching_wikidot_div_closer("[[div]]x[[/div]]", 0),
+            Some(8)
+        );
+
+        let mut elements = vec![
+            Element::LineBreak,
+            Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                cow!("[[span]]"),
+                false,
+            )),
+        ];
+        trim_trailing_ascii_space_before_inline_opens(&mut elements);
+        assert_eq!(elements.len(), 2);
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                cow!("[[span]]"),
+                false,
+            )),
+            Element::Text(cow!("x ")),
+        ];
+        trim_trailing_ascii_space_before_inline_opens(&mut elements);
+        assert_eq!(elements.len(), 2);
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+            Element::LineBreak,
+        ];
+        trim_leading_ascii_space_after_inline_closes(&mut elements);
+        assert_eq!(elements.len(), 2);
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+            Element::Text(cow!(" x")),
+        ];
+        trim_leading_ascii_space_after_inline_closes(&mut elements);
+        assert_eq!(elements[1], Element::Text(cow!("x")));
+
+        for source in [
+            "=== [[div class=\"x\"]]\nbody\n[[/div]]",
+            "= [[div class=\"x\"]] ]] \nbody[[/div]]",
+            "= [[div class=\"x\"]]\n[[/div]]",
+            "= [[div_ class=\"x\"]]\n[[/div]]",
+            "= [[div\nclass=\"x\"]]\n[[/div]]",
+            "= [[div class=\"a b\" id=\"x\"]]\r\nbody[[/div]]",
+            "= [[div class=\"bad!\"]] ]] \nbody[[/div]]",
+            "= [[div class=\"x\" class=\"y\"]] ]] \nbody[[/div]]",
+            "= x [[/div]]\n[[/div]]",
+            "= x [[/li]]\n[[/li]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            for _ in 0..source.len() {
+                let _ = wikidot_center_line_enclosing_div_close(&parser);
+                let _ = wikidot_center_backtracked_div_head(&parser);
+                let mut probe = parser.clone();
+                let _ = try_consume_center_backtracked_div(&mut probe);
+                if parser.current().token == Token::InputEnd {
+                    break;
+                }
+                parser.step().expect("advance");
+            }
+        }
+    }
+}

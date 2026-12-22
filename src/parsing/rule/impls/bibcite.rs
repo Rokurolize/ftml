@@ -177,23 +177,19 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty());
-        match tree.elements.as_slice() {
-            [Element::Container(container)] => match container.elements() {
-                [
-                    Element::BibliographyCite {
-                        label,
-                        brackets,
-                        inline,
-                    },
-                ] => {
-                    assert_eq!(label, "alpha");
-                    assert!(!brackets);
-                    assert!(inline);
-                }
-                other => panic!("expected bare bibliography cite, got {other:?}"),
-            },
-            other => panic!("expected citation paragraph, got {other:?}"),
-        }
+        assert_eq!(tree.elements.len(), 1);
+        let container = crate::test::element_container(&tree.elements[0])
+            .expect("paragraph container");
+        assert!(matches!(
+            container.elements(),
+            [
+                Element::BibliographyCite {
+                    label,
+                    brackets,
+                    inline,
+                },
+            ] if label == "alpha" && !brackets && *inline
+        ));
     }
 
     #[test]
@@ -204,20 +200,18 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:#?}");
-        match tree.elements.as_slice() {
-            [Element::Container(container)] => {
-                let literal = container
-                    .elements()
-                    .iter()
-                    .map(|element| match element {
-                        Element::Text(text) => text.as_ref(),
-                        other => panic!("expected only literal text, got {other:?}"),
-                    })
-                    .collect::<String>();
-                assert_eq!(literal, "((bibcite ))");
-            }
-            other => panic!("expected a literal citation paragraph, got {other:?}"),
-        }
+        assert_eq!(tree.elements.len(), 1);
+        let container =
+            crate::test::element_container(&tree.elements[0]).expect("paragraph");
+        assert!(matches!(
+            container.elements(),
+            [
+                Element::Text(a),
+                Element::Text(b),
+                Element::Text(c),
+                Element::Text(d),
+            ] if a == "((" && b == "bibcite" && c == " " && d == "))"
+        ));
     }
 
     #[test]
@@ -228,15 +222,13 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:#?}");
-        match tree.elements.as_slice() {
-            [Element::Container(container)] => match container.elements() {
-                [Element::BibliographyCite { label, inline, .. }] => {
-                    assert!(label.is_empty());
-                    assert!(*inline);
-                }
-                other => panic!("expected the existing Wikijump citation, got {other:?}"),
-            },
-            other => panic!("expected a Wikijump citation paragraph, got {other:?}"),
-        }
+        assert_eq!(tree.elements.len(), 1);
+        let container = crate::test::element_container(&tree.elements[0])
+            .expect("paragraph container");
+        assert!(matches!(
+            container.elements(),
+            [Element::BibliographyCite { label, inline, .. }]
+                if label.is_empty() && *inline
+        ));
     }
 }

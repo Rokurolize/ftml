@@ -321,3 +321,29 @@ fn link_type_name_serde() {
         Err("not-a-link-type")
     );
 }
+
+#[cfg(test)]
+mod targeted_interwiki_tests {
+    use super::*;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn unresolved_interwiki_falls_back_only_in_legacy_layout() {
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let (location, ltype) =
+            LinkLocation::parse_with_interwiki(Cow::Borrowed("!missingprefix"), &legacy)
+                .expect("legacy unresolved interwiki falls back");
+        assert_eq!(
+            location,
+            LinkLocation::parse(Cow::Borrowed("missingprefix"))
+        );
+        assert_eq!(ltype, LinkType::Page);
+
+        let modern = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        assert!(
+            LinkLocation::parse_with_interwiki(Cow::Borrowed("!missingprefix"), &modern)
+                .is_none()
+        );
+    }
+}

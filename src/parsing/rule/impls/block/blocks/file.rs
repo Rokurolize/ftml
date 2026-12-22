@@ -382,12 +382,9 @@ mod tests {
                 crate::parse(&tokenization, &page_info, &settings).into();
 
             assert!(errors.is_empty(), "{source} should parse: {errors:#?}");
-            let [Element::Container(paragraph)] = tree.elements.as_slice() else {
-                panic!(
-                    "{source} should produce one paragraph: {:#?}",
-                    tree.elements
-                );
-            };
+            assert_eq!(tree.elements.len(), 1, "{source}");
+            let paragraph =
+                crate::test::element_container(&tree.elements[0]).expect("paragraph");
             assert_eq!(
                 paragraph.elements(),
                 [Element::FileLink {
@@ -439,28 +436,25 @@ mod tests {
                 crate::parse(&tokenization, &page_info, &settings).into();
 
             assert!(errors.is_empty(), "{source} should parse: {errors:#?}");
-            let [Element::Container(paragraph)] = tree.elements.as_slice() else {
-                panic!(
-                    "{source} should produce one paragraph: {:#?}",
-                    tree.elements
-                );
-            };
-            let [
-                Element::FileLink {
-                    file: actual_file,
-                    label: actual_label,
-                },
-                rest @ ..,
-            ] = paragraph.elements()
-            else {
-                panic!(
-                    "{source} should produce a file link: {:#?}",
-                    paragraph.elements()
-                );
-            };
-            assert_eq!(actual_file.as_ref(), file, "{source}");
-            assert_eq!(actual_label.as_ref(), label, "{source}");
-            assert_eq!(rest == [text!("]")], trailing, "{source}");
+            assert_eq!(tree.elements.len(), 1, "{source}");
+            let paragraph =
+                crate::test::element_container(&tree.elements[0]).expect("paragraph");
+            assert!(
+                matches!(&paragraph.elements()[0], Element::FileLink { .. }),
+                "{source}"
+            );
+            assert!(matches!(
+                paragraph.elements(),
+                [
+                    Element::FileLink {
+                        file: actual_file,
+                        label: actual_label,
+                    },
+                    rest @ ..,
+                ] if actual_file.as_ref() == file
+                    && actual_label.as_ref() == label
+                    && (rest == [text!("]")]) == trailing
+            ));
         }
     }
 
@@ -567,6 +561,81 @@ mod tests {
             assert!(!html.contains("[[user"), "{source:?}: {html}");
             assert!(!html.contains("]]"), "{source:?}: {html}");
             assert!(html.contains("></a></p>"), "{source:?}: {html}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod targeted_file_block_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn file_helper_and_flag_edges() {
+        assert_eq!(nested_wikidot_user_end("[[user", 0), None);
+        assert_eq!(nested_wikidot_user_end("[[user a]]", 0), Some(10));
+        let page_info = PageInfo::dummy();
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        settings.allow_local_paths = false;
+        let tokenization = crate::tokenize("x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(parse_evidenced_file_link(&parser, Some(Cow::Borrowed("x"))).is_err());
+        assert!(parse_evidenced_file_link_str(&parser, Some("x")).is_err());
+        settings.allow_local_paths = true;
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(parse_evidenced_file_link_str(&parser, None).is_err());
+        assert!(parse_evidenced_file_link_str(&parser, Some("   ")).is_err());
+        assert!(parse_evidenced_file_link_str(&parser, Some("a|b")).is_ok());
+        let settings_wj =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let parser = Parser::new(&tokenization, &page_info, &settings_wj);
+        assert!(parse_evidenced_file_link_str(&parser, Some("a | b")).is_ok());
+        assert!(parse_evidenced_file_link_str(&parser, Some("a")).is_err());
+        assert!(parse_evidenced_file_link_str(&parser, Some("a | ")).is_err());
+        let tokenization = crate::tokenize("x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert_eq!(
+            parse_evidenced_file_link_str(&parser, Some("a|b")).unwrap(),
+            (Cow::Borrowed("a"), Cow::Borrowed("b"))
+        );
+
+        for source in [
+            "[[file [[iftags -x]]x[[/iftags]] name]]",
+            "[[file [[user a]]b]]",
+            "[[file [[user a]] | label]]",
+            "[[file a|b]]",
+            "[[file a]]]",
+            "[[file  ]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+        }
+    }
+}
+
+#[cfg(test)]
+mod targeted_file_tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn wikidot_file_head_elided_iftags_and_nested_user_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[file [[iftags +none]]x[[/iftags]]elements.tsv]]",
+            "[[file [[user a]] | label]]",
+            "[[file [[user a]]b]]",
+            "[[file [[user a]]]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = format!("{tree:?}");
         }
     }
 }

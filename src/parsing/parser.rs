@@ -7464,3 +7464,486 @@ fn shared_parse_store_isolates_cursor_and_memo_borrows_across_probe_clones() {
         vec![7],
     );
 }
+
+#[cfg(test)]
+mod targeted_batch3d_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::delayed::{InputSegment, TextOrigin};
+    use crate::layout::Layout;
+    use crate::parsing::parser::block_pairs::{WikidotBlockKind, WikidotBlockPair};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tokenizer::tokenize_delayed_segments;
+    use log::Log;
+    use std::hash::Hasher;
+
+    fn settings_for(layout: Layout) -> WikitextSettings {
+        WikitextSettings::from_mode(WikitextMode::Page, layout)
+    }
+
+    fn simple_parser<'r, 't>(
+        tokenization: &'r Tokenization<'t>,
+        page_info: &'r PageInfo<'t>,
+        settings: &'r WikitextSettings,
+    ) -> Parser<'r, 't> {
+        Parser::new(tokenization, page_info, settings)
+    }
+
+    fn tab_panel() -> Element<'static> {
+        let mut attributes = crate::tree::AttributeMap::new();
+        attributes.insert(crate::tree::WIKIDOT_TAB_PANEL_MARKER, Cow::Borrowed(""));
+        Element::Container(crate::tree::Container::new(
+            crate::tree::ContainerType::Div,
+            Vec::new(),
+            attributes,
+        ))
+    }
+
+    fn blockquote_container(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(crate::tree::Container::new(
+            crate::tree::ContainerType::Blockquote,
+            elements,
+            crate::tree::AttributeMap::new(),
+        ))
+    }
+
+    #[test]
+    fn hasher_helpers_cover_byte_and_integer_writers() {
+        let mut fast = FastUsizeHasher::default();
+        fast.write(b"abc");
+        assert_ne!(fast.finish(), 0);
+
+        let mut memo = FastMemoHasher::default();
+        memo.write(b"01234567abcdxy!");
+        memo.write_u8(1);
+        memo.write_u16(2);
+        memo.write_u32(3);
+        memo.write_u64(4);
+        memo.write_usize(5);
+        memo.write_i8(-6);
+        memo.write_i16(-7);
+        memo.write_i32(-8);
+        memo.write_i64(-9);
+        memo.write_isize(-10);
+        assert_ne!(memo.finish(), 0);
+    }
+
+    #[test]
+    fn two_end_slot_packing_round_trips_third_outcome() {
+        let packed = pack_two_end_slot(0, false, 2);
+        assert_eq!(unpack_two_end_slot(packed, false), Some(2));
+        let packed_first = pack_two_end_slot(0, true, 1);
+        assert_eq!(unpack_two_end_slot(packed_first, true), Some(1));
+    }
+
+    #[test]
+    fn tab_split_panel_children_handles_plain_and_nested_quotes() {
+        let mut plain = vec![Element::Text(Cow::Borrowed("x"))];
+        assert!(super::tab_split_panel_children(&mut plain).is_none());
+
+        let mut panel_block = vec![tab_panel()];
+        assert!(super::tab_split_panel_children(&mut panel_block).is_none());
+
+        let mut quoted = vec![blockquote_container(vec![tab_panel()])];
+        assert!(super::tab_split_panel_children(&mut quoted).is_some());
+
+        let mut nested = vec![blockquote_container(vec![blockquote_container(vec![
+            tab_panel(),
+        ])])];
+        assert!(super::tab_split_panel_children(&mut nested).is_some());
+    }
+
+    #[test]
+    fn non_legacy_guards_disable_wikidot_layout_queries() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikijump);
+        let tokenization = crate::tokenize("[[div]]\nx\n[[/div]]");
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        assert!(!parser.wikidot_byte_inside_list_item(0));
+        assert!(!parser.wikidot_head_on_table_row_line(0));
+        assert!(!parser.wikidot_byte_in_quote_run(0));
+        assert!(!parser.wikidot_flat_close_splits_quote_run(0));
+        assert!(!parser.comment_literal_region_contains(0));
+    }
+
+    #[test]
+    fn pending_swallow_lookup_and_borrowed_closer_defaults() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("");
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        assert!(!parser.take_pending_iftags_end_swallow(3));
+        assert!(!parser.take_wikidot_borrowed_table_row_closer());
+    }
+
+    #[test]
+    fn pair_goes_flat_handles_non_legacy_and_reversed_byte_order() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikijump);
+        let tokenization = crate::tokenize("abcdef");
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        let pair = WikidotBlockPair {
+            kind: WikidotBlockKind::Div,
+            scored: false,
+            head: 0,
+            head_end: 0,
+            head_byte: 1,
+            closer: 0,
+            closer_end: 0,
+            closer_byte: 4,
+            flat: false,
+            exhibited: false,
+            body_start_byte: 0,
+        };
+        assert!(!parser.wikidot_pair_goes_flat(&pair));
+
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("abcdef");
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        parser
+            .shared
+            .store
+            .cursor
+            .borrow_mut()
+            .wikidot_li_body_boundaries
+            .push(2);
+        let reversed = WikidotBlockPair {
+            head_byte: 5,
+            closer_byte: 1,
+            ..pair
+        };
+        assert!(parser.wikidot_pair_goes_flat(&reversed));
+    }
+
+    #[test]
+    fn li_swallow_and_dissolve_notes_keep_first_byte() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("");
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        parser.note_wikidot_li_swallowed_block(7);
+        parser.note_wikidot_li_swallowed_block(9);
+        assert!(parser.take_wikidot_li_swallowed_block_at(5, 8));
+        assert!(!parser.take_wikidot_li_swallowed_block_at(0, 20));
+        parser.note_wikidot_li_unowned_dissolve(11);
+        parser.note_wikidot_li_unowned_dissolve(13);
+        assert!(parser.take_wikidot_li_unowned_dissolve_at(10, 12));
+        assert!(!parser.take_wikidot_li_unowned_dissolve_at(0, 20));
+    }
+
+    #[test]
+    fn take_block_head_text_rejects_non_block_token() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("plain");
+        let mut parser = simple_parser(&tokenization, &page_info, &settings);
+        assert!(
+            parser
+                .take_block_head_text()
+                .expect("non-block token should not fail")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn runtime_range_checks_use_preceding_marker() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let literal = tokenize_delayed_segments(
+            "abcdef",
+            &[
+                InputSegment::text(0..2, TextOrigin::Authored),
+                InputSegment::text(2..5, TextOrigin::RuntimeLiteral),
+                InputSegment::text(5..6, TextOrigin::Authored),
+            ],
+        );
+        let parser = simple_parser(&literal, &page_info, &settings);
+        assert!(parser.has_runtime_literal_in_range(4..6));
+        assert!(!parser.has_runtime_literal_in_range(5..6));
+        assert!(!parser.has_runtime_scalar_in_range(4..6));
+
+        let scalar = tokenize_delayed_segments(
+            "abcdef",
+            &[
+                InputSegment::text(0..2, TextOrigin::Authored),
+                InputSegment::text(2..5, TextOrigin::RuntimeScalar),
+                InputSegment::text(5..6, TextOrigin::Authored),
+            ],
+        );
+        let parser = simple_parser(&scalar, &page_info, &settings);
+        assert!(parser.has_runtime_scalar_in_range(4..6));
+        assert!(!parser.has_runtime_literal_in_range(4..6));
+    }
+
+    #[test]
+    fn quote_cursor_helpers_handle_same_position_and_tab_adjustments() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("> body");
+        let mut parser = simple_parser(&tokenization, &page_info, &settings);
+        parser
+            .step()
+            .expect("quote token should follow input start");
+        parser.install_quote_body_cursor_at_current_line_with_literal_residuals(1);
+        assert!(!parser.quote_body_close_follows_only_literal_quotes());
+        assert!(!parser.quote_body_close_follows_tab_close());
+        parser.set_quote_body_literal_residuals(false);
+        assert_eq!(parser.quote_body_literal_residuals(), Some(false));
+        parser.set_quote_body_literal_residuals(true);
+        assert_eq!(parser.quote_body_literal_residuals(), Some(true));
+
+        let tokenization = crate::tokenize("[[iftags -x]]body[[/iftags]]");
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        let close_start = tokenization
+            .full_text()
+            .inner()
+            .find("[[/iftags]]")
+            .expect("iftags closer should exist")
+            + "[[/iftags]]".len();
+        assert!(!parser.wikidot_tabview_close_follows_tab_close(close_start));
+    }
+
+    #[test]
+    fn borrowed_closer_anchor_chromes_and_quote_units_cover_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("blockquote");
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+
+        assert!(!parser.take_wikidot_anchor_unstarred_at(2));
+        parser.stash_wikidot_list_anchor_chrome(2, text!("a"), true);
+        assert!(parser.take_wikidot_anchor_unstarred_at(2));
+        parser.stash_wikidot_list_anchor_chrome(3, text!("b"), false);
+        assert_eq!(
+            parser.take_wikidot_list_anchor_chromes_at(3),
+            vec![text!("b")]
+        );
+        assert!(parser.take_wikidot_list_anchor_chromes_at(3).is_empty());
+
+        assert!(!parser.quote_split_segment_available(0));
+        assert!(!parser.quote_split_segment_available(1));
+        assert!(!parser.append_quote_split_segment_element(0, text!("x")));
+        parser
+            .shared
+            .store
+            .cursor
+            .borrow_mut()
+            .quote_escaped_units
+            .push(QuoteEscapedUnit::Row(0, vec![text!("r")], false));
+        assert!(!parser.append_quote_split_segment_element(1, text!("x")));
+
+        parser
+            .shared
+            .store
+            .cursor
+            .borrow_mut()
+            .quote_escaped_units
+            .push(QuoteEscapedUnit::Elements(vec![text!("plain")], false));
+        assert!(!parser.append_quote_split_segment_element(2, text!("x")));
+        parser
+            .shared
+            .store
+            .cursor
+            .borrow_mut()
+            .quote_escaped_units
+            .push(QuoteEscapedUnit::Elements(
+                vec![blockquote_container(Vec::new())],
+                false,
+            ));
+        assert!(parser.append_quote_split_segment_element(3, text!("x")));
+        assert!(!parser.quote_split_segment_available(1));
+        assert!(!parser.tab_split_has_panel());
+    }
+
+    #[test]
+    fn tab_split_units_insert_runs_and_report_panels() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("");
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        {
+            let mut cursor = parser.shared.store.cursor.borrow_mut();
+            cursor
+                .quote_escaped_units
+                .push(QuoteEscapedUnit::Row(0, Vec::new(), false));
+            cursor
+                .quote_escaped_units
+                .push(QuoteEscapedUnit::Elements(vec![text!("plain")], false));
+        }
+        assert!(!parser.tab_split_has_panel());
+        parser.insert_tab_split_segment_runs(Vec::new());
+        parser.insert_tab_split_segment_runs(vec![(0, vec![text!("a")])]);
+        parser
+            .shared
+            .store
+            .cursor
+            .borrow_mut()
+            .quote_escaped_units
+            .push(QuoteEscapedUnit::Elements(
+                vec![blockquote_container(vec![tab_panel()])],
+                false,
+            ));
+        assert!(parser.tab_split_has_panel());
+        parser
+            .insert_tab_split_segment_runs(vec![(0, vec![text!("a")]), (0, Vec::new())]);
+    }
+
+    #[test]
+    fn body_walk_failure_records_depth_when_limit_exceeded() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("text");
+        let mut parser = simple_parser(&tokenization, &page_info, &settings);
+        let mut key = parser
+            .body_walk_key("text")
+            .expect("body walk key should exist");
+        key.attempt.depth = None;
+        parser.shared.store.memos.borrow().peak_depth.set(10);
+        parser.max_recursion_depth = 5;
+        parser.cache_body_walk_failure(&[(0, key)]);
+        parser.max_recursion_depth = 100;
+        assert!(
+            parser
+                .shared
+                .store
+                .memos
+                .borrow()
+                .body_walk_failures
+                .keys()
+                .any(|stored| stored.attempt.depth == Some(0))
+        );
+    }
+
+    #[test]
+    fn rule_attempt_success_cache_replaces_and_prunes_entries() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("alpha");
+        let mut parser = simple_parser(&tokenization, &page_info, &settings);
+        let before = parser.get_mutable_state();
+        let sub_parser = parser.clone();
+
+        let mut output =
+            super::super::result::ParseSuccess::new(Elements::None, Vec::new(), true);
+        output.item = Elements::Single(text!("alpha"));
+
+        parser.cache_rule_attempt_success("text", &before, &sub_parser, &output, 0);
+        parser.cache_rule_attempt_success("text", &before, &sub_parser, &output, 0);
+        let (_, cached) = parser
+            .rule_attempt_success("text")
+            .expect("cached rule success should be found");
+        assert_eq!(cached.item, Elements::Single(text!("alpha")));
+
+        parser.max_recursion_depth = 0;
+        parser.cache_rule_attempt_success("cold", &before, &sub_parser, &output, 1);
+        parser.max_recursion_depth = 100;
+        let (_, deep) = parser
+            .rule_attempt_success("cold")
+            .expect("deep cached success should be found");
+        assert_eq!(deep.item, Elements::Single(text!("alpha")));
+
+        let key = parser
+            .rule_attempt_key("cold-a")
+            .expect("rule key should exist");
+        let mut success = parser
+            .rule_attempt_success("cold")
+            .expect("success should exist")
+            .0;
+        success.consumed = 600_000;
+        let key_b = parser
+            .rule_attempt_key("cold-b")
+            .expect("second rule key should exist");
+        {
+            let mut cache = parser.shared.store.memos.borrow_mut();
+            cache
+                .rule_attempt_successes
+                .insert((key, 0), (success.clone(), 0, 0));
+            cache
+                .rule_attempt_successes
+                .insert((key_b, 0), (success, 0, 0));
+            cache.rule_attempt_success_tokens = RULE_ATTEMPT_SUCCESS_TOKEN_BUDGET + 10;
+        }
+        parser.cache_rule_attempt_success("prune", &before, &sub_parser, &output, 0);
+        let tokens_left = parser
+            .shared
+            .store
+            .memos
+            .borrow()
+            .rule_attempt_success_tokens;
+        assert!(tokens_left <= RULE_ATTEMPT_SUCCESS_TOKEN_BUDGET * 3 / 4);
+    }
+
+    #[test]
+    fn recursion_depth_failure_cache_updates_peak_depth() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("");
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        let error = parser.make_err(ParseErrorKind::RecursionDepthExceeded);
+        parser.cache_recursion_depth_block_failure("div", 4, 0, &error);
+        let found = parser
+            .recursion_depth_block_failure("div", 4)
+            .expect("cached recursion failure should be returned");
+        assert_eq!(found.kind(), ParseErrorKind::RecursionDepthExceeded);
+        assert_eq!(
+            parser.shared.store.memos.borrow().peak_depth.get(),
+            parser.max_recursion_depth + 1
+        );
+    }
+
+    #[test]
+    fn lazy_region_and_code_caches_initialize_on_demand() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("[[div]][[collapsible]]x[[/collapsible]]");
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        {
+            let mut memos = parser.shared.store.memos.borrow_mut();
+            memos.literal_region_index = None;
+            memos.comment_literal_region_index = None;
+        }
+        parser
+            .shared
+            .wikidot_code_candidate_cache
+            .borrow_mut()
+            .take();
+        let head = tokenization
+            .full_text()
+            .inner()
+            .find("[[collapsible]]")
+            .expect("collapsible head should exist");
+        let close = tokenization
+            .full_text()
+            .inner()
+            .find("[[/collapsible]]")
+            .expect("collapsible closer should exist");
+        let _ = parser.wikidot_outer_div_still_open_at_collapsible_close(head, close);
+        assert!(!parser.comment_literal_region_contains(1));
+        let _ = parser.wikidot_code_candidates();
+    }
+
+    #[test]
+    fn two_end_scan_cache_skips_crowded_entries() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("alpha");
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        parser.cache_two_block_end_scan_outcomes(
+            "bold",
+            &[(0, true, 1), (1, false, 0)],
+            2,
+        );
+        let cache = parser.shared.two_block_end_scan_cache.borrow();
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache[0].1.len(), 1);
+    }
+
+    #[test]
+    fn test_logger_trait_methods_are_callable() {
+        let metadata = log::Metadata::builder().level(log::Level::Info).build();
+        assert!(TestLogger.enabled(&metadata));
+        let record = log::Record::builder().metadata(metadata).build();
+        TestLogger.log(&record);
+        TestLogger.flush();
+    }
+}

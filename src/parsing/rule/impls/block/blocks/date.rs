@@ -364,13 +364,10 @@ impl TimezoneNotation {
             LazyLock::new(|| Regex::new(r"^(\+|-)?([0-9]{1,2}):?([0-9]{2})?$").unwrap());
 
         if let Some(captures) = TIMEZONE_REGEX.captures(value) {
-            let sign = match captures.get(1) {
-                None => 1,
-                Some(mtch) => match mtch.as_str() {
-                    "+" => 1,
-                    "-" => -1,
-                    _ => unreachable!(),
-                },
+            let sign = if captures.get(1).is_some_and(|mtch| mtch.as_str() == "-") {
+                -1
+            } else {
+                1
             };
 
             let hour = captures
@@ -428,10 +425,12 @@ fn parse_wikidot_timezone(value: &str) -> Result<UtcOffset, DateParseError> {
     let captures = TIMEZONE_REGEX.captures(value).ok_or(DateParseError)?;
     let negative = captures.get(1).is_some_and(|sign| sign.as_str() == "-");
     let hour = captures[2].parse::<i32>().map_err(|_| DateParseError)?;
-    let minute = captures
-        .get(3)
-        .map_or(Ok(0), |value| value.as_str().parse::<i32>())
-        .map_err(|_| DateParseError)?;
+    let minute = captures.get(3).map_or(0, |value| {
+        value
+            .as_str()
+            .parse::<i32>()
+            .expect("two captured digits fit in i32")
+    });
     if hour > 23 || minute > 59 || negative && hour == 0 && minute == 0 {
         return Err(DateParseError);
     }
@@ -604,23 +603,16 @@ fn date_block_builds_element_with_format_and_ago_hover() {
     let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
     assert!(errors.is_empty(), "{errors:?}");
-    let [Element::Container(paragraph)] = tree.elements.as_slice() else {
-        panic!("expected paragraph, got {:?}", tree.elements);
-    };
-    let [
-        Element::Date {
-            value,
-            format,
-            hover,
-        },
-    ] = paragraph.elements()
-    else {
-        panic!("expected date element, got {:?}", paragraph.elements());
-    };
-
-    assert_eq!(*value, DateItem::from(date!(2001 - 09 - 11)));
-    assert_eq!(format.as_deref(), Some("%Y"));
-    assert!(*hover);
+    assert_eq!(tree.elements.len(), 1);
+    let paragraph = crate::test::element_container(&tree.elements[0]).expect("paragraph");
+    assert_eq!(paragraph.elements().len(), 1);
+    assert!(matches!(
+        &paragraph.elements()[0],
+        Element::Date { value, format, hover }
+            if *value == DateItem::from(date!(2001 - 09 - 11))
+                && format.as_deref() == Some("%Y")
+                && *hover
+    ));
 }
 
 #[cfg(feature = "html")]
@@ -815,5 +807,44 @@ fn date_block_handles_vertical_tab_and_form_feed_separators() {
         ),
     ] {
         assert_eq!(render(input), expected, "{input:?}");
+    }
+}
+
+#[cfg(test)]
+mod targeted_date_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn date_helper_and_legacy_timezone_edges() {
+        assert_eq!(strip_wikidot_comments("a[!--x--]b"), "ab");
+        assert_eq!(strip_wikidot_comments("a[!--x"), "a[!--x");
+        assert_eq!(strip_wikidot_comments("plain"), "plain");
+        assert!(parse_wikidot_timezone("+09:30").is_ok());
+        assert!(parse_wikidot_timezone("---").is_err());
+        assert!(parse_wikidot_timezone("+99").is_err());
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[date abc]]",
+            "[[date  abc]]",
+            "[[date  timestamp=\"abc\"]]",
+            "[[date 1700000000 tz=\"+09:00\"]]",
+            "[[date  1700000000 tz=\"+09:00\"]]",
+            "[[date \"[!--c--] 1700000000\"]]",
+            "[[date [!--x--]]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+        }
+        let tokenization = crate::tokenize("[[date  timestamp=\"abc\"]]");
+        let (_tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(
+            errors
+                .iter()
+                .any(|error| { error.kind() == ParseErrorKind::BlockMalformedArguments })
+        );
     }
 }

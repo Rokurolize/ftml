@@ -337,3 +337,22 @@ fn true_ids() {
         test!(indexer, 4, HtmlTag::Tag("h4"));
     }
 }
+
+#[test]
+fn heading_from_str_parses_heading_tokens() {
+    assert_eq!(
+        "++".parse::<Heading>(),
+        Ok(Heading {
+            level: HeadingLevel::Two,
+            has_toc: true,
+        }),
+    );
+    assert_eq!(
+        "+*".parse::<Heading>(),
+        Ok(Heading {
+            level: HeadingLevel::One,
+            has_toc: false
+        })
+    );
+    assert_eq!("bad".parse::<Heading>(), Err(()));
+}

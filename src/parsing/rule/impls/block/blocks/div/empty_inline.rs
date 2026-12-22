@@ -350,3 +350,65 @@ mod tests {
         assert!(!wikidot_body_is_only_empty_raw_spans(""));
     }
 }
+
+#[cfg(test)]
+mod targeted_empty_inline_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn nested_empty_inline_div_rejects_mismatched_and_non_line_end_closers() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("[[span]][[/span]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("closer token exists");
+        }
+        let mut arguments = Arguments::new();
+        assert!(
+            try_parse_wikidot_nested_empty_inline_div(&mut parser, &mut arguments, 0)
+                .is_none()
+        );
+
+        let tokenization = crate::tokenize("[[div]][[/div]]x");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("closer token exists");
+        }
+        let mut arguments = Arguments::new();
+        assert!(
+            try_parse_wikidot_nested_empty_inline_div(&mut parser, &mut arguments, 0)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn spaced_empty_inline_line_helpers_cover_blank_and_plain_lines() {
+        assert!(!wikidot_line_has_spaced_empty_inlines("   "));
+        assert!(!wikidot_line_has_spaced_empty_inlines("text"));
+        assert!(wikidot_line_has_spaced_empty_inlines("@@@@ @@@@"));
+        assert!(!wikidot_line_has_spaced_empty_inlines("@@@@"));
+        assert!(!wikidot_div_preserves_spaced_empty_inline_paragraph("   "));
+        assert!(wikidot_div_preserves_spaced_empty_inline_paragraph(
+            "  \n@@@@ @@@@\n"
+        ));
+        assert!(!wikidot_div_preserves_spaced_empty_inline_paragraph(
+            "plain"
+        ));
+    }
+
+    #[test]
+    fn swallowed_inline_closer_prefix_requires_trailing_newline() {
+        assert_eq!(
+            wikidot_div_swallowed_inline_closer_prefix("[[div x [[/div]] y]]"),
+            None
+        );
+        assert_eq!(
+            wikidot_div_swallowed_inline_closer_prefix("[[div x [[/div]] y]]\n"),
+            Some("")
+        );
+    }
+}

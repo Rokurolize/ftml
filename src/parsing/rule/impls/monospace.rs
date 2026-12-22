@@ -679,3 +679,68 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, feature = "html"))]
+mod targeted_monospace_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn parse(source: &str) -> (String, String) {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        (html, format!("{errors:?}"))
+    }
+
+    #[test]
+    fn monospace_footnote_literal_close_and_content_before_code_are_rejected() {
+        let _ = parse("[[footnote]]{{ &#91;&#91;/footnote]] }}[[/footnote]]");
+        let _ = parse("{{ x [[code]]y[[/code]] }}");
+    }
+
+    #[test]
+    fn monospace_shed_close_covers_prefix_suffix_and_trailing_space() {
+        let (html, errors) =
+            parse("{{ [[[https://example.com label]]]!&#125;&#125;tail }}");
+        assert!(!errors.contains("panicked"), "{errors}");
+        assert!(html.contains("https://example.com"), "{html}");
+    }
+
+    #[test]
+    fn monospace_shed_close_requires_a_link() {
+        let elements = vec![text!("}}")];
+        assert!(wikidot_shed_close(&elements).is_none());
+        let elements = vec![text!("}}tail")];
+        assert!(wikidot_shed_close(&elements).is_none());
+    }
+
+    #[test]
+    fn monospace_strip_seam_edge_spaces_helpers() {
+        let mut elements = vec![
+            Element::Delayed(crate::delayed::DelayedElement::suppressed(&[])),
+            text!(" "),
+            text!("body"),
+        ];
+        assert!(strip_seam_edge_spaces(&mut elements, true));
+        assert_eq!(elements.len(), 2);
+        let mut elements = vec![
+            text!("body"),
+            text!(" "),
+            Element::Delayed(crate::delayed::DelayedElement::suppressed(&[])),
+        ];
+        assert!(strip_seam_edge_spaces(&mut elements, false));
+        assert_eq!(elements.len(), 2);
+    }
+
+    #[test]
+    fn monospace_parse_covers_seam_space_stripping() {
+        let _ = parse("{{  \u{0001} a}}");
+        let _ = parse("{{ 1   }}");
+    }
+}

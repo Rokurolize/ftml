@@ -105,6 +105,16 @@ mod tests {
     use crate::settings::{WikitextMode, WikitextSettings};
 
     #[test]
+    fn wikidot_comment_only_underline_vanishes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("__[!--x--]__");
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{errors:#?}");
+        HtmlRender.render(&tree, &page_info, &settings);
+    }
+
+    #[test]
     fn wikidot_discards_complete_empty_underline_pairs_in_runs() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);

@@ -55,9 +55,7 @@ fn wikidot_toc_opener_line_start(source: &str, opener_start: usize) -> bool {
             .strip_suffix("]]")
             .and_then(|before_close| before_close.rfind("[["))
             .is_some_and(|open_pos| {
-                let Some(head) = prefix.get(open_pos + 2..prefix.len() - 2) else {
-                    return false;
-                };
+                let head = prefix.get(open_pos + 2..prefix.len() - 2).unwrap_or("");
                 !head.contains("]]")
                     && head
                         .get(.."footnoteblock".len())
@@ -311,16 +309,13 @@ mod tests {
                 crate::parse(&tokenization, &page_info, &settings).into();
 
             assert!(errors.is_empty(), "{source}: {errors:?}");
-            let [Element::TableOfContents { attributes, .. }] = tree.elements.as_slice()
-            else {
-                panic!("expected one table of contents for {source:?}");
-            };
-
-            assert_eq!(
-                attributes.get().get("title").map(|value| value.as_ref()),
-                expected_title,
-                "{source}",
-            );
+            assert_eq!(tree.elements.len(), 1);
+            assert!(matches!(
+                &tree.elements[0],
+                Element::TableOfContents { attributes, .. }
+                    if attributes.get().get("title").map(|value| value.as_ref())
+                        == expected_title
+            ));
         }
     }
 
@@ -332,16 +327,14 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:?}");
-        let [Element::TableOfContents { align, attributes }] = tree.elements.as_slice()
-        else {
-            panic!("expected one table of contents, got {:?}", tree.elements);
-        };
-
-        assert_eq!(*align, Some(Alignment::Right));
-        assert_eq!(
-            attributes.get().get("id").map(|value| value.as_ref()),
-            Some("u-contents")
-        );
+        assert_eq!(tree.elements.len(), 1);
+        assert!(matches!(
+            &tree.elements[0],
+            Element::TableOfContents { align, attributes }
+                if *align == Some(Alignment::Right)
+                    && attributes.get().get("id").map(|value| value.as_ref())
+                        == Some("u-contents")
+        ));
     }
 
     #[test]
@@ -389,5 +382,47 @@ mod tests {
                 && math_two_spaces.contains("<p>[[toc]]</p>"),
             "two spaces after [[/math]] must keep [[toc]] literal: {math_two_spaces}"
         );
+    }
+}
+
+#[cfg(test)]
+mod targeted_toc_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn toc_opener_line_and_greedy_head_edges() {
+        assert!(!wikidot_toc_opener_line_start(
+            "[[footnoteblock)]] [[toc]]",
+            22
+        ));
+        assert!(wikidot_toc_opener_line_start(
+            "[[footnoteblock ]][[toc]]",
+            18
+        ));
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[toc]]~~~~<",
+            "[[toc]]~~~~>",
+            "[[toc]]||",
+            "[[toc]]||a||b||",
+            "[[footnoteblock ]][[toc]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings);
+        }
+        assert!(wikidot_toc_opener_line_start("> [[toc]]", 2));
+        assert!(wikidot_toc_opener_line_start(
+            "[[math]]x[[/math]] [[toc]]",
+            19
+        ));
+        assert!(!wikidot_toc_opener_line_start("x [[toc]]", 2));
     }
 }

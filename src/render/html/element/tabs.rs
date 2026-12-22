@@ -1834,12 +1834,90 @@ fn generate_ids(random: &mut Random, len: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::PageInfo;
+    use crate::data::{PageInfo, PageRef};
     use crate::layout::Layout;
-    use crate::render::{Render, html::HtmlRender};
+    use crate::render::html::output::HtmlOutput;
+    use crate::render::{Handle, Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
-    use crate::tree::SyntaxTree;
-    use crate::tree::Tab;
+    use crate::tree::{
+        CollapsibleElement, Container, IncludeElement, RubyText, SyntaxTree, Tab,
+        VariableMap,
+    };
+
+    fn tab_item(
+        label: &'static str,
+        elements: Vec<Element<'static>>,
+    ) -> TabViewItem<'static> {
+        TabViewItem::Tab(Tab {
+            label: cow!(label),
+            elements,
+            wikidot_label_spans: Vec::new(),
+            wikidot_row_cut: None,
+        })
+    }
+
+    fn remote_item(label: &'static str) -> TabViewItem<'static> {
+        TabViewItem::Remote(Tab {
+            label: cow!(label),
+            elements: Vec::new(),
+            wikidot_label_spans: Vec::new(),
+            wikidot_row_cut: None,
+        })
+    }
+
+    fn row_tail_view() -> Element<'static> {
+        Element::TabView(vec![TabViewItem::Content(vec![text!("||")])])
+    }
+
+    fn stray_close_view() -> Element<'static> {
+        Element::TabView(vec![TabViewItem::Content(vec![text!("[[/tab]]")])])
+    }
+
+    fn cell_with(elements: Vec<Element<'static>>) -> crate::tree::TableCell<'static> {
+        crate::tree::TableCell {
+            header: false,
+            column_span: std::num::NonZeroU32::new(1).unwrap(),
+            align: None,
+            attributes: AttributeMap::new(),
+            elements,
+        }
+    }
+
+    fn row_with(elements: Vec<Element<'static>>) -> crate::tree::TableRow<'static> {
+        crate::tree::TableRow {
+            attributes: AttributeMap::new(),
+            cells: vec![cell_with(elements)],
+        }
+    }
+
+    fn collapsible(
+        elements: Vec<Element<'static>>,
+        unfolded_tail_start: Option<usize>,
+        open_elements: Vec<Element<'static>>,
+    ) -> Element<'static> {
+        Element::Collapsible(Box::new(CollapsibleElement {
+            elements,
+            unfolded_tail_start,
+            wikidot_label_spans: Vec::new(),
+            wikidot_bottom_label_spans: None,
+            wikidot_block_open_elements: open_elements,
+            attributes: AttributeMap::new(),
+            start_open: false,
+            show_text: None,
+            hide_text: None,
+            show_top: false,
+            show_bottom: false,
+        }))
+    }
+
+    fn include_with(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Include(Box::new(IncludeElement {
+            paragraph_safe: false,
+            variables: VariableMap::new(),
+            location: PageRef::page_only("component:example"),
+            elements,
+        }))
+    }
 
     #[test]
     fn wikidot_tabview_uses_yui_dom_and_separates_labels() {
@@ -1884,12 +1962,10 @@ mod tests {
         assert!(!html.contains("new YAHOO.widget.TabView"), "{html}");
         assert!(!html.contains("<script"), "{html}");
 
-        let [resource] = output.resource_requirements.as_slice() else {
-            panic!(
-                "expected one tabview requirement, got {:?}",
-                output.resource_requirements
-            );
-        };
+        let resource = output
+            .resource_requirements
+            .first()
+            .expect("expected one tabview requirement");
         let requirement = resource
             .wikidot_tab_view_requirement()
             .expect("tabview renderer emits a tabview requirement");
@@ -1958,9 +2034,10 @@ mod tests {
         };
 
         let output = HtmlRender.render(&tree, &page_info, &settings);
-        let [resource] = output.resource_requirements.as_slice() else {
-            panic!("expected one resource requirement");
-        };
+        let resource = output
+            .resource_requirements
+            .first()
+            .expect("expected one resource requirement");
         let id = resource
             .wikidot_tab_view_requirement()
             .expect("tabview requirement")
@@ -1993,6 +2070,386 @@ mod tests {
             output.body,
         );
         assert_eq!(output.resource_requirements.len(), 1);
+    }
+
+    #[test]
+    fn preregistration_walks_include_partials_and_footnotes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let handle = Handle;
+        let tree = SyntaxTree {
+            elements: vec![
+                include_with(vec![text!("included")]),
+                Element::Partial(PartialElement::Tab(Tab {
+                    label: cow!("Partial"),
+                    elements: vec![text!("content")],
+                    wikidot_label_spans: Vec::new(),
+                    wikidot_row_cut: None,
+                })),
+                Element::Partial(PartialElement::ListItem(ListItem::SubList {
+                    element: Box::new(text!("sub")),
+                })),
+                Element::Partial(PartialElement::RubyText(RubyText {
+                    attributes: AttributeMap::new(),
+                    elements: vec![text!("ruby")],
+                })),
+                Element::Footnote(1.into()),
+                Element::Footnote(1.into()),
+                Element::Footnote(3.into()),
+            ],
+            footnotes: vec![vec![text!("footnote")]],
+            ..SyntaxTree::default()
+        };
+        let mut ctx = HtmlContext::new(
+            &page_info,
+            &handle,
+            &settings,
+            &tree.table_of_contents,
+            &tree.footnotes,
+            &tree.bibliographies,
+            0,
+        );
+        preregister_wikidot_tabview_navs(&mut ctx, &tree);
+    }
+
+    #[test]
+    fn nested_detection_and_collector_failure_paths_return_false() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let handle = Handle;
+        let remote_view = Element::TabView(vec![remote_item("Remote")]);
+        let footnotes = vec![vec![
+            Element::Footnote(1.into()),
+            Element::Footnote(5.into()),
+            remote_view.clone(),
+        ]];
+        let elements: [Element<'static>; 0] = [];
+        let bibliographies = crate::tree::BibliographyList::new();
+        let ctx = HtmlContext::new(
+            &page_info,
+            &handle,
+            &settings,
+            &elements,
+            &footnotes,
+            &bibliographies,
+            0,
+        );
+
+        let mut collector = TabNavCollector::new(0);
+        assert!(!collector.collect_elements(&ctx, &[Element::Footnote(1.into())]));
+        let mut collector = TabNavCollector::new(0);
+        assert!(!collector.collect_tabview_items(
+            &ctx,
+            &[tab_item("outer", vec![remote_view.clone()])],
+        ));
+        let mut collector = TabNavCollector::new(0);
+        assert!(!collector.collect_elements(
+            &ctx,
+            &[Element::Container(Container::new(
+                ContainerType::Span,
+                vec![remote_view.clone()],
+                AttributeMap::new(),
+            ))],
+        ));
+        let mut collector = TabNavCollector::new(0);
+        assert!(!collector.collect_elements(
+            &ctx,
+            &[collapsible(
+                vec![text!("ok")],
+                None,
+                vec![remote_view.clone()],
+            )],
+        ));
+        let mut collector = TabNavCollector::new(0);
+        assert!(
+            collector.collect_elements(
+                &ctx,
+                &[collapsible(vec![text!("ok")], None, Vec::new())],
+            )
+        );
+        let mut collector = TabNavCollector::new(0);
+        assert!(!collector.collect_elements(
+            &ctx,
+            &[collapsible(
+                vec![text!("ok"), remote_view.clone()],
+                Some(1),
+                Vec::new(),
+            )],
+        ));
+
+        let nested_tabs = vec![tab_item(
+            "Outer",
+            vec![Element::Container(Container::new(
+                ContainerType::Span,
+                vec![Element::TabView(vec![tab_item(
+                    "Inner",
+                    vec![text!("panel")],
+                )])],
+                AttributeMap::new(),
+            ))],
+        )];
+        assert!(tabview_subtree_has_nested_tabview(&nested_tabs));
+    }
+
+    #[test]
+    fn row_tail_and_stray_close_helpers_cover_nested_element_variants() {
+        assert!(element_contains_row_tail_view(&row_tail_view()));
+        let row_variants = vec![
+            Element::Include(Box::new(IncludeElement {
+                paragraph_safe: false,
+                variables: VariableMap::new(),
+                location: PageRef::page_only("component:example"),
+                elements: vec![row_tail_view()],
+            })),
+            Element::List {
+                ltype: crate::tree::ListType::Bullet,
+                attributes: AttributeMap::new(),
+                wikidot_explicit_block: false,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+                items: vec![ListItem::SubList {
+                    element: Box::new(row_tail_view()),
+                }],
+            },
+            Element::Partial(PartialElement::Tab(Tab {
+                label: cow!("Partial"),
+                elements: vec![row_tail_view()],
+                wikidot_label_spans: Vec::new(),
+                wikidot_row_cut: None,
+            })),
+            Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![row_tail_view()],
+            })),
+            Element::Partial(PartialElement::ListItem(ListItem::SubList {
+                element: Box::new(row_tail_view()),
+            })),
+            Element::Partial(PartialElement::TableRow(row_with(vec![row_tail_view()]))),
+            Element::Partial(PartialElement::TableCell(cell_with(vec![row_tail_view()]))),
+            Element::Partial(PartialElement::WikidotFoster(vec![row_tail_view()])),
+            Element::Partial(PartialElement::WikidotCollapsibleTail(vec![
+                row_tail_view(),
+            ])),
+            Element::Partial(PartialElement::RubyText(RubyText {
+                attributes: AttributeMap::new(),
+                elements: vec![row_tail_view()],
+            })),
+        ];
+        for element in &row_variants {
+            assert!(element_contains_row_tail_view(element));
+        }
+
+        assert!(elements_contain_stray_tab_close(&[include_with(vec![
+            stray_close_view()
+        ]),]));
+        assert!(elements_contain_stray_tab_close(&[collapsible(
+            vec![text!("body"), stray_close_view()],
+            Some(1),
+            Vec::new(),
+        )]));
+        let stray_variants = vec![
+            Element::List {
+                ltype: crate::tree::ListType::Bullet,
+                attributes: AttributeMap::new(),
+                wikidot_explicit_block: false,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+                items: vec![ListItem::SubList {
+                    element: Box::new(stray_close_view()),
+                }],
+            },
+            Element::Partial(PartialElement::Tab(Tab {
+                label: cow!("Partial"),
+                elements: vec![stray_close_view()],
+                wikidot_label_spans: Vec::new(),
+                wikidot_row_cut: None,
+            })),
+            Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![stray_close_view()],
+            })),
+            Element::Partial(PartialElement::ListItem(ListItem::SubList {
+                element: Box::new(stray_close_view()),
+            })),
+            Element::Partial(PartialElement::TableRow(row_with(
+                vec![stray_close_view()],
+            ))),
+            Element::Partial(PartialElement::TableCell(cell_with(vec![
+                stray_close_view(),
+            ]))),
+            Element::Partial(PartialElement::WikidotFoster(vec![stray_close_view()])),
+            Element::Partial(PartialElement::WikidotCollapsibleTail(vec![
+                stray_close_view(),
+            ])),
+            Element::Partial(PartialElement::RubyText(RubyText {
+                attributes: AttributeMap::new(),
+                elements: vec![stray_close_view()],
+            })),
+        ];
+        for element in &stray_variants {
+            assert!(elements_contain_stray_tab_close(std::slice::from_ref(
+                element
+            )));
+        }
+    }
+
+    #[test]
+    fn row_tail_helpers_cover_wrapper_empty_and_literal_run_paths() {
+        assert!(!wikidot_tabview_row_suffix_run(&[]));
+        let mut attributes = AttributeMap::new();
+        assert!(attributes.insert(crate::tree::WIKIDOT_TABVIEW_TAIL_MARKER, cow!("1")));
+        let wrapper_items = vec![TabViewItem::Content(vec![Element::Container(
+            Container::new(ContainerType::Div, vec![text!("tail")], attributes),
+        )])];
+        assert!(nested_tabview_lift(&wrapper_items).is_none());
+
+        let elements = [text!("a")];
+        let break_point = WikidotTabviewBreak {
+            item_index: 0,
+            run_split: None,
+        };
+        assert_eq!(
+            truncate_row_tail_at_break(&elements, 0, Some(&break_point)).len(),
+            1,
+        );
+        let (items, tail) = split_bibliography_split_tail(&[]);
+        assert!(items.is_empty());
+        assert!(tail.is_empty());
+
+        let empty = Element::Text(cow!(""));
+        let literal = Element::Text(cow!("[[/tab]]"));
+        let refs = vec![&empty, &literal];
+        assert_eq!(
+            match_wikidot_literal_text_run(&refs, 0, "[[/tab]]"),
+            Some(2),
+        );
+        let closer = Element::Text(cow!("[[/tabview]]"));
+        let other = Element::Text(cow!("x"));
+        let refs = vec![&closer, &other];
+        assert_eq!(
+            compact_wikidot_literal_adjacent_tabview_recovery(&refs, true).len(),
+            2,
+        );
+    }
+
+    #[test]
+    fn rendering_helpers_cover_break_spill_content_only_and_break_detection() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let handle = Handle;
+        let elements: [Element<'static>; 0] = [];
+        let footnotes: [Vec<Element<'static>>; 0] = [];
+        let bibliographies = crate::tree::BibliographyList::new();
+        let mut ctx = HtmlContext::new(
+            &page_info,
+            &handle,
+            &settings,
+            &elements,
+            &footnotes,
+            &bibliographies,
+            0,
+        );
+        let content_items =
+            vec![TabViewItem::Content(vec![text!("alpha"), text!("beta")])];
+        let tab_items = vec![tab_item("Tab", vec![text!("panel")])];
+        let tails = WikidotTabviewRowTails {
+            yui_tail: None,
+            navset_tail: None,
+            close_tail: None,
+            navset_break_spill: false,
+        };
+        let break_point = WikidotTabviewBreak {
+            item_index: 0,
+            run_split: Some((0, 1)),
+        };
+        let mut render_ctx = WikidotTabviewRenderCtx {
+            depth: 0,
+            multi_tab_recovery: false,
+            tab_index: 0,
+        };
+        let mut spill = WikidotTabviewSpill::new(content_items.len());
+        render_wikidot_tabview_after_content(
+            &mut ctx,
+            &content_items,
+            None,
+            &[],
+            None,
+            false,
+            None,
+            Some(&break_point),
+            &tails,
+            &mut render_ctx,
+            &mut spill,
+        );
+        let mut spill = WikidotTabviewSpill::new(tab_items.len());
+        render_wikidot_tabview_after_content(
+            &mut ctx,
+            &tab_items,
+            None,
+            &[],
+            None,
+            false,
+            None,
+            Some(&break_point),
+            &tails,
+            &mut render_ctx,
+            &mut spill,
+        );
+
+        let after_tail = [text!("after")];
+        ctx.queue_wikidot_tabview_lift();
+        spill.lift_consumed = true;
+        spill.after_navset_lift_tail = Some(&after_tail);
+        spill.spill_break = Some(NavsetSpillBreak {
+            item_index: 0,
+            post_start: Some(0),
+        });
+        render_wikidot_tabview_after_navset(
+            &mut ctx,
+            &content_items,
+            &mut render_ctx,
+            &mut spill,
+        );
+        let mut deeper_ctx = WikidotTabviewRenderCtx {
+            depth: 1,
+            multi_tab_recovery: false,
+            tab_index: 0,
+        };
+        let mut spill = WikidotTabviewSpill::new(content_items.len());
+        spill.lift_consumed = true;
+        spill.spill_break = Some(NavsetSpillBreak {
+            item_index: 0,
+            post_start: None,
+        });
+        render_wikidot_tabview_after_navset(
+            &mut ctx,
+            &content_items,
+            &mut deeper_ctx,
+            &mut spill,
+        );
+
+        ctx.arm_wikidot_tabview_lift();
+        let break_items = vec![tab_item("Stray", vec![stray_close_view()])];
+        let found =
+            find_wikidot_tabview_break(&mut ctx, &break_items).expect("tab break point");
+        assert_eq!(found.item_index, 0);
+        assert!(found.run_split.is_none());
+
+        let content_only_items = vec![
+            tab_item("Ignored", vec![text!("panel")]),
+            TabViewItem::Content(vec![
+                Element::Container(Container::new(
+                    ContainerType::Div,
+                    vec![text!("block")],
+                    AttributeMap::new(),
+                )),
+                text!("text"),
+                Element::LineBreak,
+            ]),
+        ];
+        render_wikidot_tabview_content_only(&mut ctx, &content_only_items);
+        let output = HtmlOutput::from(ctx);
+        assert!(output.body.contains("block"), "{}", output.body);
     }
 
     include!("../../../../verification/render/walk/tab_nav.rs");

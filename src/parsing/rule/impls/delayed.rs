@@ -121,3 +121,115 @@ fn try_consume_conditional<'r, 't>(
     };
     ok!(Element::Delayed(element))
 }
+
+#[cfg(test)]
+mod targeted_delayed_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::delayed::{
+        DelayedInput, GeneratedInput, InputSegment, SlotId, TextOrigin,
+        parse_delayed_list,
+    };
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn parse_markers(source: &str, marker: &str, kind: GeneratedKind, count: usize) {
+        let occurrences: Vec<_> = source.match_indices(marker).take(count).collect();
+        assert_eq!(occurrences.len(), count);
+        let mut segments = Vec::new();
+        let mut cursor = 0;
+        for (index, (start, _)) in occurrences.into_iter().enumerate() {
+            if cursor < start {
+                segments.push(InputSegment::text(cursor..start, TextOrigin::Authored));
+            }
+            let end = start + marker.len();
+            segments.push(InputSegment::generated(GeneratedInput {
+                source_range: start..end,
+                id: SlotId::new(1),
+                kind,
+                occurrence: index as u32,
+            }));
+            cursor = end;
+        }
+        if cursor < source.len() {
+            segments.push(InputSegment::text(
+                cursor..source.len(),
+                TextOrigin::Authored,
+            ));
+        }
+        let input = DelayedInput::new(source, segments).expect("valid delayed input");
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
+        let _ = parse_delayed_list(&input, &page_info, &settings);
+    }
+
+    #[test]
+    fn delayed_rule_requires_generated_token() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let error = RULE_DELAYED
+            .try_consume(&mut parser)
+            .expect_err("ordinary text is not generated");
+        assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
+    }
+
+    #[test]
+    fn conditional_error_branches_cover_malformed_shapes() {
+        parse_markers(
+            "[[#if %%title_linked%% | X | Y]]",
+            "%%title_linked%%",
+            GeneratedKind::PageLink,
+            1,
+        );
+        parse_markers(
+            "[[#if true]]",
+            "%%title_linked%%",
+            GeneratedKind::PageLink,
+            0,
+        );
+        parse_markers(
+            "[[#if false | %%title_linked%% | Y]]",
+            "%%title_linked%%",
+            GeneratedKind::PageLink,
+            1,
+        );
+        parse_markers(
+            "[[#if true | %%title_linked%%%%title_linked%% | Y]]",
+            "%%title_linked%%",
+            GeneratedKind::PageLink,
+            2,
+        );
+        parse_markers(
+            "[[#if true | %%title_linked%%]]",
+            "%%title_linked%%",
+            GeneratedKind::PageLink,
+            1,
+        );
+        parse_markers(
+            "[[#if true | X %%title_linked%% | Y]]",
+            "%%title_linked%%",
+            GeneratedKind::PageLink,
+            1,
+        );
+        parse_markers(
+            "[[#if true | %%title_linked%% | %%title_linked%%]]",
+            "%%title_linked%%",
+            GeneratedKind::PageLink,
+            2,
+        );
+        parse_markers(
+            "[[#if true | %%title_linked%% | Y",
+            "%%title_linked%%",
+            GeneratedKind::PageLink,
+            1,
+        );
+        parse_markers(
+            "[[#if true | %%title_linked%%",
+            "%%title_linked%%",
+            GeneratedKind::PageLink,
+            1,
+        );
+    }
+}

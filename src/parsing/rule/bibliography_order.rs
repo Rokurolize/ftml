@@ -321,3 +321,27 @@ mod tests {
         assert!(!line_rule_cannot_form_in_bibliography_body("bibcite"));
     }
 }
+
+#[cfg(test)]
+mod targeted_bibliography_order_tests {
+    use super::*;
+
+    #[test]
+    fn block_kind_rule_names_cover_bibcite_anchor_embed_and_social() {
+        for kind in [
+            BlockKind::Bibcite,
+            BlockKind::Anchor,
+            BlockKind::User,
+            BlockKind::Blockquote,
+            BlockKind::Social,
+            BlockKind::Embed,
+            BlockKind::EmbedAudio,
+            BlockKind::EmbedVideo,
+            BlockKind::File,
+            BlockKind::Raw,
+        ] {
+            let _ = live_name_for_block_rule(kind);
+            let _ = block_rule_cannot_form_in_bibliography_body(kind);
+        }
+    }
+}

@@ -322,4 +322,46 @@ mod tests {
         assert_eq!(ElementConditionType::Prohibited.name(), "Prohibited");
         assert_eq!(ElementConditionType::Present.name(), "Present");
     }
+    #[test]
+    fn parse_cow_owned_and_borrowed_comma_variants() {
+        let owned = ElementCondition::parse_cow(Cow::Owned("+a -b c".to_owned()));
+        assert_eq!(
+            owned,
+            vec![
+                ElementCondition {
+                    ctype: ElementConditionType::Required,
+                    value: Cow::Borrowed("a"),
+                },
+                ElementCondition {
+                    ctype: ElementConditionType::Prohibited,
+                    value: Cow::Borrowed("b"),
+                },
+                ElementCondition {
+                    ctype: ElementConditionType::Present,
+                    value: Cow::Borrowed("c"),
+                },
+            ]
+        );
+        let borrowed = ElementCondition::parse_cow_with_commas(Cow::Borrowed("+a,-b,c"));
+        assert_eq!(
+            borrowed,
+            vec![
+                ElementCondition {
+                    ctype: ElementConditionType::Required,
+                    value: Cow::Borrowed("a"),
+                },
+                ElementCondition {
+                    ctype: ElementConditionType::Prohibited,
+                    value: Cow::Borrowed("b"),
+                },
+                ElementCondition {
+                    ctype: ElementConditionType::Present,
+                    value: Cow::Borrowed("c"),
+                },
+            ]
+        );
+        let owned =
+            ElementCondition::parse_cow_with_commas(Cow::Owned("+a,-b,c".to_owned()));
+        assert_eq!(owned.len(), 3);
+    }
 }

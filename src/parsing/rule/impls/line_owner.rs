@@ -2533,3 +2533,303 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_line_owner_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, CollapsibleElement, Container, ContainerType, Element, ListItem,
+        ListType, PartialElement,
+    };
+
+    fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
+    fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            elements,
+            attributes: AttributeMap::new(),
+        }
+    }
+
+    #[test]
+    fn targeted_line_owner_helpers_cover_branches() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("[[/div]]");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!first_matching_close_is_unprefixed(
+            &parser,
+            "div",
+            1,
+            ListType::Generic
+        ));
+        assert!(first_matching_close_is_unprefixed(
+            &parser,
+            "div",
+            1,
+            ListType::Bullet
+        ));
+        let tokenization = crate::tokenize("  x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!first_matching_close_is_unprefixed(
+            &parser,
+            "div",
+            1,
+            ListType::Bullet
+        ));
+        let tokenization = crate::tokenize(" [[/div]]");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!first_matching_close_is_unprefixed(
+            &parser,
+            "div",
+            1,
+            ListType::Bullet
+        ));
+
+        assert_eq!(
+            wikidot_anchor_follower_after_close("x", 0, true, false),
+            WikidotAnchorFollower::EndOfInput
+        );
+        assert_eq!(
+            wikidot_anchor_follower_after_close("x\n", 0, true, false),
+            WikidotAnchorFollower::EndOfInput
+        );
+        assert_eq!(
+            wikidot_anchor_follower_after_close("x\n   \n", 0, true, false),
+            WikidotAnchorFollower::EndOfInput
+        );
+        assert_eq!(
+            wikidot_anchor_follower_after_close("\n ----", 0, false, true),
+            WikidotAnchorFollower::BlockKeep
+        );
+        assert_eq!(
+            wikidot_anchor_follower_after_close("\n\n----", 0, false, true),
+            WikidotAnchorFollower::BlockBlank { blank: true }
+        );
+
+        assert_eq!(
+            classify_anchor_follower_line("----", true),
+            WikidotAnchorFollower::BlockBlank { blank: true }
+        );
+        assert_eq!(
+            classify_anchor_follower_line("----", false),
+            WikidotAnchorFollower::BlockKeep
+        );
+        assert_eq!(
+            classify_anchor_follower_line("+ x", true),
+            WikidotAnchorFollower::BlockBlank { blank: true }
+        );
+        assert_eq!(
+            classify_anchor_follower_line("+ x", false),
+            WikidotAnchorFollower::BlockKeep
+        );
+        assert_eq!(
+            classify_anchor_follower_line("> x", true),
+            WikidotAnchorFollower::BlockBlank { blank: true }
+        );
+        assert_eq!(
+            classify_anchor_follower_line("> x", false),
+            WikidotAnchorFollower::BlockKeep
+        );
+        assert_eq!(
+            classify_anchor_follower_line("* x", true),
+            WikidotAnchorFollower::ListHead { blank: true }
+        );
+        assert_eq!(
+            classify_anchor_follower_line("|| x ||", true),
+            WikidotAnchorFollower::TableBlank
+        );
+        assert_eq!(
+            classify_anchor_follower_line("[[code]]x[[/code]]", true),
+            WikidotAnchorFollower::CodeBlock { blank: true }
+        );
+        assert_eq!(
+            classify_anchor_follower_line("[[math_]]x[[/math]]", false),
+            WikidotAnchorFollower::MathBlock { blank: false }
+        );
+        assert_eq!(
+            classify_anchor_follower_line("[[div]]x[[/div]]", false),
+            WikidotAnchorFollower::InlineRun { blank: false }
+        );
+        assert_eq!(
+            classify_anchor_follower_line("[[div]]x", true),
+            WikidotAnchorFollower::BlockBlank { blank: true }
+        );
+        assert_eq!(
+            classify_anchor_follower_line("[[foo]]x", false),
+            WikidotAnchorFollower::BlockKeep
+        );
+        assert!(!wikidot_single_line_pair("[[ ]]"));
+        assert!(wikidot_single_line_pair("[[div]]x[[/div]]"));
+
+        assert!(
+            hoisted_split_lists(Element::Text(cow!("x")), ListType::Bullet).is_empty()
+        );
+        let mut out = Vec::new();
+        push_hoisted_seq(
+            &mut out,
+            Element::Partial(PartialElement::ListItem(ListItem::SubList {
+                element: Box::new(list(Vec::new())),
+            })),
+        );
+        assert_eq!(out.len(), 1);
+        let mut out = Vec::new();
+        push_hoisted_seq(
+            &mut out,
+            Element::Partial(PartialElement::ListItem(ListItem::SubList {
+                element: Box::new(Element::Text(cow!("x"))),
+            })),
+        );
+        assert!(out.is_empty());
+        let mut out = Vec::new();
+        push_hoisted_seq(&mut out, Element::Text(cow!("x")));
+        push_hoisted_seq(&mut out, Element::Text(cow!("y")));
+        assert_eq!(out.len(), 1);
+        assert!(!hoisted_item_contains_frame(&ListItem::SubList {
+            element: Box::new(Element::Text(cow!("x"))),
+        }));
+        assert!(!hoisted_item_contains_collapsible(&ListItem::SubList {
+            element: Box::new(Element::Text(cow!("x"))),
+        }));
+        assert!(hoisted_item_contains_collapsible(&ListItem::SubList {
+            element: Box::new(Element::Collapsible(Box::new(CollapsibleElement {
+                elements: Vec::new(),
+                unfolded_tail_start: None,
+                wikidot_label_spans: Vec::new(),
+                wikidot_bottom_label_spans: None,
+                wikidot_block_open_elements: Vec::new(),
+                attributes: AttributeMap::new(),
+                start_open: false,
+                show_text: None,
+                hide_text: None,
+                show_top: true,
+                show_bottom: true,
+            }))),
+        }));
+        let mut leaves = Vec::new();
+        collect_hoisted_leaf_items(
+            ListItem::SubList {
+                element: Box::new(Element::Text(cow!("x"))),
+            },
+            &mut leaves,
+        );
+        let mut leaves = Vec::new();
+        collect_hoisted_leaf_items(
+            ListItem::SubList {
+                element: Box::new(list(vec![item(vec![Element::Text(cow!("x"))])])),
+            },
+            &mut leaves,
+        );
+        assert!(!leaves.is_empty());
+        let mut leaves = Vec::new();
+        collect_hoisted_leaf_items(
+            item(vec![
+                list(vec![item(vec![Element::Text(cow!("x"))])]),
+                Element::LineBreak,
+                Element::Text(cow!("rest")),
+            ]),
+            &mut leaves,
+        );
+        assert!(!leaves.is_empty());
+
+        let mut lists = Vec::new();
+        let mut rest = Vec::new();
+        partition_hoisted_elements(
+            vec![
+                Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                    elements: vec![Element::Text(cow!("x"))],
+                    attributes: AttributeMap::new(),
+                })),
+                Element::Partial(PartialElement::ListItem(ListItem::SubList {
+                    element: Box::new(list(Vec::new())),
+                })),
+                Element::Partial(PartialElement::ListItem(ListItem::SubList {
+                    element: Box::new(Element::Text(cow!("x"))),
+                })),
+                list(Vec::new()),
+                Element::Text(cow!("y")),
+            ],
+            &mut lists,
+            &mut rest,
+        );
+        assert_eq!(lists.len(), 2);
+        assert_eq!(rest.len(), 2);
+
+        assert!(hoisted_item_is_empty(&ListItem::SubList {
+            element: Box::new(list(Vec::new())),
+        }));
+        assert!(!hoisted_item_is_empty(&ListItem::SubList {
+            element: Box::new(Element::Text(cow!("x"))),
+        }));
+        assert!(hoisted_element_is_empty(&Element::Partial(
+            PartialElement::ListItem(item(vec![Element::LineBreak]))
+        )));
+        assert!(hoisted_element_is_empty(&list(Vec::new())));
+        assert!(!hoisted_element_is_empty(&Element::Text(cow!("x"))));
+
+        let mut elements = Vec::new();
+        append_residual_list_close(&mut elements, ListType::Generic);
+        assert!(elements.is_empty());
+        append_residual_list_close(&mut elements, ListType::Bullet);
+        assert_eq!(elements.len(), 1);
+        crate::test::element_container_mut(&mut elements[0])
+            .expect("residual list container")
+            .elements_mut()
+            .push(Element::Text(cow!("x")));
+        append_residual_list_close(&mut elements, ListType::Numbered);
+        assert_eq!(elements.len(), 1);
+
+        let mut elements = vec![Element::LineBreak];
+        trim_trailing_physical_break(&mut elements);
+        assert!(elements.is_empty());
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::LineBreak],
+            AttributeMap::new(),
+        ))];
+        trim_trailing_physical_break(&mut elements);
+        assert!(
+            crate::test::element_container(&elements[0])
+                .expect("paragraph container")
+                .elements()
+                .is_empty()
+        );
+        let mut elements = vec![Element::Text(cow!("x"))];
+        trim_trailing_physical_break(&mut elements);
+        assert_eq!(elements.len(), 1);
+
+        let tokenization = crate::tokenize("x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let _ = has_matching_close(
+            &parser,
+            "div",
+            LineOwner::List {
+                depth: 1,
+                ltype: ListType::Generic,
+            },
+        );
+        let mut p = Parser::new(&tokenization, &page_info, &settings);
+        assert_eq!(
+            consume_owner_prefix(
+                &mut p,
+                LineOwner::List {
+                    depth: 0,
+                    ltype: ListType::Generic,
+                }
+            ),
+            Ok(false)
+        );
+    }
+}

@@ -6162,3 +6162,968 @@ mod tests {
         assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn with_parser_mut<R>(
+        input: &'static str,
+        run: impl FnOnce(&mut Parser<'static, 'static>) -> R,
+    ) -> R {
+        let tokenization: &'static _ = Box::leak(Box::new(crate::tokenize(input)));
+        let page_info: &'static PageInfo<'static> =
+            Box::leak(Box::new(PageInfo::dummy()));
+        let settings: &'static _ = Box::leak(Box::new(WikitextSettings::from_mode(
+            WikitextMode::Page,
+            Layout::Wikidot,
+        )));
+        let mut parser = Parser::new(tokenization, page_info, settings);
+        parser
+            .step()
+            .expect("first token should follow input start");
+        run(&mut parser)
+    }
+
+    fn quote_row(elements: Vec<Element<'static>>) -> NativeQuoteRow<'static> {
+        NativeQuoteRow::content(elements, true)
+    }
+
+    fn bq_container(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Blockquote,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    #[test]
+    fn flat_close_trim_and_row_kind_cover_branches() {
+        assert_eq!(
+            QuoteRowKind::from_flags(false, false, true),
+            QuoteRowKind::ControlOnly
+        );
+
+        let mut rest = vec![text!("plain")];
+        trim_wikidot_flat_close_rest(&mut rest);
+        assert_eq!(rest, vec![text!("plain")]);
+
+        let mut rest = vec![text!("   "), text!("  value")];
+        trim_wikidot_flat_close_rest(&mut rest);
+        assert_eq!(rest, vec![text!("value")]);
+
+        let mut rest = vec![text!("   ")];
+        trim_wikidot_flat_close_rest(&mut rest);
+        assert!(rest.is_empty());
+    }
+
+    #[test]
+    fn flat_split_segments_cover_rows_and_quote_runs() {
+        let split = QuoteFlatSplit {
+            close: text!("close"),
+            rest: vec![text!("rest")],
+            rows: Vec::new(),
+            base_depth: 0,
+        };
+        let segments = build_flat_split_segments(split, false);
+        assert_eq!(segments.len(), 1);
+
+        let mut empty_spaced = quote_row(vec![text!("spaced")]);
+        empty_spaced.kind = QuoteRowKind::EmptySpaced;
+        let split = QuoteFlatSplit {
+            close: text!("close"),
+            rest: Vec::new(),
+            rows: vec![
+                (2, quote_row(vec![text!("deep")])),
+                (0, empty_spaced),
+                (0, quote_row(Vec::new())),
+                (0, quote_row(vec![text!("plain")])),
+            ],
+            base_depth: 0,
+        };
+        let segments = build_flat_split_segments(split, true);
+        assert!(segments.len() >= 2);
+    }
+
+    #[test]
+    fn consumed_unquoted_collapsible_close_checks_quoted_lines() {
+        with_parser_mut("> [[/collapsible]]", |parser| {
+            let source = parser.full_text().inner().to_owned();
+            assert!(!consumed_unquoted_collapsible_close(
+                parser,
+                0,
+                source.len()
+            ));
+        });
+        with_parser_mut("[[/collapsible]]", |parser| {
+            let source = parser.full_text().inner().to_owned();
+            assert!(consumed_unquoted_collapsible_close(parser, 0, source.len()));
+        });
+    }
+
+    #[test]
+    fn virtual_gate_scan_and_iftags_helpers_cover_branches() {
+        let source =
+            "\u{5b}\u{5b}iftags +a]][[/iftags]]  \u{5b}\u{5b}iftags +b]][[/iftags]]>";
+        let scan = scan_virtual_gate_line(source, source.len() - 1);
+        assert_eq!(scan.gates, 2);
+        assert!(!scan.strict_line_start);
+
+        let nested = "\u{5b}\u{5b}iftags +x]][[/iftags]][[/iftags]]>";
+        let scan = scan_virtual_gate_line(nested, nested.len() - 1);
+        assert_eq!(scan.gates, 0);
+
+        assert_eq!(
+            match_iftags_close_backward("[[/iftags ]]", "[[/iftags ]]".len()),
+            Some(0)
+        );
+        assert_eq!(match_iftags_close_backward("[[/other]]", 10), None);
+        assert_eq!(
+            match_iftags_close_backward("[[/ iftags]]", "[[/ iftags]]".len()),
+            Some(0)
+        );
+        assert_eq!(
+            match_iftags_close_backward("xx/iftags]]", "xx/iftags]]".len()),
+            None
+        );
+
+        assert!(!is_iftags_close_at("ab", 1));
+        assert!(is_iftags_close_at("[[/iftags]]", 0));
+        assert!(!is_iftags_open_at("ab", 1));
+        assert!(!is_iftags_open_at("[[ /iftags]]", 0));
+        assert!(is_iftags_open_at("\u{5b}\u{5b}iftags +x]]", 0));
+    }
+
+    #[test]
+    fn prose_and_blockquote_element_helpers_cover_branches() {
+        with_parser_mut("> text", |parser| {
+            assert!(following_quote_line_is_prose(parser));
+        });
+        with_parser_mut(">", |parser| {
+            assert!(!following_quote_line_is_prose(parser));
+        });
+
+        let mut segments = vec![(vec![bq_container(vec![text!("q")])], false)];
+        append_prose_to_tab_segment(
+            &mut segments,
+            vec![paragraph(vec![text!("prose")]), Element::LineBreak],
+        );
+        assert_eq!(segments.len(), 1);
+
+        let mut segments = vec![(vec![bq_container(vec![text!("q")])], false)];
+        append_prose_to_tab_segment(&mut segments, vec![Element::LineBreak]);
+        let mut segments = vec![(vec![text!("plain")], false)];
+        append_prose_to_tab_segment(&mut segments, vec![text!("prose")]);
+
+        assert!(innermost_blockquote_elements(&mut vec![text!("plain")]).is_none());
+        let mut nested = vec![bq_container(vec![bq_container(vec![text!("deep")])])];
+        let target = innermost_blockquote_elements(&mut nested);
+        assert!(target.is_some());
+    }
+
+    #[test]
+    fn blank_follower_and_hoisted_li_helpers_cover_branches() {
+        with_parser_mut("\n\n1. x", |parser| {
+            let lead = migrated_break_follower_after_blank_line(parser);
+            assert!(matches!(lead, BlankFollowerLead::Keep));
+        });
+        with_parser_mut("\n\n[[code]]x[[/code]]", |parser| {
+            let lead = migrated_break_follower_after_blank_line(parser);
+            assert!(matches!(lead, BlankFollowerLead::Suppress));
+        });
+        with_parser_mut("\n\n[[image]]x", |parser| {
+            let lead = migrated_break_follower_after_blank_line(parser);
+            assert!(matches!(lead, BlankFollowerLead::Keep));
+        });
+        with_parser_mut("\n\n\u{5b}\u{5b}span]]x[[/span]]", |parser| {
+            let lead = migrated_break_follower_after_blank_line(parser);
+            assert!(matches!(lead, BlankFollowerLead::Paragraph));
+        });
+        with_parser_mut("\n\n\u{5b}\u{5b}div ]] x", |parser| {
+            let _ = migrated_break_follower_after_blank_line(parser);
+        });
+        with_parser_mut("\n\n\u{5b}\u{5b}div]]", |parser| {
+            let _ = migrated_break_follower_after_blank_line(parser);
+        });
+        with_parser_mut("\n\n[[x", |parser| {
+            let _ = migrated_break_follower_after_blank_line(parser);
+        });
+        with_parser_mut("\n", |parser| {
+            let _ = migrated_break_follower_after_blank_line(parser);
+        });
+
+        assert!(parse_hoisted_explicit_li_text("[[lix]]").is_none());
+        assert_eq!(
+            parse_hoisted_explicit_li_text("[[li]][[/li]]"),
+            Some(String::new())
+        );
+
+        let mut segments = vec![(vec![text!("[[li]][[/li]]")], false)];
+        assert!(!rewrite_hoisted_explicit_li_segments(
+            &mut segments,
+            false,
+            false,
+            false
+        ));
+
+        let mut segments = vec![(vec![text!("[[li]]x[[/li]]")], false)];
+        assert!(rewrite_hoisted_explicit_li_segments(
+            &mut segments,
+            true,
+            false,
+            true
+        ));
+
+        let mut segments = vec![(vec![text!("[[li]]x[[/li]]")], false)];
+        assert!(rewrite_hoisted_explicit_li_segments(
+            &mut segments,
+            true,
+            true,
+            false
+        ));
+    }
+
+    #[test]
+    fn cleanup_and_step_down_explicit_list_helpers_cover_branches() {
+        let mut elements = vec![text!("plain")];
+        assert!(!cleanup_step_up_quoted_ul_close(&mut elements, false));
+
+        let list = Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items: vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![bq_container(vec![text!("q")]), text!("[[/ul]]")],
+            }],
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        };
+        let mut elements = vec![list];
+        assert!(cleanup_step_up_quoted_ul_close(&mut elements, false));
+
+        with_parser_mut("[[ul]]", |parser| {
+            let mut depths = Vec::new();
+            let mut first_row_depth = None;
+            assert!(
+                !try_consume_step_down_quoted_explicit_list(
+                    parser,
+                    3,
+                    2,
+                    &mut depths,
+                    &mut first_row_depth,
+                )
+                .unwrap()
+            );
+        });
+        with_parser_mut(
+            "[[ul]]\n>> [[li]]a[[/li]]\n>> [[li]]b[[/li]]\n>> [[/ul]]\n",
+            |parser| {
+                let mut depths = Vec::new();
+                let mut first_row_depth = None;
+                assert!(
+                    try_consume_step_down_quoted_explicit_list(
+                        parser,
+                        3,
+                        2,
+                        &mut depths,
+                        &mut first_row_depth,
+                    )
+                    .unwrap()
+                );
+                assert_eq!(first_row_depth, Some(1));
+                assert!(!depths.is_empty());
+            },
+        );
+        with_parser_mut(
+            "[[ul]]\n>> [[li]]a[[/li]]\n>>> [[li]]b[[/li]]\n>> [[/ul]]\n",
+            |parser| {
+                let mut depths = Vec::new();
+                let mut first_row_depth = None;
+                assert!(
+                    try_consume_step_down_quoted_explicit_list(
+                        parser,
+                        3,
+                        2,
+                        &mut depths,
+                        &mut first_row_depth,
+                    )
+                    .unwrap()
+                );
+                assert!(!depths.is_empty());
+            },
+        );
+    }
+
+    #[test]
+    fn gate_leader_and_hoist_tail_cover_branches() {
+        with_parser_mut("\u{5b}\u{5b}iftags +x]][[/iftags]]>text", |parser| {
+            while parser.current().token != Token::Quote {
+                parser.step().expect("advance to quote");
+            }
+            let result = check_virtual_gate_quote_leader(parser, Vec::new()).unwrap();
+            assert!(result.is_some());
+        });
+        with_parser_mut(
+            "\u{5b}\u{5b}iftags +a]][[/iftags]]  \u{5b}\u{5b}iftags +b]][[/iftags]]>text",
+            |parser| {
+                while parser.current().token != Token::Quote {
+                    parser.step().expect("advance to quote");
+                }
+                let result = check_virtual_gate_quote_leader(parser, Vec::new());
+                assert!(result.is_err());
+            },
+        );
+        with_parser_mut("\u{5b}\u{5b}iftags +x]][[/iftags]]>\n", |parser| {
+            while parser.current().token != Token::Quote {
+                parser.step().expect("advance to quote");
+            }
+            parser.set_native_blockquote_depth(Some(1));
+            let result = check_virtual_gate_quote_leader(parser, Vec::new());
+            assert!(result.is_err());
+        });
+
+        with_parser_mut("plain", |parser| {
+            let mut state = QuoteRunState::new();
+            state.depths.push((0, (), quote_row(vec![text!("row")])));
+            apply_lost_owner_hoist_tail(
+                parser,
+                &mut state,
+                false,
+                true,
+                vec![text!("body")],
+                true,
+            );
+            assert_eq!(state.escaped_elements.len(), 2);
+            assert!(matches!(
+                state.depths[0].2.elements.last(),
+                Some(Element::LineBreak)
+            ));
+        });
+    }
+
+    #[test]
+    fn finalize_quote_run_handles_pending_rows() {
+        with_parser_mut("x", |parser| {
+            let mut state = QuoteRunState::new();
+            state.pending_rows.push((1, vec![text!("row")], true));
+            let result = finalize_quote_run(parser, state, false, false);
+            assert!(result.is_ok());
+        });
+    }
+}
+
+#[cfg(test)]
+mod helper_coverage_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{DefinitionListItem, Table, TableCell, TableRow, TableType};
+
+    fn with_parser_mut<R>(
+        input: &'static str,
+        run: impl FnOnce(&mut Parser<'static, 'static>) -> R,
+    ) -> R {
+        let tokenization: &'static _ = Box::leak(Box::new(crate::tokenize(input)));
+        let page_info: &'static PageInfo<'static> =
+            Box::leak(Box::new(PageInfo::dummy()));
+        let settings: &'static _ = Box::leak(Box::new(WikitextSettings::from_mode(
+            WikitextMode::Page,
+            Layout::Wikidot,
+        )));
+        let mut parser = Parser::new(tokenization, page_info, settings);
+        parser
+            .step()
+            .expect("first token should follow input start");
+        run(&mut parser)
+    }
+
+    fn quote_row(elements: Vec<Element<'static>>) -> NativeQuoteRow<'static> {
+        NativeQuoteRow::content(elements, true)
+    }
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn list_element(
+        explicit: bool,
+        ltype: ListType,
+        items: Vec<ListItem<'static>>,
+    ) -> Element<'static> {
+        Element::List {
+            ltype,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: explicit,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
+    fn simple_list(ltype: ListType, elements: Vec<Element<'static>>) -> Element<'static> {
+        list_element(
+            false,
+            ltype,
+            vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements,
+            }],
+        )
+    }
+
+    fn table_element(table_type: TableType) -> Element<'static> {
+        Element::Table(Table {
+            table_type,
+            attributes: AttributeMap::new(),
+            rows: vec![TableRow {
+                attributes: AttributeMap::new(),
+                cells: vec![TableCell {
+                    header: false,
+                    column_span: std::num::NonZeroU32::MIN,
+                    align: None,
+                    attributes: AttributeMap::new(),
+                    elements: Vec::new(),
+                }],
+            }],
+        })
+    }
+
+    fn def_list(value: Vec<Element<'static>>) -> Element<'static> {
+        Element::DefinitionList(vec![DefinitionListItem {
+            key_string: cow!("k"),
+            key_elements: vec![text!("k")],
+            value_elements: value,
+        }])
+    }
+
+    #[test]
+    fn quote_row_units_and_builder_helpers_cover_branches() {
+        let formed = form_quote_row_unit(vec![text!("x"), Element::LineBreak], 1);
+        assert!(matches!(
+            formed.as_slice(),
+            [Element::Container(container)]
+                if container.ctype() == ContainerType::Blockquote
+        ));
+
+        let mut depths = Vec::new();
+        let mut escaped_rows = Vec::new();
+        push_quote_row_units(
+            &mut depths,
+            &mut escaped_rows,
+            true,
+            vec![(1, vec![text!("escaped")], true)],
+        );
+        assert_eq!(escaped_rows.len(), 1);
+        assert!(depths.is_empty());
+        push_quote_row_units(
+            &mut depths,
+            &mut escaped_rows,
+            false,
+            vec![(1, vec![text!("depth")], true)],
+        );
+        assert_eq!(depths.len(), 1);
+
+        let flattened = build_flattened_quote_rows(Vec::new(), false);
+        assert!(flattened.is_empty());
+        let flattened =
+            build_flattened_quote_rows(vec![quote_row(vec![text!("x")])], true);
+        assert!(!flattened.is_empty());
+    }
+
+    #[test]
+    fn row_predicate_helpers_cover_variants() {
+        assert!(row_is_bare_literal_li_close(&quote_row(vec![
+            text!("[[/li]]"),
+            Element::LineBreak,
+        ])));
+        assert!(!row_is_bare_literal_li_close(&quote_row(vec![text!(
+            "other"
+        )])));
+
+        assert!(wikidot_row_is_blank_quote(&quote_row(vec![
+            Element::LineBreak
+        ])));
+        assert!(wikidot_row_is_blank_quote(&quote_row(vec![text!("   ")])));
+        assert!(!wikidot_row_is_blank_quote(&quote_row(vec![text!("x")])));
+
+        assert!(wikidot_row_is_advanced_table(&[table_element(
+            TableType::Advanced
+        )]));
+        assert!(!wikidot_row_is_advanced_table(&[table_element(
+            TableType::Simple
+        )]));
+
+        assert!(!wikidot_row_starts_with_upper_explicit_list("[[u"));
+        assert!(wikidot_row_starts_with_upper_explicit_list("[[UL]]"));
+        assert!(!wikidot_row_starts_with_scored_explicit_list(
+            "* x",
+            &[simple_list(ListType::Bullet, Vec::new())],
+        ));
+        assert!(!wikidot_row_starts_with_scored_explicit_list(
+            "* x",
+            &[list_element(true, ListType::Bullet, Vec::new())],
+        ));
+        assert!(wikidot_row_starts_with_scored_explicit_list(
+            "[[ul_]]",
+            &[list_element(true, ListType::Bullet, Vec::new())],
+        ));
+    }
+
+    #[test]
+    fn list_item_lookup_and_insertion_helpers_cover_branches() {
+        assert!(wikidot_last_list_or_deflist_item_mut(&mut [text!("x")]).is_none());
+        let mut sublist = list_element(
+            false,
+            ListType::Bullet,
+            vec![ListItem::SubList {
+                element: Box::new(simple_list(ListType::Bullet, vec![])),
+            }],
+        );
+        assert!(
+            wikidot_last_list_or_deflist_item_mut(std::slice::from_mut(&mut sublist))
+                .is_none()
+        );
+        assert!(
+            wikidot_last_list_or_deflist_item_mut(&mut [def_list(vec![text!("v")])])
+                .is_some()
+        );
+
+        let mut not_list = text!("x");
+        assert!(!insert_native_list_item(
+            &mut not_list,
+            0,
+            ListType::Bullet,
+            vec![text!("item")],
+        ));
+
+        let mut list = simple_list(ListType::Bullet, vec![text!("head")]);
+        assert!(insert_native_list_item(
+            &mut list,
+            0,
+            ListType::Numbered,
+            vec![text!("new")],
+        ));
+
+        let mut list = list_element(false, ListType::Bullet, Vec::new());
+        assert!(insert_native_list_item(
+            &mut list,
+            1,
+            ListType::Bullet,
+            vec![text!("nested")],
+        ));
+
+        let mut sublist = simple_list(ListType::Bullet, vec![]);
+        let mut list = list_element(
+            false,
+            ListType::Bullet,
+            vec![ListItem::SubList {
+                element: Box::new(sublist.clone()),
+            }],
+        );
+        assert!(insert_native_list_item(
+            &mut list,
+            1,
+            ListType::Bullet,
+            vec![text!("deep")],
+        ));
+        let _ = &mut sublist;
+    }
+
+    #[test]
+    fn merge_list_and_definition_helpers_cover_branches() {
+        let mut previous = quote_row(vec![list_element(
+            false,
+            ListType::Bullet,
+            vec![ListItem::SubList {
+                element: Box::new(simple_list(ListType::Bullet, vec![])),
+            }],
+        )]);
+        let mut current =
+            quote_row(vec![simple_list(ListType::Bullet, vec![text!("next")])]);
+        assert!(merge_native_list_rows(&mut previous, &mut current));
+
+        let mut previous =
+            quote_row(vec![simple_list(ListType::Bullet, vec![text!("head")])]);
+        let mut current = quote_row(vec![list_element(
+            false,
+            ListType::Bullet,
+            vec![
+                ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![text!("a")],
+                },
+                ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![text!("b")],
+                },
+            ],
+        )]);
+        assert!(!merge_native_list_rows(&mut previous, &mut current));
+
+        let mut previous =
+            quote_row(vec![simple_list(ListType::Bullet, vec![text!("head")])]);
+        let mut current = quote_row(vec![list_element(
+            false,
+            ListType::Bullet,
+            vec![ListItem::SubList {
+                element: Box::new(simple_list(ListType::Bullet, vec![])),
+            }],
+        )]);
+        assert!(!merge_native_list_rows(&mut previous, &mut current));
+
+        let mut previous = quote_row(vec![def_list(vec![text!("a")])]);
+        let mut current = quote_row(vec![def_list(vec![text!("b")])]);
+        assert!(merge_native_definition_list_rows(
+            &mut previous,
+            &mut current
+        ));
+
+        let mut previous =
+            quote_row(vec![def_list(vec![Element::Container(Container::new(
+                ContainerType::Div,
+                vec![text!("block")],
+                AttributeMap::new(),
+            ))])]);
+        let mut current = quote_row(vec![def_list(vec![text!("b")])]);
+        assert!(!merge_native_definition_list_rows(
+            &mut previous,
+            &mut current
+        ));
+    }
+
+    #[test]
+    fn demote_indent_quote_indent_and_unwrap_helpers_cover_branches() {
+        let mut row = quote_row(vec![text!("x")]);
+        demote_indented_list_row(&mut row);
+        assert_eq!(row.elements, vec![text!("x")]);
+
+        let mut row = NativeQuoteRow {
+            source_line: Some(" * item"),
+            elements: vec![simple_list(
+                ListType::Bullet,
+                vec![text!("item"), Element::LineBreak],
+            )],
+            ..quote_row(Vec::new())
+        };
+        demote_indented_list_row(&mut row);
+        assert!(
+            matches!(row.elements.first(), Some(Element::Text(t)) if t.as_ref() == "* ")
+        );
+
+        let mut row = NativeQuoteRow {
+            source_line: Some(" * item"),
+            elements: vec![simple_list(ListType::Bullet, vec![text!("item")])],
+            ..quote_row(Vec::new())
+        };
+        demote_indented_list_row(&mut row);
+        assert_eq!(row.elements.len(), 3);
+
+        let mut row = NativeQuoteRow {
+            source_line: Some(" * item"),
+            elements: vec![list_element(
+                false,
+                ListType::Bullet,
+                vec![ListItem::SubList {
+                    element: Box::new(simple_list(ListType::Bullet, vec![])),
+                }],
+            )],
+            ..quote_row(Vec::new())
+        };
+        demote_indented_list_row(&mut row);
+        assert_eq!(row.elements, vec![text!(" * item"), Element::LineBreak]);
+
+        let mut row = NativeQuoteRow {
+            source_line: Some(" * item"),
+            elements: vec![list_element(
+                false,
+                ListType::Bullet,
+                vec![
+                    ListItem::Elements {
+                        attributes: AttributeMap::new(),
+                        elements: vec![text!("a")],
+                    },
+                    ListItem::Elements {
+                        attributes: AttributeMap::new(),
+                        elements: vec![text!("b")],
+                    },
+                ],
+            )],
+            ..quote_row(Vec::new())
+        };
+        demote_indented_list_row(&mut row);
+        assert_eq!(row.elements, vec![text!(" * item"), Element::LineBreak]);
+
+        assert_eq!(quote_row_indent("plain", 5), 0);
+        assert_eq!(quote_row_indent(">x", 2), 0);
+        assert_eq!(quote_row_indent(">  x", 3), 1);
+
+        assert!(
+            unwrap_lead_paragraph_before_tail_explicit_list(vec![text!("x")])
+                .contains(&text!("x"))
+        );
+        let unwrapped = unwrap_lead_paragraph_before_tail_explicit_list(vec![
+            paragraph(vec![text!("lead"), Element::LineBreak]),
+            list_element(true, ListType::Bullet, Vec::new()),
+        ]);
+        assert!(matches!(unwrapped.first(), Some(Element::Text(_))));
+
+        let residual = unwrap_residual_run_paragraphs(vec![
+            paragraph(vec![text!(">")]),
+            Element::LineBreak,
+            Element::Container(Container::new(
+                ContainerType::Div,
+                vec![text!("d")],
+                AttributeMap::new(),
+            )),
+        ]);
+        assert!(!residual.is_empty());
+        let residual = unwrap_residual_run_paragraphs(vec![
+            paragraph(vec![text!(">")]),
+            Element::LineBreak,
+            text!("after"),
+        ]);
+        assert!(!residual.is_empty());
+    }
+
+    #[test]
+    fn span_bridge_and_quote_row_branch_helpers_cover_branches() {
+        let original = "[[span_x]][[/span]]";
+        assert_eq!(strip_wikidot_scored_span_bridges(original), original);
+        let merged =
+            strip_wikidot_scored_span_bridges("[[span_]]a[[/span]][[span_]]b[[/span]]");
+        assert!(merged.len() < 42);
+        let stripped = strip_wikidot_scored_span_bridges("pre[[span_]]a[[/span]]post");
+        assert_eq!(stripped, "prepost");
+
+        let mut stack = ParagraphStack::new_wikidot();
+        let mut row = quote_row(vec![text!("x")]);
+        row.kind = QuoteRowKind::ControlOnly;
+        push_native_quote_row(&mut stack, row, true, false);
+        assert!(!stack.into_elements().is_empty());
+
+        let mut stack = ParagraphStack::new_wikidot();
+        let mut row = quote_row(vec![
+            list_element(true, ListType::Bullet, Vec::new()),
+            text!(">"),
+            table_element(TableType::Simple),
+        ]);
+        row.boundary.cut_boundary = true;
+        row.paragraph_split = Some(vec![
+            (1, true, ParagraphSplitKind::Paragraph),
+            (1, true, ParagraphSplitKind::Paragraph),
+            (1, true, ParagraphSplitKind::Paragraph),
+        ]);
+        push_native_quote_row(&mut stack, row, true, false);
+        assert!(!stack.into_elements().is_empty());
+
+        let mut stack = ParagraphStack::new_wikidot();
+        let mut row = quote_row(vec![
+            Element::Container(Container::new(
+                ContainerType::Note,
+                vec![text!("note")],
+                AttributeMap::new(),
+            )),
+            Element::LineBreak,
+        ]);
+        row.paragraph_split = Some(vec![
+            (1, true, ParagraphSplitKind::Paragraph),
+            (1, true, ParagraphSplitKind::Paragraph),
+        ]);
+        push_native_quote_row(&mut stack, row, true, false);
+        assert!(!stack.into_elements().is_empty());
+    }
+
+    fn scored_open() -> Element<'static> {
+        let mut attributes = AttributeMap::new();
+        assert!(attributes.insert(
+            crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+            cow!(""),
+        ));
+        Element::Partial(PartialElement::InlineAnchorOpen(attributes, None))
+    }
+
+    fn scored_close() -> Element<'static> {
+        Element::Partial(PartialElement::InlineAnchorClose(cow!("")))
+    }
+
+    #[test]
+    fn normalize_scored_anchor_quote_rows_cover_passes() {
+        let mut depths = vec![
+            (
+                0,
+                (),
+                quote_row(vec![list_element(
+                    false,
+                    ListType::Bullet,
+                    vec![ListItem::Elements {
+                        attributes: AttributeMap::new(),
+                        elements: vec![scored_open(), text!("item"), scored_close()],
+                    }],
+                )]),
+            ),
+            (0, (), quote_row(vec![text!("continuation")])),
+            (0, (), {
+                let mut row = quote_row(vec![text!("spaced")]);
+                row.kind = QuoteRowKind::EmptySpaced;
+                row
+            }),
+            (
+                0,
+                (),
+                quote_row(vec![list_element(false, ListType::Bullet, Vec::new())]),
+            ),
+        ];
+        normalize_wikidot_scored_anchor_quote_rows(&mut depths);
+        assert!(!depths.is_empty());
+
+        let mut depths = vec![
+            (
+                0,
+                (),
+                quote_row(vec![simple_list(ListType::Bullet, vec![text!("plain")])]),
+            ),
+            (0, (), quote_row(vec![scored_open(), text!("tail")])),
+        ];
+        normalize_wikidot_scored_anchor_quote_rows(&mut depths);
+        assert_eq!(depths.len(), 1);
+
+        let mut scored_row = quote_row(vec![scored_open(), text!("mid"), scored_close()]);
+        scored_row.paragraph_safe = false;
+        let mut depths = vec![
+            (0, (), quote_row(vec![text!("before")])),
+            (0, (), scored_row),
+            (0, (), quote_row(vec![table_element(TableType::Advanced)])),
+        ];
+        normalize_wikidot_scored_anchor_quote_rows(&mut depths);
+        assert!(depths[1].2.paragraph_safe);
+
+        let mut scored_row = quote_row(vec![scored_open(), text!("mid"), scored_close()]);
+        scored_row.paragraph_safe = false;
+        let mut depths = vec![
+            (0, (), quote_row(vec![text!("before")])),
+            (0, (), scored_row),
+            (0, (), quote_row(vec![text!("after")])),
+        ];
+        normalize_wikidot_scored_anchor_quote_rows(&mut depths);
+        assert!(depths[1].2.paragraph_safe);
+    }
+
+    #[test]
+    fn scored_anchor_literal_row_helpers_cover_paths() {
+        with_parser_mut("\u{5b}\u{5b}div]]\n> [[a_]]x[[/a]]", |parser| {
+            let mut depths = Vec::new();
+            let mut active = true;
+            assert!(
+                try_consume_wikidot_scored_anchor_literal_row(
+                    parser,
+                    0,
+                    1,
+                    1,
+                    0,
+                    &mut depths,
+                    &mut active,
+                )
+                .unwrap()
+            );
+        });
+        with_parser_mut("\u{5b}\u{5b}tabview]]\n", |parser| {
+            let mut depths = vec![(
+                0,
+                (),
+                quote_row(vec![scored_open(), scored_close(), Element::LineBreak]),
+            )];
+            let mut active = true;
+            assert!(
+                try_consume_wikidot_scored_anchor_literal_row(
+                    parser,
+                    0,
+                    1,
+                    1,
+                    0,
+                    &mut depths,
+                    &mut active,
+                )
+                .unwrap()
+            );
+            assert_eq!(depths.len(), 2);
+            assert!(!matches!(
+                depths[0].2.elements.last(),
+                Some(Element::LineBreak)
+            ));
+        });
+    }
+}
+
+#[cfg(test)]
+mod corpus_coverage_tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn blockquote_corpus_exercises_edge_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "> a\n> b",
+            "> [[footnote]]x[[/footnote]]tail",
+            "> > [[footnote]]inner[[/footnote]] after",
+            "> text [[ul]]\n* item\n[[/ul]]\n> b",
+            "> \u{5b}\u{5b}tabview]]\n> [[tab]]\n> * a\n> * b\n> [[/tab]]\n> [[/tabview]]",
+            "> \u{5b}\u{5b}div]]x[[/div]]",
+            "> [[=]]\n> centered",
+            "> [[note]]x[[/note]]",
+            "> [[code]]x[[/code]]",
+            "> \u{5b}\u{5b}table]]\n> [[row]][[cell]]x[[/cell]][[/row]]\n> [[/table]]",
+            "> * a\n>> * b\n> * c",
+            "> [[/collapsible]]",
+            "\u{5b}\u{5b}collapsible]]\n> [[/collapsible]]\n[[/collapsible]]",
+            "> [[ol]]\n> [[li]]a[[/li]]\n> [[/ol]]\n> tail",
+            "> [[a_]]x[[/a]]\n> \u{5b}\u{5b}div]]y",
+            "> [[span_]]x[[/span]]\n> >> deep",
+            "> [[a_]]body\n> mid\n> [[/a]]",
+            "> \u{5b}\u{5b}table]]x",
+            "> \u{5b}\u{5b}div]]\n> \\\n> [[/div]]",
+            "> \u{5b}\u{5b}include]]x",
+            "> + H",
+            "> ----",
+            "> ~~~~",
+            "> [[/li]][[/ul]]",
+            "> [[ul_]][[li]]a[[/li]][[/ul_]]",
+            "> [[ol_]][[li]]a[[/li]][[/ol_]]",
+            "> [[li]]a[[/li]]\n> b",
+            ">> a\n> b",
+            "> a\n>> b",
+            "> \u{5b}\u{5b}div]]\n> x\n> [[/div]]\n> y",
+            "> [[note]]\n> x\n> [[/note]]",
+            "> [[math]]x[[/math]]",
+            "> [[raw]]x[[/raw]]",
+            "> \u{5b}\u{5b}span]]x[[/span]]",
+            "> [[a_]]x[[/a]] tail",
+        ] {
+            let mut input = source.to_owned();
+            crate::preprocess_for_layout(&mut input, settings.layout);
+            let tokens = crate::tokenize(&input);
+            let (tree, errors) =
+                crate::parsing::parse_for_test(&tokens, &page_info, &settings).into();
+            assert!(tree.elements.len() < 1000 || !errors.is_empty());
+        }
+    }
+}

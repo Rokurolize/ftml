@@ -129,3 +129,41 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_clear_float_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn clear_float_rejects_non_float_token_after_line_boundary() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("text\n");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("text token");
+        parser.set_rule(RULE_CLEAR_FLOAT);
+        let error = RULE_CLEAR_FLOAT
+            .try_consume(&mut parser)
+            .expect_err("non-clear-float token should fail");
+        assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
+    }
+
+    #[test]
+    fn clear_float_requires_line_start_in_wikijump_layout() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization = crate::tokenize("x~~~~>");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::ClearFloatRight {
+            parser.step().expect("advance to clear float");
+        }
+        parser.set_rule(RULE_CLEAR_FLOAT);
+        let error = RULE_CLEAR_FLOAT
+            .try_consume(&mut parser)
+            .expect_err("mid-line clear float should fail");
+        assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
+    }
+}

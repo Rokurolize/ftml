@@ -3098,3 +3098,163 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_definition_list_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use std::borrow::Cow;
+
+    fn seg(
+        kind: ParagraphSplitKind,
+        elements: Vec<Element<'static>>,
+    ) -> CollectSplitSegment<'static> {
+        CollectSplitSegment {
+            elements,
+            paragraph_safe: true,
+            kind,
+        }
+    }
+
+    #[test]
+    fn targeted_split_escape_layout_cover_branches() {
+        let layout = split_escape_layout(CollectSplitEscape {
+            segments: vec![seg(
+                ParagraphSplitKind::Paragraph,
+                vec![Element::Text(Cow::Borrowed("a"))],
+            )],
+        });
+        assert_eq!(layout.elements.len(), 1);
+
+        let layout = split_escape_layout(CollectSplitEscape {
+            segments: vec![
+                seg(
+                    ParagraphSplitKind::Paragraph,
+                    vec![Element::Text(Cow::Borrowed("a"))],
+                ),
+                seg(
+                    ParagraphSplitKind::Item(ListType::Bullet),
+                    vec![Element::Text(Cow::Borrowed("x"))],
+                ),
+            ],
+        });
+        assert_eq!(layout.elements.len(), 3);
+
+        let layout = split_escape_layout(CollectSplitEscape {
+            segments: vec![
+                seg(ParagraphSplitKind::Paragraph, vec![Element::LineBreak]),
+                seg(
+                    ParagraphSplitKind::Item(ListType::Bullet),
+                    vec![Element::Text(Cow::Borrowed("x")), Element::LineBreak],
+                ),
+                seg(
+                    ParagraphSplitKind::Item(ListType::Numbered),
+                    vec![Element::Text(Cow::Borrowed("y"))],
+                ),
+                seg(
+                    ParagraphSplitKind::Paragraph,
+                    vec![Element::Text(Cow::Borrowed("tail"))],
+                ),
+            ],
+        });
+        assert!(layout.elements.len() >= 2);
+        assert!(!layout.entries.is_empty());
+
+        let layout = split_escape_layout(CollectSplitEscape {
+            segments: vec![
+                seg(ParagraphSplitKind::Paragraph, vec![Element::LineBreak]),
+                seg(ParagraphSplitKind::Item(ListType::Bullet), vec![]),
+            ],
+        });
+        assert!(
+            layout
+                .elements
+                .iter()
+                .all(|e| !matches!(e, Element::List { .. }))
+        );
+    }
+
+    #[test]
+    fn targeted_definition_helper_edges() {
+        assert_eq!(wikidot_bibliography_head("x", 0), None);
+        assert_eq!(wikidot_bibliography_head(":a:", 0), Some((1..2, 3, 3)));
+        assert_eq!(
+            wikidot_definition_inline_token_end("[[", 0, 2, Layout::Wikidot),
+            None
+        );
+        assert_eq!(
+            wikidot_definition_inline_token_end("[[div]]", 0, 7, Layout::Wikidot),
+            Some(7)
+        );
+        assert!(!wikidot_scored_span_closes_before_blank_line("plain"));
+        assert!(wikidot_scored_span_closes_before_blank_line("x[[/span]]"));
+        assert!(!wikidot_scored_span_closes_before_blank_line(
+            "x\n\n[[/span]]"
+        ));
+        assert!(!wikidot_scored_explicit_list_tail_follows("[[/ul]]", 0));
+        assert!(wikidot_scored_explicit_list_tail_follows("[[/ul]] x", 0));
+        assert!(!wikidot_scored_explicit_list_tail_follows("[[/ul]]\n", 0));
+
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineSpanOpen(
+                crate::tree::AttributeMap::new(),
+                Cow::Borrowed("[[span]]"),
+                false,
+            )),
+            Element::Partial(PartialElement::InlineSpanOpen(
+                crate::tree::AttributeMap::new(),
+                Cow::Borrowed("[[span]]"),
+                false,
+            )),
+        ];
+        mark_nested_unclosed_term_spans(&mut elements);
+
+        let collapsible =
+            Element::Collapsible(Box::new(crate::tree::CollapsibleElement {
+                elements: vec![Element::Text(Cow::Borrowed("body"))],
+                unfolded_tail_start: None,
+                wikidot_label_spans: Vec::new(),
+                wikidot_bottom_label_spans: None,
+                wikidot_block_open_elements: Vec::new(),
+                attributes: crate::tree::AttributeMap::new(),
+                start_open: false,
+                show_text: None,
+                hide_text: None,
+                show_top: true,
+                show_bottom: true,
+            }));
+        let mut value = vec![Element::Text(Cow::Borrowed("lead ")), collapsible];
+        let body = take_definition_collapsible_body(&mut value);
+        assert!(body.is_some());
+
+        let mut elements = vec![
+            Element::Text(Cow::Borrowed("a")),
+            Element::HorizontalRule,
+            Element::DefinitionList(Vec::new()),
+        ];
+        degrade_wikidot_deflist_post_hr_tail(
+            ": a : x\n[[a_]]\n----\n[[/a]] post",
+            0,
+            ": a : x\n[[a_]]\n----\n[[/a]] post".len(),
+            &mut elements,
+        );
+        assert!(
+            matches!(elements.last(), Some(Element::Text(t)) if t.as_ref() == " post")
+        );
+        assert!(!wikidot_deflist_scored_anchor_hr_eof_suppresses_at("", 5));
+        assert!(!wikidot_deflist_scored_anchor_hr_eof_suppresses_at("", 0));
+
+        let mut prefix = vec![
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed("x")),
+            Element::LineBreak,
+        ];
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(": a : b\n");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        trim_key_elements(&parser, &mut prefix, true);
+        assert_eq!(prefix.len(), 1);
+    }
+}

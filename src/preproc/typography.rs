@@ -2913,3 +2913,207 @@ fn wikidot_url_trailing_guillemet_before_format_closer() {
         "inner << stays protected while trailing >> converts: {inner_lt}"
     );
 }
+
+#[cfg(test)]
+mod targeted_typography_edge_tests {
+    use super::*;
+    use crate::parsing::ExtractedToken;
+
+    #[test]
+    fn literal_sentinel_restoration_covers_all_typographic_characters() {
+        for (sentinel, expected) in [
+            (WIKIDOT_LITERAL_EM_DASH_SENTINEL, '\u{2014}'),
+            (WIKIDOT_LITERAL_LSQUO_SENTINEL, '\u{2018}'),
+            (WIKIDOT_LITERAL_RSQUO_SENTINEL, '\u{2019}'),
+            (WIKIDOT_LITERAL_LDQUO_SENTINEL, '\u{201c}'),
+            (WIKIDOT_LITERAL_RDQUO_SENTINEL, '\u{201d}'),
+            (WIKIDOT_LITERAL_BDQUO_SENTINEL, '\u{201e}'),
+            (WIKIDOT_LITERAL_ELLIPSIS_SENTINEL, '\u{2026}'),
+        ] {
+            assert_eq!(
+                wikidot_literal_typography_from_sentinel(sentinel),
+                Some(expected)
+            );
+        }
+        assert_eq!(wikidot_literal_typography_from_sentinel('x'), None);
+    }
+
+    #[test]
+    fn horizontal_ellipsis_ranges_merge_tight_and_spaced_matches() {
+        assert_eq!(
+            horizontal_ellipsis_ranges("a . . . b...c"),
+            vec![2..7, 9..12],
+        );
+    }
+
+    #[test]
+    fn quote_boundary_and_sentinel_quote_paths_cover_early_returns() {
+        assert!(!wikidot_quote_crosses_boundary(&[], 0, 1));
+
+        let mut text = "\u{fdd2}[[footnote]]``a''[[/footnote]]".to_owned();
+        let mut buffer = String::new();
+        substitute_wikidot_smart_quotes(&mut text, &mut buffer);
+        assert_eq!(text, "\u{fdd2}[[footnote]]\u{201c}a\u{201d}[[/footnote]]",);
+    }
+
+    #[test]
+    fn conditional_quote_helpers_cover_subscript_and_native_skips() {
+        let original = ",,a[[iftags x]]b[[/iftags]]c''";
+        let mut text = original.to_owned();
+        let literal = LiteralRegionIndex::for_typography(&text);
+        let protected = typography_protected_ranges(&text, true);
+        let owners = typography_owner_ranges(&text);
+        let mut buffer = String::new();
+        replace_surround_outside_closed_iftags(
+            &WIKIDOT_LOW_DOUBLE_QUOTE_SPEC,
+            &mut text,
+            &mut buffer,
+            0,
+            &literal,
+            &protected,
+            &owners,
+        );
+        assert_eq!(text, original);
+
+        assert!(!contains_closed_conditional(
+            "[[iftags x]]body",
+            &["iftags"],
+            0,
+            &LiteralRegionIndex::default(),
+        ));
+
+        let original = "``a[[iftags x]]b[[/iftags]]c''";
+        let mut text = original.to_owned();
+        let mut buffer = String::new();
+        replace_native_quotes(&NATIVE_DOUBLE_QUOTES, &mut text, &mut buffer);
+        assert_eq!(text, original);
+    }
+
+    #[test]
+    fn deferred_angle_segments_skip_outside_and_overlapping_ranges() {
+        let mut output = String::new();
+        let mut buffer = String::new();
+        replace_angle_quotes_in_segment_deferring(
+            "abc",
+            0,
+            false,
+            std::slice::from_ref(&(10..12)),
+            &[],
+            &mut output,
+            &mut buffer,
+        );
+        assert_eq!(output, "abc");
+
+        let mut output = String::new();
+        replace_angle_quotes_in_segment_deferring(
+            "abcdef",
+            0,
+            false,
+            &[1..3, 2..4],
+            &[],
+            &mut output,
+            &mut buffer,
+        );
+        assert_eq!(output, "abcdef");
+
+        let mut output = String::new();
+        replace_angle_quotes_in_segment_deferring(
+            "abcdef",
+            0,
+            false,
+            &[],
+            &[10..12, 1..3, 2..4],
+            &mut output,
+            &mut buffer,
+        );
+        assert_eq!(output, "abcdef");
+    }
+
+    #[test]
+    fn seam_edit_helpers_cover_empty_seams_and_native_ellipsis() {
+        assert!(wikidot_seam_edits("abc", &[]).is_empty());
+        assert!(wikidot_seam_edits("a>>b", &[0]).is_empty());
+        assert_eq!(wikidot_seam_edits("a>>b", &[2]).len(), 1);
+
+        assert!(native_seam_edits("abc", &[]).is_empty());
+        assert_eq!(
+            native_seam_edits("a...b", &[2]),
+            vec![WikidotSeamEdit {
+                range: 1..4,
+                replacement: "\u{2026}",
+            }],
+        );
+    }
+
+    #[test]
+    fn colon_target_and_math_head_helpers_cover_early_returns() {
+        let gap_tokens = [
+            ExtractedToken {
+                token: Token::LeftBracket,
+                slice: "[",
+                span: 0..1,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "a",
+                span: 2..3,
+            },
+        ];
+        assert!(!wikidot_colon_target_after(&gap_tokens, 0));
+
+        let plain_tokens = [
+            ExtractedToken {
+                token: Token::LeftBracket,
+                slice: "[",
+                span: 0..1,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "a",
+                span: 1..2,
+            },
+        ];
+        assert!(!wikidot_colon_target_after(&plain_tokens, 0));
+
+        let whitespace_tokens = [
+            ExtractedToken {
+                token: Token::LeftBlock,
+                slice: "[[",
+                span: 0..2,
+            },
+            ExtractedToken {
+                token: Token::Whitespace,
+                slice: "  ",
+                span: 2..4,
+            },
+        ];
+        assert!(math_head_protects(
+            &whitespace_tokens,
+            0,
+            "",
+            &[None, Some(1), None],
+        ));
+
+        let colon_tokens = [
+            ExtractedToken {
+                token: Token::LeftBlock,
+                slice: "[[",
+                span: 0..2,
+            },
+            ExtractedToken {
+                token: Token::Colon,
+                slice: ":",
+                span: 2..3,
+            },
+        ];
+        assert!(math_head_protects(
+            &colon_tokens,
+            0,
+            "[[",
+            &[None, Some(1), None],
+        ));
+
+        assert_eq!(math_head_chunks("a b "), vec!["a", "b"]);
+        assert_eq!(math_head_chunks("a b"), vec!["a", "b"]);
+    }
+}

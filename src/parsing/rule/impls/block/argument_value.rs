@@ -217,11 +217,97 @@ where
 
 #[cfg(all(test, feature = "html"))]
 mod tests {
+    use super::quote_ends_block_argument;
     use crate::data::PageInfo;
     use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::parsing::rule::impls::block::blocks::{BLOCK_CODE, BLOCK_IMAGE};
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::Element;
+
+    #[test]
+    fn quote_ends_block_argument_probe_token_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization = crate::tokenize("");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("input end token");
+        assert!(quote_ends_block_argument(&parser));
+
+        let cases = [
+            ("\"", true),
+            ("\"]]", true),
+            ("\"\n", true),
+            ("\" \n", false),
+            ("\" =", false),
+            ("\" key=", true),
+            ("\" ]]", true),
+            ("\" [!--c--]]]", true),
+            ("\" [!--broken", false),
+            ("\" [[div]]", false),
+        ];
+        for (source, expected) in cases {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            parser.step().expect("opening quote token");
+            assert_eq!(quote_ends_block_argument(&parser), expected, "{source:?}",);
+        }
+    }
+
+    #[test]
+    fn block_argument_value_elides_comments_and_iftags_segments() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for (source, expected) in [
+            ("foo[!--c--]bar]]", "foobar"),
+            ("foo[[iftags -zzz]][[/iftags]]bar]]", "foobar"),
+            ("hello]]", "hello"),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            parser.step().expect("bare value token");
+            let value = parser
+                .get_block_argument_value(&BLOCK_IMAGE, "link")
+                .expect("bare value should parse");
+            assert_eq!(value.as_ref(), expected, "{source:?}");
+        }
+
+        for (source, expected) in [
+            ("\"hello\"]]", "hello"),
+            ("\"foo[!--c--]bar\"]]", "foobar"),
+            ("\"foo[[iftags -zzz]][[/iftags]]bar\"]]", "foobar"),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            parser.step().expect("opening quote token");
+            let value = parser
+                .get_block_argument_value(&BLOCK_IMAGE, "link")
+                .expect("quoted value should parse");
+            assert_eq!(value.as_ref(), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn legacy_code_quoted_argument_accepts_unclosed_and_elided_values() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for (source, expected) in [
+            ("\"foo]]", "foo]]"),
+            ("\"[[iftags -zzz]][[/iftags]]foo]]", "foo"),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            parser.step().expect("opening quote token");
+            let value = parser
+                .get_block_argument_value(&BLOCK_CODE, "type")
+                .expect("unclosed legacy code argument should parse");
+            assert_eq!(value.as_ref(), expected, "{source:?}");
+        }
+    }
 
     #[test]
     fn image_accepts_corpus_bare_anchor_argument() {
@@ -235,19 +321,17 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:#?}");
-        let [Element::Image(image)] = tree.elements.as_slice() else {
-            panic!("expected direct image, got {:?}", tree.elements);
-        };
-
-        assert_eq!(image.link, None);
-        assert_eq!(
-            image
-                .attributes
-                .get()
-                .get("style")
-                .map(|value| value.as_ref()),
-            Some("width:70%;"),
-        );
+        assert!(matches!(
+            tree.elements.as_slice(),
+            [Element::Image(image)]
+                if image.link.is_none()
+                    && image
+                        .attributes
+                        .get()
+                        .get("style")
+                        .map(|value| value.as_ref())
+                        == Some("width:70%;")
+        ));
     }
 
     #[test]

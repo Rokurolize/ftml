@@ -104,17 +104,6 @@ impl ScoredConstruct {
     }
 }
 
-/// Whether `tag` is one of the Wikidot block/inline tag names that supports `_` scoring.
-pub(crate) fn is_scored_tag_name(tag: &str) -> bool {
-    tag.eq_ignore_ascii_case("a")
-        || tag.eq_ignore_ascii_case("div")
-        || tag.eq_ignore_ascii_case("table")
-        || tag.eq_ignore_ascii_case("ul")
-        || tag.eq_ignore_ascii_case("ol")
-        || tag.eq_ignore_ascii_case("span")
-        || tag.eq_ignore_ascii_case("size")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +131,21 @@ mod tests {
         assert_eq!(
             ScoredConstruct::Div.match_opener_at(src, 3),
             Some((true, 11))
+        );
+    }
+}
+
+#[cfg(test)]
+mod targeted_scored_tests {
+    use super::*;
+
+    #[test]
+    fn scored_construct_size_tag_and_non_bracket_opener() {
+        assert_eq!(ScoredConstruct::Size.tag_name(), "size");
+        assert_eq!(ScoredConstruct::Size.match_opener_at("x", 0), None);
+        assert_eq!(
+            ScoredConstruct::Size.match_opener_at("[[size]]", 0),
+            Some((false, 8))
         );
     }
 }

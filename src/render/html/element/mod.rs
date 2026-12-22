@@ -1100,4 +1100,53 @@ mod targeted_element_tests {
         };
         let _ = HtmlRender.render(&tree, &page_info, &settings);
     }
+
+    #[test]
+    fn bibliography_residual_crossings_with_non_paragraph_following_elements() {
+        use crate::tree::{
+            AttributeMap, Bibliography, BibliographyList, ListType, Table, TableType,
+        };
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut table_bibliography = Bibliography::new();
+        table_bibliography.add_residual(Element::Table(Table {
+            table_type: TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        }));
+        let mut list_bibliography = Bibliography::new();
+        list_bibliography.add_residual(Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+            items: Vec::new(),
+        });
+        let mut bibliographies = BibliographyList::new();
+        bibliographies.push(table_bibliography);
+        bibliographies.push(list_bibliography);
+        let tree = SyntaxTree {
+            elements: vec![
+                Element::BibliographyBlock {
+                    index: 0,
+                    title: None,
+                    hide: false,
+                },
+                Element::Text(cow!("after table")),
+                Element::BibliographyBlock {
+                    index: 1,
+                    title: None,
+                    hide: false,
+                },
+                Element::Text(cow!("after list")),
+            ],
+            bibliographies,
+            ..SyntaxTree::default()
+        };
+        let output = HtmlRender.render(&tree, &page_info, &settings);
+        assert!(output.body.contains("after table"), "{}", output.body);
+        assert!(output.body.contains("after list"), "{}", output.body);
+    }
 }

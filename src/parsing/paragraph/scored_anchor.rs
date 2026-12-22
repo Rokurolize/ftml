@@ -2574,4 +2574,1015 @@ mod tests {
             None,
         ));
     }
+
+    fn container(
+        ctype: ContainerType,
+        elements: Vec<Element<'static>>,
+    ) -> Element<'static> {
+        Element::Container(Container::new(ctype, elements, AttributeMap::new()))
+    }
+
+    fn scored_open() -> Element<'static> {
+        let mut attrs = AttributeMap::new();
+        attrs.insert_raw(
+            cow!(crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE),
+            cow!(""),
+        );
+        Element::Partial(PartialElement::InlineAnchorOpen(attrs, None))
+    }
+
+    fn unscored_open() -> Element<'static> {
+        Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None))
+    }
+
+    fn span_open(scored: bool) -> Element<'static> {
+        let mut attrs = AttributeMap::new();
+        if scored {
+            attrs.insert_raw(cow!("data-ftml-score-span"), cow!(""));
+        }
+        Element::Partial(PartialElement::InlineSpanOpen(
+            attrs,
+            cow!("[[span_]]"),
+            false,
+        ))
+    }
+
+    fn deflist_item(
+        key: &'static str,
+        value_elements: Vec<Element<'static>>,
+    ) -> crate::tree::DefinitionListItem<'static> {
+        crate::tree::DefinitionListItem {
+            key_string: cow!(key),
+            key_elements: vec![text!(key)],
+            value_elements,
+        }
+    }
+
+    fn native_list(ltype: ListType, items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    fn list_item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            elements,
+            attributes: AttributeMap::new(),
+        }
+    }
+
+    fn table_with_anchor(table_type: crate::tree::TableType) -> Element<'static> {
+        Element::Table(crate::tree::Table {
+            table_type,
+            attributes: AttributeMap::new(),
+            rows: vec![crate::tree::TableRow {
+                attributes: AttributeMap::new(),
+                cells: vec![crate::tree::TableCell {
+                    header: false,
+                    column_span: std::num::NonZeroU32::new(1).unwrap(),
+                    align: None,
+                    attributes: AttributeMap::new(),
+                    elements: vec![Element::Anchor {
+                        elements: Vec::new(),
+                        attributes: AttributeMap::new(),
+                        target: None,
+                    }],
+                }],
+            }],
+        })
+    }
+
+    fn tab(
+        label: &'static str,
+        elements: Vec<Element<'static>>,
+    ) -> crate::tree::Tab<'static> {
+        crate::tree::Tab {
+            label: cow!(label),
+            elements,
+            wikidot_label_spans: Vec::new(),
+            wikidot_row_cut: None,
+        }
+    }
+
+    #[test]
+    fn unsplit_and_distant_anchor_lowering_trims_and_strips_markers() {
+        let mut distant_attrs = AttributeMap::new();
+        distant_attrs.insert_raw(cow!("data-ftml-distant-scored-close"), cow!(""));
+        let distant_open =
+            Element::Partial(PartialElement::InlineAnchorOpen(distant_attrs, None));
+        let mut elements = vec![paragraph(vec![
+            unscored_open(),
+            text!("word "),
+            distant_open,
+        ])];
+        lower_wikidot_unsplit_and_distant_scored_anchors(&mut elements);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(c)
+                if c.elements().iter().any(|e| matches!(e, Element::Text(t) if t == "word"))
+                    && c.elements().iter().any(is_anchor_close)
+        ));
+
+        let mut attrs = AttributeMap::new();
+        attrs.insert_raw(cow!("data-ftml-unsplit-scored-anchor"), cow!(""));
+        attrs.insert_raw(
+            cow!(crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE),
+            cow!(""),
+        );
+        let open = Element::Partial(PartialElement::InlineAnchorOpen(attrs, None));
+        let mut elements = vec![paragraph(vec![open])];
+        lower_wikidot_unsplit_and_distant_scored_anchors(&mut elements);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(c)
+                if c.elements().first().is_some_and(|e| matches!(
+                    e,
+                    Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))
+                        if attrs.get().is_empty()
+                ))
+        ));
+    }
+
+    #[test]
+    fn split_scored_anchor_helpers_cover_early_returns_and_markers() {
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let tokenization = crate::tokenize("abc");
+        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken {
+            token: Token::LineBreak,
+            slice: "b",
+            span: 1..2,
+        }]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        let mut stack = ParagraphStack::new_wikidot();
+        maybe_push_wikidot_split_scored_anchor_list_break(&parser, &mut stack, 10);
+        assert!(stack.current_empty());
+
+        assert!(!wikidot_list_ends_with_split_scored_anchor_tail(
+            "before[[/a]]tail\n[[/a]]"
+        ));
+        assert!(!ends_with_wikidot_scored_anchor(&[
+            text!("x"),
+            anchor_close(),
+        ]));
+
+        let _ = span_open(false);
+        let mut elements = vec![Element::LineBreak, span_open(true)];
+        strip_wikidot_scored_inline_markers(&mut elements);
+        assert!(matches!(
+            elements.as_slice(),
+            [Element::Partial(PartialElement::InlineSpanOpen(attrs, _, _))]
+                if !attrs.get().contains_key("data-ftml-score-span")
+        ));
+
+        let mut elements = vec![text!("\na\n"), text!("b")];
+        trim_wikidot_scored_div_anchor_newlines(&mut elements);
+        assert_eq!(elements, vec![text!("a"), text!("b")]);
+
+        let unwrapped = unwrap_single_paragraph(vec![paragraph(vec![text!("inner")])]);
+        assert_eq!(unwrapped, vec![text!("inner")]);
+    }
+
+    #[test]
+    fn align_literal_tags_cover_all_alignments() {
+        assert_eq!(
+            align_literal_tags(crate::tree::Alignment::Center),
+            ("[[=]]", "[[/=]]")
+        );
+        assert_eq!(
+            align_literal_tags(crate::tree::Alignment::Right),
+            ("[[>]]", "[[/>]]")
+        );
+        assert_eq!(
+            align_literal_tags(crate::tree::Alignment::Left),
+            ("[[<]]", "[[/<]]")
+        );
+        assert_eq!(
+            align_literal_tags(crate::tree::Alignment::Justify),
+            ("[[==]]", "[[/==]]")
+        );
+    }
+
+    #[test]
+    fn inspect_trailing_open_anchor_and_close_helpers() {
+        let mut literal_attrs = AttributeMap::new();
+        literal_attrs.insert_raw(cow!("data-ftml-literal-nested-anchor"), cow!(""));
+        let literal_open =
+            Element::Partial(PartialElement::InlineAnchorOpen(literal_attrs, None));
+        assert!(inspect_trailing_open_anchor(&[literal_open, text!("x")]).is_none());
+        assert!(inspect_trailing_open_anchor(&[unscored_open(), text!("x")]).is_some());
+        assert!(
+            para_anchor_close_before_continuation(&[
+                text!("a"),
+                anchor_close(),
+                anchor_close(),
+                Element::LineBreak,
+                text!("b"),
+            ])
+            .is_none()
+        );
+        assert!(!elements_contain_anchor(&[text!("x")]));
+    }
+
+    #[test]
+    fn blockquote_joins_flattens_div_and_definition_lists() {
+        let mut elements = vec![container(
+            ContainerType::Blockquote,
+            vec![container(
+                ContainerType::Div,
+                vec![text!("pre"), scored_open(), paragraph(vec![text!("p")])],
+            )],
+        )];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, false);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(bq)
+                if matches!(
+                    bq.elements(),
+                    [Element::Container(div)] if div.ctype() == ContainerType::Div
+                        && matches!(
+                            div.elements(),
+                            [Element::Container(p)] if p.ctype() == ContainerType::Paragraph
+                                && p.elements().iter().any(|e| matches!(e, Element::Text(t) if t == "p"))
+                        )
+                )
+        ));
+
+        let mut elements = vec![
+            Element::DefinitionList(vec![deflist_item("k", vec![text!("v")])]),
+            scored_open(),
+            text!("x"),
+            anchor_close(),
+            Element::LineBreak,
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(matches!(
+            &elements[0],
+            Element::DefinitionList(items)
+                if items[0].value_elements.len() == 4
+        ));
+
+        let mut elements = vec![
+            Element::DefinitionList(vec![deflist_item(
+                "k",
+                vec![scored_open(), text!("v"), anchor_close()],
+            )]),
+            paragraph(vec![text!("cont")]),
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(matches!(
+            &elements[0],
+            Element::DefinitionList(items)
+                if items[0].value_elements.iter().any(|e| matches!(e, Element::Text(t) if t == "cont"))
+        ));
+    }
+
+    #[test]
+    fn blockquote_joins_merges_native_lists_and_paragraphs() {
+        let mut elements = vec![
+            native_list(ListType::Bullet, vec![list_item(vec![text!("a")])]),
+            scored_open(),
+            text!("x"),
+            anchor_close(),
+            Element::LineBreak,
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(matches!(
+            &elements[0],
+            Element::List { items, .. }
+                if matches!(items.last(), Some(ListItem::Elements { elements, .. }) if elements.len() == 4)
+        ));
+
+        let mut elements = vec![
+            native_list(
+                ListType::Bullet,
+                vec![list_item(vec![scored_open(), text!("a"), anchor_close()])],
+            ),
+            paragraph(vec![text!("cont")]),
+            native_list(ListType::Bullet, vec![list_item(vec![text!("b")])]),
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(matches!(
+            &elements[0],
+            Element::List { items, .. } if items.len() == 2
+        ));
+    }
+
+    #[test]
+    fn blockquote_joins_note_literal_collapses_all_followers() {
+        let note = || {
+            container(
+                ContainerType::Note,
+                vec![scored_open(), text!("inner"), anchor_close()],
+            )
+        };
+        let mut elements = vec![
+            note(),
+            Element::LineBreak,
+            text!("tail"),
+            Element::HorizontalRule,
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(p)
+                if p.ctype() == ContainerType::Paragraph
+                    && p.elements().iter().any(|e| matches!(e, Element::Text(t) if t == "[[note]]"))
+        ));
+
+        let mut elements = vec![note(), paragraph(vec![text!("p")])];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(p)
+                if p.ctype() == ContainerType::Paragraph
+                    && p.elements().iter().any(|e| matches!(e, Element::Text(t) if t == "p"))
+        ));
+
+        let mut elements = vec![note(), text!("tail"), Element::HorizontalRule];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(p)
+                if p.ctype() == ContainerType::Paragraph
+                    && p.elements().iter().any(|e| matches!(e, Element::Text(t) if t == "tail"))
+        ));
+    }
+
+    #[test]
+    fn blockquote_joins_literalizes_div_align_and_scored_div() {
+        let mut attrs = AttributeMap::new();
+        attrs.insert_raw(cow!("class"), cow!("x"));
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Div,
+            vec![scored_open(), text!("inner"), anchor_close()],
+            attrs,
+        ))];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(matches!(&elements[0], Element::Container(_)));
+
+        let mut elements = vec![container(
+            ContainerType::Align(crate::tree::Alignment::Center),
+            vec![scored_open(), text!("x"), anchor_close()],
+        )];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(matches!(&elements[0], Element::Text(t) if t == "[[=]]"));
+
+        let mut attrs = AttributeMap::new();
+        attrs.insert_raw(cow!(crate::tree::WIKIDOT_SCORED_DIV_MARKER), cow!(""));
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Div,
+            vec![scored_open(), text!("\na\n"), anchor_close()],
+            attrs,
+        ))];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(
+            elements
+                .iter()
+                .any(|e| matches!(e, Element::Text(t) if t == "a"))
+        );
+    }
+
+    #[test]
+    fn blockquote_joins_dissolves_advanced_table_and_prefixes() {
+        let mut elements = vec![
+            text!("pre"),
+            scored_open(),
+            text!("x"),
+            anchor_close(),
+            Element::LineBreak,
+            table_with_anchor(crate::tree::TableType::Advanced),
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(p) if p.ctype() == ContainerType::Paragraph
+        ));
+
+        let mut elements = vec![
+            scored_open(),
+            anchor_close(),
+            container(
+                ContainerType::Align(crate::tree::Alignment::Center),
+                vec![text!("x")],
+            ),
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(
+            elements
+                .iter()
+                .any(|e| matches!(e, Element::Text(t) if t == "[[/=]]"))
+        );
+
+        let mut elements = vec![
+            text!("pre"),
+            scored_open(),
+            anchor_close(),
+            Element::LineBreak,
+            container(
+                ContainerType::Align(crate::tree::Alignment::Center),
+                vec![text!("x")],
+            ),
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(p) if p.ctype() == ContainerType::Paragraph
+        ));
+    }
+
+    #[test]
+    fn blockquote_joins_dissolves_tabview_list_and_deflist_tails() {
+        let mut elements = vec![
+            scored_open(),
+            anchor_close(),
+            Element::TabView(vec![
+                crate::tree::TabViewItem::Tab(tab(
+                    "one",
+                    vec![paragraph(vec![text!("a")])],
+                )),
+                crate::tree::TabViewItem::Remote(tab("two", vec![text!("b")])),
+                crate::tree::TabViewItem::Content(vec![text!("c")]),
+            ]),
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(
+            elements
+                .iter()
+                .any(|e| matches!(e, Element::Text(t) if t == "[[tabview]]"))
+        );
+        assert!(
+            elements
+                .iter()
+                .any(|e| matches!(e, Element::Text(t) if t == "[[/tabview]]"))
+        );
+
+        let mut elements = vec![
+            scored_open(),
+            anchor_close(),
+            native_list(
+                ListType::Bullet,
+                vec![list_item(vec![text!("a")]), list_item(vec![text!("b")])],
+            ),
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(
+            elements
+                .iter()
+                .any(|e| matches!(e, Element::Text(t) if t == "* "))
+        );
+
+        let mut elements = vec![
+            scored_open(),
+            anchor_close(),
+            native_list(ListType::Numbered, vec![list_item(vec![text!("a")])]),
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(
+            elements
+                .iter()
+                .any(|e| matches!(e, Element::Text(t) if t == "# "))
+        );
+
+        let mut elements = vec![
+            scored_open(),
+            anchor_close(),
+            Element::DefinitionList(vec![
+                deflist_item("k1", vec![text!("v1")]),
+                deflist_item("k2", vec![text!("v2")]),
+            ]),
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(
+            elements
+                .iter()
+                .any(|e| matches!(e, Element::Text(t) if t == " : "))
+        );
+    }
+
+    #[test]
+    fn table_scored_inline_swallow_hoists_from_blockquote_and_drains_tail() {
+        let mut inner = vec![
+            table_with_anchor(crate::tree::TableType::Simple),
+            scored_open(),
+            anchor_close(),
+            container(ContainerType::Blockquote, vec![text!("bq")]),
+            text!("after"),
+        ];
+        let mut elements = vec![container(ContainerType::Blockquote, inner.clone())];
+        let hoisted = lower_wikidot_table_scored_inline_swallow(&mut elements, false);
+        assert!(hoisted.is_empty());
+        assert!(
+            elements
+                .iter()
+                .any(|e| matches!(e, Element::Text(t) if t == "after"))
+        );
+
+        inner = vec![
+            table_with_anchor(crate::tree::TableType::Simple),
+            scored_open(),
+            anchor_close(),
+            text!("tail"),
+        ];
+        let mut elements = vec![container(ContainerType::Blockquote, inner)];
+        let hoisted = lower_wikidot_table_scored_inline_swallow(&mut elements, false);
+        assert!(hoisted.is_empty());
+        assert!(matches!(
+            &elements[0],
+            Element::Container(bq) if bq.elements().len() == 1
+        ));
+    }
+
+    #[test]
+    fn deflist_div_breaks_split_scored_and_unscored_values() {
+        let mut attrs = AttributeMap::new();
+        attrs.insert_raw(cow!(crate::tree::WIKIDOT_SCORED_DIV_MARKER), cow!(""));
+        let scored_div = || {
+            Element::Container(Container::new(
+                ContainerType::Div,
+                vec![text!("a"), Element::LineBreak, text!("b")],
+                attrs.clone(),
+            ))
+        };
+        let mut elements = vec![Element::DefinitionList(vec![
+            deflist_item("k1", vec![scored_div()]),
+            deflist_item("k2", vec![text!("v")]),
+        ])];
+        lower_wikidot_deflist_div_breaks(&mut elements);
+        assert!(elements.len() >= 2);
+
+        let mut elements = vec![
+            Element::DefinitionList(vec![deflist_item("k", vec![scored_div()])]),
+            paragraph(vec![text!("next")]),
+        ];
+        lower_wikidot_deflist_div_breaks(&mut elements);
+        assert!(
+            elements
+                .iter()
+                .any(|e| matches!(e, Element::Text(t) if t == "next"))
+        );
+
+        let unscored_div = Element::Container(Container::new(
+            ContainerType::Div,
+            vec![paragraph(vec![text!("p")])],
+            AttributeMap::new(),
+        ));
+        let mut elements = vec![
+            Element::DefinitionList(vec![deflist_item("k", vec![unscored_div])]),
+            paragraph(vec![text!("next")]),
+        ];
+        lower_wikidot_deflist_div_breaks(&mut elements);
+        assert!(
+            elements
+                .iter()
+                .any(|e| matches!(e, Element::Text(t) if t == "next"))
+        );
+    }
+
+    #[test]
+    fn merge_scored_anchor_html_paragraphs_extends_first() {
+        let mut elements = vec![
+            paragraph(vec![scored_open(), text!("a"), anchor_close()]),
+            paragraph(vec![
+                Element::Html {
+                    contents: cow!("<b>"),
+                    attributes: AttributeMap::new(),
+                },
+                text!("b"),
+            ]),
+        ];
+        merge_wikidot_scored_anchor_html_paragraphs(&mut elements);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(p)
+                if p.elements().iter().any(|e| matches!(e, Element::Html { .. }))
+        ));
+        assert_eq!(elements.len(), 1);
+    }
+
+    #[test]
+    fn anchor_table_and_tail_fixes_lower_outer_and_drop_closes() {
+        let mut elements = vec![
+            paragraph(vec![unscored_open()]),
+            table_with_anchor(crate::tree::TableType::Advanced),
+            unscored_open(),
+            text!("x"),
+            Element::LineBreak,
+            Element::DefinitionList(Vec::new()),
+            unscored_open(),
+        ];
+        lower_wikidot_anchor_table_and_tail_fixes(&mut elements);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(p)
+                if matches!(p.elements(), [Element::Anchor { .. }])
+        ));
+        assert!(matches!(
+            elements.last(),
+            Some(Element::Partial(PartialElement::InlineAnchorOpen(..)))
+        ));
+
+        let mut elements = vec![
+            unscored_open(),
+            table_with_anchor(crate::tree::TableType::Advanced),
+            unscored_open(),
+            text!("x"),
+            Element::LineBreak,
+            Element::DefinitionList(Vec::new()),
+            paragraph(vec![unscored_open()]),
+        ];
+        lower_wikidot_anchor_table_and_tail_fixes(&mut elements);
+        assert!(matches!(elements[0], Element::Anchor { .. }));
+    }
+
+    #[test]
+    fn anchor_table_tail_fixes_lower_scored_anchor_holder_paragraphs() {
+        let mut elements = vec![
+            paragraph(vec![scored_open()]),
+            table_with_anchor(crate::tree::TableType::Advanced),
+            paragraph(vec![text!("tail"), anchor_close()]),
+        ];
+        lower_wikidot_anchor_table_and_tail_fixes(&mut elements);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(p)
+                if matches!(p.elements(), [Element::Anchor { .. }])
+        ));
+        assert!(matches!(
+            &elements[2],
+            Element::Container(p)
+                if p.elements().iter().all(|e| !is_anchor_close(e))
+        ));
+    }
+
+    #[test]
+    fn unscored_outer_bq_inner_scored_lowers_case_a_and_b() {
+        assert!(!lower_wikidot_unscored_outer_bq_inner_scored(
+            &mut [Element::LineBreak, Element::LineBreak],
+            &AttributeMap::new(),
+            None,
+        ));
+
+        let mut pair = vec![
+            paragraph(vec![text!("outer")]),
+            container(
+                ContainerType::Blockquote,
+                vec![
+                    paragraph(vec![scored_open(), text!("inner"), anchor_close()]),
+                    container(
+                        ContainerType::Blockquote,
+                        vec![paragraph(vec![text!("child"), anchor_close()])],
+                    ),
+                ],
+            ),
+        ];
+        assert!(lower_wikidot_unscored_outer_bq_inner_scored(
+            &mut pair,
+            &AttributeMap::new(),
+            None,
+        ));
+        assert!(matches!(
+            &pair[1],
+            Element::Container(bq) if bq.elements().len() == 4
+        ));
+
+        let mut short_pair = vec![
+            paragraph(vec![text!("p")]),
+            container(
+                ContainerType::Blockquote,
+                vec![scored_open(), anchor_close(), anchor_close()],
+            ),
+        ];
+        assert!(!lower_wikidot_unscored_outer_bq_inner_scored(
+            &mut short_pair,
+            &AttributeMap::new(),
+            None,
+        ));
+
+        let mut pair = vec![
+            paragraph(vec![text!("p")]),
+            container(
+                ContainerType::Blockquote,
+                vec![scored_open(), anchor_close(), text!("cont"), anchor_close()],
+            ),
+        ];
+        assert!(lower_wikidot_unscored_outer_bq_inner_scored(
+            &mut pair,
+            &AttributeMap::new(),
+            None,
+        ));
+        assert!(matches!(
+            &pair[1],
+            Element::Container(bq) if bq.elements().len() == 5
+        ));
+    }
+
+    #[test]
+    fn cross_blockquote_anchors_lowers_leading_runs_and_paragraphs() {
+        let mut elements = vec![
+            scored_open(),
+            text!("lead"),
+            container(
+                ContainerType::Blockquote,
+                vec![paragraph(vec![
+                    text!("a"),
+                    anchor_close(),
+                    Element::LineBreak,
+                    text!("b"),
+                ])],
+            ),
+        ];
+        lower_wikidot_cross_blockquote_anchors(&mut elements);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(p)
+                if p.ctype() == ContainerType::Paragraph
+                    && p.elements().iter().any(|e| matches!(e, Element::Anchor { .. }))
+        ));
+        assert!(matches!(
+            &elements[1],
+            Element::Container(bq)
+                if bq.elements().first().is_some_and(|e| matches!(e, Element::Anchor { .. }))
+        ));
+
+        let mut elements = vec![
+            paragraph(vec![scored_open(), text!("pre")]),
+            container(
+                ContainerType::Blockquote,
+                vec![paragraph(vec![text!("inner"), anchor_close()])],
+            ),
+        ];
+        lower_wikidot_cross_blockquote_anchors(&mut elements);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(p)
+                if p.elements().iter().any(|e| matches!(e, Element::Anchor { .. }))
+        ));
+        assert!(matches!(
+            &elements[1],
+            Element::Container(bq)
+                if bq.elements().iter().any(|e| matches!(e, Element::Anchor { .. }))
+        ));
+
+        let mut elements = vec![
+            container(
+                ContainerType::Blockquote,
+                vec![
+                    container(ContainerType::Blockquote, vec![scored_open(), text!("x")]),
+                    paragraph(vec![
+                        text!("a"),
+                        anchor_close(),
+                        Element::LineBreak,
+                        text!("b"),
+                    ]),
+                ],
+            ),
+            text!("tail"),
+            text!("more"),
+            paragraph(vec![text!("stop")]),
+        ];
+        lower_wikidot_cross_blockquote_anchors(&mut elements);
+        assert!(matches!(
+            &elements[1],
+            Element::Container(p)
+                if p.ctype() == ContainerType::Paragraph
+                    && p.elements().len() == 2
+        ));
+    }
+
+    #[test]
+    fn depth_drop_chain_lowering_and_blockquote_tree_cases() {
+        let attrs = AttributeMap::new();
+        let mut chain = vec![container(
+            ContainerType::Blockquote,
+            vec![scored_open(), text!("x")],
+        )];
+        lower_scored_depth_drop_chain(&mut chain, 1, &attrs, None);
+        assert_eq!(chain.len(), 2);
+        assert!(matches!(chain[1], Element::Anchor { .. }));
+
+        let mut elems = vec![
+            container(
+                ContainerType::Blockquote,
+                vec![container(
+                    ContainerType::Blockquote,
+                    vec![scored_open(), text!("x")],
+                )],
+            ),
+            paragraph(vec![text!("mid")]),
+            container(
+                ContainerType::Blockquote,
+                vec![paragraph(vec![
+                    text!("a"),
+                    anchor_close(),
+                    Element::LineBreak,
+                    text!("b"),
+                ])],
+            ),
+        ];
+        assert!(lower_wikidot_blockquote_anchor_tree(&mut elems));
+        assert!(matches!(
+            &elems[1],
+            Element::Container(p)
+                if p.elements().iter().any(|e| matches!(e, Element::Anchor { .. }))
+        ));
+
+        let mut elems = vec![
+            container(
+                ContainerType::Blockquote,
+                vec![container(
+                    ContainerType::Blockquote,
+                    vec![scored_open(), text!("x")],
+                )],
+            ),
+            paragraph(vec![
+                text!("a"),
+                anchor_close(),
+                Element::LineBreak,
+                text!("b"),
+            ]),
+        ];
+        assert!(lower_wikidot_blockquote_anchor_tree(&mut elems));
+        assert_eq!(elems.len(), 2);
+    }
+
+    #[test]
+    fn blockquote_anchor_tree_unscored_and_step_up_cases() {
+        let mut elems = vec![
+            container(
+                ContainerType::Blockquote,
+                vec![paragraph(vec![
+                    unscored_open(),
+                    text!("x"),
+                    Element::LineBreak,
+                ])],
+            ),
+            paragraph(vec![
+                text!("a"),
+                anchor_close(),
+                Element::LineBreak,
+                text!("b"),
+            ]),
+        ];
+        assert!(!lower_wikidot_blockquote_anchor_tree(&mut elems));
+        assert!(matches!(
+            &elems[1],
+            Element::Container(p)
+                if p.elements().first().is_some_and(|e| matches!(e, Element::Anchor { .. }))
+        ));
+
+        let mut elems = vec![
+            scored_open(),
+            text!("lead"),
+            container(
+                ContainerType::Blockquote,
+                vec![paragraph(vec![
+                    text!("a"),
+                    anchor_close(),
+                    Element::LineBreak,
+                    text!("b"),
+                ])],
+            ),
+        ];
+        assert!(!lower_wikidot_blockquote_anchor_tree(&mut elems));
+        assert!(matches!(
+            &elems[1],
+            Element::Container(bq)
+                if matches!(
+                    bq.elements(),
+                    [Element::Container(p)]
+                        if !p.elements().iter().any(|e| is_anchor_close(e))
+                )
+        ));
+
+        let mut elems = vec![
+            unscored_open(),
+            anchor_close(),
+            scored_open(),
+            text!("x"),
+            container(
+                ContainerType::Blockquote,
+                vec![paragraph(vec![text!("x3"), anchor_close()])],
+            ),
+        ];
+        assert!(!lower_wikidot_blockquote_anchor_tree(&mut elems));
+        assert!(matches!(
+            &elems[2],
+            Element::Container(bq)
+                if bq.elements().iter().any(|e| matches!(e, Element::Text(t) if t == "x3"))
+        ));
+    }
+
+    #[test]
+    fn blockquote_anchor_tree_second_and_sixth_anchor_cases() {
+        let mut elems = vec![
+            container(
+                ContainerType::Blockquote,
+                vec![unscored_open(), anchor_close(), scored_open(), text!("x")],
+            ),
+            paragraph(vec![text!("x3"), anchor_close()]),
+        ];
+        assert!(!lower_wikidot_blockquote_anchor_tree(&mut elems));
+        assert!(matches!(elems.last(), Some(Element::Anchor { .. })));
+
+        let mut elems = vec![
+            paragraph(vec![
+                unscored_open(),
+                anchor_close(),
+                scored_open(),
+                text!("x"),
+            ]),
+            container(
+                ContainerType::Blockquote,
+                vec![paragraph(vec![text!("x3"), anchor_close()])],
+            ),
+        ];
+        assert!(!lower_wikidot_blockquote_anchor_tree(&mut elems));
+        assert!(matches!(
+            &elems[1],
+            Element::Container(bq)
+                if bq.elements().iter().any(|e| matches!(e, Element::Anchor { .. }))
+        ));
+    }
+
+    #[test]
+    fn crossed_numbered_quote_rejects_sublist_and_alias_helpers_cover_early_returns() {
+        let quote = container(
+            ContainerType::Blockquote,
+            vec![Element::List {
+                ltype: ListType::Numbered,
+                attributes: AttributeMap::new(),
+                items: vec![ListItem::SubList {
+                    element: Box::new(text!("x")),
+                }],
+                wikidot_explicit_block: false,
+                wikidot_unclosed: false,
+                wikidot_marker_head_spawn: false,
+            }],
+        );
+        assert!(!wikidot_crossed_numbered_quote(&quote));
+
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikijump,
+        );
+        let tokenization = crate::tokenize("\n");
+        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken {
+            token: Token::LineBreak,
+            slice: "\n",
+            span: 0..1,
+        }]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(wikidot_scored_alias_open_joins_previous_line(&parser).is_none());
+
+        let legacy = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let tokenization = crate::tokenize("[[a_");
+        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken {
+            token: Token::LeftBlock,
+            slice: "[[a_",
+            span: 0..4,
+        }]);
+        let parser = Parser::new(&custom, &page_info, &legacy);
+        assert!(wikidot_scored_alias_open_in_run(&parser, true).is_none());
+
+        let tokenization = crate::tokenize("abc");
+        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken {
+            token: Token::Other,
+            slice: "",
+            span: 0..0,
+        }]);
+        let parser = Parser::new(&custom, &page_info, &legacy);
+        assert!(wikidot_scored_close_joins_late_line(&parser).is_none());
+    }
+
+    #[test]
+    fn table_scored_inline_swallow_hoists_top_level_anchor_tail() {
+        let mut elements = vec![
+            table_with_anchor(crate::tree::TableType::Simple),
+            Element::Anchor {
+                elements: vec![text!("a"), Element::LineBreak, text!("tail")],
+                attributes: AttributeMap::new(),
+                target: None,
+            },
+        ];
+        let hoisted = lower_wikidot_table_scored_inline_swallow(&mut elements, false);
+        assert!(hoisted.is_empty());
+        assert!(
+            elements
+                .iter()
+                .any(|e| matches!(e, Element::Text(t) if t == "tail"))
+        );
+    }
 }

@@ -405,3 +405,95 @@ pub(super) fn mark_retained_empty_list_items<'t>(
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_marker_tests {
+    use super::*;
+
+    fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: crate::tree::ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    #[test]
+    fn clear_stop_marker_ignores_non_scope_elements() {
+        let mut plain = Element::Text(cow!("plain"));
+        clear_stop_marker(&mut plain);
+        assert_eq!(plain, Element::Text(cow!("plain")));
+
+        let mut attributes = AttributeMap::new();
+        attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
+        let mut container = Element::Container(Container::new(
+            ContainerType::Span,
+            Vec::new(),
+            attributes.clone(),
+        ));
+        clear_stop_marker(&mut container);
+        let container = test_container(&container).unwrap();
+        assert!(
+            !container
+                .attributes()
+                .get()
+                .contains_key(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER)
+        );
+
+        let mut color = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: Vec::new(),
+            attributes,
+        };
+        clear_stop_marker(&mut color);
+        let attributes = test_color_attributes(&color).unwrap();
+        assert!(
+            !attributes
+                .get()
+                .contains_key(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER)
+        );
+    }
+
+    #[test]
+    fn strip_control_only_markers_skips_non_list_sublist_elements() {
+        let mut items = vec![
+            ListItem::SubList {
+                element: Box::new(Element::Text(cow!("plain"))),
+            },
+            ListItem::SubList {
+                element: Box::new(list(vec![ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![Element::Text(cow!("item"))],
+                }])),
+            },
+        ];
+        strip_control_only_list_item_markers(&mut items);
+    }
+
+    #[test]
+    fn mark_retained_empty_items_skips_non_list_sublist_elements() {
+        let mut items = vec![
+            ListItem::SubList {
+                element: Box::new(Element::Text(cow!("plain"))),
+            },
+            ListItem::SubList {
+                element: Box::new(list(vec![ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![Element::Text(cow!("item"))],
+                }])),
+            },
+            ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![Element::Text(cow!("retained"))],
+            },
+        ];
+        let mut flags = [false, true].into_iter();
+        mark_retained_empty_list_items(&mut items, &mut flags);
+        let elements = test_item_elements(&items[2]).unwrap();
+        assert!(elements.is_empty());
+    }
+}

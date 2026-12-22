@@ -355,3 +355,98 @@ impl RelativeTimeNumeric {
 fn formatter_preferences(locale: &Locale) -> DateTimeFormatterPreferences {
     locale.clone().into()
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use log::{Level, LevelFilter, Log, Metadata, Record};
+    use std::sync::Once;
+
+    struct TraceLogger;
+
+    impl log::Log for TraceLogger {
+        fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+            metadata.level() <= Level::Trace
+        }
+
+        fn log(&self, record: &Record<'_>) {
+            let _ = record.args().to_string();
+        }
+
+        fn flush(&self) {}
+    }
+
+    static LOGGER: TraceLogger = TraceLogger;
+    static INIT_LOGGER: Once = Once::new();
+
+    fn enable_trace_logging() {
+        INIT_LOGGER.call_once(|| {
+            let _ = log::set_logger(&LOGGER);
+            log::set_max_level(LevelFilter::Trace);
+        });
+    }
+
+    #[test]
+    fn invalid_locale_falls_back_and_logs() {
+        enable_trace_logging();
+        let record = Record::builder()
+            .args(format_args!("probe"))
+            .level(Level::Trace)
+            .target("targeted")
+            .build();
+        assert!(LOGGER.enabled(record.metadata()));
+        LOGGER.log(&record);
+        let locale = locale_from_language("not a locale @@@");
+        assert_eq!(locale, Locale::try_from_str("en").unwrap());
+        LOGGER.flush();
+        let error = super::super::date_format_error_fallback(
+            &io::Error::other("first"),
+            &io::Error::other("fallback"),
+        );
+        assert_eq!(error, "<ERROR>");
+    }
+
+    #[test]
+    fn cached_formatter_errors_and_cache_eviction_are_covered() {
+        fn ok_zero(_: &u8) -> io::Result<u8> {
+            Ok(0u8)
+        }
+        assert_eq!(ok_zero(&0).unwrap(), 0);
+        let cache = RefCell::new(HashMap::<u8, Cached<u8>>::new());
+        let error: io::Error = with_cached(
+            &cache,
+            1,
+            || Err::<u8, &str>("synthetic formatter failure"),
+            ok_zero,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("synthetic formatter failure"));
+
+        let cache = RefCell::new(HashMap::<u8, Cached<u8>>::new());
+        for key in 0..MAX_ICU_CACHE_ENTRIES as u8 {
+            let formatted: io::Result<u8> = with_cached(
+                &cache,
+                key,
+                || Ok::<u8, &str>(key),
+                |value: &u8| -> io::Result<u8> { Ok(*value) },
+            );
+            assert_eq!(formatted.unwrap(), key);
+        }
+        let formatted: io::Result<u8> = with_cached(
+            &cache,
+            200,
+            || Ok::<u8, &str>(200),
+            |value: &u8| -> io::Result<u8> { Ok(*value) },
+        );
+        assert_eq!(formatted.unwrap(), 200);
+        assert_eq!(cache.borrow().len(), 1);
+
+        let mut map = HashMap::new();
+        for key in 0..MAX_ICU_CACHE_ENTRIES as u8 {
+            insert_bounded(&mut map, key, key);
+        }
+        insert_bounded(&mut map, 200, 200);
+        assert_eq!(map.len(), 1);
+        assert_eq!(map.get(&200), Some(&200));
+    }
+}

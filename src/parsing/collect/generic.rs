@@ -446,3 +446,150 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::parsing::rule::impls::{RULE_BOLD, RULE_TEXT};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn wikidot_parser<'r, 't>(
+        tokenization: &'r crate::tokenizer::Tokenization<'t>,
+        page_info: &'r PageInfo<'t>,
+        settings: &'r WikitextSettings,
+        steps: usize,
+    ) -> Parser<'r, 't> {
+        let mut parser = Parser::new(tokenization, page_info, settings);
+        for _ in 0..steps {
+            parser.step().expect("test token step should succeed");
+        }
+        parser
+    }
+
+    #[test]
+    fn simple_table_inline_closer_follows_edges_and_comments() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokens = crate::tokenize("");
+        let ended = wikidot_parser(&tokens, &page_info, &settings, 1);
+        assert_eq!(ended.current().token, Token::InputEnd);
+        assert!(!simple_table_inline_closer_follows(&ended, Token::Bold));
+
+        let tokens = crate::tokenize("x[!--a\nb--]y");
+        let parser = wikidot_parser(&tokens, &page_info, &settings, 1);
+        assert!(!simple_table_inline_closer_follows(&parser, Token::Bold));
+
+        let tokens = crate::tokenize("@<x>@y");
+        let parser = wikidot_parser(&tokens, &page_info, &settings, 0);
+        assert!(!simple_table_inline_closer_follows(&parser, Token::Bold));
+
+        let tokens = crate::tokenize("@<x>@y");
+        let parser = wikidot_parser(&tokens, &page_info, &settings, 1);
+        assert!(!simple_table_inline_closer_follows(&parser, Token::Bold));
+    }
+
+    #[test]
+    fn simple_table_split_closer_follows_comments_and_raw_runs() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokens = crate::tokenize("");
+        let ended = wikidot_parser(&tokens, &page_info, &settings, 1);
+        assert!(!simple_table_split_closer_follows(
+            &ended,
+            SplitDelimiter::Bold
+        ));
+
+        let tokens = crate::tokenize("x*[!--c--]*");
+        let parser = wikidot_parser(&tokens, &page_info, &settings, 1);
+        assert!(simple_table_split_closer_follows(
+            &parser,
+            SplitDelimiter::Bold
+        ));
+
+        let tokens = crate::tokenize("x[!--a\nb--]y");
+        let parser = wikidot_parser(&tokens, &page_info, &settings, 1);
+        assert!(!simple_table_split_closer_follows(
+            &parser,
+            SplitDelimiter::Bold
+        ));
+
+        let tokens = crate::tokenize("x@@*[!--c--]*");
+        let parser = wikidot_parser(&tokens, &page_info, &settings, 1);
+        let _ = simple_table_split_closer_follows(&parser, SplitDelimiter::Bold);
+
+        let tokens = crate::tokenize("x@<a>@*[!--c--]*");
+        let parser = wikidot_parser(&tokens, &page_info, &settings, 1);
+        let _ = simple_table_split_closer_follows(&parser, SplitDelimiter::Bold);
+    }
+
+    #[test]
+    fn simple_table_inline_closer_follows_marks_crossed_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokens = crate::tokenize("||*[!--c--]**");
+        let mut parser = wikidot_parser(&tokens, &page_info, &settings, 1);
+        parser.set_in_wikidot_simple_table_cell(true);
+        assert_eq!(parser.current().token, Token::TableColumn);
+        let process =
+            |_: &mut Parser<'_, '_>| Ok(ParseSuccess::new((), Vec::new(), true));
+        let _ = process(&mut parser);
+        let success = collect(&mut parser, RULE_BOLD, &[], &[], None, process)
+            .expect("crossed bold closer should terminate collection");
+        assert_eq!(success.item.token, Token::TableColumn);
+        assert_eq!(
+            parser.take_wikidot_simple_table_crossed_closers(),
+            Parser::wikidot_simple_table_closer_bit(Token::Bold)
+        );
+    }
+
+    #[test]
+    fn collect_marks_simple_table_crossed_split_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokens = crate::tokenize("||*[!--c--]*");
+        let mut parser = wikidot_parser(&tokens, &page_info, &settings, 1);
+        parser.set_in_wikidot_simple_table_cell(true);
+        let process =
+            |_: &mut Parser<'_, '_>| Ok(ParseSuccess::new((), Vec::new(), true));
+        let _ = process(&mut parser);
+        let success = collect(&mut parser, RULE_BOLD, &[], &[], None, process);
+        assert!(success.is_ok());
+        assert_eq!(
+            parser.take_wikidot_simple_table_crossed_closers(),
+            Parser::wikidot_simple_table_split_closer_bit(SplitDelimiter::Bold)
+        );
+    }
+
+    #[test]
+    fn collect_forgives_post_list_paragraph_break_for_bold() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokens = crate::tokenize("[[/ul]]\n\ntext");
+        let mut parser = wikidot_parser(&tokens, &page_info, &settings, 0);
+        while parser.current().token != Token::ParagraphBreak {
+            parser.step().expect("paragraph break should exist");
+        }
+        let error = collect(
+            &mut parser,
+            RULE_BOLD,
+            &[],
+            &[ParseCondition::current(Token::ParagraphBreak)],
+            None,
+            |_| Ok(ParseSuccess::new((), Vec::new(), true)),
+        )
+        .expect_err("collection should stop at input end after forgiven break");
+        assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
+
+        let process =
+            |_: &mut Parser<'_, '_>| Ok(ParseSuccess::new((), Vec::new(), true));
+        let _ = process(&mut parser);
+        let error = collect(&mut parser, RULE_TEXT, &[], &[], None, process)
+            .expect_err("plain text collection should hit input end");
+        assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
+    }
+}

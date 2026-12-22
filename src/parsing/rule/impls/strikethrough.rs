@@ -133,14 +133,14 @@ fn double_dash_crosses_block(parser: &Parser<'_, '_>) -> bool {
         if matches!(current.token, Token::LeftBlock | Token::LeftBlockEnd) {
             let name = block_name_at(tokens, index);
             let is_real_div = name.eq_ignore_ascii_case("div")
-                && match current.token {
-                    Token::LeftBlock => parser
+                && if current.token == Token::LeftBlock {
+                    parser
                         .wikidot_block_pair_at_head_byte(current.span.start)
-                        .is_some(),
-                    Token::LeftBlockEnd => parser
+                        .is_some()
+                } else {
+                    parser
                         .wikidot_block_pair_at_closer_byte(current.span.start)
-                        .is_some(),
-                    _ => false,
+                        .is_some()
                 };
             if is_real_div || name.eq_ignore_ascii_case("math") {
                 return seen_content;
@@ -685,5 +685,99 @@ mod tests {
             render_html("> 합의했 --\n> \n> **A:** hi\n> \n> **B:** 안 되는--"),
             "<blockquote><p>합의했 &#8212;</p><p><strong>A:</strong> hi</p><p><strong>B:</strong> 안 되는&#8212;</p></blockquote>"
         );
+    }
+}
+
+#[cfg(all(test, feature = "html"))]
+mod targeted_strikethrough_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser};
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn tok(
+        token: Token,
+        slice: &str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'_> {
+        ExtractedToken { token, slice, span }
+    }
+
+    fn parser_with<'r, 't>(
+        tokenization: &'r crate::tokenizer::Tokenization<'t>,
+        page_info: &'r PageInfo<'t>,
+        settings: &'r WikitextSettings,
+    ) -> Parser<'r, 't> {
+        Parser::new(tokenization, page_info, settings)
+    }
+
+    #[test]
+    fn strikethrough_helper_token_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let pad = " ".repeat(64);
+        let shape = crate::tokenize(&pad);
+        let tokenization = shape.with_tokens(vec![tok(Token::DoubleDash, "--", 0..2)]);
+        let parser = parser_with(&tokenization, &page_info, &settings);
+        assert!(!double_dash_crosses_paragraph_break(&parser));
+        assert!(!double_dash_crosses_block(&parser));
+        assert!(!simple_table_has_following_edge_triple_dash(&parser));
+
+        let tokenization = shape.with_tokens(vec![
+            tok(Token::DoubleDash, "--", 0..2),
+            tok(Token::LeftBlockEnd, "[[/", 2..5),
+            tok(Token::Identifier, "li", 5..7),
+            tok(Token::RightBlock, "]]", 7..9),
+            tok(Token::LineBreak, "\n", 9..10),
+            tok(Token::LineBreak, "\n", 10..11),
+        ]);
+        let parser = parser_with(&tokenization, &page_info, &settings);
+        assert!(double_dash_crosses_paragraph_break(&parser));
+
+        let tokenization = shape.with_tokens(vec![
+            tok(Token::DoubleDash, "--", 0..2),
+            tok(Token::TableColumn, "||", 2..4),
+            tok(Token::Whitespace, " ", 4..5),
+            tok(Token::TripleDash, "---", 5..8),
+        ]);
+        let parser = parser_with(&tokenization, &page_info, &settings);
+        assert!(simple_table_has_following_edge_triple_dash(&parser));
+    }
+
+    #[test]
+    fn strikethrough_vertical_control_literal_and_run_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let render = |source: &str| {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            (html, format!("{errors:?}"))
+        };
+        let (html, _) = render("--a\u{000b}--");
+        assert!(!html.contains("--"), "{html}");
+        let _ = render("--a\u{000b}------");
+        let _ = render("-- a\u{000b}------");
+    }
+
+    #[test]
+    fn strikethrough_scored_list_fallback_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "--open\n[[ul_x]]\n[[/ul_x]]",
+            "--open\n[[ul_]]\n[[/ul]]",
+            "--open\n[[ul_]]x[[/ul]]",
+            "--open\n[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings);
+        }
     }
 }

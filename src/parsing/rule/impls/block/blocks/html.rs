@@ -561,3 +561,98 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_html_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn html_attribute_comment_and_literal_edges() {
+        assert_eq!(
+            strip_wikidot_html_attribute_comments("x"),
+            Cow::<str>::Borrowed("x")
+        );
+        assert_eq!(
+            strip_wikidot_html_attribute_comments("a[!--x--]b[!--y--]c"),
+            Cow::<str>::Owned("abc".to_owned())
+        );
+        assert_eq!(
+            strip_wikidot_html_attribute_comments("a[!--x"),
+            Cow::<str>::Owned("a[!--x".to_owned())
+        );
+        assert!(matches!(literal_elements(""), Elements::Multiple(_)));
+        assert!(matches!(literal_elements("a\nb"), Elements::Multiple(_)));
+        let page_info = PageInfo::dummy();
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            for source in [
+                "[[html]]x[[/html]]",
+                "[[html <b>x</b>]]\n[[/html]]",
+                "+ [[html <b>x</b>]]",
+                "[[html class=\"c[!--x--]\"]]\n[[/html]]",
+                "[[html <nowiki>{{code}}</nowiki>]]\n[[/html]]",
+                "[[html]]\n[[code]]x[[/code]]\n[[/html]]",
+                "[[html]]unclosed",
+                "[[html]]x[[/html]]]",
+            ] {
+                let mut settings =
+                    WikitextSettings::from_mode(WikitextMode::Page, layout);
+                settings.enable_html_blocks = true;
+                let tokenization = crate::tokenize(source);
+                let _ = crate::parse(&tokenization, &page_info, &settings);
+                settings.enable_html_blocks = false;
+                let tokenization = crate::tokenize(source);
+                let _ = crate::parse(&tokenization, &page_info, &settings);
+            }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "html"))]
+mod targeted_html_extra_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn parse(source: &str, enable_html_blocks: bool, layout: Layout) {
+        let page_info = PageInfo::dummy();
+        let mut settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+        settings.enable_html_blocks = enable_html_blocks;
+        let tokenization = crate::tokenize(source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let _ = format!("{tree:?}");
+    }
+
+    #[test]
+    fn literal_elements_handles_blank_lines() {
+        let elements = literal_elements("a\n\nb\n");
+        assert!(matches!(elements, Elements::Multiple(items) if items.len() == 5));
+    }
+
+    #[test]
+    fn html_literal_and_fused_edges() {
+        for source in [
+            "[[html]]]x[[/html]]",
+            "[[html]]]<b>x</b>[[/html]]",
+            "[[html class=\"[!--c--]0\"]]x[[/html]]",
+            "[[html]][[code]]x[[/code]][[/html]]",
+            "> [[html]]\n> <b>x</b>\n> [[/html]]",
+        ] {
+            parse(source, true, Layout::Wikidot);
+            parse(source, false, Layout::Wikidot);
+            parse(source, false, Layout::Wikijump);
+        }
+    }
+
+    #[test]
+    fn html_attribute_comment_strip_removes_rejected_value() {
+        parse(
+            "[[html class=\"[!--c--]0\"]]x[[/html]]",
+            true,
+            Layout::Wikidot,
+        );
+    }
+}

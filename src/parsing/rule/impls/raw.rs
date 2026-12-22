@@ -2361,3 +2361,251 @@ line2@@ @<span style="white-space: pre-wrap;">span&gt;x&lt;/span</span>@</p>"#,
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn raw_angle_entity_control_and_finder_helpers() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert_eq!(
+            decode_wikidot_angle_raw_entities(&parser, "&#x0d;"),
+            cow!("\r"),
+        );
+        assert_eq!(
+            decode_wikidot_angle_raw_entities(&parser, "&#X0D;"),
+            cow!("\r"),
+        );
+
+        let source = "\r\n\r\nx";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert_eq!(
+            wikidot_control_ws_angle_raw_spaced_siblings_line_end(&parser, 0),
+            None,
+        );
+        let source = "\r\nx";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert_eq!(
+            wikidot_control_ws_angle_raw_spaced_siblings_line_end(&parser, 0),
+            None,
+        );
+        let source = "@<\t>@ @<x>@";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![token(Token::Whitespace, " ", 5..6)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert_eq!(
+            wikidot_control_ws_angle_raw_spaced_siblings_line_end(&parser, 0),
+            None,
+        );
+
+        assert_eq!(
+            find_wikidot_double_at_close(b"@\r\n@@tail", 0, true),
+            Some(3),
+        );
+        assert_eq!(find_wikidot_double_at_close(b"\r\n@@", 0, false), None,);
+        assert_eq!(find_wikidot_double_at_close(b"\r\nx", 0, true), None,);
+        assert_eq!(find_wikidot_double_at_close(b"\r@", 0, true), None,);
+        assert_eq!(wikidot_glued_angle_raw_at_double_at(b"@@@<x>@", 1), None,);
+        assert_eq!(wikidot_glued_angle_raw_at_double_at(b"@@<x>@", 0), Some(6));
+
+        assert!(!wikidot_bof_scored_anchor_leading_empty_raw("abc", 10, 0));
+        assert!(!wikidot_bof_scored_anchor_leading_empty_raw("abc", 0, 10));
+        assert!(!wikidot_bof_scored_anchor_leading_empty_raw(
+            "[[a_x]] y",
+            8,
+            7,
+        ));
+
+        let source = "abc";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let line_break = token(Token::LineBreak, "\n", 3..4);
+        let raw = token(Token::Raw, "@@", 1..3);
+        assert!(!wikidot_linebreak_raw_folds_dash_pair(
+            &parser,
+            &line_break,
+            &raw
+        ));
+        assert!(!wikidot_footnote_claimable(&parser));
+    }
+
+    #[test]
+    fn raw_try_consume_special_token_sequences() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "@";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![token(Token::Raw, "@", 0..1)]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert!(try_consume_fn(&mut parser).is_err());
+
+        let source = "@@@@<";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Raw, &source[0..2], 0..2),
+            token(Token::Raw, &source[2..4], 2..4),
+            token(Token::Quote, &source[4..5], 4..5),
+            token(Token::InputEnd, "", 5..5),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert_eq!(
+            try_consume_fn(&mut parser)
+                .map(|success| success.item)
+                .unwrap(),
+            Elements::Single(Element::Partial(PartialElement::WikidotEmptyInlineOwner)),
+        );
+
+        let source = "@@>@@@";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Raw, &source[0..2], 0..2),
+            token(Token::RightRaw, &source[2..4], 2..4),
+            token(Token::Raw, &source[4..6], 4..6),
+            token(Token::InputEnd, "", 6..6),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert_eq!(
+            try_consume_fn(&mut parser)
+                .map(|success| success.item)
+                .unwrap(),
+            Elements::Multiple(vec![raw!(">"), text!("@")]),
+        );
+    }
+
+    #[test]
+    fn raw_try_consume_url_residue_and_angle_runs() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "@@http://x@@@@tail";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Raw, "@@", 0..2),
+            token(Token::Url, &source[2..], 2..source.len()),
+            token(Token::InputEnd, "", source.len()..source.len()),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let result = try_consume_fn(&mut parser).map(|success| success.item);
+        assert!(matches!(
+            result,
+            Ok(Elements::Multiple(ref list)) if list.len() == 2
+        ));
+
+        let source = "@@http://x@<a>@ @@@@tail";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Raw, "@@", 0..2),
+            token(Token::Url, &source[2..], 2..source.len()),
+            token(Token::InputEnd, "", source.len()..source.len()),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let result = try_consume_fn(&mut parser).map(|success| success.item);
+        assert!(matches!(result, Ok(Elements::None)));
+
+        let source = "@@http://x@@";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Raw, "@@", 0..2),
+            token(Token::Url, &source[2..], 2..source.len()),
+            token(Token::InputEnd, "", source.len()..source.len()),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let result = try_consume_fn(&mut parser).map(|success| success.item);
+        assert_eq!(result.unwrap(), Elements::Single(raw!("http://x")));
+
+        let source = "@@>@@";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Raw, "@@", 0..2),
+            token(Token::RightRaw, ">@", 2..4),
+            token(Token::Other, "@", 4..5),
+            token(Token::InputEnd, "", 5..5),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let result = try_consume_fn(&mut parser).map(|success| success.item);
+        assert_eq!(result.unwrap(), Elements::Single(raw!(">")));
+
+        let source = "x@@A <<>>@@";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Raw, &source[1..3], 1..3),
+            token(Token::Other, &source[5..6], 5..6),
+            token(Token::Other, &source[6..7], 6..7),
+            token(Token::Other, &source[7..8], 7..8),
+            token(Token::RightRaw, &source[8..10], 8..10),
+            token(Token::Other, &source[10..11], 10..11),
+            token(Token::InputEnd, "", 11..11),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let result = try_consume_fn(&mut parser).map(|success| success.item);
+        assert_eq!(
+            result.unwrap(),
+            Elements::Multiple(vec![text!("@"), raw!("<>"), text!("@")]),
+        );
+    }
+
+    #[test]
+    fn raw_guillemet_sentinel_is_restored_in_angle_raw() {
+        use crate::preproc::typography::{
+            WIKIDOT_LEFT_GUILLEMET_SENTINEL, WIKIDOT_RIGHT_GUILLEMET_SENTINEL,
+        };
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = format!(
+            "@@{}{}x{}{}@",
+            WIKIDOT_LEFT_GUILLEMET_SENTINEL,
+            WIKIDOT_LEFT_GUILLEMET_SENTINEL,
+            WIKIDOT_RIGHT_GUILLEMET_SENTINEL,
+            WIKIDOT_RIGHT_GUILLEMET_SENTINEL,
+        );
+        let mut tokens = vec![token(Token::Raw, &source[0..2], 0..2)];
+        for (index, ch) in source.char_indices().skip(1) {
+            if index >= 2 {
+                let end = index + ch.len_utf8();
+                tokens.push(token(Token::Other, &source[index..end], index..end));
+            }
+        }
+        tokens.push(token(Token::InputEnd, "", source.len()..source.len()));
+        let tokenization = crate::tokenize(&source);
+        let custom = tokenization.with_tokens(tokens);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let result = try_consume_fn(&mut parser).map(|success| success.item);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn finish_double_at_raw_handles_missing_next_token() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "@@";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![token(Token::Raw, "@@", 0..2)]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let result = finish_double_at_raw(&mut parser, raw!("x"));
+        assert!(result.is_ok());
+    }
+}

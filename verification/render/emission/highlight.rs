@@ -35,9 +35,7 @@ fn assert_token_bounds(language: &str, body: &str) {
             token.start, cursor,
             "{language} token does not continue the source"
         );
-        if token.end > token.start {
-            cursor = token.end;
-        }
+        cursor = token.end;
     }
     assert_eq!(
         cursor,

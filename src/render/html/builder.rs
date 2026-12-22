@@ -831,8 +831,34 @@ mod targeted_builder_tests {
         assert_eq!(normalize_css_for_security_probe("\\41 B"), "ab");
         assert_eq!(normalize_css_for_security_probe("\\\"X"), "x");
         assert_eq!(normalize_css_for_security_probe("x\u{0}y"), "xy");
+        assert_eq!(normalize_css_for_security_probe("\\q"), "q");
+        assert_eq!(normalize_css_for_security_probe("\\22 Q"), "q");
+        assert_eq!(normalize_css_for_security_probe("\\7fQ"), "q");
         assert!(has_unsafe_inline_style(
             "background:url(javascript:alert(1))"
         ));
+    }
+
+    #[test]
+    fn builder_merges_explicit_empty_attribute_markers() {
+        let info = PageInfo::dummy();
+        static WIKIDOT: LazyLock<WikitextSettings> = LazyLock::new(|| {
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+        });
+        let mut attributes = crate::tree::AttributeMap::new();
+        assert!(attributes.insert(
+            crate::tree::WIKIDOT_EMPTY_VALUE_ATTRIBUTE_MARKER,
+            cow!("class")
+        ));
+        assert!(attributes.insert("class", cow!("saved")));
+        let mut ctx = context_for(&info, &WIKIDOT);
+        ctx.html()
+            .div()
+            .attr(attr!("class" => "added";; attributes))
+            .contents("body");
+        let output = crate::render::html::output::HtmlOutput::from(ctx);
+        assert!(output.body.contains(r#"class="""#), "{}", output.body);
+        assert!(!output.body.contains("added"), "{}", output.body);
+        assert!(!output.body.contains("saved"), "{}", output.body);
     }
 }

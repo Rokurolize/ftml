@@ -547,6 +547,30 @@ fn text_render_skips_non_textual_elements_and_expands_include_variables() {
 }
 
 #[test]
+fn text_render_ignores_embedvideo_elements() {
+    use super::TextRender;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{Element, SourceSha256, SyntaxTree};
+
+    let embed = serde_json::from_value(serde_json::json!({
+        "source": "[[embedvideo]]x[[/embedvideo]]",
+        "payload": "x",
+        "source-sha256": SourceSha256::digest("[[embedvideo]]x[[/embedvideo]]").to_hex(),
+    }))
+    .unwrap();
+    let tree = SyntaxTree {
+        elements: vec![Element::EmbedVideo(embed)],
+        ..SyntaxTree::default()
+    };
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    assert_eq!(TextRender.render(&tree, &page_info, &settings), "");
+}
+
+#[test]
 fn text_render_tolerates_partial_elements() {
     use super::TextRender;
     use crate::data::PageInfo;

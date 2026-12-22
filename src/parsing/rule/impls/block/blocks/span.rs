@@ -1058,3 +1058,200 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_span_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::delayed::{GeneratedInput, GeneratedKind, SlotId};
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn slot(range: std::ops::Range<usize>) -> GeneratedInput {
+        GeneratedInput {
+            source_range: range,
+            id: SlotId::new(1),
+            kind: GeneratedKind::PageLink,
+            occurrence: 0,
+        }
+    }
+
+    #[test]
+    fn literal_empty_scored_span_elision_handles_crlf_lf_and_missing_span() {
+        assert!(wikidot_literal_with_empty_scored_spans_elided("plain").is_none());
+        let crlf =
+            wikidot_literal_with_empty_scored_spans_elided("a[[span_]][[/span]]\r\nb")
+                .expect("crlf elision");
+        let lf = wikidot_literal_with_empty_scored_spans_elided("a[[span_]][[/span]]\nb")
+            .expect("lf elision");
+        assert_eq!(format!("{crlf:?}"), format!("{lf:?}"));
+    }
+
+    #[test]
+    fn delayed_attribute_key_covers_invalid_prefix_and_key_extraction() {
+        assert_eq!(delayed_attribute_key("class=x", &slot(7..7)), None);
+        assert_eq!(
+            delayed_attribute_key("class=\"v\"", &slot(7..8)),
+            Some("class")
+        );
+        assert_eq!(
+            delayed_attribute_key("data-x='v'", &slot(8..9)),
+            Some("data-x")
+        );
+        assert_eq!(delayed_attribute_key("=\"v\"", &slot(1..2)), None);
+    }
+
+    #[test]
+    fn single_list_line_before_blank_list_requires_blank_and_following_list() {
+        assert_eq!(
+            wikidot_scored_span_single_list_line_before_blank_list(
+                "* a\n[[/span]]\nx",
+                0
+            ),
+            None
+        );
+        assert_eq!(
+            wikidot_scored_span_single_list_line_before_blank_list(
+                "* a\n[[/span]]\n\nplain",
+                0
+            ),
+            None
+        );
+        assert_eq!(
+            wikidot_scored_span_single_list_line_before_blank_list(
+                "* a\n[[/span]]\n\n# b",
+                0
+            ),
+            Some(4)
+        );
+    }
+
+    #[test]
+    fn close_followed_by_horiz_ws_break_covers_out_of_range_and_missing_close() {
+        assert!(!wikidot_close_followed_by_horiz_ws_break(
+            "abc",
+            10,
+            b"[[/span]]"
+        ));
+        assert!(!wikidot_close_followed_by_horiz_ws_break(
+            "abc",
+            0,
+            b"[[/span]]"
+        ));
+        assert!(wikidot_close_followed_by_horiz_ws_break(
+            "x[[/span]]  \ny",
+            0,
+            b"[[/span]]"
+        ));
+        assert!(!wikidot_close_followed_by_horiz_ws_break(
+            "x[[/span]] y",
+            0,
+            b"[[/span]]"
+        ));
+    }
+
+    #[test]
+    fn scored_span_ends_list_into_size_line_rejects_missing_size_and_blank_tail() {
+        assert_eq!(
+            wikidot_scored_span_ends_list_into_size_line(
+                "\nintro\n* a\n[[/span]]\nplain",
+                0
+            ),
+            None
+        );
+        assert_eq!(
+            wikidot_scored_span_ends_list_into_size_line(
+                "\nintro\n* a\n[[/span]]\n[[size 1em]]\n\nnext",
+                0
+            ),
+            None
+        );
+        assert_eq!(
+            wikidot_scored_span_ends_list_into_size_line(
+                "\nintro\n* a\n[[/span]]\n[[size 1em]]\nnext",
+                0
+            ),
+            Some(11)
+        );
+    }
+
+    #[test]
+    fn list_before_blockquote_requires_close_and_newline_quote() {
+        assert!(!wikidot_scored_span_list_before_blockquote(
+            "* [[span_]]x",
+            2,
+            11
+        ));
+        assert!(wikidot_scored_span_list_before_blockquote(
+            "* [[span_]]x[[/span]]\n> quote",
+            2,
+            11
+        ));
+        assert!(!wikidot_scored_span_list_before_blockquote(
+            "* [[span_]]x[[/span]]\r\nplain",
+            2,
+            11
+        ));
+    }
+
+    #[test]
+    fn head_source_returns_empty_when_opener_follows_current_token() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("[[span]]x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert_eq!(wikidot_head_source(&parser, 4), Cow::Borrowed(""));
+        assert_eq!(wikidot_head_source(&parser, 0), Cow::Borrowed(""));
+    }
+
+    #[test]
+    fn scored_span_parse_branches_cover_space_head_and_blank_lines() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[span ]]x[[/span]]",
+            "[[span ]]]x[[/span]]",
+            "* [[span_]]a[[/span]]\n> quote",
+            "[[span_]]\n\nx[[/span]]",
+            "[[span_]] x\n\n[[/span]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+        }
+    }
+
+    #[test]
+    fn scored_span_ends_list_parser_helper_covers_early_returns() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("[[span_]]x[[/span]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("advance past start");
+        let attributes = crate::tree::AttributeMap::new();
+        let head_source = Cow::Borrowed("[[span_]]");
+        assert!(
+            parse_wikidot_scored_span_ends_list_into_size_line(
+                &mut parser,
+                attributes.clone(),
+                head_source.clone(),
+                0
+            )
+            .is_none()
+        );
+
+        let tokenization = crate::tokenize("[[span_]] \nx[[/span]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 9 {
+            parser.step().expect("advance to body");
+        }
+        let result = parse_wikidot_scored_span_ends_list_into_size_line(
+            &mut parser,
+            attributes,
+            head_source,
+            18,
+        );
+        assert!(result.is_none());
+    }
+}

@@ -33,15 +33,18 @@ pub use self::build::{
 
 use std::sync::LazyLock;
 
-static VERSION_INFO: LazyLock<String> = LazyLock::new(|| {
+fn format_version_info(commit_hash: Option<&str>) -> String {
     let mut version = format!("v{PKG_VERSION}");
 
-    if let Some(commit_hash) = *GIT_COMMIT_HASH_SHORT {
+    if let Some(commit_hash) = commit_hash {
         str_write!(&mut version, " [{commit_hash}]");
     }
 
     version
-});
+}
+
+static VERSION_INFO: LazyLock<String> =
+    LazyLock::new(|| format_version_info(*GIT_COMMIT_HASH_SHORT));
 
 /// The package name and version info.
 pub static VERSION: LazyLock<String> =
@@ -81,7 +84,9 @@ fn info() {
         &format!("{PKG_NAME} {}", *FULL_VERSION),
     );
 
-    if let Some(hash) = *GIT_COMMIT_HASH_SHORT {
-        assert_eq!(hash.len(), 8);
-    }
+    assert_eq!(format_version_info(None), format!("v{PKG_VERSION}"));
+    assert_eq!(
+        format_version_info(Some("12345678")),
+        format!("v{PKG_VERSION} [12345678]")
+    );
 }

@@ -108,4 +108,36 @@ mod tests {
             "https://example.test/local--files/../elements.tsv",
         );
     }
+
+    #[test]
+    fn file_link_falls_back_to_label_when_local_paths_are_disabled() {
+        use crate::data::PageInfo;
+        use crate::layout::Layout;
+        use crate::render::Handle;
+        use crate::render::html::HtmlContext;
+        use crate::render::html::output::HtmlOutput;
+        use crate::settings::{WikitextMode, WikitextSettings};
+        use crate::tree::{BibliographyList, Element};
+
+        let info = PageInfo::dummy();
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        settings.allow_local_paths = false;
+        let handle = Handle;
+        let elements: [Element<'static>; 0] = [];
+        let footnotes: [Vec<Element<'static>>; 0] = [];
+        let bibliographies = BibliographyList::new();
+        let mut ctx = HtmlContext::new(
+            &info,
+            &handle,
+            &settings,
+            &elements,
+            &footnotes,
+            &bibliographies,
+            0,
+        );
+        render_file_link(&mut ctx, "missing.png", "plain label");
+        let output = HtmlOutput::from(ctx);
+        assert_eq!(output.body, "plain label");
+    }
 }

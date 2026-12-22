@@ -507,3 +507,81 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn anchor_bracket_and_star_helpers_reject_non_anchor_tokens() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "x";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![token(Token::Identifier, "x", 0..1)]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert!(try_consume_wikidot_bracket_anchor(&mut parser).is_err());
+        assert!(try_consume_wikidot_star_anchor(&mut parser).is_err());
+    }
+
+    #[test]
+    fn anchor_label_math_source_is_rejected_after_collection() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "x [[$label]";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Identifier, &source[0..1], 0..1),
+            token(Token::Whitespace, &source[1..2], 1..2),
+            token(Token::Identifier, &source[2..10], 2..10),
+            token(Token::RightBracket, &source[10..11], 10..11),
+            token(Token::InputEnd, "", 11..11),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let result = try_consume_anchor(&mut parser, None);
+        assert!(matches!(
+            result,
+            Err(error) if error.kind() == ParseErrorKind::RuleFailed
+        ));
+    }
+
+    #[test]
+    fn anchor_iftags_segments_cover_name_and_label_paths() {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (tags, source) in [
+            (Vec::new(), "[#pre[[iftags +x]]body[[/iftags]]post Label]"),
+            (
+                vec![cow!("x")],
+                "[#pre[[iftags +x]]body[[/iftags]]post Label]",
+            ),
+            (Vec::new(), "[#anchor Label [[iftags +x]]body[[/iftags]]]"),
+            (
+                vec![cow!("x")],
+                "[#anchor Label [[iftags +x]]body[[/iftags]]]",
+            ),
+        ] {
+            let mut page_info = PageInfo::dummy();
+            page_info.tags = tags;
+            let tokenization = crate::tokenize(source);
+            let outcome = crate::parse(&tokenization, &page_info, &settings);
+            let (_tree, errors) = outcome.into();
+            assert!(errors.is_empty(), "{source}: {errors:?}");
+        }
+    }
+}

@@ -74,7 +74,10 @@ fn has_tidy_anchor_attribute(attributes: &AttributeMap<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tree::{AttributeMap, Container, Element, Heading, HeadingLevel};
+    use crate::tree::{
+        AttributeMap, Container, Element, Heading, HeadingLevel, InlineFormatKind,
+        PartialElement,
+    };
 
     fn heading<'t>(
         level: HeadingLevel,
@@ -106,12 +109,13 @@ mod tests {
         normalize_wikidot_headings(&mut elements);
 
         assert_eq!(elements.len(), 1);
-        let Element::Container(container) = &elements[0] else {
-            panic!("expected an ordinary empty heading: {elements:#?}");
-        };
         assert!(matches!(
-            container.ctype(),
-            ContainerType::Header(Heading { has_toc: true, .. })
+            &elements[0],
+            Element::Container(container)
+                if matches!(
+                    container.ctype(),
+                    ContainerType::Header(Heading { has_toc: true, .. })
+                )
         ));
     }
 
@@ -164,6 +168,27 @@ mod tests {
             &elements[3],
             Element::Container(container)
                 if matches!(container.ctype(), ContainerType::Header(Heading { level: HeadingLevel::Five, .. }))
+        ));
+    }
+    #[test]
+    fn heading_empty_helpers_cover_break_and_control_elements() {
+        let mut elements = vec![
+            heading(HeadingLevel::One, false, vec![Element::LineBreak]),
+            heading(
+                HeadingLevel::Two,
+                false,
+                vec![Element::Partial(PartialElement::InlineFormatOpen(
+                    InlineFormatKind::Bold,
+                ))],
+            ),
+            heading(HeadingLevel::Three, false, vec![Element::Text(cow!("x"))]),
+        ];
+        normalize_wikidot_headings(&mut elements);
+        assert_eq!(elements.len(), 1);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(container)
+                if matches!(container.ctype(), ContainerType::Header(Heading { level: HeadingLevel::Three, .. }))
         ));
     }
 }

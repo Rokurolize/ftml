@@ -102,3 +102,81 @@ fn wikidot_plain_text_collapses_and_trims_ascii_space_runs() {
     let output = HtmlRender.render(&tree, &page_info, &settings);
     assert_eq!(output.body, "<p>A B<br />\nC</p>");
 }
+
+#[cfg(test)]
+mod targeted_text_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn text_rule_discarded_controls_and_whitespace_tail() {
+        let page_info = PageInfo::dummy();
+        let shape = crate::tokenize("");
+        let wikidot = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let wikijump = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+
+        let tokenization = shape.with_tokens(vec![ExtractedToken {
+            token: Token::DiscardedControl,
+            slice: "\u{000b}",
+            span: 0..1,
+        }]);
+        let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+        parser.set_rule(RULE_TEXT);
+        assert!(matches!(
+            RULE_TEXT.try_consume(&mut parser).expect("text").item,
+            Elements::None
+        ));
+
+        let tokenization = shape.with_tokens(vec![ExtractedToken {
+            token: Token::DiscardedControl,
+            slice: "\u{0001}",
+            span: 0..1,
+        }]);
+        let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+        parser.set_rule(RULE_TEXT);
+        assert!(matches!(
+            RULE_TEXT.try_consume(&mut parser).expect("text").item,
+            Elements::Single(Element::Delayed(_))
+        ));
+
+        let tokenization = shape.with_tokens(vec![ExtractedToken {
+            token: Token::DiscardedControl,
+            slice: "\u{0001}",
+            span: 0..1,
+        }]);
+        let mut parser = Parser::new(&tokenization, &page_info, &wikijump);
+        parser.set_rule(RULE_TEXT);
+        assert!(matches!(
+            RULE_TEXT.try_consume(&mut parser).expect("text").item,
+            Elements::None
+        ));
+
+        let tokenization = shape.with_tokens(vec![
+            ExtractedToken {
+                token: Token::Other,
+                slice: "x",
+                span: 0..1,
+            },
+            ExtractedToken {
+                token: Token::Whitespace,
+                slice: " ",
+                span: 1..2,
+            },
+            ExtractedToken {
+                token: Token::LineBreak,
+                slice: "\n",
+                span: 2..3,
+            },
+        ]);
+        let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+        parser.step().expect("whitespace");
+        parser.set_rule(RULE_TEXT);
+        assert!(matches!(
+            RULE_TEXT.try_consume(&mut parser).expect("text").item,
+            Elements::None
+        ));
+    }
+}

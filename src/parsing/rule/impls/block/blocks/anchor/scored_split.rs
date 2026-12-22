@@ -2779,3 +2779,157 @@ pub(super) fn parse_wikidot_scored_anchor_nested_deflist_sibling_split<'r, 't>(
     }
     ok!(false; Elements::Multiple(out), errors)
 }
+
+#[cfg(test)]
+mod targeted_scored_split_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn native_list_scored_split_classifier_covers_lead_and_gap_edges() {
+        let source = "\n* item[[a_ href=\"#x\"]]x[[/a]][[/a]]";
+        assert!(
+            wikidot_classify_unscored_anchor_native_list_scored_split(source, 0, 0)
+                .is_none()
+        );
+        let source = "\n* [[a_ href=\"#x\"]]x[[/a]]\n[[/a]]";
+        assert!(
+            wikidot_classify_unscored_anchor_native_list_scored_split(source, 0, 0)
+                .is_some()
+        );
+        let source = "\n* [[a]]x[[a_ href=\"#x\"]]y[[/a]]\n[[/a]]z\n[[/a]]";
+        assert!(
+            wikidot_classify_unscored_anchor_native_list_scored_split(source, 0, 0)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn inline_bq_and_distant_scored_split_classifiers_cover_trailing_text() {
+        let source = "\n> [[a href=\"#x\"]]x[[/a]]\n[[/a]] tail";
+        assert!(
+            wikidot_classify_scored_anchor_inline_bq_nested_anchor(source, 0, 0)
+                .is_none()
+        );
+        let source = "\n> [[a href=\"#x\"]]x[[/a]]\n[[/a]]\n\n";
+        assert!(
+            wikidot_classify_scored_anchor_inline_bq_nested_anchor(source, 0, 0)
+                .is_some()
+        );
+        let source = "[[a_ href=\"#x\"]]x[[/a]]\n\ntext\n\n[[/a]] tail";
+        assert!(
+            wikidot_classify_unscored_anchor_distant_scored_split(source, 0).is_none()
+        );
+        let source = "[[a_ href=\"#x\"]]x[[/a]]\n\ntext\n\n[[/a]]";
+        assert!(
+            wikidot_classify_unscored_anchor_distant_scored_split(source, 0).is_some()
+        );
+    }
+
+    #[test]
+    fn sibling_native_list_classifier_covers_ordered_and_marker_mismatch() {
+        let source = "[[a]]x[[/a]][[a_ href=\"#x\"]]y[[/a]]\n# item1\n# item2\n[[/a]]";
+        let spec = wikidot_classify_scored_anchor_sibling_native_list_split(source, 0);
+        assert!(matches!(
+            spec,
+            Some(WikidotSiblingNativeListSpec {
+                is_ordered: true,
+                ..
+            })
+        ));
+        let source = "[[a]]x[[/a]][[a_ href=\"#x\"]]y[[/a]]\n# item1\n* item2\n[[/a]]";
+        assert!(
+            wikidot_classify_scored_anchor_sibling_native_list_split(source, 0).is_none()
+        );
+        let source = "[[a]]x[[/a]][[a_ href=\"#x\"]]y[[/a]]\n# item1\n\n[[/a]]";
+        assert!(
+            wikidot_classify_scored_anchor_sibling_native_list_split(source, 0).is_none()
+        );
+    }
+
+    #[test]
+    fn nested_unscored_native_list_classifier_covers_extra_blank_line() {
+        let source = "[[a]]x[[/a]]\n\n\n[[/a]]";
+        assert!(
+            wikidot_classify_scored_anchor_nested_unscored_native_list_split(source, 0)
+                .is_none()
+        );
+        let source = "[[a]]x[[/a]]\n* item1\n* item2[[/a]]";
+        let spec =
+            wikidot_classify_scored_anchor_nested_unscored_native_list_split(source, 0);
+        assert!(spec.is_some());
+    }
+
+    #[test]
+    fn nested_deflist_sibling_classifier_covers_nested_and_gap_edges() {
+        let nested = "[[a]][[a]]x[[/a]]\n: k : v\n[[/a]][[a_]]y[[/a]][[/a]]";
+        assert!(
+            wikidot_classify_scored_anchor_nested_deflist_sibling_split(nested, 0)
+                .is_none()
+        );
+        let bad_gap = "[[a]]x\n: k : v\n[[/a]] [[a_]]y[[/a]][[/a]]";
+        assert!(
+            wikidot_classify_scored_anchor_nested_deflist_sibling_split(bad_gap, 0)
+                .is_none()
+        );
+        let unscored_sibling = "[[a]]x\n: k : v\n[[/a]]\n[[a]]y[[/a]]tail[[/a]]";
+        assert!(
+            wikidot_classify_scored_anchor_nested_deflist_sibling_split(
+                unscored_sibling,
+                0
+            )
+            .is_none()
+        );
+        let extra_gap =
+            "[[a]]x\n: k : v\n[[/a]]\n[[a_]]inline\n* item\n[[/a]] [[a_]]z[[/a]][[/a]]";
+        assert!(
+            wikidot_classify_scored_anchor_nested_deflist_sibling_split(extra_gap, 0)
+                .is_none()
+        );
+        let simple = "[[a]]x\n: k : v\n[[/a]]\n[[a]]y[[/a]][[/a]]";
+        let spec = wikidot_classify_scored_anchor_nested_deflist_sibling_split(simple, 0);
+        assert!(spec.is_some());
+        let extended = "[[a]]x\n: k : v\n[[/a]]\n[[a_]]inline\n* item\n[[/a]][[/a]]";
+        let spec =
+            wikidot_classify_scored_anchor_nested_deflist_sibling_split(extended, 0);
+        assert!(spec.is_some());
+    }
+
+    #[test]
+    fn scored_anchor_split_parse_functions_cover_representative_shapes() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[a href=\"#x\"]]\n* [[a_ href=\"#y\"]]item [[/a]]\n[[/a]]",
+            "[[a href=\"#x\"]]\n*  [[a_ href=\"#y\"]]item [[/a]]\n[[/a]]",
+            "[[a href=\"#x\"]]\n* [[a_ href=\"#y\"]]item  [[/a]]\n[[/a]]",
+            "[[a href=\"#x\"]]\n* [[a_ href=\"#y\"]]item [[/a]] tail\n[[/a]]",
+            "[[a_ href=\"#x\"]]\n\n[[a href=\"#y\"]]b[[/a]]\n[[/a]]\n\ntext",
+            "[[a_ href=\"#x\"]][[a href=\"#y\"]]inner[[/a]] tail\n[[/a]]",
+            "[[a_ href=\"#x\"]][[a_ href=\"#y\"]]inner[[/a]]\n[[/a]]\n\nnext",
+            "[[a_ href=\"#x\"]]\n+ heading\n[[a href=\"#y\"]]inner[[/a]]\n[[/a]]",
+            "[[a]]one[[a_ href=\"#x\"]]two[[/a]]\n[[/a]]\nthree",
+            "[[a]]\n* [[a_ href=\"#x\"]]two[[/a]]\n[[/a]]",
+            "[[a href=\"#x\"]][[a_ href=\"#y\"]]inner[[/a]]\n\ntail\n\n[[/a]]",
+            "[[a href=\"#x\"]] [[a_ href=\"#y\"]]inner[[/a]]\n\ntail\n\n[[/a]]",
+            "[[a href=\"#x\"]][[a_ href=\"#y\"]]inner[[/a]]\n\nline1\n\nline2\n\n[[/a]]",
+            "[[a_ href=\"#x\"]][[a]]Out[[/a]][[a_ href=\"#y\"]]In1[[/a]]\n* Item1\n* Item2\n[[/a]]",
+            "[[a_ href=\"#x\"]][[a]]Out[[/a]][[a_ href=\"#y\"]]In1[[/a]]\n# Item1\n# Item2\n[[/a]]",
+            "[[a_ href=\"#x\"]][[a]]Out[[/a]] [[a_ href=\"#y\"]]In1[[/a]]\n* Item1\n* Item2\n[[/a]]",
+            "[[a_ href=\"#x\"]][[a]]inner[[/a]]\n* item1\n* item2[[/a]]",
+            "[[a_ href=\"#x\"]][[a]]inner[[/a]]\n\n* item1\n* item2[[/a]]",
+            "[[a_ href=\"#x\"]][[a]]inner[[/a]]\n* item1\n* item2\n# item3[[/a]]",
+            "+ Heading\n[[a_ href=\"#x\"]]body[[/a]]\n\ntext",
+            "[[a_ href=\"#x\"]]\nbody\n[[/a]]\n\ntext",
+            "[[a_ href=\"#x\"]][[a]]Out\n: k : v\n[[/a]]\n[[a href=\"#y\"]]sib[[/a]][[/a]]",
+            "[[a_ href=\"#x\"]][[a]]Out\n: k : v\n[[/a]]\n[[a_ href=\"#y\"]]inline\n* item\n[[/a]][[/a]]",
+            "[[a_ href=\"#x\"]][[a]]Out\n: k : v\n[[/a]]\n[[a_ href=\"#y\"]]inline\n* item\n[[/a]]\n[[a_ href=\"#z\"]]glued[[/a]][[/a]]",
+            "[[a_ href=\"#x\"]][[a]]Out\n: k : v\n[[/a]]\n[[a_ href=\"#y\"]]inline\n* item\n[[/a]]\ntrailing\n[[/a]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
+        }
+    }
+}

@@ -82,6 +82,17 @@ fn null_includer_returns_missing_pages_for_non_empty_include_lists() {
     );
 }
 
+#[cfg(test)]
+fn panic_infallible() -> Infallible {
+    panic!("missing page")
+}
+
+#[test]
+#[should_panic(expected = "missing page")]
+fn null_includer_invalid_return_callback_panics() {
+    let _ = panic_infallible();
+}
+
 #[test]
 fn null_includer_removes_include_blocks() {
     let input = "Before
@@ -92,10 +103,9 @@ after";
         ftml_core::layout::Layout::Wikidot,
     );
 
-    let (output, pages) = crate::include(input, &settings, NullIncluder, || {
-        unreachable!("null includer should return one page for each include")
-    })
-    .unwrap_or_else(|error| match error {});
+    let (output, pages) =
+        crate::include(input, &settings, NullIncluder, panic_infallible)
+            .unwrap_or_else(|error| match error {});
 
     assert_eq!(
         output,

@@ -831,4 +831,54 @@ mod targeted_tests {
             serde_json::json!({"type": "file", "source": "other.png"});
         assert!(serde_json::from_value::<Gallery<'_>>(value).is_err());
     }
+
+    fn valid_gallery_json() -> serde_json::Value {
+        let source = "[[gallery size=\"original\"]]\n: x.png\n[[/gallery]]";
+        let valid = Gallery::new_cow(
+            Cow::Borrowed(source),
+            vec![GalleryArgument {
+                source: Cow::Borrowed("size=\"original\""),
+                name: Cow::Borrowed("size"),
+                value: Cow::Borrowed("original"),
+            }],
+            GallerySelection::Explicit(vec![GalleryEntry {
+                source: Cow::Borrowed(": x.png"),
+                image: GalleryEntrySource::File(Cow::Borrowed("x.png")),
+                arguments: Vec::new(),
+            }]),
+        );
+        serde_json::to_value(&valid).unwrap()
+    }
+
+    #[test]
+    fn gallery_deserialization_and_helpers_cover_malformed_arguments_and_ownership() {
+        let mut value = valid_gallery_json();
+        value["source"] = serde_json::json!("[[notgallery]]");
+        value["source-sha256"] =
+            serde_json::json!(SourceSha256::digest("[[notgallery]]").to_hex());
+        assert!(serde_json::from_value::<Gallery<'_>>(value).is_err());
+
+        let mut value = valid_gallery_json();
+        let trailing = "[[gallery size=\"original\"]]\n: x.png\n[[/gallery]]\n";
+        value["source"] = serde_json::json!(trailing);
+        value["source-sha256"] =
+            serde_json::json!(SourceSha256::digest(trailing).to_hex());
+        assert!(serde_json::from_value::<Gallery<'_>>(value).is_err());
+
+        assert_eq!(
+            GalleryEntrySourceData::Inert("javascript:alert(1)".to_owned())
+                .into_gallery_entry_source(),
+            GalleryEntrySource::Inert(Cow::Owned("javascript:alert(1)".to_owned())),
+        );
+        assert_eq!(parse_gallery_head_arguments("[[gallery]]x", false), None);
+        let arguments =
+            parse_gallery_head_arguments("[[gallery size =  original]]", false)
+                .expect("space-padded argument should parse");
+        assert_eq!(arguments.len(), 1);
+        assert_eq!(arguments[0].value(), "original");
+        assert!(!entry_source_data_matches(
+            &GalleryEntrySource::File(Cow::Borrowed("x.png")),
+            &GalleryEntrySourceData::HttpUrl("x.png".to_owned()),
+        ));
+    }
 }

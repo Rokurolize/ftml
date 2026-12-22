@@ -269,4 +269,10 @@ mod tests {
             "-moz-binding:url(http://evil/x.xml#y)"
         ));
     }
+
+    #[test]
+    fn style_allowlist_rejects_empty_values_and_unknown_properties() {
+        assert!(!is_safe_standalone_button_style("color: "));
+        assert!(!is_safe_standalone_button_style("unknown-property: value"));
+    }
 }

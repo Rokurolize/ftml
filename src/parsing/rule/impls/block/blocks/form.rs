@@ -446,3 +446,80 @@ mod tests {
         assert!(bn14.contains("[[/module]]"), "got: {bn14}");
     }
 }
+
+#[cfg(test)]
+mod targeted_form_tests {
+    use super::*;
+
+    #[test]
+    fn wikidot_form_ranges_cover_shapes() {
+        assert!(wikidot_form_ranges("no form", &[]).is_empty());
+        assert_eq!(
+            wikidot_form_ranges("[[form]]\nx\n[[/form]]", &[]),
+            vec![0..20]
+        );
+        assert_eq!(
+            wikidot_form_ranges("[[form]]\r\nx\r\n[[/form]]\r\n", &[]),
+            vec![0..22]
+        );
+        assert!(wikidot_form_ranges("[[form]] x\n[[/form]]", &[]).is_empty());
+        assert!(wikidot_form_ranges("[[form]]\n[[/form]]x", &[]).is_empty());
+        assert!(wikidot_form_ranges("[[form]]\n[[/form", &[]).is_empty());
+        assert!(
+            wikidot_form_ranges("[[form]]\n[[code]]x[[/code]]\n[[/form]]", &[]).len()
+                <= 1
+        );
+        assert!(wikidot_form_ranges("[[form]]\n[[/code]]\n[[/form]]", &[]).len() <= 1);
+        assert!(
+            wikidot_form_ranges("[[form]]\n\n[[/form]]", std::slice::from_ref(&(0..6)))
+                .is_empty()
+        );
+        assert!(
+            wikidot_form_ranges(
+                "[[form]]\n[[code]]x[[/code]]\n[[/form]]",
+                std::slice::from_ref(&(0..29))
+            )
+            .len()
+                <= 1
+        );
+        assert_eq!(
+            wikidot_form_block_end_eol("[[form]]\nx\n[[/form]]", 0),
+            Some(20)
+        );
+        assert!(wikidot_form_block_end_eol("x[[form]]\n[[/form]]", 1).is_none());
+        assert!(wikidot_form_block_end_eol("[[form]] x\n[[/form]]", 0).is_none());
+        assert!(wikidot_form_block_end_eol("[[form]]\n[[/form]]x", 0).is_none());
+        assert!(
+            wikidot_form_block_end_eol("[[form]]\n[[code]]x[[/code]]\n[[/form]]", 0)
+                .is_some()
+        );
+        assert!(
+            wikidot_form_block_end_eol("[[form]]\n[[/code]]\n[[/form]]", 0).is_some()
+        );
+        assert!(wikidot_form_block_end_eol("[[form]]\nfoo\n[[/form]]", 0).is_some());
+        assert!(wikidot_form_block_end_eol("[[form]]\nfoo\n[[/other]]", 0).is_none());
+    }
+}
+
+#[cfg(test)]
+mod targeted_form_extra_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn form_eol_helper_rejects_opener_inside_code() {
+        let source = "[[code]]\n[[form]]\nx\n[[/form]]\n[[/code]]";
+        let opener = source.find("[[form]]").expect("form opener");
+        assert!(wikidot_form_block_end_eol(source, opener).is_none());
+        let source = "[[form]]\n[[code]]x[[/code]]\ntext\n[[/form]]";
+        assert!(wikidot_form_block_end_eol(source, 0).is_some());
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(!tree.elements.is_empty());
+        let _ = errors;
+    }
+}

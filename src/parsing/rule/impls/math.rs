@@ -1630,3 +1630,135 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, feature = "html"))]
+mod targeted_math_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser};
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn tok(
+        token: Token,
+        slice: &str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'_> {
+        ExtractedToken { token, slice, span }
+    }
+
+    #[test]
+    fn rewrite_math_iftags_covers_iftags_span_and_unpaired_closers() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "formula$";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.set_in_wikidot_iftags_span(true);
+        parser.set_wikidot_iftags_body_end(None);
+        let formula = Cow::Borrowed(" formula ");
+        assert_eq!(rewrite_math_iftags(formula, &parser, 0).as_ref(), "formula");
+
+        let source = "[[/iftags]]x$";
+        let tokenization =
+            crate::tokenize(source).with_tokens(vec![tok(Token::RightMath, "$", 12..13)]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.set_in_wikidot_iftags_span(true);
+        parser.set_wikidot_iftags_body_end(Some(11));
+        let formula = Cow::Borrowed("[[/iftags]]");
+        assert_eq!(
+            rewrite_math_iftags(formula, &parser, 0).as_ref(),
+            "[[/iftags]]"
+        );
+
+        let formula_text = "[[iftags +x]][[/iftags";
+        let source = format!("{formula_text}$");
+        let math_end = formula_text.len();
+        let tokenization = crate::tokenize(&source).with_tokens(vec![tok(
+            Token::RightMath,
+            "$",
+            math_end..math_end + 1,
+        )]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert_eq!(
+            rewrite_math_iftags(Cow::Borrowed(formula_text), &parser, 0).as_ref(),
+            formula_text
+        );
+
+        let formula_text = "[[iftags +none]]hidden[[/iftags]]";
+        let source = format!("{formula_text}$");
+        let math_end = formula_text.len();
+        let tokenization = crate::tokenize(&source).with_tokens(vec![tok(
+            Token::RightMath,
+            "$",
+            math_end..math_end + 1,
+        )]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert_eq!(
+            rewrite_math_iftags(Cow::Borrowed(formula_text), &parser, 0).as_ref(),
+            ""
+        );
+    }
+
+    #[test]
+    fn comment_joined_math_close_with_suppressed_formula() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("[[$ a\nb $[!--c--]]]");
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(html.contains("math-inline\">$$"), "{html}");
+    }
+
+    #[test]
+    fn math_line_break_starts_block_quote_body_mid_line() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("\n>>").with_tokens(vec![
+            tok(Token::LineBreak, "\n", 0..1),
+            tok(Token::Quote, ">", 1..2),
+            tok(Token::Quote, ">", 2..3),
+        ]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.install_quote_body_cursor_with_literal_residuals(1);
+        assert!(!wikidot_math_line_break_starts_block(&parser));
+    }
+
+    #[test]
+    fn swallowed_footnote_registration_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "[[footnote]]x[[/footnote]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("left block");
+        register_swallowed_wikidot_footnotes(source, vec![parser.clone()], 0);
+        register_swallowed_wikidot_footnotes(source, vec![parser.clone()], source.len());
+
+        let source = "é";
+        let tokenization =
+            crate::tokenize(source).with_tokens(vec![tok(Token::Other, "", 1..2)]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        register_swallowed_wikidot_footnotes(source, vec![parser], 2);
+
+        let source = "abc";
+        let tokenization =
+            crate::tokenize(source).with_tokens(vec![tok(Token::Other, "a", 0..1)]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        register_swallowed_wikidot_footnotes(source, vec![parser], 2);
+    }
+
+    #[test]
+    fn date_block_open_after_multiple_leading_spaces() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[date  x]]";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(wikidot_date_block_opens(&parser));
+    }
+}

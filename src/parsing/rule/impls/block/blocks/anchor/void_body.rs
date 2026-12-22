@@ -1010,3 +1010,117 @@ where
     }
     ok!(false; Elements::Multiple(out), errors)
 }
+
+#[cfg(test)]
+mod targeted_void_body_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn void_body_helpers_cover_single_note_and_mixed_bodies() {
+        assert!(!wikidot_is_void_block_mixed_body("plain\nline"));
+        assert!(wikidot_is_void_block_mixed_body("----\ntext\n----"));
+        assert!(!wikidot_is_void_block_mixed_body("----\n> quote"));
+        assert!(!is_wikidot_single_note_block_body("plain"));
+        assert!(!is_wikidot_single_note_block_body(
+            "[[note]]\n[[a_ href=\"#x\"]]x"
+        ));
+        assert!(!is_wikidot_single_note_block_body("[[note]]\nbody"));
+        assert!(is_wikidot_single_note_block_body(
+            "[[note]]\nbody\n[[/note]]"
+        ));
+        assert!(!is_wikidot_single_note_block_body(
+            "[[note]]\nbody [[/note]] more\n[[/note]]"
+        ));
+        assert!(is_wikidot_single_note_block_body("[[note]]\n[[/note]]"));
+        assert!(is_wikidot_single_note_block_body("[[note]]\r\n[[/note]]"));
+    }
+
+    #[test]
+    fn void_body_helpers_cover_trailing_blank_and_quote_lines() {
+        assert!(!wikidot_has_trailing_blank_lines_only("plain"));
+        assert!(wikidot_has_trailing_blank_lines_only("text\n\n"));
+        assert!(!wikidot_has_trailing_blank_lines_only("text\n"));
+        assert!(wikidot_has_trailing_blank_lines_only("text\n\n\n"));
+        assert!(wikidot_has_trailing_blank_lines_only("text\n\n \n\n"));
+        assert!(!wikidot_has_trailing_blank_lines_only("text\n\nmore\n\n\n"));
+        assert!(!wikidot_after_close_is_nl_blockquote("\r> x"));
+        assert!(wikidot_after_close_is_nl_blockquote("\r\n> x"));
+        assert!(!wikidot_after_close_is_nl_blockquote("\nplain"));
+        assert!(!wikidot_preceded_by_native_list_line("plain"));
+        assert!(wikidot_preceded_by_native_list_line("* item\n"));
+        assert!(!wikidot_preceded_by_native_list_line("*item\n"));
+        assert_eq!(wikidot_opener_quote_depth(">> "), 2);
+        assert_eq!(wikidot_opener_quote_depth(">x"), 0);
+        assert_eq!(wikidot_strip_quote_prefix(">>\ttext", 2), "text");
+        assert_eq!(wikidot_strip_quote_prefix("text", 0), "text");
+        assert_eq!(wikidot_strip_quote_prefix(">text", 1), "text");
+        assert_eq!(wikidot_strip_quote_prefix("> text", 1), "text");
+        assert!(!wikidot_scored_anchor_joined_prev_text(""));
+        assert!(!wikidot_scored_anchor_joined_prev_text("x"));
+        assert!(!wikidot_scored_anchor_joined_prev_text("\n\n\nx"));
+        assert!(wikidot_scored_anchor_joined_prev_text("text\n"));
+        assert!(wikidot_scored_anchor_joined_prev_text("text\n\n"));
+        assert!(!wikidot_scored_anchor_joined_prev_text("+ heading\n\n"));
+        assert!(!wikidot_scored_anchor_joined_prev_text("[[div]]\n\n"));
+        assert!(!wikidot_scored_anchor_joined_prev_text("> quote\n\n"));
+        assert!(!wikidot_scored_anchor_joined_prev_text(">x\n\n"));
+        assert!(!wikidot_scored_anchor_joined_prev_text("> text\n\n"));
+        assert!(wikidot_starts_with_scored_anchor_or_span("[[a_ href"));
+        assert!(wikidot_starts_with_scored_anchor_or_span("[[span_]]"));
+        assert!(!wikidot_starts_with_scored_anchor_or_span("[[a href"));
+        assert!(is_wikidot_heading_line("+ title"));
+        assert!(is_wikidot_heading_line("++* title"));
+        assert!(!is_wikidot_heading_line("+"));
+    }
+
+    #[test]
+    fn after_scored_anchor_block_lookahead_covers_input_end_and_tags() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::InputEnd {
+            parser.step().expect("advance to input end");
+        }
+        assert!(wikidot_after_scored_anchor_is_block(&parser));
+
+        for source in [
+            "\n# heading",
+            "\n----",
+            "\n> quote",
+            "\n[[/div]]",
+            "\n[[div]]",
+            "\n[[note]]\nbody\n[[/note]]",
+            "\nplain",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            parser.step().expect("advance to next token");
+            let _ = wikidot_after_scored_anchor_is_block(&parser);
+        }
+    }
+
+    #[test]
+    fn scored_anchor_block_body_parse_branches_cover_heading_and_void_cases() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[a_ href=\"#x\"]]\ntext\n\n[[/a]]",
+            "* [[a_ href=\"#x\"]]\ntext\n\n[[/a]]\n> quote",
+            "[[a_ href=\"#x\"]]\n+ heading\n[[/a]]",
+            "[[a_ href=\"#x\"]]\n----\ninline text\n[[/a]]",
+            "[[a_ href=\"#x\"]]\ntext\n----\n[[/a]]",
+            "[[a_ href=\"#x\"]]\ntext\n----\ntail text\n[[/a]]",
+            "> [[a_ href=\"#x\"]]\n> + heading\n> [[/a]]",
+            "[[a_ href=\"#x\"]]\n----\n\n[[/a]]",
+            "[[a_ href=\"#x\"]]\n+ heading\ntext\n----\nmore\n[[/a]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
+        }
+    }
+}

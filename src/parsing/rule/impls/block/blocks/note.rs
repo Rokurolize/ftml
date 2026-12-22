@@ -1081,6 +1081,7 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
 mod tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;
+    use crate::parsing::Token;
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
 
@@ -1558,6 +1559,140 @@ mod tests {
         assert!(
             text_no_table.contains("</div><p>hello<br />\n[[/div]]</p><p>tail</p>"),
             "{text_no_table}"
+        );
+    }
+    #[test]
+    fn note_head_helpers_reject_out_of_range_opener_positions() {
+        use crate::parsing::Parser;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!super::wikidot_bare_note_head_trailing_break(&parser, 100));
+        assert!(!super::wikidot_note_head_eaten_by_scored_anchor(
+            &parser, 100
+        ));
+    }
+
+    #[test]
+    fn consume_wikidot_li_open_head_rejects_malformed_and_accepts_plain_li() {
+        use crate::parsing::Parser;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization = crate::tokenize("x");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!super::consume_wikidot_li_open_head(&mut parser));
+
+        let tokenization = crate::tokenize("[[span]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("left block token");
+        }
+        assert!(!super::consume_wikidot_li_open_head(&mut parser));
+
+        let tokenization = crate::tokenize("[[li]]after");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("left block token");
+        }
+        assert!(super::consume_wikidot_li_open_head(&mut parser));
+        assert_eq!(parser.current().slice, "after");
+    }
+
+    #[test]
+    fn crossed_li_body_tail_returns_none_on_paragraph_break_without_leading_blank() {
+        use crate::parsing::Parser;
+        use crate::tree::{AttributeMap, Element, ListItem, ListType};
+        use std::borrow::Cow;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\nx\n\n[[/li]][[/ul]]\n[[/note]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("line break token");
+        }
+        let body = vec![Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![Element::Text(Cow::Borrowed("[[note"))],
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }];
+        assert!(
+            super::try_consume_wikidot_crossed_li_body_tail(
+                &mut parser,
+                "note",
+                "[[/note]]",
+                &body,
+            )
+            .expect("crossed tail result")
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn crossed_ol_sibling_li_covers_blank_tail_without_sibling_lists() {
+        use crate::parsing::Parser;
+        use crate::tree::{AttributeMap, Element, ListType};
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let body = vec![Element::List {
+            ltype: ListType::Bullet,
+            items: Vec::new(),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }];
+
+        let source = "[[/li]]\n\n[[/ul]]\n[[/note]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("end block token");
+        }
+        assert!(
+            super::try_consume_wikidot_crossed_ol_sibling_li(&mut parser, "note", &body,)
+                .expect("sibling result")
+                .is_none()
+        );
+
+        let source = "[[/li]]\n\ntail[[/ul]]\n[[/note]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("end block token");
+        }
+        let outcome =
+            super::try_consume_wikidot_crossed_ol_sibling_li(&mut parser, "note", &body)
+                .expect("sibling result")
+                .expect("sibling list outcome");
+        let (elements, _errors) = outcome;
+        assert!(elements.iter().any(|element| matches!(
+            element,
+            Element::Text(text) if text.as_ref() == "[[/note]]"
+        )));
+
+        let source = "[[/li]]\n\ntail[[/ul]]\n[[/div]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("end block token");
+        }
+        assert!(
+            super::try_consume_wikidot_crossed_ol_sibling_li(&mut parser, "div", &body,)
+                .expect("sibling result")
+                .is_none()
         );
     }
 }

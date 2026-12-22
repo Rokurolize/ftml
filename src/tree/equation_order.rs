@@ -194,3 +194,32 @@ impl WikidotEquationOrder {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::tree::{BibliographyList, MathElement};
+    use std::borrow::Cow;
+
+    #[test]
+    fn equation_order_walks_partial_list_sub_lists() {
+        let math = Element::Math(Box::new(MathElement {
+            name: None,
+            latex_source: Cow::Borrowed("x"),
+            environment: None,
+            wikidot_closer_line_br_prefix: false,
+            wikidot_block_open_elements: Vec::new(),
+            wikidot_label_spans: Vec::new(),
+            wikidot_capture_eq: false,
+        }));
+        let elements = vec![Element::Partial(PartialElement::ListItem(
+            ListItem::SubList {
+                element: Box::new(math),
+            },
+        ))];
+        let order =
+            wikidot_equation_order(&elements, &[], &BibliographyList::new(), false);
+        assert_eq!(order.assigned.len(), 1);
+        assert_eq!(order.next.get(), 2);
+    }
+}

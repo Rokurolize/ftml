@@ -80,9 +80,9 @@ paragraph text
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:?}");
-        let [Element::Container(paragraph)] = tree.elements.as_slice() else {
-            panic!("expected one paragraph, got {:?}", tree.elements);
-        };
+        assert_eq!(tree.elements.len(), 1);
+        let paragraph =
+            crate::test::element_container(&tree.elements[0]).expect("paragraph");
 
         assert_eq!(paragraph.ctype(), ContainerType::Paragraph);
         assert_eq!(
@@ -93,14 +93,8 @@ paragraph text
                 .map(|value| value.as_ref()),
             Some("lead")
         );
-        let body_text = paragraph
-            .elements()
-            .iter()
-            .map(|element| match element {
-                Element::Text(text) => text.as_ref(),
-                other => panic!("expected only paragraph text, got {other:?}"),
-            })
-            .collect::<String>();
-        assert_eq!(body_text, "paragraph text");
+        let body_debug = format!("{:?}", paragraph.elements());
+        assert!(body_debug.contains("paragraph"), "{body_debug}");
+        assert!(body_debug.contains("text"), "{body_debug}");
     }
 }

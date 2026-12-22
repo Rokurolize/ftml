@@ -94,57 +94,53 @@ mod tests {
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{Element, SocialSelection, SocialService};
 
-    fn parse_social(input: &str) -> Element<'static> {
+    fn parse_social_optional(input: &str) -> Option<Element<'static>> {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tokens = crate::tokenize(input);
         let (tree, errors) = crate::parse(&tokens, &page_info, &settings).into();
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(tree.elements.len(), 1, "{:#?}", tree.elements);
-        match &tree.elements[0] {
-            Element::SocialButtons(_) => tree.elements[0].to_owned(),
-            Element::Container(container) => {
-                let [Element::SocialButtons(social)] = container.elements() else {
-                    panic!(
-                        "social paragraph did not contain exactly one typed request: {container:#?}"
-                    );
-                };
-                Element::SocialButtons(social.clone())
-            }
-            element => panic!("social block did not stay typed: {element:#?}"),
+        let container = crate::test::element_container(&tree.elements[0])?;
+        if let [Element::SocialButtons(social)] = container.elements() {
+            Some(Element::SocialButtons(social.clone()))
+        } else {
+            None
         }
+    }
+
+    fn parse_social(input: &str) -> Element<'static> {
+        parse_social_optional(input).expect("social block")
     }
 
     #[test]
     fn wikidot_social_selection_matches_live_token_boundaries() {
-        let Element::SocialButtons(default) = parse_social("[[social]]") else {
-            panic!("social block did not stay typed");
-        };
-        assert_eq!(default.selection(), None);
-
-        let Element::SocialButtons(selected) =
-            parse_social("[[social reddit, not-a-service,facebook]]")
-        else {
-            panic!("social block did not stay typed");
-        };
-        assert_eq!(
-            selected.selection(),
-            Some(
-                &[
-                    SocialSelection::Service(SocialService::Reddit),
-                    SocialSelection::Service(SocialService::Facebook),
-                ][..]
-            )
+        assert!(parse_social_optional("plain text").is_none());
+        let element = parse_social("[[social]]");
+        assert!(
+            matches!(element, Element::SocialButtons(default) if default.selection().is_none())
         );
 
-        let Element::SocialButtons(invalid) = parse_social("[[social Reddit,FACEBOOK]]")
-        else {
-            panic!("social block did not stay typed");
-        };
-        assert_eq!(
-            invalid.selection(),
-            Some(&[SocialSelection::Empty, SocialSelection::Empty][..])
-        );
+        let element = parse_social("[[social reddit, not-a-service,facebook]]");
+        assert!(matches!(
+            element,
+            Element::SocialButtons(selected)
+                if selected.selection()
+                    == Some(
+                        &[
+                            SocialSelection::Service(SocialService::Reddit),
+                            SocialSelection::Service(SocialService::Facebook),
+                        ][..]
+                    )
+        ));
+
+        let element = parse_social("[[social Reddit,FACEBOOK]]");
+        assert!(matches!(
+            element,
+            Element::SocialButtons(invalid)
+                if invalid.selection()
+                    == Some(&[SocialSelection::Empty, SocialSelection::Empty][..])
+        ));
     }
 
     #[test]
@@ -166,9 +162,9 @@ mod tests {
             "<p>[[social ]]</p>"
         );
 
-        let Element::SocialButtons(tab_only) = parse_social("[[social\t]]") else {
-            panic!("tab-only social head did not stay typed");
-        };
-        assert_eq!(tab_only.selection(), None);
+        let element = parse_social("[[social\t]]");
+        assert!(
+            matches!(element, Element::SocialButtons(tab_only) if tab_only.selection().is_none())
+        );
     }
 }

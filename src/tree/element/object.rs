@@ -1196,4 +1196,77 @@ mod targeted_tests {
         );
         exercise(&mut gallery);
     }
+
+    #[test]
+    fn mutable_child_visits_cover_tables_frames_lists_definition_lists_and_partials() {
+        let cell = crate::tree::TableCell {
+            header: false,
+            column_span: NonZeroU32::new(1).unwrap(),
+            align: None,
+            attributes: AttributeMap::new(),
+            elements: vec![Element::Text(cow!("cell"))],
+        };
+        let row = crate::tree::TableRow {
+            attributes: AttributeMap::new(),
+            cells: vec![cell.clone()],
+        };
+        let table = Element::Table(Table {
+            table_type: crate::tree::TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: vec![row.clone()],
+        });
+        let frame = Element::WikidotBlockFrame(Box::new(WikidotBlockFrameElement {
+            attributes: AttributeMap::new(),
+            children: vec![Element::Text(cow!("frame"))],
+            collapsible_link: None,
+            omit_close: false,
+            outer_close_eof: false,
+        }));
+        let sublist = Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+            items: vec![ListItem::SubList {
+                element: Box::new(Element::Text(cow!("sub"))),
+            }],
+        };
+        let definition_list =
+            Element::DefinitionList(vec![crate::tree::DefinitionListItem {
+                key_string: cow!("key"),
+                key_elements: vec![Element::Text(cow!("k"))],
+                value_elements: vec![Element::Text(cow!("v"))],
+            }]);
+        let partials = vec![
+            Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![Element::Text(cow!("partial"))],
+            })),
+            Element::Partial(PartialElement::ListItem(ListItem::SubList {
+                element: Box::new(Element::Text(cow!("partial-sub"))),
+            })),
+            Element::Partial(PartialElement::TableRow(row)),
+            Element::Partial(PartialElement::TableCell(cell)),
+        ];
+        let mut elements = vec![table, frame, sublist, definition_list];
+        elements.extend(partials);
+        for element in &mut elements {
+            let mut visited = 0usize;
+            element.visit_child_slices(|children| visited += children.len());
+            element.visit_child_slices_mut(|children| {
+                for child in children {
+                    assert!(!child.name().is_empty());
+                }
+            });
+            assert!(visited > 0);
+        }
+        let equation = Element::Partial(PartialElement::WikidotEquationNumber(
+            std::num::NonZeroUsize::new(1).unwrap(),
+            vec![Element::Text(cow!("equation"))],
+        ));
+        let mut visited = 0usize;
+        equation.visit_child_slices(|children| visited += children.len());
+        assert_eq!(visited, 0);
+    }
 }

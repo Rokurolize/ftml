@@ -10,7 +10,10 @@
     [733, "mark_bare_tail_after_empty_footnote_block", "d391831a37ebb87b", "The footer check requires a paragraph at the following index before marking it."],
     [1101, "normalize_block_sequence", "e1899933408f26f5", "peek matches a container and next consumes that same entry without an intervening advance."],
     [1122, "normalize_block_sequence", "8b6cdd2bab9df930", "peek matches a container and next consumes that same entry without an intervening advance."],
-    [1208, "repair_wikidot_inline_div_eref_and_bib", "ae7638183ee077fc", "The matching container is removed at the inspected index."],
+    [1060, "normalize_block_sequence", "fc60966bbf2a3049", "The branch destructures the same FootnoteBlock variant matched by the enclosing pattern before mutating its inline flags."],
+    [1198, "repair_wikidot_inline_div_eref_and_bib", "b97f76930c0c108c", "The branch keyed on is_sole_literal_div_open_paragraph guarantees the inspected element is a container."],
+    [1213, "repair_wikidot_inline_div_eref_and_bib", "27f205ebee20a735", "The matching container is removed at the inspected index."],
+    [1621, "trim_hoisted_before", "d4a8a50724d8e157", "hoist_trim_kind reports Paragraph only after matching a paragraph container at the end."],
     [1283, "remove_empty_inline_blocks", "0647ee5c0b3bb40a", "The replacement suffix comes only from the last text node and the output vector is unchanged before last_mut."]
   ],
   "src/parsing/inline_format.rs": [
@@ -119,9 +122,6 @@
     [760, "split_inline_elements", "71a9dc8568d28704", "is_button_error_placeholder accepts only a container with the placeholder marker."],
     [871, "lower_wikidot_button_error_blocks", "2f270551dbcea08b", "The button error predicate tests the children of the same matched container."]
   ],
-  "src/parsing/rule/impls/block/blocks/date.rs": [
-    [372, "parse", "ea7603aee4c18344", "TIMEZONE_REGEX restricts capture one to a plus or minus sign. An absent sign is handled separately."]
-  ],
   "src/parsing/rule/impls/block/blocks/div/mod.rs": [
     [1263, "unwrap_wikidot_scored_div_paragraph_after_blockquote", "4019f47e9c125b24", "The preceding paragraph match checks the immediately following element before removing it."]
   ],
@@ -211,6 +211,7 @@
   "src/parsing/wikidot_collapsible_placement.rs": [
     [286, "unwrap_literal_div_tail_after_collapsible", "e2b6d6f7b3ebeac7", "The unwrap, relocation, conversion or ejection predicate checks a container at the exact index subsequently removed."],
     [788, "relocate_empty_collapsible_list_tail", "df13381ffab73926", "The unwrap, relocation, conversion or ejection predicate checks a container at the exact index subsequently removed."],
+    [842, "restore_quoted_collapsible_bodies", "a1595b35b02487dd", "The enclosing match only enters with Element::Collapsible at elements[index]; the removals above remove indices after index, so the container variant at this index is unchanged."],
     [867, "unwrap_heading_tail_paragraphs", "cdfb359daee6c5ea", "The unwrap, relocation, conversion or ejection predicate checks a container at the exact index subsequently removed."],
     [921, "paragraph_heading_collapsible_continuation", "0464e71adacdd5b5", "The unwrap, relocation, conversion or ejection predicate checks a container at the exact index subsequently removed."],
     [928, "paragraph_heading_collapsible_continuation", "7f703911fb2bfbcb", "The leading newline check matches the first Text child before first_mut."],
@@ -231,5 +232,8 @@
   ],
   "src/render/html/element/embed.rs": [
     [72, "render_embed", "5898fb791d4ade58", "The Iframe branch emits and returns before the inner match."]
+  ],
+  "src/parsing/rule/impls/line_break.rs": [
+    [135, "try_fuse_own_line_attempt", "034edb7d95dadebe", "A successful own-line rule that leaves the pointer unchanged consumes no token; a token stream always has InputEnd after the current bullet or numbered item, so the fallback step cannot fail."]
   ]
 }

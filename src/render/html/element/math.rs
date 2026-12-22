@@ -740,9 +740,11 @@ mod targeted_math_helpers_tests {
             "code",
         ));
         assert!(!wikidot_math_body_has_iframe("[[iframehttp://example"));
+        assert!(!wikidot_math_body_has_iframe("[[iframe http://example"));
         assert!(wikidot_math_body_has_iframe("[[iframe http://example]]"));
         assert!(wikidot_math_body_has_date("[[date   x]]"));
         assert!(!wikidot_math_body_has_date("[[date abc]]"));
+        assert!(!wikidot_math_body_has_date("[[date 12x]]"));
         assert!(wikidot_math_body_has_date("[[date 12]]"));
 
         let info = PageInfo::dummy();

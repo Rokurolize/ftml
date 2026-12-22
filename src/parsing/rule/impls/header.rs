@@ -1139,7 +1139,7 @@ mod tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;
     use crate::settings::{WikitextMode, WikitextSettings};
-    use crate::tree::{ContainerType, Element, HeadingLevel};
+    use crate::tree::{ContainerType, HeadingLevel};
 
     #[test]
     fn header_rule_collects_adjacent_headings_and_toc_flags() {
@@ -1152,9 +1152,8 @@ mod tests {
         assert_eq!(tree.table_of_contents.len(), 1);
         assert_eq!(tree.elements.len(), 3);
 
-        let Element::Container(first) = &tree.elements[0] else {
-            panic!("expected first heading, got {:?}", tree.elements[0]);
-        };
+        let first =
+            crate::test::element_container(&tree.elements[0]).expect("first heading");
         assert_eq!(
             first.ctype(),
             ContainerType::Header(Heading {
@@ -1163,9 +1162,8 @@ mod tests {
             }),
         );
 
-        let Element::Container(second) = &tree.elements[1] else {
-            panic!("expected second heading, got {:?}", tree.elements[1]);
-        };
+        let second =
+            crate::test::element_container(&tree.elements[1]).expect("second heading");
         assert_eq!(
             second.ctype(),
             ContainerType::Header(Heading {
@@ -1462,5 +1460,125 @@ mod tests {
             render("+ Plain   "),
             "<h1 id=\"toc0\"><span>Plain</span></h1>",
         );
+    }
+}
+
+#[cfg(test)]
+mod targeted_header_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{AttributeMap, Container, ContainerType};
+
+    #[test]
+    fn targeted_header_helper_edges() {
+        assert!(!wikidot_control_before_unlabeled_footnote(
+            "+ x[[footnote]]",
+            0
+        ));
+        assert!(wikidot_control_before_unlabeled_footnote(
+            "+\u{0008}[[footnote]]",
+            0
+        ));
+        assert!(!wikidot_control_before_unlabeled_footnote("+ x", 2));
+        assert!(!wikidot_heading_ends_with_spaced_empty_inline("x", 5));
+        assert!(!wikidot_heading_ends_with_spaced_empty_inline(
+            "foo [[span!x]][[/span]] ",
+            0
+        ));
+        assert!(wikidot_heading_ends_with_spaced_empty_inline(
+            "foo [[span]][[/span]] ",
+            0
+        ));
+        assert!(wikidot_heading_ends_with_spaced_empty_inline(
+            "foo [[span]][[/span]]",
+            0
+        ));
+        let mut run = vec![Element::LineBreak];
+        trim_heading_tail_run(&mut run);
+        let mut run = vec![Element::Text(Cow::Borrowed(" x"))];
+        trim_heading_tail_run(&mut run);
+        assert_eq!(run, vec![Element::Text(Cow::Borrowed("x"))]);
+        let mut run = vec![Element::Text(Cow::Borrowed("x "))];
+        trim_heading_tail_run(&mut run);
+        assert_eq!(run, vec![Element::Text(Cow::Borrowed("x"))]);
+        let mut run = vec![Element::Text(Cow::Borrowed(" x "))];
+        trim_heading_tail_run(&mut run);
+        assert_eq!(run, vec![Element::Text(Cow::Borrowed("x"))]);
+
+        let mut container = Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Borrowed("x "))],
+            AttributeMap::new(),
+        );
+        trim_heading_prefix_space(&mut container);
+        assert_eq!(container.elements().len(), 1);
+        let mut container = Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Borrowed("  "))],
+            AttributeMap::new(),
+        );
+        trim_heading_prefix_space(&mut container);
+        assert!(container.elements().is_empty());
+        let mut container = Container::new(
+            ContainerType::Paragraph,
+            vec![Element::LineBreak],
+            AttributeMap::new(),
+        );
+        trim_heading_prefix_space(&mut container);
+        assert_eq!(container.elements().len(), 1);
+
+        assert!(matches!(
+            hoist_heading_explicit_lists(Elements::None),
+            Elements::None
+        ));
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(">  + x");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::InputEnd {
+            let _ = indented_after_quote_marker(&parser);
+            parser.step().expect("token remains");
+        }
+        for source in ["x>  ", ">  ", ">>  ", "> x", "> ", ">  + x"] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            loop {
+                let _ = indented_after_quote_marker(&parser);
+                if parser.current().token == Token::InputEnd {
+                    break;
+                }
+                parser.step().expect("advance");
+            }
+        }
+        let tokenization = crate::tokenize("+\u{0008}[[footnote]]x[[/footnote]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let _ = RULE_HEADER.try_consume(&mut parser);
+        let tokenization = crate::tokenize("+ [[footnote]]x[[/footnote]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let _ = RULE_HEADER.try_consume(&mut parser);
+        for source in [
+            "+ ",
+            "+* ",
+            "++* ",
+            "+ [[span]][[/span]] ",
+            "+ [[span!x]][[/span]] ",
+            ": [[/li]]",
+            "+ [[collapsible]]x[[/collapsible]]",
+            "+ [[collapsible]][[/collapsible]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            let mut steps = 0;
+            while parser.current().token != Token::Heading && steps < 8 {
+                if parser.step().is_err() {
+                    break;
+                }
+                steps += 1;
+            }
+            let _ = RULE_HEADER.try_consume(&mut parser);
+        }
     }
 }

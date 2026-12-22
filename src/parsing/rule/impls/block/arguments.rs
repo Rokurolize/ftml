@@ -1253,3 +1253,84 @@ mod tests {
         assert_eq!(anchor_href("a-b"), "a-b");
     }
 }
+
+#[cfg(test)]
+mod targeted_arguments_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn argument_value_and_map_helpers_cover_remaining_edges() {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut no_isolation = settings.clone();
+        no_isolation.isolate_user_ids = false;
+        let value = Cow::Borrowed("a'b");
+        assert_eq!(
+            normalize_wikidot_html_id_value(&value, &no_isolation),
+            value
+        );
+        assert_eq!(
+            normalize_wikidot_html_id_value_preserving_interior_c0(&value, &no_isolation),
+            value
+        );
+        assert!(!is_interior_c0_control("a", 0, 'a'));
+        assert!(!is_interior_c0_control("\u{0000}", 0, '\u{0000}'));
+
+        let mut arguments = Arguments::new();
+        arguments.insert("first", cow!("plain"));
+        arguments.insert("class", cow!("raw-class"));
+        arguments.map_values(|value| Some(format!("<{value}>")));
+        assert_eq!(arguments.get("first").as_deref(), Some("<plain>"));
+
+        let mut arguments = Arguments::new_case_sensitive();
+        arguments.insert_explicit_empty("class");
+        assert_eq!(
+            arguments.take_normalized_wikidot_class().as_deref(),
+            Some("")
+        );
+
+        let mut arguments = Arguments::new();
+        arguments.insert_explicit_empty("flag");
+        assert_eq!(
+            arguments
+                .get_with_bare("flag")
+                .map(|(value, bare)| (value.into_owned(), bare)),
+            Some((String::new(), false))
+        );
+
+        let mut arguments = Arguments::new();
+        arguments.insert_explicit_empty("empty");
+        let snapshot = arguments.to_hash_map();
+        assert_eq!(snapshot.get("empty").map(Cow::as_ref), Some(""));
+
+        let tokenization = crate::tokenize("[[module x]]");
+        let page_info = PageInfo::dummy();
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let mut arguments = Arguments::new();
+        assert_eq!(
+            arguments.get_value::<u32>(&parser, "missing").unwrap(),
+            None
+        );
+        arguments.insert("count", cow!("12"));
+        assert_eq!(
+            arguments.get_value::<u32>(&parser, "count").unwrap(),
+            Some(12)
+        );
+
+        let mut arguments = Arguments::new();
+        arguments.inner.insert(
+            ArgumentKey {
+                value: Cow::Borrowed("title"),
+                case_sensitive: false,
+            },
+            Cow::Borrowed("value"),
+        );
+        let attributes = arguments.to_attribute_map(&settings);
+        assert_eq!(
+            attributes.get().get("title").map(Cow::as_ref),
+            Some("value")
+        );
+    }
+}

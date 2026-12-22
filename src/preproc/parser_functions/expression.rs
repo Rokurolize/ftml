@@ -1720,3 +1720,155 @@ mod targeted_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_expression_tests {
+    use super::*;
+
+    #[test]
+    fn evaluate_syntax_and_format_edges() {
+        let options = WikidotParserFunctionOptions::default();
+        for expression in [
+            "* )",
+            "* ,",
+            "* (",
+            "* (1",
+            "1 +",
+            "1 + )",
+            "1 + (",
+            "1 + (2",
+            "@",
+            "1 @",
+            "1,",
+            "1 .",
+            "1..",
+            "(1))",
+            ".a",
+            "(.)",
+            "1?",
+            "1 + ?",
+            "1+2)",
+            "2(3).5",
+            "(2) .5",
+            "(1,2",
+            "1, ",
+            "1,,2",
+            "1 + 2 3",
+            "1 + )2",
+            "((1)",
+            "abs(1,2,3)",
+            "min(1,2,3,4)",
+            "foo(1)",
+            "PI()",
+            "1/0.0",
+            "1%0.0",
+        ] {
+            let _ = evaluate(expression, options);
+        }
+        assert_eq!(format_number(f64::NEG_INFINITY), "-INF");
+        assert_eq!(format_number(f64::INFINITY), "INF");
+        assert_eq!(format_number(f64::NAN), "NAN");
+        assert_eq!(format_number(-0.0), "-0");
+        assert_eq!(format_number(0.0), "0");
+        assert!(format_number(1e20).contains('E'));
+        assert!(format_number(1e-10).contains('E'));
+        assert_eq!(format_value(Value::Boolean(true)), "true");
+        assert_eq!(format_value(Value::Null), "");
+        assert!(compare_values(
+            ">=",
+            Value::Boolean(true),
+            Value::Boolean(false)
+        ));
+        assert!(compare_values("<=", Value::Null, Value::Number(0.0)));
+        assert!(compare_values("==", Value::Number(1.0), Value::Number(1.0)));
+        assert!(compare_values("!=", Value::Number(1.0), Value::Number(2.0)));
+        assert!(compare_values(">", Value::Number(2.0), Value::Number(1.0)));
+        assert!(compare_values("<", Value::Number(1.0), Value::Number(2.0)));
+        assert_eq!(leading_identifier(""), None);
+        assert_eq!(leading_identifier("_x"), Some("_x"));
+        assert!(leading_number(".5"));
+        assert!(!leading_number("."));
+        assert_eq!(syntax_tail("a\u{0}b", 0), "ab");
+    }
+
+    fn new_parser(input: &[u8]) -> ExpressionParser<'_> {
+        ExpressionParser {
+            input,
+            offset: 0,
+            operations: 0,
+            parentheses: 0,
+            extra_stack_values: 0,
+            value_stack: Vec::new(),
+            options: WikidotParserFunctionOptions::default(),
+        }
+    }
+
+    #[test]
+    fn operator_rhs_can_consume_the_pushed_left_operand() {
+        let options = WikidotParserFunctionOptions::default();
+        for (expression, operator) in [
+            ("1 || min(1,)", "||"),
+            ("1 && min(1,)", "&&"),
+            ("1 >= min(1,)", ">="),
+            ("1 - min(1,)", "-"),
+            ("1 * min(1,)", "*"),
+            ("1 / min(1,)", "/"),
+            ("1 % min(1,)", "%"),
+            ("1 ^ min(1,)", "^"),
+            ("1 (min(1,))", "*"),
+        ] {
+            assert_eq!(
+                evaluate(expression, options),
+                Err(ExpressionError::TooFewParameters(operator, 2, 1)),
+                "{expression}",
+            );
+        }
+    }
+
+    #[test]
+    fn evaluate_reports_missing_operand_and_trailing_syntax() {
+        let options = WikidotParserFunctionOptions::default();
+        assert_eq!(
+            evaluate("(1,)", options),
+            Err(ExpressionError::SyntaxNear(")".to_owned())),
+        );
+        assert_eq!(
+            evaluate("1 !2", options),
+            Err(ExpressionError::SyntaxNear("!2".to_owned())),
+        );
+    }
+
+    #[test]
+    fn direct_parser_helpers_cover_dot_unclosed_and_token_edges() {
+        assert_eq!(
+            new_parser(b".").parse_primary(),
+            Err(ExpressionError::SyntaxNear(".".to_owned())),
+        );
+        assert_eq!(
+            new_parser(b".x").parse_primary(),
+            Err(ExpressionError::Invalid),
+        );
+        assert_eq!(
+            new_parser(b".").parse_number(),
+            Err(ExpressionError::Invalid),
+        );
+        assert_eq!(
+            new_parser(b" ").parse_function_arg(),
+            Err(ExpressionError::UnclosedParenthesis),
+        );
+        assert_eq!(
+            new_parser(b"@").unclosed_paren_error(),
+            ExpressionError::SyntaxNear("@".to_owned()),
+        );
+        assert!(new_parser(b"").starts_valid_token());
+        assert!(new_parser(b"(").starts_valid_token());
+        assert!(new_parser(b"*").starts_valid_token());
+        assert!(!new_parser(b"@").starts_valid_token());
+    }
+
+    #[test]
+    fn numeric_compare_and_integer_formatting_edges() {
+        assert!(compare_values(">=", Value::Number(2.0), Value::Number(1.0),));
+        assert_eq!(format_number(1.0), "1");
+    }
+}

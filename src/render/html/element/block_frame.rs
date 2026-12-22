@@ -76,3 +76,51 @@ pub fn render_block_frame(ctx: &mut HtmlContext, frame: BlockFrame) {
         render_elements(ctx, children);
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, Element, HeadingLevel, HeadingReopen, SyntaxTree,
+        WikidotBlockFrameElement, WikidotFrameLink,
+    };
+
+    #[test]
+    fn block_frame_heading_link_emits_heading_id() {
+        let tree = SyntaxTree {
+            elements: vec![Element::WikidotBlockFrame(Box::new(
+                WikidotBlockFrameElement {
+                    attributes: AttributeMap::new(),
+                    children: vec![Element::Text(cow!("body"))],
+                    collapsible_link: Some(WikidotFrameLink {
+                        text: Some(cow!("Show")),
+                        show: true,
+                        spans: Vec::new(),
+                        heading: Some(HeadingReopen {
+                            level: HeadingLevel::Two,
+                            id: Some(cow!("reopen-id")),
+                            label_empty: false,
+                            label_had_trailing_space: false,
+                        }),
+                    }),
+                    omit_close: false,
+                    outer_close_eof: false,
+                },
+            ))],
+            ..SyntaxTree::default()
+        };
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let output = HtmlRender.render(&tree, &page_info, &settings);
+        assert!(
+            output.body.contains(r#"<h2 id="reopen-id">"#),
+            "{}",
+            output.body
+        );
+        assert!(output.body.contains("Show"), "{}", output.body);
+    }
+}

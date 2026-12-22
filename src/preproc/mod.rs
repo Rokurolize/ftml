@@ -478,3 +478,16 @@ fn replacer_helpers_cover_regex_replace_and_surround() {
     replace.replace(&mut empty_replace, &mut buffer);
     assert_eq!(empty_replace, "zzz");
 }
+
+#[test]
+fn replacer_surround_advances_across_multiple_matches() {
+    let surround = Replacer::RegexSurround {
+        regex: Regex::new("(b)").unwrap(),
+        begin: "[",
+        end: "]",
+    };
+    let mut text = "b b".to_owned();
+    let mut buffer = String::new();
+    surround.replace(&mut text, &mut buffer);
+    assert_eq!(text, "[b] [b]");
+}

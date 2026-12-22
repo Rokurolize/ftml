@@ -801,3 +801,119 @@ fn module_opener_has_leading_space(parser: &Parser<'_, '_>) -> bool {
             .is_some_and(char::is_whitespace)
     })
 }
+
+#[cfg(all(test, feature = "html"))]
+mod tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn module_helper_checks_cover_invalid_openers_and_separators() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization = crate::tokenize("[[ x");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 3 {
+            parser.step().expect("token before x");
+        }
+        assert!(module_opener_has_leading_space(&parser));
+
+        let tokenization = crate::tokenize("[[x y");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 4 {
+            parser.step().expect("token before y");
+        }
+        assert!(!module_opener_has_leading_space(&parser));
+
+        for (source, opener_start, name, expected) in [
+            ("[[module css", 0, "module", true),
+            ("[[modulecss", 0, "module", false),
+            ("[[other css", 0, "module", false),
+            ("[[module ", 0, "module", false),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let parser = Parser::new(&tokenization, &page_info, &settings);
+            assert_eq!(
+                wikidot_module_opener_has_separator(&parser, opener_start, name),
+                expected,
+                "{source:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn module_body_consumer_reports_eof_and_wrong_end_name() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization = crate::tokenize("");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("input end");
+        let error = consume_wikidot_module_body_at(
+            &mut parser,
+            WikidotModuleCloser {
+                start: 100,
+                body_end: 100,
+            },
+        )
+        .expect_err("missing closer should reach eof");
+        assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
+
+        let tokenization = crate::tokenize("[[/div]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("reach end block token");
+        }
+        let closer_start = parser.current().span.start;
+        let error = consume_wikidot_module_body_at(
+            &mut parser,
+            WikidotModuleCloser {
+                start: closer_start,
+                body_end: closer_start,
+            },
+        )
+        .expect_err("wrong closer name should fail");
+        assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
+    }
+
+    #[test]
+    fn wikidot_module_runtime_branches_cover_same_line_and_code_reemit() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for source in [
+            "[[module Rate]][[/module]]",
+            "[[module CountPages]][[code]]x[[/code]][[/module]]",
+            "[[module CountPages]]\n[[code]]x[[/code]]\n[[/module]]",
+            "[[module CountPages]]\nbody\n[[/module]]",
+            "[[module CountPages]]\n",
+            "[[module Foo]]\nbody\n[[/module]]",
+            "[[module CountPages]]\n[[module Rate]][[/module]]\n[[/module]]",
+            "[[module CountPages]]\n[[module Rate]]\nbody\n[[/module]]\n[[/module]]",
+            "[[module Foo]]\n[[module Bar]]\nbody\n[[/module]]\n[[/module]]",
+            "[[module Foo]]\n[[module Bar]][[/module]]\n[[/module]]",
+            "[[ module Rate]]\n[[/module]]",
+            "[[\tmodule Rate]]\n[[/module]]",
+            "[[moduleRate]]",
+            "[[module PageTree]][[/module]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = (tree, errors);
+        }
+
+        let source = "[[module CountPages]][[code]]x[[/code]][[/module]]";
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let _ = (tree, errors);
+
+        let source = "[[module CountPages]]\nbody\n[[/module]]";
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let _ = (tree, errors);
+    }
+}

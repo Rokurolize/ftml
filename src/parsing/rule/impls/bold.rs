@@ -273,11 +273,9 @@ fn classify_tail_gap(
                     }) && rest
                         .get(1)
                         .is_some_and(|token| token.token == Token::RightBlock)
-                } else if cursor >= 2 {
+                } else {
                     block_head_is(rest, cursor - 2, "ul", false)
                         || block_head_is(rest, cursor - 2, "ol", false)
-                } else {
-                    false
                 };
                 if is_list_head {
                     if blank_seen {
@@ -1096,15 +1094,19 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
     // anchor body (probed live: muse-probe-anc72-*-cont/multi/fold/nopost —
     // items unstyled, markers consumed, bare/content/nothing tails),
     // while they cross normally in span/size/free scopes.
-    if !match container.ctype() {
-        ContainerType::Underline | ContainerType::Strikethrough => true,
-        ContainerType::Bold
-        | ContainerType::Italics
-        | ContainerType::Superscript
-        | ContainerType::Subscript
-        | ContainerType::Monospace => in_anchor,
-        _ => false,
-    } {
+    let stops_at_list = matches!(
+        container.ctype(),
+        ContainerType::Underline | ContainerType::Strikethrough
+    ) || (in_anchor
+        && matches!(
+            container.ctype(),
+            ContainerType::Bold
+                | ContainerType::Italics
+                | ContainerType::Superscript
+                | ContainerType::Subscript
+                | ContainerType::Monospace
+        ));
+    if !stops_at_list {
         return elements;
     }
     let crosses_list = container
@@ -1397,5 +1399,176 @@ mod tests {
         );
         assert!(html.contains("</div><br />\n[[/=]]||**"), "{html}");
         assert!(!html.contains("<strong>"), "{html}");
+    }
+}
+
+#[cfg(all(test, feature = "html"))]
+mod targeted_bold_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser};
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn tok(
+        token: Token,
+        slice: &str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'_> {
+        ExtractedToken { token, slice, span }
+    }
+
+    #[test]
+    fn bold_gap_classifiers_cover_blank_and_monospace_edges() {
+        let current = tok(Token::LineBreak, "\n", 0..1);
+        assert!(!gap_has_blank(&current, &[]));
+        assert!(gap_has_blank(
+            &current,
+            &[tok(Token::LineBreak, "\n", 1..2)]
+        ));
+        let mono = tok(Token::RightMonospace, "}}", 0..2);
+        assert!(gap_has_blank(
+            &mono,
+            &[tok(Token::ParagraphBreak, "\n\n", 2..4)]
+        ));
+        let left = tok(Token::LeftBlock, "[[", 0..2);
+        assert!(
+            classify_tail_gap(
+                &left,
+                &[
+                    tok(Token::Identifier, "ul", 2..4),
+                    tok(Token::RightBlock, "]]", 4..6),
+                ],
+                &[]
+            )
+            .is_none()
+        );
+        let space = tok(Token::Whitespace, " ", 0..1);
+        assert!(
+            classify_tail_gap(
+                &space,
+                &[
+                    tok(Token::Whitespace, " ", 1..2),
+                    tok(Token::LeftBlock, "[[", 2..4),
+                    tok(Token::Identifier, "ul", 4..6),
+                    tok(Token::RightBlock, "]]", 6..8),
+                ],
+                &[]
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn bold_empty_list_helper_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let pad = " ".repeat(64);
+        let shape = crate::tokenize(&pad);
+
+        let tokenization = shape.with_tokens(vec![tok(Token::Other, "x", 0..1)]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(empty_list_bold_after(&parser).is_none());
+
+        let tokenization = shape.with_tokens(vec![
+            tok(Token::Bold, "**", 0..2),
+            tok(Token::LeftBlock, "[[", 3..5),
+            tok(Token::Identifier, "ul", 5..7),
+            tok(Token::RightBlock, "]]", 7..9),
+        ]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(empty_list_bold_after(&parser).is_none());
+
+        let tokenization = shape.with_tokens(vec![
+            tok(Token::Bold, "**", 0..2),
+            tok(Token::LeftBlock, "[[", 2..4),
+            tok(Token::Identifier, "ul", 4..6),
+            tok(Token::RightBlock, "]]", 6..8),
+            tok(Token::LeftBlock, "[[", 8..10),
+            tok(Token::Identifier, "li", 10..12),
+            tok(Token::RightBlock, "]]", 12..14),
+            tok(Token::LeftBlockEnd, "[[/", 14..17),
+            tok(Token::Identifier, "li", 17..19),
+            tok(Token::RightBlock, "]]", 19..21),
+            tok(Token::LeftBlockEnd, "[[/", 21..24),
+            tok(Token::Identifier, "ul", 24..26),
+            tok(Token::RightBlock, "]]", 26..28),
+            tok(Token::Bold, "**", 30..32),
+        ]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(empty_list_bold_after(&parser).is_none());
+    }
+
+    #[test]
+    fn bold_embed_hoist_and_text_helpers() {
+        let error_div =
+            Element::Container(Container::new(ContainerType::Div, vec![text!("err")], {
+                let mut attrs = AttributeMap::new();
+                attrs.insert("class", cow!("error-block"));
+                attrs
+            }));
+        let elements = Elements::Single(Element::Container(Container::new(
+            ContainerType::Bold,
+            vec![text!("before"), error_div, text!("after")],
+            AttributeMap::new(),
+        )));
+        let (hoisted, changed) = hoist_wikidot_embed_error_blocks(elements);
+        assert!(changed);
+        assert!(!matches!(hoisted, Elements::None));
+
+        let mut text = String::new();
+        body_text_into(&Elements::None, &mut text);
+        assert!(text.is_empty());
+        let nested = Elements::Multiple(vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(cow!("[[note]] x [[/note]]"))],
+            AttributeMap::new(),
+        ))]);
+        assert!(body_contains_literal_note_region(&nested));
+        assert!(body_contains_literal_footnote_close(&Elements::Multiple(
+            vec![Element::Partial(PartialElement::WikidotFoster(vec![
+                Element::Text(cow!("[[/footnote]]"))
+            ]))]
+        )));
+        assert_eq!(literal_note_head_at("[[notex [[note]]"), Some(8));
+        assert!(stampable_container_index(&Elements::None).is_none());
+        assert!(find_color_stop_at_list_info(&Elements::None, false).is_none());
+        let mut elements = Elements::Single(text!("x"));
+        assert!(find_color_stop_at_list_attrs_mut(&mut elements).is_none());
+        let mut elements = Elements::Multiple(vec![
+            text!("x"),
+            Element::Color {
+                color: cow!("red"),
+                background: false,
+                elements: Vec::new(),
+                attributes: AttributeMap::new(),
+            },
+        ]);
+        assert!(find_color_stop_at_list_attrs_mut(&mut elements).is_some());
+        assert!(find_stop_at_list_container(&Elements::None).is_none());
+        let mut elements = Elements::Single(text!("x"));
+        assert!(find_stop_at_list_container_mut(&mut elements).is_none());
+        let mut elements = Elements::None;
+        assert!(find_stop_at_list_container_mut(&mut elements).is_none());
+        assert!(
+            find_color_stop_at_list_info(&Elements::Multiple(vec![text!("x")]), false)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn bold_split_whitespace_and_scopeless_none() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("*[[iftags -zzz]][[/iftags]]* word**");
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(matches!(
+            mark_scopeless_span_list_close_tail(&parser, false, Elements::None),
+            Elements::None
+        ));
     }
 }

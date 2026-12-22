@@ -243,3 +243,86 @@ mod tests {
         assert!(!prefix_has_authored_syntax(&line[..start]));
     }
 }
+
+#[cfg(test)]
+mod targeted_footnote_first_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{Element, PartialElement};
+
+    #[test]
+    fn footnote_first_helper_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!unowned_footnote_first(&parser, 5, 2, &[]));
+        assert!(!unowned_footnote_first(
+            &parser,
+            0,
+            1,
+            &[Element::Footnote(1.into())]
+        ));
+        assert!(!unowned_footnote_first(
+            &parser,
+            0,
+            2,
+            &[Element::Footnote(1.into())]
+        ));
+
+        let mut elements = vec![
+            Element::Text(cow!(" ")),
+            Element::LineBreak,
+            Element::Partial(PartialElement::InlineFormatOpen(
+                crate::tree::InlineFormatKind::Bold,
+            )),
+            Element::Container(crate::tree::Container::new(
+                crate::tree::ContainerType::Paragraph,
+                vec![Element::Footnote(1.into())],
+                crate::tree::AttributeMap::new(),
+            )),
+        ];
+        assert!(remove_first_footnote(&mut elements));
+        let mut elements = vec![Element::Anchor {
+            target: None,
+            attributes: crate::tree::AttributeMap::new(),
+            elements: vec![Element::Footnote(1.into())],
+        }];
+        assert!(remove_first_footnote(&mut elements));
+        let mut elements = vec![Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![Element::Text(cow!("x"))],
+            attributes: crate::tree::AttributeMap::new(),
+        }];
+        assert!(!remove_first_footnote(&mut elements));
+        let mut elements = vec![Element::Text(cow!("x"))];
+        assert!(!remove_first_footnote(&mut elements));
+        let mut elements = vec![Element::Footnote(1.into())];
+        assert!(remove_first_footnote(&mut elements));
+        let mut elements = vec![Element::LineBreak, Element::Footnote(1.into())];
+        assert!(remove_first_footnote(&mut elements));
+        let mut elements = vec![Element::Text(cow!(" "))];
+        assert!(!remove_first_footnote(&mut elements));
+        let mut element = Element::Container(crate::tree::Container::new(
+            crate::tree::ContainerType::Paragraph,
+            vec![Element::Text(cow!("x"))],
+            crate::tree::AttributeMap::new(),
+        ));
+        assert!(!remove_first_footnote_from_element(&mut element));
+
+        assert!(!footnote_closes_on_line("x", 5, 2));
+        assert!(!footnote_closes_on_line("[!--x", 0, 5));
+        assert!(footnote_closes_on_line("[!--x--][[/footnote]]", 0, 21));
+        assert!(!footnote_closes_on_line("plain", 0, 5));
+        assert_eq!(find_uncommented_footnote("x[[footnote]]"), Some(1));
+        assert_eq!(find_uncommented_footnote("\u{65e5}[[footnote]]"), Some(3));
+        assert_eq!(find_uncommented_footnote("plain"), None);
+        assert!(!prefix_has_authored_syntax("  "));
+        assert!(!prefix_has_authored_syntax("[!--x--] "));
+        assert!(prefix_has_authored_syntax("> [[footnote]]"));
+        assert!(prefix_has_authored_syntax("**[[footnote]]"));
+    }
+}

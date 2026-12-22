@@ -306,12 +306,14 @@ fn try_consume_strikethrough<'r, 't>(
     {
         parser.step_n(close_index + 2)?;
         let mut literal = literal;
-        if let Some(rest) = literal.strip_prefix("--") {
-            literal = format!("\u{2014}{rest}");
+        let Some(rest) = literal.strip_prefix("--") else {
+            unreachable!("double-dash literal starts with opener");
+        };
+        literal = format!("\u{2014}{rest}");
+        if !literal.ends_with("--") {
+            unreachable!("double-dash literal ends with closer");
         }
-        if literal.ends_with("--") {
-            literal.replace_range(literal.len() - 2.., "\u{2014}");
-        }
+        literal.replace_range(literal.len() - 2.., "\u{2014}");
         return success_elements(Element::Text(std::borrow::Cow::Owned(literal)));
     }
     if token == Token::DoubleDash
@@ -551,18 +553,19 @@ fn try_consume_wikidot_strike_across_scored_list<'r, 't>(
         _ => return None,
     };
 
-    if let Element::List { items, .. } = &mut list_el {
-        for item in items.iter_mut() {
-            if let crate::tree::ListItem::Elements { elements, .. } = item
-                && !elements.is_empty()
-            {
-                let inner = std::mem::take(elements);
-                elements.push(Element::Container(Container::new(
-                    ContainerType::Strikethrough,
-                    inner,
-                    AttributeMap::new(),
-                )));
-            }
+    let Element::List { items, .. } = &mut list_el else {
+        unreachable!("list element matched above");
+    };
+    for item in items.iter_mut() {
+        if let crate::tree::ListItem::Elements { elements, .. } = item
+            && !elements.is_empty()
+        {
+            let inner = std::mem::take(elements);
+            elements.push(Element::Container(Container::new(
+                ContainerType::Strikethrough,
+                inner,
+                AttributeMap::new(),
+            )));
         }
     }
     let open_para = Element::Container(Container::new(

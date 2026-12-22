@@ -1873,6 +1873,14 @@ mod targeted_expression_tests {
             Err(ExpressionError::UnclosedParenthesis),
         );
         assert_eq!(
+            new_parser(b"(-").parse_primary(),
+            Err(ExpressionError::TooFewParameters("-", 1, 0)),
+        );
+        assert_eq!(
+            new_parser(b"(1, -").parse_primary(),
+            Err(ExpressionError::TooFewParameters("-", 1, 0)),
+        );
+        assert_eq!(
             new_parser(b"@").unclosed_paren_error(),
             ExpressionError::SyntaxNear("@".to_owned()),
         );

@@ -1326,9 +1326,10 @@ pub(super) fn validate_and_clean_inline_format<'r, 't>(
                 };
                 return Ok(PostCollectInlineFormat::Vanished(elements));
             }
-            if let Elements::Single(element) = elements {
-                elements = Elements::Multiple(vec![element, text!(" ")]);
-            }
+            let Elements::Single(element) = elements else {
+                unreachable!("hoisted trailing space requires single element");
+            };
+            elements = Elements::Multiple(vec![element, text!(" ")]);
         }
     }
     if legacy

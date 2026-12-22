@@ -1459,12 +1459,13 @@ where
                             || parser.current().token == Token::ParagraphBreak
                         {
                             elements.pop();
-                            if let Some(last) = counts.last_mut() {
-                                if last.0 > 1 {
-                                    last.0 -= 1;
-                                } else {
-                                    counts.pop();
-                                }
+                            let Some(last) = counts.last_mut() else {
+                                unreachable!("split batch counts are non-empty");
+                            };
+                            if last.0 > 1 {
+                                last.0 -= 1;
+                            } else {
+                                counts.pop();
                             }
                             drop_blank_after_flat_list_collapsible = true;
                         }

@@ -5259,6 +5259,31 @@ mod tests {
         let result = collapse_wikidot_run_list(element.clone());
         assert_eq!(result, element);
     }
+
+    #[test]
+    fn control_only_and_trailing_unscored_div_split() {
+        let mut empty_parser = leaked_parser_with_layout("* \n", Layout::Wikidot);
+        empty_parser.step().unwrap();
+        empty_parser.set_rule(RULE_LIST);
+        let empty = RULE_LIST.try_consume(&mut empty_parser).unwrap();
+        assert!(empty.item.as_ref().is_empty());
+        assert!(empty_parser.take_wikidot_empty_list_marker_boundary());
+
+        let mut parser = leaked_parser_with_layout("* \x01\n", Layout::Wikidot);
+        parser.step().unwrap();
+        parser.set_rule(RULE_LIST);
+        let control = RULE_LIST.try_consume(&mut parser);
+        assert!(control.is_ok());
+
+        let mut split_parser = leaked_parser_with_layout(
+            "* a\\\n[[div]]\np1\n\np2\n[[/div]]",
+            Layout::Wikidot,
+        );
+        split_parser.step().unwrap();
+        split_parser.set_rule(RULE_LIST);
+        let split = RULE_LIST.try_consume(&mut split_parser);
+        assert!(split.is_ok());
+    }
 }
 
 #[test]

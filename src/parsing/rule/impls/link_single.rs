@@ -15520,9 +15520,11 @@ mod targeted_batch5_tests {
     #[test]
     fn link_single_interwiki_control_colon_and_case_mismatch() {
         let page_info = PageInfo::dummy();
-        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        settings.interwiki = crate::settings::DEFAULT_INTERWIKI.clone();
         for source in [
-            "[\u{0001}http:foo]",
+            "[\u{0001}wikipedia:Page]",
             "[wikipedia::Page]",
             "[Wikipedia:Page label]",
         ] {

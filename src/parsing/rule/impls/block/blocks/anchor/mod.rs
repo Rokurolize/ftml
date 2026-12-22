@@ -516,18 +516,17 @@ fn parse_fn<'r, 't>(
                     attributes
                         .insert(WIKIDOT_SCORE_KEEP_CLOSING_BREAK_ATTRIBUTE, cow!(""));
                 }
-                if let Some(after_close) = source.get(close_start + 6..) {
-                    let bytes = after_close.as_bytes();
-                    if bytes.len() >= 3
-                        && matches!(bytes[0], b' ' | b'\t')
-                        && bytes[1] == b'_'
-                        && matches!(bytes[2], b'\r' | b'\n')
-                    {
-                        attributes.insert(
-                            WIKIDOT_SCORE_KEEP_TRAILING_BREAK_ATTRIBUTE,
-                            cow!(""),
-                        );
-                    }
+                let Some(after_close) = source.get(close_start + 6..) else {
+                    unreachable!("close_start points at 6-byte ASCII anchor closer");
+                };
+                let bytes = after_close.as_bytes();
+                if bytes.len() >= 3
+                    && matches!(bytes[0], b' ' | b'\t')
+                    && bytes[1] == b'_'
+                    && matches!(bytes[2], b'\r' | b'\n')
+                {
+                    attributes
+                        .insert(WIKIDOT_SCORE_KEEP_TRAILING_BREAK_ATTRIBUTE, cow!(""));
                 }
             }
             if after_explicit_list {

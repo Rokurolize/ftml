@@ -1050,19 +1050,18 @@ fn wikidot_pipe_table_scored_anchor_swallow(
     if closer_byte < line_end {
         // Single-line scored anchor `[[a_ ...]]lk[[/a]]` right before `[[/cell]]`/`[[/hcell]]`:
         // PHP Table swallows the joined cell closer line too.
-        if let Some(next_rest) = source.get(resume_byte..) {
-            let next_len = next_rest.find('\n').unwrap_or(next_rest.len());
-            let next_trimmed = next_rest[..next_len].trim_matches([' ', '\t', '\r']);
-            if next_trimmed.eq_ignore_ascii_case("[[/cell]]")
-                || next_trimmed.eq_ignore_ascii_case("[[/hcell]]")
-            {
-                let after_cell = resume_byte + next_len;
-                resume_byte = if after_cell < source.len() {
-                    after_cell + 1
-                } else {
-                    after_cell
-                };
-            }
+        let next_rest = source.get(resume_byte..).expect("resume_byte in source");
+        let next_len = next_rest.find('\n').unwrap_or(next_rest.len());
+        let next_trimmed = next_rest[..next_len].trim_matches([' ', '\t', '\r']);
+        if next_trimmed.eq_ignore_ascii_case("[[/cell]]")
+            || next_trimmed.eq_ignore_ascii_case("[[/hcell]]")
+        {
+            let after_cell = resume_byte + next_len;
+            resume_byte = if after_cell < source.len() {
+                after_cell + 1
+            } else {
+                after_cell
+            };
         }
         return Some(WikidotPipeAnchorSwallow::SkipTo {
             resume_byte,
@@ -5978,6 +5977,14 @@ mod coverage_tests {
                 let _ = wikidot_spill_closer_drops_post_list_break(parser);
             });
         }
+        with_parser_mut(" _\n> + H", Layout::Wikidot, |parser| {
+            parser.set_native_blockquote_depth(Some(1));
+            assert!(wikidot_underscore_break_releases_row(parser));
+        });
+        with_parser_mut(" _\n> text", Layout::Wikidot, |parser| {
+            parser.set_native_blockquote_depth(Some(1));
+            assert!(!wikidot_underscore_break_releases_row(parser));
+        });
     }
 
     #[test]

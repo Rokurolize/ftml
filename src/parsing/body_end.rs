@@ -435,14 +435,12 @@ impl<'r, 't> Parser<'r, 't> {
                 })
         };
         if accepted {
-            if let Some(name) = parsed_name.as_deref() {
-                let bare = name.strip_suffix('_').unwrap_or(name);
-                if (bare.eq_ignore_ascii_case("row")
-                    || bare.eq_ignore_ascii_case("table"))
-                    && self.wikidot_list_line_table_closer_is_item_text(start)
-                {
-                    return false;
-                }
+            let name = parsed_name.as_deref().expect("accepted closer has name");
+            let bare = name.strip_suffix('_').unwrap_or(name);
+            if (bare.eq_ignore_ascii_case("row") || bare.eq_ignore_ascii_case("table"))
+                && self.wikidot_list_line_table_closer_is_item_text(start)
+            {
+                return false;
             }
             return true;
         }

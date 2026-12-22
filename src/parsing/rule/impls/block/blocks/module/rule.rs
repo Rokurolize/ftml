@@ -1094,8 +1094,11 @@ mod targeted_batch6_tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         for source in [
             "x \u{5b}\u{5b}module Rate]]\u{5b}\u{5b}/module]]",
+            "x \u{5b}\u{5b}module Rate]] \u{5b}\u{5b}/module]]",
+            "x \u{5b}\u{5b}module CSS]] \u{5b}\u{5b}/module]]",
             "x \u{5b}\u{5b}module UnknownMod]]\u{5b}\u{5b}/module]]",
             "\u{5b}\u{5b}module UnknownMod]] \n\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module UnknownMod]] x\n\u{5b}\u{5b}/module]]",
             "\u{5b}\u{5b}module UnknownOuter]]\n\u{5b}\u{5b}module UnknownInner]]\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module]]",
             "\u{5b}\u{5b}module UnknownOuter]]\n\u{5b}\u{5b}module UnknownInner]]\u{5b}\u{5b}/module]]",
         ] {

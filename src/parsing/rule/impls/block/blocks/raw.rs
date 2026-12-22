@@ -225,4 +225,19 @@ mod targeted_raw_block_tests {
                 if matches!(&items[0], Element::Text(text) if text.as_ref() == "x")
         ));
     }
+
+    #[test]
+    fn ftml_raw_block_trims_newlines_for_crlf_body() {
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikijump,
+        );
+        for input in ["[[raw]]\nhello\n[[/raw]]", "[[raw]]\r\nhello\r\n[[/raw]]"] {
+            let tokenization = crate::tokenize(input);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(format!("{tree:?}").contains("Raw("), "{input:?}: {tree:#?}");
+        }
+    }
 }

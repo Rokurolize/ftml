@@ -3154,7 +3154,7 @@ fn wikidot_unquoted_quote_footnote_tail(
     let closer_end = closer + "[[/footnote]]".len();
     let Some(tail) = source.get(closer_end..parser.current().span.end.min(source.len()))
     else {
-        return false;
+        unreachable!("footnote closer span verified above");
     };
     !tail.is_empty() && !tail.contains(['\n', '\r'])
 }
@@ -5310,11 +5310,12 @@ fn normalize_wikidot_scored_anchor_quote_rows<'t>(
                     while matches!(cont_elems.last(), Some(Element::LineBreak)) {
                         cont_elems.pop();
                     }
-                    if let Some(target) =
+                    let Some(target) =
                         wikidot_last_list_or_deflist_item_mut(&mut depths[i].2.elements)
-                    {
-                        target.extend(cont_elems);
-                    }
+                    else {
+                        unreachable!("scored list item verified above");
+                    };
+                    target.extend(cont_elems);
                     // If an empty `>` row now separates this list from another
                     // native list of the same type (rc300-03), drop the empty
                     // row so merge_adjacent_native_list_rows merges them.

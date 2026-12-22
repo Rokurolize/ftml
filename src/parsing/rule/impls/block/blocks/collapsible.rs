@@ -1288,3 +1288,78 @@ mod targeted_batch5_tests {
         let _ = parse_fn(&mut parser, "collapsible", 0, false, false, false);
     }
 }
+
+#[cfg(test)]
+mod targeted_batch6_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn collapsible_batch6_heading_tail_closer_and_quoted_trailing_space() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}collapsible]]\n+ \u{5b}\u{5b}collapsible]]tail\u{5b}\u{5b}/collapsible]]\n\u{5b}\u{5b}/collapsible]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let inner_head = source.find("+ \u{5b}\u{5b}collapsible").unwrap() + 2;
+        let tail_pos = source.find("tail").unwrap();
+        while parser.current().span.start < tail_pos {
+            parser.step().unwrap();
+        }
+        let tail = super::collect_wikidot_heading_line_tail(&mut parser, inner_head)
+            .expect("heading tail");
+        assert!(matches!(
+            tail.item.as_slice(),
+            [Element::Container(container)]
+                if container.ctype() == ContainerType::Paragraph
+        ));
+
+        for source in [
+            "> * \u{5b}\u{5b}collapsible]]  \n> * \u{5b}\u{5b}/collapsible]]",
+            "> * \u{5b}\u{5b}collapsible]]\t\n> * \u{5b}\u{5b}/collapsible]]",
+            "> * \u{5b}\u{5b}collapsible]] \n> * \u{5b}\u{5b}/collapsible]]\n> next",
+        ] {
+            let mut prepped = source.to_owned();
+            crate::preprocess_for_layout(&mut prepped, Layout::Wikidot);
+            for input in [source.to_owned(), prepped] {
+                let tokenization = crate::tokenize(&input);
+                let (tree, _errors) =
+                    crate::parse(&tokenization, &page_info, &settings).into();
+                let _ = HtmlRender.render(&tree, &page_info, &settings);
+            }
+        }
+    }
+
+    #[test]
+    fn collapsible_batch6_inline_quote_suffix_removes_text_newline() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "> \u{5b}\u{5b}collapsible]]\u{5b}\u{5b}/collapsible]]y";
+        let y_pos = source.rfind('y').unwrap();
+        let tokenization = crate::tokenize(source);
+        let tokens: Vec<_> = tokenization
+            .tokens()
+            .iter()
+            .cloned()
+            .map(|mut token| {
+                if token.span.start == y_pos {
+                    token.token = Token::Other;
+                    token.slice = "\n";
+                }
+                token
+            })
+            .collect();
+        let custom = tokenization.with_tokens(tokens);
+        let (tree, errors) = crate::parse(&custom, &page_info, &settings).into();
+        let _ = HtmlRender.render(&tree, &page_info, &settings);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(
+            format!("{tree:?}").contains("CollapsibleElement { elements: []"),
+            "{tree:?}"
+        );
+    }
+}

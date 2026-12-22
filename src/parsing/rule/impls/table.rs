@@ -6015,6 +6015,53 @@ mod coverage_tests {
             assert!(tree.elements.len() < 1000);
         }
     }
+
+    #[test]
+    fn simple_table_split_closer_state_paths() {
+        for (source, delimiter) in [
+            ("|| a ||*plain", SplitDelimiter::Bold),
+            ("|| a ||*[!--c--]*", SplitDelimiter::Bold),
+            ("|| a ||*[!--c--]**", SplitDelimiter::Bold),
+            ("|| a ||/[!--c--]/", SplitDelimiter::Italics),
+        ] {
+            with_parser_mut(source, Layout::Wikidot, |parser| {
+                parser.mark_wikidot_simple_table_crossed_split_closer(delimiter);
+                let result = try_consume_fn(parser);
+                assert!(result.is_ok(), "{source}: {result:?}");
+            });
+        }
+    }
+
+    #[test]
+    fn simple_table_saw_open_linebreak_branches() {
+        for source in [
+            "|| \u{5b}\u{5b}div_]]\rX\r\u{5b}\u{5b}/div]]\n|| b ||",
+            "|| \u{5b}\u{5b}div_]]\rX\r\u{5b}\u{5b}/div]]\nplain",
+            "|| a || \u{5b}\u{5b}div_]]\rX\r\u{5b}\u{5b}/div]]\n|| b ||",
+            "|| a || \u{5b}\u{5b}div_]]\rX\r\u{5b}\u{5b}/div]]\nplain",
+        ] {
+            with_parser_mut(source, Layout::Wikidot, |parser| {
+                let result = try_consume_fn(parser);
+                assert!(result.is_ok(), "{source}: {result:?}");
+                assert!(parser.take_wikidot_table_cut_boundary(), "{source}");
+            });
+        }
+    }
+
+    #[test]
+    fn simple_table_anchor_swallow_candidates() {
+        for source in [
+            "|| a || b ||\n\u{5b}\u{5b}a_ href=\"https://example.com\"]]\n+ H\n\u{5b}\u{5b}/a]]  \n|| c || d ||",
+            "|| a || b ||\n\u{5b}\u{5b}a_ href=\"unterminated]]\n+ H\n\u{5b}\u{5b}/a]]\n|| c || d ||",
+            "|| a ||\n\u{5b}\u{5b}ul_]]\u{5b}\u{5b}/ul]]\n|| b ||",
+            "|| a ||\n\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n|| b ||",
+        ] {
+            with_parser_mut(source, Layout::Wikidot, |parser| {
+                let result = try_consume_fn(parser);
+                assert!(result.is_ok(), "{source}: {result:?}");
+            });
+        }
+    }
 }
 
 #[cfg(test)]

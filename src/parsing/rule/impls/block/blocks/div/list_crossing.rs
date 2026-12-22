@@ -1530,20 +1530,21 @@ mod targeted_list_crossing_tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
 
-        let source = "\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]tail\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]";
-        let tail_pos = source.find("tail").expect("tail");
+        let source = "\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]xtail\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]";
+        let text_pos = source.find("xtail").expect("tail");
         let closer = source.find("\u{5b}\u{5b}/ul]]").expect("list closer");
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < tail_pos {
+        while parser.current().span.start < text_pos {
             parser.step().expect("advance to tail");
         }
-        parser.note_fused_name_residual(tail_pos);
+        parser.note_fused_name_residual(text_pos);
         assert!(
             consume_wikidot_crossed_scored_list_tail(&mut parser, 0, closer)
                 .expect("tail parse")
                 .is_none()
         );
+        assert!(parser.fused_name_residual().is_none());
 
         let source = "\u{5b}\u{5b}ul]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li]]first\u{5b}\u{5b}/li]]tail\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]";
         let target = source.find("\u{5b}\u{5b}/li]]").expect("li closer");
@@ -1643,5 +1644,34 @@ mod targeted_list_crossing_tests {
             closer_byte,
             true,
         );
+    }
+    #[test]
+    fn unscored_list_tail_helpers_cover_crossed_div_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ol]]\u{5b}\u{5b}li_]]x\u{5b}\u{5b}/li]]\n\n\u{5b}\u{5b}/div]]\u{5b}\u{5b}/ol]]\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}span]]\n\u{5b}\u{5b}/div]]\u{5b}\u{5b}/ul]]\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ul]]\u{5b}\u{5b}li_]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}span\n\u{5b}\u{5b}/div]]\u{5b}\u{5b}/ul]]\u{5b}\u{5b}/div]]",
+        ] {
+            let target = source.find("\u{5b}\u{5b}/li]]").expect("li closer");
+            let closer_byte = source.find("\u{5b}\u{5b}/div]]").expect("div closer");
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < target {
+                parser.step().expect("advance to li closer");
+            }
+            assert!(
+                consume_wikidot_crossed_scored_div_unscored_list_tail(
+                    &mut parser,
+                    0,
+                    closer_byte,
+                    true,
+                )
+                .expect("unscored tail parse")
+                .is_some(),
+                "{source}"
+            );
+        }
     }
 }

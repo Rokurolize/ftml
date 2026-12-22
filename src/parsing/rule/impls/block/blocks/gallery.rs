@@ -1537,11 +1537,29 @@ mod targeted_batch5_tests {
         let source = "\u{5b}\u{5b}gallery]]\u{5b}\u{5b}iftags +tag]]\u{5b}\u{5b}/iftags]]\n: a.png\n\u{5b}\u{5b}/gallery]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &tagged, &settings);
-        while parser.current().span.start < 9 {
+        while parser.current().span.start < 11 {
             parser.step().unwrap();
         }
-        let result = finish_gallery(&mut parser, 0, 11, Vec::new(), None, false, true);
-        assert!(result.is_ok());
+        let result = finish_gallery(&mut parser, 0, 11, Vec::new(), None, false, false)
+            .expect("textless iftags gallery");
+        assert!(matches!(
+            result.item,
+            Elements::Single(Element::Gallery(ref gallery))
+                if gallery.source() == "\u{5b}\u{5b}gallery]]\n: a.png\n\u{5b}\u{5b}/gallery]]"
+        ));
+
+        let source = "\u{5b}\u{5b}gallery]]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &modern);
+        while parser.current().span.start < 11 {
+            parser.step().unwrap();
+        }
+        let result = finish_gallery(&mut parser, 0, 11, Vec::new(), None, false, false)
+            .expect("modern residual gallery");
+        assert!(matches!(
+            result.item,
+            Elements::Multiple(items) if items.len() == 2
+        ));
 
         let source = ": \u{5b}\u{5b}iftags +tag]]\u{5b}\u{5b}/iftags]] ";
         let tokenization = crate::tokenize(source);

@@ -5236,6 +5236,12 @@ mod targeted_tabs_batch5_tests {
         }
         let _ = tab_title_footnote_construct(&parser, true);
 
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("advance to footnote");
+        }
+        assert!(collect_tab_label(&mut parser).is_err());
+
         let modern = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
         let mut parser = Parser::new(&tokenization, &page_info, &modern);
         while parser.current().token != Token::LeftBlock {
@@ -5252,17 +5258,18 @@ mod targeted_tabs_batch5_tests {
         for source in [
             "\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b}tab T]]x||\n\u{5b}\u{5b}/tab]]\n\u{5b}\u{5b}/tabview]]",
             "\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b}tab T]]\u{5b}\u{5b}/tab]]\n\u{5b}\u{5b}/tabview]]",
+            "\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b}tab T]]x\u{5b}\u{5b}/tab]]\n||\n\u{5b}\u{5b}/tabview]]",
         ] {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
             while parser.current().span.start < 11 {
                 parser.step().expect("advance past opener");
             }
-            parser.set_wikidot_row_suffix_at(0);
+            parser.set_wikidot_row_suffix_at(u32::MAX as usize - 1);
             let _ = parse_tabview(&mut parser, "tabview", 0, false, false, false);
         }
 
-        let source = "\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b}table]]\n\u{5b}\u{5b}/cell]]\n\u{5b}\u{5b}/tabview]]";
+        let source = "\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b}tab T]]x\u{5b}\u{5b}/tab]]\n[!--\u{5b}\u{5b}table]]\u{5b}\u{5b}/cell]]--]\n\u{5b}\u{5b}/tabview]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new_with_recursion_limit_and_user_info(
             &tokenization,
@@ -5336,14 +5343,14 @@ mod targeted_tabs_batch5_tests {
 
         for source in [
             "\u{5b}\u{5b}size 120%]]\n\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b}tab T]] \n* item\n\u{5b}\u{5b}/tab]]\n\u{5b}\u{5b}/tabview]]\n\u{5b}\u{5b}/size]]",
+            "\u{5b}\u{5b}size 120%]]\n\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b}tab T]] \n\u{5b}\u{5b}/tab]]\n\u{5b}\u{5b}/tabview]]\n\u{5b}\u{5b}/size]]",
             "\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b}tab T]] \n@@@@\n* item\n\u{5b}\u{5b}/tab]]\n\u{5b}\u{5b}/tabview]]",
+            "\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b}tab T]] \n@@@@\n\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/tab]]\n\u{5b}\u{5b}/tabview]]",
             "\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b}tab \u{5b}\u{5b}footnoteblock]] \u{5b}\u{5b}iftags +x]]a\u{5b}\u{5b}/iftags]]]]body\u{5b}\u{5b}/tab]]\n\u{5b}\u{5b}/tabview]]",
             "\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b}tab \u{5b}\u{5b}footnoteblock]]\u{5b}\u{5b}iftags +x]]a\u{5b}\u{5b}/iftags]]]]body\u{5b}\u{5b}/tab]]\n\u{5b}\u{5b}/tabview]]",
             "\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b}tab \u{5b}\u{5b}iftags +x]]a\u{5b}\u{5b}/iftags]]]x]]body\u{5b}\u{5b}/tab]]\n\u{5b}\u{5b}/tabview]]",
         ] {
-            let mut preprocessed = source.to_owned();
-            crate::preprocess_for_layout(&mut preprocessed, Layout::Wikidot);
-            let tokenization = crate::tokenize(&preprocessed);
+            let tokenization = crate::tokenize(source);
             let _ = crate::parse(&tokenization, &page_info, &settings);
         }
     }
@@ -5372,5 +5379,267 @@ mod targeted_tabs_batch5_tests {
             let mut errors = Vec::new();
             let _ = consume_degraded_tabview_close(&mut parser, &mut errors);
         }
+
+        let source = "\u{5b}\u{5b}tab T]]x\u{5b}\u{5b}/tab]]\n\u{5b}\u{5b}/tabview]]\nX";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while !(parser.current().token == Token::LineBreak
+            && parser
+                .look_ahead(0)
+                .is_some_and(|token| token.token == Token::LeftBlockEnd))
+        {
+            parser.step().expect("advance to tabview closer line");
+        }
+        let mut errors = Vec::new();
+        let _ = consume_degraded_tabview_close(&mut parser, &mut errors);
+
+        let source =
+            "> \u{5b}\u{5b}tab T]]x\u{5b}\u{5b}/tab]]\n> \u{5b}\u{5b}/tabview]]\n> X";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let tabview_line = source
+            .find("\n> \u{5b}\u{5b}/tabview]]")
+            .expect("tabview line")
+            + 1;
+        while parser.current().span.start < tabview_line {
+            parser.step().expect("advance to quoted tabview closer");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        parser.install_quote_body_cursor(1);
+        let mut errors = Vec::new();
+        let _ = consume_degraded_tabview_close(&mut parser, &mut errors);
+    }
+    #[test]
+    fn tabs_batch6_yield_fused_closer_row_suffix_and_title_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let modern = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+
+        let source = "\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b}tab T]]x\u{5b}\u{5b}/tab]]\n[!--\u{5b}\u{5b}table]]\u{5b}\u{5b}/cell]]--]\n\u{5b}\u{5b}/tabview]]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 11 {
+            parser.step().expect("advance past opener");
+        }
+        parser.set_in_wikidot_advanced_table_cell_body(true);
+        let result = parse_tabview(&mut parser, "tabview", 0, false, false, false);
+        assert!(result.is_ok());
+        assert_eq!(parser.current().token, Token::InputEnd);
+        let debug = format!("{:?}", result.expect("tabview parse").item);
+        assert!(debug.contains("TabView"), "{debug}");
+        assert!(debug.contains("Text(\"]\")"), "{debug}");
+
+        let source = "\u{5b}\u{5b}tabview]]\nfoo||\n\n\u{5b}\u{5b}/tabview]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &modern);
+        while parser.current().span.start < 11 {
+            parser.step().expect("advance past opener");
+        }
+        parser.set_wikidot_row_suffix_at(u32::MAX as usize - 1);
+        let result = parse_tabview(&mut parser, "tabview", 0, false, false, false);
+        assert!(result.is_err());
+        assert_eq!(parser.wikidot_row_suffix_at(), None);
+
+        let source = "\u{5b}\u{5b}/tab]]\nX";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("advance to tab closer");
+        }
+        let mut errors = Vec::new();
+        scan_tab_close_after_soft_end(&mut parser, 1, &mut errors)
+            .expect("scan tab close");
+        assert_eq!(parser.current().token, Token::Identifier);
+        assert_eq!(parser.current().span.start, 9);
+
+        let source = "\u{5b}\u{5b}footnote]]x[!--\u{5b}\u{5b}/footnote]]--]\ny\u{5b}\u{5b}/footnote]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("advance to footnote");
+        }
+        assert!(matches!(
+            tab_title_footnote_construct(&parser, true),
+            TabTitleFootnote::NotFootnote
+        ));
+
+        let source = "\u{5b}\u{5b}tab \u{5b}\u{5b}footnoteblock]]\u{5b}\u{5b}iftags +x]]a\u{5b}\u{5b}/iftags]]]]";
+        let base = crate::tokenize(source);
+        let rl_idx = base
+            .tokens()
+            .iter()
+            .position(|token| token.token == Token::RightLink)
+            .expect("fused closer");
+        let start_byte = base.tokens()[rl_idx].span.start;
+        let mut tokens: Vec<_> = base.tokens()[..rl_idx].to_vec();
+        tokens.push(tok(
+            Token::RightBlock,
+            &source[start_byte..start_byte + 2],
+            start_byte..start_byte + 2,
+        ));
+        tokens.push(tok(
+            Token::RightBlock,
+            &source[start_byte + 2..start_byte + 4],
+            start_byte + 2..start_byte + 4,
+        ));
+        tokens.push(tok(Token::InputEnd, "", source.len()..source.len()));
+        let custom = base.with_tokens(tokens);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let label_start = source.find("footnoteblock").expect("label start") - 2;
+        while parser.current().span.start < label_start {
+            parser.step().expect("advance to label");
+        }
+        let before = parser.degraded_title_record_count();
+        let result = collect_tab_label(&mut parser);
+        assert!(result.is_err());
+        assert_eq!(parser.degraded_title_record_count(), before + 1);
+
+        let source = "\u{5b}\u{5b}tab \u{5b}\u{5b}footnoteblock]]\u{5b}\u{5b}iftags +x]]a\u{5b}\u{5b}/iftags]]]]]";
+        let base = crate::tokenize(source);
+        let rl_idx = base
+            .tokens()
+            .iter()
+            .position(|token| token.token == Token::RightLink)
+            .expect("fused closer");
+        let start_byte = base.tokens()[rl_idx].span.start;
+        let mut tokens: Vec<_> = base.tokens()[..rl_idx].to_vec();
+        tokens.push(tok(
+            Token::RightBlock,
+            &source[start_byte..start_byte + 2],
+            start_byte..start_byte + 2,
+        ));
+        tokens.push(tok(
+            Token::RightLink,
+            &source[start_byte + 2..start_byte + 5],
+            start_byte + 2..start_byte + 5,
+        ));
+        tokens.push(tok(Token::InputEnd, "", source.len()..source.len()));
+        let custom = base.with_tokens(tokens);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let label_start = source.find("footnoteblock").expect("label start") - 2;
+        while parser.current().span.start < label_start {
+            parser.step().expect("advance to label");
+        }
+        let before = parser.degraded_title_record_count();
+        let result = collect_tab_label(&mut parser);
+        assert!(result.is_err());
+        assert_eq!(parser.degraded_title_record_count(), before + 1);
+
+        let source = "\u{5b}\u{5b}tab \u{5b}\u{5b}footnoteblock]]\u{5b}\u{5b}iftags +x]]a\u{5b}\u{5b}/iftags]]]body";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let label_start = source.find("footnoteblock").expect("label start") - 2;
+        while parser.current().span.start < label_start {
+            parser.step().expect("advance to label");
+        }
+        assert!(collect_tab_label(&mut parser).is_err());
+
+        let source = "\u{5b}\u{5b}tab T]] \n@@@@\n* item\n\u{5b}\u{5b}/tab]]";
+        let base = crate::tokenize(source);
+        let custom_tokens: Vec<_> = base
+            .tokens()
+            .iter()
+            .map(|token| {
+                if token.slice == "@@" {
+                    tok(Token::Whitespace, token.slice, token.span.clone())
+                } else {
+                    token.clone()
+                }
+            })
+            .collect();
+        let custom = base.with_tokens(custom_tokens);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        while parser.current().span.start < 6 {
+            parser.step().expect("advance to tab head");
+        }
+        let success = parse_tab(&mut parser, "tab", 0, false, false, true)
+            .expect("tab parse failed");
+        assert!(
+            matches!(
+                &success.item,
+                Elements::Single(Element::Partial(PartialElement::Tab(tab)))
+                    if matches!(
+                        tab.elements.first(),
+                        Some(Element::Container(container))
+                            if container.ctype() == ContainerType::Paragraph
+                                && matches!(container.elements(), [Element::LineBreak])
+                    )
+            ),
+            "expected tab with paragraph line break, got {:?}",
+            success.item
+        );
+
+        let source = "\u{5b}\u{5b}tab T]]\n||\u{5b}\u{5b}collapsible]]\nx\n\u{5b}\u{5b}/collapsible]]\n\u{5b}\u{5b}/tab]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 6 {
+            parser.step().expect("advance to tab head");
+        }
+        let success = parse_tab(&mut parser, "tab", 0, false, false, true)
+            .expect("tab parse failed");
+        assert!(
+            matches!(
+                &success.item,
+                Elements::Multiple(items)
+                    if matches!(
+                        items.first(),
+                        Some(Element::Partial(PartialElement::Tab(tab)))
+                            if tab.wikidot_row_cut == Some(WikidotRowCut::Collapsible)
+                    ) && items.iter().any(|element| matches!(
+                        element,
+                        Element::Partial(PartialElement::WikidotFoster(foster))
+                            if foster.is_empty()
+                    )) && items
+                        .iter()
+                        .any(|element| matches!(element, Element::LineBreak))
+            ),
+            "expected row suffix elements with empty foster and line break, got {:?}",
+            success.item
+        );
+        let source = "\u{5b}\u{5b}tab T]] \n* item\n\u{5b}\u{5b}/tab]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.enter_wikidot_size_body();
+        while parser.current().span.start < 6 {
+            parser.step().expect("advance to tab head");
+        }
+        let success = parse_tab(&mut parser, "tab", 0, false, false, true)
+            .expect("tab parse failed");
+        assert!(
+            matches!(
+                &success.item,
+                Elements::Single(Element::Partial(PartialElement::Tab(tab)))
+                    if matches!(tab.elements.first(), Some(Element::LineBreak))
+                        && matches!(tab.elements.get(1), Some(Element::List { .. }))
+            ),
+            "expected tab with line break and list, got {:?}",
+            success.item
+        );
+
+        let source = "> \u{5b}\u{5b}tabview]]\n> \u{5b}\u{5b}tab A]]x\nplain\n> \u{5b}\u{5b}/tab]]\n> \u{5b}\u{5b}tab ]] **x**\n> \u{5b}\u{5b}tab B]]y\u{5b}\u{5b}/tab]]\n> \u{5b}\u{5b}/tabview]]";
+        let tokenization = crate::tokenize(source);
+        let opener = source
+            .find("\u{5b}\u{5b}tabview]]")
+            .expect("tabview opener");
+        let body = opener + 11;
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < body {
+            parser.step().expect("advance to tabview body");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        parser.install_quote_body_cursor_with_literal_residuals(1);
+        parser.push_quote_escaped_unit(QuoteEscapedUnit::Elements(
+            vec![Element::Container(Container::new(
+                ContainerType::Blockquote,
+                Vec::new(),
+                AttributeMap::new(),
+            ))],
+            false,
+        ));
+        let success = parse_tabview(&mut parser, "tabview", opener, false, false, false)
+            .expect("quoted tabview parse failed");
+        let debug = format!("{:?}", success.item);
+        assert!(debug.contains("Content("), "{debug}");
+        assert!(debug.contains("Remote("), "{debug}");
     }
 }

@@ -2195,4 +2195,99 @@ mod targeted_iftags_tests {
             let _ = crate::parse(&tokenization, &page_info, &settings);
         }
     }
+    fn run_iftags_direct<'r, 't>(
+        source: &'t str,
+        page_info: &'r PageInfo<'t>,
+        settings: &'r WikitextSettings,
+        max_depth: Option<usize>,
+    ) -> Option<usize> {
+        let tokenization = crate::tokenize(source);
+        let mut parser = match max_depth {
+            Some(depth) => Parser::new_with_recursion_limit_and_user_info(
+                &tokenization,
+                page_info,
+                settings,
+                depth,
+                &crate::render::SHARED_HANDLE,
+            ),
+            None => Parser::new(&tokenization, page_info, settings),
+        };
+        let opener_start = source.find("\u{5b}\u{5b}iftags").expect("iftags opener");
+        let mut head_start = opener_start + 8;
+        head_start += usize::from(source.as_bytes().get(head_start) == Some(&b' '));
+        while parser.current().span.start < head_start {
+            parser.step().expect("advance to head spec");
+        }
+        parse_fn(&mut parser, "iftags", opener_start, false, false, true)
+            .ok()
+            .map(|success| success.item.as_ref().iter().count())
+    }
+
+    #[test]
+    fn iftags_direct_parse_fn_crlf_hidden_and_fused_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        assert_eq!(
+            run_iftags_direct(
+                "prev\n\u{5b}\u{5b}iftags +missing]]body\u{5b}\u{5b}/iftags]] \nx",
+                &page_info,
+                &settings,
+                None,
+            ),
+            Some(3),
+        );
+
+        let mut tagged = PageInfo::dummy();
+        tagged.tags = vec![cow!("x")];
+        for source in [
+            "prev\r\n\u{5b}\u{5b}iftags +x]]\nbody\n\u{5b}\u{5b}/iftags]]",
+            "\u{5b}\u{5b}iftags +x]]\nbody\r\n \u{5b}\u{5b}/iftags]]",
+            "\u{5b}\u{5b}iftags +x]]\nbody\n \u{5b}\u{5b}/iftags]]",
+        ] {
+            assert!(run_iftags_direct(source, &tagged, &settings, None).is_some());
+        }
+
+        let source = "\u{5b}\u{5b}iftags +x]]\nbody\n\u{5b}\u{5b}/iftags]] ";
+        let tokenization = crate::tokenize(source);
+        let tokens: Vec<_> = tokenization
+            .tokens()
+            .iter()
+            .filter(|token| {
+                !(token.token == Token::Whitespace
+                    && token.span.start == source.len() - 1)
+            })
+            .cloned()
+            .collect();
+        let custom = tokenization.with_tokens(tokens);
+        let mut parser = Parser::new(&custom, &tagged, &settings);
+        while parser.current().span.start < 9 {
+            parser.step().expect("advance to head spec");
+        }
+        let _ = parse_fn(&mut parser, "iftags", 0, false, false, true);
+
+        let source = "\u{5b}\u{5b}iftags +x]]\nbody\n\u{5b}\u{5b}/iftags]]]";
+        assert!(run_iftags_direct(source, &tagged, &settings, Some(0)).is_none());
+
+        let source = "> \u{5b}\u{5b}iftags +x]]\nplain\\";
+        let tokenization = crate::tokenize(source);
+        let opener = source.find("\u{5b}\u{5b}iftags").expect("iftags opener");
+        let head_end = source[opener..]
+            .find("]]")
+            .map(|offset| opener + offset + 2)
+            .expect("iftags head");
+        let mut parser = Parser::new(&tokenization, &tagged, &settings);
+        while parser.current().span.start < head_end {
+            parser.step().expect("advance to body");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        parser.set_wikidot_iftags_body_end(Some(source.len()));
+        parser.set_in_wikidot_iftags_span(true);
+        let result =
+            gather_iftags_body_in_quote(&mut parser, 1, BlockBodyStart::NextPhysicalLine);
+        let success = result.expect("quote gate body");
+        assert!(matches!(success.item, Elements::None));
+        let units = format!("{:?}", parser.take_quote_escaped_units());
+        assert!(units.contains("plain"), "{units}");
+        assert!(!units.contains("LineBreak"), "{units}");
+    }
 }

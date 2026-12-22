@@ -18551,6 +18551,83 @@ mod coverage_batch5_inline_scope_tests {
     }
 
     #[test]
+    fn root_paragraph_restores_aligned_image_id_span_without_anchor_tail() {
+        let mut state = root_state();
+        state.previous_was_aligned_image = true;
+        let mut id_attributes = AttributeMap::new();
+        id_attributes.insert("id", cow!("target"));
+        let mut active = ActiveScopes::default();
+        active.push(ScopeKind::Span, span_wrapper(id_attributes), false);
+        let mut container = Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Partial(PartialElement::InlineSizeClose(cow!("")))],
+            AttributeMap::new(),
+        );
+        let valid = BTreeSet::from([0]);
+        let mut ordinal = 0;
+        let mut trim_next_break = false;
+        lower_root_paragraph_element(
+            &mut state,
+            &mut container,
+            None,
+            &empty_evidence(),
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+        );
+        let group = state.paragraph_group.as_ref().unwrap();
+        assert!(matches!(
+            group.elements.as_slice(),
+            [Element::Container(container)]
+                if container.ctype() == ContainerType::Span
+                    && container.elements().is_empty()
+                    && container.attributes().get().get("id").is_some()
+        ));
+    }
+
+    #[test]
+    fn root_sequence_scored_span_close_after_explicit_list_checks_active_scopes() {
+        let mut elements = vec![
+            Element::List {
+                ltype: crate::tree::ListType::Bullet,
+                items: Vec::new(),
+                attributes: AttributeMap::new(),
+                wikidot_explicit_block: true,
+                wikidot_unclosed: false,
+                wikidot_marker_head_spawn: false,
+            },
+            Element::LineBreak,
+            Element::Partial(PartialElement::InlineSpanClose(cow!(""))),
+            paragraph(vec![text("p")]),
+        ];
+        let valid = BTreeSet::new();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        active.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), false);
+        active.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), true);
+        active.istack_push_inline(InlineTag::Span, span_wrapper(AttributeMap::new()));
+        let mut trim_next_break = false;
+        lower_root_sequence(
+            &mut elements,
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+        );
+        assert!(matches!(
+            elements.first(),
+            Some(Element::List {
+                wikidot_explicit_block: true,
+                ..
+            })
+        ));
+        assert!(active.has_active_scope());
+    }
+
+    #[test]
     fn root_block_anchor_list_blockquote_unwraps_paragraph() {
         let mut state = root_state();
         state.output.push(Element::DefinitionList(Vec::new()));
@@ -18666,7 +18743,7 @@ mod coverage_batch5_inline_scope_tests {
     fn align_under_scored_anchor_without_anchor_tail_is_kept() {
         let mut elements = vec![Element::Container(Container::new(
             ContainerType::Align(Alignment::Left),
-            vec![text("x")],
+            vec![text("a"), Element::HorizontalRule],
             AttributeMap::new(),
         ))];
         let valid = BTreeSet::new();
@@ -18682,6 +18759,7 @@ mod coverage_batch5_inline_scope_tests {
         );
         let anchor = active.active_tail.unwrap();
         active.scopes[anchor].lifecycle.state = ScopeMaterialization::Pending;
+        active.ensure_scope_in_istack(anchor);
         let mut trim_next_break = false;
         lower_sequence(
             &mut elements,
@@ -18699,7 +18777,16 @@ mod coverage_batch5_inline_scope_tests {
                 after_blockquote: false,
             },
         );
-        assert!(!elements.is_empty());
+        assert!(active.has_anchor_scope());
+        assert!(matches!(
+            elements.as_slice(),
+            [Element::Container(container)]
+                if matches!(container.ctype(), ContainerType::Align(_))
+                    && matches!(
+                        container.elements(),
+                        [Element::Anchor { .. }, Element::HorizontalRule]
+                    )
+        ));
     }
 
     #[test]

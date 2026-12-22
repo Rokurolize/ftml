@@ -1909,4 +1909,63 @@ mod coverage_tests {
             },
         );
     }
+
+    #[test]
+    fn post_table_error_and_break_only_paths() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let limit_cases = [
+            ("\n\nx\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\ny", 0, false),
+            (
+                "\n\nx\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\n\u{5b}\u{5b}div]]\n\u{5b}\u{5b}div]]\n\u{5b}\u{5b}div]]\nx\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]",
+                1,
+                false,
+            ),
+            (
+                " \n \u{5b}\u{5b}div]]\n\u{5b}\u{5b}div]]\nx\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]",
+                1,
+                true,
+            ),
+        ];
+        for (source, limit, spaced) in limit_cases {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new_with_recursion_limit_and_user_info(
+                &tokenization,
+                &page_info,
+                &settings,
+                limit,
+                &crate::render::SHARED_HANDLE,
+            );
+            parser
+                .step()
+                .expect("first token should follow input start");
+            if spaced {
+                assert!(
+                    consume_wikidot_post_table_spaced_paragraph(&mut parser).is_none(),
+                    "{source:?} {limit}"
+                );
+            } else {
+                assert!(
+                    consume_wikidot_post_table_crossed_explicit_list_tail(
+                        &mut parser,
+                        false,
+                        false,
+                    )
+                    .is_none(),
+                    "{source:?} {limit}"
+                );
+            }
+        }
+        with_parser_mut(
+            "\n\nx\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\n\\\n",
+            |parser| {
+                assert!(
+                    consume_wikidot_post_table_crossed_explicit_list_tail(
+                        parser, false, false
+                    )
+                    .is_none()
+                );
+            },
+        );
+    }
 }

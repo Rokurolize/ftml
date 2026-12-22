@@ -4360,4 +4360,29 @@ mod coverage_tests {
             assert!(tree.elements.len() < 1000 || !errors.is_empty());
         }
     }
+
+    #[test]
+    fn direct_parse_table_inner_footnote_attributed_and_nested_paths() {
+        for source in [
+            "\u{5b}\u{5b}table]] \u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\n\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+        ] {
+            with_parser_mut(source, |parser| {
+                let _ = parser.get_block_name(false).expect("table head");
+                let result = parse_table_inner(parser, "table", 0, false, false, false);
+                assert!(result.is_err(), "{source}");
+            });
+        }
+        let attributed = "\u{5b}\u{5b}table class=\"x\"]]\n\u{5b}\u{5b}/table]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]";
+        with_parser_mut(attributed, |parser| {
+            let _ = parser.get_block_name(false).expect("table head");
+            let result = parse_table_inner(parser, "table", 0, false, false, false)
+                .expect("attributed recovery should succeed");
+            let (items, _, _) = result.into();
+            assert!(matches!(
+                items,
+                Elements::Single(Element::Table(ref table)) if table.rows.len() == 1
+            ));
+        });
+    }
 }

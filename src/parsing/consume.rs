@@ -5846,6 +5846,81 @@ mod tests {
             .expect("empty discarded row tail should consume");
         assert_eq!(result.item, Elements::None);
 
+        let source = "* item\n\u{5b}\u{5b}/li]] x";
+        let base = crate::tokenize(source);
+        let tokens = vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::BulletItem,
+                slice: "*",
+                span: 0..1,
+            },
+            ExtractedToken {
+                token: Token::Whitespace,
+                slice: " ",
+                span: 1..2,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "item",
+                span: 2..6,
+            },
+            ExtractedToken {
+                token: Token::LineBreak,
+                slice: "\n",
+                span: 6..7,
+            },
+            ExtractedToken {
+                token: Token::LeftBlockEnd,
+                slice: "\u{5b}\u{5b}/",
+                span: 7..10,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "li",
+                span: 10..12,
+            },
+            ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 12..14,
+            },
+            ExtractedToken {
+                token: Token::Whitespace,
+                slice: " ",
+                span: 14..15,
+            },
+            ExtractedToken {
+                token: Token::GeneratedPageLink,
+                slice: "",
+                span: 15..15,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "x",
+                span: 15..16,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 16..16,
+            },
+        ];
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("step to discarded li closer");
+        }
+        parser.push_wikidot_discarded_row_closer(7);
+        let result = try_consume_discarded_row_closer(&mut parser)
+            .expect("empty-slice discarded tail should not error")
+            .expect("empty-slice discarded tail should consume");
+        assert!(matches!(result.item, Elements::Multiple(_)));
+
         let (tokens, page_info, mut settings) = parser_for("\u{5b}\u{5b}/div]]   \nnext");
         settings.layout = Layout::Wikidot;
         let mut parser = parser_at(&tokens, &page_info, &settings, 1);
@@ -5879,6 +5954,42 @@ mod tests {
         let result = try_consume_comma_run_subscript(&mut parser)
             .expect("comma body recursion error should fall back");
         assert!(result.item.is_none());
+
+        let source = ",,,x,,,";
+        let base = crate::tokenize(source);
+        let tokens = vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::Other,
+                slice: &source[0..3],
+                span: 0..3,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: &source[4..5],
+                span: 4..5,
+            },
+            ExtractedToken {
+                token: Token::Other,
+                slice: &source[4..7],
+                span: 0..3,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 7..7,
+            },
+        ];
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("comma run");
+        let result = try_consume_comma_run_subscript(&mut parser)
+            .expect("zero-start comma close should complete");
+        assert!(result.item.is_some());
     }
 
     #[test]

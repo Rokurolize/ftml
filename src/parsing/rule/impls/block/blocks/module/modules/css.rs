@@ -1218,3 +1218,60 @@ mod targeted_batch4_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_batch6_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn parser_at<'r, 't>(
+        tokenization: &'r crate::tokenizer::Tokenization<'t>,
+        page_info: &'r PageInfo<'t>,
+        settings: &'r WikitextSettings,
+        position: usize,
+    ) -> Parser<'r, 't> {
+        let mut parser = Parser::new(tokenization, page_info, settings);
+        while parser.current().span.start < position
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        parser
+    }
+
+    #[test]
+    fn css_batch6_empty_skip_nested_zero_and_body_error_paths() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}module CSS]]\n\u{5b}\u{5b}/module]]\n.y{}\n\u{5b}\u{5b}/module]]";
+        let close_start = source.find("\u{5b}\u{5b}/module]]").unwrap();
+        let tokenization = crate::tokenize(source);
+        let mut parser = parser_at(&tokenization, &page_info, &settings, close_start);
+        let result = parse_with_wikidot_boundary(&mut parser, "CSS", Arguments::new(), 0)
+            .expect("empty CSS skip result");
+        assert!(matches!(
+            result.item,
+            ModuleParseOutput::Element(Element::Style(_))
+        ));
+
+        let source = "\u{5b}\u{5b}module CSS]]\n\u{5b}\u{5b}module Rate]]\n\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module]]";
+        let body_start = source.find("\u{5b}\u{5b}module Rate]]").unwrap();
+        let tokenization = crate::tokenize(source);
+        let mut parser = parser_at(&tokenization, &page_info, &settings, body_start);
+        let result = parse_with_wikidot_boundary(&mut parser, "CSS", Arguments::new(), 0)
+            .expect("nested zero-byte CSS");
+        assert!(matches!(result.item, ModuleParseOutput::None));
+
+        let source = "\u{5b}\u{5b}module CSS]]\n\u{5b}\u{5b}/div]]";
+        let close_start = source.find("\u{5b}\u{5b}/div]]").unwrap();
+        let tokenization = crate::tokenize(source);
+        let mut parser = parser_at(&tokenization, &page_info, &settings, close_start);
+        parser.set_wikidot_iftags_body_end(Some(close_start));
+        let error = parse_with_wikidot_boundary(&mut parser, "CSS", Arguments::new(), 0)
+            .expect_err("designated-boundary body error");
+        assert_eq!(error.kind(), ParseErrorKind::BlockExpectedEnd);
+    }
+}

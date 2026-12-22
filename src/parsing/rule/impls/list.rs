@@ -5021,6 +5021,232 @@ mod tests {
                 crate::parse(&tokenization, &page_info, &settings).into();
         }
     }
+
+    #[test]
+    fn split_items_iftags_control_and_trailing_shapes() {
+        let (page_info, settings) = settings();
+        let source = "* pre \u{5b}\u{5b}iftags -foo\u{5d}\u{5d}\n* a\n* b\nplain\n\u{5b}\u{5b}/iftags\u{5d}\u{5d}\nafter";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        parser.set_rule(RULE_LIST);
+        let success = RULE_LIST.try_consume(&mut parser).unwrap();
+        let split = success.paragraph_split.expect("gate escape split");
+        assert!(split.len() >= 2);
+        let elements: &[Element] = success.item.as_ref();
+        assert!(
+            elements
+                .iter()
+                .any(|el| matches!(el, Element::Text(t) if &**t == "plain"))
+        );
+        assert!(
+            elements
+                .iter()
+                .any(|el| matches!(el, Element::Text(t) if &**t == "after"))
+        );
+
+        let source = "* \u{5b}\u{5b}iftags -foo\u{5d}\u{5d}\n\na\n\nb\n\u{5b}\u{5b}/iftags\u{5d}\u{5d}";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        parser.set_rule(RULE_LIST);
+        let success = RULE_LIST.try_consume(&mut parser).unwrap();
+        assert!(success.paragraph_split.is_some());
+        assert!(
+            success
+                .item
+                .as_ref()
+                .iter()
+                .all(|el| !matches!(el, Element::List { .. }))
+        );
+    }
+
+    #[test]
+    fn control_only_marker_line_marks_empty_boundary() {
+        let (page_info, settings) = settings();
+        let tokenization = crate::tokenize("* ****\n");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        parser.set_rule(RULE_LIST);
+        let success = RULE_LIST.try_consume(&mut parser).unwrap();
+        assert!(success.item.as_ref().is_empty());
+        assert!(parser.take_wikidot_empty_list_marker_boundary());
+    }
+
+    #[test]
+    fn footnote_list_edges_enter_outer_and_empty_item_paths() {
+        let (page_info, settings) = settings();
+        let source = "\u{5b}\u{5b}footnote\u{5d}\u{5d}x\u{5b}\u{5b}/footnote\u{5d}\u{5d}";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        parser.set_rule(RULE_LIST);
+        assert!(RULE_LIST.try_consume(&mut parser).is_err());
+
+        let source = "* a\n * \n\u{5b}\u{5b}footnote\u{5d}\u{5d}f\u{5b}\u{5b}/footnote\u{5d}\u{5d}";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        parser.set_rule(RULE_LIST);
+        assert!(RULE_LIST.try_consume(&mut parser).is_ok());
+    }
+
+    #[test]
+    fn note_collapsible_pending_closer_ends_list_run() {
+        let (page_info, settings) = settings();
+        let source = "* \u{5b}\u{5b}collapsible\u{5d}\u{5d}\nx\n\u{5b}\u{5b}/collapsible\u{5d}\u{5d}\n* next";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        parser.set_note_flag(true);
+        parser.set_pending_wikidot_collapsible_closer(true);
+        parser.set_rule(RULE_LIST);
+        let success = RULE_LIST.try_consume(&mut parser).unwrap();
+        let elements = success.item.as_ref();
+        assert!(matches!(
+            elements.first(),
+            Some(Element::List { items, .. })
+                if matches!(
+                    &items[0],
+                    ListItem::Elements { elements, .. }
+                        if elements
+                            .iter()
+                            .any(|el| matches!(el, Element::Collapsible(_)))
+                )
+        ));
+        assert_eq!(parser.current().token, Token::BulletItem);
+    }
+
+    #[test]
+    fn scored_alias_line_breaks_after_trailing_whitespace() {
+        let mut parser = leaked_parser_with_layout(" ", Layout::Wikidot);
+        parser.step().unwrap();
+        let mut elements = Vec::new();
+        let mut errors = Vec::new();
+        let mut paragraph_safe = true;
+        let result = absorb_wikidot_scored_alias_line(
+            &mut parser,
+            &mut elements,
+            &mut errors,
+            &mut paragraph_safe,
+            false,
+            true,
+            None,
+        );
+        assert!(matches!(result, Ok(false)));
+    }
+
+    #[test]
+    fn prespan_block_none_and_multiple_paths() {
+        let mut parser = leaked_parser_with_layout(
+            "\u{5b}\u{5b}div\u{5d}\u{5d}x\u{5b}\u{5b}/div\u{5d}\u{5d}",
+            Layout::Wikidot,
+        );
+        parser.step().unwrap();
+        parser.enter_exhibited_body();
+        let mut elements = Vec::new();
+        let mut errors = Vec::new();
+        let mut paragraph_safe = true;
+        let mut escaped = Vec::new();
+        let mut escaped_out = Some(&mut escaped);
+        let result = absorb_wikidot_scored_prespan_block(
+            &mut parser,
+            &mut elements,
+            &mut errors,
+            &mut paragraph_safe,
+            &mut escaped_out,
+        );
+        assert!(matches!(result, Ok(Some(true))));
+        assert!(elements.is_empty());
+        assert!(escaped.is_empty());
+
+        let source =
+            "\n\u{5b}\u{5b}collapsible\u{5d}\u{5d}x\u{5b}\u{5b}/collapsible\u{5d}\u{5d}";
+        let mut parser = leaked_parser_with_layout(source, Layout::Wikidot);
+        while parser.current().token != Token::LineBreak
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let mut elements = Vec::new();
+        let mut errors = Vec::new();
+        let mut paragraph_safe = true;
+        let mut escaped = Vec::new();
+        let mut escaped_out = Some(&mut escaped);
+        let result = absorb_wikidot_scored_prespan_block(
+            &mut parser,
+            &mut elements,
+            &mut errors,
+            &mut paragraph_safe,
+            &mut escaped_out,
+        );
+        assert!(matches!(result, Ok(Some(true))));
+        assert!(matches!(elements.first(), Some(Element::Collapsible(_))));
+        assert!(!escaped.is_empty());
+
+        for source in [
+            "\n+ \u{5b}\u{5b}footnote\u{5d}\u{5d}f\u{5b}\u{5b}/footnote\u{5d}\u{5d}\n",
+            "\n+ H\u{1}x\n",
+            "\n+ H\n+ I",
+        ] {
+            let source: &'static str = Box::leak(source.to_owned().into_boxed_str());
+            let mut parser = leaked_parser_with_layout(source, Layout::Wikidot);
+            while parser.current().token != Token::LineBreak
+                && parser.current().token != Token::InputEnd
+            {
+                parser.step().unwrap();
+            }
+            let mut elements = Vec::new();
+            let mut errors = Vec::new();
+            let mut paragraph_safe = true;
+            let mut escaped = Vec::new();
+            let mut escaped_out = Some(&mut escaped);
+            let result = absorb_wikidot_scored_prespan_block(
+                &mut parser,
+                &mut elements,
+                &mut errors,
+                &mut paragraph_safe,
+                &mut escaped_out,
+            );
+            assert!(matches!(result, Ok(Some(true))));
+        }
+    }
+
+    #[test]
+    fn absorb_scored_div_close_rejects_non_wikidot_list_tail() {
+        let source = "\u{5b}\u{5b}/div\u{5d}\u{5d}\n* x";
+        let mut parser = leaked_parser_with_layout(source, Layout::Wikidot);
+        while parser.current().token != Token::LeftBlockEnd
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let mut elements = Vec::new();
+        let mut errors = Vec::new();
+        let result = absorb_scored_div_close_line_before_list(
+            &mut parser,
+            &mut elements,
+            &mut errors,
+        );
+        assert!(matches!(result, Ok(false)));
+    }
+
+    #[test]
+    fn collapse_wikidot_run_list_keeps_explicit_lists() {
+        let element = Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                elements: vec![text!("x")],
+                attributes: AttributeMap::new(),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let result = collapse_wikidot_run_list(element.clone());
+        assert_eq!(result, element);
+    }
 }
 
 #[test]

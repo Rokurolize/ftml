@@ -996,3 +996,95 @@ mod targeted_batch5_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_batch6_tests {
+    use super::super::modules::MODULE_CSS;
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn module_batch6_nested_unknown_and_same_line_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}module Rate[!--c--]]]\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module Foo]]\n\u{5b}\u{5b}module Bar]]\n\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module Foo]]\n\u{5b}\u{5b}module Bar]]\nbody\n\u{5b}\u{5b}/module]]\nnext \u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module Foo]]\n\u{5b}\u{5b}module Bar]]\nbody\n\u{5b}\u{5b}/module]] \u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module Foo]]\n\u{5b}\u{5b}module Bar]]\nbody\n\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module ]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = (tree, errors);
+        }
+        let source = "\u{5b}\u{5b}module Foo x=\"1\"]] \n\u{5b}\u{5b}/module]]";
+        let foo_start = source.find("Foo").unwrap();
+        let args_start = source.find("x=").unwrap();
+        let right_end = source.find("]]").unwrap() + 2;
+        let space_pos = right_end;
+        let tokens = vec![
+            token(Token::Identifier, "Foo", foo_start..foo_start + 3),
+            token(Token::Whitespace, " ", foo_start + 3..args_start),
+            token(Token::Identifier, "x", args_start..args_start + 1),
+            token(Token::Equals, "=", args_start + 1..args_start + 2),
+            token(Token::DoubleQuote, "\"", args_start + 2..args_start + 3),
+            token(Token::Identifier, "1", args_start + 3..args_start + 4),
+            token(Token::DoubleQuote, "\"", args_start + 4..args_start + 5),
+            token(Token::RightBlock, "]]", args_start + 5..right_end),
+            token(Token::Whitespace, " ", space_pos..space_pos + 1),
+            token(Token::InputEnd, "", source.len()..source.len()),
+        ];
+        let tokenization = crate::tokenize(source).with_tokens(tokens);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.set_block(&BLOCK_MODULE);
+        let result = parse_fn(&mut parser, "module", 0, false, false, true);
+        assert!(result.is_err());
+
+        let source = "\u{5b}\u{5b}module CSS]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::InputEnd {
+            parser.step().unwrap();
+        }
+        parser.mark_wikidot_module_line_vanished();
+        let result =
+            invoke_module_rule(&mut parser, &MODULE_CSS, "CSS", Arguments::new(), 0)
+                .expect("module result");
+        assert!(matches!(result.item, Elements::None));
+
+        let source =
+            "\u{5b}\u{5b}module CSS show=\"true\"]]\n.a{}\n\u{5b}\u{5b}/module]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let body_start = source.find(".a").unwrap();
+        while parser.current().span.start < body_start {
+            parser.step().unwrap();
+        }
+        parser.mark_wikidot_module_line_vanished();
+        let mut arguments = Arguments::new();
+        arguments.insert("show", Cow::Borrowed("true"));
+        let result = invoke_module_rule(&mut parser, &MODULE_CSS, "CSS", arguments, 0)
+            .expect("module result");
+        assert!(matches!(
+            result.item,
+            Elements::Multiple(ref items) if items.len() == 2
+        ));
+    }
+}

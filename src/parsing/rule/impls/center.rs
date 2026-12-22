@@ -568,9 +568,9 @@ where
     }
     probe.enter_wikidot_div_body();
     let body = probe.get_body_elements_with_context(
-        &super::block::blocks::BLOCK_DIV,
+        &crate::parsing::rule::impls::block::blocks::BLOCK_DIV,
         true,
-        super::block::BlockBodyStart::NextPhysicalLine,
+        crate::parsing::rule::impls::block::BlockBodyStart::NextPhysicalLine,
         None,
     );
     probe.leave_wikidot_div_body();
@@ -1527,23 +1527,55 @@ mod targeted_center_batch4_more_tests {
     fn center_batch5_trailing_breaks_and_unmatched_span_close() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        for source in [
-            "\u{5b}\u{5b}div class=\"a\"]] x]]\n\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/div]]",
-            "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]\n= hello \u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]",
-        ] {
-            let tokenization = crate::tokenize(source);
-            let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().token != Token::LeftBlock {
-                assert_ne!(parser.current().token, Token::InputEnd);
-                parser.step().expect("left block");
-            }
-            let _ = try_consume_center_backtracked_div(&mut parser);
-            let tokenization = crate::tokenize(source);
-            let _ = crate::parse(&tokenization, &page_info, &settings);
-            let mut processed = source.to_owned();
-            crate::preprocess_for_layout(&mut processed, Layout::Wikidot);
-            let tokenization = crate::tokenize(&processed);
-            let _ = crate::parse(&tokenization, &page_info, &settings);
+        let good = "\u{5b}\u{5b}div class=\"a\"]] x]]\nbody\n\u{5b}\u{5b}/div]]";
+        let tokenization = crate::tokenize(good);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("left block");
         }
+        assert!(try_consume_center_backtracked_div(&mut parser).is_some());
+
+        let extra = "\u{5b}\u{5b}div class=\"a\"]] x]]\nbody\n\u{5b}\u{5b}/div]]]";
+        let tokenization = crate::tokenize(extra);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("left block");
+        }
+        assert!(try_consume_center_backtracked_div(&mut parser).is_none());
+
+        let list_body = "\u{5b}\u{5b}div class=\"a\"]] x]]\nbody\n\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]";
+        let tokenization = crate::tokenize(list_body);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("left block");
+        }
+        let (element, _) =
+            try_consume_center_backtracked_div(&mut parser).expect("backtracked div");
+        assert!(
+            matches!(
+                &element,
+                Element::Container(div)
+                    if !matches!(div.elements().last(), Some(Element::LineBreak))
+            ),
+            "expected div container without trailing line break, got {element:?}"
+        );
+
+        let center_line = "= hello \u{5b}\u{5b}ul]]x\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/li]]";
+        let tokenization = crate::tokenize(center_line);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.push_body_end_boundary(&["li"], false);
+        while parser.current().token != Token::Equals {
+            parser.step().expect("equals");
+        }
+        let result = RULE_CENTER.try_consume(&mut parser).expect("center");
+        assert!(
+            matches!(
+                &result.item,
+                Elements::Single(Element::Container(paragraph))
+                    if !matches!(paragraph.elements().last(), Some(Element::LineBreak))
+            ),
+            "expected center paragraph without trailing line break, got {:?}",
+            result.item
+        );
     }
 }

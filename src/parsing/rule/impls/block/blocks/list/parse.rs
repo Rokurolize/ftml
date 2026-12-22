@@ -985,17 +985,18 @@ fn assemble_explicit_list_items<'r, 't>(
                     )
                 {
                     inline_wikidot_sublist_item(&mut items, []);
-                    if let Some(ListItem::Elements {
+                    let Some(ListItem::Elements {
                         elements: item_elements,
                         ..
                     }) = items.last_mut()
-                    {
-                        join_wikidot_mid_list_literals(
-                            parser.full_text().inner(),
-                            item_elements,
-                            &mut literal_elements,
-                        );
-                    }
+                    else {
+                        unreachable!("inlined trailing sublist item");
+                    };
+                    join_wikidot_mid_list_literals(
+                        parser.full_text().inner(),
+                        item_elements,
+                        &mut literal_elements,
+                    );
                 } else {
                     if wikidot && !nested && partial_count == 0 && items.is_empty() {
                         if flag_score && child_explicit_scored {
@@ -1305,24 +1306,27 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
                 Some(WikidotBlankSegment::Run { .. })
             ) {
                 let mut seg_iter = blank_segments.into_iter();
-                if let Some(WikidotBlankSegment::Run {
+                let Some(WikidotBlankSegment::Run {
                     elements: first_run,
                     ..
                 }) = seg_iter.next()
-                    && let Some(Element::Container(container)) = item_elements.last_mut()
-                {
-                    container.elements_mut().extend(first_run);
-                    let mut rebuilt = Vec::new();
-                    for seg in seg_iter {
-                        match seg {
-                            WikidotBlankSegment::Run { elements: run, .. } => {
-                                rebuilt.extend(run);
-                            }
-                            WikidotBlankSegment::Other(other) => rebuilt.push(*other),
+                else {
+                    unreachable!("verified first blank run");
+                };
+                let Some(Element::Container(container)) = item_elements.last_mut() else {
+                    unreachable!("verified trailing paragraph");
+                };
+                container.elements_mut().extend(first_run);
+                let mut rebuilt = Vec::new();
+                for seg in seg_iter {
+                    match seg {
+                        WikidotBlankSegment::Run { elements: run, .. } => {
+                            rebuilt.extend(run);
                         }
+                        WikidotBlankSegment::Other(other) => rebuilt.push(*other),
                     }
-                    *literal_elements = rebuilt;
                 }
+                *literal_elements = rebuilt;
             }
         } else {
             let blank_segments = wikidot_split_blank_runs(
@@ -1342,50 +1346,53 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
                 )
             {
                 let mut seg_iter = blank_segments.into_iter();
-                if let Some(WikidotBlankSegment::Run {
+                let Some(WikidotBlankSegment::Run {
                     elements: first_run,
                     ..
                 }) = seg_iter.next()
-                    && let Some(Element::Container(container)) = item_elements.last_mut()
-                {
-                    container.elements_mut().extend(first_run);
-                    let remaining: Vec<_> = seg_iter.collect();
-                    let last_run_idx = remaining
-                        .iter()
-                        .rposition(|seg| matches!(seg, WikidotBlankSegment::Run { .. }));
-                    let wrap_final_run = if !flag_score {
-                        !parser.body_end_boundaries_is_empty() || parser.in_wikidot_span_body()
-                    } else if scored_container_loose_tail {
-                        parser.in_wikidot_advanced_table_cell_body()
-                            || !wikidot_rest_starts_with_immediate_bare_close(
-                                parser, list_end,
-                            )
-                    } else if scored_root_two_run_tail {
-                        wikidot_has_blank_line_then_content(
-                            parser.full_text().inner().get(list_end..).unwrap_or(""),
+                else {
+                    unreachable!("verified two-run blank head");
+                };
+                let Some(Element::Container(container)) = item_elements.last_mut() else {
+                    unreachable!("verified trailing paragraph head");
+                };
+                container.elements_mut().extend(first_run);
+                let remaining: Vec<_> = seg_iter.collect();
+                let last_run_idx = remaining
+                    .iter()
+                    .rposition(|seg| matches!(seg, WikidotBlankSegment::Run { .. }));
+                let wrap_final_run = if !flag_score {
+                    !parser.body_end_boundaries_is_empty() || parser.in_wikidot_span_body()
+                } else if scored_container_loose_tail {
+                    parser.in_wikidot_advanced_table_cell_body()
+                        || !wikidot_rest_starts_with_immediate_bare_close(
+                            parser, list_end,
                         )
-                    } else {
-                        false
-                    };
-                    let mut rebuilt = Vec::new();
-                    for (idx, seg) in remaining.into_iter().enumerate() {
-                        match seg {
-                            WikidotBlankSegment::Run { mut elements, .. } => {
-                                if Some(idx) != last_run_idx || wrap_final_run {
-                                    push_wikidot_mid_list_paragraph(
-                                        &mut rebuilt,
-                                        &mut elements,
-                                    );
-                                } else {
-                                    rebuilt.extend(elements);
-                                }
+                } else if scored_root_two_run_tail {
+                    wikidot_has_blank_line_then_content(
+                        parser.full_text().inner().get(list_end..).unwrap_or(""),
+                    )
+                } else {
+                    false
+                };
+                let mut rebuilt = Vec::new();
+                for (idx, seg) in remaining.into_iter().enumerate() {
+                    match seg {
+                        WikidotBlankSegment::Run { mut elements, .. } => {
+                            if Some(idx) != last_run_idx || wrap_final_run {
+                                push_wikidot_mid_list_paragraph(
+                                    &mut rebuilt,
+                                    &mut elements,
+                                );
+                            } else {
+                                rebuilt.extend(elements);
                             }
-                            WikidotBlankSegment::Other(other) => rebuilt.push(*other),
                         }
+                        WikidotBlankSegment::Other(other) => rebuilt.push(*other),
                     }
-                    *literal_elements = rebuilt;
-                    loose_tail_merged = true;
                 }
+                *literal_elements = rebuilt;
+                loose_tail_merged = true;
             } else if !flag_score
                 && parser.in_wikidot_span_body()
                 && blank_segments.len() == 1
@@ -1438,41 +1445,42 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
         {
             let mut seg_iter = blank_segments.into_iter();
             let mut rebuilt = Vec::new();
-            if let Some(WikidotBlankSegment::Run {
+            let Some(WikidotBlankSegment::Run {
                 elements: mut first_run,
                 ..
             }) = seg_iter.next()
-            {
-                if matches!(item_elements.last(), Some(Element::Math { .. })) {
-                    preserved_math_tail_paragraph = true;
-                }
-                push_wikidot_mid_list_paragraph(&mut rebuilt, &mut first_run);
-                let mut prev_was_other = false;
-                for seg in seg_iter {
-                    match seg {
-                        WikidotBlankSegment::Run {
-                            elements: mut run,
-                            blank_before,
-                            ..
-                        } => {
-                            if !flag_score
-                                && content_follows
-                                && (blank_before || prev_was_other)
-                            {
-                                push_wikidot_mid_list_paragraph(&mut rebuilt, &mut run);
-                            } else {
-                                rebuilt.extend(run);
-                            }
-                            prev_was_other = false;
+            else {
+                unreachable!("verified leading run segment");
+            };
+            if matches!(item_elements.last(), Some(Element::Math { .. })) {
+                preserved_math_tail_paragraph = true;
+            }
+            push_wikidot_mid_list_paragraph(&mut rebuilt, &mut first_run);
+            let mut prev_was_other = false;
+            for seg in seg_iter {
+                match seg {
+                    WikidotBlankSegment::Run {
+                        elements: mut run,
+                        blank_before,
+                        ..
+                    } => {
+                        if !flag_score
+                            && content_follows
+                            && (blank_before || prev_was_other)
+                        {
+                            push_wikidot_mid_list_paragraph(&mut rebuilt, &mut run);
+                        } else {
+                            rebuilt.extend(run);
                         }
-                        WikidotBlankSegment::Other(other) => {
-                            rebuilt.push(*other);
-                            prev_was_other = true;
-                        }
+                        prev_was_other = false;
+                    }
+                    WikidotBlankSegment::Other(other) => {
+                        rebuilt.push(*other);
+                        prev_was_other = true;
                     }
                 }
-                *literal_elements = rebuilt;
             }
+            *literal_elements = rebuilt;
         }
     } else if wikidot
         && !nested

@@ -5381,3 +5381,61 @@ mod tests {
         assert!(all_elements.capacity() >= capacity);
     }
 }
+
+#[cfg(test)]
+mod targeted_table_helper_tests {
+    use super::*;
+
+    #[test]
+    fn pipe_anchor_block_chain_covers_shape_branches() {
+        let chain = |source: &str| {
+            let _ = wikidot_pipe_table_scored_anchor_block_chain(source, 0);
+        };
+        chain("");
+        chain("plain");
+        chain("[[a");
+        chain("[[a_");
+        chain("[[a_x]]");
+        chain("[[a_]] trailing");
+        chain("[[a_]]\n[[/a]]\nafter");
+        chain("[[a_]]\nbody\n[[/a]]\nafter");
+        chain("[[a_]]\nbody\n\nmore\n[[/a]]\nafter");
+        chain("[[a_]]\n> quote\n[[/a]]\nnext");
+        chain("[[a_]]\n> quote\n[[/a]]\n\nnext\n");
+        chain("[[a_]]\n+ H\n[[/a]]");
+        chain("[[a_]]\n+ H\n[[/a]]\nnext");
+        chain("[[a_]]\n+ H\n[[/a]]\n||x||\n");
+        chain("[[a_]]\n+ H\n[[/a]]\n\nnext\n");
+        chain("[[a_]]\n+ H\n----\n[[/a]]");
+        chain("[[a_]]\n+ H\n----\n[[/a]]\nnext");
+        chain("[[a_]]\n+ H\n----\n[[/a]]\n||x||\n");
+        chain("[[a_]]\n+ H\n----\n[[/a]]\n\nnext\n");
+        chain("[[a_]]\n+ H\nplain\n[[/a]]");
+        chain("[[a_]]\n+ H\n----\nmore\n[[/a]]");
+        chain("[[a_]]\r\n+ H\r\n[[/a]]\r\n\r\nnext\r\n");
+        chain("[[*a_]]\n+ H\n[[/a]]\n[[a_]]\n+ H2\n[[/a]]\nnext");
+    }
+
+    #[test]
+    fn pipe_anchor_swallow_covers_prefix_and_chain_paths() {
+        for (source, table_start, after_table) in [
+            ("table\n[[a_]]\nbody\n[[/a]]\nafter", 0, 5),
+            ("table\r\n[[a_]]\nbody\n[[/a]]\nafter", 0, 5),
+            ("table\n\n[[a_]]\nbody\n[[/a]]", 0, 5),
+            ("table\nplain", 0, 5),
+            ("table\n[[a_x]]", 0, 5),
+            ("[[a_]]\nbody\n[[/a]]", 0, 0),
+            ("table\n[[a_]]\n+ H\n----\n[[/a]]\nafter", 0, 5),
+            ("table\n[[a_]]\n+ H\n----\n[[/a]]\n|| x ||\nafter", 0, 5),
+            ("table\n[[a_]]\n+ H\n[[/a]]\nafter", 0, 5),
+            ("table\n[[a_]]\nbody\n[[/a]]\nafter", 0, 5),
+        ] {
+            let _ = wikidot_pipe_table_scored_anchor_swallow(
+                source,
+                table_start,
+                after_table,
+            );
+        }
+        let _ = wikidot_pipe_table_scored_anchor_swallow("table\n[[a_]]", 0, 5);
+    }
+}

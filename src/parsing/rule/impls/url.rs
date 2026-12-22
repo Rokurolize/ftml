@@ -2457,5 +2457,33 @@ mod targeted_batch4_tests {
                 crate::parse(&tokenization, &page_info, &settings).into();
             let _ = tree;
         }
+
+        for source in [
+            "href=\"https://example.com/a...\"",
+            "href=\"https://example.com/a--\"",
+        ] {
+            let url_start = 6;
+            let end = source.len() - 1;
+            let tokenization = crate::tokenize(source).with_tokens(vec![
+                token(Token::Other, &source[..url_start], 0..url_start),
+                token(Token::Url, &source[url_start..end], url_start..end),
+                token(Token::Other, &source[end..], end..source.len()),
+                token(Token::InputEnd, "", source.len()..source.len()),
+            ]);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < end {
+                parser.step().unwrap();
+            }
+            let res = wikidot_url_elements_rest(
+                &mut parser,
+                source,
+                url_start,
+                url_start,
+                end,
+                false,
+                Vec::new(),
+            );
+            assert!(res.is_ok(), "{source}: {res:?}");
+        }
     }
 }

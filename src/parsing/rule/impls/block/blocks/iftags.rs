@@ -475,7 +475,7 @@ where
                 return false;
             }
             if probe.step().is_err() {
-                return false;
+                unreachable!();
             }
         }
         if probe.current().span.start != pairing_end
@@ -487,7 +487,7 @@ where
         }
 
         if probe.step().is_err() {
-            return false;
+            unreachable!();
         }
         loop {
             match probe.current().token {
@@ -495,7 +495,7 @@ where
                 Token::InputEnd => return false,
                 _ => {
                     if probe.step().is_err() {
-                        return false;
+                        unreachable!();
                     }
                 }
             }

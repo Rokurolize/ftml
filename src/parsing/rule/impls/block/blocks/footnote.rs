@@ -1102,7 +1102,7 @@ fn wikidot_footnote_strip_trailing_text<'t>(
     let mut needed = target_len;
     while needed > 0 {
         let Some(Element::Text(chunk)) = elements.last_mut() else {
-            break;
+            unreachable!("collected text came from contiguous trailing Element::Text");
         };
         let mut characters: Vec<char> = chunk.chars().collect();
         while let Some(character) = characters.pop() {
@@ -1984,7 +1984,7 @@ fn repair_wikidot_footnote_bibliography_marker_line<'t>(
             ))],
             AttributeMap::new(),
         )),
-        _ => return,
+        _ => unreachable!("line.chars().next() matched '*' | '#' | '>' above"),
     };
     if matches!(elements.get(elements.len() - 2), Some(Element::LineBreak)) {
         elements.remove(elements.len() - 2);

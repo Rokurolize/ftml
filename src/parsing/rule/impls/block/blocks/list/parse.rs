@@ -6952,14 +6952,12 @@ pub(super) fn split_mixed_deep_marker_list<'t>(
                         while matches!(para.last(), Some(Element::LineBreak)) {
                             para.pop();
                         }
-                        if !para.is_empty() {
-                            flush_group(&mut group, &mut segments);
-                            segments.push(Element::Container(Container::new(
-                                ContainerType::Paragraph,
-                                para,
-                                AttributeMap::new(),
-                            )));
-                        }
+                        flush_group(&mut group, &mut segments);
+                        segments.push(Element::Container(Container::new(
+                            ContainerType::Paragraph,
+                            para,
+                            AttributeMap::new(),
+                        )));
                     }
                     for inner in inner_items {
                         group.extend(
@@ -6991,14 +6989,12 @@ pub(super) fn split_mixed_deep_marker_list<'t>(
             while matches!(para.last(), Some(Element::LineBreak)) {
                 para.pop();
             }
-            if !para.is_empty() {
-                flush_group(&mut group, &mut segments);
-                segments.push(Element::Container(Container::new(
-                    ContainerType::Paragraph,
-                    para,
-                    AttributeMap::new(),
-                )));
-            }
+            flush_group(&mut group, &mut segments);
+            segments.push(Element::Container(Container::new(
+                ContainerType::Paragraph,
+                para,
+                AttributeMap::new(),
+            )));
         }
     }
     flush_group(&mut group, &mut segments);
@@ -8758,9 +8754,11 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
             }
         }
         let head_pos = parser.current().span.start;
-        let crate::parsing::rule::impls::block::BlockHeadName { in_head, .. } = parser
-            .get_block_name(false)
-            .map_err(|_| parser.make_err(ParseErrorKind::RuleFailed))?;
+        let Ok(crate::parsing::rule::impls::block::BlockHeadName { in_head, .. }) =
+            parser.get_block_name(false)
+        else {
+            unreachable!();
+        };
         let arguments = parser.get_head_map_wikidot(&BLOCK_LI, in_head)?;
         let mut attributes = arguments.to_attribute_map(parser.settings());
         if parser.settings().layout.legacy() {

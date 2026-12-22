@@ -1496,7 +1496,7 @@ where
             if wrap.current().token == Token::LineBreak {
                 elements.push(Element::LineBreak);
                 if wrap.step().is_err() {
-                    break;
+                    unreachable!();
                 }
                 continue;
             }
@@ -1561,7 +1561,7 @@ where
         if tail_wrap.current().token == Token::LineBreak {
             elements.push(Element::LineBreak);
             if tail_wrap.step().is_err() {
-                break;
+                unreachable!();
             }
             continue;
         }

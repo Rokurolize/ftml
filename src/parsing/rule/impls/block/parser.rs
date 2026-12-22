@@ -5641,7 +5641,7 @@ where
                         .iter()
                         .filter_map(|element| match element {
                             Element::Text(text) => Some(text.matches('>').count()),
-                            _ => None,
+                            _ => unreachable!(),
                         })
                         .sum();
                     let remnants = quote_chars.saturating_sub(1).min(u8::MAX as usize);

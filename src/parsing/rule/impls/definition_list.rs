@@ -599,9 +599,9 @@ where
                 && !parser.full_text().inner()[..last.span.start]
                     .ends_with([' ', '\t'])
             {
-                if let Some(previous) = restore_line {
-                    parser.set_in_wikidot_definition_list_line(previous);
-                }
+                parser.set_in_wikidot_definition_list_line(
+                    restore_line.expect("legacy mode sets restore_line"),
+                );
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
             if let Some(value_escape) = value_escape {

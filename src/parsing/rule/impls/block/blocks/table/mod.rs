@@ -1459,9 +1459,7 @@ fn wikidot_table_line_raw_segment_end<'r, 't>(scan: &mut Parser<'r, 't>) -> bool
     loop {
         match probe.current().token {
             Token::Raw => {
-                if probe.step().is_err() {
-                    return false;
-                }
+                probe.step().expect("Raw is not InputEnd");
                 scan.update(&probe);
                 return true;
             }
@@ -1469,9 +1467,7 @@ fn wikidot_table_line_raw_segment_end<'r, 't>(scan: &mut Parser<'r, 't>) -> bool
                 return false;
             }
             _ => {
-                if probe.step().is_err() {
-                    return false;
-                }
+                probe.step().expect("non-InputEnd token");
             }
         }
     }
@@ -1517,9 +1513,7 @@ where
         if scan.at_hard_body_end_boundary() {
             return false;
         }
-        if scan.step().is_err() {
-            return false;
-        }
+        scan.step().expect("non-InputEnd token");
         first = false;
     }
 }

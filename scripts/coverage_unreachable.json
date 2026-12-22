@@ -35,12 +35,34 @@
       "rewrite_elements pushes only text or classified suppressions. The suppression arm continues before the text destructure."
     ]
   ],
+  "src/parsing/body_end.rs": [
+    [
+      723,
+      "wikidot_row_absorb_stray_break_run",
+      "e9a6a3f925981bcd",
+      "probe.step() is in a match arm where Token::InputEnd returns None."
+    ],
+    [
+      778,
+      "wikidot_row_absorb_break_before_closer_line",
+      "bb71709775e22e6e",
+      "probe.step() is in a match arm where Token::InputEnd returns false."
+    ]
+  ],
   "src/parsing/collect/consume.rs": [
     [
       483,
       "collapse_post_list_break_pair",
       "e28b960b438555ab",
       "Inside if matches!(&elements[index], Element::List { wikidot_explicit_block: true, .. })."
+    ]
+  ],
+  "src/parsing/consume.rs": [
+    [
+      3281,
+      "try_consume_pending_iftags_end_swallow",
+      "890f6e9ba425cae0",
+      "has_pending_iftags_end_swallow(position) returned true and probe stepping does not mutate pending state."
     ]
   ],
   "src/parsing/footnote.rs": [
@@ -541,6 +563,12 @@
       "The matches predicate validates the container at copy_index before it is borrowed again."
     ],
     [
+      1569,
+      "repair_wikidot_blockquote_crossed_malformed_block",
+      "1b70632d266f6905",
+      "valid_outer verified elements.get(index) is Some(Element::Container(_)) without mutation."
+    ],
+    [
       2013,
       "rewrite_block_chunk_prefix",
       "6dc2b0b3f00c151a",
@@ -599,6 +627,30 @@
       "append_root_sequence",
       "1feb45ce3112707e",
       "Immediately preceded by matches!(output.last(), Some(Element::Container(p)) if p.ctype() == Paragraph)."
+    ],
+    [
+      5896,
+      "paragraph_scope_tail_continues",
+      "6d501290b0655ec0",
+      "same_scope_wrapper returns true only for Container, Color, or Anchor."
+    ],
+    [
+      6001,
+      "merge_frame_prelist_chunks",
+      "730e86d4489b6d15",
+      "sequence_has_inline_content(&children[..list_index]) requires list_index > 0, so chunk is non-empty."
+    ],
+    [
+      6072,
+      "deep_scope_sibling_merge",
+      "ecce9215017c1ebb",
+      "same_scope_wrapper(previous, &next) allows only Container, Color, or Anchor."
+    ],
+    [
+      6077,
+      "deep_scope_sibling_merge",
+      "6ae50cec61dd052c",
+      "same_scope_wrapper(previous, &next) allows only Container, Color, or Anchor."
     ],
     [
       6334,
@@ -1217,10 +1269,22 @@
       "skip_comment only returns None when self.tokens.get(idx) is None."
     ],
     [
+      2177,
+      "scored_alias_literal_div_head",
+      "c2b6a420c5e930d6",
+      "read_head only returns Some after consuming >= 1 token within self.tokens."
+    ],
+    [
       2225,
       "scored_alias_swallowed_close_end",
       "87c8c05bd61bd44f",
       "skip_comment only returns None when self.tokens.get(idx) is None."
+    ],
+    [
+      3449,
+      "finish",
+      "bf95189821a78263",
+      "Every paired block satisfies pair.head_end <= pair.closer < self.tokens.len()."
     ],
     [
       4039,
@@ -1555,10 +1619,22 @@
       "sub.step() is only reached on Whitespace/LineBreak/ParagraphBreak before closer_byte."
     ],
     [
+      3869,
+      "try_parse_self_contained_wikidot_scored_flat_div",
+      "be236cf115d08620",
+      "ScoredConstruct::Div.match_closer_at matched at closer_byte immediately above."
+    ],
+    [
       3987,
       "try_parse_self_contained_wikidot_unscored_flat_div",
       "20c07394afd02447",
       "sub.step() is only reached on Whitespace/LineBreak/ParagraphBreak before closer_byte."
+    ],
+    [
+      3997,
+      "try_parse_self_contained_wikidot_unscored_flat_div",
+      "b8c394554c6bdeb6",
+      "ScoredConstruct::Div.match_closer_at matched at closer_byte immediately above."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/footnote.rs": [
@@ -1573,6 +1649,12 @@
       "unwrap_wikidot_scored_inline_blank_paragraphs",
       "d8804df2619e0ffb",
       "The paragraph test checks the container being removed."
+    ],
+    [
+      1105,
+      "wikidot_footnote_strip_trailing_text",
+      "83ea975a67f3c31f",
+      "target_len <= tail.chars().count() over the contiguous trailing Element::Text suffix."
     ],
     [
       1131,
@@ -1617,6 +1699,12 @@
       "Prior elements.iter().any(...) succeeded, so elements is non-empty."
     ],
     [
+      1987,
+      "repair_wikidot_footnote_bibliography_marker_line",
+      "b8ed5a9c3756563b",
+      "line.chars().next() matched *, #, or > above."
+    ],
+    [
       2034,
       "bare_wikidot_footnote_spent_quote_tail",
       "9983fdfc68b6e7a5",
@@ -1647,6 +1735,24 @@
       "skip_discarded_iftags_segment",
       "33f6935612c393b4",
       "Prior look_ahead checks confirmed Token::Identifier \"iftags\"."
+    ],
+    [
+      478,
+      "skip_discarded_iftags_segment",
+      "0bf555969a61ae33",
+      "Preceding guard returned false when probe.current().token == Token::InputEnd."
+    ],
+    [
+      490,
+      "skip_discarded_iftags_segment",
+      "ab3fd9b66ed70e05",
+      "Preceding check ensured probe.current().token == Token::LeftBlockEnd."
+    ],
+    [
+      498,
+      "skip_discarded_iftags_segment",
+      "df3180dfc37b7e75",
+      "In _ arm of match where Token::InputEnd returns false."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/list/crossed_tail.rs": [
@@ -1879,6 +1985,12 @@
       "split_mixed_deep_marker_list",
       "3933132a15626adc",
       "The candidate and deep item predicates respectively require a bullet list and an Elements item."
+    ],
+    [
+      8760,
+      "parse_wikidot_implicit_list_block",
+      "c623a706f560242e",
+      "probe.get_block_name(false) succeeded immediately above on cloned parser."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/list/scored.rs": [
@@ -2031,6 +2143,18 @@
       "strip_trailing_text_suffix",
       "5f207e5641cff6e3",
       "start is after the last non-Text element, so every element in &flat[start..] is Element::Text."
+    ],
+    [
+      1499,
+      "consume_wikidot_post_table_crossed_explicit_list_tail",
+      "a8d1069ca14f9397",
+      "wrap.step() is inside Token::LineBreak arm, never Token::InputEnd."
+    ],
+    [
+      1564,
+      "drop",
+      "ed50785dbd2e1f58",
+      "tail_wrap.step() is inside Token::LineBreak arm, never Token::InputEnd."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/tabs.rs": [
@@ -2131,6 +2255,12 @@
       "wikidot_nested_list_opener_ahead",
       "cc4480055d139e92",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
+    ],
+    [
+      5644,
+      "consume_wikidot_li_body_segments",
+      "8004e5620a5b54cf",
+      "take_literal_quote_prefix only pushes Element::Text(Cow::Borrowed(...))."
     ],
     [
       7018,
@@ -2823,12 +2953,6 @@
       "compare_values",
       "7cd1515ac4937d08",
       "parse_comparison selects one of six fixed operators. Both numeric and string comparisons cover the full set."
-    ],
-    [
-      967,
-      "format_number",
-      "b4c04bbb39719097",
-      "format!(\"{value:.11E}\") on finite nonzero f64 always contains E."
     ]
   ],
   "src/preproc/parser_functions/mod.rs": [

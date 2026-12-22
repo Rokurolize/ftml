@@ -963,9 +963,9 @@ fn format_number(value: f64) -> String {
         };
     }
     let scientific = format!("{value:.11E}");
-    let Some((mantissa, raw_exponent)) = scientific.split_once('E') else {
-        unreachable!();
-    };
+    let (mantissa, raw_exponent) = scientific
+        .split_once('E')
+        .expect("scientific notation contains E");
     let Ok(exponent) = raw_exponent.parse::<i32>() else {
         return scientific;
     };

@@ -451,6 +451,7 @@ fn wikidot_preproc_ifexpr_preserves_third_newline_refcorr196_i455() {
 
 #[test]
 fn replacer_helpers_cover_regex_replace_and_surround() {
+    crate::test::logging::enable_trace_logging();
     let replace = Replacer::RegexReplace {
         regex: Regex::new("(?P<repl>a)").unwrap(),
         replacement: "x",

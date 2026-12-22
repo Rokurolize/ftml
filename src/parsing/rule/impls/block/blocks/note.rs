@@ -1696,3 +1696,155 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{AttributeMap, Element, ListItem, ListType};
+
+    fn token<'a>(
+        token: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> crate::parsing::ExtractedToken<'a> {
+        crate::parsing::ExtractedToken { token, slice, span }
+    }
+
+    #[test]
+    fn note_legacy_arguments_and_li_head_steps() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[note class=\"x\"]]\nbody\n[[/note]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 7 {
+            parser.step().unwrap();
+        }
+        assert!(parse_note_block(&mut parser, "note", 0, false, false, true).is_err());
+
+        let source = "[[li]]";
+        let tokenization = crate::tokenize(source);
+        for tokens in [
+            vec![token(Token::LeftBlock, "[[", 0..2)],
+            vec![
+                token(Token::LeftBlock, "[[", 0..2),
+                token(Token::Identifier, "li", 2..4),
+            ],
+            vec![
+                token(Token::LeftBlock, "[[", 0..2),
+                token(Token::Identifier, "li", 2..4),
+                token(Token::RightBlock, "]]", 4..6),
+            ],
+        ] {
+            let custom = tokenization.with_tokens(tokens);
+            let mut parser = Parser::new(&custom, &page_info, &settings);
+            assert!(!consume_wikidot_li_open_head(&mut parser));
+        }
+
+        let tokenization = crate::tokenize("\\\n[[/li]][[/ul]]\n[[/note]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LineBreak
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let body = vec![Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![text!("[[note]]")],
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }];
+        assert!(
+            try_consume_wikidot_crossed_li_body_tail(
+                &mut parser,
+                "note",
+                "[[/note]]",
+                &body,
+            )
+            .unwrap()
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn note_crossed_tail_and_orphan_shapes_parse() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\n\nx\n\n[[/li]][[/ul]]\n[[/note]]",
+            "[[/li]][[/ul]][[/note]]",
+            "[[note]]\n* [[collapsible]]\n[[/collapsible]]tail\n[[/note]]",
+            "[[note]]\n[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]\n[[/note]]",
+            "[[note]]\n[[ul_]]\n[[li]]x[[/li]]\n[[/li]]\n[[/ul]]\n[[/note]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::ParagraphBreak
+                && parser.current().token != Token::InputEnd
+            {
+                parser.step().unwrap();
+            }
+            let body = vec![Element::List {
+                ltype: ListType::Bullet,
+                items: vec![ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![text!("[[div]]")],
+                }],
+                attributes: AttributeMap::new(),
+                wikidot_explicit_block: true,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            }];
+            let _ = try_consume_wikidot_crossed_li_body_tail(
+                &mut parser,
+                "note",
+                "[[/note]]",
+                &body,
+            );
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = HtmlRender.render(&tree, &page_info, &settings);
+        }
+    }
+
+    #[test]
+    fn note_sibling_li_loop_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let body = vec![Element::List {
+            ltype: ListType::Bullet,
+            items: Vec::new(),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }];
+        for source in [
+            "\n\n[[/li]]\n[[/ul]]\n[[/note]]",
+            "[[/li]]\n[[/ul]]\n[[/note]]",
+            "[[/li]]\n[[/ul]]",
+            "[[/li]]\n[[/ul]]\n[[/other]]",
+            "[[/li]]\n[[/ul]]\n[[/note]]tail",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::LeftBlockEnd
+                && parser.current().token != Token::InputEnd
+            {
+                parser.step().unwrap();
+            }
+            let _ = try_consume_wikidot_crossed_ol_sibling_li(&mut parser, "note", &body);
+        }
+    }
+}

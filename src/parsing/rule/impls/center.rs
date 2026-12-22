@@ -1318,3 +1318,208 @@ mod targeted_center_extra_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_center_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn parser_at_left_block<'r, 't>(
+        tokenization: &'r crate::Tokenization<'t>,
+        page_info: &'r PageInfo<'t>,
+        settings: &'r WikitextSettings,
+    ) -> Parser<'r, 't> {
+        let mut parser = Parser::new(tokenization, page_info, settings);
+        while parser.current().token != Token::LeftBlock {
+            assert_ne!(parser.current().token, Token::InputEnd);
+            parser.step().expect("left block token");
+        }
+        parser
+    }
+
+    fn wiki(source: &str) -> String {
+        source.replace("<<", "\u{5b}\u{5b}")
+    }
+
+    fn render_wikidot(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = source.to_owned();
+        crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn center_backtracked_div_attribute_validation() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization = crate::tokenize("\u{5b}\u{5b}div =\"x\"]] ]]\nbody");
+        let parser = parser_at_left_block(&tokenization, &page_info, &settings);
+        assert!(wikidot_center_backtracked_div_head(&parser).is_none());
+
+        let tokenization =
+            crate::tokenize("\u{5b}\u{5b}div class=\"a\" id=\"x\"]] x]]\nbody");
+        let parser = parser_at_left_block(&tokenization, &page_info, &settings);
+        let (body_byte, attributes) =
+            wikidot_center_backtracked_div_head(&parser).expect("backtracked head");
+        assert!(body_byte > 0);
+        assert!(attributes.get().contains_key("class"));
+        assert!(attributes.get().contains_key("id"));
+
+        let tokenization = crate::tokenize("\u{5b}\u{5b}div data=\"x\"]] y]]\nbody");
+        let parser = parser_at_left_block(&tokenization, &page_info, &settings);
+        assert!(wikidot_center_backtracked_div_head(&parser).is_none());
+
+        let tokenization = crate::tokenize("\u{5b}\u{5b}div id=\"a!\"]] y]]\nbody");
+        let parser = parser_at_left_block(&tokenization, &page_info, &settings);
+        assert!(wikidot_center_backtracked_div_head(&parser).is_none());
+
+        let tokenization = crate::tokenize("\u{5b}\u{5b}div id=\"\"]] y]]\nbody");
+        let parser = parser_at_left_block(&tokenization, &page_info, &settings);
+        assert!(wikidot_center_backtracked_div_head(&parser).is_none());
+    }
+
+    #[test]
+    fn center_backtracked_div_parse_and_list_close_trim() {
+        for source in [
+            "= <<div class=\"a\"]] x]]\nbody\n<</div]]",
+            "= <<div class=\"a\"]] x]]\nbody\n\n<</div]]",
+            "= <<div class=\"a\"]] x]]\n<</div]]",
+            "= <<div class=\"a\"]] x]] ]]\nbody\n<</div]]",
+            "<<ul]]\n<<li]]\n= hello \n<</li]]\n<</ul]]",
+            "<<ul]]\n<<li]]\n= hello\n <</li]]\n<</ul]]",
+            "<<ul]]\n<<li]]\n= hello\n\n<</li]]\n<</ul]]",
+            "<<ul]]\n<<li]]\n= hello \\\n<</li]]\n<</ul]]",
+            "<<ul]]\n<<li]]\n= hello _\n<</li]]\n<</ul]]",
+            "<<ul]]\n<<li]]\n= hello \t\n<</li]]\n<</ul]]",
+            "<<ul]]\n<<li]]\n= hello\n<</li]]",
+            "= <<div class=\"a\"]] x]]\nbody _\n<</div]]",
+            "= <<div class=\"a\"]] x]]\nbody\n \n<</div]]",
+            "= <<div class=\"a\"]] x]]\nbody\n\n\n<</div]]",
+            "= <<div class=\"a\"]] x]]\n<</div]]",
+            "= <<div class=\"a\"]] x]]\n    \n<</div]]",
+        ] {
+            let html = render_wikidot(&wiki(source));
+            assert!(!html.is_empty(), "{source:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod targeted_center_batch4_more_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::ExtractedToken;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn tok<'a>(
+        token: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken { token, slice, span }
+    }
+
+    #[test]
+    fn center_batch4_backtracked_div_and_synthetic_line_close() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}div class=\"a\"]] x]]\nbody\n\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"a\"]] x]]\n----\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"a\"]] x]]\n* item\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"a\"]] x]]\n> q\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"a\"]] x]]\n\u{5b}\u{5b}div]]y\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"a\"]] x]]\nbody\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"a\"]] x]]\nbody\n \n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"a\"]] x]]\n\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"a\"]] x]]\nbody\n\n\n\u{5b}\u{5b}/div]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::LeftBlock {
+                assert_ne!(parser.current().token, Token::InputEnd);
+                parser.step().expect("left block");
+            }
+            let _ = try_consume_center_backtracked_div(&mut parser);
+        }
+
+        let base = crate::tokenize(
+            "\u{5b}\u{5b}div class=\"a\"]] x]]\nbody\n\u{5b}\u{5b}/div]]",
+        );
+        let custom = base.with_tokens(vec![tok(
+            Token::LeftBlock,
+            "\u{5b}\u{5b}div class=\"a\"]]",
+            0..18,
+        )]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert!(try_consume_center_backtracked_div(&mut parser).is_none());
+
+        let custom = base.with_tokens(vec![
+            tok(Token::LeftBlock, "\u{5b}\u{5b}div class=\"a\"]]", 0..18),
+            tok(Token::InputEnd, "", 1..1),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert!(try_consume_center_backtracked_div(&mut parser).is_none());
+
+        let base = crate::tokenize("= \u{5b}\u{5b}/div]]\n");
+        let custom = base.with_tokens(vec![
+            tok(Token::Equals, "=", 0..1),
+            tok(Token::Whitespace, " ", 1..2),
+            tok(Token::InputEnd, "", 2..2),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(wikidot_center_line_enclosing_div_close(&parser).is_none());
+
+        let custom = base.with_tokens(vec![tok(Token::Whitespace, " ", 0..1)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(wikidot_center_line_enclosing_div_close(&parser).is_none());
+
+        let base = crate::tokenize("x");
+        let custom = base.with_tokens(vec![tok(Token::InputEnd, "", 9..9)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!wikidot_footnote_close_on_center_text_line(&parser));
+    }
+
+    #[test]
+    fn center_batch4_list_item_close_trim_variants() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "= hello\n\u{5b}\u{5b}/li]]",
+            "= hello \\\n\u{5b}\u{5b}/li]]",
+            "= hello _\n\u{5b}\u{5b}/li]]",
+            "= hello\t\n\u{5b}\u{5b}/li]]",
+            "= hello \n\u{5b}\u{5b}/li]]",
+            "= hello  \n \u{5b}\u{5b}/li]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            parser.push_body_end_boundary(&["li"], false);
+            while parser.current().token != Token::Equals {
+                assert_ne!(parser.current().token, Token::InputEnd);
+                parser.step().expect("equals");
+            }
+            let _ = RULE_CENTER.try_consume(&mut parser);
+        }
+
+        for source in [
+            "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]\n= hello \\\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]\n= hello _\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]\n= hello\n\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]\n= hello\t\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]\n= hello \n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]\n= hello\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+        }
+    }
+}

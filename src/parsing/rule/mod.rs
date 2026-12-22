@@ -276,4 +276,41 @@ mod targeted_rule_cache_tests {
             .expect_err("partial rejection should surface");
         assert_eq!(error.kind(), ParseErrorKind::ListItemOutsideList);
     }
+    #[test]
+    fn cached_success_non_matching_partial_returns_error() {
+        use crate::tree::PartialElement;
+        use std::num::NonZeroUsize;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("* item");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("token");
+        let output = ParseSuccess::new(
+            Elements::Single(Element::Partial(PartialElement::WikidotEquationNumber(
+                NonZeroUsize::new(1).expect("nonzero"),
+                Vec::new(),
+            ))),
+            Vec::new(),
+            true,
+        );
+        let state = parser.get_mutable_state();
+        let sub_parser = parser.clone();
+        parser.cache_rule_attempt_success(
+            "synthetic_bad_partial",
+            &state,
+            &sub_parser,
+            &output,
+            0,
+        );
+        let rule = Rule {
+            name: "synthetic_bad_partial",
+            position: LineRequirement::Any,
+            try_consume_fn: synthetic_bad_partial,
+        };
+        let error = rule
+            .try_consume(&mut parser)
+            .expect_err("partial rejection should surface");
+        assert_eq!(error.kind(), ParseErrorKind::NoRulesMatch);
+    }
 }

@@ -1181,3 +1181,59 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn math_fused_right_link_opener_prepends_residual_bracket() {
+        let source = "[[math]]]\nx\n[[/math]]";
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 6 {
+            parser.step().unwrap();
+        }
+        assert!(
+            matches!(parser.current().token, Token::RightLink | Token::RightBlock),
+            "{:?}",
+            tokenization.tokens()
+        );
+        let result = parse_fn(&mut parser, "math", 0, false, false, true);
+        assert!(result.is_ok());
+        let elements = result.unwrap().item;
+        assert!(matches!(
+            elements,
+            Elements::Single(Element::Math(math))
+                if math.latex_source.starts_with(']')
+        ));
+    }
+
+    #[test]
+    fn math_owned_heads_cover_comment_elision_and_later_close_scan() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[math a[!--c--] type=\"align\"]]\nx\n[[/math]]",
+            "[[math a[!--c--] b]]\nx\n[[/math]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+        }
+        let source = "[[math]]x[[/math]]\n[[/math]]x";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_math_has_later_own_line_close(&parser, 0));
+        let source = "[[math]]x[[/math]]\n[[/math]]";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(wikidot_math_has_later_own_line_close(&parser, 0));
+    }
+}

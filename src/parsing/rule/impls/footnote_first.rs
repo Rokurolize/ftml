@@ -312,6 +312,8 @@ mod targeted_footnote_first_tests {
             crate::tree::AttributeMap::new(),
         ));
         assert!(!remove_first_footnote_from_element(&mut element));
+        let mut line_break = Element::LineBreak;
+        assert!(!remove_first_footnote_from_element(&mut line_break));
 
         assert!(!footnote_closes_on_line("x", 5, 2));
         assert!(!footnote_closes_on_line("[!--x", 0, 5));

@@ -1435,3 +1435,96 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn button_oversized_nonlegacy_and_parse_helpers() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let source = format!(
+            "[[button edit text=\"{}\"]]",
+            "a".repeat(super::MAX_BUTTON_HEAD_BYTES + 1)
+        );
+        let tokenization = crate::tokenize(&source);
+        let (_tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+
+        let head = format!(
+            "set-tags +tag text=\"x\" style=\"{WIKIDOT_TOKEN_SENTINEL}\" class=\"\""
+        );
+        let parsed = parse_button_head(&head, true, true).expect("parsed button");
+        assert!(matches!(
+            parsed,
+            ParsedButton::Active(crate::tree::StandaloneButton { style: Some(_), .. })
+        ));
+
+        let setting = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("[[iftags -x]]a[[/iftags]]x]]");
+        let mut tokens = tokenization.tokens().to_vec();
+        for token in &mut tokens {
+            if token.slice == "a" {
+                token.token = Token::RuntimeText;
+            }
+        }
+        let custom = tokenization.with_tokens(tokens);
+        let mut parser = Parser::new(&custom, &page_info, &setting);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().unwrap();
+        }
+        let scanned = scan_button_head(&mut parser, true).unwrap();
+        assert!(scanned.has_generated_input);
+
+        for source in [
+            "[[button edit [[iftags -x]][[/iftags]]]]]]",
+            "[[button edit [[iftags -x]][[/iftags]]]]]]]",
+            "[[button edit [[iftags -x]]a[[/iftags]]]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let _ = crate::parse(&tokenization, &page_info, &setting);
+        }
+    }
+
+    #[test]
+    fn button_resolve_text_seam_and_range_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "abcdefghij";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let scanned = ScannedButtonHead {
+            head_range: 4..10,
+            trailing_bracket: false,
+            has_generated_input: false,
+            saw_seam: true,
+            earlier_token_ranges: vec![6..7, 5..6],
+            head_probe: parser.clone(),
+        };
+        let _ = scanned.resolve_text(&parser);
+
+        let scanned = ScannedButtonHead {
+            head_range: 4..10,
+            trailing_bracket: false,
+            has_generated_input: false,
+            saw_seam: true,
+            earlier_token_ranges: std::slice::from_ref(&(6..10)).to_vec(),
+            head_probe: parser.clone(),
+        };
+        let _ = scanned.resolve_text(&parser);
+
+        let scanned = ScannedButtonHead {
+            head_range: 4..10,
+            trailing_bracket: false,
+            has_generated_input: false,
+            saw_seam: false,
+            earlier_token_ranges: std::slice::from_ref(&(6..7)).to_vec(),
+            head_probe: parser.clone(),
+        };
+        let _ = scanned.resolve_text(&parser);
+    }
+}

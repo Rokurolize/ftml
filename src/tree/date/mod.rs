@@ -1014,4 +1014,20 @@ mod targeted_tests {
     fn timestamp_cannot_convert_to_datetime_tz() {
         let _ = DateItem::Timestamp(0).to_datetime_tz();
     }
+
+    #[test]
+    fn normalized_display_reports_display_failure() {
+        struct FailingDisplay;
+
+        impl std::fmt::Display for FailingDisplay {
+            fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                Err(std::fmt::Error)
+            }
+        }
+
+        let mut rendered = String::new();
+        let error = append_normalized_display(&mut rendered, FailingDisplay).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert!(rendered.is_empty());
+    }
 }

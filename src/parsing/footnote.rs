@@ -2239,6 +2239,9 @@ mod targeted_footnote_helpers_tests {
 
         let mut elements = vec![Element::Text(cow!("x\n"))];
         strip_one_trailing_newline(&mut elements, 0);
+        let mut elements = vec![Element::Text(cow!("plain"))];
+        strip_one_trailing_newline(&mut elements, 0);
+        assert_eq!(elements, vec![Element::Text(cow!("plain"))]);
         let mut elements = vec![Element::Text(cow!("\n"))];
         strip_one_trailing_newline(&mut elements, 0);
         assert!(elements.is_empty());

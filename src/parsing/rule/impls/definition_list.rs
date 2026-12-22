@@ -3258,3 +3258,430 @@ mod targeted_definition_list_tests {
         assert_eq!(prefix.len(), 1);
     }
 }
+
+#[cfg(all(test, feature = "html"))]
+mod targeted_definition_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, CollapsibleElement, Element, FloatAlignment, ImageElement,
+        ImageSource, PartialElement,
+    };
+
+    fn wiki(source: &str) -> String {
+        source.replace("<<", "\u{5b}\u{5b}")
+    }
+
+    fn parse_render(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = source.to_owned();
+        crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    fn at_token<'r, 't>(
+        tokenization: &'r crate::Tokenization<'t>,
+        page_info: &'r PageInfo<'t>,
+        settings: &'r WikitextSettings,
+        wanted: Token,
+    ) -> Parser<'r, 't> {
+        let mut parser = Parser::new(tokenization, page_info, settings);
+        while parser.current().token != wanted {
+            assert_ne!(parser.current().token, Token::InputEnd);
+            parser.step().expect("advance to wanted token");
+        }
+        parser
+    }
+
+    #[test]
+    fn definition_batch4_direct_helpers() {
+        let layout = split_escape_layout(CollectSplitEscape {
+            segments: vec![CollectSplitSegment {
+                elements: vec![text!("x")],
+                paragraph_safe: true,
+                kind: ParagraphSplitKind::Item(ListType::Bullet),
+            }],
+        });
+        assert!(matches!(layout.elements.as_slice(), [Element::List { .. }]));
+        assert!(layout.paragraph_safe);
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization = crate::tokenize(":");
+        let mut parser = at_token(&tokenization, &page_info, &settings, Token::Colon);
+        let mut errors = Vec::new();
+        let result = try_wikidot_definition_block(&mut parser, &mut errors);
+        assert!(matches!(result, Ok(None)));
+
+        let tokenization = crate::tokenize("x");
+        let parser = at_token(&tokenization, &page_info, &settings, Token::Identifier);
+        assert!(!has_definition_separator(&parser));
+
+        let tokenization = crate::tokenize(":");
+        let mut parser = at_token(&tokenization, &page_info, &settings, Token::Colon);
+        let mut key_errors = Vec::new();
+        let mut safe = false;
+        let result =
+            collect_forced_key(&mut parser, usize::MAX, &mut key_errors, &mut safe);
+        assert!(result.is_err());
+
+        let tokenization = crate::tokenize("]]x");
+        let mut parser =
+            at_token(&tokenization, &page_info, &settings, Token::RightBlock);
+        let mut key_errors = Vec::new();
+        let mut safe = false;
+        let result =
+            collect_forced_key(&mut parser, usize::MAX, &mut key_errors, &mut safe);
+        assert!(result.is_err());
+
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                cow!("\u{5b}\u{5b}span]]"),
+                false,
+            )),
+            Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                cow!("\u{5b}\u{5b}span]]"),
+                false,
+            )),
+        ];
+        mark_nested_unclosed_term_spans(&mut elements);
+        assert!(matches!(
+            &elements[1],
+            Element::Partial(PartialElement::InlineSpanOpen(attributes, ..))
+                if attributes
+                    .get()
+                    .contains_key(WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER)
+        ));
+
+        let collapsible = Element::Collapsible(Box::new(CollapsibleElement {
+            elements: vec![Element::Text(cow!("body"))],
+            unfolded_tail_start: None,
+            wikidot_label_spans: Vec::new(),
+            wikidot_bottom_label_spans: None,
+            wikidot_block_open_elements: Vec::new(),
+            attributes: AttributeMap::new(),
+            start_open: false,
+            show_text: None,
+            hide_text: None,
+            show_top: true,
+            show_bottom: true,
+        }));
+        let body = take_swallowed_collapsible_body(&[collapsible]);
+        assert_eq!(body.expect("collapsible body").len(), 1);
+
+        let image = Element::Image(Box::new(ImageElement {
+            source: ImageSource::FirstAttachment { size: None },
+            link: None,
+            alignment: Some(FloatAlignment::parse("=").expect("center alignment")),
+            attributes: AttributeMap::new(),
+            target: None,
+        }));
+        let mut elements = vec![
+            Element::Text(cow!("a  ")),
+            image,
+            Element::Text(cow!("  b")),
+        ];
+        trim_wikidot_spaces_around_aligned_images(&mut elements);
+        assert_eq!(elements[0], Element::Text(cow!("a")));
+        assert_eq!(elements[2], Element::Text(cow!("b")));
+
+        let mut elements = vec![Element::Text(cow!("  "))];
+        trim_wikidot_spaces_around_aligned_images(&mut elements);
+        assert_eq!(elements.len(), 1);
+    }
+
+    #[test]
+    fn definition_batch4_string_and_logger_helpers() {
+        assert!(!wikidot_scored_explicit_list_tail_follows(
+            "\u{5b}\u{5b}/ul]]",
+            0
+        ));
+        assert!(wikidot_scored_explicit_list_tail_follows(
+            "\u{5b}\u{5b}/ul]]x",
+            0
+        ));
+        assert!(wikidot_scored_explicit_list_tail_follows(
+            "\u{5b}\u{5b}/ul]]\nx",
+            0
+        ));
+        assert!(!wikidot_scored_explicit_list_tail_follows("x", 0));
+        assert!(
+            wikidot_definition_separator_byte(": a : b", 1, Layout::Wikidot).is_some()
+        );
+        let _ = wikidot_definition_separator_byte(": a", 1, Layout::Wikidot);
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("\u{5b}\u{5b}ul_]]x\u{5b}\u{5b}/ul]]");
+        let parser = at_token(&tokenization, &page_info, &settings, Token::LeftBlock);
+        assert!(!wikidot_followed_by_scored_explicit_list(&parser));
+
+        let mut elements =
+            vec![Element::HorizontalRule, Element::DefinitionList(Vec::new())];
+        degrade_wikidot_deflist_post_hr_tail("abc", 2, 1, &mut elements);
+        degrade_wikidot_deflist_post_hr_tail("abc", 0, 3, &mut elements);
+        degrade_wikidot_deflist_post_hr_tail("abc\u{5b}\u{5b}/a]]", 0, 9, &mut elements);
+        degrade_wikidot_deflist_post_hr_tail(
+            "abc\u{5b}\u{5b}/a]]\nz",
+            0,
+            11,
+            &mut elements,
+        );
+        degrade_wikidot_deflist_post_hr_tail(
+            "abc\u{5b}\u{5b}/a]]tail",
+            0,
+            13,
+            &mut elements,
+        );
+        assert_eq!(elements.len(), 2);
+
+        assert!(!wikidot_heading_scored_anchor_close_suppresses_at(
+            "\u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]",
+            13
+        ));
+        assert!(wikidot_heading_scored_anchor_close_suppresses_at(
+            "+ \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]",
+            15
+        ));
+        assert!(!wikidot_deflist_scored_anchor_hr_eof_suppresses_at("x", 0));
+
+        let metadata = log::Metadata::builder().build();
+        assert!(log::Log::enabled(&TestLogger, &metadata));
+        log::Log::flush(&TestLogger);
+    }
+
+    #[test]
+    fn definition_batch4_scan_shapes_and_wikidot_blocks() {
+        for source in [
+            ": <<table]]<<row]]<<cell]]a<</cell]]<</row]]<</table]] : tail",
+            ": <<table]]<<row]]<<cell]]a<</cell]]<</row]]<</table]]\n: next : value",
+            ": <<table]]\n: next : value",
+            ": <<table]] unclosed",
+            ": <<ul]]x",
+            ": <<ul]]\n<</ul]]",
+            ": <<ul]]\n<<li]]x<</li]]\n<</ul]] : tail",
+            ": <<ol]]\n<<li]]x<</li]]\n<</ol]]",
+            ": t : <<a_ href=\"https://example.com\"]]x<</a]]\n> q",
+            ": t : <<a_ href=\"https://example.com\"]]x<</a]]\n~~~~<",
+            ": t : <<a_ href=\"https://example.com\"]]x<</a]]\n----",
+            ": t : <<a_ href=\"https://example.com\"]]x<</a]]\n+ Head",
+            ": t : <<a_ href=\"https://example.com\"]]x<</a]]\n<<div]]\ny\n<</div]]",
+            ": t : <<a_ href=\"https://example.com\"]]x<</a]]\n----\n----",
+            ": t : <<a_ href=\"https://example.com\"]]x<</a]]\n~~~~<\n~~~~<",
+            ": t : <<span_]]x\n\n<</span]]\n: next : y",
+            ": t : <<span_]]x<</span]]\n<<ol_]]\n<<li]]a<</li]]\n<</ol]]",
+            "<<ul]]\n<<li]]\n: t : d\n<</li]]\n<</ul]]",
+            ": t1 : <<span_]]x<</span]]\nnew line\n: t2 : y",
+            ": t1 : <<span_]]x<</span]]\nnew line",
+            ": t1 : <<span_]]x<</span]]\n\nnew line",
+            ": t1 : <<span_]]x<</span]]\n<<span]]y<</span]]",
+            ": t1 : <<span_]]x<</span]]\n<<span]]y",
+        ] {
+            let _html = parse_render(&wiki(source));
+        }
+    }
+}
+
+#[cfg(test)]
+mod targeted_definition_batch4_extra_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn wiki(source: &str) -> String {
+        source.replace("<<", "\u{5b}\u{5b}")
+    }
+
+    fn parse_raw(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn definition_batch4_extra_raw_shapes() {
+        for source in [
+            ": <<table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]] : tail\n: next : value",
+            ": <<table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]\n: next : value",
+            ": <<table]]\n: next : value",
+            ": <<ul]]\n\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]] : tail\n: next : value",
+            ": <<ol]]\n\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ol]]\n: next : value",
+            ": t : <<a]]\u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n+* H\u{5b}\u{5b}/a]]\n: t2 : y",
+            ": t : <<a_ href=\"https://example.com\"]]x\u{5b}\u{5b}/a]]\n\n~~~~",
+            ": t : <<a_ href=\"https://example.com\"]]x\u{5b}\u{5b}/a]]\n\n----",
+            ": t : <<a_ href=\"https://example.com\"]]x\u{5b}\u{5b}/a]]\n\n+* H",
+            ": t : <<a_ href=\"https://example.com\"]]x\u{5b}\u{5b}/a]]\n\n<<div]]\ny\n\u{5b}\u{5b}/div]]",
+            ": t : <<a_ href=\"https://example.com\"]]x\u{5b}\u{5b}/a]]\n~~~~",
+            ": t : <<a_ href=\"https://example.com\"]]x\u{5b}\u{5b}/a]]\n----",
+            ": t : <<a_ href=\"https://example.com\"]]x\u{5b}\u{5b}/a]]\n+* H",
+            ": t : <<span_]]x\u{5b}\u{5b}/span]]\n~~~~",
+            ": t : <<span_]]x\u{5b}\u{5b}/span]]\n----",
+            ": t : <<span_]]x\u{5b}\u{5b}/span]]\n+* H",
+            ": t1 : d1 \u{5b}\u{5b}a_ href=\"#a1\"]]\n----\n~~~~\n\u{5b}\u{5b}/a]]",
+            ": t1 : d1\n\u{5b}\u{5b}a_ href=\"https://example.com/1\"]]\n----\n\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}a_ href=\"https://example.com/2\"]]\n~~~~\n\u{5b}\u{5b}/a]]\nend",
+            ": t : <<a_]]x\u{5b}\u{5b}/a]]\n> q",
+            ": t : <<a_]]x\u{5b}\u{5b}/a]]\n> q1\n> q2",
+            ": t : d\n<<a]]\u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\ny",
+            ": t : <<span_]]x\nline2\n\u{5b}\u{5b}/span]]\n: next : y",
+            ": t : <<span_]]x\nline2\n\u{5b}\u{5b}/span]]\nline3",
+            ": t : <<span_]]x\u{5b}\u{5b}/span]]\nplain line\n: next : y",
+            ": t : <<span_]]x\u{5b}\u{5b}/span]]\nplain line\nplain2",
+            ": t : <<span_]]x\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}ol_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ol]]",
+            ": t : <<span_]]x\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}ol_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ol]]\n: next : y",
+            ": t : <<a_]]x\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}ul_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]",
+            ": t : <<a_]]x\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}ul_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n: next : y",
+            ": <<span_]]x\u{5b}\u{5b}/span]]\n+ h",
+            ": <<span_]]x\u{5b}\u{5b}/span]]\n+* h",
+            ": <<span_]]x\u{5b}\u{5b}/span]]\n\n+ h",
+            ": <<span_]]x\u{5b}\u{5b}/span]]\n+ h\n+ h2",
+            "<<toc]]\n\n: <<span_]]x\u{5b}\u{5b}/span]]\n+ h\n+ h2",
+        ] {
+            let input = wiki(source);
+            let _ = parse_raw(&input);
+        }
+    }
+
+    #[test]
+    fn definition_batch4_forced_key_same_pointer_cases() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            " ",
+            "  ",
+            "]]",
+            "]]x",
+            "[!--x--]",
+            "----",
+            "~~",
+            "\u{5b}\u{5b}/div]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let count = tokenization.tokens().len();
+            for index in 0..count {
+                let mut parser = Parser::new(&tokenization, &page_info, &settings);
+                for _ in 0..=index {
+                    if parser.step().is_err() {
+                        break;
+                    }
+                }
+                let mut errors = Vec::new();
+                let mut safe = false;
+                let _ =
+                    collect_forced_key(&mut parser, usize::MAX, &mut errors, &mut safe);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod targeted_definition_batch4_more_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::ExtractedToken;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn tok<'a>(
+        token: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken { token, slice, span }
+    }
+
+    fn wiki(source: &str) -> String {
+        source.replace("<<", "\u{5b}\u{5b}")
+    }
+
+    #[test]
+    fn definition_batch4_has_separator_and_bibliography_value_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let base = crate::tokenize(": ");
+        let custom = base.with_tokens(vec![
+            tok(Token::Colon, ":", 0..1),
+            tok(Token::Whitespace, " ", 1..2),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!has_definition_separator(&parser));
+
+        let custom = base.with_tokens(vec![
+            tok(Token::Colon, ":", 0..1),
+            tok(Token::Whitespace, " ", 1..2),
+            tok(Token::Colon, ":", 0..1),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!has_definition_separator(&parser));
+
+        for source in [
+            "value \u{5b}\u{5b}/span]] tail",
+            "value \u{5b}\u{5b}/a]] tail",
+            "value \u{5b}\u{5b}/div]] tail",
+            "value \u{5b}\u{5b}/li]] tail",
+            "value \u{5b}\u{5b}/b]] tail",
+            "value \u{5b}\u{5b}/note]] tail",
+            "value \u{5b}\u{5b}/span]]\u{5b}\u{5b}span]]x\u{5b}\u{5b}/span]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token == Token::InputStart {
+                parser.step().expect("content token");
+            }
+            let mut errors = Vec::new();
+            let mut paragraph_safe = false;
+            let _ = collect_wikidot_bibliography_value(
+                &mut parser,
+                &mut errors,
+                &mut paragraph_safe,
+                false,
+            );
+        }
+    }
+
+    #[test]
+    fn definition_batch4_extra_raw_candidates() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            ": <<table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]] : tail\n: next : value",
+            ": <<table]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]\n: next : value",
+            ": <<table]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]\n",
+            ": <<table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]",
+            ": t : <<a_]]x\u{5b}\u{5b}/a]]\n+* H\u{5b}\u{5b}/a]]\n: t2 : y",
+            ": t : <<span_]]x\u{5b}\u{5b}/span]]\n+* H\u{5b}\u{5b}/a]]",
+            ": t : <<span_]]x\u{5b}\u{5b}/span]]\n> q",
+            ": t : <<a_]]x\u{5b}\u{5b}/a]]\n> q",
+            ": t : <<span_]]x\nline2\\\n\u{5b}\u{5b}/span]]\n: next : y",
+            ": t : <<span_]]x\nline2\n\u{5b}\u{5b}/span]]\n  <<=image a.jpg]]\n: next : y",
+            ": t : <<span_]]x\u{5b}\u{5b}/span]]\n  <<=image a.jpg]]",
+            ": t : <<span_]]x\u{5b}\u{5b}/span]]\n: next : y",
+            ": t : <<span_]]x\u{5b}\u{5b}/span]]\n<<ul_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]",
+            ": t : <<span_]]x\u{5b}\u{5b}/span]]\n<<ul_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n",
+            ": t : <<span_]]x\u{5b}\u{5b}/span]]\n<<ul_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\nplain",
+            "\u{5b}\u{5b}bibliography]]\n: label : value\n\u{5b}\u{5b}/bibliography]]",
+            "\u{5b}\u{5b}bibliography]]\n: label : \u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/bibliography]]",
+            "\u{5b}\u{5b}bibliography]]\n: label : value\n: other : value2\n\u{5b}\u{5b}/bibliography]]",
+        ] {
+            let input = wiki(source);
+            let tokenization = crate::tokenize(&input);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = HtmlRender.render(&tree, &page_info, &settings).body;
+        }
+    }
+}

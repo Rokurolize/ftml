@@ -5761,6 +5761,21 @@ mod targeted_compatibility_edge_tests {
             ),
             (false, false),
         );
+
+        let inside_literal =
+            "[[code]]\n[[collapsible]]\nbody\n[[/collapsible]]\n[[/code]]";
+        let literal = LiteralRegionIndex::for_parser_functions(inside_literal);
+        let head = inside_literal.find("[[collapsible]]").unwrap();
+        let close = inside_literal.rfind("[[/collapsible]]").unwrap();
+        assert_eq!(
+            wikidot_outer_div_still_open_at_collapsible_close(
+                inside_literal,
+                &literal,
+                head,
+                close,
+            ),
+            (false, false),
+        );
     }
 
     #[test]
@@ -5867,6 +5882,18 @@ mod targeted_compatibility_edge_tests {
             "  [[footnoteblock]]\n[[bibliography]]x[[/bibliography]]\n",
         );
 
+        let mut trailing =
+            "  [[footnoteblock]] [[bibliography]]x[[/bibliography]] \n".to_owned();
+        split_wikidot_bibliography_footnoteblock(&mut trailing);
+        assert_eq!(
+            trailing,
+            "  [[footnoteblock]]\n[[bibliography]]x[[/bibliography]] \n",
+        );
+
+        let mut orphan = "[[/bibliography]] [[footnoteblock]]\n".to_owned();
+        split_wikidot_bibliography_footnoteblock(&mut orphan);
+        assert_eq!(orphan, "[[/bibliography]] [[footnoteblock]]\n");
+
         let mut text =
             "[[bibliography]]\nx\n[[/bibliography]] [[footnoteblock]]\n".to_owned();
         split_wikidot_bibliography_footnoteblock(&mut text);
@@ -5960,6 +5987,19 @@ mod targeted_compatibility_edge_tests {
         let literal = vec![false; nested_inner.len()];
         canonicalize_crossed_outer_owner_closers(&mut nested_inner, &literal);
         assert_eq!(nested_inner, original);
+
+        let mut deep_outer = lines(&[
+            "[[div]]\n",
+            "[[ul]]\n",
+            "[[ul]]\n",
+            "body\n",
+            "[[/div]]\n",
+            "tail\n",
+        ]);
+        let original = deep_outer.clone();
+        let literal = vec![false; deep_outer.len()];
+        canonicalize_crossed_outer_owner_closers(&mut deep_outer, &literal);
+        assert_eq!(deep_outer, original);
     }
 
     #[test]

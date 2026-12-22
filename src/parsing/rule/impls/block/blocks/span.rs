@@ -1254,4 +1254,126 @@ mod targeted_span_tests {
         );
         assert!(result.is_none());
     }
+
+    #[test]
+    fn span_elision_footnote_and_scan_helpers_cover_edge_paths() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let _ = wikidot_literal_with_empty_scored_spans_elided("a[[span_]][[/span]]b");
+        let _ = wikidot_literal_with_empty_scored_spans_elided("[[span_]][[/span]]\n");
+        let tokenization = crate::tokenize("plain");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.set_footnote_flag(true);
+        assert!(!wikidot_blank_body_span_in_footnote(&parser));
+
+        let source = "[[iftags -missing]]x[[/iftags]][[/span]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token == Token::InputStart {
+            parser.step().expect("advance past input start");
+        }
+        assert!(wikidot_span_has_sufficient_closers(&parser, 1));
+        wikidot_mark_scored_span_close(&parser);
+        let _ = has_wikidot_composite_span_close_on_line(&parser);
+
+        let tokenization = crate::tokenize("[!--");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token == Token::InputStart {
+            parser.step().expect("advance past input start");
+        }
+        let _ = wikidot_span_has_sufficient_closers(&parser, 1);
+        wikidot_mark_scored_span_close(&parser);
+
+        let tokenization = crate::tokenize("[[/span]]  || x");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("advance to span closer");
+        }
+        let mut close = parser.clone();
+        let _ = close.get_end_block();
+        assert!(wikidot_span_close_then_simple_table_delimiter_on_same_line(
+            &mut close
+        ));
+    }
+
+    #[test]
+    fn scored_span_size_line_parser_covers_break_and_error_paths() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let attributes = crate::tree::AttributeMap::new();
+        let head_source = Cow::Borrowed("[[span_]]");
+        for (source, close_rel) in [
+            ("[[span_]]\n* a\n[[/span]]\n[[size 1em]]\nnext", 0usize),
+            ("[[span_]]\n* a\n[[/span]]x", 0),
+            ("[[span_]]\n* a\n[[/span]]\n[[size 1em]]\nnext", 0),
+            ("[[span_]]\n* a\n[[/span]]\n[[size 1em]]x[[/size]]", 0),
+            (
+                "[[span_]]\n* a\n[[/span]]\n[[size 1em]]\n[[div]]x[[/div]]",
+                0,
+            ),
+            ("[[span_]]\n* a\n[[/span]]\n[[size 1em]]\nnext", 0),
+        ] {
+            let close_start = source.find("[[/span]]").expect("span closer") + close_rel;
+            let body_start = source.find("[[span_]]").map(|i| i + 9).unwrap_or(0);
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < body_start {
+                parser.step().expect("advance to body");
+            }
+            let _ = parse_wikidot_scored_span_ends_list_into_size_line(
+                &mut parser,
+                attributes.clone(),
+                head_source.clone(),
+                close_start,
+            );
+        }
+    }
+
+    #[test]
+    fn scored_span_parse_covers_blank_lines_residual_comment_and_blockquote() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let modern = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        for source in [
+            "[[span ]][!--ftml-residual-bracket--]]x[[/span]]",
+            "[[span ]]]]]x[[/span]]",
+            "[[span_]] \n\nx[[/span]]",
+            "[[span_]] \nx[[/span]]",
+            "[[span_]]\n \nx[[/span]]",
+            "* [[span_]] [[/span]]\n> quote",
+            "* [[span_]]\n[[/span]]\n> quote",
+            "[[a_ href=\"#x\"]]\n[[span_]]\n* a\n[[/span]]\n\n* b[[/a]]",
+            "[[a_ href=\"#x\"]]\n[[span_]]\n* a\n[[/span]]\n\n# b[[/a]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+        }
+        let tokenization = crate::tokenize("[[span]]x");
+        let (_tree, _errors) = crate::parse(&tokenization, &page_info, &modern).into();
+    }
+
+    #[test]
+    fn scored_span_parse_covers_extra_blockquote_and_blank_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[span ]]]x[[/span]]",
+            "[[span ]]]]]x[[/span]]",
+            "[[span ]][!--ftml-residual-bracket--]]x[[/span]]",
+            "* [[span_]][[/span]]\n> quote",
+            "* [[span_]][[div]]x[[/div]][[/span]]\n> quote",
+            "* [[span_]]\n[[/span]]\n> quote",
+            "[[span_]] \n\n[[/span]]",
+            "[[span_]] \n\nx[[/span]]",
+            "[[span_]] \n\n[[/span]] tail",
+            "[[span_]]\n\n x[[/span]]",
+            "[[a_ href=\"#x\"]]\n[[span_]]\n* a\n[[/span]]\n\n* b[[/a]]",
+            "[[a_ href=\"#x\"]]\n[[span_]]\n* a\n[[/span]]\n\n[[span_]]x[[/span]][[/a]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+        }
+    }
 }

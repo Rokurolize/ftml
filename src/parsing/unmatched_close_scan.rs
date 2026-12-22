@@ -624,6 +624,13 @@ mod tests {
     }
 
     #[test]
+    fn owner_line_scan_reuses_cached_right_block_for_nested_opens() {
+        let source = "[[div [[div]]";
+        let scan = super::precompute_owner_line(source, 0, source.len(), "div");
+        assert_eq!(scan.opens, vec![(0, source.len()), (6, source.len())]);
+    }
+
+    #[test]
     fn unmatched_closer_scans_scale_linearly() {
         let shapes = [
             "[[/span]]",

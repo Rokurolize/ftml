@@ -7543,4 +7543,482 @@ mod tests {
         let opaque = scanner.collect_table_opaque_ranges(trimmed_start, trimmed_end);
         assert!(opaque.contains(&body_range), "{opaque:?}");
     }
+
+    fn with_scanner<'t, R, F>(source: &'t str, page_info: &PageInfo<'t>, f: F) -> R
+    where
+        F: for<'a> FnOnce(&mut Scanner<'a, 't>) -> R,
+    {
+        let tokenization = crate::tokenize(source);
+        let tokens = tokenization.tokens();
+        let code_candidates = crate::wikidot_code::candidates(source);
+        let literal = crate::preproc::LiteralRegionIndex::new_with_code_candidates(
+            source,
+            &code_candidates,
+        );
+        let comment_literal_regions =
+            crate::preproc::LiteralRegionIndex::for_comments_from_base(source, &literal);
+        let div_marks =
+            crate::parsing::parser::wikidot_state::compute_wikidot_div_stream_marks_with_literal(
+                tokens,
+                source,
+                &literal,
+            );
+        let mut scanner = Scanner::new(
+            tokens,
+            source,
+            page_info,
+            &literal,
+            &comment_literal_regions,
+            &code_candidates,
+            &div_marks,
+        );
+        scanner.index.bib_ranges = scanner.bibliography_ranges();
+        f(&mut scanner)
+    }
+
+    fn simple_event(
+        kind: WikidotBlockKind,
+        is_close: bool,
+        head: usize,
+        closer: usize,
+    ) -> Event {
+        Event {
+            kind,
+            scored: false,
+            head,
+            head_end: 1,
+            closer,
+            closer_end: 1,
+            is_close,
+            exhibited: false,
+            body_start_byte: 0,
+        }
+    }
+
+    fn empty_measure() -> Measure {
+        Measure {
+            end: 0,
+            pairs: Vec::new(),
+            children: Vec::new(),
+            inter_tab_spans: Vec::new(),
+            degraded: false,
+        }
+    }
+
+    fn synthetic_head(name_end: usize, head_end: usize) -> HeadRead {
+        HeadRead {
+            name: String::new(),
+            flag_star: false,
+            flag_score: false,
+            borrowed: true,
+            segment: false,
+            head_end,
+            name_end,
+            head_segments: Vec::new(),
+            name_fused: false,
+            has_args: false,
+        }
+    }
+
+    #[test]
+    fn pure_block_pair_helpers_cover_small_branch_edges() {
+        assert_eq!(WikidotLiCrossKind::Align.boundary_name(), "=");
+        assert!(brace_span_covers("{{{{x}}}}", 0, 9, 0, 1));
+        assert!(non_opaque_literal_start("<x"));
+        assert!(!non_opaque_literal_start("plain"));
+        assert!(pair_div_with_forced(&[], &mut vec![(0, 1)]).is_empty());
+        assert!(align_pos_inside_scored_anchor("[[a|[[a_]]", 10));
+
+        let info = PageInfo::dummy();
+        with_scanner("x", &info, |_scanner| {
+            let mut outer = Vec::new();
+            let kept = Scanner::<'static, 'static>::forward_unmatched_block_events(
+                vec![simple_event(WikidotBlockKind::Row, false, 0, 0)],
+                &mut outer,
+            );
+            assert_eq!(kept.len(), 1);
+            assert!(outer.is_empty());
+        });
+
+        let alternating: Vec<bool> = (0..18).map(|index| index % 2 == 0).collect();
+        assert!(gen_ends(&alternating, 0).len() > 4096);
+    }
+
+    #[test]
+    fn tab_failed_title_and_measure_guards_cover_direct_branches() {
+        let info = PageInfo::dummy();
+        with_scanner("]]x", &info, |scanner| {
+            assert!(!scanner.tab_head_failed_title(&synthetic_head(10, 10)));
+            assert!(!scanner.tab_head_failed_title(&synthetic_head(0, 0)));
+            assert!(!scanner.tab_head_failed_title(&synthetic_head(0, 1)));
+            assert!(!scanner.tab_head_failed_title(&synthetic_head(2, 2)));
+        });
+
+        let table_source = "[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]";
+        with_scanner(table_source, &info, |scanner| {
+            let head = scanner.read_head(1, false).expect("table head should read");
+            assert!(
+                scanner
+                    .measure_table(1, &head, scanner.tokens.len(), MAX_SCAN_DEPTH + 1)
+                    .is_none()
+            );
+            assert!(
+                scanner
+                    .measure_table_inner(
+                        1,
+                        &head,
+                        scanner.tokens.len(),
+                        MAX_SCAN_DEPTH + 1
+                    )
+                    .is_none()
+            );
+            assert!(scanner.measure_table_inner(1, &head, 0, 0).is_none());
+            scanner.memos.measure_guard.set(MAX_SCAN_DEPTH);
+            assert!(
+                scanner
+                    .measure_table(1, &head, scanner.tokens.len(), 0)
+                    .is_none()
+            );
+            assert_eq!(scanner.memos.measure_guard_trips.get(), 1);
+        });
+
+        let empty_cell_source = "[[table]][[row]][[/row]][[/table]]";
+        with_scanner(empty_cell_source, &info, |scanner| {
+            let head = scanner.read_head(1, false).expect("table head should read");
+            let _ = scanner.measure_table_inner(1, &head, scanner.tokens.len(), 0);
+        });
+
+        let tab_source = "[[tabview]][[tab]]x[[/tab]][[/tabview]]";
+        with_scanner(tab_source, &info, |scanner| {
+            let head = scanner
+                .read_head(1, false)
+                .expect("tabview head should read");
+            assert!(
+                scanner
+                    .measure_tabview(1, &head, scanner.tokens.len(), MAX_SCAN_DEPTH + 1)
+                    .is_none()
+            );
+            assert!(!scanner.tabview_outer_section_follows(
+                0,
+                scanner.tokens.len(),
+                MAX_SCAN_DEPTH + 1
+            ));
+            assert!(
+                scanner
+                    .measure_tabview_inner(
+                        1,
+                        &head,
+                        scanner.tokens.len(),
+                        MAX_SCAN_DEPTH + 1
+                    )
+                    .is_none()
+            );
+            scanner.memos.measure_guard.set(MAX_SCAN_DEPTH);
+            assert!(
+                scanner
+                    .measure_tabview(1, &head, scanner.tokens.len(), 0)
+                    .is_none()
+            );
+            assert_eq!(scanner.memos.measure_guard_trips.get(), 1);
+            assert!(
+                scanner
+                    .scan_failed_tab_body(
+                        0,
+                        scanner.tokens.len(),
+                        MAX_SCAN_DEPTH + 1,
+                        &mut empty_measure()
+                    )
+                    .is_none()
+            );
+            let closer = scanner
+                .tokens
+                .iter()
+                .position(|token| token.token == Token::LeftBlockEnd);
+            let mut measure = empty_measure();
+            scanner.memos.measure_guard.set(0);
+            assert!(
+                scanner
+                    .scan_failed_tab_body(
+                        closer.expect("tab closer should exist"),
+                        scanner.tokens.len(),
+                        0,
+                        &mut measure,
+                    )
+                    .is_some()
+            );
+        });
+
+        with_scanner("x [[tabview]]", &info, |scanner| {
+            assert!(!scanner.tabview_outer_section_follows(0, scanner.tokens.len(), 0));
+        });
+
+        with_scanner("[[/tab]]", &info, |scanner| {
+            let mut measure = empty_measure();
+            assert!(
+                scanner
+                    .scan_failed_tab_body(0, scanner.tokens.len(), 0, &mut measure)
+                    .is_some()
+            );
+            scanner.index.zones.push((0, 1));
+            scanner.index.zones.sort_unstable();
+            let mut measure = empty_measure();
+            let _ =
+                scanner.scan_failed_tab_body(0, scanner.tokens.len(), 0, &mut measure);
+        });
+    }
+
+    #[test]
+    fn skip_construct_and_tabview_content_cover_special_shapes() {
+        let info = PageInfo::dummy();
+        let code_source = "[[code]]x[[/code]]";
+        with_scanner(code_source, &info, |scanner| {
+            assert!(
+                scanner
+                    .skip_construct_in_body_flagged(1, scanner.tokens.len(), 0, true)
+                    .is_some()
+            );
+            assert!(
+                scanner
+                    .skip_tabview_content(1, scanner.tokens.len())
+                    .is_some()
+            );
+        });
+
+        let iftags_source = "[[iftags +x]]body[[/iftags]]";
+        with_scanner(iftags_source, &info, |scanner| {
+            assert!(
+                scanner
+                    .skip_construct_in_body_flagged(1, scanner.tokens.len(), 0, true)
+                    .is_some()
+            );
+            assert!(
+                scanner
+                    .skip_tabview_content(1, scanner.tokens.len())
+                    .is_some()
+            );
+        });
+
+        let footnote_source = "[[footnote]]body";
+        with_scanner(footnote_source, &info, |scanner| {
+            assert!(
+                scanner
+                    .skip_construct_in_body_flagged(1, scanner.tokens.len(), 0, true)
+                    .is_some()
+            );
+        });
+
+        let comment_source = "[!--x--]";
+        with_scanner(comment_source, &info, |scanner| {
+            assert!(
+                scanner
+                    .skip_tabview_content(1, scanner.tokens.len())
+                    .is_some()
+            );
+        });
+
+        with_scanner("x", &info, |scanner| {
+            scanner.index.zones.push((1, 2));
+            assert_eq!(
+                scanner.skip_tabview_content(1, scanner.tokens.len()),
+                Some(2)
+            );
+        });
+
+        let tags_info = PageInfo {
+            tags: vec![Cow::Borrowed("x")],
+            ..PageInfo::dummy()
+        };
+        let nested_iftags = "[[iftags +x]]   [[/iftags]]";
+        with_scanner(nested_iftags, &tags_info, |scanner| {
+            assert!(
+                scanner
+                    .skip_structure_space(1, scanner.tokens.len())
+                    .is_some()
+            );
+        });
+        with_scanner(nested_iftags, &tags_info, |scanner| {
+            assert!(
+                scanner
+                    .skip_construct_in_body_flagged(1, scanner.tokens.len(), 0, true)
+                    .is_some()
+            );
+        });
+        let plain_iftags = "[[iftags +x]]body[[/iftags]]";
+        with_scanner(plain_iftags, &info, |scanner| {
+            assert!(
+                scanner
+                    .skip_structure_space(1, scanner.tokens.len())
+                    .is_some()
+            );
+            assert!(
+                scanner
+                    .skip_construct_in_body_flagged(1, scanner.tokens.len(), 0, true)
+                    .is_some()
+            );
+        });
+        with_scanner("[[code]]\nx\n[[/code]]", &info, |scanner| {
+            assert!(
+                scanner
+                    .skip_tabview_content(1, scanner.tokens.len())
+                    .is_some()
+            );
+        });
+    }
+
+    #[test]
+    fn scanner_miscellaneous_guards_cover_direct_paths() {
+        let info = PageInfo::dummy();
+        with_scanner("x", &info, |scanner| {
+            assert!(scanner.followed_by_break(scanner.tokens.len()));
+            assert_eq!(scanner.head_extent(0, Token::InputEnd), None);
+            assert_eq!(scanner.skip_tabview_iftags(0, 0), 0);
+            assert!(scanner.followed_immediately_by_break(scanner.tokens.len()));
+            assert!(scanner.head_valid(
+                WikidotBlockKind::Table,
+                &synthetic_head(0, 0),
+                0
+            ));
+            assert!(!scanner.bare_note_head_trailing_break(1));
+            scanner.walk.footnote_body_depth = 1;
+            let mut head = synthetic_head(0, 0);
+            head.head_end = 0;
+            assert!(!scanner.footnote_literal_div_head(&head));
+            assert_eq!(
+                scanner.iframe_greedy_tail_range(0, &synthetic_head(0, 1)),
+                None
+            );
+            scanner.scan_segment(0, scanner.tokens.len(), MAX_SCAN_DEPTH + 1);
+        });
+
+        with_scanner(" x", &info, |scanner| {
+            assert_eq!(
+                scanner.user_closer_eating_range(0, &synthetic_head(1, 1)),
+                None
+            );
+        });
+
+        with_scanner("[[notex]]", &info, |scanner| {
+            assert!(!scanner.bare_note_head_trailing_break(1));
+        });
+
+        with_scanner("[[div x]]", &info, |scanner| {
+            let head = scanner.read_head(1, false).expect("div head");
+            assert_eq!(scanner.iframe_greedy_tail_range(1, &head), None);
+        });
+
+        with_scanner("[[div x]][[/div]]\n", &info, |scanner| {
+            let head = scanner.read_head(1, false).expect("surplus div head");
+            let end = scanner.tokens.len().saturating_sub(1);
+            assert_eq!(
+                scanner.attributed_inline_surplus_div_body_start(&head, 1, end, &[]),
+                None
+            );
+        });
+
+        with_scanner("[[div x]] tail", &info, |scanner| {
+            let lower = scanner.source.to_ascii_lowercase();
+            let mut pair = WikidotBlockPair {
+                kind: WikidotBlockKind::Div,
+                scored: false,
+                head: 1,
+                head_end: 0,
+                head_byte: 0,
+                closer: 0,
+                closer_end: 0,
+                closer_byte: 0,
+                flat: false,
+                exhibited: false,
+                body_start_byte: 0,
+            };
+            assert!(!scanner.defeating_attributed_div_opener_in_body(
+                &pair,
+                &lower,
+                &[],
+                &[]
+            ));
+            pair.head_end = 2;
+            assert!(!scanner.defeating_attributed_div_opener_in_body(
+                &pair,
+                &lower,
+                &[],
+                &[]
+            ));
+            pair.head_end = 1;
+            pair.closer = scanner.tokens.len() - 1;
+            assert!(scanner.defeating_attributed_div_opener_in_body(
+                &pair,
+                &lower,
+                &[],
+                &[]
+            ));
+        });
+
+        with_scanner("[[div]]\nx\n[[/div]]", &info, |scanner| {
+            let head_segment = HeadSegment {
+                body_start: 1,
+                body_end: 2,
+                include_body: true,
+            };
+            let skipped_segment = HeadSegment {
+                body_start: 1,
+                body_end: 2,
+                include_body: false,
+            };
+            let mut head = synthetic_head(0, 0);
+            head.head_segments.push(head_segment);
+            head.head_segments.push(skipped_segment);
+            let mut events = Vec::new();
+            scanner.reprocess_head_segments(&head, 2, 0, &mut events);
+            assert!(events.len() <= scanner.tokens.len());
+        });
+
+        with_scanner("[[math]]\nx\n[[/math]]", &info, |scanner| {
+            let mut events = Vec::new();
+            let next = scanner.scan_head(1, scanner.tokens.len(), 0, &mut events);
+            assert!(next > 1);
+        });
+    }
+
+    #[test]
+    fn surgery_and_measure_application_cover_missing_branches() {
+        let info = PageInfo::dummy();
+        with_scanner("[[div]]\nx\n[[/div]]", &info, |scanner| {
+            let head_token = scanner
+                .tokens
+                .iter()
+                .position(|token| token.token == Token::LeftBlock)
+                .expect("div head token");
+            scanner.walk.rejected_div_heads.push((0, 1));
+            let mut events = Vec::new();
+            scanner.midline_pair_surgery(&mut events, 0, scanner.tokens.len());
+            assert!(events.is_empty());
+
+            scanner.walk.rejected_div_heads.clear();
+            scanner
+                .walk
+                .rejected_div_heads
+                .push((head_token, head_token + 1));
+            let mut events =
+                vec![simple_event(WikidotBlockKind::Div, false, head_token, 0)];
+            scanner.midline_pair_surgery(&mut events, 0, scanner.tokens.len());
+            assert_eq!(events.len(), 1);
+        });
+
+        with_scanner("x", &info, |scanner| {
+            let mut measure = empty_measure();
+            measure.children.push((1, 2));
+            let mut events = Vec::new();
+            scanner.apply_measure(measure, 0, &mut events, false);
+            let mut tab_measure = empty_measure();
+            tab_measure.children.push((1, 2));
+            let mut events = Vec::new();
+            scanner.apply_tabview_measure(tab_measure, 0, &mut events);
+            assert!(events.is_empty());
+            let mut degraded = empty_measure();
+            degraded.degraded = true;
+            let mut events = Vec::new();
+            scanner.apply_tabview_measure(degraded, 0, &mut events);
+            assert!(events.is_empty());
+        });
+    }
 }

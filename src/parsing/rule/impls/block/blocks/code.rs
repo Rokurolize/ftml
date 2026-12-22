@@ -737,17 +737,22 @@ mod targeted_code_tests {
 
 #[cfg(test)]
 mod targeted_code_extra_tests {
+    use super::parse_fn;
     use crate::data::PageInfo;
     use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
     #[test]
     fn code_rejects_whitespace_after_double_bracket_in_legacy() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let source = "[[ code]]\nbody\n[[/code]]";
-        let tokenization = crate::tokenize(source);
-        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
-        let _ = (tree, errors);
+        let tokenization = crate::tokenize("[[ x").with_tokens(vec![ExtractedToken {
+            token: Token::Other,
+            slice: "x",
+            span: 3..4,
+        }]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(parse_fn(&mut parser, "code", 0, false, false, false).is_err());
     }
 }

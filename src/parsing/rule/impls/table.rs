@@ -5863,6 +5863,85 @@ mod coverage_tests {
         assert_eq!(cells.len(), 1);
         assert!(elements.is_empty());
     }
+
+    #[test]
+    fn residual_table_helper_branches() {
+        let mut cells = Vec::new();
+        let mut elements = vec![text!("cell")];
+        let mut pending = PendingInlineScopes::default();
+        let start = TableCellStart {
+            align: None,
+            header: false,
+            column_span: NonZeroU32::MIN,
+            literal_prefix: None,
+        };
+        push_line_end_cell(&mut cells, &mut elements, start, false, &mut pending);
+        let mut elements = vec![text!("extra")];
+        push_line_end_cell(&mut cells, &mut elements, start, true, &mut pending);
+        assert_eq!(cells.len(), 1);
+        assert_eq!(elements, vec![text!("extra")]);
+
+        assert!(wikidot_blockquote_table_scored_inline_swallow("x", 5, 0).is_none());
+        assert!(wikidot_pipe_table_scored_anchor_swallow("x", 0, 5).is_none());
+
+        let _ = find_matching_scored_explicit_list_close("[[ul_]]x[[ulX]]y[[/ul]]", 0);
+        let _ = find_matching_scored_explicit_list_close("[[ul_]]x[[ul_ y", 0);
+
+        assert!(
+            wikidot_scored_list_li_blank_break(
+                "[[li]]a\n\n   [[/li]]",
+                0,
+                "[[li]]a\n\n   [[/li]]".len()
+            )
+            .is_none()
+        );
+
+        with_parser_mut("abcdef", Layout::Wikidot, |parser| {
+            parser
+                .shared
+                .store
+                .cursor
+                .borrow_mut()
+                .wikidot_mid_list_swallow
+                .set(Some(WikidotMidListSwallow {
+                    source_len: parser.full_text().inner().len(),
+                    close_start: 0,
+                    close_end: 0,
+                    remaining_enclosing: 2,
+                    discard_page_tail: false,
+                }));
+            assert!(wikidot_mid_list_swallow_on_list_close(parser, 0).unwrap());
+        });
+
+        with_parser_mut("a\nb", Layout::Wikidot, |parser| {
+            parser.step().expect("second token");
+            let at = parser.current().span.start;
+            parser.set_wikidot_row_suffix_at(at);
+            assert!(row_suffix_index(parser, &[text!("plain")]).is_none());
+        });
+
+        assert!(legacy_unclosed_row("abc", 0).is_none());
+        assert!(legacy_unclosed_row("||", 1).is_none());
+        assert!(legacy_unclosed_row("|| _\n* x", 0).is_none());
+
+        with_parser_mut("\n", Layout::Wikidot, |parser| {
+            let _ = wikidot_spill_closer_drops_post_list_break(parser);
+        });
+
+        with_parser_mut(" _\n[[div]]x[[/div]]", Layout::Wikidot, |parser| {
+            assert!(wikidot_underscore_break_swallowed_block(parser).is_none());
+        });
+        with_parser_mut(
+            " _\n[[collapsible]]x[[/collapsible]]",
+            Layout::Wikidot,
+            |parser| {
+                assert!(wikidot_underscore_break_swallowed_block(parser).is_some());
+            },
+        );
+        with_parser_mut(" _\n[[tabview]]x[[/tabview]]", Layout::Wikidot, |parser| {
+            assert!(wikidot_underscore_break_swallowed_block(parser).is_some());
+        });
+    }
 }
 
 #[cfg(test)]
@@ -5914,6 +5993,53 @@ mod corpus_coverage_tests {
             let (tree, errors) =
                 crate::parsing::parse_for_test(&tokens, &page_info, &settings).into();
             assert!(tree.elements.len() < 1000 || !errors.is_empty());
+        }
+    }
+
+    #[test]
+    fn table_corpus_exercises_inline_closer_and_break_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "||--||----",
+            "||,,||,,,",
+            "||--||----\n||x||",
+            "||,,||,,,\n||x||",
+            "||**a||b**||",
+            "||//a||b//||",
+            "||__a||b__||",
+            "||^^a||b^^||",
+            "||--a||b--||",
+            "||,,a||b,,||",
+            "||{{a||b}}||",
+            "||**a*[!--c--]*b**||",
+            "||//a/[!--c--]/b//||",
+            "||**a*[!--c--]*||",
+            "||//a/[!--c--]/||",
+            "||a|| _\n\u{5b}\u{5b}collapsible]]x[[/collapsible]]",
+            "||a|| _\n\u{5b}\u{5b}collapsible",
+            "||a|| _\n\u{5b}\u{5b}tabview]]x[[/tabview]]",
+            "||a|| _\n\u{5b}\u{5b}div]]x[[/div]]",
+            "||a _\n\u{5b}\u{5b}collapsible]]x[[/collapsible]]",
+            "||a||[[a_]]body[[/a]]",
+            "||a||\n[[a_]]\nbody\n[[/a]]",
+            "||a||\n[[a_]]\n+ heading\n[[/a]]",
+            "||a||\n[[a_]]\n----\n[[/a]]",
+            "||a||\n[[|a_]]body[[/a]]",
+            "||x||\n\u{5b}\u{5b}a_]]\n> q\n\u{5b}\u{5b}/a]]",
+            "||x||\n\u{5b}\u{5b}a_]]\n+ H\n\u{5b}\u{5b}/a]]",
+            "||x||\n\u{5b}\u{5b}a_]]\n----\n\u{5b}\u{5b}/a]]",
+            "||x||\n\u{5b}\u{5b}a_]]\nbody\n\u{5b}\u{5b}/a]]\n\nnext",
+            "||x||\n\u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\nnext",
+            "||x||\n\u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}a_]]y\u{5b}\u{5b}/a]]\nnext",
+            "||x||\n\u{5b}\u{5b}a_]]\nbody\n\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}a_]]\n+ H\n\u{5b}\u{5b}/a]]",
+        ] {
+            let mut input = source.to_owned();
+            crate::preprocess_for_layout(&mut input, settings.layout);
+            let tokens = crate::tokenize(&input);
+            let (tree, _) =
+                crate::parsing::parse_for_test(&tokens, &page_info, &settings).into();
+            assert!(tree.elements.len() < 1000);
         }
     }
 }

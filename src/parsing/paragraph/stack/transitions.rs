@@ -241,5 +241,12 @@ mod tests {
         assert_eq!(state.range, Some((4, 9)));
         state.adjust_after_unwrap(4, 1);
         assert_eq!(state.range, Some((4, 9)));
+
+        let mut untouched = LiteralDivRunState {
+            range: Some((2, 5)),
+            ..LiteralDivRunState::default()
+        };
+        untouched.adjust_after_unwrap(5, 3);
+        assert_eq!(untouched.range, Some((2, 5)));
     }
 }

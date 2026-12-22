@@ -1770,6 +1770,7 @@ mod targeted_expression_tests {
         assert_eq!(format_number(f64::NAN), "NAN");
         assert_eq!(format_number(-0.0), "-0");
         assert_eq!(format_number(0.0), "0");
+        assert_eq!(format_number(123456789012.0), "123456789012");
         assert!(format_number(1e20).contains('E'));
         assert!(format_number(1e-10).contains('E'));
         assert_eq!(format_value(Value::Boolean(true)), "true");

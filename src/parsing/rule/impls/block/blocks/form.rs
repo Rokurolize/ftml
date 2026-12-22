@@ -523,3 +523,49 @@ mod targeted_form_extra_tests {
         let _ = errors;
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn form_owner_stops_at_input_end() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[form]]\nx\n[[/form]]";
+        let tokenization =
+            crate::tokenize(source).with_tokens(vec![token(Token::InputEnd, "", 0..0)]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(parse_fn(&mut parser, "form", 0, false, false, false).is_ok());
+    }
+
+    #[test]
+    fn form_embedded_adjacent_code_ranges_rewrite_to_blank_lines() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[form]]\n[[code]]a[[/code]][[code]]b[[/code]]\n[[/form]]";
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(!html.is_empty());
+        assert!(!errors.is_empty() || html.contains("[[form]]"));
+    }
+}

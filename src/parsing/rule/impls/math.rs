@@ -1761,4 +1761,59 @@ mod targeted_math_tests {
         let parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(wikidot_date_block_opens(&parser));
     }
+    #[test]
+    fn rewrite_math_iftags_pending_outer_removes_close() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "a x$";
+        let tokenization =
+            crate::tokenize(source).with_tokens(vec![tok(Token::RightMath, "$", 3..4)]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.set_in_wikidot_iftags_span(true);
+        parser.set_wikidot_iftags_body_end(Some(1));
+        let formula = Cow::Borrowed("[[/iftags]]");
+        assert_eq!(rewrite_math_iftags(formula, &parser, 0).as_ref(), "");
+    }
+
+    #[test]
+    fn math_rawold_owner_rejects_runtime_token() {
+        use crate::delayed::{
+            DelayedInput, InputSegment, TextOrigin, parse_delayed_list,
+        };
+        let source = "[[$ ``x`` $]]";
+        let start = source.find('x').expect("x");
+        let end = start + 1;
+        let input = DelayedInput::new(
+            source,
+            vec![
+                InputSegment::text(0..start, TextOrigin::Authored),
+                InputSegment::text(start..end, TextOrigin::RuntimeLiteral),
+                InputSegment::text(end..source.len(), TextOrigin::Authored),
+            ],
+        )
+        .expect("valid delayed input");
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
+        let _ = parse_delayed_list(&input, &page_info, &settings);
+    }
+
+    #[test]
+    fn swallowed_footnote_registration_parses_block() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[footnote]]x[[/footnote]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("left block");
+        }
+        let result = crate::parsing::rule::impls::block::RULE_BLOCK
+            .try_consume(&mut parser.clone());
+        assert!(result.is_ok(), "{result:?}");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("left block");
+        }
+        register_swallowed_wikidot_footnotes(source, vec![parser], source.len());
+    }
 }

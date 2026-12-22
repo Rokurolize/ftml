@@ -656,3 +656,58 @@ mod targeted_html_extra_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn disabled_html_rejects_blockquote_and_keeps_runtime_tokens_literal() {
+        let page_info = PageInfo::dummy();
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        settings.enable_html_blocks = false;
+        let source = "[[html]]x[[/html]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 6 {
+            parser.step().unwrap();
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        assert!(
+            parse_fn(&mut parser, "html", 0, false, false, false)
+                .err()
+                .is_some_and(|error| error.kind() == ParseErrorKind::RuleFailed)
+        );
+
+        let mut tokens = tokenization.tokens().to_vec();
+        for token in &mut tokens {
+            if token.span.start == 8 && token.span.end == 9 {
+                token.token = Token::RuntimeText;
+            }
+        }
+        let custom = tokenization.with_tokens(tokens);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        while parser.current().span.start < 6 {
+            parser.step().unwrap();
+        }
+        let result = parse_fn(&mut parser, "html", 0, false, false, false);
+        assert!(!result.unwrap().item.is_empty());
+    }
+
+    #[test]
+    fn html_code_substitution_skips_candidates_outside_body() {
+        let page_info = PageInfo::dummy();
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        settings.enable_html_blocks = true;
+        let source = "[[code]]a[[/code]]\n[[html]]\n[[code]]b[[/code]]\n[[/html]]";
+        let tokenization = crate::tokenize(source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(!tree.html_blocks.is_empty());
+    }
+}

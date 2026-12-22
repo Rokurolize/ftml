@@ -2944,6 +2944,7 @@ mod targeted_typography_edge_tests {
             horizontal_ellipsis_ranges("a . . . b...c"),
             vec![2..7, 9..12],
         );
+        assert_eq!(horizontal_ellipsis_ranges("... . ."), vec![0..3]);
     }
 
     #[test]
@@ -2977,6 +2978,12 @@ mod targeted_typography_edge_tests {
 
         assert!(!contains_closed_conditional(
             "[[iftags x]]body",
+            &["iftags"],
+            0,
+            &LiteralRegionIndex::default(),
+        ));
+        assert!(!contains_closed_conditional(
+            "[[iftagsX]][[/iftags]]",
             &["iftags"],
             0,
             &LiteralRegionIndex::default(),

@@ -1318,3 +1318,137 @@ mod targeted_align_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_align_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::delayed::{GeneratedInput, GeneratedKind, InputSegment, SlotId};
+    use crate::layout::Layout;
+    use crate::parsing::rule::impls::block::blocks::BLOCK_ALIGN_CENTER;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tokenizer::tokenize_delayed_segments;
+
+    fn wiki(source: &str) -> String {
+        source.replace("<<", "\u{5b}\u{5b}")
+    }
+
+    fn render_wikidot(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn align_escaped_owner_and_heading_closer_edges() {
+        let html = render_wikidot("> \\\u{5b}\u{5b}=]]\n> centered\n> \u{5b}\u{5b}/=]]");
+        assert!(!html.is_empty(), "{html}");
+
+        for source in [
+            "<<=]]\n+ heading <</=]]\nafter",
+            "<<=]]\n+ heading\n+ <</=]]\nafter",
+            "<<=]]\n+ heading <</=]]",
+            "<<>]]\n+ heading <</>]]\nafter",
+            "<<==]]\n+ heading <</==]]\nafter",
+            "<<=]]\n++++ heading <</=]] tail\n<</==]]",
+            "<<=]]\n+ h <</=]]\n+ second\n<</=]]",
+        ] {
+            let mut source = wiki(source);
+            crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(!html.is_empty(), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn align_escaped_owner_with_generated_slot_uses_delayed_shell() {
+        let source = "> \\\u{5b}\u{5b}=]]\n> centered\n> \u{5b}\u{5b}/=]]";
+        let offset = source.find("centered").expect("body");
+        let segments = [
+            InputSegment::text(0..offset, crate::delayed::TextOrigin::Authored),
+            InputSegment::generated(GeneratedInput {
+                source_range: offset..offset,
+                id: SlotId::new(1),
+                kind: GeneratedKind::PageLink,
+                occurrence: 0,
+            }),
+            InputSegment::text(
+                offset..source.len(),
+                crate::delayed::TextOrigin::Authored,
+            ),
+        ];
+        let tokenization = tokenize_delayed_segments(source, &segments);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(tree.elements.len() < 1000);
+    }
+
+    #[test]
+    fn align_escaped_owner_direct_parse_and_salvage_candidates() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for closer_byte in 0..=8 {
+            let tokenization = crate::tokenize("\u{5b}\u{5b}/=]]");
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::LeftBlockEnd {
+                parser.step().expect("closer");
+            }
+            let salvaged = align_salvage_segment(
+                &mut parser,
+                &BLOCK_ALIGN_CENTER,
+                closer_byte,
+                true,
+            );
+            assert!(salvaged.is_some());
+        }
+
+        for source in [
+            wiki("<<=]]\n+ heading <</=]]\nafter"),
+            wiki("<<=]]\n+ heading\n+ <</=]]\nafter"),
+            wiki("<<=]]\n+ heading <</=]]"),
+            wiki("<<>]]\n+ heading <</>]]\nafter"),
+            wiki("<<==]]\n+ heading <</==]]\nafter"),
+            wiki("<<=]]\n++++ heading <</=]] tail\n<</==]]"),
+            wiki("<<=]]\n+ h <</=]]\n+ second\n<</=]]"),
+        ] {
+            let tokenization = crate::tokenize(&source);
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(tree.elements.len() < 1000);
+        }
+    }
+
+    #[test]
+    fn align_salvage_segment_at_closer_consumes_empty_elements() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("\u{5b}\u{5b}/=]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let closer_byte = tokenization
+            .tokens()
+            .iter()
+            .find(|token| token.token == Token::LeftBlockEnd)
+            .expect("closer token")
+            .span
+            .start;
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("advance to closer");
+        }
+        let salvaged =
+            align_salvage_segment(&mut parser, &BLOCK_ALIGN_CENTER, closer_byte, true);
+        assert!(salvaged.is_some());
+    }
+}

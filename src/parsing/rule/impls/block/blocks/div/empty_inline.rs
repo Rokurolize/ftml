@@ -411,4 +411,32 @@ mod targeted_empty_inline_tests {
             Some("")
         );
     }
+
+    #[test]
+    fn nested_empty_inline_div_rejects_bad_closer_names_and_trailing_tokens() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[div]][[/div ]]",
+            "[[div]][[/div ]]x",
+            "[[div]][[/span]]",
+            "[[div]]\n[[div]][[/div]]x\n[[/div]]",
+            "[[div]]\n[[div]][[/div ]]x\n[[/div]]",
+            "[[div]]\n[[div]][[/div]]\n[[/div]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+        }
+        let tokenization = crate::tokenize("[[div]][[/div ]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("closer token exists");
+        }
+        let mut arguments = Arguments::new();
+        assert!(
+            try_parse_wikidot_nested_empty_inline_div(&mut parser, &mut arguments, 0)
+                .is_none()
+        );
+    }
 }

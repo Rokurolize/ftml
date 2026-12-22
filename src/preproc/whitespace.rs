@@ -4158,6 +4158,8 @@ mod tests {
             ("a\u{fffd}\\", "a1\u{fffd}\\"),
             ("a\rb\u{fffd}\\", "a\rb2\u{fffd}\\"),
             ("a\rb\rc\u{fffd}\\", "a\rb\rc3\u{fffd}\\"),
+            ("\n\nx\u{fffd}", "\n\nx2"),
+            ("x\u{fffd}\n\n* y", "x23* y"),
             ("a\n\nb\u{fffd}\\", "a\n\nb1\u{fffd}\\"),
             ("\ra\u{fffd}\\", "\ra1\u{fffd}\\"),
             ("alpha \u{fffd}\n\nbravo \u{fffd}", "alpha 23bravo 4"),
@@ -4547,6 +4549,10 @@ mod targeted_whitespace_tests {
         let mut plain = "a [[footnote]]x[[/footnote]]".to_owned();
         remove_wikidot_space_before_footnote(&mut plain);
         assert_eq!(plain, "a[[footnote]]x[[/footnote]]");
+
+        let mut same_line = "[[/code]] [[footnote]]x[[/footnote]]".to_owned();
+        remove_wikidot_space_before_footnote(&mut same_line);
+        assert_eq!(same_line, "[[/code]] [[footnote]]x[[/footnote]]");
     }
 
     #[test]

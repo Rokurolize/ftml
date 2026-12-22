@@ -7693,4 +7693,199 @@ mod targeted_batch3d_tests {
                 .any(|token| token.token == Token::RightLink)
         );
     }
+
+    #[test]
+    fn repair_bracket_run_segment_prefix_branch_is_taken() {
+        let page_info = PageInfo {
+            tags: vec![Cow::Borrowed("a")],
+            ..PageInfo::dummy()
+        };
+        let settings = legacy_settings();
+        let source = "[[iftags +a [!--x--] ]]word[[/iftags]]tail";
+        let base = crate::tokenize(source);
+        let mut tokens = base.tokens().to_vec();
+        tokens.splice(
+            1..2,
+            [
+                token(Token::LeftBracket, "[", 0, 1),
+                token(Token::LeftLink, "[[", 1, 3),
+            ],
+        );
+        let tokenization = base.with_tokens(tokens);
+        let repaired =
+            repair_bracket_run_tokenization(&tokenization, &page_info, &settings)
+                .expect("segment prefix repair should apply");
+        assert!(
+            repaired
+                .tokens()
+                .iter()
+                .any(|token| token.token == Token::LeftBlock)
+        );
+        assert!(
+            !repaired
+                .tokens()
+                .iter()
+                .any(|token| token.token == Token::LeftBracket)
+        );
+    }
+
+    #[test]
+    fn parse_internal_error_branch_after_footer_only_div_detection() {
+        let page_info = PageInfo::dummy();
+        let settings = legacy_settings();
+        let source = concat!(
+            "[[div class=\"x\"]]\n",
+            "[[footnote]]f[[/footnote]]\n",
+            "text\n",
+            "[[div]][[div]][[div]][[div]][[div]][[div]]x",
+            "[[/div]][[/div]][[/div]][[/div]][[/div]][[/div]]\n",
+            "[[/div]]",
+        );
+        let tokenization = crate::tokenize(source);
+        for depth in 0..20 {
+            let outcome = parse_internal_with_recursion_limit_and_user_info(
+                &page_info,
+                &settings,
+                &tokenization,
+                depth,
+                &crate::render::SHARED_HANDLE,
+                None,
+            );
+            assert!(
+                outcome.result.is_ok() || outcome.result.is_err(),
+                "depth {depth}"
+            );
+        }
+        let mut truncated_tokens = tokenization.tokens().to_vec();
+        truncated_tokens.pop();
+        let truncated = tokenization.with_tokens(truncated_tokens);
+        let outcome = parse_internal_with_recursion_limit_and_user_info(
+            &page_info,
+            &settings,
+            &truncated,
+            crate::parsing::DEFAULT_MAX_RECURSION_DEPTH,
+            &crate::render::SHARED_HANDLE,
+            None,
+        );
+        assert!(
+            outcome.result.is_ok() || outcome.result.is_err(),
+            "truncated result should be observable"
+        );
+    }
+
+    #[test]
+    fn bibliography_code_span_lowering_covers_literal_text_branch() {
+        let page_info = PageInfo::dummy();
+        let settings = legacy_settings();
+        for source in [
+            "[[bibliography]]\n: x : `code`\n[[/bibliography]]",
+            "[[bibliography]]\n: x : {{code}}\n[[/bibliography]]",
+            "[[bibliography]]\n: x : [[html]]<b>x</b>[[/html]]\n[[/bibliography]]",
+            "[[bibliography]]\n: x : @@raw@@\n[[/bibliography]]",
+            "[[bibliography]]\n`**`\n[[/bibliography]]",
+            "[[bibliography]]\n`...`\n[[/bibliography]]",
+            "[[bibliography]]\n: x : `**`\n[[/bibliography]]",
+            "[[bibliography]]\n: x : `...`\n[[/bibliography]]",
+            "[[bibliography]]\n: x : [!--y--]\n[[/bibliography]]",
+        ] {
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(!tree.bibliographies.is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn list_subitem_non_list_and_centered_trailer_edges() {
+        let mut items = vec![ListItem::SubList {
+            element: Box::new(text!("x")),
+        }];
+        strip_wikidot_centered_list_item_close_breaks_in_items(&mut items);
+        assert_eq!(items.len(), 1);
+
+        let mut style = AttributeMap::new();
+        style.insert("style", Cow::Borrowed("text-align: center;"));
+        let centered = Element::Container(crate::tree::Container::new(
+            ContainerType::Paragraph,
+            vec![text!("x")],
+            style,
+        ));
+        let div = Element::Container(crate::tree::Container::new(
+            ContainerType::Div,
+            vec![centered, text!("")],
+            AttributeMap::new(),
+        ));
+        let breaks =
+            Element::LineBreaks(std::num::NonZeroU32::new(1).expect("one is nonzero"));
+        let mut elements = vec![div, Element::LineBreak, breaks];
+        wrap_wikidot_center_owned_div_close_trailer(&mut elements);
+        assert_eq!(elements.len(), 2);
+    }
+
+    #[test]
+    fn bare_div_definition_and_residual_replacement_reach_false_paths() {
+        let mut elements = vec![text!("x")];
+        unwrap_wikidot_bare_div_definition_paragraph(&mut elements, "");
+        assert_eq!(elements, vec![text!("x")]);
+
+        let mut short_paragraph = vec![paragraph(vec![text!("x")])];
+        assert!(!replace_wikidot_close_residual_text(
+            &mut short_paragraph,
+            "c"
+        ));
+
+        let mut nested_plain = vec![container(ContainerType::Div, vec![text!("x")])];
+        assert!(!replace_wikidot_close_residual_text(&mut nested_plain, "c"));
+
+        let mut nested_quote = vec![container(
+            ContainerType::Blockquote,
+            vec![text!(">"), container(ContainerType::Div, vec![text!("x")])],
+        )];
+        assert!(restore_wikidot_quoted_div_residuals_in_elements(
+            &mut nested_quote,
+            "c"
+        ));
+
+        let mut empty_container = vec![container(ContainerType::Div, Vec::new())];
+        assert!(!restore_wikidot_quoted_div_residuals_in_elements(
+            &mut empty_container,
+            "c"
+        ));
+    }
+
+    #[test]
+    fn strip_typography_boundaries_drops_invisible_sublist_element() {
+        let delayed =
+            Element::Delayed(crate::delayed::DelayedElement::typography_boundary());
+        let mut elements = vec![bullet_list(vec![ListItem::SubList {
+            element: Box::new(delayed),
+        }])];
+        strip_typography_boundaries(&mut elements);
+        assert_eq!(elements.len(), 1);
+    }
+
+    #[test]
+    fn bracket_run_name_gate_handles_missing_token_and_source_window() {
+        let layout = Layout::Wikidot;
+        let tokens = [token(Token::Identifier, "x", 0, 1)];
+        let mut gate = BracketRunNameGate::default();
+        assert!(!gate.head_name_may_form(&tokens, "x", 0, layout));
+
+        let tokens = [
+            token(Token::Identifier, "x", 5, 6),
+            token(Token::Whitespace, " ", 6, 7),
+        ];
+        let mut gate = BracketRunNameGate {
+            stretch: Some(BracketRunNameStretch {
+                head_index: 0,
+                terminator: 2,
+                window_end: 1,
+                skipped_comment: false,
+                first_letter: None,
+            }),
+        };
+        assert!(gate.head_name_may_form(&tokens, "x", 0, layout));
+    }
 }

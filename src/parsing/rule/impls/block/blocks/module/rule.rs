@@ -917,3 +917,54 @@ mod tests {
         let _ = (tree, errors);
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn module_leading_space_and_same_line_closer_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[ module";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 3 {
+            parser.step().unwrap();
+        }
+        assert!(
+            parse_fn(&mut parser, "module", 0, false, false, false)
+                .err()
+                .is_some_and(|error| error.kind() == ParseErrorKind::RuleFailed)
+        );
+
+        for source in [
+            "[[module Rate id=\"x\"]][[/module]]",
+            "[[module Rate a]][[/module]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(!tree.elements.is_empty() || !errors.is_empty());
+        }
+    }
+
+    #[test]
+    fn module_extra_closer_scan_stops_at_input_end() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "x";
+        let tokenization =
+            crate::tokenize(source).with_tokens(vec![crate::parsing::ExtractedToken {
+                token: Token::Identifier,
+                slice: "x",
+                span: 0..1,
+            }]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_module_extra_closer_ahead(&parser));
+    }
+}

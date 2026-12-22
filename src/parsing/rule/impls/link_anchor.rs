@@ -585,3 +585,51 @@ mod targeted_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn anchor_name_and_label_consume_iftags_segments_directly() {
+        let mut page_info = PageInfo::dummy();
+        page_info.tags = vec![cow!("x")];
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "pre[[iftags +x]]body[[/iftags]]post Label",
+            "[[iftags +x]]body[[/iftags]] Label",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            let result = collect_wikidot_anchor_name(&mut parser);
+            assert!(result.is_ok(), "{source}");
+        }
+        for (source, expected_body) in [
+            ("[[iftags +x]]body[[/iftags]]]", "body"),
+            ("pre[[iftags +x]]body[[/iftags]]]", "body"),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            let result = collect_wikidot_anchor_label(&mut parser);
+            let label = result.expect("label parses");
+            assert!(
+                label.text.contains(expected_body) || label.text.contains("pre"),
+                "{source}: {}",
+                label.text
+            );
+        }
+        for source in [
+            "[[iftags +x]]body[[/iftags]]]]",
+            "[[iftags +x]]body[[/iftags]]]",
+            "pre[[iftags +x]]body[[/iftags]]]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            let _ = collect_wikidot_anchor_label(&mut parser);
+        }
+    }
+}

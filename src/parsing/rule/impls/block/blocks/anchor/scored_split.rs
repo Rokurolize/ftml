@@ -2785,6 +2785,7 @@ mod targeted_scored_split_tests {
     use super::*;
     use crate::data::PageInfo;
     use crate::layout::Layout;
+    use crate::parsing::Parser;
     use crate::settings::{WikitextMode, WikitextSettings};
 
     #[test]
@@ -2930,6 +2931,81 @@ mod targeted_scored_split_tests {
         ] {
             let tokenization = crate::tokenize(source);
             let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
+        }
+    }
+
+    #[test]
+    fn scored_split_parse_functions_cover_spacing_list_and_tail_variants() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let sources = [
+            "[[a href=\"#x\"]] \n* [[a_ href=\"#y\"]]item [[/a]]\n[[/a]]",
+            "[[a href=\"#x\"]]\n* [[a_ href=\"#y\"]]item   [[/a]]\n[[/a]]",
+            "[[a href=\"#x\"]]\n*  [[a_ href=\"#y\"]]item   [[/a]]\n[[/a]]",
+            "[[a href=\"#x\"]]\n* [[a_ href=\"#y\"]]item [[/a]]  \n[[/a]]",
+            "[[a_ href=\"#x\"]]  [[a href=\"#y\"]]inner[[/a]] tail\n[[/a]]",
+            "[[a_ href=\"#x\"]][[a href=\"#y\"]]inner[[/a]]  tail\n[[/a]]",
+            "[[a_ href=\"#x\"]][[a href=\"#y\"]]inner[[/a]]\n[[/a]]  ",
+            "[[a_ href=\"#x\"]][[a href=\"#y\"]]inner[[/a]]\n\n[[a_ href=\"#z\"]]next[[/a]]\n[[/a]]",
+            "[[a_ href=\"#x\"]][[a href=\"#y\"]]inner[[/a]]\n\n[[a_ href=\"#z\"]]next[[/a]]  \n[[/a]]",
+            "[[a_ href=\"#x\"]]\n+ heading\n [[a href=\"#y\"]]inner[[/a]]\n[[/a]]",
+            "[[a_ href=\"#x\"]]\n\n+ heading\n[[a href=\"#y\"]]inner[[/a]]\n[[/a]]",
+            "[[a_ href=\"#x\"]]\n+ heading\n[[a href=\"#y\"]]inner[[/a]]\n  [[/a]]",
+            "[[a_ href=\"#x\"]][[a]]Out[[/a]][[a_ href=\"#y\"]]In1[[/a]]\n* Item1\n# Item2\n[[/a]]",
+            "[[a_ href=\"#x\"]][[a]]Out[[/a]][[a_ href=\"#y\"]]In1[[/a]]\n# Item1\n* Item2\n[[/a]]",
+            "[[a_ href=\"#x\"]][[a]]Out[[/a]][[a_ href=\"#y\"]]In1[[/a]]\n* Item1\n* Item2\n[[/a]] tail",
+            "[[a_ href=\"#x\"]][[a]]Out[[/a]][[a_ href=\"#y\"]]In1[[/a]]\n* Item1\n\n# Item2\n[[/a]]",
+            "[[a_ href=\"#x\"]][[a]]Out[[/a]][[a_ href=\"#y\"]]In1[[/a]]\n* Item1\n* Item2\nplain\n[[/a]]",
+            "[[a_ href=\"#x\"]][[a]]inner[[/a]]\n* item1\n# item2\n[[/a]]",
+            "[[a_ href=\"#x\"]][[a]]inner[[/a]]\n* item1\n* item2\n# item3\n[[/a]]",
+            "[[a_ href=\"#x\"]][[a]]inner[[/a]]\n# item1\n* item2\n[[/a]]",
+            "[[a_ href=\"#x\"]][[a]]Out\n: k : v\n[[/a]]\n[[a_ href=\"#y\"]]inline\n* item\n# item2\n[[/a]][[/a]]",
+            "[[a_ href=\"#x\"]][[a]]Out\n: k : v\n[[/a]]\n[[a_ href=\"#y\"]]inline\n# item\n* item2\n[[/a]][[/a]]",
+            "[[a_ href=\"#x\"]][[a]]Out\n: k : v\n[[/a]]\n[[a_ href=\"#y\"]]inline\n* item\nplain\n[[/a]][[/a]]",
+            "[[a_ href=\"#x\"]][[a]]Out\n: k : v\n[[/a]]\n[[a_ href=\"#y\"]]inline\n* item\n[[/a]]\n[[a_ href=\"#z\"]]glued[[/a]][[/a]]",
+            "[[a_ href=\"#x\"]][[a]]Out\n: k : v\n[[/a]]\n[[a_ href=\"#y\"]]inline\n* item\n[[/a]]\n[[a_ href=\"#z\"]]glued\nmore[[/a]][[/a]]",
+            "[[a href=\"#x\"]][[a_ href=\"#y\"]]inner[[/a]]\n\ntail\n\nmore[[/a]]",
+            "[[a href=\"#x\"]][[a_ href=\"#y\"]]inner[[/a]]\n\ntail\n\nmore\n[[/a]]",
+            "+ Heading\n[[a_ href=\"#x\"]] body [[/a]]\n\ntext",
+            "+ Heading\n[[a_ href=\"#x\"]]\nbody\n[[/a]]\n\ntext",
+            "[[a_ href=\"#x\"]]\nbody\n[[/a]]\n\ntext",
+            "[[a_ href=\"#x\"]]\nbody\n[[/a]]\n\n[[a_ href=\"#z\"]]next[[/a]]",
+            "[[a_ href=\"#x\"]]\n\nbody\n[[/a]]",
+            "[[a_ href=\"#x\"]]\nbody\n\n[[/a]]",
+        ];
+        for source in sources {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
+        }
+    }
+
+    #[test]
+    fn scored_split_parse_helpers_cover_post_block_tail_and_nested_deflist() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = " \nbody\n[[/a]]";
+        let close_start = source.find("[[/a]]").expect("anchor closer");
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        while parser.current().token == Token::InputStart {
+            parser.step().expect("advance past start");
+        }
+        let _ = parse_wikidot_post_block_scored_anchor_blank_tail(
+            &mut parser,
+            crate::tree::AttributeMap::new(),
+            None,
+            close_start,
+            close_start + 6,
+        );
+
+        for source in [
+            "[[a_]]x[[a]]y[[/a]]\n: k : v\n[[/a]][[a_]]z[[/a]][[/a]]",
+            "[[a]]x[[a]]y[[/a]]\n: k : v\n[[/a]][[a_]]z[[/a]][[/a]]",
+            "[[a]]x[[a]]y[[/a]]\n: k : v\n[[/a]][[a]]z[[/a]][[/a]]",
+            "[[a_]]x\n: k : v\n[[/a]][[a_]]z[[/a]][[/a]]",
+        ] {
+            let _ =
+                wikidot_classify_scored_anchor_nested_deflist_sibling_split(source, 0);
         }
     }
 }

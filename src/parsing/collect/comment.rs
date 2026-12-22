@@ -708,6 +708,31 @@ mod tests {
     }
 
     #[test]
+    fn comment_collect_completes_fused_bracket_closers() {
+        let mut page_info = PageInfo::dummy();
+        page_info.tags = vec!["a".into()];
+        let settings = wikidot_settings();
+
+        for (source, close) in [
+            (
+                "[[iftags +a]]beta[[/iftags]]]]]",
+                ParseCondition::current(Token::RightLink),
+            ),
+            (
+                "[[iftags +a]]beta[[/iftags]]]]",
+                ParseCondition::current(Token::RightBlock),
+            ),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            parser.step().expect("block opener should exist");
+            let result =
+                collect_comment_elided_keep(&mut parser, &[close], &[], None, None);
+            assert!(result.is_ok(), "{source:?}");
+        }
+    }
+
+    #[test]
     fn comment_bridge_end_handles_missing_and_terminated_comments() {
         let tokenization = crate::tokenize("tail");
         let tokens = tokenization.tokens();

@@ -790,6 +790,16 @@ mod tests {
     }
 
     #[test]
+    fn dissolve_empty_list_candidate_respects_suppression() {
+        let mut stack = ParagraphStack::new_wikidot();
+        let paragraph = container(ContainerType::Paragraph, vec![text!("lead")]);
+        stack.finished = vec![paragraph.clone()];
+        stack.explicit_pre.suppress();
+        stack.wikidot_dissolve_empty_list_pre_candidate();
+        assert_eq!(stack.finished, vec![paragraph]);
+    }
+
+    #[test]
     fn explicit_pre_predicates_reject_non_pair_marker_and_non_list() {
         let mut stack = ParagraphStack::new_wikidot();
         let paragraph =

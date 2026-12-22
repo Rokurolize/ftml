@@ -1877,3 +1877,87 @@ mod targeted_tests_more {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, ParseSuccess, Parser};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn inline_delimiter_control_format_and_triple_close_edges() {
+        let mut elements = Elements::Multiple(vec![text!("x")]);
+        retain_control_only_format(&mut elements, true);
+        assert!(matches!(elements, Elements::Multiple(_)));
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "xxxxxxxx";
+        let tokenization = crate::tokenize(source).with_tokens(vec![token(
+            Token::Other,
+            source,
+            10..10,
+        )]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let mut collected = ParseSuccess::new(Elements::None, Vec::new(), false);
+        let close = TripleRunClose {
+            open_end: 1,
+            run_start: 0,
+            run_end: 10,
+            close_byte: 5,
+        };
+        assert!(
+            complete_triple_run_close(&mut parser, &mut collected, close, ',',).is_ok()
+        );
+        assert!(matches!(collected.item, Elements::None));
+    }
+
+    #[test]
+    fn inline_delimiter_split_close_after_forgiven_post_list_gap() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let segment_source = "[[iftags +missing]]x[[/iftags]]*";
+        let segment_tokenization = crate::tokenize(segment_source);
+        let all = segment_tokenization.tokens();
+        let segment = all
+            .get(1..all.len().saturating_sub(1))
+            .expect("inner tokens")
+            .to_vec();
+        let mut tokens = vec![
+            token(Token::Bold, "**", 0..0),
+            token(Token::Other, "x", 0..0),
+            token(Token::LeftBlockEnd, "[[/", 0..0),
+            token(Token::Identifier, "ul", 0..0),
+            token(Token::RightBlock, "]]", 0..0),
+            token(Token::ParagraphBreak, "\n\n", 0..0),
+            token(Token::BulletItem, "*", 0..0),
+        ];
+        tokens.extend(segment);
+        let tokenization = segment_tokenization.with_tokens(tokens);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(
+            validate_reachable_close(
+                &parser,
+                Token::Bold,
+                Some(SplitDelimiter::Bold),
+                ReachableCloseMode::Standard,
+                None,
+            )
+            .is_err()
+        );
+    }
+}

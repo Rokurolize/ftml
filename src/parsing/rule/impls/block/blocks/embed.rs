@@ -1112,3 +1112,89 @@ fn wikidot_embed_missing_video_argument_reports_block_missing_arguments() {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    fn table_suffix_parser<'r, 't>(
+        tokenization: &'r crate::tokenizer::Tokenization<'t>,
+        page_info: &'r PageInfo<'t>,
+        settings: &'r WikitextSettings,
+    ) -> Parser<'r, 't> {
+        let mut parser = Parser::new(tokenization, page_info, settings);
+        parser.set_in_wikidot_simple_table_cell(true);
+        parser
+    }
+
+    #[test]
+    fn embed_discarded_table_suffix_comment_and_step_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "||[!--x\n";
+        let tokenization = crate::tokenize(source).with_tokens(vec![
+            token(Token::LeftComment, "[!--x", 2..7),
+            token(Token::LineBreak, "\n", 7..8),
+        ]);
+        let parser = table_suffix_parser(&tokenization, &page_info, &settings);
+        assert!(wikidot_embed_in_discarded_simple_table_suffix(&parser, 0));
+
+        let source = "|| _\n";
+        for tokens in [
+            vec![
+                token(Token::Whitespace, " ", 2..3),
+                token(Token::Underscore, "_", 3..4),
+                token(Token::LineBreak, "\n", 4..5),
+            ],
+            vec![
+                token(Token::Whitespace, " ", 2..3),
+                token(Token::Underscore, "_", 3..4),
+                token(Token::LineBreak, "\n", 4..5),
+                token(Token::InputEnd, "", 5..5),
+            ],
+        ] {
+            let tokenization = crate::tokenize(source).with_tokens(tokens);
+            let parser = table_suffix_parser(&tokenization, &page_info, &settings);
+            assert!(wikidot_embed_in_discarded_simple_table_suffix(&parser, 0));
+        }
+
+        let source = "|| _\n";
+        let tokenization = crate::tokenize(source).with_tokens(vec![
+            token(Token::Underscore, "_", 3..4),
+            token(Token::LineBreak, "\n", 4..5),
+        ]);
+        let parser = table_suffix_parser(&tokenization, &page_info, &settings);
+        assert!(wikidot_embed_in_discarded_simple_table_suffix(&parser, 0));
+
+        let source = "||x";
+        let tokenization =
+            crate::tokenize(source).with_tokens(vec![token(Token::Other, "x", 2..3)]);
+        let parser = table_suffix_parser(&tokenization, &page_info, &settings);
+        assert!(wikidot_embed_in_discarded_simple_table_suffix(&parser, 0));
+    }
+
+    #[test]
+    fn embed_body_without_attributes_is_rejected() {
+        assert!(matches!(
+            wikidot_embed_body("<iframe ></iframe>"),
+            WikidotEmbedBody::NoMatch
+        ));
+    }
+}

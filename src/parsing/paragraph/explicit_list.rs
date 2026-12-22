@@ -1235,6 +1235,11 @@ mod tests {
             wikidot_scored_explicit_list_span_end(list),
             Some(list.len()),
         );
+        let nested = "[[ul_]]\n[[ul]]\n[[/ul]]\n[[/ul]]";
+        assert_eq!(
+            wikidot_scored_explicit_list_span_end(nested),
+            Some(nested.len()),
+        );
     }
 
     #[test]
@@ -1245,6 +1250,12 @@ mod tests {
         let heading_follow = "lead\n[[ul_]]\n+ item";
         assert!(!wikidot_scored_explicit_list_has_trailing_prose(
             heading_follow,
+            5,
+            12,
+        ));
+        let plus_no_space = "lead\n[[ul_]]\n+item";
+        assert!(wikidot_scored_explicit_list_has_trailing_prose(
+            plus_no_space,
             5,
             12,
         ));
@@ -1283,5 +1294,9 @@ mod tests {
         assert!(wikidot_scored_explicit_list_has_internal_blank(
             "[[ul_]]\na\n\nb\n[[/ul]]"
         ));
+        assert!(!wikidot_scored_explicit_list_has_internal_blank(
+            "[[ul_]]\n\na\n[[/ul]]"
+        ));
+        assert!(!wikidot_scored_explicit_list_has_internal_blank("[[ul_]]"));
     }
 }

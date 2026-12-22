@@ -1598,3 +1598,234 @@ mod targeted_block_rule_tests {
         let _ = parse_wikidot_scored_span_residual;
     }
 }
+
+#[cfg(test)]
+mod targeted_block_rule_residual_tests {
+    use super::*;
+    use crate::Tokenization;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::rule::impls::block::blocks::BLOCK_DIV;
+    use crate::parsing::rule::impls::list::RULE_LIST;
+    use crate::parsing::{ExtractedToken, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn custom_tokens<'t>(
+        source: &'t str,
+        specs: &[(Token, &'t str, std::ops::Range<usize>)],
+    ) -> Tokenization<'t> {
+        let base = crate::tokenize(source);
+        base.with_tokens(
+            specs
+                .iter()
+                .map(|(token, slice, span)| ExtractedToken {
+                    token: *token,
+                    slice,
+                    span: span.clone(),
+                })
+                .collect(),
+        )
+    }
+
+    fn settings(layout: Layout) -> WikitextSettings {
+        WikitextSettings::from_mode(WikitextMode::Page, layout)
+    }
+
+    #[test]
+    fn extra_bracket_helpers_cover_truncated_and_synthetic_tokens() {
+        let page_info = PageInfo::dummy();
+        let wikidot = settings(Layout::Wikidot);
+
+        let tokenization = custom_tokens(
+            "x",
+            &[
+                (Token::InputStart, "", 0..0),
+                (Token::LeftBlock, "[[", 0..2),
+                (Token::InputEnd, "", 1..1),
+            ],
+        );
+        let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+        parser.step().expect("left block token");
+        assert!(!wikidot_extra_bracket_complete_block_open(&parser));
+
+        let tokenization = custom_tokens(
+            "x",
+            &[
+                (Token::InputStart, "", 0..0),
+                (Token::Identifier, "x", 0..1),
+            ],
+        );
+        let parser = Parser::new(&tokenization, &page_info, &wikidot);
+        assert!(!wikidot_label_has_complete_footnote(&parser));
+
+        let tokenization = custom_tokens(
+            "xx",
+            &[
+                (Token::InputStart, "", 0..0),
+                (Token::LeftBlock, "[[", 0..2),
+                (Token::InputEnd, "", 2..2),
+            ],
+        );
+        let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+        parser.step().expect("left block token");
+        assert!(wikidot_extra_bracket_single_link(&mut parser).is_none());
+    }
+
+    #[test]
+    fn extra_bracket_single_link_hits_input_end_before_label_and_target() {
+        let page_info = PageInfo::dummy();
+        let wikidot = settings(Layout::Wikidot);
+
+        let source = "[[[ht\u{000b}tp://x label]]]";
+        let tokenization = custom_tokens(
+            source,
+            &[
+                (Token::InputStart, "", 0..0),
+                (Token::LeftLink, "[[[", 0..3),
+                (Token::InputEnd, "", 0..0),
+            ],
+        );
+        let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+        parser.step().expect("left link token");
+        assert!(wikidot_extra_bracket_single_link(&mut parser).is_none());
+
+        let source = "[[http://x  label]]";
+        let tokenization = custom_tokens(
+            source,
+            &[
+                (Token::InputStart, "", 0..0),
+                (Token::LeftBlock, "[[", 0..2),
+                (Token::InputEnd, "", 0..0),
+            ],
+        );
+        let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+        parser.step().expect("left block token");
+        assert!(wikidot_extra_bracket_single_link(&mut parser).is_none());
+    }
+
+    #[test]
+    fn double_bracket_interwiki_empty_field_returns_none() {
+        let page_info = PageInfo::dummy();
+        let wikidot = settings(Layout::Wikidot);
+        let source = "ab:]]";
+        let tokenization = custom_tokens(
+            source,
+            &[
+                (Token::InputStart, "", 0..0),
+                (Token::LeftBlock, "[[", 0..0),
+                (Token::RightBlock, "]]", 2..4),
+                (Token::InputEnd, "", 5..5),
+            ],
+        );
+        let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+        parser.step().expect("left block token");
+        assert!(wikidot_double_bracket_interwiki(&mut parser).is_none());
+    }
+
+    #[test]
+    fn head_word_names_known_block_strips_score_suffixes() {
+        let page_info = PageInfo::dummy();
+        let wikidot = settings(Layout::Wikidot);
+        for (source, expected) in [
+            ("[[span_]]", true),
+            ("[[span__]]", false),
+            ("[[sp[[iftags -zzz]]an_[[/iftags]]]]", true),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+            parser.step().expect("left block token");
+            assert_eq!(
+                head_word_names_known_block(&mut parser),
+                expected,
+                "{source:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn scored_span_residual_handles_names_and_element_shapes() {
+        let page_info = PageInfo::dummy();
+        let wikidot = settings(Layout::Wikidot);
+        for source in ["[[div]]]", "[[div_]]]"] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+            parser.step().expect("left block token");
+            let error = parse_wikidot_scored_span_residual(&mut parser)
+                .expect_err("invalid scored span residual should fail");
+            assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
+        }
+        for source in [
+            "[[span_]]]X[[/span]]",
+            "* [[span_]]][[/span]]\n> quote",
+            "[[span_]]]\n* item\n[[/span]]\n[[size 10px]]x[[/size]]\n",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_, errors) = crate::parse(&tokenization, &page_info, &wikidot).into();
+            let _ = errors;
+        }
+    }
+
+    #[test]
+    fn parse_block_guards_cover_spaced_disabled_and_fused_states() {
+        let page_info = PageInfo::dummy();
+        let wikidot = settings(Layout::Wikidot);
+
+        let tokenization = crate::tokenize("embedvideo ");
+        let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+        parser.step().expect("identifier token");
+        let error =
+            parse_block(&mut parser, false).expect_err("spaced embedvideo should fail");
+        assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
+
+        let tokenization = crate::tokenize("user x");
+        let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+        parser.step().expect("identifier token");
+        let error = parse_block(&mut parser, false).expect_err("spaced user should fail");
+        assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
+
+        let tokenization = crate::tokenize("[[div]]x[[/div]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+        parser.step().expect("left block token");
+        parser.set_rule(RULE_LIST);
+        let error =
+            parse_block(&mut parser, false).expect_err("div inside list should fail");
+        assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
+
+        let mut native = settings(Layout::Wikijump);
+        native.enable_html_blocks = false;
+        let tokenization = crate::tokenize("[[html]]x[[/html]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &native);
+        parser.step().expect("left block token");
+        parser.note_fused_name_residual(1);
+        let error = RULE_BLOCK
+            .try_consume(&mut parser)
+            .expect_err("disabled html should fail");
+        assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
+
+        let tokenization = crate::tokenize("[[gallery]]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+        parser.step().expect("left block token");
+        assert!(RULE_BLOCK.try_consume(&mut parser).is_ok());
+    }
+
+    #[test]
+    fn failure_memoization_returns_cached_recursion_depth_error() {
+        let page_info = PageInfo::dummy();
+        let native = settings(Layout::Wikijump);
+        let tokenization = crate::tokenize("[[div]]x[[/div]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &native);
+        parser.step().expect("left block token");
+        let error = parser.make_err(ParseErrorKind::RecursionDepthExceeded);
+        parser.cache_recursion_depth_block_failure(
+            BLOCK_DIV.name,
+            0,
+            parser.depth(),
+            &error,
+        );
+        let memoization = BlockFailureMemoization::for_block(&parser, &BLOCK_DIV);
+        let cached = memoization
+            .cached_failure(&parser, &BLOCK_DIV, 0)
+            .expect("cached recursion failure");
+        assert_eq!(cached.kind(), ParseErrorKind::RecursionDepthExceeded);
+    }
+}

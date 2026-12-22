@@ -2410,4 +2410,73 @@ mod coverage_tests {
         append_borrowed_table_cell_closer(&mut elements, "[[/hcell]]");
         assert_eq!(elements.last(), Some(&text!("[[/hcell]]")));
     }
+
+    #[test]
+    fn residual_cell_splice_branches() {
+        let mut items = vec![ListItem::SubList {
+            element: Box::new(text!("not a list")),
+        }];
+        trim_spliced_li_close_break_items(&mut items);
+        assert!(matches!(items[0], ListItem::SubList { .. }));
+
+        with_parser("abc", |parser| {
+            let fresh_list =
+                list_element(ListType::Bullet, vec![elements_item(vec![text!("x")])]);
+            let elements = vec![cell_element(vec![text!("cell")]), fresh_list];
+            let result = extract_table_cells(
+                parser,
+                elements,
+                true,
+                None,
+                false,
+                Vec::new(),
+                None,
+                &[],
+                0,
+            );
+            assert!(result.is_ok());
+
+            let div_list = list_element(
+                ListType::Bullet,
+                vec![elements_item(vec![text!("head"), block_open()])],
+            );
+            let elements =
+                vec![cell_element(vec![text!("cell")]), div_list, block_close()];
+            let result = extract_table_cells(
+                parser,
+                elements,
+                true,
+                None,
+                false,
+                Vec::new(),
+                None,
+                &[],
+                0,
+            );
+            let (_, _, foster) = result.expect("open div closes without li yield");
+            assert!(foster.len() >= 2);
+        });
+
+        let mut cells = vec![
+            cell(vec![table_element(), text!("[[/cell]][[/row]]")]),
+            cell(vec![text!("two")]),
+        ];
+        let source = String::from("abcx[[/row]]");
+        let spans = [(0usize, 3usize), (4usize, 11usize)];
+        absorb_nested_failed_table_sibling_cells(&source, &mut cells, &spans, 11);
+        assert_eq!(cells.len(), 2);
+
+        let mut cells = vec![
+            cell(vec![table_element(), text!("[[/cell]][[/row]]")]),
+            cell(vec![text!("two")]),
+        ];
+        let source = String::from("x[[/cell]]   [[/row]]");
+        let spans = [(0usize, 10usize), (13usize, 20usize)];
+        absorb_nested_failed_table_sibling_cells(&source, &mut cells, &spans, 21);
+        assert_eq!(cells.len(), 1);
+        assert!(matches!(
+            &cells[0].elements[1],
+            Element::Text(text) if text.starts_with("[[/cell]]")
+        ));
+    }
 }

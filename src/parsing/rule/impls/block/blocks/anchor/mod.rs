@@ -871,4 +871,37 @@ mod targeted_anchor_mod_tests {
             let (_tree, _errors) = crate::parse(&tokenization, &info, &modern).into();
         }
     }
+
+    #[test]
+    fn anchor_bottom_path_covers_separators_fused_and_scored_legacy() {
+        let info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (source, opener_start, flag_score) in [
+            ("x[[anchor]] text [[/anchor]]y", 1, false),
+            ("x[[anchor]] text[[/anchor]]y", 1, false),
+            ("x[[anchor]]text [[/anchor]]y", 1, false),
+            ("x[[anchor]]text[[/anchor]]y", 1, false),
+            ("x[[anchor]] text [[/anchor]]]y", 1, false),
+            ("[[anchor_]]body[[/anchor]]\nnext", 0, true),
+            ("x[[anchor_]] text [[/anchor]]y", 1, true),
+            ("[[anchor]]text [[/anchor]]\n", 0, false),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &info, &legacy);
+            while parser.current().span.start <= opener_start
+                || parser.current().token == Token::LeftBlock
+                || parser.current().token == Token::Identifier
+            {
+                parser.step().expect("advance to right block");
+            }
+            let _ = parse_fn(
+                &mut parser,
+                "anchor",
+                opener_start,
+                false,
+                flag_score,
+                false,
+            );
+        }
+    }
 }

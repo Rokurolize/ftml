@@ -1833,4 +1833,54 @@ mod coverage_tests {
             let _ = consume_wikidot_post_table_spaced_paragraph(parser);
         });
     }
+
+    #[test]
+    fn residual_post_table_helper_branches() {
+        assert!(!has_table_structure_opener("[[tablex"));
+        assert!(has_table_structure_opener("[[cell "));
+
+        let extracted = extract_leading_elements_before_cell_row_closer(vec![
+            paragraph(vec![text!("a")]),
+            paragraph(vec![text!("b")]),
+        ]);
+        assert!(extracted.len() >= 2);
+
+        assert_eq!(
+            match_outer_nested_failed_table_close_end("[[/cell]]x[[/row]][[/table]]", 0),
+            None
+        );
+
+        let mut foster = Vec::new();
+        let mut inter_row = false;
+        push_wikidot_trailing_gap_lines(
+            "[[/a]]\nplain",
+            "",
+            &mut foster,
+            &mut inter_row,
+            None,
+        );
+        assert!(!foster.is_empty());
+    }
+
+    #[test]
+    fn residual_post_table_consume_shapes() {
+        for source in [
+            "\n\n@@x[[/li]][[/ul]]@@\n\ny",
+            "\n\n[[span]][[/li]][[/ul]]\n\ny",
+            "\n\nx[[/li]][[/ul]]\n\n\u{5b}\u{5b}div]]y[[/div]]",
+            "\n\nx[[/li]][[/ul]]\n\n\\\ny",
+            "\n\nx[[/li]][[/ul]]\n\n\\\r\ny",
+        ] {
+            with_parser_mut(source, |parser| {
+                let _ = consume_wikidot_post_table_crossed_explicit_list_tail(
+                    parser, false, false,
+                );
+            });
+        }
+        for source in [" \n [[span]]x", " \n \\", " \n @@x", " \n [[div]]x"] {
+            with_parser_mut(source, |parser| {
+                let _ = consume_wikidot_post_table_spaced_paragraph(parser);
+            });
+        }
+    }
 }

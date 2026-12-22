@@ -476,3 +476,21 @@ mod targeted_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn rawold_tail_elements_keep_non_paragraph_block_elements() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let elements = wikidot_rawold_tail_elements(&parser, "----");
+        assert!(matches!(elements.as_slice(), [Element::HorizontalRule]));
+    }
+}

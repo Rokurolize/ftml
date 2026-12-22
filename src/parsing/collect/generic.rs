@@ -528,6 +528,39 @@ mod tests {
     }
 
     #[test]
+    fn simple_table_closer_scans_reject_comments_with_generated_tokens() {
+        use crate::delayed::{
+            GeneratedInput, GeneratedKind, InputSegment, SlotId, TextOrigin,
+        };
+        use crate::tokenizer::tokenize_delayed_segments;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "x[!--%%y%%--]";
+        let start = source.find("%%y%%").unwrap();
+        let end = start + "%%y%%".len();
+        let tokenization = tokenize_delayed_segments(
+            source,
+            &[
+                InputSegment::text(0..start, TextOrigin::Authored),
+                InputSegment::generated(GeneratedInput {
+                    source_range: start..end,
+                    id: SlotId::new(1),
+                    kind: GeneratedKind::PageLink,
+                    occurrence: 0,
+                }),
+                InputSegment::text(end..source.len(), TextOrigin::Authored),
+            ],
+        );
+        let parser = wikidot_parser(&tokenization, &page_info, &settings, 1);
+        assert!(!simple_table_inline_closer_follows(&parser, Token::Bold));
+        assert!(!simple_table_split_closer_follows(
+            &parser,
+            SplitDelimiter::Bold
+        ));
+    }
+
+    #[test]
     fn simple_table_inline_closer_follows_marks_crossed_closer() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);

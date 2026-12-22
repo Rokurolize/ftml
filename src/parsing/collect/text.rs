@@ -733,4 +733,23 @@ mod targeted_tests {
         assert_eq!(text, "alphabeta");
         assert_eq!(last.token, Token::RightLink);
     }
+
+    #[test]
+    fn collect_text_resolved_keeps_input_end_closer_after_comment() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("alpha[!--c--]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("identifier should follow input start");
+        let (text, last) = collect_text_resolved(
+            &mut parser,
+            RULE_TEXT,
+            &[ParseCondition::current(Token::InputEnd)],
+            &[],
+            None,
+        )
+        .expect("input end should terminate after an elided comment");
+        assert_eq!(text, "alpha");
+        assert_eq!(last.token, Token::InputEnd);
+    }
 }

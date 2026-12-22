@@ -1203,3 +1203,39 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn collapsible_heading_and_quote_tail_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "+ [[collapsible]] [[/collapsible]]",
+            "+ [[collapsible]][[/collapsible]]\n\nAFTER",
+            "+ Head [[collapsible]]\nA\n[[/collapsible]]\nAfter",
+            "+ Head [[collapsible]] tail\nA\n[[/collapsible]]\nAfter",
+            "> * [[collapsible]][[/collapsible]]x\n> y",
+            "> * [[collapsible]][[/collapsible]]\n> y",
+            "> [[collapsible]][[/collapsible]]\n> tail",
+            "> [[collapsible]][[/collapsible]]\n> other",
+            "[[div]]\n> [[collapsible]]|| a ||\n[[/collapsible]]\n[[/div]]",
+        ] {
+            let mut prepped = source.to_owned();
+            crate::preprocess_for_layout(&mut prepped, Layout::Wikidot);
+            let tokenization = crate::tokenize(&prepped);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = HtmlRender.render(&tree, &page_info, &settings);
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = HtmlRender.render(&tree, &page_info, &settings);
+        }
+    }
+}

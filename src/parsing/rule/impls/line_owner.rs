@@ -2833,3 +2833,65 @@ mod targeted_line_owner_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_line_owner_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn parser_at_left_block<'r, 't>(
+        tokenization: &'r crate::Tokenization<'t>,
+        page_info: &'r PageInfo<'t>,
+        settings: &'r WikitextSettings,
+    ) -> Parser<'r, 't> {
+        let mut parser = Parser::new(tokenization, page_info, settings);
+        while parser.current().token != Token::LeftBlock {
+            assert_ne!(parser.current().token, Token::InputEnd);
+            parser.step().expect("left block token");
+        }
+        parser
+    }
+
+    #[test]
+    fn line_owner_batch4_direct_helpers() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization = crate::tokenize("xx");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!first_matching_close_is_unprefixed(
+            &parser,
+            "div",
+            1,
+            ListType::Bullet
+        ));
+
+        assert_eq!(
+            wikidot_anchor_follower_after_close("x\n   ", 2, false, false),
+            WikidotAnchorFollower::EndOfInput
+        );
+        assert_eq!(
+            wikidot_anchor_follower_after_close("x\n", 0, true, true),
+            WikidotAnchorFollower::EndOfInput
+        );
+
+        let tokenization =
+            crate::tokenize("\u{5b}\u{5b}note class=\"x\"]]\nbody\n\u{5b}\u{5b}/note]]");
+        let mut parser = parser_at_left_block(&tokenization, &page_info, &settings);
+        assert!(
+            try_consume_lost_owner_block(&mut parser, LineOwner::DefinitionList)
+                .expect("parse")
+                .is_none()
+        );
+
+        let tokenization =
+            crate::tokenize("\u{5b}\u{5b}note]]\nbody\n\u{5b}\u{5b}/note]]");
+        let mut parser = parser_at_left_block(&tokenization, &page_info, &settings);
+        let lost = try_consume_lost_owner_block(&mut parser, LineOwner::DefinitionList)
+            .expect("parse")
+            .expect("note block");
+        assert!(lost.control.is_none());
+    }
+}

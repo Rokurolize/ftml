@@ -3822,6 +3822,25 @@ mod coverage_tests {
         run(&mut parser)
     }
 
+    fn with_parser_layout<R>(
+        input: &'static str,
+        layout: Layout,
+        run: impl FnOnce(&mut Parser<'static, 'static>) -> R,
+    ) -> R {
+        let tokenization: &'static _ = Box::leak(Box::new(crate::tokenize(input)));
+        let page_info: &'static PageInfo<'static> =
+            Box::leak(Box::new(PageInfo::dummy()));
+        let settings: &'static _ = Box::leak(Box::new(WikitextSettings::from_mode(
+            WikitextMode::Page,
+            layout,
+        )));
+        let mut parser = Parser::new(tokenization, page_info, settings);
+        parser
+            .step()
+            .expect("first token should follow input start");
+        run(&mut parser)
+    }
+
     fn list_element(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
@@ -3928,6 +3947,8 @@ mod coverage_tests {
             assert!(recovered.is_some());
         });
         with_parser_mut("[[row]][[cell]]x[[/cell]][[/row]]", |parser| {
+            parser.step().unwrap();
+            parser.step().unwrap();
             let mut wrap = ParserWrap::new(parser, AcceptsPartial::TableRow);
             let recovered = recover_legacy_attributed_table(&mut wrap);
             assert!(recovered.is_none());
@@ -4016,5 +4037,234 @@ mod coverage_tests {
             Vec::new(),
         );
         assert!(outcome.is_ok());
+    }
+
+    #[test]
+    fn residual_table_helpers_cover_false_branches() {
+        with_parser_mut("[[table]]", |parser| {
+            let _ = legacy_table_region_end(parser, 0);
+            assert!(!has_explicit_closer(parser, 7, &["table"]));
+        });
+        with_parser_layout("abc", Layout::Wikijump, |parser| {
+            assert!(!has_explicit_closer(parser, 3, &["table"]));
+        });
+        with_parser_mut("[[iftags +x]]y[[/iftags]]", |parser| {
+            let len = parser.full_text().inner().len();
+            assert!(!gap_is_space_or_quote_or_iftags(parser, 0, 5));
+            assert!(gap_is_space_or_quote_or_iftags(parser, 0, len));
+        });
+
+        with_parser_mut(
+            "[[row]][[cell]]x[[/cell]][[/row]][[/div]][[/table]]",
+            |parser| {
+                let mut wrap = ParserWrap::new(parser, AcceptsPartial::TableRow);
+                let _ = recover_legacy_attributed_table(&mut wrap);
+            },
+        );
+        with_parser_mut("[[row]][[cell]]x", |parser| {
+            let mut wrap = ParserWrap::new(parser, AcceptsPartial::TableRow);
+            let _ = recover_legacy_attributed_table(&mut wrap);
+        });
+
+        with_parser_mut("x", |parser| {
+            parser.set_wikidot_cross_li_fired();
+            parser.record_wikidot_div_list_ordinal(0);
+            let mut elements = vec![list_element(vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![text!("item")],
+            }])];
+            cross_relocate_div_break(parser, &mut elements);
+            assert!(
+                matches!(&elements[0], Element::List { items, .. } if matches!(
+                    &items[0],
+                    ListItem::Elements { elements, .. } if elements == &vec![text!("item")]
+                ))
+            );
+        });
+    }
+
+    #[test]
+    fn residual_table_parse_guards_cover_spaced_and_list_rows() {
+        with_parser_mut("[[ row]][[cell]]x[[/cell]][[/row]]", |parser| {
+            assert!(parse_row(parser, "row", 0, false, false, false).is_err());
+        });
+        with_parser_mut("[[ cell]]x[[/cell]][[/row]]", |parser| {
+            assert!(parse_cell_regular(parser, "cell", 0, false, false, false).is_err());
+        });
+        with_parser_mut("[[ hcell]]x[[/hcell]][[/row]]", |parser| {
+            assert!(parse_cell_header(parser, "hcell", 0, false, false, false).is_err());
+        });
+
+        for source in [
+            "[[table]] [[footnote]]x[[/footnote]]",
+            "[[table]][[footnote]]x[[/footnote]][[/table]]",
+            "[[table]]\n[[row]][[cell]]x",
+            "[[table]]\n[[row]][[cell]]x[[/cell]][[/row]]",
+            "[[table class=\"x\"]]\n[[/table]]",
+            "[[table]]\nplain\n[[/table]]",
+        ] {
+            with_parser_mut(source, |parser| {
+                let _ = parse_table_inner(parser, "table", 0, false, false, false);
+            });
+        }
+        for source in ["[[row]][[cell]]x[[/cell]]", "[[row]]plain"] {
+            with_parser_mut(source, |parser| {
+                let _ = parse_row(parser, "row", 0, false, false, false);
+            });
+        }
+
+        let source = "[[cell]]\n>   || a ||[[/cell]]";
+        with_parser_mut(source, |parser| {
+            let byte = source.find("[[/cell]]").unwrap();
+            assert!(cell_closer_on_native_table_row_line(parser, byte, 0));
+        });
+        with_parser_mut("[[row]][[cell]]x[[/cell]][[/row]]", |parser| {
+            parser.set_discarding_hidden_body(true);
+            parser.step().unwrap();
+            parser.step().unwrap();
+            let _ = parse_row(parser, "row", 0, false, false, false);
+        });
+        with_parser_mut("[[cell]]x[[/cell]][[/row]]", |parser| {
+            parser.set_discarding_hidden_body(true);
+            parser.step().unwrap();
+            parser.step().unwrap();
+            let _ = parse_cell_regular(parser, "cell", 0, false, false, false);
+        });
+        with_parser_mut("[[hcell]]x[[/hcell]][[/row]]", |parser| {
+            parser.set_discarding_hidden_body(true);
+            parser.step().unwrap();
+            parser.step().unwrap();
+            let _ = parse_cell_header(parser, "hcell", 0, false, false, false);
+        });
+        with_parser_mut("[[cell]]@@x[[/cell]][[/row]]", |parser| {
+            parser.step().unwrap();
+            parser.step().unwrap();
+            let _ = parse_cell_regular(parser, "cell", 0, false, false, false);
+        });
+        with_parser_mut("[[hcell]]@@x[[/hcell]][[/row]]", |parser| {
+            parser.step().unwrap();
+            parser.step().unwrap();
+            let _ = parse_cell_header(parser, "hcell", 0, false, false, false);
+        });
+    }
+
+    #[test]
+    fn residual_table_recovery_paths_cover_attributes_and_hcell() {
+        let source = "[[cell class=\"x\" colspan=\"0\" rowspan=\"0\"]]body\n* x[[/cell]] [[/row]][[/table]]";
+        with_parser_mut(source, |parser| {
+            parser.step().unwrap();
+            parser.step().unwrap();
+            let probe = parser.clone();
+            let recovered = try_recover_line_block_cell_close(
+                parser,
+                &probe,
+                0,
+                true,
+                &BLOCK_TABLE_CELL_BODY,
+            );
+            assert!(recovered.is_some());
+        });
+        let hsource =
+            "[[hcell colspan=\"0\" rowspan=\"0\"]]body\n* x[[/hcell]] [[/row]][[/table]]";
+        with_parser_mut(hsource, |parser| {
+            parser.step().unwrap();
+            parser.step().unwrap();
+            let probe = parser.clone();
+            let recovered = try_recover_line_block_cell_close(
+                parser,
+                &probe,
+                0,
+                true,
+                &BLOCK_TABLE_CELL_BODY,
+            );
+            assert!(recovered.is_some());
+        });
+        with_parser_mut(
+            "[[cell colspan=\"0\" rowspan=\"0\"]]body\n* x[[/cell]] [[/row]][[/table]]",
+            |parser| {
+                parser.step().unwrap();
+                parser.step().unwrap();
+                let _ = parse_cell_regular(parser, "cell", 0, false, false, true);
+            },
+        );
+        with_parser_mut(
+            "[[hcell colspan=\"0\" rowspan=\"0\"]]body\n* x[[/hcell]] [[/row]][[/table]]",
+            |parser| {
+                parser.step().unwrap();
+                parser.step().unwrap();
+                let _ = parse_cell_header(parser, "hcell", 0, false, false, true);
+            },
+        );
+        with_parser_mut(
+            "[[cell colspan=\"2\"]]body\n* x[[/cell]] [[/row]][[/table]]",
+            |parser| {
+                parser.step().unwrap();
+                parser.step().unwrap();
+                let probe = parser.clone();
+                let recovered = try_recover_line_block_cell_close(
+                    parser,
+                    &probe,
+                    0,
+                    true,
+                    &BLOCK_TABLE_CELL_BODY,
+                );
+                let recovered = recovered.expect("recover cell");
+                assert!(matches!(
+                    recovered.item,
+                    Elements::Single(Element::Partial(PartialElement::TableCell(cell)))
+                        if cell.column_span.get() == 2
+                ));
+            },
+        );
+        with_parser_mut(
+            "[[cell]]x[[/table]]y\n* [[/cell]] [[/row]][[/table]]",
+            |parser| {
+                parser.step().unwrap();
+                parser.step().unwrap();
+                let probe = parser.clone();
+                let recovered = try_recover_line_block_cell_close(
+                    parser,
+                    &probe,
+                    0,
+                    true,
+                    &BLOCK_TABLE_CELL_BODY,
+                );
+                assert!(recovered.is_some());
+            },
+        );
+        for (wikidot_paragraphs, legacy, body_source) in [
+            (true, true, None::<&'static str>),
+            (true, false, None::<&'static str>),
+        ] {
+            let outcome = parse_cell(
+                vec![text!("body")],
+                AttributeMap::new(),
+                Vec::new(),
+                CellParseConfig {
+                    header: false,
+                    wikidot_paragraphs,
+                    preserve_single_paragraph: false,
+                    legacy,
+                    cell_body_source: body_source,
+                    nested_stray_outer_closer: None,
+                },
+                Vec::new(),
+            );
+            assert!(outcome.is_ok());
+        }
+    }
+
+    #[test]
+    fn residual_table_list_line_close_paths() {
+        let source = "* [[table]]\n[[row]][[cell]]x[[/cell]][[/row]]\n* [[/table]]";
+        let tokenization = crate::tokenize(source);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 2 && parser.current().token != Token::InputEnd
+        {
+            parser.step().expect("advance to table head");
+        }
+        assert!(try_parse_table_with_list_line_close(&mut parser, false).is_none());
     }
 }

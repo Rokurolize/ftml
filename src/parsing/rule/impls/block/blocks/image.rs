@@ -1000,3 +1000,80 @@ mod targeted_image_tests {
         assert!(parsed.is_ok());
     }
 }
+
+#[cfg(test)]
+mod targeted_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::delayed::{
+        DelayedInput, GeneratedInput, GeneratedKind, InputSegment, SlotId, TextOrigin,
+        parse_delayed_list,
+    };
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn tag_links_source(source: &str, markers: &[&str]) {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
+        let mut segments = Vec::new();
+        let mut cursor = 0usize;
+        for (index, marker) in markers.iter().enumerate() {
+            let start = source.find(marker).unwrap();
+            let end = start + marker.len();
+            if cursor < start {
+                segments.push(InputSegment::text(cursor..start, TextOrigin::Authored));
+            }
+            segments.push(InputSegment::generated(GeneratedInput {
+                source_range: start..end,
+                id: SlotId::new(index as u32 + 1),
+                kind: GeneratedKind::TagLinks,
+                occurrence: 0,
+            }));
+            cursor = end;
+        }
+        if cursor < source.len() {
+            segments.push(InputSegment::text(
+                cursor..source.len(),
+                TextOrigin::Authored,
+            ));
+        }
+        let input = DelayedInput::new(source, segments).expect("valid delayed input");
+        let parsed = parse_delayed_list(&input, &page_info, &settings);
+        assert!(parsed.is_ok(), "{source}");
+    }
+
+    #[test]
+    fn image_generated_tag_links_attribute_rejections() {
+        tag_links_source("[[image foo alt=%%g%%]]", &["%%g%%"]);
+        tag_links_source("[[image foo class=\"%%g%%\"]]", &["%%g%%"]);
+        tag_links_source("[[image foo alt=\"%%a%%%%b%%\"]]", &["%%a%%", "%%b%%"]);
+        tag_links_source("%%g%%", &["%%g%%"]);
+    }
+
+    #[test]
+    fn image_crossline_raw_scan_after_comment_elision() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[image foo@[!--c--]@\n@@bar]]",
+            "[[image foo@[!--c--]@x\n@@bar]]",
+            "[[image foo alt=\"@[!--c--]@\n@@\"]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+        }
+    }
+
+    #[test]
+    fn raw_image_head_rejects_enclosing_inline_close() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "foo\n[[/span]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.enter_wikidot_span_body(false);
+        assert!(raw_image_head(&mut parser).is_none());
+    }
+}

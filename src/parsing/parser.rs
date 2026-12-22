@@ -7946,4 +7946,78 @@ mod targeted_batch3d_tests {
         TestLogger.log(&record);
         TestLogger.flush();
     }
+
+    #[test]
+    fn truncated_tokenization_take_block_head_text_returns_none() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let base = crate::tokenize("[[");
+        let tokens = vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::LeftBlock,
+                slice: "[[",
+                span: 0..2,
+            },
+        ];
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = simple_parser(&tokenization, &page_info, &settings);
+        parser
+            .step()
+            .expect("left block token should follow input start");
+        assert!(
+            parser
+                .take_block_head_text()
+                .expect("buffer end should not be an error")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn malformed_source_head_entry_is_skipped_in_heading_closers() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("+ heading\n[[/div]]");
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        {
+            let mut cursor = parser.shared.store.cursor.borrow_mut();
+            cursor
+                .wikidot_li_heads
+                .push(WikidotLiHead { pos: 0, depth: 1 });
+        }
+        parser
+            .shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_source_end_heads
+            .push((0, 10_000));
+        assert!(parser.wikidot_heading_list_closers(0).is_empty());
+    }
+
+    #[test]
+    fn anchor_and_chrome_stamps_above_depth_are_dropped() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("");
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        parser.stash_wikidot_list_anchor_chrome(5, text!("a"), true);
+        assert!(!parser.take_wikidot_anchor_unstarred_at(3));
+        parser.stash_wikidot_list_anchor_chrome(4, text!("b"), false);
+        assert!(parser.take_wikidot_list_anchor_chromes_at(2).is_empty());
+    }
+
+    #[test]
+    fn quote_literal_residuals_without_cursor_are_noop() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("");
+        let mut parser = simple_parser(&tokenization, &page_info, &settings);
+        parser.set_quote_body_literal_residuals(true);
+        assert_eq!(parser.quote_body_literal_residuals(), None);
+    }
 }

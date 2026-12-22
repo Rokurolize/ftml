@@ -2177,6 +2177,19 @@ mod tests {
             )],
         ));
 
+        let ok_footnotes = vec![vec![text!("plain footnote")]];
+        let ok_ctx = HtmlContext::new(
+            &page_info,
+            &handle,
+            &settings,
+            &elements,
+            &ok_footnotes,
+            &bibliographies,
+            0,
+        );
+        let mut collector = TabNavCollector::new(0);
+        assert!(collector.collect_elements(&ok_ctx, &[Element::Footnote(1.into())]));
+
         let nested_tabs = vec![tab_item(
             "Outer",
             vec![Element::Container(Container::new(

@@ -679,7 +679,8 @@ mod targeted_comment_tests {
         while parser.current().token != Token::LeftBlock {
             parser.step().unwrap();
         }
-        let matched = match_wikidot_iftags_in_comment(&parser);
+        let inner = parser.clone();
+        let matched = match_wikidot_iftags_in_comment(&inner);
         assert!(matched.is_some());
         while parser.current().token != Token::LeftComment
             && parser.current().token != Token::InputEnd
@@ -693,5 +694,206 @@ mod targeted_comment_tests {
         parser.step().expect("comment token");
         assert_eq!(parser.current().token, Token::LeftComment);
         let _ = RULE_COMMENT.try_consume(&mut parser);
+    }
+}
+
+#[cfg(test)]
+mod targeted_comment_batch4_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn parser_at_comment<'r, 't>(
+        tokenization: &'r crate::Tokenization<'t>,
+        page_info: &'r PageInfo<'t>,
+        settings: &'r WikitextSettings,
+    ) -> Parser<'r, 't> {
+        let mut parser = Parser::new(tokenization, page_info, settings);
+        while parser.current().token != Token::LeftComment {
+            assert_ne!(parser.current().token, Token::InputEnd);
+            parser.step().expect("left comment token");
+        }
+        parser
+    }
+
+    #[test]
+    fn comment_hidden_body_boundary_and_designated_iftags_end() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization = crate::tokenize("[!--\n\u{5b}\u{5b}/div]]\n--]");
+        let mut parser = parser_at_comment(&tokenization, &page_info, &settings);
+        parser.set_discarding_hidden_body(true);
+        parser.push_hidden_body_boundary(&["div"], true);
+        let err = RULE_COMMENT.try_consume(&mut parser).expect_err("boundary");
+        assert_eq!(err.kind(), ParseErrorKind::BlockExpectedEnd);
+        parser.pop_hidden_body_boundary();
+        parser.set_discarding_hidden_body(false);
+
+        let tokenization = crate::tokenize("[!--\n\u{5b}\u{5b}/iftags]]\n--]");
+        let mut parser = parser_at_comment(&tokenization, &page_info, &settings);
+        let designated = tokenization
+            .tokens()
+            .iter()
+            .find(|token| token.token == Token::LeftBlockEnd)
+            .expect("left block end")
+            .span
+            .start;
+        parser.set_wikidot_iftags_body_end(Some(designated));
+        let result = RULE_COMMENT.try_consume(&mut parser);
+        assert!(result.is_ok(), "{result:?}");
+        parser.set_wikidot_iftags_body_end(None);
+
+        let tokenization =
+            crate::tokenize("[!-- \u{5b}\u{5b}iftags +x]]body\u{5b}\u{5b}/iftags]] --]");
+        let mut parser = parser_at_comment(&tokenization, &page_info, &settings);
+        let result = RULE_COMMENT.try_consume(&mut parser).expect("comment");
+        assert!(matches!(result.item, Elements::None));
+    }
+
+    #[test]
+    fn comment_swallows_iftags_closer_and_indented_table_separator() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization =
+            crate::tokenize("[!-- \u{5b}\u{5b}iftags -x]] --] \u{5b}\u{5b}/iftags]]");
+        let mut parser = parser_at_comment(&tokenization, &page_info, &settings);
+        let mut inner = parser.clone();
+        while inner.current().token != Token::LeftBlock {
+            assert_ne!(inner.current().token, Token::InputEnd);
+            inner.step().expect("advance inside comment");
+        }
+        let matched = match_wikidot_iftags_in_comment(&inner);
+        assert!(matched.is_some());
+        let result = RULE_COMMENT.try_consume(&mut parser);
+        assert!(result.is_ok(), "{result:?}");
+        let closer = tokenization
+            .tokens()
+            .iter()
+            .find(|token| token.token == Token::LeftBlockEnd)
+            .expect("closer")
+            .span
+            .start;
+        assert!(parser.has_pending_iftags_end_swallow(closer));
+
+        let mut source = "  [!-- c --] \n|| a ||".to_owned();
+        crate::preprocess_for_layout(&mut source, Layout::Wikidot);
+        let tokenization = crate::tokenize(&source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(html.contains("<table"), "{html}");
+    }
+}
+
+#[cfg(test)]
+mod targeted_comment_batch4_more_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::ExtractedToken;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn tok<'a>(
+        token: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken { token, slice, span }
+    }
+
+    #[test]
+    fn comment_batch4_designated_end_and_indented_table_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for source in [
+            "[!--\n\u{5b}\u{5b}/iftags\n--]",
+            "[!-- \u{5b}\u{5b}iftags -x]]body\u{5b}\u{5b}/iftags --]",
+            "[!-- \u{5b}\u{5b}iftags -x]]body\u{5b}\u{5b}/iftags] --]",
+            "[!-- \u{5b}\u{5b}iftags -x]]body\u{5b}\u{5b}/iftags]] --]",
+            "[!-- plain --]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::LeftComment {
+                assert_ne!(parser.current().token, Token::InputEnd);
+                parser.step().expect("left comment");
+            }
+            if let Some(closer) = tokenization
+                .tokens()
+                .iter()
+                .find(|token| token.token == Token::LeftBlockEnd)
+            {
+                parser.set_wikidot_iftags_body_end(Some(closer.span.start));
+                let _ = RULE_COMMENT.try_consume(&mut parser);
+                parser.set_wikidot_iftags_body_end(None);
+            }
+        }
+
+        for source in ["  [!-- c --] \n|| a ||", "  [!-- c --] \n: a : b"] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::LeftComment {
+                assert_ne!(parser.current().token, Token::InputEnd);
+                parser.step().expect("left comment");
+            }
+            let result = RULE_COMMENT.try_consume(&mut parser).expect("comment");
+            assert!(matches!(result.item, Elements::Single(Element::LineBreak)));
+        }
+    }
+
+    #[test]
+    fn comment_batch4_indented_helper_synthetic_terminal_tokens() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let base = crate::tokenize(" ");
+        let custom = base.with_tokens(vec![tok(Token::Whitespace, " ", 0..1)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!indented_comment_followed_by_table_or_deflist(&parser));
+
+        let base = crate::tokenize("\n");
+        let custom = base.with_tokens(vec![tok(Token::LineBreak, "\n", 0..1)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!indented_comment_followed_by_table_or_deflist(&parser));
+
+        let source = "\u{5b}\u{5b}iftags -x]]body\u{5b}\u{5b}/iftags]]";
+        let base = crate::tokenize(source);
+        let close_block = base
+            .tokens()
+            .iter()
+            .position(|token| token.token == Token::LeftBlockEnd)
+            .expect("closer left block end");
+        let head_start = base
+            .tokens()
+            .iter()
+            .position(|token| token.token == Token::LeftBlock)
+            .expect("head left block");
+        let head_end = base
+            .tokens()
+            .iter()
+            .position(|token| token.token == Token::RightBlock)
+            .expect("head right block");
+        let closer_right = base.tokens()[close_block..]
+            .iter()
+            .position(|token| matches!(token.token, Token::RightBlock | Token::RightLink))
+            .map(|offset| close_block + offset)
+            .expect("closer right block");
+        for tokens in [
+            base.tokens()[head_start..=head_end].to_vec(),
+            base.tokens()[head_start..=closer_right].to_vec(),
+            {
+                let mut truncated = base.tokens()[head_start..close_block].to_vec();
+                truncated.push(tok(Token::InputEnd, "", source.len()..source.len()));
+                truncated
+            },
+        ] {
+            let custom = base.with_tokens(tokens);
+            let parser = Parser::new(&custom, &page_info, &settings);
+            let _ = match_wikidot_iftags_in_comment(&parser);
+        }
     }
 }

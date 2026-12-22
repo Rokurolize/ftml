@@ -1650,4 +1650,42 @@ mod scored_deflist_tests {
                 if elements.iter().any(|el| matches!(el, Element::DefinitionList(_)))
         ));
     }
+
+    #[test]
+    fn scored_blank_runs_accept_empty_pending() {
+        let mut pending = Vec::new();
+        wikidot_wrap_scored_blank_runs("", &mut pending);
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn scored_trailing_unwrap_skips_non_element_items() {
+        use crate::parsing::parser::Parser;
+        let page_info = crate::data::PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let source = "[[ul_]]\n[[li]]x[[/li]]\n[[/ul]]";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let mut items = vec![ListItem::SubList {
+            element: Box::new(Element::LineBreak),
+        }];
+        apply_wikidot_scored_trailing_unwrap(
+            &parser,
+            source.len(),
+            true,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            &mut items,
+            &[0],
+            &[],
+        );
+        assert!(matches!(items[0], ListItem::SubList { .. }));
+    }
 }

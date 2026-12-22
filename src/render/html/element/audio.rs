@@ -161,3 +161,45 @@ fn audio_renders_missing_when_local_paths_are_disabled() {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_render_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{Alignment, Element, FloatAlignment, SyntaxTree};
+
+    #[test]
+    fn audio_renders_aligned_urls_in_both_layouts() {
+        crate::test::logging::enable_trace_logging();
+        let page_info = PageInfo::dummy();
+        let alignment = Some(FloatAlignment {
+            align: Alignment::Left,
+            float: true,
+            recognized: true,
+        });
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+            for alignment in [None, alignment] {
+                let source = FileSource::Url(cow!("https://example.test/a.mp3"));
+                let tree = SyntaxTree {
+                    elements: vec![Element::Audio {
+                        source,
+                        alignment,
+                        attributes: AttributeMap::new(),
+                    }],
+                    ..SyntaxTree::default()
+                };
+                let output = HtmlRender.render(&tree, &page_info, &settings);
+                assert!(output.body.contains("<audio"), "{}", output.body);
+                assert!(
+                    output.body.contains("https://example.test/a.mp3"),
+                    "{}",
+                    output.body,
+                );
+            }
+        }
+    }
+}

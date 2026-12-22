@@ -370,6 +370,15 @@ fn normalize_link_preserves_local_pages_with_dangerous_scheme_names() {
         }};
     }
 
+    assert_eq!(
+        TestSiteUrl.build_url("sandbox", "page", None),
+        ":sandbox:page"
+    );
+    assert_eq!(
+        TestSiteUrl.build_url("sandbox", "page", Some("#target")),
+        ":sandbox:page#target",
+    );
+
     test!("data:example" => "/data:example");
     test!("javascript:example" => "/javascript:example");
     test!("data:example#target" => "/data:example#target");

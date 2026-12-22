@@ -23,3 +23,41 @@ pub fn render_embed_video(ctx: &mut HtmlContext, embed_video: &EmbedVideo<'_>) {
         "id" => &id,
     ));
 }
+
+#[cfg(test)]
+mod targeted_render_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{Element, SourceSha256, SyntaxTree};
+
+    #[test]
+    fn embed_video_renders_marker_and_records_requirement() {
+        crate::test::logging::enable_trace_logging();
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[embedvideo]]payload[[/embedvideo]]";
+        let embed_video: EmbedVideo<'static> =
+            serde_json::from_value(serde_json::json!({
+                "source": source,
+                "payload": "payload",
+                "source-sha256": SourceSha256::digest(source).to_hex(),
+            }))
+            .unwrap();
+        let tree = SyntaxTree {
+            elements: vec![Element::EmbedVideo(embed_video)],
+            ..SyntaxTree::default()
+        };
+        let output = HtmlRender.render(&tree, &page_info, &settings);
+        assert!(output.body.contains("wj-embed-video"), "{}", output.body);
+        let requirement = output
+            .resource_requirements
+            .iter()
+            .find_map(|requirement| requirement.embed_video_requirement())
+            .expect("embed video requirement");
+        assert_eq!(requirement.embed_video().payload(), "payload");
+        assert!(output.body.contains(requirement.id()));
+    }
+}

@@ -453,7 +453,9 @@ fn parse_wikidot_image_source<'t>(
         });
     }
     if source.starts_with(":first") {
-        return Some(ImageSource::FirstAttachment);
+        return Some(ImageSource::FirstAttachment {
+            size: explicit_attachment_size,
+        });
     }
     if source.contains("flickr:") {
         let photo_id = match source {
@@ -592,7 +594,7 @@ fn classify_wikidot_image_source<'t>(
     match source {
         FileSource::File1 { file } if !file.starts_with('/') => {
             let size = explicit_attachment_size
-                .or_else(|| default_wikidot_attachment_size(&file));
+                .or_else(|| ImageSize::wikidot_attachment_default(&file));
             match size {
                 Some(size) => ImageSource::ImplicitAttachment {
                     file,
@@ -605,7 +607,7 @@ fn classify_wikidot_image_source<'t>(
         }
         FileSource::File2 { page, file } => {
             let size = explicit_attachment_size
-                .or_else(|| default_wikidot_attachment_size(&file));
+                .or_else(|| ImageSize::wikidot_attachment_default(&file));
             match size {
                 Some(size) => {
                     let alt = if file.is_empty() {
@@ -639,20 +641,6 @@ fn last_wikidot_image_path_segment(source: &str) -> &str {
         .rsplit('/')
         .find(|segment| !segment.is_empty())
         .unwrap_or("")
-}
-
-fn default_wikidot_attachment_size(file: &str) -> Option<ImageSize> {
-    const ORIGINAL_DISPLAY_EXTENSIONS: [&str; 3] = ["png", "jpg", "gif"];
-
-    let displays_original =
-        file.trim_end()
-            .rsplit_once('.')
-            .is_some_and(|(_, extension)| {
-                ORIGINAL_DISPLAY_EXTENSIONS
-                    .iter()
-                    .any(|original| extension.eq_ignore_ascii_case(original))
-            });
-    (!displays_original).then_some(ImageSize::Medium)
 }
 
 fn parse_direct_image_source<'t>(source: Cow<'t, str>) -> Option<ImageSource<'t>> {

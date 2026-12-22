@@ -43,7 +43,10 @@ pub enum ImageSource<'t> {
         size: ImageSize,
     },
 
-    FirstAttachment,
+    FirstAttachment {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<ImageSize>,
+    },
 
     Flickr {
         photo_id: Cow<'t, str>,
@@ -82,6 +85,20 @@ impl ImageSize {
             ImageSize::Medium => "medium.jpg",
         }
     }
+
+    pub(crate) fn wikidot_attachment_default(file: &str) -> Option<Self> {
+        const ORIGINAL_DISPLAY_EXTENSIONS: [&str; 3] = ["png", "jpg", "gif"];
+
+        let displays_original =
+            file.trim_end()
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| {
+                    ORIGINAL_DISPLAY_EXTENSIONS
+                        .iter()
+                        .any(|original| extension.eq_ignore_ascii_case(original))
+                });
+        (!displays_original).then_some(ImageSize::Medium)
+    }
 }
 
 impl<'t> ImageSource<'t> {
@@ -90,7 +107,7 @@ impl<'t> ImageSource<'t> {
         match self {
             ImageSource::Direct(source) => source.name(),
             ImageSource::ImplicitAttachment { .. } => "implicit-attachment",
-            ImageSource::FirstAttachment => "first-attachment",
+            ImageSource::FirstAttachment { .. } => "first-attachment",
             ImageSource::Flickr { .. } => "flickr",
         }
     }
@@ -109,7 +126,9 @@ impl<'t> ImageSource<'t> {
                 alt: string_to_owned(alt),
                 size: *size,
             },
-            ImageSource::FirstAttachment => ImageSource::FirstAttachment,
+            ImageSource::FirstAttachment { size } => {
+                ImageSource::FirstAttachment { size: *size }
+            }
             ImageSource::Flickr { photo_id } => ImageSource::Flickr {
                 photo_id: string_to_owned(photo_id),
             },

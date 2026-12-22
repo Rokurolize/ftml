@@ -20,7 +20,7 @@
 
 use super::prelude::*;
 use crate::tree::{
-    AnchorTarget, AttributeMap, FloatAlignment, ImageSource, LinkLocation,
+    AnchorTarget, AttributeMap, FloatAlignment, ImageSize, ImageSource, LinkLocation,
 };
 use crate::url::{dangerous_scheme, normalize_link};
 use std::borrow::Cow;
@@ -96,31 +96,42 @@ pub fn render_image(
                 None => render_image_missing(ctx),
             }
         }
-        ImageSource::FirstAttachment => {
+        ImageSource::FirstAttachment {
+            size: explicit_size,
+        } => {
             if let Some(file) = ctx
                 .current_page_images()
                 .and_then(|files| files.first())
                 .cloned()
-                && let Some((_, url)) = ctx.handle().get_implicit_attachment_image_links(
-                    &file,
-                    None,
-                    crate::tree::ImageSize::Medium,
-                    ctx.info(),
-                    ctx.settings(),
-                )
             {
-                render_image_element(
-                    ctx,
-                    ImageRenderArgs {
-                        image_url: &url,
-                        link,
-                        attachment_link: None,
-                        attachment_alt: Some(&file),
-                        alignment,
-                        attributes,
-                        target,
-                    },
-                );
+                let size = (*explicit_size)
+                    .or_else(|| ImageSize::wikidot_attachment_default(&file));
+                if let Some((display_url, original_url)) =
+                    ctx.handle().get_implicit_attachment_image_links(
+                        &file,
+                        None,
+                        size.unwrap_or(ImageSize::Medium),
+                        ctx.info(),
+                        ctx.settings(),
+                    )
+                {
+                    let (image_url, attachment_link) = match size {
+                        Some(_) => (display_url.as_str(), Some(original_url.as_str())),
+                        None => (original_url.as_str(), None),
+                    };
+                    render_image_element(
+                        ctx,
+                        ImageRenderArgs {
+                            image_url,
+                            link,
+                            attachment_link,
+                            attachment_alt: Some(&file),
+                            alignment,
+                            attributes,
+                            target,
+                        },
+                    );
+                }
             }
         }
         ImageSource::Flickr { photo_id } => {

@@ -755,4 +755,33 @@ mod tests {
                 .is_some()
         );
     }
+
+    #[test]
+    fn closed_raw_span_stops_when_stepping_ends() {
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        let base = crate::tokenize("@@x");
+        let custom = base.with_tokens(vec![crate::parsing::ExtractedToken {
+            token: Token::Raw,
+            slice: "@@",
+            span: 0..2,
+        }]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!closed_raw_span_at(&parser));
+
+        let custom = base.with_tokens(vec![
+            crate::parsing::ExtractedToken {
+                token: Token::Raw,
+                slice: "@@",
+                span: 0..2,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::Other,
+                slice: "x",
+                span: 2..3,
+            },
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!closed_raw_span_at(&parser));
+    }
 }

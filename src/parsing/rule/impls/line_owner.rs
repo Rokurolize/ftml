@@ -2895,3 +2895,102 @@ mod targeted_line_owner_batch4_tests {
         assert!(lost.control.is_none());
     }
 }
+
+#[cfg(test)]
+mod targeted_line_owner_batch5_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{Element, ListType};
+
+    #[test]
+    fn line_owner_batch5_literal_list_alignment_non_actionable() {
+        use crate::parsing::ExtractedToken;
+
+        fn tok<'a>(
+            token: Token,
+            slice: &'a str,
+            span: std::ops::Range<usize>,
+        ) -> ExtractedToken<'a> {
+            ExtractedToken { token, slice, span }
+        }
+
+        let source = "\u{5b}\u{5b}\u{5b}\u{5b}iftags -zzz]]=\u{5b}\u{5b}/iftags]]]]\nbody\n\u{5b}\u{5b}/=]]";
+        let base = crate::tokenize(source);
+        let custom = base.with_tokens(vec![
+            tok(Token::LeftBlock, "\u{5b}\u{5b}", 0..2),
+            tok(Token::LeftBlock, "\u{5b}\u{5b}", 2..4),
+            tok(Token::Identifier, "iftags", 4..10),
+            tok(Token::Whitespace, " ", 10..11),
+            tok(Token::Other, "-", 11..12),
+            tok(Token::Identifier, "zzz", 12..15),
+            tok(Token::RightBlock, "]]", 15..17),
+            tok(Token::Equals, "=", 17..18),
+            tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 18..21),
+            tok(Token::Identifier, "iftags", 21..27),
+            tok(Token::RightBlock, "]]", 27..29),
+            tok(Token::RightBlock, "]]", 29..31),
+            tok(Token::LineBreak, "\n", 31..32),
+            tok(Token::Identifier, "body", 32..36),
+            tok(Token::LineBreak, "\n", 36..37),
+            tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 37..40),
+            tok(Token::Equals, "=", 40..41),
+            tok(Token::RightBlock, "]]", 41..43),
+            tok(Token::InputEnd, "", 43..43),
+        ]);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let result = try_consume_literal_list_alignment(&mut parser, 1, ListType::Bullet);
+        assert!(matches!(result, Ok(None)));
+    }
+
+    #[test]
+    fn line_owner_batch5_absorb_lazy_lines_error() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("abc");
+        let mut parser = Parser::new_with_recursion_limit_and_user_info(
+            &tokenization,
+            &page_info,
+            &settings,
+            0,
+            &crate::render::SHARED_HANDLE,
+        );
+        parser.step().expect("identifier");
+        let mut body = Vec::new();
+        let mut errors = Vec::new();
+        absorb_post_close_lazy_lines(&mut parser, &mut body, &mut errors);
+        assert!(body.is_empty());
+    }
+
+    #[test]
+    fn line_owner_batch5_dissolve_numbered_list_candidates() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}ol]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ol]]\n",
+            "\u{5b}\u{5b}ol]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ol]]\nx",
+            "\u{5b}\u{5b}ol]]\n\u{5b}\u{5b}/ol]]\n",
+            "\u{5b}\u{5b}ol]]\n\u{5b}\u{5b}/ol]]\nx",
+            "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}/ul]]\n",
+            "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}/ul]]\nx",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::LeftBlock {
+                parser.step().expect("left block");
+            }
+            parser.set_wikidot_li_pairing_depth(1);
+            let _ = try_consume_lost_owner_block(
+                &mut parser,
+                LineOwner::List {
+                    depth: 1,
+                    ltype: ListType::Numbered,
+                },
+            );
+            let _ = Element::LineBreak;
+        }
+    }
+}

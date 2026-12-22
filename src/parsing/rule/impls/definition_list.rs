@@ -3685,3 +3685,188 @@ mod targeted_definition_batch4_more_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_definition_batch5_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::ExtractedToken;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{AttributeMap, Element, FloatAlignment, ImageElement, ImageSource};
+
+    fn tok<'a>(
+        token: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken { token, slice, span }
+    }
+
+    fn parse_wikidot(source: &str) {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(tree.elements.len() < 1000);
+    }
+
+    #[test]
+    fn definition_batch5_direct_helper_edges() {
+        assert!(!wikidot_scored_explicit_list_tail_follows(
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}ul]]\u{5b}\u{5b}/ul]]\u{5b}\u{5b}/ul]]",
+            0
+        ));
+        assert!(!wikidot_scored_explicit_list_tail_follows(
+            "\u{5b}\u{5b}ol]]\u{5b}\u{5b}/ol]]",
+            0
+        ));
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("\u{5b}\u{5b}/ul]]\n");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.set_wikidot_li_pairing_depth(1);
+        assert!(wikidot_explicit_li_first_line_suppresses_at(
+            &parser,
+            "\u{5b}\u{5b}/ul]]\n".len()
+        ));
+
+        let image = Element::Image(Box::new(ImageElement {
+            source: ImageSource::FirstAttachment { size: None },
+            link: None,
+            alignment: Some(FloatAlignment::parse("=").expect("center alignment")),
+            attributes: AttributeMap::new(),
+            target: None,
+        }));
+        let mut elements = vec![
+            Element::Text(cow!("a")),
+            image.clone(),
+            Element::Text(cow!("b")),
+        ];
+        trim_wikidot_spaces_around_aligned_images(&mut elements);
+        assert_eq!(elements.len(), 3);
+        let mut elements = vec![
+            Element::Text(cow!("a  ")),
+            image,
+            Element::Text(cow!("  b")),
+        ];
+        trim_wikidot_spaces_around_aligned_images(&mut elements);
+        assert_eq!(elements[0], Element::Text(cow!("a")));
+        assert_eq!(elements[2], Element::Text(cow!("b")));
+    }
+
+    #[test]
+    fn definition_batch5_parse_item_helpers() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(": k : v");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::Colon {
+            parser.step().expect("colon");
+        }
+        assert!(parse_item(&mut parser).is_ok());
+
+        let tokenization = crate::tokenize(": term");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::Colon {
+            parser.step().expect("colon");
+        }
+        assert!(parse_item(&mut parser).is_err());
+    }
+
+    #[test]
+    fn definition_batch5_bibliography_scan_position_mismatch() {
+        let source = ":a: x";
+        let base = crate::tokenize(source);
+        let custom = base.with_tokens(vec![
+            tok(Token::Colon, ":", 0..1),
+            tok(Token::Identifier, "a", 1..2),
+            tok(Token::Colon, ":", 2..3),
+            tok(Token::Whitespace, " x", 3..5),
+            tok(Token::InputEnd, "", 5..5),
+        ]);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert!(scan_wikidot_bibliography_item(&mut parser).is_err());
+    }
+
+    #[test]
+    fn definition_batch5_scored_anchor_and_void_sources() {
+        for source in [
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n~~~~",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n----",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n\n~~~~",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n\n----",
+            ": t : \u{5b}\u{5b}a_ href=\"https://example.com\"]]x\u{5b}\u{5b}/a]]\n~~~~",
+            ": t : \u{5b}\u{5b}a_ href=\"https://example.com\"]]x\u{5b}\u{5b}/a]]\n----",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n~~~~<",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n~~~~>",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n----\n----",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n~~~~\n----",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n----\n~~~~",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n+ h",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n+ h\n",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n+* ",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n+* \n",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n+* H\nnext",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n+ H\n\nnext",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n+ H\n+ H2\nnext",
+            ": t : \u{5b}\u{5b}a_]]x\n\u{5b}\u{5b}/a]]",
+            ": t : \u{5b}\u{5b}a_]]x\n\u{5b}\u{5b}/a]]\n",
+            ": t : \u{5b}\u{5b}a_]]\u{5b}\u{5b}/a]]\n> q",
+            ": t : \u{5b}\u{5b}a_]] \u{5b}\u{5b}/a]]\n> q",
+            ": t : \u{5b}\u{5b}a_]]\n> q",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/span]] tail",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/a]] tail",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n[!--c--] tail",
+            ": \u{5b}\u{5b}table]]\n: next : value",
+            ": \u{5b}\u{5b}table]]x",
+            ": \u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]\n",
+            ": \u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]] : tail",
+            ": \u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]\n: next : value",
+            ": t : \u{5b}\u{5b}span_]]x\n  \u{5b}\u{5b}=]]\n: next : y",
+            ": t : \u{5b}\u{5b}span_]]x\n\u{5b}\u{5b}=]]\n: next : y",
+            ": t : \u{5b}\u{5b}span_]]x\nline\n\u{5b}\u{5b}/span]]\n: next : y",
+            ": t : \u{5b}\u{5b}span_]]x\nline\n\u{5b}\u{5b}/span]]\nplain",
+            ": t : \u{5b}\u{5b}span_]]x\n\u{5b}\u{5b}ul_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\nnext",
+            ": t : \u{5b}\u{5b}span_]]x\n\u{5b}\u{5b}ul_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]",
+            ": t : \u{5b}\u{5b}span_]]x\n\u{5b}\u{5b}ul_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\nnext",
+            ": t : \u{5b}\u{5b}span_]]x\n\u{5b}\u{5b}ul_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/span]]",
+            ": t : \u{5b}\u{5b}span_]]x\nline\n\u{5b}\u{5b}ul_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/span]]",
+            ": t : \u{5b}\u{5b}span_]]x\n\u{5b}\u{5b}ul_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/span]]\nnext",
+            ": t : \u{5b}\u{5b}span_]]x\n\u{5b}\u{5b}ol_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ol]]\n\u{5b}\u{5b}/span]]",
+        ] {
+            parse_wikidot(source);
+        }
+    }
+
+    #[test]
+    fn definition_batch5_bibliography_value_none_and_same_pointer_sources() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "value \u{5b}\u{5b}/span]] [!--c--]",
+            "value \u{5b}\u{5b}/span]] [!--c--] tail",
+            "value \u{5b}\u{5b}/span]]\u{5b}\u{5b}/span]]",
+            "value \u{5b}\u{5b}/span]] @@@@",
+            "value \u{5b}\u{5b}/span]]",
+            "value \u{5b}\u{5b}/span]] ",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token == Token::InputStart {
+                parser.step().expect("content");
+            }
+            let mut errors = Vec::new();
+            let mut paragraph_safe = false;
+            let _ = collect_wikidot_bibliography_value(
+                &mut parser,
+                &mut errors,
+                &mut paragraph_safe,
+                false,
+            );
+        }
+    }
+}

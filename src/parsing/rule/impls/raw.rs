@@ -2902,4 +2902,68 @@ mod targeted_batch4_tests {
             Elements::None
         );
     }
+
+    #[test]
+    fn raw_batch5_generated_footnote_and_angle_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "@<>@";
+        let segments = [
+            InputSegment::generated(GeneratedInput {
+                source_range: 0..0,
+                id: SlotId::new(1),
+                kind: GeneratedKind::TagLinks,
+                occurrence: 0,
+            }),
+            InputSegment::text(0..4, TextOrigin::Authored),
+        ];
+        let delayed = tokenize_delayed_segments(source, &segments);
+        let custom = delayed.with_tokens(vec![
+            token(Token::GeneratedTagLinks, "", 0..0),
+            token(Token::LeftRaw, "@<", 0..2),
+            token(Token::Quote, ">", 2..3),
+            token(Token::Other, "@", 3..4),
+            token(Token::InputEnd, "", 4..4),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert!(parser.current_generated().is_some());
+        assert_eq!(
+            finish_wikidot_discarded_double_at_close(&mut parser, 0, 0, false)
+                .unwrap()
+                .item,
+            Elements::None
+        );
+
+        let custom =
+            crate::tokenize(" ").with_tokens(vec![token(Token::Whitespace, " ", 0..1)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!wikidot_footnote_claimable(&parser));
+
+        let source = "xx<<A>>@@";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            token(Token::Raw, "@@", 0..2),
+            token(Token::Other, "<<A", 2..5),
+            token(Token::Quote, ">>", 5..7),
+            token(Token::Raw, "@@", 7..9),
+            token(Token::InputEnd, "", 9..9),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert_eq!(
+            try_consume_fn(&mut parser).unwrap().item,
+            Elements::Multiple(vec![text!("@"), Element::Raw(cow!("<A>")), text!("@"),])
+        );
+
+        let source = "@@<>@";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            token(Token::Raw, "@@", 0..2),
+            token(Token::LeftRaw, "<>@", 2..5),
+            token(Token::InputEnd, "", 5..5),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert_eq!(
+            finish_double_at_raw(&mut parser, raw!("x")).unwrap().item,
+            Elements::Multiple(vec![raw!("x"), text!("@")])
+        );
+    }
 }

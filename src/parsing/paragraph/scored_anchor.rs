@@ -3740,3 +3740,73 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod coverage_batch5_scored_anchor_tests {
+    use super::*;
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn anchor_close() -> Element<'static> {
+        Element::Partial(PartialElement::InlineAnchorClose(cow!("\u{5b}\u{5b}/a]]")))
+    }
+
+    fn scored_open() -> Element<'static> {
+        let mut attrs = AttributeMap::new();
+        attrs.insert_raw(
+            cow!(crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE),
+            cow!(""),
+        );
+        Element::Partial(PartialElement::InlineAnchorOpen(attrs, None))
+    }
+
+    #[test]
+    fn note_collapse_keeps_following_block_element() {
+        let note = Element::Container(Container::new(
+            ContainerType::Note,
+            vec![scored_open(), text!("inner"), anchor_close()],
+            AttributeMap::new(),
+        ));
+        let table = Element::Table(crate::tree::Table {
+            table_type: crate::tree::TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        });
+        let mut elements = vec![note, table];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert!(
+            matches!(elements.first(), Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph)
+        );
+    }
+
+    #[test]
+    fn table_anchor_tail_fix_without_paragraph_outer_keeps_anchor() {
+        let table = Element::Table(crate::tree::Table {
+            table_type: crate::tree::TableType::Advanced,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        });
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
+            table,
+            Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
+            text!("x"),
+            Element::LineBreak,
+            Element::DefinitionList(Vec::new()),
+        ];
+        let open = elements.remove(0);
+        elements.insert(0, paragraph(vec![open]));
+        lower_wikidot_anchor_table_and_tail_fixes(&mut elements);
+        assert!(matches!(
+            elements.first(),
+            Some(Element::Container(c))
+                if matches!(c.elements(), [Element::Anchor { .. }])
+        ));
+    }
+}

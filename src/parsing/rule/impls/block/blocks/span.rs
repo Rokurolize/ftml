@@ -1065,8 +1065,20 @@ mod targeted_span_tests {
     use crate::data::PageInfo;
     use crate::delayed::{GeneratedInput, GeneratedKind, SlotId};
     use crate::layout::Layout;
-    use crate::parsing::Parser;
+    use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
 
     fn slot(range: std::ops::Range<usize>) -> GeneratedInput {
         GeneratedInput {
@@ -1375,5 +1387,158 @@ mod targeted_span_tests {
             let (_tree, _errors) =
                 crate::parse(&tokenization, &page_info, &settings).into();
         }
+    }
+
+    #[test]
+    fn empty_scored_span_elision_keeps_empty_line_chunks() {
+        let result = wikidot_literal_with_empty_scored_spans_elided(
+            "\n\u{5b}\u{5b}span_]]\u{5b}\u{5b}/span]]\nb",
+        )
+        .expect("elision result");
+        assert!(matches!(result, Elements::Multiple(_)));
+    }
+
+    #[test]
+    fn blank_body_span_in_footnote_handles_out_of_range_start() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "x";
+        let tokenization = crate::tokenize(source).with_tokens(vec![
+            token(Token::Other, "x", 5..5),
+            token(Token::InputEnd, "", 5..5),
+        ]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.set_footnote_flag(true);
+        assert!(!wikidot_blank_body_span_in_footnote(&parser));
+    }
+
+    #[test]
+    fn span_parse_custom_tokens_cover_comment_and_bracket_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source =
+            "\u{5b}\u{5b}span ]][!--ftml-residual-bracket--]]x\u{5b}\u{5b}/span]]";
+        let tokenization = crate::tokenize(source);
+        let mut tokens = tokenization.tokens().to_vec();
+        for token in &mut tokens {
+            if token.token == Token::RightBracket && token.span.start == 37 {
+                token.token = Token::Identifier;
+            }
+        }
+        let custom = tokenization.with_tokens(tokens);
+        let (_tree, _errors) = crate::parse(&custom, &page_info, &settings).into();
+
+        let source = "\u{5b}\u{5b}span ]]]x\u{5b}\u{5b}/span]]";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            token(Token::InputStart, "", 0..0),
+            token(Token::LeftBlock, "\u{5b}\u{5b}", 0..2),
+            token(Token::Identifier, "span", 2..6),
+            token(Token::Whitespace, " ", 6..7),
+            token(Token::RightBlock, "]]", 7..9),
+            token(Token::RightBracket, "]", 9..10),
+            token(Token::Identifier, "x", 10..11),
+            token(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 11..14),
+            token(Token::Identifier, "span", 14..18),
+            token(Token::RightBlock, "]]", 18..20),
+            token(Token::InputEnd, "", 20..20),
+        ]);
+        let (_tree, _errors) = crate::parse(&custom, &page_info, &settings).into();
+    }
+
+    #[test]
+    fn span_parse_blank_line_and_scored_span_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n\u{5b}\u{5b}span_]]* a\n\u{5b}\u{5b}/span]]\n\n* b\u{5b}\u{5b}/a]]",
+            "* \u{5b}\u{5b}span_]]\u{5b}\u{5b}p]]x\u{5b}\u{5b}/p]]\u{5b}\u{5b}/span]]\n> quote",
+            "* \u{5b}\u{5b}span_]]\u{5b}\u{5b}p]]\rx\r\u{5b}\u{5b}/p]]\u{5b}\u{5b}/span]]\n> quote",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+        }
+
+        let source = "\u{5b}\u{5b}span_]] \n\nx\u{5b}\u{5b}/span]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 9 {
+            parser.step().expect("advance to whitespace");
+        }
+        let _ = parse_fn(&mut parser, "span", 0, false, true, false);
+    }
+
+    #[test]
+    fn span_close_scanners_cover_iftags_comments_and_step_errors() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}iftags +missing]]x\u{5b}\u{5b}/iftags]]\u{5b}\u{5b}/span]]",
+            "[!-- c --]\u{5b}\u{5b}/span]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token == Token::InputStart {
+                parser.step().expect("advance past input start");
+            }
+            assert!(wikidot_span_has_sufficient_closers(&parser, 1));
+            wikidot_mark_scored_span_close(&parser);
+            let _ = has_wikidot_composite_span_close_on_line(&parser);
+        }
+
+        let source = "x";
+        let custom =
+            crate::tokenize(source).with_tokens(vec![token(Token::Other, "x", 0..1)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!wikidot_span_has_sufficient_closers(&parser, 2));
+        wikidot_mark_scored_span_close(&parser);
+        assert!(!has_wikidot_composite_span_close_on_line(&parser));
+    }
+
+    #[test]
+    fn scored_span_size_line_parser_handles_body_and_size_errors() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let attributes = crate::tree::AttributeMap::new();
+        let head_source = Cow::Borrowed("\u{5b}\u{5b}span_]]");
+        let nested = format!(
+            "{}x{}",
+            "\u{5b}\u{5b}span]]".repeat(120),
+            "\u{5b}\u{5b}/span]]".repeat(120)
+        );
+        for source in [
+            format!("\u{5b}\u{5b}span_]]\n{nested}\n\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}size 1em]]x\u{5b}\u{5b}/size]]\nnext"),
+            format!("\u{5b}\u{5b}span_]]\n* a\n\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}size 1em]]x\u{5b}\u{5b}/size]]\n{nested}"),
+            "\u{5b}\u{5b}span_]]\n* a\n\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}size 1em]]x\u{5b}\u{5b}/size]]\n\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]".to_owned(),
+        ] {
+            let close_start = source.find("\u{5b}\u{5b}/span]]").expect("span closer");
+            let body_start = source.find("\u{5b}\u{5b}span_]]").expect("span opener") + 9;
+            let tokenization = crate::tokenize(&source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < body_start {
+                parser.step().expect("advance to body");
+            }
+            let _ = parse_wikidot_scored_span_ends_list_into_size_line(
+                &mut parser,
+                attributes.clone(),
+                head_source.clone(),
+                close_start,
+            );
+        }
+
+        let source = "\u{5b}\u{5b}span_]]\nX\n\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}size 1em]]x\u{5b}\u{5b}/size]]\nnext";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            token(Token::LineBreak, "\n", 9..10),
+            token(Token::DiscardedControl, "", 10..10),
+            token(Token::Identifier, "X", 10..11),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let result = parse_wikidot_scored_span_ends_list_into_size_line(
+            &mut parser,
+            attributes,
+            head_source,
+            100,
+        );
+        assert!(result.is_none());
     }
 }

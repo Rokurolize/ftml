@@ -1883,4 +1883,30 @@ mod coverage_tests {
             });
         }
     }
+
+    #[test]
+    fn crossed_list_tail_heading_and_break_only_guards() {
+        with_parser_mut(
+            "\n\n+ h\n\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\ny",
+            |parser| {
+                assert!(
+                    consume_wikidot_post_table_crossed_explicit_list_tail(
+                        parser, false, false
+                    )
+                    .is_none()
+                );
+            },
+        );
+        with_parser_mut(
+            "\n\n\\\n\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\ny",
+            |parser| {
+                assert!(
+                    consume_wikidot_post_table_crossed_explicit_list_tail(
+                        parser, false, false
+                    )
+                    .is_none()
+                );
+            },
+        );
+    }
 }

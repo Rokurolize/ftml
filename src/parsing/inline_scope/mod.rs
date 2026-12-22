@@ -18371,3 +18371,460 @@ mod targeted_inline_scope_residual_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod coverage_batch5_inline_scope_tests {
+    use super::*;
+    use crate::tree::HeadingLevel;
+
+    fn text(value: &'static str) -> Element<'static> {
+        Element::Text(Cow::Borrowed(value))
+    }
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn span_wrapper(attributes: AttributeMap<'static>) -> ScopeWrapper<'static> {
+        ScopeWrapper::Container {
+            ctype: ContainerType::Span,
+            attributes,
+        }
+    }
+
+    fn root_state() -> RootSequenceState<'static> {
+        RootSequenceState {
+            output: Vec::new(),
+            paragraph_group: None,
+            previous_scored_close: false,
+            bare_scored_span_close_after_list: false,
+            trim_break_after_scored_anchor_div: false,
+            previous_heading_collapsible_tail: false,
+            previous_was_aligned_image: false,
+            pending: Vec::new(),
+            list_close_tail: None,
+            understrike_list_close_tail: None,
+            label_list_close_tail: None,
+            scope_closed_in_last_list: false,
+            stopped_tail_blank: false,
+            span_blank_armed: false,
+            has_footnotes: false,
+        }
+    }
+
+    fn empty_evidence() -> PendingFlushEvidence {
+        PendingFlushEvidence {
+            pending_had_content: false,
+            pending_has_no_scope_close: false,
+            pending_trailing_blank: false,
+            post_list_position: false,
+            tail_scope_open: false,
+            loose_split_paragraph: false,
+            flushed: false,
+        }
+    }
+
+    fn frame(head: usize, children: Vec<Element<'static>>) -> WikidotFrameBuild<'static> {
+        WikidotFrameBuild {
+            head,
+            attributes: AttributeMap::new(),
+            children,
+            scored_div: false,
+            link: None,
+            note_head: None,
+            outer_close_eof: false,
+        }
+    }
+
+    fn span_sequence() -> Vec<Element<'static>> {
+        vec![
+            Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                cow!(""),
+                false,
+            )),
+            text("a"),
+            text(" "),
+            Element::Partial(PartialElement::InlineSpanClose(cow!(""))),
+        ]
+    }
+
+    #[test]
+    fn root_paragraph_bibliography_kills_pending_scored_anchor() {
+        let mut state = root_state();
+        state.output.push(Element::FootnoteBlock {
+            title: None,
+            hide: false,
+            wikidot_wrappers: Vec::new(),
+            wikidot_inline_suffix: false,
+            wikidot_inline_prefix: false,
+            wikidot_tail_attached: false,
+        });
+        let citation = Element::BibliographyBlock {
+            index: 0,
+            title: None,
+            hide: false,
+        };
+        let mut container = Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Partial(PartialElement::InlineSpanClose(cow!("")))],
+            AttributeMap::new(),
+        );
+        let valid = BTreeSet::from([0]);
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        active.push(
+            ScopeKind::Anchor,
+            ScopeWrapper::Anchor {
+                attributes: AttributeMap::new(),
+                target: None,
+            },
+            false,
+        );
+        let anchor = active.active_tail.unwrap();
+        active.scopes[anchor].lifecycle.state = ScopeMaterialization::Pending;
+        active.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), true);
+        active.close_pairs.insert(0, 0);
+        let mut trim_next_break = false;
+        lower_root_paragraph_element(
+            &mut state,
+            &mut container,
+            Some(&citation),
+            &empty_evidence(),
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+        );
+        assert!(!active.has_anchor_scope());
+    }
+
+    #[test]
+    fn root_paragraph_restores_aligned_image_id_span_group() {
+        let mut state = root_state();
+        state.previous_was_aligned_image = true;
+        let mut id_attributes = AttributeMap::new();
+        id_attributes.insert("id", cow!("target"));
+        let mut active = ActiveScopes::default();
+        active.push(ScopeKind::Span, span_wrapper(id_attributes), false);
+        active.push(
+            ScopeKind::Anchor,
+            ScopeWrapper::Anchor {
+                attributes: AttributeMap::new(),
+                target: None,
+            },
+            false,
+        );
+        let anchor = active.active_tail.unwrap();
+        active.scopes[anchor].lifecycle.state = ScopeMaterialization::Pending;
+        let mut container = Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Partial(PartialElement::InlineSpanClose(cow!("")))],
+            AttributeMap::new(),
+        );
+        let valid = BTreeSet::from([0]);
+        let mut ordinal = 0;
+        let mut trim_next_break = false;
+        lower_root_paragraph_element(
+            &mut state,
+            &mut container,
+            None,
+            &empty_evidence(),
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+        );
+        let group = state.paragraph_group.as_ref().unwrap();
+        assert!(matches!(
+            group.elements.as_slice(),
+            [Element::Container(container)]
+                if container.ctype() == ContainerType::Span
+                    && container.attributes().get().get("id").is_some()
+        ));
+    }
+
+    #[test]
+    fn root_block_anchor_list_blockquote_unwraps_paragraph() {
+        let mut state = root_state();
+        state.output.push(Element::DefinitionList(Vec::new()));
+        let element = Element::Container(Container::new(
+            ContainerType::Blockquote,
+            vec![
+                Element::Anchor {
+                    target: None,
+                    attributes: AttributeMap::new(),
+                    elements: Vec::new(),
+                },
+                paragraph(vec![text("p")]),
+            ],
+            AttributeMap::new(),
+        ));
+        let valid = BTreeSet::new();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        active.push(
+            ScopeKind::Anchor,
+            ScopeWrapper::Anchor {
+                attributes: AttributeMap::new(),
+                target: None,
+            },
+            true,
+        );
+        let anchor = active.active_tail.unwrap();
+        active.scopes[anchor].lifecycle.state = ScopeMaterialization::Materialized;
+        let mut trim_next_break = false;
+        lower_root_block_element(
+            &mut state,
+            element,
+            None,
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+        );
+        assert!(matches!(
+            state.output.last(),
+            Some(Element::Container(container))
+                if container.ctype() == ContainerType::Paragraph
+        ));
+    }
+
+    #[test]
+    fn root_sequence_pending_anchor_close_after_footnote() {
+        let mut elements = vec![
+            Element::Anchor {
+                target: None,
+                attributes: AttributeMap::new(),
+                elements: Vec::new(),
+            },
+            Element::FootnoteBlock {
+                title: None,
+                hide: false,
+                wikidot_wrappers: Vec::new(),
+                wikidot_inline_suffix: false,
+                wikidot_inline_prefix: false,
+                wikidot_tail_attached: false,
+            },
+            Element::Partial(PartialElement::InlineAnchorClose(cow!(""))),
+            Element::HorizontalRule,
+        ];
+        let valid = BTreeSet::new();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        let mut trim_next_break = false;
+        lower_root_sequence(
+            &mut elements,
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+        );
+        assert!(elements.contains(&Element::HorizontalRule));
+    }
+
+    #[test]
+    fn self_contained_scope_hoists_trailing_space_at_end() {
+        let mut state = SequenceLoweringState::new(0, false);
+        let mut source = Vec::<Element<'static>>::new().into_iter().peekable();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes {
+            hoist_trailing_space_at_end: true,
+            ..Default::default()
+        };
+        let mut trim_next_break = false;
+        let color = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: span_sequence(),
+            attributes: AttributeMap::new(),
+        };
+        lower_self_contained_inline_scope_element(
+            &mut state,
+            &mut source,
+            color,
+            &BTreeSet::from([0, 1]),
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+            false,
+            false,
+        );
+        assert!(active.hoisted_trailing_space_out);
+    }
+
+    #[test]
+    fn align_under_scored_anchor_without_anchor_tail_is_kept() {
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Align(Alignment::Left),
+            vec![text("x")],
+            AttributeMap::new(),
+        ))];
+        let valid = BTreeSet::new();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        active.push(
+            ScopeKind::Anchor,
+            ScopeWrapper::Anchor {
+                attributes: AttributeMap::new(),
+                target: None,
+            },
+            true,
+        );
+        let anchor = active.active_tail.unwrap();
+        active.scopes[anchor].lifecycle.state = ScopeMaterialization::Pending;
+        let mut trim_next_break = false;
+        lower_sequence(
+            &mut elements,
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+            LowerSeqFlags {
+                root_structural_boundary: false,
+                segment: true,
+                bare_root: false,
+                after_collapsible: false,
+                after_table: false,
+                after_blockquote: false,
+            },
+        );
+        assert!(!elements.is_empty());
+    }
+
+    #[test]
+    fn block_pushed_inline_already_present_skips_retract() {
+        let mut state = SequenceLoweringState::new(0, false);
+        let mut source = Vec::<Element<'static>>::new().into_iter().peekable();
+        let valid = BTreeSet::new();
+        let mut ordinal = 0;
+        let mut active = ActiveScopes::default();
+        active.istack_push_inline(InlineTag::Span, span_wrapper(AttributeMap::new()));
+        let mut trim_next_break = false;
+        lower_block_or_container_in_sequence(
+            &mut state,
+            &mut source,
+            Element::Container(Container::new(
+                ContainerType::Span,
+                vec![text("x")],
+                AttributeMap::new(),
+            )),
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+            false,
+            false,
+            true,
+        );
+        assert!(!state.output.is_empty());
+    }
+
+    #[test]
+    fn block_child_hoists_trailing_space_without_follower() {
+        let mut state = SequenceLoweringState::new(0, false);
+        let mut source = Vec::<Element<'static>>::new().into_iter().peekable();
+        let valid = BTreeSet::from([0, 1]);
+        let mut ordinal = 0;
+        let mut active = ActiveScopes {
+            hoist_trailing_space_at_end: true,
+            ..Default::default()
+        };
+        let mut trim_next_break = false;
+        lower_block_or_container_in_sequence(
+            &mut state,
+            &mut source,
+            Element::Container(Container::new(
+                ContainerType::Span,
+                span_sequence(),
+                AttributeMap::new(),
+            )),
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            &mut None,
+            false,
+            false,
+            true,
+        );
+        assert!(active.hoisted_trailing_space_out);
+    }
+
+    #[test]
+    fn tabview_frame_wrapper_skips_entry_mismatch() {
+        let mut active = ActiveScopes::default();
+        active.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), false);
+        active.frame_entry = Some(Vec::new());
+        assert!(tabview_frame_wrapper(&active).is_none());
+    }
+
+    #[test]
+    fn push_tabview_note_closer_not_at_top_keeps_stack() {
+        let mut assembly = WikidotFrameAssembly::new(true, false);
+        assembly.stack.push(frame(1, Vec::new()));
+        assembly.stack.push(frame(2, Vec::new()));
+        assembly.note_opens.insert(1);
+        let mut items = vec![TabViewItem::Content(vec![Element::Partial(
+            PartialElement::WikidotBlockClose(WikidotBlockCloseKind::Note { head: 1 }),
+        )])];
+        assembly.push_tabview(&mut items);
+        assert_eq!(assembly.stack.len(), 2);
+    }
+
+    #[test]
+    fn heading_barrier_clears_empty_span_inside_anchor_label() {
+        let mut active = ActiveScopes::default();
+        let label = Element::Container(Container::new(
+            ContainerType::HeadingLabel,
+            vec![
+                Element::Partial(PartialElement::InlineSpanClose(cow!(""))),
+                Element::Anchor {
+                    target: None,
+                    attributes: AttributeMap::new(),
+                    elements: vec![Element::Container(Container::new(
+                        ContainerType::Span,
+                        Vec::new(),
+                        AttributeMap::new(),
+                    ))],
+                },
+            ],
+            AttributeMap::new(),
+        ));
+        let mut container = Container::new(
+            ContainerType::Header(Heading {
+                level: HeadingLevel::One,
+                has_toc: false,
+            }),
+            vec![label],
+            AttributeMap::new(),
+        );
+        let valid = BTreeSet::from([0]);
+        let mut ordinal = 0;
+        let mut trim_next_break = false;
+        lower_wikidot_heading_barrier(
+            &mut container,
+            &valid,
+            &mut ordinal,
+            &mut active,
+            &mut trim_next_break,
+            false,
+            &mut None,
+        );
+        assert!(matches!(
+            container.elements(),
+            [Element::Anchor { elements, .. }] if elements.is_empty()
+        ));
+    }
+}

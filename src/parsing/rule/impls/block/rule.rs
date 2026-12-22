@@ -1809,6 +1809,37 @@ mod targeted_block_rule_residual_tests {
     }
 
     #[test]
+    fn residual_batch5_scored_span_and_skip_shapes() {
+        let page_info = PageInfo::dummy();
+        let wikidot = settings(Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}span_]]]X\u{5b}\u{5b}/span]]",
+            "\u{5b}\u{5b}span_]]]\n* item\n\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}size 10px]]x\u{5b}\u{5b}/size]]\n",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+            parser.step().expect("left block token");
+            let parsed = parse_wikidot_scored_span_residual(&mut parser);
+            assert!(parsed.is_ok(), "{source:?}: {parsed:?}");
+        }
+        for source in ["\u{5b}\u{5b}social]]]x", "\u{5b}\u{5b}gallery]]]"] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+            parser.step().expect("left block token");
+            let parsed = RULE_BLOCK.try_consume(&mut parser);
+            assert!(parsed.is_ok(), "{source:?}: {parsed:?}");
+        }
+        let tokenization = crate::tokenize("\n\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+        parser.step().expect("line break token");
+        parser.enter_wikidot_span_body(false);
+        parser.push_body_end_boundary(&["li"], false);
+        parser.enter_exhibited_body();
+        let parsed = RULE_BLOCK_SKIP_NEWLINE.try_consume(&mut parser);
+        assert!(parsed.is_ok());
+    }
+
+    #[test]
     fn failure_memoization_returns_cached_recursion_depth_error() {
         let page_info = PageInfo::dummy();
         let native = settings(Layout::Wikijump);

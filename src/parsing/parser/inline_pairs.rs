@@ -1668,7 +1668,7 @@ mod tests {
 
     #[test]
     fn bold_does_not_pair_across_ul_head() {
-        let source = "**[[ul]]\n[[li]]\nx\n[[/li]]\n[[/ul]]**";
+        let source = "**** \u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]\nx\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]**";
         let tokenization = crate::tokenize(source);
         let pairs = block_pairs::compute_wikidot_block_pairs(
             tokenization.tokens(),
@@ -1682,6 +1682,7 @@ mod tests {
             .map(|(&byte, role)| (byte, role.clone()))
             .collect();
         roles.sort_unstable_by_key(|(byte, _)| *byte);
+        assert!(!roles.is_empty());
         assert!(
             roles.iter().all(|(_, role)| !matches!(
                 role,
@@ -1898,6 +1899,94 @@ mod tests {
         let markers = compute_wikidot_inline_markers(tokenization.tokens(), &pairs);
         assert!(markers.role_at_byte(1).is_none());
         assert!(markers.role_at_byte(3).is_none());
+    }
+
+    #[test]
+    fn classify_block_unknown_and_rule_backed_names_cover_false_branch() {
+        let pairs = block_pairs::WikidotBlockPairs::default();
+        let tokens = [
+            marker_token(Token::LeftBlock, "\u{5b}\u{5b}", 0),
+            marker_token(Token::Identifier, "unknown", 2),
+            marker_token(Token::RightBlock, "]]", 9),
+        ];
+        assert!(matches!(
+            classify_block(&tokens, 0, &pairs),
+            TokenClass::Inert
+        ));
+
+        let tokens = [
+            marker_token(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 0),
+            marker_token(Token::Identifier, "unknown", 3),
+            marker_token(Token::RightBlock, "]]", 10),
+        ];
+        assert!(matches!(
+            classify_block(&tokens, 0, &pairs),
+            TokenClass::Inert
+        ));
+
+        let tokens = [
+            marker_token(Token::LeftBlock, "\u{5b}\u{5b}", 0),
+            marker_token(Token::Identifier, "ul", 2),
+            marker_token(Token::RightBlock, "]]", 4),
+        ];
+        assert!(matches!(
+            classify_block(&tokens, 0, &pairs),
+            TokenClass::Barrier(_)
+        ));
+
+        let tokens = [
+            marker_token(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 0),
+            marker_token(Token::Identifier, "li", 3),
+            marker_token(Token::RightBlock, "]]", 5),
+        ];
+        assert!(matches!(
+            classify_block(&tokens, 0, &pairs),
+            TokenClass::Barrier(_)
+        ));
+    }
+
+    #[test]
+    fn removed_bold_footnote_role_skip_and_no_partner_guard() {
+        let tokens = [
+            marker_token(Token::Italics, "//", 0),
+            marker_token(Token::Bold, "**", 2),
+            marker_token(Token::Bold, "**", 4),
+            marker_token(Token::LeftBlock, "\u{5b}\u{5b}", 6),
+            marker_token(Token::Identifier, "footnote", 8),
+        ];
+        let pairs = block_pairs::WikidotBlockPairs::default();
+        let opaque = [false; 5];
+        let representatives = [false; 5];
+        let mut markers = WikidotInlineMarkers::default();
+        scan_chunk(
+            &tokens,
+            0..3,
+            false,
+            false,
+            false,
+            &mut markers,
+            &pairs,
+            &opaque,
+            &representatives,
+        );
+        assert!(markers.role_at_byte(0).is_some());
+        assert!(markers.role_at_byte(2).is_none());
+        assert!(markers.role_at_byte(4).is_none());
+
+        let tokens = [marker_token(Token::Bold, "**", 0)];
+        let scan = ChunkScan {
+            tokens: &tokens,
+            range: 0..1,
+            removed: vec![false],
+            delegated: vec![false],
+            pairs: Vec::new(),
+        };
+        assert!(!removed_bold_kept_for_footnote_rule(
+            &tokens,
+            &(0..1),
+            &scan,
+            0
+        ));
     }
 
     #[test]

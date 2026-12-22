@@ -823,4 +823,44 @@ mod targeted_batch4_tests {
         elements.push(text!(" "));
         assert!(wikidot_shed_close(&elements).is_some());
     }
+
+    #[test]
+    fn monospace_batch5_shed_prefix_suffix_and_seam_spaces() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "{{ \u{5b}\u{5b}\u{5b}https://example.com label]]] ``!}}tail`` }}";
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        let errors = format!("{errors:?}");
+        assert!(!errors.contains("panicked"), "{errors}");
+        assert!(html.contains("example.com"), "{html}");
+        assert!(html.contains("tail"), "{html}");
+        assert!(!html.contains("!}}tail"), "{html}");
+
+        let tok =
+            |token, slice, span| crate::parsing::ExtractedToken { token, slice, span };
+        let source = "{{\u{0001} }}";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            tok(Token::LeftMonospace, "{{", 0..2),
+            tok(Token::DiscardedControl, "\u{0001}", 2..3),
+            tok(Token::Whitespace, " ", 3..4),
+            tok(Token::RightMonospace, "}}", 4..6),
+            tok(Token::InputEnd, "", 6..6),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let _ = try_consume_fn(&mut parser);
+
+        let source = "{{x \u{0001}}}";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            tok(Token::LeftMonospace, "{{", 0..2),
+            tok(Token::Other, "x", 2..3),
+            tok(Token::Whitespace, " ", 3..4),
+            tok(Token::DiscardedControl, "\u{0001}", 4..5),
+            tok(Token::RightMonospace, "}}", 5..7),
+            tok(Token::InputEnd, "", 7..7),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let _ = try_consume_fn(&mut parser);
+    }
 }

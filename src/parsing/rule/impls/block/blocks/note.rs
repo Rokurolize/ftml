@@ -1848,3 +1848,76 @@ mod targeted_batch4_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_batch5_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{AttributeMap, Element, ListItem, ListType};
+
+    fn explicit_list_body() -> Vec<Element<'static>> {
+        vec![Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: Vec::new(),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }]
+    }
+
+    #[test]
+    fn note_crossed_tail_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let body = explicit_list_body();
+        for (source, expected_some) in [
+            (
+                "\n\nx\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\u{5b}\u{5b}/note]]",
+                true,
+            ),
+            (
+                "\n\nx\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}code]]\u{5b}\u{5b}/ul]]\u{5b}\u{5b}/note]]\u{5b}\u{5b}/code]]",
+                false,
+            ),
+            (
+                "\n\nx\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/note]]",
+                true,
+            ),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::ParagraphBreak
+                && parser.current().token != Token::InputEnd
+            {
+                parser.step().unwrap();
+            }
+            let result = try_consume_wikidot_crossed_li_body_tail(
+                &mut parser,
+                "note",
+                "\u{5b}\u{5b}/note]]",
+                &body,
+            )
+            .unwrap();
+            assert_eq!(result.is_some(), expected_some, "{source:?}");
+        }
+        for source in [
+            "\u{5b}\u{5b}note]]\n\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li_]]\n\u{5b}\u{5b}note]]x\u{5b}\u{5b}/note]]\n \u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/note]]",
+            "\u{5b}\u{5b}note]]\n\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li_]]\n\u{5b}\u{5b}note]]x\u{5b}\u{5b}/note]]\n\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/note]]",
+            "\u{5b}\u{5b}note]]\n\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li_]]\n\u{5b}\u{5b}note]]x\u{5b}\u{5b}/note]]\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\u{5b}\u{5b}/note]]",
+            "\u{5b}\u{5b}note]]\n\u{5b}\u{5b}ol]]\n\u{5b}\u{5b}li_]]\n\u{5b}\u{5b}note]]x\u{5b}\u{5b}/note]]\n\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ol]]\u{5b}\u{5b}/note]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = HtmlRender.render(&tree, &page_info, &settings);
+        }
+    }
+}

@@ -8476,3 +8476,130 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod coverage_batch5_inline_format_tests {
+    use super::*;
+    use crate::tree::{Element, PartialElement, Table, TableType};
+    use std::borrow::Cow;
+
+    fn text(value: &'static str) -> Element<'static> {
+        Element::Text(Cow::Borrowed(value))
+    }
+
+    fn strike(children: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Strikethrough,
+            children,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn italics(children: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Italics,
+            children,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn bare_table(table_type: TableType) -> Element<'static> {
+        Element::Table(Table {
+            table_type,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn normalize_sequence_children_sees_advanced_table() {
+        let mut elements = vec![bare_table(TableType::Advanced)];
+        normalize_sequence_children(&mut elements);
+        assert_eq!(elements.len(), 1);
+    }
+
+    #[test]
+    fn fifo_triples_cover_outer_inner_and_empty_between_closes() {
+        let inner = strike(vec![
+            text("x"),
+            text("__"),
+            text("z"),
+            text("**"),
+            text("tail"),
+        ]);
+        let mut elements = vec![text("__"), text("pre"), text("**"), text("mid"), inner];
+        assert!(repair_fifo_triples_pass(&mut elements));
+
+        let against_inner = strike(vec![text("x"), text("**"), text("__"), text("tail")]);
+        let mut elements = vec![
+            text("**"),
+            text("pre"),
+            text("__"),
+            text("mid"),
+            against_inner,
+        ];
+        assert!(repair_fifo_triples_pass(&mut elements));
+
+        let against_middle =
+            italics(vec![text("x"), text("__"), text("--"), text("tail")]);
+        let mut elements = vec![
+            text("__"),
+            text("pre"),
+            text("--"),
+            text("mid"),
+            against_middle,
+        ];
+        assert!(repair_fifo_triples_pass(&mut elements));
+    }
+
+    #[test]
+    fn strike_split_close_skips_short_linebreak_dash_run() {
+        assert!(
+            strike_split_close(&[Element::LineBreak, text("\n--x")], false).is_none()
+        );
+    }
+
+    #[test]
+    fn pair_crossing_dash_runs_tracks_text_placeholder() {
+        let mut elements = vec![text("--a"), text("b--")];
+        assert!(pair_crossing_dash_runs(&mut elements, &[1]));
+    }
+
+    #[test]
+    fn foster_pair_with_non_text_opener_reverts_literal() {
+        let mut head = vec![Element::Container(Container::new(
+            ContainerType::Bold,
+            vec![Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                cow!(""),
+                false,
+            ))],
+            AttributeMap::new(),
+        ))];
+        let mut tail = vec![text("y"), text("**")];
+        let mut segments = [head.as_mut(), tail.as_mut()];
+        assert!(repair_literal_marker_pairs_segments_with_foster(
+            &mut segments,
+            false,
+            1,
+            0,
+        ));
+    }
+
+    #[test]
+    fn pair_color_markers_waits_out_nested_color_events() {
+        let projection = [
+            ProjItem::ColorEdgeOpen,
+            ProjItem::ColorEventOpen,
+            ProjItem::ColorEventClose,
+            ProjItem::ColorEdgeClose,
+        ];
+        let mut roles: Vec<Option<PairRole<'static>>> =
+            (0..projection.len()).map(|_| None).collect();
+        assert!(!pair_color_markers(
+            &projection,
+            &mut roles,
+            PairSegmentCtx::default(),
+        ));
+    }
+}

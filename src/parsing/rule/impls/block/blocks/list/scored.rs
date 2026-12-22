@@ -1688,4 +1688,12 @@ mod scored_deflist_tests {
         );
         assert!(matches!(items[0], ListItem::SubList { .. }));
     }
+
+    #[test]
+    fn scored_blank_line_helpers_return_false_for_trimmed_empty_lines() {
+        assert!(!wikidot_after_scored_close_has_blank_line_prose("\n\n\r"));
+        assert!(!wikidot_after_scored_close_has_footnote_blank_content(
+            "\n\n\r"
+        ));
+    }
 }

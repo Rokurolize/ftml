@@ -4925,4 +4925,549 @@ mod targeted_div_tests {
             let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
         }
     }
+
+    #[test]
+    fn scored_div_normalization_and_comment_helpers_cover_edges() {
+        let mut elements = vec![
+            container(ContainerType::Blockquote, vec![]),
+            container(
+                ContainerType::Paragraph,
+                vec![
+                    Element::Text(Cow::Borrowed("a")),
+                    Element::Text(Cow::Borrowed("b")),
+                ],
+            ),
+        ];
+        unwrap_wikidot_scored_div_paragraph_after_blockquote(&mut elements);
+        assert_eq!(elements.len(), 3);
+        assert!(matches!(
+            &elements[1],
+            Element::Text(text) if text == "a"
+        ));
+
+        let source = "  [!-- c --] \n|| a ||";
+        let (tokenization, page_info, settings) = parser_for(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftComment {
+            parser.step().expect("comment token");
+        }
+        skip_wikidot_scored_div_leading_comments(&mut parser);
+
+        let source = "[!--\n\u{5b}\u{5b}/div]]\n--]";
+        let (tokenization, page_info, settings) = parser_for(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftComment {
+            parser.step().expect("comment token");
+        }
+        parser.set_discarding_hidden_body(true);
+        parser.push_hidden_body_boundary(&["div"], true);
+        skip_wikidot_scored_div_leading_comments(&mut parser);
+        parser.pop_hidden_body_boundary();
+        parser.set_discarding_hidden_body(false);
+
+        let source = "  [!-- c --] \n|| a ||";
+        let (tokenization, page_info, settings) = parser_for(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(
+            scan_wikidot_div_paired_scored_alias_head(
+                &parser,
+                BlockBodyStart::NextPhysicalLine,
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn finalize_div_output_covers_fused_pipe_deflist_and_sentinel_tails() {
+        let source = "\u{5b}\u{5b}div_]]\n||a||\n\u{5b}\u{5b}/div]]]";
+        let (tokenization, page_info, settings) = parser_for(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::InputEnd {
+            parser.step().expect("advance to input end");
+        }
+        let table = Element::Table(Table {
+            table_type: TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        });
+        let result = finalize_wikidot_div_output(
+            &mut parser,
+            0,
+            source.find("||a||").expect("pipe row"),
+            source.find("\u{5b}\u{5b}/div]]]").expect("closer"),
+            true,
+            AttributeMap::new(),
+            vec![table],
+            None,
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("fused pipe finalize");
+        assert!(matches!(
+            result.item,
+            Elements::Multiple(ref items)
+                if items.iter().any(|element| matches!(element, Element::Text(text) if text == "]"))
+        ));
+
+        let source = ": a : b\\\n\u{5b}\u{5b}div]]\nx\n\u{5b}\u{5b}/div]]\n";
+        let (tokenization, page_info, settings) = parser_for(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::InputEnd {
+            parser.step().expect("advance to input end");
+        }
+        let result = finalize_wikidot_div_output(
+            &mut parser,
+            source.find("\u{5b}\u{5b}div]]").expect("opener"),
+            source.find('x').expect("body"),
+            source.find("\u{5b}\u{5b}/div]]").expect("closer"),
+            false,
+            AttributeMap::new(),
+            vec![Element::Text(Cow::Borrowed("x"))],
+            None,
+            vec![Element::Text(Cow::Borrowed("tail"))],
+            Vec::new(),
+        )
+        .expect("deflist finalize");
+        assert!(!result.paragraph_safe);
+        assert!(matches!(
+            result.item,
+            Elements::Multiple(ref items)
+                if matches!(
+                    items.as_slice(),
+                    [Element::Text(a), Element::Text(b)] if a == "x" && b == "tail"
+                )
+        ));
+
+        let source = "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}/div]]][!--ftml-crossed-ol-tail--]";
+        let (tokenization, page_info, settings) = parser_for(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftComment {
+            parser.step().expect("advance to sentinel");
+        }
+        let result = finalize_wikidot_div_output(
+            &mut parser,
+            source.find("\u{5b}\u{5b}div]]").expect("opener"),
+            8,
+            source.find("\u{5b}\u{5b}/div]]]").expect("closer"),
+            false,
+            AttributeMap::new(),
+            vec![Element::Text(Cow::Borrowed("x"))],
+            Some(vec![Element::Text(Cow::Borrowed("h"))]),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("ol tail sentinel finalize");
+        assert!(matches!(
+            result.item,
+            Elements::Multiple(ref items)
+                if items.iter().any(|element| matches!(element, Element::Text(text) if text == "h"))
+                    && items.iter().any(|element| matches!(element, Element::Text(text) if text == "]"))
+        ));
+
+        let source = "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]\u{5b}\u{5b}div]]d1\u{5b}\u{5b}/div]]\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/div]][!--ftml-crossed-list-break--]\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]";
+        let (tokenization, page_info, settings) = parser_for(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftComment {
+            parser.step().expect("advance to sentinel");
+        }
+        let result = finalize_wikidot_div_output(
+            &mut parser,
+            source.find("\u{5b}\u{5b}div]]").expect("opener"),
+            source.find("\u{5b}\u{5b}ul_]]").expect("body"),
+            source.rfind("\u{5b}\u{5b}/div]]").expect("closer"),
+            false,
+            AttributeMap::new(),
+            vec![Element::Text(Cow::Borrowed("x"))],
+            None,
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("nested list tail finalize");
+        assert!(matches!(
+            result.item,
+            Elements::Multiple(ref items)
+                if items.iter().any(|element| matches!(element, Element::Text(text) if text == "\u{5b}\u{5b}/li]]"))
+        ));
+
+        let source =
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}/div]]][!--ftml-crossed-list-break--]";
+        let (tokenization, page_info, settings) = parser_for(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftComment {
+            parser.step().expect("advance to sentinel");
+        }
+        let result = finalize_wikidot_div_output(
+            &mut parser,
+            source.find("\u{5b}\u{5b}div]]").expect("opener"),
+            8,
+            source.find("\u{5b}\u{5b}/div]]]").expect("closer"),
+            false,
+            AttributeMap::new(),
+            vec![Element::Text(Cow::Borrowed("x"))],
+            Some(vec![Element::Text(Cow::Borrowed("h"))]),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("list break sentinel finalize");
+        assert!(matches!(
+            result.item,
+            Elements::Multiple(ref items)
+                if items.iter().any(|element| matches!(element, Element::Text(text) if text == "h"))
+                    && items.iter().any(|element| matches!(element, Element::Text(text) if text == "]"))
+        ));
+
+        let source = "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/div]][!--ftml-crossed-list-break--]tail\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]";
+        let (tokenization, page_info, settings) = parser_for(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftComment {
+            parser.step().expect("advance to sentinel");
+        }
+        let result = finalize_wikidot_div_output(
+            &mut parser,
+            source.find("\u{5b}\u{5b}div]]").expect("opener"),
+            source.find("\u{5b}\u{5b}ul_]]").expect("body"),
+            source.rfind("\u{5b}\u{5b}/div]]").expect("closer"),
+            false,
+            AttributeMap::new(),
+            vec![Element::Text(Cow::Borrowed("x"))],
+            None,
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("scored list tail finalize");
+        assert!(matches!(
+            result.item,
+            Elements::Multiple(ref items)
+                if items.iter().any(|element| matches!(element, Element::Text(text) if text.contains("tail")))
+        ));
+
+        let source = "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}/div]]]";
+        let (tokenization, page_info, settings) = parser_for(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::InputEnd {
+            parser.step().expect("advance to input end");
+        }
+        let result = finalize_wikidot_div_output(
+            &mut parser,
+            source.find("\u{5b}\u{5b}div]]").expect("opener"),
+            8,
+            source.find("\u{5b}\u{5b}/div]]]").expect("closer"),
+            false,
+            AttributeMap::new(),
+            vec![Element::Text(Cow::Borrowed("x"))],
+            Some(vec![Element::Text(Cow::Borrowed("h"))]),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("fused hoisted finalize");
+        assert!(matches!(
+            result.item,
+            Elements::Multiple(ref items)
+                if items.iter().any(|element| matches!(element, Element::Text(text) if text == "h"))
+                    && items.iter().any(|element| matches!(element, Element::Text(text) if text == "]"))
+        ));
+
+        let source = "\u{5b}\u{5b}div_]]\n\u{5b}\u{5b}/div]]\n* b";
+        let bullet = source.find("* b").expect("bullet");
+        let (tokenization, page_info, settings) = parser_for(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while !(parser.current().token == Token::LineBreak
+            && parser
+                .look_ahead(0)
+                .is_some_and(|token| token.span.start == bullet))
+        {
+            parser.step().expect("advance to list break");
+        }
+        let generic = Element::List {
+            ltype: ListType::Generic,
+            items: Vec::new(),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let result = finalize_wikidot_div_output(
+            &mut parser,
+            source.find("\u{5b}\u{5b}div_]]").expect("opener"),
+            source.find("\u{5b}\u{5b}/div]]").expect("closer"),
+            source.find("\u{5b}\u{5b}/div]]").expect("closer") + 8,
+            true,
+            AttributeMap::new(),
+            vec![generic],
+            None,
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("generic list finalize");
+        assert!(matches!(
+            result.item,
+            Elements::Single(Element::Container(ref container))
+                if container.ctype() == ContainerType::Div
+                    && matches!(
+                        container.elements(),
+                        [Element::List { ltype: ListType::Generic, .. }]
+                    )
+        ));
+    }
+
+    #[test]
+    fn enclosing_anchor_rejects_invalid_head_shapes() {
+        assert!(
+            wikidot_enclosing_unscored_anchor_before_scored_div(
+                "\u{5b}\u{5b}a!\u{5b}\u{5b}\n\u{5b}\u{5b}div_]]",
+                12,
+            )
+            .is_none()
+        );
+        assert!(
+            wikidot_enclosing_unscored_anchor_before_scored_div("\u{5b}\u{5b}a", 3,)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn modern_div_failure_cache_returns_end_of_input() {
+        let info = PageInfo::dummy();
+        let modern = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        for source in [
+            "\u{5b}\u{5b}div]]x",
+            "\u{5b}\u{5b}div]]\nbody",
+            "\u{5b}\u{5b}div]]\nbody\n\u{5b}\u{5b}/div",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &info, &modern);
+            while parser.current().token != Token::LeftBlock {
+                parser.step().expect("advance to left block");
+            }
+            let opener_start = parser.current().span.start;
+            let snapshot = parser.clone();
+            let first =
+                crate::parsing::rule::impls::block::RULE_BLOCK.try_consume(&mut parser);
+            let first = first.expect_err("unclosed div should fail");
+            assert_eq!(first.kind(), crate::parsing::ParseErrorKind::EndOfInput);
+            assert_eq!(
+                parser.block_end_scan_outcome((
+                    WIKIJUMP_DIV_FAILURE_CACHE,
+                    opener_start,
+                    false,
+                )),
+                Some(false)
+            );
+            parser.update(&snapshot);
+            let second =
+                crate::parsing::rule::impls::block::RULE_BLOCK.try_consume(&mut parser);
+            assert!(second.is_err());
+        }
+    }
+
+    #[test]
+    fn self_contained_flat_div_helpers_cover_closer_and_footnote_edges() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (source, expect_some) in [
+            ("|| \u{5b}\u{5b}div_]]\na\n\u{5b}\u{5b}/div]] ||", true),
+            (
+                "|| \u{5b}\u{5b}div_]]\n\u{5b}\u{5b}footnoteblock]]\n\u{5b}\u{5b}/div]] ||",
+                true,
+            ),
+            ("|| \u{5b}\u{5b}div_]]\na\n\u{5b}\u{5b}/div_]] ||", false),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &info, &settings);
+            while parser.current().token != Token::LeftBlock {
+                parser.step().expect("advance to head");
+            }
+            let opener_start = parser.current().span.start;
+            let pair = parser
+                .wikidot_block_pair_at_head_byte(opener_start)
+                .expect("scored pair");
+            if !expect_some {
+                assert_eq!(
+                    pair.closer_byte,
+                    source.find("\u{5b}\u{5b}/div_]]").expect("scored closer"),
+                );
+            }
+            let body_start = source.find('\n').expect("body newline") + 1;
+            parser.set_in_wikidot_simple_table_cell(true);
+            while parser.current().span.start < body_start {
+                parser.step().expect("advance to body");
+            }
+            let mut arguments = Arguments::new();
+            let parsed = try_parse_self_contained_wikidot_scored_flat_div(
+                &mut parser,
+                opener_start,
+                BlockBodyStart::NextPhysicalLine,
+                pair,
+                &mut arguments,
+            )
+            .expect("scored flat helper");
+            assert_eq!(parsed.is_some(), expect_some, "{source}");
+            if source.contains("footnoteblock") {
+                assert!(matches!(
+                    parsed.map(|success| success.item),
+                    Some(Elements::Single(Element::FootnoteBlock { .. }))
+                ));
+            }
+        }
+
+        let source = "|| \u{5b}\u{5b}div_]]\n\u{5b}\u{5b}note]]x\u{5b}\u{5b}/note]]\n\u{5b}\u{5b}/div]] ||";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new_with_recursion_limit_and_user_info(
+            &tokenization,
+            &info,
+            &settings,
+            0,
+            &crate::render::SHARED_HANDLE,
+        );
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("advance to head");
+        }
+        let opener_start = parser.current().span.start;
+        let pair = parser
+            .wikidot_block_pair_at_head_byte(opener_start)
+            .expect("scored pair");
+        let body_start = source.find('\n').expect("body newline") + 1;
+        parser.set_in_wikidot_simple_table_cell(true);
+        while parser.current().span.start < body_start {
+            parser.step().expect("advance to body");
+        }
+        let mut arguments = Arguments::new();
+        assert!(
+            try_parse_self_contained_wikidot_scored_flat_div(
+                &mut parser,
+                opener_start,
+                BlockBodyStart::NextPhysicalLine,
+                pair,
+                &mut arguments,
+            )
+            .expect("scored flat helper")
+            .is_none()
+        );
+
+        for (source, expect_some) in [
+            (
+                "\u{5b}\u{5b}div]]\npara\n\u{5b}\u{5b}a_ href=\"#x\"]]x\u{5b}\u{5b}/a]]\n+ Head\n\u{5b}\u{5b}/div_]]",
+                false,
+            ),
+            (
+                "\u{5b}\u{5b}div]]\n+ Head\n\u{5b}\u{5b}a_ href=\"#x\"]]x\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/div]]",
+                true,
+            ),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &info, &settings);
+            while parser.current().token != Token::LeftBlock {
+                parser.step().expect("advance to head");
+            }
+            let opener_start = parser.current().span.start;
+            let pair = parser
+                .wikidot_block_pair_at_head_byte(opener_start)
+                .expect("unscored pair");
+            if !expect_some {
+                assert_eq!(
+                    pair.closer_byte,
+                    source.find("\u{5b}\u{5b}/div_]]").expect("unscored closer"),
+                );
+            }
+            let body_start = source.find('\n').expect("body newline") + 1;
+            while parser.current().span.start < body_start {
+                parser.step().expect("advance to body");
+            }
+            let mut arguments = Arguments::new();
+            let parsed = try_parse_self_contained_wikidot_unscored_flat_div(
+                &mut parser,
+                opener_start,
+                BlockBodyStart::NextPhysicalLine,
+                pair,
+                &mut arguments,
+            )
+            .expect("unscored flat helper");
+            assert_eq!(parsed.is_some(), expect_some, "{source}");
+        }
+
+        let source = "\u{5b}\u{5b}div]]\n+ Head\n\u{5b}\u{5b}a_ href=\"#x\"]]x\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}note]]x\u{5b}\u{5b}/note]]\n\u{5b}\u{5b}/div]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new_with_recursion_limit_and_user_info(
+            &tokenization,
+            &info,
+            &settings,
+            0,
+            &crate::render::SHARED_HANDLE,
+        );
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("advance to head");
+        }
+        let opener_start = parser.current().span.start;
+        let pair = parser
+            .wikidot_block_pair_at_head_byte(opener_start)
+            .expect("unscored pair");
+        let body_start = source.find('\n').expect("body newline") + 1;
+        while parser.current().span.start < body_start {
+            parser.step().expect("advance to body");
+        }
+        let mut arguments = Arguments::new();
+        assert!(
+            try_parse_self_contained_wikidot_unscored_flat_div(
+                &mut parser,
+                opener_start,
+                BlockBodyStart::NextPhysicalLine,
+                pair,
+                &mut arguments,
+            )
+            .expect("unscored flat helper")
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn div_parse_covers_alias_exhibit_crossed_and_table_shapes() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let sources = [
+            "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]\n  \u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]\n\u{5b}\u{5b}collapsible]]\nx\n\u{5b}\u{5b}/collapsible]]\n\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}div x]]\n\u{5b}\u{5b}footnote]]\n\u{5b}\u{5b}/footnote]]",
+            "\u{5b}\u{5b}div class=\"x\"]]\n{{\u{5b}\u{5b}div class=\"y\"]]}}\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}collapsible show=\"S\" hide=\"H\"]]\n\u{5b}\u{5b}/collapsible]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"bq\"]]\nAAA {{\u{5b}\u{5b}div class=\"bq\"]]}} BBB {{\u{5b}\u{5b}/div]]}} CCC\n\u{5b}\u{5b}div class=\"n\"]]\nDDD\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}=]]\n\u{5b}\u{5b}div class=\"card\"]]\ncard title\n\u{5b}\u{5b}collapsible show=\"details\"]]\n\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}div style=\"text-align: left\"]]body\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/collapsible]]\n\u{5b}\u{5b}/div]]\noutside",
+            "{{\u{5b}\u{5b}div_ class=\"y\"]]}}\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}collapsible show=\"a\" hide=\"b\"]]\n\u{5b}\u{5b}div class=\"x\"]] tail \u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/collapsible]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div\u{5b}\u{5b}iftags -x]]x\u{5b}\u{5b}/iftags]]]]\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}div_]]\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}span]]\n> \u{5b}\u{5b}div]]\n@@@@\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/span]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ul]]\n* \u{5b}\u{5b}collapsible]]\n* x\n* \u{5b}\u{5b}/collapsible]]\n* y\n\u{5b}\u{5b}/ul]]\nx \u{5b}\u{5b}div]]\n* \u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]",
+            "|| \u{5b}\u{5b}div_]]\n\u{5b}\u{5b}footnoteblock]]\n\u{5b}\u{5b}/div]] ||",
+            "|| \u{5b}\u{5b}div]]a\u{5b}\u{5b}a_ href=\"#x\"]]x\u{5b}\u{5b}/a]]\u{5b}\u{5b}/div]] ||",
+            "> \u{5b}\u{5b}div_]]\n> \u{5b}\u{5b}a_ href=\"/u\"]]k\u{5b}\u{5b}/a]]\n> \u{5b}\u{5b}/div]]\n> \u{5b}\u{5b}a_ href=\"/u\"]]a\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}div_]]\n* a\n\u{5b}\u{5b}/div]]\n* ",
+            "\u{5b}\u{5b}div_]]\n||a||\n\u{5b}\u{5b}/div]]]",
+            "\u{5b}\u{5b}div_ class=\"shell\"]]\n\u{5b}\u{5b}div class=\"in\"]]\n\u{5b}\u{5b}span_ class=\"in2\"]]\nmix\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/span]]\ntail\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div_ class=\"shell\"]]\n\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b}tab cross]]\n\u{5b}\u{5b}div class=\"in\"]]\n\u{5b}\u{5b}span_ class=\"in2\"]]\nmix\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/tab]]\n\u{5b}\u{5b}/tabview]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"shell\"]]\n\u{5b}\u{5b}div class=\"in\"]]\n\u{5b}\u{5b}span_ class=\"in2\"]]\nmix\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/tab]]\ntail\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div_ class=\"shell\"]]\n\u{5b}\u{5b}div class=\"in\"]]\n\u{5b}\u{5b}a_ href=\"#x\"]]\nmix\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/note]]\ntail\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div_ class=\"shell\"]]\n\u{5b}\u{5b}div class=\"in\"]]\n\u{5b}\u{5b}span_ class=\"in2\"]]\nmix\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/tab]]\nbody\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"l2\"]]\n\u{5b}\u{5b}a_ href=\"http://example.com/d\"]]\n@@@@ pre\n\u{5b}\u{5b}note]]\nbody\n\u{5b}\u{5b}/note]]\npost @@@@\n\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"l2\"]]\n\u{5b}\u{5b}a_ href=\"http://example.com/d\"]]\nbody\n\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"sw1\"]]\n\u{5b}\u{5b}a_ href=\"#s1\"]]\n\u{5b}\u{5b}image https://example.com/a.png]]\ntext before clear\n\u{5b}\u{5b}/a]]\n~~~~\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}div class=\"sw2\"]]\n\u{5b}\u{5b}a_ href=\"#s2\"]]\n\u{5b}\u{5b}image https://example.com/b.png]]\ntext before heading\n\u{5b}\u{5b}/a]]\n+ Heading After\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"sw3\"]]\n\u{5b}\u{5b}a_ href=\"#s3\"]]\n\u{5b}\u{5b}image https://example.com/c.png]]\n@@raw@@\n\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}code]]\nx = 1\n\u{5b}\u{5b}/code]]\n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}div class=\"sw4\"]]\n\u{5b}\u{5b}a_ href=\"#s4\"]]\n\u{5b}\u{5b}image https://example.com/d.png]]\n@@raw2@@\n\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}math]]\ny = 2\n\u{5b}\u{5b}/math]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ol_]]\u{5b}\u{5b}li]]\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]t1\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]\u{5b}\u{5b}div]]d1\u{5b}\u{5b}/div]]\u{5b}\u{5b}/li]]\n\ntail1\u{5b}\u{5b}/ol]]\n\u{5b}\u{5b}/div]]\n\npara",
+            "\u{5b}\u{5b}div_]]\n\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]\u{5b}\u{5b}div_]]d1\u{5b}\u{5b}/div]]\u{5b}\u{5b}/li]]\n\ntail1\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ol_]]\u{5b}\u{5b}li]]\u{5b}\u{5b}div]]d1\u{5b}\u{5b}/div]]\u{5b}\u{5b}/li]]\u{5b}\u{5b}li]]i2\u{5b}\u{5b}/li]]\n\ntail1\u{5b}\u{5b}/ol]]\n\u{5b}\u{5b}/div]]\n\npara",
+            "|| \u{5b}\u{5b}div_]]\na\n\u{5b}\u{5b}/div]] ||",
+            "|| \u{5b}\u{5b}div_]]\n\u{5b}\u{5b}footnote]]f\u{5b}\u{5b}/footnote]]\n\u{5b}\u{5b}/div]] ||",
+            "|| \u{5b}\u{5b}div]]a\u{5b}\u{5b}a_ href=\"#x\"]]x\u{5b}\u{5b}/a]]\u{5b}\u{5b}/div]] ||",
+            "|| \u{5b}\u{5b}div]]a\u{5b}\u{5b}a_ href=\"#x\"]]x\u{5b}\u{5b}/a]]\u{5b}\u{5b}span]]\n\u{5b}\u{5b}/div]] ||",
+            "\u{5b}\u{5b}div]]\npara\n\u{5b}\u{5b}a_ href=\"#x\"]]x\u{5b}\u{5b}/a]]\n+ Head\n\u{5b}\u{5b}/div_]]",
+            "\u{5b}\u{5b}div_]]\npara\n+ Head\n\u{5b}\u{5b}/div_]]\n\u{5b}\u{5b}/div]]",
+        ];
+        for raw in sources {
+            let raw_tokenization = crate::tokenize(raw);
+            let (_tree, _errors) =
+                crate::parse(&raw_tokenization, &info, &settings).into();
+            let mut source = raw.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
+        }
+    }
 }

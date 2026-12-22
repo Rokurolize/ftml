@@ -507,4 +507,22 @@ mod tests {
         );
         assert_eq!(html.matches("<em>").count(), 1, "{html}");
     }
+
+    #[test]
+    fn split_italics_opener_rejects_whitespace_after_comment_bridge() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "/[!--x--]/ word//";
+        let tokenization = crate::tokenize(source);
+        let mut parser =
+            crate::parsing::Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != crate::parsing::Token::Other
+            || parser.current().slice != "/"
+        {
+            assert_ne!(parser.current().token, crate::parsing::Token::InputEnd);
+            parser.step().expect("slash");
+        }
+        assert!(try_consume_split_delimiter(&mut parser).is_err());
+        assert_eq!(parser.current().token, crate::parsing::Token::Whitespace);
+    }
 }

@@ -1816,4 +1816,30 @@ mod targeted_math_tests {
         }
         register_swallowed_wikidot_footnotes(source, vec![parser], source.len());
     }
+
+    #[test]
+    fn math_batch5_rawold_owner_runtime_and_failing_footnote() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "``x``$";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            tok(Token::Other, "`", 0..1),
+            tok(Token::Other, "`", 1..2),
+            tok(Token::RuntimeText, "x", 2..3),
+            tok(Token::Other, "`", 3..4),
+            tok(Token::Other, "`", 4..5),
+            tok(Token::RightMath, "$", 5..6),
+            tok(Token::InputEnd, "", 6..6),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert!(collect_wikidot_math_source(&mut parser).is_err());
+
+        let source = "x\u{5b}\u{5b}/footnote]]";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            tok(Token::Other, "x", 0..1),
+            tok(Token::InputEnd, "", source.len()..source.len()),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        register_swallowed_wikidot_footnotes(source, vec![parser], source.len());
+    }
 }

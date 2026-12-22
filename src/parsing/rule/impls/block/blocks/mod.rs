@@ -1686,3 +1686,26 @@ mod targeted_batch4_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_batch5_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn scan_single_block_head_accepts_iftags_without_fused_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}iftags -x]]x\u{5b}\u{5b}/iftags]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        assert!(scan_single_block_head(&mut parser, |_, _| true).is_err());
+    }
+}

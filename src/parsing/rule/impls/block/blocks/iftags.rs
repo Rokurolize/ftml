@@ -1689,8 +1689,20 @@ mod tests {
 mod targeted_iftags_tests {
     use super::*;
     use crate::layout::Layout;
-    use crate::parsing::Parser;
+    use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
 
     #[test]
     fn literal_unit_elements_covers_break_runs_and_plain_breaks() {
@@ -2038,6 +2050,149 @@ mod targeted_iftags_tests {
         ] {
             let tokenization = crate::tokenize(source);
             let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
+        }
+    }
+
+    #[test]
+    fn iftags_head_keeps_inline_body_token_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "x";
+        let custom =
+            crate::tokenize(source).with_tokens(vec![token(Token::Other, "x", 0..1)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!iftags_head_keeps_inline_body(&parser));
+
+        let custom = crate::tokenize(source).with_tokens(vec![
+            token(Token::Other, "x", 5..6),
+            token(Token::RightBlock, "]]", 3..5),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!iftags_head_keeps_inline_body(&parser));
+
+        let source = "[!--x--]]";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            token(Token::Other, &source[0..8], 0..8),
+            token(Token::RightBlock, &source[8..9], 8..9),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!iftags_head_keeps_inline_body(&parser));
+
+        let mut tagged = PageInfo::dummy();
+        tagged.tags = vec![cow!("tag")];
+        let source = "\u{5b}\u{5b}iftags +tag]]x";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            token(Token::Identifier, &source[10..13], 10..13),
+            token(Token::RightBlock, &source[13..15], 13..15),
+        ]);
+        let parser = Parser::new(&custom, &tagged, &settings);
+        assert!(iftags_head_keeps_inline_body(&parser));
+    }
+
+    #[test]
+    fn iftags_skip_discarded_segment_ends_without_input_end() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}iftags +missing]]",
+            "\u{5b}\u{5b}iftags +missing]]body\u{5b}\u{5b}/iftags]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let tokens: Vec<_> = tokenization
+                .tokens()
+                .iter()
+                .filter(|token| token.token != Token::InputEnd)
+                .cloned()
+                .collect();
+            let custom = tokenization.with_tokens(tokens);
+            let mut parser = Parser::new(&custom, &page_info, &settings);
+            while parser.current().token != Token::LeftBlock {
+                parser.step().expect("advance to left block");
+            }
+            assert!(!parser.skip_discarded_iftags_segment(false));
+        }
+    }
+
+    #[test]
+    fn iftags_parse_crlf_hidden_spacing_and_trailing_space_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "prev\n\u{5b}\u{5b}iftags +missing]]body\u{5b}\u{5b}/iftags]] \nx";
+        let tokenization = crate::tokenize(source);
+        let _ = crate::parse(&tokenization, &page_info, &settings);
+
+        let mut tagged = PageInfo::dummy();
+        tagged.tags = vec![cow!("x")];
+        for source in [
+            "prev\r\n\u{5b}\u{5b}iftags +x]]\nbody\n\u{5b}\u{5b}/iftags]]",
+            "\u{5b}\u{5b}iftags +x]]\nbody\r\n \u{5b}\u{5b}/iftags]]",
+            "\u{5b}\u{5b}iftags +x]]\nbody\n \u{5b}\u{5b}/iftags]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let _ = crate::parse(&tokenization, &tagged, &settings);
+        }
+
+        let source = "\u{5b}\u{5b}iftags +x]]\nbody\n\u{5b}\u{5b}/iftags]] ";
+        let tokenization = crate::tokenize(source);
+        let tokens: Vec<_> = tokenization
+            .tokens()
+            .iter()
+            .filter(|token| {
+                !(token.token == Token::Whitespace
+                    && token.span.start == source.len() - 1)
+            })
+            .cloned()
+            .collect();
+        let custom = tokenization.with_tokens(tokens);
+        let _ = crate::parse(&custom, &tagged, &settings);
+    }
+
+    #[test]
+    fn iftags_parse_body_and_quote_error_paths() {
+        let mut tagged = PageInfo::dummy();
+        tagged.tags = vec![cow!("x")];
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}iftags +x]]\nbody\n\u{5b}\u{5b}/iftags]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new_with_recursion_limit_and_user_info(
+            &tokenization,
+            &tagged,
+            &settings,
+            0,
+            &crate::render::SHARED_HANDLE,
+        );
+        while parser.current().span.start < 9 {
+            parser.step().expect("advance to head spec");
+        }
+        assert!(parse_fn(&mut parser, "iftags", 0, false, false, true).is_err());
+
+        let mut parser = Parser::new_with_recursion_limit_and_user_info(
+            &tokenization,
+            &tagged,
+            &settings,
+            0,
+            &crate::render::SHARED_HANDLE,
+        );
+        while parser.current().span.start < 9 {
+            parser.step().expect("advance to head spec");
+        }
+        parser.install_quote_body_cursor(1);
+        assert!(parse_fn(&mut parser, "iftags", 0, false, false, true).is_err());
+    }
+
+    #[test]
+    fn iftags_quoted_escape_shapes_cover_plain_segments() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "> \u{5b}\u{5b}iftags -missing]]\nplain\n> \u{5b}\u{5b}/iftags]]",
+            "> \u{5b}\u{5b}iftags -missing]]\n> body\nplain\n> \u{5b}\u{5b}/iftags]]",
+            "> \u{5b}\u{5b}iftags -missing]]\n> body\n\nplain\n> \u{5b}\u{5b}/iftags]]",
+            "> \u{5b}\u{5b}iftags -missing]]\n> > deeper\n> body\n> \u{5b}\u{5b}/iftags]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
         }
     }
 }

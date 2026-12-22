@@ -8021,4 +8021,634 @@ mod tests {
             assert!(events.is_empty());
         });
     }
+
+    fn with_scanner_tokens<'t, R>(
+        source: &'t str,
+        tokens: Vec<ExtractedToken<'t>>,
+        page_info: &PageInfo<'t>,
+        f: impl for<'a> FnOnce(&mut Scanner<'a, 't>) -> R,
+    ) -> R {
+        let base = crate::tokenize(source);
+        let tokenization = base.with_tokens(tokens);
+        let tokens = tokenization.tokens();
+        let code_candidates = crate::wikidot_code::candidates(source);
+        let literal = crate::preproc::LiteralRegionIndex::new_with_code_candidates(
+            source,
+            &code_candidates,
+        );
+        let comment_literal_regions =
+            crate::preproc::LiteralRegionIndex::for_comments_from_base(source, &literal);
+        let div_marks =
+            crate::parsing::parser::wikidot_state::compute_wikidot_div_stream_marks_with_literal(
+                tokens,
+                source,
+                &literal,
+            );
+        let mut scanner = Scanner::new(
+            tokens,
+            source,
+            page_info,
+            &literal,
+            &comment_literal_regions,
+            &code_candidates,
+            &div_marks,
+        );
+        scanner.index.bib_ranges = scanner.bibliography_ranges();
+        f(&mut scanner)
+    }
+
+    #[test]
+    fn block_pairs_surplus_footnote_and_long_head_edges() {
+        let info = PageInfo::dummy();
+        let source =
+            "\u{5b}\u{5b}div class=\"x\"]] \u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]";
+        with_scanner(source, &info, |scanner| {
+            let head = scanner
+                .tokens
+                .iter()
+                .position(|token| token.token == Token::LeftBlock)
+                .expect("div head token");
+            assert!(scanner.index.surplus_div_heads.contains(&head));
+        });
+
+        let source = "\u{5b}\u{5b}footnote]]\n  \nabcabc\ndef";
+        let tokens = vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::LeftBlock,
+                slice: "\u{5b}\u{5b}",
+                span: 0..2,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "footnote",
+                span: 2..10,
+            },
+            ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 10..12,
+            },
+            ExtractedToken {
+                token: Token::RuntimeText,
+                slice: &source[12..22],
+                span: 12..22,
+            },
+            ExtractedToken {
+                token: Token::RuntimeText,
+                slice: &source[22..26],
+                span: 22..26,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 26..26,
+            },
+        ];
+        with_scanner_tokens(source, tokens, &info, |scanner| {
+            assert!(!scanner.index.footnote_zones.is_empty());
+        });
+
+        let source = format!("\u{5b}\u{5b}div{}]]", " a".repeat(4200));
+        let tokenization = crate::tokenize(&source);
+        let pairs = compute_wikidot_block_pairs(tokenization.tokens(), &source, &info);
+        assert!(pairs.pairs().is_empty());
+
+        let source = "\u{5b}\u{5b}div \"]]";
+        let tokens = vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::LeftBlock,
+                slice: "\u{5b}\u{5b}",
+                span: 0..2,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "div",
+                span: 2..5,
+            },
+            ExtractedToken {
+                token: Token::Whitespace,
+                slice: " ",
+                span: 5..6,
+            },
+            ExtractedToken {
+                token: Token::DoubleQuote,
+                slice: "\"",
+                span: 6..7,
+            },
+            ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 7..9,
+            },
+        ];
+        with_scanner_tokens(source, tokens, &info, |scanner| {
+            assert!(scanner.read_head(1, false).is_some());
+        });
+    }
+
+    #[test]
+    fn block_pairs_bare_closer_note_head_and_out_of_range_probes() {
+        let info = PageInfo::dummy();
+        with_scanner("\u{5b}\u{5b}tabview\u{000b}]]", &info, |scanner| {
+            let discarded = scanner
+                .tokens
+                .iter()
+                .position(|token| token.token == Token::DiscardedControl)
+                .expect("discarded control token");
+            assert!(
+                scanner.bare_tabview_closer(&synthetic_head(discarded, discarded + 2))
+            );
+        });
+
+        let source = "x";
+        let tokens = vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "x",
+                span: 100..101,
+            },
+        ];
+        with_scanner_tokens(source, tokens, &info, |scanner| {
+            assert!(!scanner.bare_note_head_trailing_break(1));
+            assert!(!scanner.spaced_close_head(1));
+        });
+
+        let source = "x";
+        let tokens = vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "x",
+                span: 0..1,
+            },
+        ];
+        with_scanner_tokens(source, tokens, &info, |scanner| {
+            assert_eq!(scanner.bibliography_close_after(0), None);
+        });
+    }
+
+    #[test]
+    fn block_pairs_scored_alias_swallow_comment_and_alias_guards() {
+        let info = PageInfo::dummy();
+        for source in [
+            "\u{5b}\u{5b}div class=\"x\"]]\n[!--c--]   \n\u{5b}\u{5b}span_]]x\u{5b}\u{5b}/span]]",
+            "\u{5b}\u{5b}div class=\"x\"]]\n[!--c--] x",
+            "\u{5b}\u{5b}div class=\"x\"]]\n\u{5b}\u{5b}span]]x\u{5b}\u{5b}/span]]",
+            "\u{5b}\u{5b}div class=\"x\"]]\n\u{5b}\u{5b}div_]]x",
+        ] {
+            with_scanner(source, &info, |scanner| {
+                let head = scanner.read_head(1, false).expect("div head");
+                assert!(
+                    scanner
+                        .scored_alias_swallowed_close_end(
+                            &head,
+                            scanner.tokens.len(),
+                            &[],
+                        )
+                        .is_none()
+                );
+            });
+        }
+
+        let source = "\u{5b}\u{5b}div class=\"x\"]]\n\u{5b}\u{5b}span_]]\u{5b}\u{5b}/div]]x\u{5b}\u{5b}/span]]   \n\u{5b}\u{5b}div]]\n\u{5b}\u{5b}/div]]";
+        with_scanner(source, &info, |scanner| {
+            let head = scanner.read_head(1, false).expect("div head");
+            assert!(
+                scanner
+                    .scored_alias_swallowed_close_end(&head, scanner.tokens.len(), &[],)
+                    .is_none()
+            );
+        });
+    }
+
+    #[test]
+    fn block_pairs_scored_alias_swallow_tail_and_after_close_paths() {
+        let info = PageInfo::dummy();
+        let source = "\u{5b}\u{5b}div class=\"x\"]]\n\u{5b}\u{5b}span_]]\u{5b}\u{5b}/div]]x\u{5b}\u{5b}/span]]\n]]   \n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]";
+        let events = vec![
+            simple_event(WikidotBlockKind::Div, false, 0, 0),
+            simple_event(WikidotBlockKind::Div, true, 0, 0),
+        ];
+        with_scanner(source, &info, |scanner| {
+            let head = scanner.read_head(1, false).expect("div head");
+            assert!(matches!(
+                scanner.scored_alias_swallowed_close_end(
+                    &head,
+                    scanner.tokens.len(),
+                    &events,
+                ),
+                Some(ScoredAliasSwallow::Accepted(_))
+            ));
+            let stray = source.find("]]   ").expect("stray right block");
+            let first_close = stray
+                + source[stray..]
+                    .find("\u{5b}\u{5b}/div]]")
+                    .expect("div closer");
+            let close_tail = scanner
+                .tokens
+                .iter()
+                .position(|token| {
+                    token.token == Token::LeftBlockEnd && token.span.start == first_close
+                })
+                .expect("first div closer token");
+            assert!(
+                scanner
+                    .scored_alias_swallowed_close_end(&head, close_tail, &events)
+                    .is_none()
+            );
+        });
+
+        let source = "\u{5b}\u{5b}div class=\"x\"]]\n\u{5b}\u{5b}span_]]x\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}note]]   \n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]";
+        let events = vec![simple_event(WikidotBlockKind::Div, false, 0, 0)];
+        with_scanner(source, &info, |scanner| {
+            let head = scanner.read_head(1, false).expect("div head");
+            assert!(matches!(
+                scanner.scored_alias_swallowed_close_end(
+                    &head,
+                    scanner.tokens.len(),
+                    &events,
+                ),
+                Some(ScoredAliasSwallow::Accepted(_))
+            ));
+        });
+
+        let source = "\u{5b}\u{5b}div class=\"x\"]]\n\u{5b}\u{5b}span_]]x\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/div]]   \u{5b}\u{5b}/div]]\u{5b}\u{5b}/span]]";
+        with_scanner(source, &info, |scanner| {
+            let head = scanner.read_head(1, false).expect("div head");
+            assert!(
+                scanner
+                    .scored_alias_swallowed_close_end(&head, scanner.tokens.len(), &[],)
+                    .is_none()
+            );
+        });
+    }
+
+    #[test]
+    fn block_pairs_crossed_empty_note_and_module_scan_guards() {
+        let info = PageInfo::dummy();
+        let source = "\u{5b}\u{5b}collapsible]]\u{5b}\u{5b}note]]";
+        let tokens = vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::LeftBlock,
+                slice: "\u{5b}\u{5b}",
+                span: 0..2,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "collapsible",
+                span: 2..13,
+            },
+            ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 13..15,
+            },
+            ExtractedToken {
+                token: Token::LeftBlock,
+                slice: "\u{5b}\u{5b}",
+                span: 15..17,
+            },
+        ];
+        with_scanner_tokens(source, tokens, &info, |scanner| {
+            assert!(scanner.crossed_empty_note_pairs().is_empty());
+        });
+
+        let source =
+            "\u{5b}\u{5b}collapsible]]\u{5b}\u{5b}note]]\u{5b}\u{5b}/collapsible]]x";
+        with_scanner(source, &info, |scanner| {
+            assert!(scanner.crossed_empty_note_pairs().is_empty());
+        });
+
+        let source = "\u{5b}\u{5b}collapsible]]\u{5b}\u{5b}note]]\u{5b}\u{5b}/collapsible]]\u{5b}\u{5b}/note]]";
+        let tokens = vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::LeftBlock,
+                slice: "\u{5b}\u{5b}",
+                span: 0..2,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "collapsible",
+                span: 2..13,
+            },
+            ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 13..15,
+            },
+            ExtractedToken {
+                token: Token::LeftBlock,
+                slice: "\u{5b}\u{5b}",
+                span: 15..17,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "note",
+                span: 17..21,
+            },
+            ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 21..23,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 47..47,
+            },
+        ];
+        with_scanner_tokens(source, tokens, &info, |scanner| {
+            assert!(scanner.crossed_empty_note_pairs().is_empty());
+        });
+
+        let tokens = vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::LeftBlock,
+                slice: "\u{5b}\u{5b}",
+                span: 0..2,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "collapsible",
+                span: 2..13,
+            },
+            ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 13..15,
+            },
+            ExtractedToken {
+                token: Token::LeftBlock,
+                slice: "\u{5b}\u{5b}",
+                span: 15..17,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "note",
+                span: 17..21,
+            },
+            ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 21..23,
+            },
+            ExtractedToken {
+                token: Token::LeftBlockEnd,
+                slice: "\u{5b}\u{5b}/",
+                span: 39..42,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 47..47,
+            },
+        ];
+        with_scanner_tokens(source, tokens, &info, |scanner| {
+            assert!(scanner.crossed_empty_note_pairs().is_empty());
+        });
+
+        let source =
+            "\u{5b}\u{5b}module ListPages]]\n\u{5b}\u{5b}\n\u{5b}\u{5b}/module]]";
+        with_scanner(source, &info, |scanner| {
+            let mut events = Vec::new();
+            assert!(scanner.scan_head(1, scanner.tokens.len(), 0, &mut events) > 1);
+        });
+    }
+
+    #[test]
+    fn block_pairs_table_and_tabview_measure_edge_paths() {
+        let info = PageInfo::dummy();
+        let source = "\u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]";
+        with_scanner(source, &info, |scanner| {
+            let head = scanner.read_head(1, false).expect("table head");
+            let cell_start = source.find("\u{5b}\u{5b}cell]]").expect("cell opener");
+            scanner
+                .output
+                .footnote_body_ranges
+                .borrow_mut()
+                .insert((cell_start, cell_start + "\u{5b}\u{5b}cell]]".len()));
+            assert!(
+                scanner
+                    .measure_table_inner(1, &head, scanner.tokens.len(), 0)
+                    .is_some()
+            );
+        });
+
+        let source = "\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b} tab]]\n> \u{5b}\u{5b}/tab]]\n\u{5b}\u{5b}/tabview]]";
+        with_scanner(source, &info, |scanner| {
+            let head = scanner.read_head(1, false).expect("tabview head");
+            assert!(
+                scanner
+                    .measure_tabview(1, &head, scanner.tokens.len(), 0)
+                    .is_none()
+            );
+        });
+
+        let source = "\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]";
+        let close_byte = source.find("\u{5b}\u{5b}/table]]").expect("table closer");
+        let tokens = vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::LeftBlock,
+                slice: "\u{5b}\u{5b}",
+                span: 0..2,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "table",
+                span: 2..7,
+            },
+            ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 7..9,
+            },
+            ExtractedToken {
+                token: Token::LeftBlockEnd,
+                slice: "\u{5b}\u{5b}/",
+                span: close_byte..close_byte + 3,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: source.len()..source.len(),
+            },
+        ];
+        with_scanner_tokens(source, tokens, &info, |scanner| {
+            let head = scanner.read_head(1, false).expect("table head");
+            assert!(
+                scanner
+                    .measure_table_inner(1, &head, scanner.tokens.len(), 0)
+                    .is_some()
+            );
+        });
+    }
+
+    #[test]
+    fn block_pairs_exhibit_surgery_skips_inner_pair_and_missing_body() {
+        let info = PageInfo::dummy();
+        let source = "{{\u{5b}\u{5b}div]] \u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]] \u{5b}\u{5b}/div]]}}";
+        with_scanner(source, &info, |scanner| {
+            let opens: Vec<usize> = scanner
+                .tokens
+                .iter()
+                .enumerate()
+                .filter(|(_, token)| token.token == Token::LeftBlock)
+                .map(|(index, _)| index)
+                .collect();
+            let closes: Vec<usize> = scanner
+                .tokens
+                .iter()
+                .enumerate()
+                .filter(|(_, token)| token.token == Token::LeftBlockEnd)
+                .map(|(index, _)| index)
+                .collect();
+            let ox = opens[0];
+            let h2 = opens[1];
+            let c1 = closes[0];
+            let c2 = closes[1];
+            let mut open = simple_event(WikidotBlockKind::Div, false, h2, 0);
+            open.head_end = h2 + 3;
+            let mut close1 = simple_event(WikidotBlockKind::Div, true, 0, c1);
+            close1.closer_end = c1 + 3;
+            let mut close2 = simple_event(WikidotBlockKind::Div, true, 0, c2);
+            close2.closer_end = c2 + 3;
+            let mut events = vec![open, close1, close2];
+            scanner.walk.rejected_div_heads.push((ox, ox + 3));
+            scanner.exhibit_surgery(&mut events, 0, scanner.tokens.len());
+            assert_eq!(events.len(), 3);
+        });
+
+        let source = "\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}div]]\n{{\u{5b}\u{5b}div]]}}\n\u{5b}\u{5b}/div]]";
+        with_scanner(source, &info, |scanner| {
+            let ox = scanner
+                .tokens
+                .iter()
+                .position(|token| {
+                    token.token == Token::LeftBlock
+                        && token.span.start == source.find("{{").unwrap() + 2
+                })
+                .expect("exhibited div head");
+            let h0 = scanner
+                .tokens
+                .iter()
+                .position(|token| {
+                    token.token == Token::LeftBlock
+                        && token.span.start
+                            == source.find("\n\u{5b}\u{5b}div]]").unwrap() + 1
+                })
+                .expect("real div head");
+            let closes: Vec<usize> = scanner
+                .tokens
+                .iter()
+                .enumerate()
+                .filter(|(_, token)| token.token == Token::LeftBlockEnd)
+                .map(|(index, _)| index)
+                .collect();
+            let orphan = closes[0];
+            let paired = closes[1];
+            let mut orphan_close = simple_event(WikidotBlockKind::Div, true, 0, orphan);
+            orphan_close.closer_end = orphan + 3;
+            let mut open = simple_event(WikidotBlockKind::Div, false, h0, 0);
+            open.head_end = h0 + 3;
+            let mut paired_close = simple_event(WikidotBlockKind::Div, true, 0, paired);
+            paired_close.closer_end = paired + 3;
+            let mut events = vec![orphan_close, open, paired_close];
+            scanner.walk.rejected_div_heads.push((ox, ox + 3));
+            scanner.exhibit_surgery(&mut events, 0, scanner.tokens.len());
+            assert_eq!(events.len(), 3);
+        });
+    }
+
+    #[test]
+    fn block_pairs_tabview_swallow_and_collapsible_closer_edges() {
+        let info = PageInfo::dummy();
+        let source = "\u{5b}\u{5b}div class=\"x\"]]\n\u{5b}\u{5b}span_]]\u{5b}\u{5b}/div]]x\u{5b}\u{5b}/span]]\n]]   \n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]";
+        with_scanner(source, &info, |scanner| {
+            let head = scanner
+                .tokens
+                .iter()
+                .position(|token| token.token == Token::LeftBlock)
+                .expect("div head token");
+            let stray = source.find("]]   ").expect("stray right block");
+            let first_close = stray
+                + source[stray..]
+                    .find("\u{5b}\u{5b}/div]]")
+                    .expect("div closer");
+            let close_tail = scanner
+                .tokens
+                .iter()
+                .position(|token| {
+                    token.token == Token::LeftBlockEnd && token.span.start == first_close
+                })
+                .expect("first div closer token");
+            let mut measure = empty_measure();
+            measure.children.push((head, close_tail));
+            assert!(!scanner.tabview_measure_swallows_tab_close(
+                &measure,
+                scanner.tokens.len(),
+                &[],
+            ));
+        });
+
+        let source = "\u{5b}\u{5b}collapsible]]\n\u{5b}\u{5b}div]] x\n\u{5b}\u{5b}/collapsible]]\n\u{5b}\u{5b}/div]]";
+        let base = crate::tokenize(source);
+        let collapsible_close_start =
+            source.find("\u{5b}\u{5b}/collapsible]]").expect("closer");
+        let collapsible_right = base
+            .tokens()
+            .iter()
+            .position(|token| {
+                token.token == Token::RightBlock
+                    && token.span.start >= collapsible_close_start
+            })
+            .expect("collapsible right block");
+        let tokens = base.tokens()[..=collapsible_right].to_vec();
+        let tokenization = base.with_tokens(tokens);
+        let pairs = compute_wikidot_block_pairs(tokenization.tokens(), source, &info);
+        assert!(
+            pairs
+                .pairs()
+                .iter()
+                .any(|pair| pair.kind == WikidotBlockKind::Collapsible)
+        );
+    }
 }

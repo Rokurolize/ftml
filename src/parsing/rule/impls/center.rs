@@ -1522,4 +1522,28 @@ mod targeted_center_batch4_more_tests {
             let _ = crate::parse(&tokenization, &page_info, &settings);
         }
     }
+
+    #[test]
+    fn center_batch5_trailing_breaks_and_unmatched_span_close() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}div class=\"a\"]] x]]\n\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]\n= hello \u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::LeftBlock {
+                assert_ne!(parser.current().token, Token::InputEnd);
+                parser.step().expect("left block");
+            }
+            let _ = try_consume_center_backtracked_div(&mut parser);
+            let tokenization = crate::tokenize(source);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+            let mut processed = source.to_owned();
+            crate::preprocess_for_layout(&mut processed, Layout::Wikidot);
+            let tokenization = crate::tokenize(&processed);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+        }
+    }
 }

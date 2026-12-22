@@ -1237,3 +1237,22 @@ mod targeted_batch4_tests {
         assert!(wikidot_math_has_later_own_line_close(&parser, 0));
     }
 }
+
+#[cfg(test)]
+mod targeted_batch5_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn math_later_close_ignores_inline_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}math]]x\u{5b}\u{5b}/math]] y\u{5b}\u{5b}/math]]";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_math_has_later_own_line_close(&parser, 0));
+    }
+}

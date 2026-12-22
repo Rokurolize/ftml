@@ -4933,6 +4933,94 @@ mod tests {
         assert!(absorb_empty_span_close_line(&mut parser, &mut elements).unwrap());
         assert_eq!(elements.len(), 1);
     }
+
+    #[test]
+    fn prespan_block_and_malformed_close_edges() {
+        let mut parser = leaked_parser_with_layout(
+            "\n\u{5b}\u{5b}div\u{5d}\u{5d}x\u{5b}\u{5b}/div\u{5d}\u{5d}\n",
+            Layout::Wikidot,
+        );
+        while parser.current().token != Token::LineBreak
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let mut elements = Vec::new();
+        let mut errors = Vec::new();
+        let mut paragraph_safe = true;
+        let mut escaped = Vec::new();
+        let mut escaped_out = Some(&mut escaped);
+        let result = absorb_wikidot_scored_prespan_block(
+            &mut parser,
+            &mut elements,
+            &mut errors,
+            &mut paragraph_safe,
+            &mut escaped_out,
+        );
+        assert!(matches!(result, Ok(Some(true))));
+
+        for source in [
+            "\u{5b}\u{5b}/div",
+            "\u{5b}\u{5b}/div\n",
+            "\u{5b}\u{5b}/ ]]\n",
+            "\u{5b}\u{5b}/div ]]\n",
+        ] {
+            let source: &'static str = Box::leak(source.to_owned().into_boxed_str());
+            let mut parser = leaked_parser_with_layout(source, Layout::Wikidot);
+            while parser.current().token != Token::LeftBlockEnd
+                && parser.current().token != Token::InputEnd
+            {
+                parser.step().unwrap();
+            }
+            let mut elements = Vec::new();
+            let mut errors = Vec::new();
+            let result = absorb_scored_div_close_line_before_list(
+                &mut parser,
+                &mut elements,
+                &mut errors,
+            );
+            assert!(matches!(result, Ok(false)));
+        }
+    }
+
+    #[test]
+    fn native_list_extra_control_and_footnote_shapes() {
+        let (page_info, settings) = settings();
+        for source in [
+            "* \u{1}\n",
+            "# \u{1}\n",
+            "* \u{1}\n* next",
+            "* a\n* b\n\u{5b}\u{5b}footnote\u{5d}\u{5d}f\u{5b}\u{5b}/footnote\u{5d}\u{5d}",
+            "* \u{5b}\u{5b}footnote\u{5d}\u{5d}f\u{5b}\u{5b}/footnote\u{5d}\u{5d}",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            parser.step().unwrap();
+            parser.set_rule(RULE_LIST);
+            assert!(RULE_LIST.try_consume(&mut parser).is_ok());
+        }
+    }
+
+    #[test]
+    fn full_parse_list_shapes_smoke() {
+        let (page_info, settings) = settings();
+        for source in [
+            "* a\n\u{5b}\u{5b}footnote\u{5d}\u{5d}f\u{5b}\u{5b}/footnote\u{5d}\u{5d}",
+            "* a\n* b\n\u{5b}\u{5b}footnote\u{5d}\u{5d}f\u{5b}\u{5b}/footnote\u{5d}\u{5d}",
+            "\u{5b}\u{5b}note\u{5d}\u{5d}\n* \u{5b}\u{5b}collapsible\u{5d}\u{5d}x\u{5b}\u{5b}/collapsible\u{5d}\u{5d}\n\u{5b}\u{5b}/note\u{5d}\u{5d}",
+            "* \u{1}\n* next",
+            "* ****\n",
+            "* a \u{5b}\u{5b}span_\u{5d}\u{5d}x\u{5b}\u{5b}/span\u{5d}\u{5d}\nb",
+            "> * quoted",
+            "* a\n  * b\n* c",
+            "# a\n# b",
+            "* \u{5b}\u{5b}ul\u{5d}\u{5d}x\u{5b}\u{5b}/ul\u{5d}\u{5d}",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+        }
+    }
 }
 
 #[test]

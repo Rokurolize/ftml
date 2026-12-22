@@ -719,6 +719,12 @@
       "The label action requires a leading label container and removes that head."
     ],
     [
+      11657,
+      "lower_children",
+      "5744013ddb9e97b3",
+      "Both empty_anchor_only and scored_anchor_killed_outer require container.elements().first() to be Element::Anchor."
+    ],
+    [
       11922,
       "lower_children",
       "e1cb5cfe432770cf",
@@ -2353,6 +2359,12 @@
       "scan_raw_at_escapes pairing rules prevent PlaceholderFirst when before_run and body is Some."
     ],
     [
+      3665,
+      "terminate_at_wikidot_list_close",
+      "dbc79e4f07c06e88",
+      "stepped_line_break is only set after probe.step().is_ok() on a clone of self."
+    ],
+    [
       3748,
       "wikidot_li_close_before_floor",
       "4f13a9add8d6a54b",
@@ -2411,6 +2423,18 @@
       "consume_wikidot_li_body_segments",
       "8004e5620a5b54cf",
       "take_literal_quote_prefix only pushes Element::Text(Cow::Borrowed(...))."
+    ],
+    [
+      5949,
+      "consume_wikidot_li_body_segments",
+      "96da162a2c1a6a5a",
+      "wikidot_li_non_ending_close_here already ran exact_wikidot_li_close_end()? without mutating self."
+    ],
+    [
+      5965,
+      "consume_wikidot_li_body_segments",
+      "e0d142fb10354e2a",
+      "wikidot_li_non_ending_close_here maps WikidotLiCloseDisposition::End to None."
     ],
     [
       6632,
@@ -2695,6 +2719,12 @@
       "item_count counts a consecutive run of Item variants. take consumes exactly that run after skipping its prefix."
     ],
     [
+      1888,
+      "mark_nested_unclosed_term_spans",
+      "26409ba06e6ffaf3",
+      "mark_nested_unclosed_term_spans only pushes InlineSpanOpen indices without mutation."
+    ],
+    [
       1985,
       "take_definition_collapsible_body",
       "14481a647753fe67",
@@ -2929,6 +2959,18 @@
       "at_lost_owner_close",
       "7f94828377ebeda5",
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
+    ],
+    [
+      2181,
+      "collect_list_item_elements",
+      "5236c483758bfc1f",
+      "restore_line is unconditionally Some when layout.legacy() is true."
+    ],
+    [
+      2195,
+      "collect_list_item_elements",
+      "ca96c413b80fe13d",
+      "restore_line is unconditionally Some when layout.legacy() is true."
     ],
     [
       2507,

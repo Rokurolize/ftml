@@ -1882,14 +1882,15 @@ fn mark_nested_unclosed_term_spans(elements: &mut [Element<'_>]) {
         return;
     }
     for index in unmatched.into_iter().skip(1) {
-        if let Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) =
+        let Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) =
             &mut elements[index]
-        {
-            attributes.insert(
-                WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER,
-                std::borrow::Cow::Borrowed(""),
-            );
-        }
+        else {
+            unreachable!("unmatched only holds InlineSpanOpen indices");
+        };
+        attributes.insert(
+            WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER,
+            std::borrow::Cow::Borrowed(""),
+        );
     }
 }
 

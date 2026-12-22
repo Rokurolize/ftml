@@ -1518,15 +1518,9 @@ where
                         stack.end_paragraph_at_break();
                     }
                 } else if mixed_paragraph_ownership {
-                    let Elements::Multiple(mut elements) = elements else {
-                        unreachable!(
-                            "mixed paragraph ownership requires multiple elements"
-                        );
-                    };
-                    let owner = elements.remove(0);
-                    push_element(&mut stack, owner, false, false);
-                    for element in elements {
-                        push_element(&mut stack, element, true, false);
+                    for (index, element) in elements.as_ref().iter().cloned().enumerate()
+                    {
+                        push_element(&mut stack, element, index > 0, false);
                     }
                 } else {
                     let toc_spaced_tail = parser.settings().layout.legacy()

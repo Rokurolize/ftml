@@ -997,9 +997,13 @@ where
                     .wikidot_block_pair_at_head_byte(owner_start)
                     .is_some_and(|pair| {
                         !pair.exhibited
-                            && source[parser.current().span.start..pair.closer_byte]
-                                .chars()
-                                .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
+                            && source
+                                .get(parser.current().span.start..pair.closer_byte)
+                                .is_some_and(|between| {
+                                    between
+                                        .chars()
+                                        .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
+                                })
                     })
         }
     };
@@ -4285,7 +4289,10 @@ fn wikidot_enclosing_span_has_id(source: &str, opener_start: usize) -> bool {
                     pos += 3 + close_rel + 2;
                     continue;
                 }
-            } else if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case("span") {
+            } else if rest
+                .get(..4)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("span"))
+            {
                 let after_name = if rest.as_bytes().get(4) == Some(&b'_') {
                     5
                 } else {

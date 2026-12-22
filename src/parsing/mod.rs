@@ -879,7 +879,10 @@ fn wikidot_crossed_tail_chunk_terminated(
             return false;
         };
         if let Some(previous_end) = last_end
-            && wikidot_blank_line_span(&source[previous_end..start]).is_some()
+            && source
+                .get(previous_end..start)
+                .and_then(wikidot_blank_line_span)
+                .is_some()
         {
             return true;
         }

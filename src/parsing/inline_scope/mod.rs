@@ -5828,7 +5828,7 @@ fn append_root_sequence<'t>(
         )
         && output.last().is_some_and(|previous| {
             let Element::Container(paragraph) = previous else {
-                return false;
+                unreachable!();
             };
             paragraph.elements().last().is_some_and(|tail| {
                 // A content-bearing tail ends its chunk on live (heading
@@ -6416,9 +6416,10 @@ fn lower_inline_size_open<'t>(
             },
             false,
         );
-        if let Some(tail) = active.active_tail {
-            active.scopes[tail].empty_raw_remaining_units = empty_raw_units;
-        }
+        let Some(tail) = active.active_tail else {
+            unreachable!();
+        };
+        active.scopes[tail].empty_raw_remaining_units = empty_raw_units;
         active.record_open_instance(current);
         emit_align_led_loose_opener_breaks(&state.output, source, &mut state.run, active);
     } else if !head_source.is_empty() {
@@ -7095,10 +7096,11 @@ fn lower_inline_anchor_open<'t>(
             ScopeWrapper::Anchor { attributes, target },
             scored,
         );
-        if let Some(scope) = active.scopes.last_mut() {
-            scope.keep_closing_break = keep_closing_break;
-            scope.keep_trailing_break = keep_trailing_break;
-        }
+        let Some(scope) = active.scopes.last_mut() else {
+            unreachable!();
+        };
+        scope.keep_closing_break = keep_closing_break;
+        scope.keep_trailing_break = keep_trailing_break;
         if scored {
             if scored_after_list {
                 active.scored_anchor_after_list_position = active.anchor_position();
@@ -7826,25 +7828,28 @@ fn lower_block_or_container_in_sequence<'t, I>(
                 {
                     collapsible.wikidot_block_open_elements =
                         active.nested_empty_copies();
-                    if let Some(position) = active.anchor_position() {
-                        active.kill_from(position);
-                    }
+                    let Some(position) = active.anchor_position() else {
+                        unreachable!();
+                    };
+                    active.kill_from(position);
                 }
                 if let Element::Code(code_block) = &mut element
                     && active.has_anchor_scope()
                 {
                     code_block.wikidot_block_open_elements = active.nested_empty_copies();
-                    if let Some(position) = active.anchor_position() {
-                        active.kill_from(position);
-                    }
+                    let Some(position) = active.anchor_position() else {
+                        unreachable!();
+                    };
+                    active.kill_from(position);
                 }
                 if let Element::Math(math) = &mut element
                     && active.has_anchor_scope()
                 {
                     math.wikidot_block_open_elements = active.nested_empty_copies();
-                    if let Some(position) = active.anchor_position() {
-                        active.kill_from(position);
-                    }
+                    let Some(position) = active.anchor_position() else {
+                        unreachable!();
+                    };
+                    active.kill_from(position);
                 }
                 if is_wikidot_embed_no_match_error_block(&element)
                     && let Some(position) = active.anchor_position()
@@ -9819,7 +9824,7 @@ fn merge_space_across_vanished(elements: &mut Vec<Element>, index: usize) {
         return;
     }
     let Element::Text(text) = &mut elements[index] else {
-        return;
+        unreachable!();
     };
     let stripped: String = text.chars().skip(1).collect();
     if stripped.is_empty() {
@@ -13692,11 +13697,11 @@ fn fix_outer_close_eof_breaks<'t>(
     }
     let followed_by_paragraph = matches!(children.get(idx + 1), Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph);
     let Some(elements) = post_list_segment_elements_mut(&mut children[idx]) else {
-        return;
+        unreachable!();
     };
     let literal_end = closer_literal_text_len(elements);
     if literal_end == 0 {
-        return;
+        unreachable!();
     }
     let rest: Vec<Element<'t>> = elements.drain(literal_end..).collect();
     if followed_by_paragraph {
@@ -13938,9 +13943,10 @@ fn restyle_list_items<'t>(items: &mut Vec<ListItem<'t>>, attrs: &AttributeMap<'t
                     Element::Text(Cow::Borrowed("")),
                 )];
                 restyle_span_children(&mut single, attrs);
-                if let Some(inner) = single.pop() {
-                    **element = inner;
-                }
+                let Some(inner) = single.pop() else {
+                    unreachable!();
+                };
+                **element = inner;
             }
         }
     }
@@ -14068,7 +14074,7 @@ fn fix_post_list_wrapper_tail<'t>(children: &mut [Element<'t>], anchor: usize) -
                 && elements_have_closer_literal(container.elements())
     );
     let Some(elements) = post_list_segment_elements_mut(&mut children[index]) else {
-        return false;
+        unreachable!();
     };
     if closer_literal_text_len(elements) > 0 {
         return false;

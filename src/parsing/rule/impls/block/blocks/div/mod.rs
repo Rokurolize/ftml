@@ -2053,7 +2053,7 @@ where
             break;
         }
         if scan.step().is_err() {
-            return None;
+            unreachable!();
         }
     }
     if scan.current().token != Token::LeftBlock {
@@ -2186,7 +2186,7 @@ where
             }
             _ => {
                 if scan.step().is_err() {
-                    return None;
+                    unreachable!();
                 }
             }
         }
@@ -3856,7 +3856,7 @@ where
         )
     {
         if sub.step().is_err() {
-            return Ok(None);
+            unreachable!();
         }
     }
     if sub.current().span.start != closer_byte {
@@ -3984,7 +3984,7 @@ where
         )
     {
         if sub.step().is_err() {
-            return Ok(None);
+            unreachable!();
         }
     }
     if sub.current().span.start != closer_byte {

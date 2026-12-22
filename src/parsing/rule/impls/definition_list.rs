@@ -3889,4 +3889,15 @@ mod targeted_definition_batch5_tests {
             parse_wikidot(source);
         }
     }
+
+    #[test]
+    fn definition_batch9_trailing_void_and_same_line_edges() {
+        for source in [
+            ": t : a\n\u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n----\n~~~~",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n> q\n",
+            ": t : \u{5b}\u{5b}span_]]x\n\u{5b}\u{5b}/span]]\n  \u{5b}\u{5b}=]]\ny\n\u{5b}\u{5b}/=]]",
+        ] {
+            parse_wikidot(source);
+        }
+    }
 }

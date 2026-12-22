@@ -2802,7 +2802,7 @@ fn prepare_wikidot_unwrapped_deflist_div(
         return false;
     }
     let Some(prefix) = source.get(..rule_start) else {
-        return false;
+        unreachable!();
     };
     let Some(without_nl) = prefix.strip_suffix('\n') else {
         return false;

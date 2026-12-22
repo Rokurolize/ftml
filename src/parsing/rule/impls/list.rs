@@ -3216,12 +3216,11 @@ fn collapse_wikidot_run_list<'t>(element: Element<'t>) -> Element<'t> {
             inner_elements.pop()
         }
         Some(ListItem::SubList { element }) => Some(*element),
-        other => {
-            if let Some(other) = other {
-                items.push(other);
-            }
+        Some(other) => {
+            items.push(other);
             None
         }
+        None => unreachable!(),
     };
     let inner = match inner {
         Some(inner @ Element::List { .. }) => inner,

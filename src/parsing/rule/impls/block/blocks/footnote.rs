@@ -72,8 +72,11 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
     }
 
     if parser.settings().layout.legacy()
-        && !parser.full_text().inner()[opener_start + "[[footnote]]".len()..]
-            .contains("[[/footnote]]")
+        && parser
+            .full_text()
+            .inner()
+            .get(opener_start + "[[footnote]]".len()..)
+            .is_none_or(|rest| !rest.contains("[[/footnote]]"))
         && !parser.has_body_end_block(&BLOCK_FOOTNOTE)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));

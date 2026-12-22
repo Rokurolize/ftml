@@ -1673,9 +1673,7 @@ where
             }
             _ => elements.push(Element::Text(Cow::Borrowed(fallback.current().slice))),
         }
-        if fallback.step().is_err() {
-            return None;
-        }
+        fallback.step().expect("non-InputEnd token");
         if fallback.current().span.start <= before {
             return None;
         }

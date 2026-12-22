@@ -1027,19 +1027,18 @@ fn assemble_explicit_list_items<'r, 't>(
                     // Live puts sibling native lists under one outer item:
                     // each interior list joins the open inline-styled item
                     // instead of opening one of its own.
-                    if let Some(ListItem::SubList { element: sub }) = items.pop() {
-                        let mut attributes = AttributeMap::new();
-                        assert!(
-                            attributes.insert(
-                                "style",
-                                cow!("list-style: none; display: inline")
-                            )
-                        );
-                        items.push(ListItem::Elements {
-                            elements: vec![*sub],
-                            attributes,
-                        });
-                    }
+                    let Some(ListItem::SubList { element: sub }) = items.pop() else {
+                        unreachable!("checked sublist tail");
+                    };
+                    let mut attributes = AttributeMap::new();
+                    assert!(
+                        attributes
+                            .insert("style", cow!("list-style: none; display: inline"))
+                    );
+                    items.push(ListItem::Elements {
+                        elements: vec![*sub],
+                        attributes,
+                    });
                 }
                 if parser.settings().layout.legacy()
                     && let Some(ListItem::Elements { elements, .. }) = items.last_mut()
@@ -2928,28 +2927,29 @@ fn try_rejoin_following_native_list<'r, 't>(
     let (extra_elements, extra_errors, _): (Elements<'t>, Vec<ParseError>, bool) =
         success.into();
     let extra_elements: Vec<Element<'t>> = extra_elements.into_iter().collect();
-    if let Element::List {
+    let Element::List {
         items: ref mut base_items,
         ..
     } = *element
-    {
-        for extra in extra_elements {
-            if let Element::List {
-                items: extra_items,
-                ltype: extra_lt,
-                ..
-            } = extra
-                && extra_lt == rejoin_ltype
-            {
-                base_items.extend(extra_items);
-            }
+    else {
+        unreachable!("rejoin target is list");
+    };
+    for extra in extra_elements {
+        if let Element::List {
+            items: extra_items,
+            ltype: extra_lt,
+            ..
+        } = extra
+            && extra_lt == rejoin_ltype
+        {
+            base_items.extend(extra_items);
         }
-        if !extra_errors.is_empty() {
-            errors.extend(extra_errors);
-        }
-        let _ = &mut *parser;
-        parser.update(&absorb);
     }
+    if !extra_errors.is_empty() {
+        errors.extend(extra_errors);
+    }
+    let _ = &mut *parser;
+    parser.update(&absorb);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6298,7 +6298,7 @@ pub(super) fn parse_list_item<'r, 't>(
                 .iter()
                 .flat_map(|item| match item {
                     ListItem::Elements { elements: inner, .. } => inner.clone(),
-                    ListItem::SubList { .. } => Vec::new(),
+                    ListItem::SubList { .. } => unreachable!("checked deep items"),
                 })
                 .collect();
             if deep_formation {
@@ -6431,9 +6431,10 @@ pub(super) fn parse_list_item<'r, 't>(
                 _ => None,
             };
         if let Some((split, escaped_items)) = partial_escape {
-            if let Some(Element::List { items, .. }) = elements.get_mut(1) {
-                items.truncate(split);
-            }
+            let Some(Element::List { items, .. }) = elements.get_mut(1) else {
+                unreachable!("straddle split tail is list");
+            };
+            items.truncate(split);
             let element =
                 Element::Partial(PartialElement::ListItem(ListItem::Elements {
                     elements,
@@ -6502,12 +6503,14 @@ pub(super) fn parse_list_item<'r, 't>(
                 .collect();
             if matches!(closer_text.as_str(), "[[/li]]" | "[[/ul]]" | "[[/ol]]") {
                 elements.truncate(1);
-                if let Some(Element::List { items: target, .. }) = elements.last_mut() {
-                    target.push(ListItem::Elements {
-                        attributes: AttributeMap::new(),
-                        elements: vec![Element::Text(Cow::Owned(closer_text))],
-                    });
-                }
+                let Some(Element::List { items: target, .. }) = elements.last_mut()
+                else {
+                    unreachable!("closer target head is list");
+                };
+                target.push(ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![Element::Text(Cow::Owned(closer_text))],
+                });
             }
         }
         let list_item = ListItem::Elements {

@@ -1989,9 +1989,7 @@ fn take_simple_row_line_suffix<'r, 't>(
             Token::LeftBlock | Token::LeftBlockStar | Token::LeftBlockEnd => break,
             _ => {
                 let slice = parser.current().slice;
-                if !slice.is_empty() {
-                    suffix.push(text!(slice));
-                }
+                suffix.push(text!(slice));
                 parser.step()?;
             }
         }
@@ -3113,9 +3111,7 @@ fn finish_wikidot_swallow_li_blank_tail<'r, 't>(
             continue;
         }
         let slice = parser.current().slice;
-        if !slice.is_empty() {
-            tail_elements.push(text!(slice));
-        }
+        tail_elements.push(text!(slice));
         parser.step()?;
     }
     let source = parser.full_text().inner();
@@ -3228,9 +3224,7 @@ fn finish_wikidot_swallow_li_blank_tail<'r, 't>(
                     continue;
                 }
                 let slice = parser.current().slice;
-                if !slice.is_empty() {
-                    item_els.push(text!(slice));
-                }
+                item_els.push(text!(slice));
                 parser.step()?;
             }
             items.push(crate::tree::ListItem::Elements {

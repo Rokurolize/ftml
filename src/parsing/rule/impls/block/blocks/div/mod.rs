@@ -2664,7 +2664,7 @@ fn parse_fn<'r, 't>(
             {
                 let paragraph_break = parser.current().token == Token::ParagraphBreak;
                 if parser.step().is_err() {
-                    break;
+                    unreachable!("exhibited div head walk before InputEnd");
                 }
                 if paragraph_break {
                     break;

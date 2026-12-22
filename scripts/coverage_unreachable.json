@@ -1615,6 +1615,12 @@
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
+      2667,
+      "parse_fn",
+      "9aed56442f014b77",
+      "Inside while parser.current().token != Token::InputEnd, so parser.step() cannot fail."
+    ],
+    [
       2975,
       "parse_fn",
       "550c1d57fb6400e5",
@@ -2435,6 +2441,12 @@
       "consume_wikidot_li_body_segments",
       "e0d142fb10354e2a",
       "wikidot_li_non_ending_close_here maps WikidotLiCloseDisposition::End to None."
+    ],
+    [
+      6564,
+      "wikidot_math_fossil_search_body",
+      "13ad64e57fd7cc1f",
+      "Popping start immediately returns because stack.is_empty(), so start is never inserted into dead."
     ],
     [
       6632,

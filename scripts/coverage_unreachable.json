@@ -72,9 +72,6 @@
     [12732, "unwrap_scored_frame_edges", "5d76ccbdeb855f76", "The edge test matches the indexed container before taking its children."],
     [14143, "dissolve_post_list_segments", "f6bcb74bf0dbff22", "is_closer_literal_span requires a span container. The split arm reuses the checked child."]
   ],
-  "src/parsing/paragraph/mod.rs": [
-    [1522, "gather_paragraphs", "f4257bf8eb496db3", "The only ownership setters in gallery.rs return Multiple. A residual closing bracket guarantees a nonzero residual count."]
-  ],
   "src/parsing/paragraph/scored_anchor.rs": [
     [146, "lower_wikidot_unsplit_and_distant_scored_anchors", "b1f68f1f7df1fa09", "The paragraph predicate checks slot i and later removals affect only subsequent indices."],
     [175, "lower_wikidot_unsplit_and_distant_scored_anchors", "e4f0548a09ebc951", "The paragraph predicate checks slot i and later removals affect only subsequent indices."],

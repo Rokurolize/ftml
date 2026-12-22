@@ -25,6 +25,13 @@ const MALFORMED_SOURCES: &[&str] = &[
     "[[form[[li**]]]]|\n[[[[footnote ",
     "[[span data-x//=\"0\"]]x[[/span]]",
     "[[div data-x//=\"0\"]]x[[/div]]",
+    "> __a\n> [[gallery]]]\n> [[l+[[/a_]] lb\n> __",
+    "[[div class=\"\\\n[[iframe x]]\n[!--\"]]\n\n`[[]]\n[[/ul]]\n\n[\n[[cell]]\n[footnoteblock]]ol]]`--]``\n[[/div]]",
+    "> line1\n> line2\n> [[ul]]\n> [[gallery]]]]a[[/l",
+    "> [[a href=\"#x\"]]\n> \n> [[gallery]]]]\n> [[li]]x\n[[html]]\n[[/li]]\n> [[/ul]]\n> [[/a]]",
+    "[[ul_]]\nintro\n> text\n: q : w\n[[li]]\n**\na\n[[ul]]\n[[li]]\nx\n[[/li]]\n[[/ul]]\nb**\n[[/span]]]]item\n\nmore\n\n _\nevenmore[",
+    "[[ul_]]\nintro\n> text\n: q : w\n[[li]][[dvi]ass=\"s2\"]]\nb\n[[/span]]]a\n\nb[[/div]]\n\nmore[[/li]]\n[[/ul]]",
+    "[[note]]\n[[ul]]\n[[li]]\n[[span]]\n> [[u[li]]\n> [[tab\u{2029}view]]\n> [[tab A]]\n> [[tabview]]\n> [[tab A]]\n> [\n[[math]]\n[\n<span>\nul]]\n[/a]]\n[[a_]]  \n\ny\n[[/a]]> [[li]]\n> ||c||\n> [[/li]]\nfexpr TRUE >> | T2 | F2]] ; [[#ifexpr FALSE [[iftags ]]| T3 | F3]]> [[/ul]]\n> [class=\"outer\"]]A[[div_]]\n[[div_]]\n[[/div]]\n[[/div]]B[[/span]]\n\n[reader@example.org [[$DV$]]]tab]]\n> [[/tabview]]\n> [[\n{{\n/tab]]\n> [[/tab**view]]\n> [[/li]]\n> [[/ul]]\n[[/span]]\n[[/li]]\n[[/ul]]\n[[/note]]",
 ];
 
 #[test]

@@ -1493,8 +1493,11 @@ mod targeted_align_batch5_tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         for escaped in [
-            "\\\u{5b}\u{5b}=]]\n+ h \u{5b}\u{5b}/=]]",
-            "\\\u{5b}\u{5b}=]]\n@@x@@\n+ h \u{5b}\u{5b}/=]]",
+            "\\\u{5b}\u{5b}=]]\n+ h \u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/=]]",
+            "\\\u{5b}\u{5b}=]]\n@@x@@\n+ h \u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/=]]",
+            "\\\u{5b}\u{5b}=]]\nx\n\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/=]]",
+            "\\\u{5b}\u{5b}=]]\n@@x@@\n\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/=]]",
+            "\\\u{5b}\u{5b}=]]\n\u{5b}\u{5b}/=]]",
         ] {
             let tokenization = crate::tokenize(escaped);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
@@ -1519,8 +1522,11 @@ mod targeted_align_batch5_tests {
             "\u{5b}\u{5b}=]]\n+ heading \u{5b}\u{5b}/=]]\n+ second",
             "\u{5b}\u{5b}=]]\n+ heading \u{5b}\u{5b}/=]]\n+ second \u{5b}\u{5b}/=]]",
             "\u{5b}\u{5b}=]]\n+ heading \u{5b}\u{5b}/=]]\n+ second \u{5b}\u{5b}/=]]\n+ third",
-            "\u{5b}\u{5b}=]]\n+ heading \u{5b}\u{5b}/=]]\n\u{5b}\u{5b}div]]\n+ inner \u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/div]]",
-            "\u{5b}\u{5b}=]]\n+ heading \u{5b}\u{5b}/=]]\n\u{5b}\u{5b}code]]\n\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/code]]",
+            "\u{5b}\u{5b}=]]\n+ \u{5b}\u{5b}/=]]\n+ \u{5b}\u{5b}/=]]\n+ x",
+            "\u{5b}\u{5b}=]]\n+ \u{5b}\u{5b}/=]]\n\u{5b}\u{5b}div]]\n+ inner \u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}=]]\n+ \u{5b}\u{5b}/=]]\n\u{5b}\u{5b}code]]\n\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/code]]",
+            "\u{5b}\u{5b}=]]\n+ h\u{5b}\u{5b}/=]]\n+ h2\u{5b}\u{5b}/=]]\ntail",
+            "\u{5b}\u{5b}=]]\n+ h [!--c--]\u{5b}\u{5b}/=]]\n+ h2",
         ] {
             let mut processed = source.to_owned();
             crate::preprocess_for_layout(&mut processed, Layout::Wikidot);

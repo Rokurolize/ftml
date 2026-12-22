@@ -1,3 +1,6 @@
+#[path = "corpus_mutation_robustness.rs"]
+mod corpus_mutation_robustness;
+
 #[path = "proptest_fixed_bugs.rs"]
 mod proptest_fixed_bugs;
 
@@ -453,3 +456,6 @@ mod wikidot_wave36_div_tabview_embed_headings {
         );
     }
 }
+
+#[path = "malformed_input_regressions.rs"]
+mod malformed_input_regressions;

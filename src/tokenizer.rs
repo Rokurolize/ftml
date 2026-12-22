@@ -352,3 +352,72 @@ mod test {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::delayed::{GeneratedInput, SlotId};
+
+    #[test]
+    fn delayed_marker_accessors_cover_other_variants() {
+        let generated = DelayedMarker::Generated(GeneratedInput {
+            source_range: 0..1,
+            id: SlotId::new(1),
+            kind: GeneratedKind::PageLink,
+            occurrence: 0,
+        });
+        assert!(generated.runtime_literal().is_none());
+        assert!(generated.runtime_scalar().is_none());
+        let literal = DelayedMarker::RuntimeLiteral(0..1);
+        assert_eq!(literal.runtime_literal(), Some(&(0..1)));
+        assert!(literal.runtime_scalar().is_none());
+        let scalar = DelayedMarker::RuntimeScalar(0..1);
+        assert!(scalar.runtime_literal().is_none());
+        assert_eq!(scalar.runtime_scalar(), Some(&(0..1)));
+    }
+
+    #[test]
+    fn delayed_segments_tokenize_empty_runtime_scalar_and_generated_kinds() {
+        let scalar = tokenize_delayed_segments(
+            "",
+            &[InputSegment::text(0..0, TextOrigin::RuntimeScalar)],
+        );
+        assert!(
+            scalar
+                .tokens()
+                .iter()
+                .all(|token| token.token != Token::RuntimeText)
+        );
+        let text = "ab";
+        let generated = tokenize_delayed_segments(
+            text,
+            &[
+                InputSegment::generated(GeneratedInput {
+                    source_range: 0..1,
+                    id: SlotId::new(1),
+                    kind: GeneratedKind::PageLink,
+                    occurrence: 0,
+                }),
+                InputSegment::generated(GeneratedInput {
+                    source_range: 1..2,
+                    id: SlotId::new(2),
+                    kind: GeneratedKind::TagLinks,
+                    occurrence: 0,
+                }),
+            ],
+        );
+        assert!(generated.has_generated());
+        assert!(
+            generated
+                .tokens()
+                .iter()
+                .any(|token| token.token == Token::GeneratedPageLink)
+        );
+        assert!(
+            generated
+                .tokens()
+                .iter()
+                .any(|token| token.token == Token::GeneratedTagLinks)
+        );
+    }
+}

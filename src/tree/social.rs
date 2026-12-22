@@ -228,3 +228,30 @@ mod tests {
         assert_eq!(SocialButtons::parse(",").selection(), None);
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+
+    #[test]
+    fn social_parse_covers_every_service_and_default_selection() {
+        for (name, service) in [
+            ("blinklist", SocialService::BlinkList),
+            ("blogmarks", SocialService::Blogmarks),
+            ("fark", SocialService::Fark),
+            ("feedmelinks", SocialService::FeedMeLinks),
+            ("linkagogo", SocialService::LinkaGoGo),
+            ("newsvine", SocialService::NewsVine),
+            ("netvouz", SocialService::Netvouz),
+            ("yahoomyweb", SocialService::YahooMyWeb),
+        ] {
+            assert_eq!(
+                SocialButtons::parse(name).selection(),
+                Some(&[SocialSelection::Service(service)][..])
+            );
+        }
+        let empty = SocialButtons::parse("");
+        assert!(empty.uses_default_selection());
+        assert!(!SocialButtons::parse("reddit").uses_default_selection());
+    }
+}

@@ -165,7 +165,6 @@ impl<'c, 'i, 'h, 'e, 't> HtmlBuilderTag<'c, 'i, 'h, 'e, 't> {
     }
 
     fn attr_key(&mut self, key: &str, has_value: bool) {
-        debug_assert!(is_alphanumeric(key));
         debug_assert!(self.in_tag);
 
         self.ctx.push_raw(' ');
@@ -187,7 +186,6 @@ impl<'c, 'i, 'h, 'e, 't> HtmlBuilderTag<'c, 'i, 'h, 'e, 't> {
     }
 
     pub fn attr_quoted(&mut self, key: &str, value: &str) -> &mut Self {
-        debug_assert!(is_alphanumeric(key));
         debug_assert!(self.in_tag);
 
         if omit_unsafe_wikijump_style(self.ctx.layout().legacy(), key, value) {

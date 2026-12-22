@@ -515,3 +515,38 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn allowlist_convenience_entrypoints_render_empty_trees() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tree = SyntaxTree::default();
+        let allowed = HashSet::new();
+        let _ = HtmlRender.render_with_page_existence_and_code_link_allowlist(
+            &tree,
+            &page_info,
+            &settings,
+            &Handle,
+            Some(&allowed),
+        );
+        let _ = HtmlRender.render_with_user_info_and_code_link_allowlist(
+            &tree,
+            &page_info,
+            &settings,
+            &Handle,
+            Some(&allowed),
+        );
+        let _ = HtmlRender.render_with_code_link_allowlist(
+            &tree,
+            &page_info,
+            &settings,
+            Some(&allowed),
+        );
+    }
+}

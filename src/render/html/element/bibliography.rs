@@ -732,3 +732,334 @@ mod tests {
         assert!(output.body.contains("Alpha &amp; source"));
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::Handle;
+    use crate::render::html::HtmlOutput;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, BibliographyList, CollapsibleElement, ContainerType,
+        DefinitionListItem, ListItem, ListType, PartialElement, Tab, Table, TableCell,
+        TableRow, TableType,
+    };
+    use std::num::NonZeroU32;
+
+    fn table() -> Element<'static> {
+        Element::Table(Table {
+            table_type: TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        })
+    }
+
+    fn list() -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items: Vec::new(),
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    fn cell(elements: Vec<Element<'static>>) -> TableCell<'static> {
+        TableCell {
+            header: false,
+            column_span: NonZeroU32::new(1).unwrap(),
+            align: None,
+            attributes: AttributeMap::new(),
+            elements,
+        }
+    }
+
+    fn row(cells: Vec<TableCell<'static>>) -> TableRow<'static> {
+        TableRow {
+            attributes: AttributeMap::new(),
+            cells,
+        }
+    }
+
+    fn tab(elements: Vec<Element<'static>>) -> Tab<'static> {
+        Tab {
+            label: cow!("tab"),
+            elements,
+            wikidot_label_spans: Vec::new(),
+            wikidot_row_cut: None,
+        }
+    }
+
+    #[test]
+    fn outer_table_and_list_helpers_cover_every_wrapper() {
+        let both = || vec![table(), list()];
+        let wrappers = vec![
+            Element::Container(Container::new(
+                ContainerType::Div,
+                both(),
+                AttributeMap::new(),
+            )),
+            Element::Collapsible(Box::new(CollapsibleElement {
+                elements: both(),
+                unfolded_tail_start: None,
+                wikidot_label_spans: Vec::new(),
+                wikidot_bottom_label_spans: None,
+                wikidot_block_open_elements: Vec::new(),
+                attributes: AttributeMap::new(),
+                start_open: false,
+                show_text: None,
+                hide_text: None,
+                show_top: false,
+                show_bottom: false,
+            })),
+            Element::Anchor {
+                target: None,
+                attributes: AttributeMap::new(),
+                elements: both(),
+            },
+            Element::Color {
+                color: cow!("red"),
+                background: false,
+                elements: both(),
+                attributes: AttributeMap::new(),
+            },
+            Element::DefinitionList(vec![DefinitionListItem {
+                key_string: cow!("k"),
+                key_elements: vec![table()],
+                value_elements: vec![list()],
+            }]),
+            Element::Partial(PartialElement::TableRow(row(vec![
+                cell(vec![table()]),
+                cell(vec![list()]),
+            ]))),
+            Element::Partial(PartialElement::TableCell(cell(both()))),
+            Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: both(),
+            })),
+            Element::Partial(PartialElement::ListItem(ListItem::SubList {
+                element: Box::new(Element::Container(Container::new(
+                    ContainerType::Div,
+                    both(),
+                    AttributeMap::new(),
+                ))),
+            })),
+            Element::Partial(PartialElement::WikidotFoster(both())),
+            Element::Partial(PartialElement::Tab(tab(both()))),
+        ];
+        for element in &wrappers {
+            assert!(element_contains_outer_table(element), "{element:?}");
+            assert!(element_contains_outer_list(element), "{element:?}");
+        }
+        assert!(!element_contains_outer_table(&list()));
+        assert!(!element_contains_outer_list(&table()));
+        assert!(!element_contains_outer_table(&text!("x")));
+        assert!(!element_contains_outer_list(&text!("x")));
+        assert!(elements_contain_outer_table(&[table()]));
+        assert!(elements_contain_outer_list(&[list()]));
+        assert!(!elements_contain_outer_table(&[text!("x")]));
+        assert!(!elements_contain_outer_list(&[text!("x")]));
+    }
+
+    #[test]
+    fn residual_crossing_reports_table_list_and_none() {
+        let mut bibliography = Bibliography::new();
+        bibliography.add(cow!("alpha"), vec![text!("alpha")]);
+        assert_eq!(wikidot_bibliography_residual_crossing(&bibliography), None);
+        bibliography.add_residual(table());
+        assert_eq!(
+            wikidot_bibliography_residual_crossing(&bibliography),
+            Some(WikidotBibliographyResidualCrossing::OuterTable)
+        );
+        let mut bibliography = Bibliography::new();
+        bibliography.add_residual(list());
+        assert_eq!(
+            wikidot_bibliography_residual_crossing(&bibliography),
+            Some(WikidotBibliographyResidualCrossing::OuterList)
+        );
+        let mut bibliography = Bibliography::new();
+        bibliography.add_residual(text!("residual"));
+        assert_eq!(wikidot_bibliography_residual_crossing(&bibliography), None);
+        let empty = Bibliography::new();
+        assert_eq!(wikidot_bibliography_residual_crossing(&empty), None);
+    }
+
+    #[test]
+    fn wrapper_application_and_merge_cover_color_container_and_prefix_paths() {
+        let attributes = AttributeMap::new();
+        let container_wrapper = BibliographyScopeWrapper::Container {
+            ctype: ContainerType::Div,
+            attributes: attributes.clone(),
+        };
+        let color_wrapper = BibliographyScopeWrapper::Color {
+            color: cow!("red"),
+            background: true,
+        };
+        assert_eq!(
+            apply_bibliography_wrappers(&[text!("a")], &[], Some("1. ".to_owned())),
+            vec![text!("1. "), text!("a")]
+        );
+        assert_eq!(
+            apply_bibliography_wrappers(&[text!("a")], &[], None),
+            vec![text!("a")]
+        );
+        let wrapped = apply_bibliography_wrappers(
+            &[text!("body")],
+            std::slice::from_ref(&container_wrapper),
+            Some("2. ".to_owned()),
+        );
+        assert!(matches!(wrapped.first(), Some(Element::Container(_))));
+        assert!(wrapped.len() >= 2);
+        let nested = wrap_bibliography_entry_prefix(
+            &[
+                Element::Container(Container::new(
+                    ContainerType::Div,
+                    vec![text!("inside")],
+                    attributes.clone(),
+                )),
+                Element::Color {
+                    color: cow!("red"),
+                    background: true,
+                    elements: vec![text!("color")],
+                    attributes: AttributeMap::new(),
+                },
+            ],
+            &[container_wrapper.clone(), color_wrapper.clone()],
+            "3. ".to_owned(),
+        );
+        assert!(!nested.is_empty());
+        let chain = apply_bibliography_wrappers(
+            &[text!("body")],
+            &[container_wrapper.clone(), color_wrapper.clone()],
+            None,
+        );
+        let color_merged = merge_bibliography_wrappers(
+            vec![
+                bibliography_build_wrapper(&color_wrapper, vec![text!("a")]),
+                bibliography_build_wrapper(&color_wrapper, vec![text!("b")]),
+                bibliography_build_wrapper(&container_wrapper, vec![text!("c")]),
+            ],
+            &[color_wrapper.clone(), container_wrapper.clone()],
+        );
+        assert_eq!(color_merged.len(), 2);
+        let unmatched = apply_bibliography_wrappers(
+            &[
+                Element::Container(Container::new(
+                    ContainerType::Div,
+                    vec![text!("existing")],
+                    attributes,
+                )),
+                text!("tail"),
+            ],
+            &[container_wrapper],
+            None,
+        );
+        assert_eq!(unmatched.len(), 2);
+        assert_eq!(chain.len(), 1);
+        assert!(bibliography_scope_children(&text!("none")).is_empty());
+        let _ = bibliography_merge_into(&mut text!("a"), text!("b"), &[]);
+        let _ = bibliography_merge_into(
+            &mut text!("a"),
+            text!("b"),
+            &[BibliographyScopeWrapper::Color {
+                color: cow!("red"),
+                background: false,
+            }],
+        );
+        let mut left = bibliography_build_wrapper(&color_wrapper, vec![text!("a")]);
+        let right = bibliography_build_wrapper(&color_wrapper, vec![text!("b")]);
+        assert!(bibliography_merge_into(&mut left, right, &[color_wrapper],));
+    }
+
+    #[test]
+    fn wikidot_missing_bibcite_and_bibliography_title_variants() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let footnotes: [Vec<Element<'static>>; 0] = [];
+        let mut bibliographies = BibliographyList::new();
+        let mut bibliography = Bibliography::new();
+        bibliography.add(cow!("alpha"), vec![text!("Alpha")]);
+        bibliographies.push(bibliography);
+        let mut ctx = HtmlContext::new(
+            &page_info,
+            &Handle,
+            &settings,
+            &[],
+            &footnotes,
+            &bibliographies,
+            0,
+        );
+        render_bibcite(&mut ctx, "missing", false, false);
+        render_bibcite(&mut ctx, "missing", false, true);
+        render_bibcite(&mut ctx, "missing", true, false);
+        render_bibcite(&mut ctx, "alpha", false, false);
+        render_bibcite(&mut ctx, "alpha", true, false);
+        render_bibliography(
+            &mut ctx,
+            Some("Title"),
+            0,
+            bibliographies.get_bibliography(0),
+        );
+        render_bibliography(&mut ctx, Some(""), 0, bibliographies.get_bibliography(0));
+        render_bibliography(&mut ctx, None, 0, bibliographies.get_bibliography(0));
+        let output = HtmlOutput::from(ctx);
+        assert!(output.body.contains("Bibliography item"));
+        assert!(output.body.contains("[[bibcite missing]]"));
+        assert!(output.body.contains("[[bibcite_ missing]]"));
+    }
+
+    #[test]
+    fn wikidot_bibliography_trailing_inside_and_after_render() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let footnotes: [Vec<Element<'static>>; 0] = [];
+        let bibliographies = BibliographyList::new();
+        for trailing in [
+            Some(WikidotBibliographyTrailing::InsideBibitems(&Element::Text(
+                cow!("inside"),
+            ))),
+            Some(WikidotBibliographyTrailing::AfterBibitems(&Element::Text(
+                cow!("after"),
+            ))),
+            None,
+        ] {
+            let bibliography = Bibliography::new();
+            let mut ctx = HtmlContext::new(
+                &page_info,
+                &Handle,
+                &settings,
+                &[],
+                &footnotes,
+                &bibliographies,
+                0,
+            );
+            render_wikidot_bibliography(&mut ctx, Some("Title"), &bibliography, trailing);
+            let output = HtmlOutput::from(ctx);
+            assert!(output.body.contains("bibitems"));
+        }
+    }
+
+    #[test]
+    fn render_missing_bibcite_wikijump_layout_paths() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let footnotes: [Vec<Element<'static>>; 0] = [];
+        let bibliographies = BibliographyList::new();
+        let mut ctx = HtmlContext::new(
+            &page_info,
+            &Handle,
+            &settings,
+            &[],
+            &footnotes,
+            &bibliographies,
+            0,
+        );
+        render_missing_bibcite(&mut ctx, "missing", true, false);
+        render_missing_bibcite(&mut ctx, "missing", false, true);
+        let output = HtmlOutput::from(ctx);
+        assert!(output.body.contains("missing"));
+    }
+}

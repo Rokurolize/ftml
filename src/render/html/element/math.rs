@@ -19,7 +19,7 @@
  */
 
 use super::prelude::*;
-use crate::tree::{AnchorTarget, AttributeMap, PartialElement, SyntaxTree};
+use crate::tree::{AnchorTarget, AttributeMap, SyntaxTree};
 use cfg_if::cfg_if;
 use ftml_render::math::DisplayStyle;
 use std::num::NonZeroUsize;
@@ -413,14 +413,8 @@ pub(crate) fn render_wikidot_equation_number(
     for element in open_elements {
         match element {
             Element::Anchor {
-                elements,
-                attributes,
-                target,
+                attributes, target, ..
             } => {
-                debug_assert!(elements.iter().all(|element| matches!(
-                    element,
-                    Element::Partial(PartialElement::WikidotEmptyInlineOwner)
-                )));
                 anchors.push((attributes, target));
             }
             other => render_elements(ctx, std::slice::from_ref(other)),

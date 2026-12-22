@@ -171,3 +171,93 @@ impl<'t> EmbedVideo<'t> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn video_json(source: &str, payload: &str) -> String {
+        let hash = SourceSha256::digest(source).to_hex();
+        format!(
+            r#"{{"source":{},"payload":{},"source-sha256":{}}}"#,
+            serde_json::to_string(source).unwrap(),
+            serde_json::to_string(payload).unwrap(),
+            serde_json::to_string(&hash).unwrap(),
+        )
+    }
+
+    #[test]
+    fn source_sha256_formats_and_round_trips() {
+        let digest = SourceSha256::digest("abc");
+        let hex = digest.to_hex();
+        assert_eq!(hex, digest.to_string());
+        assert_eq!(digest.as_bytes().len(), 32);
+        let parsed: SourceSha256 =
+            serde_json::from_str(&serde_json::to_string(&hex).unwrap()).unwrap();
+        assert_eq!(parsed, digest);
+        let upper = hex.to_ascii_uppercase();
+        let parsed_upper: SourceSha256 =
+            serde_json::from_str(&serde_json::to_string(&upper).unwrap()).unwrap();
+        assert_eq!(parsed_upper, digest);
+        assert!(serde_json::from_str::<SourceSha256>(r#""abcd""#).is_err());
+        let mut bad_high = hex.clone();
+        bad_high.replace_range(0..1, "g");
+        assert!(
+            serde_json::from_str::<SourceSha256>(
+                &serde_json::to_string(&bad_high).unwrap()
+            )
+            .is_err()
+        );
+        let mut bad_low = hex;
+        bad_low.replace_range(63..64, "z");
+        assert!(
+            serde_json::from_str::<SourceSha256>(
+                &serde_json::to_string(&bad_low).unwrap()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn embed_video_validates_and_copies_its_source_identity() {
+        let source = "[[embedvideo]]payload[[/embedvideo]]";
+        let valid = video_json(source, "payload");
+        let video: EmbedVideo<'_> = serde_json::from_str(&valid).unwrap();
+        assert_eq!(video.source(), source);
+        assert_eq!(video.payload(), "payload");
+        assert_eq!(video.source_sha256(), SourceSha256::digest(source));
+        let owned = video.to_owned();
+        assert_eq!(owned, video);
+        assert_eq!(
+            serde_json::to_value(&owned).unwrap()["source-sha256"],
+            SourceSha256::digest(source).to_hex()
+        );
+
+        let upper = video_json("[[EmbedVideo]]payload[[/embedvideo]]", "payload");
+        let upper: EmbedVideo<'_> = serde_json::from_str(&upper).unwrap();
+        assert_eq!(upper.payload(), "payload");
+
+        let mismatched_hash = video_json(source, "payload").replace(
+            &SourceSha256::digest(source).to_hex(),
+            &SourceSha256::digest("other").to_hex(),
+        );
+        assert!(serde_json::from_str::<EmbedVideo<'_>>(&mismatched_hash).is_err());
+        assert!(
+            serde_json::from_str::<EmbedVideo<'_>>(&video_json(source, "other")).is_err()
+        );
+        assert!(
+            serde_json::from_str::<EmbedVideo<'_>>(&video_json(
+                "[[embed]]payload[[/embedvideo]]",
+                "payload",
+            ))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<EmbedVideo<'_>>(&video_json(
+                "[[embedvideo]]payload[[embed]]",
+                "payload",
+            ))
+            .is_err()
+        );
+    }
+}

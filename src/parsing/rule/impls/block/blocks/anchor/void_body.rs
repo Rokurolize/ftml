@@ -1218,9 +1218,79 @@ mod targeted_void_body_tests {
             "\u{5b}\u{5b}a_ href=\"#x\"]]\n----\ntext\n\u{5b}\u{5b}/a]]\n: k : v",
             "\u{5b}\u{5b}a_ href=\"#x\"]]\n----\ntext\n----\nmore\n\u{5b}\u{5b}/a]]",
             "\u{5b}\u{5b}a_ href=\"#x\"]]\n----\ntext\n+ heading\n\u{5b}\u{5b}/a]]\nmore",
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n+ h\n\\\ntext\n----\nmore\n\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n+ h\ntext\n\\\n----\nmore\n\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n----\ntext\n\\\n----\nmore\n\u{5b}\u{5b}/a]]",
         ] {
             let tokenization = crate::tokenize(source);
             let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
         }
+    }
+    #[test]
+    fn scored_anchor_body_covers_leading_comment_break_and_fused_tail_residual() {
+        let info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source =
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n\n[!--x--]\nplain\n\n\u{5b}\u{5b}/a]]";
+        let body_start = source.find("]]").expect("outer head") + 2;
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &legacy);
+        while parser.current().token != Token::InputEnd
+            && parser.current().span.start < body_start
+        {
+            parser.step().expect("advance to body");
+        }
+        let result = parse_wikidot_scored_anchor_block_body(
+            &mut parser,
+            0,
+            AttributeMap::new(),
+            None,
+            WikidotScoredAnchorBlockKind::TrailingBlankInline,
+        );
+        assert!(result.is_ok(), "{result:?}");
+
+        let heading_source =
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n+ heading\n----\ntext\n\u{5b}\u{5b}/a]]\nmore";
+        let residual = heading_source.find("more").expect("tail");
+        let body_start = heading_source.find("]]").expect("outer head") + 2;
+        let tokenization = crate::tokenize(heading_source);
+        let mut parser = Parser::new(&tokenization, &info, &legacy);
+        while parser.current().token != Token::InputEnd
+            && parser.current().span.start < body_start
+        {
+            parser.step().expect("advance to body");
+        }
+        parser.set_block(&BLOCK_ANCHOR);
+        parser.note_fused_name_residual(residual);
+        let result = parse_wikidot_scored_anchor_block_body(
+            &mut parser,
+            0,
+            AttributeMap::new(),
+            None,
+            WikidotScoredAnchorBlockKind::HeadingBody,
+        );
+        assert!(result.is_ok(), "{result:?}");
+
+        let void_source =
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n----\ntext\n\u{5b}\u{5b}/a]]\nmore";
+        let residual = void_source.find("more").expect("tail");
+        let body_start = void_source.find("]]").expect("outer head") + 2;
+        let tokenization = crate::tokenize(void_source);
+        let mut parser = Parser::new(&tokenization, &info, &legacy);
+        while parser.current().token != Token::InputEnd
+            && parser.current().span.start < body_start
+        {
+            parser.step().expect("advance to body");
+        }
+        parser.set_block(&BLOCK_ANCHOR);
+        parser.note_fused_name_residual(residual);
+        let result = parse_wikidot_scored_anchor_block_body(
+            &mut parser,
+            0,
+            AttributeMap::new(),
+            None,
+            WikidotScoredAnchorBlockKind::VoidBlockBody,
+        );
+        assert!(result.is_ok(), "{result:?}");
     }
 }

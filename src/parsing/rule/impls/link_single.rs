@@ -15260,8 +15260,28 @@ mod targeted_batch5_tests {
         let mut numbering = WikidotTokenNumbering::new(&tokens, source);
         numbering.pass_comment();
 
+        let source = "[!--";
+        let custom = crate::tokenize(source).with_tokens(vec![token(
+            Token::LeftComment,
+            "[!--",
+            0..4,
+        )]);
+        let tokens = custom.tokens().to_vec();
+        let mut numbering = WikidotTokenNumbering::new(&tokens, source);
+        numbering.pass_comment();
+
         let source = "x\n";
         let tokens = crate::tokenize(source).tokens().to_vec();
+        let mut numbering = WikidotTokenNumbering::new(&tokens, source);
+        numbering.swallow_to_table_end(0);
+
+        let source = "\n";
+        let custom = crate::tokenize(source).with_tokens(vec![token(
+            Token::LineBreak,
+            "\n",
+            0..1,
+        )]);
+        let tokens = custom.tokens().to_vec();
         let mut numbering = WikidotTokenNumbering::new(&tokens, source);
         numbering.swallow_to_table_end(0);
 
@@ -15281,24 +15301,24 @@ mod targeted_batch5_tests {
         let mut numbering = WikidotTokenNumbering::new(&tokens, source);
         numbering.skip_para_boundary[0] = true;
         let line = NumberingLine {
-            start: 1,
-            end: 4,
+            start: 2,
+            end: 5,
             break_idx: None,
-            first_content: Some(1),
+            first_content: Some(2),
             item: None,
             comment_space: false,
         };
         let item = ListRegionItem {
             opener_start: 0,
             opener_end: 0,
-            closer_start: 4,
-            closer_end: 4,
+            closer_start: 5,
+            closer_end: 5,
         };
         let region = ListRegion {
-            start: 1,
+            start: 2,
             opener_end: 0,
-            closer_start: 4,
-            end: 4,
+            closer_start: 5,
+            end: 5,
             upper: false,
             scored: false,
             in_block: false,
@@ -15307,8 +15327,8 @@ mod targeted_batch5_tests {
             items: vec![ListRegionItem {
                 opener_start: 0,
                 opener_end: 0,
-                closer_start: 4,
-                closer_end: 4,
+                closer_start: 5,
+                closer_end: 5,
             }],
             pseudo_items: Vec::new(),
             children: Vec::new(),
@@ -15342,17 +15362,17 @@ mod targeted_batch5_tests {
         numbering.quote_interior[3] = true;
         let _ = numbering.finish(&[]);
 
-        let source = "@@\nx";
+        let source = "||@@\n";
         let custom = crate::tokenize(source).with_tokens(vec![
             token(Token::InputStart, "", 0..0),
-            token(Token::Raw, "@@", 0..2),
-            token(Token::LineBreak, "\n", 2..3),
-            token(Token::Identifier, "x", 3..4),
-            token(Token::InputEnd, "", 4..4),
+            token(Token::TableColumn, "||", 0..2),
+            token(Token::Raw, "@@", 2..4),
+            token(Token::LineBreak, "\n", 4..5),
+            token(Token::InputEnd, "", 5..5),
         ]);
         let tokens = custom.tokens().to_vec();
         let mut numbering = WikidotTokenNumbering::new(&tokens, source);
-        numbering.raw_spans = vec![(0, 2)];
+        numbering.raw_spans = vec![(2, 4)];
         let _ = numbering.finish(&[]);
     }
 
@@ -15430,11 +15450,23 @@ mod targeted_batch5_tests {
     fn link_single_owner_scan_branches() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        for source in ["\u{5b}\u{5b} ", "\u{5b}\u{5b}* "] {
-            let tokenization = crate::tokenize(source);
-            let parser = Parser::new(&tokenization, &page_info, &settings);
-            assert!(!wikidot_target_has_complete_owner(&parser));
-        }
+        let source = "\u{5b}\u{5b}";
+        let custom = crate::tokenize(source).with_tokens(vec![token(
+            Token::LeftBlock,
+            "\u{5b}\u{5b}",
+            0..2,
+        )]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!wikidot_target_has_complete_owner(&parser));
+
+        let source = "\u{5b}\u{5b}*";
+        let custom = crate::tokenize(source).with_tokens(vec![token(
+            Token::LeftBlockStar,
+            "\u{5b}\u{5b}*",
+            0..3,
+        )]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!wikidot_target_has_complete_owner(&parser));
 
         let source = "\u{5b}\u{5b}*user test]]";
         let tokenization = crate::tokenize(source);
@@ -15446,10 +15478,14 @@ mod targeted_batch5_tests {
         let parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(wikidot_label_has_complete_owner_with_math(&parser, false));
 
-        let source = "\u{5b}\u{5b}nosuchblock]]x";
-        let tokenization = crate::tokenize(source);
-        let parser = Parser::new(&tokenization, &page_info, &settings);
-        let _ = wikidot_label_has_complete_owner_with_math(&parser, true);
+        for source in [
+            "\u{5b}\u{5b}nosuchblock]]x",
+            "\u{5b}\u{5b}nosuch[!--x--]block]]x",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let parser = Parser::new(&tokenization, &page_info, &settings);
+            let _ = wikidot_label_has_complete_owner_with_math(&parser, true);
+        }
 
         let source = "\u{5b}\u{5b}footnote]]\u{5b}\u{5b}iftags +missing]]\u{5b}\u{5b}/footnote]]\u{5b}\u{5b}/iftags]]";
         let tokenization = crate::tokenize(source);

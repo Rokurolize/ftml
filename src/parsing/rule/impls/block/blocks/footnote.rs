@@ -3942,4 +3942,157 @@ mod targeted_footnote_batch5_tests {
             let _ = crate::parse(&tokenization, &page_info, &settings);
         }
     }
+    #[test]
+    fn footnote_batch6_custom_marker_and_fused_yield_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "\u{5b}\u{5b}footnote]]x\n\n*\u{5b}\u{5b}/footnote]]";
+        let base = crate::tokenize(source);
+        let custom = base.with_tokens(vec![
+            tok(Token::InputStart, "", 0..0),
+            tok(Token::LeftBlock, &source[0..2], 0..2),
+            tok(Token::Identifier, &source[2..10], 2..10),
+            tok(Token::RightBlock, &source[10..12], 10..12),
+            tok(Token::Identifier, &source[12..13], 12..13),
+            tok(Token::LineBreak, &source[13..14], 13..14),
+            tok(Token::LeftBlockEnd, &source[16..19], 16..19),
+            tok(Token::Identifier, &source[19..27], 19..27),
+            tok(Token::RightBlock, &source[27..29], 27..29),
+            tok(Token::InputEnd, "", 29..29),
+        ]);
+        let parsed = crate::parsing::parse_internal(&page_info, &settings, &custom);
+        assert_eq!(parsed.footnotes.len(), 1);
+        let body = &parsed.footnotes[0];
+        assert_eq!(body.len(), 2);
+        assert!(matches!(&body[0], Element::Text(text) if text.as_ref() == "x"));
+        assert!(matches!(&body[1], Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+                    && matches!(container.elements(), [Element::Text(text)] if text.as_ref() == "*")));
+
+        let source = "\u{5b}\u{5b}footnote]]x\n\n=\u{5b}\u{5b}/footnote]]";
+        let base = crate::tokenize(source);
+        let custom = base.with_tokens(vec![
+            tok(Token::InputStart, "", 0..0),
+            tok(Token::LeftBlock, &source[0..2], 0..2),
+            tok(Token::Identifier, &source[2..10], 2..10),
+            tok(Token::RightBlock, &source[10..12], 10..12),
+            tok(Token::Identifier, &source[12..13], 12..13),
+            tok(Token::LineBreak, &source[13..14], 13..14),
+            tok(Token::LeftBlockEnd, &source[16..19], 16..19),
+            tok(Token::Identifier, &source[19..27], 19..27),
+            tok(Token::RightBlock, &source[27..29], 27..29),
+            tok(Token::InputEnd, "", 29..29),
+        ]);
+        let parsed = crate::parsing::parse_internal(&page_info, &settings, &custom);
+        assert_eq!(parsed.footnotes.len(), 1);
+        let body = &parsed.footnotes[0];
+        assert_eq!(body.len(), 2);
+        assert!(matches!(&body[0], Element::Text(text) if text.as_ref() == "x"));
+        assert!(matches!(&body[1], Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+                    && matches!(container.elements(), [Element::Text(text)] if text.as_ref() == "=")));
+
+        let source = "\u{5b}\u{5b}footnote]]\n=\u{5b}\u{5b}/footnote]]";
+        let base = crate::tokenize(source);
+        let closer = source.find("\u{5b}\u{5b}/footnote]]").expect("closer");
+        let custom = base.with_tokens(vec![
+            tok(Token::InputStart, "", 0..0),
+            tok(Token::LeftBlock, &source[0..2], 0..2),
+            tok(Token::Identifier, &source[2..10], 2..10),
+            tok(Token::RightBlock, &source[10..12], 10..12),
+            tok(Token::LineBreak, &source[12..13], 12..13),
+            tok(
+                Token::LeftBlockEnd,
+                &source[closer..closer + 3],
+                closer..closer + 3,
+            ),
+            tok(
+                Token::Identifier,
+                &source[closer + 3..closer + 11],
+                closer + 3..closer + 11,
+            ),
+            tok(
+                Token::RightBlock,
+                &source[closer + 11..closer + 13],
+                closer + 11..closer + 13,
+            ),
+            tok(Token::InputEnd, "", source.len()..source.len()),
+        ]);
+        let parsed = crate::parsing::parse_internal(&page_info, &settings, &custom);
+        assert_eq!(
+            parsed.footnotes,
+            vec![vec![Element::Text(Cow::Borrowed("="))]]
+        );
+
+        let source = "\u{5b}\u{5b}footnote]]\n: term\u{5b}\u{5b}/footnote]]";
+        let base = crate::tokenize(source);
+        let closer = source.find("\u{5b}\u{5b}/footnote]]").expect("closer");
+        let custom = base.with_tokens(vec![
+            tok(Token::InputStart, "", 0..0),
+            tok(Token::LeftBlock, &source[0..2], 0..2),
+            tok(Token::Identifier, &source[2..10], 2..10),
+            tok(Token::RightBlock, &source[10..12], 10..12),
+            tok(Token::LineBreak, &source[12..13], 12..13),
+            tok(
+                Token::LeftBlockEnd,
+                &source[closer..closer + 3],
+                closer..closer + 3,
+            ),
+            tok(
+                Token::Identifier,
+                &source[closer + 3..closer + 11],
+                closer + 3..closer + 11,
+            ),
+            tok(
+                Token::RightBlock,
+                &source[closer + 11..closer + 13],
+                closer + 11..closer + 13,
+            ),
+            tok(Token::InputEnd, "", source.len()..source.len()),
+        ]);
+        let parsed = crate::parsing::parse_internal(&page_info, &settings, &custom);
+        assert_eq!(
+            parsed.footnotes,
+            vec![vec![Element::Text(Cow::Borrowed(": term"))]]
+        );
+
+        let source = "\u{5b}\u{5b}span]]\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/span]]\u{5b}\u{5b}/footnote]]]";
+        let base = crate::tokenize(source);
+        let custom_tokens: Vec<_> = base
+            .tokens()
+            .iter()
+            .map(|token| {
+                if token.token == Token::RightLink && token.span.end == source.len() {
+                    tok(Token::RightBlock, token.slice, token.span.clone())
+                } else {
+                    token.clone()
+                }
+            })
+            .collect();
+        let custom = base.with_tokens(custom_tokens);
+        let parsed = crate::parsing::parse_internal(&page_info, &settings, &custom);
+        assert_eq!(
+            parsed.footnotes,
+            vec![vec![Element::Text(Cow::Borrowed("x"))]]
+        );
+        let result = parsed.result.expect("footnote parse");
+        assert!(
+            matches!(
+                result.item.as_slice(),
+                [Element::Container(container)]
+                    if matches!(
+                        container.elements(),
+                        [
+                            _,
+                            _,
+                            Element::Partial(PartialElement::InlineSpanClose(_)),
+                            Element::Text(text),
+                        ] if text.as_ref() == "]"
+                    )
+            ),
+            "expected paragraph with fused footnote bracket after span close, got {:?}",
+            result.item
+        );
+    }
 }

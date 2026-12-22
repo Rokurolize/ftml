@@ -1675,7 +1675,8 @@ mod tests {
             source,
             &PageInfo::dummy(),
         );
-        let markers = compute_wikidot_inline_markers(tokenization.tokens(), &pairs);
+        let mut markers = compute_wikidot_inline_markers(tokenization.tokens(), &pairs);
+        markers.roles.insert(3, InlineMarkerRole::Literal);
         let mut roles: Vec<(usize, InlineMarkerRole)> = markers
             .roles
             .iter()

@@ -4967,7 +4967,10 @@ mod targeted_div_tests {
 
         let source = "  [!-- c --] \n|| a ||";
         let (tokenization, page_info, settings) = parser_for(source);
-        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::Whitespace {
+            parser.step().expect("advance to whitespace");
+        }
         assert!(
             scan_wikidot_div_paired_scored_alias_head(
                 &parser,
@@ -5258,6 +5261,23 @@ mod targeted_div_tests {
                 crate::parsing::rule::impls::block::RULE_BLOCK.try_consume(&mut parser);
             assert!(second.is_err());
         }
+
+        let source = "\u{5b}\u{5b}div]]x";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &modern);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("advance to left block");
+        }
+        let opener_start = parser.current().span.start;
+        parser.cache_block_end_scan_outcomes(
+            WIKIJUMP_DIV_FAILURE_CACHE,
+            &[(opener_start, false)],
+            false,
+        );
+        let error = crate::parsing::rule::impls::block::RULE_BLOCK
+            .try_consume(&mut parser)
+            .expect_err("cached failure should return end of input");
+        assert_eq!(error.kind(), crate::parsing::ParseErrorKind::EndOfInput);
     }
 
     #[test]
@@ -5459,6 +5479,14 @@ mod targeted_div_tests {
             "|| \u{5b}\u{5b}div]]a\u{5b}\u{5b}a_ href=\"#x\"]]x\u{5b}\u{5b}/a]]\u{5b}\u{5b}span]]\n\u{5b}\u{5b}/div]] ||",
             "\u{5b}\u{5b}div]]\npara\n\u{5b}\u{5b}a_ href=\"#x\"]]x\u{5b}\u{5b}/a]]\n+ Head\n\u{5b}\u{5b}/div_]]",
             "\u{5b}\u{5b}div_]]\npara\n+ Head\n\u{5b}\u{5b}/div_]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}=]]\n\u{5b}\u{5b}div class=\"card\"]]\ncard title\n\u{5b}\u{5b}collapsible show=\"details\"]]\n\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}div style=\"text-align: left\"]]body\u{5b}\u{5b}/div]]\n\n\u{5b}\u{5b}/collapsible]]\n\u{5b}\u{5b}/div]]\noutside",
+            "\u{5b}\u{5b}di\u{5b}\u{5b}iftags -zzz]]\u{5b}\u{5b}/iftags]]v]]x\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=x]]\n\u{5b}\u{5b}footnote]]\n\u{5b}\u{5b}/footnote]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"x\"]]\n\u{5b}\u{5b}a_ href=\"#x\"]]body\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/div]]\u{5b}\u{5b}/span]]",
+            "\u{5b}\u{5b}div class=\"x\"]]\n\u{5b}\u{5b}a_ href=\"#x\"]]body\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/div]]\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div class=\"l2\"]]\n\u{5b}\u{5b}span_]]\n@@@@ pre\n\u{5b}\u{5b}note]]\nbody\n\u{5b}\u{5b}/note]]\npost @@@@\n\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ul]]\n* \u{5b}\u{5b}collapsible]]\n* x\n* \u{5b}\u{5b}/collapsible]]\n* y\n\u{5b}\u{5b}/ul]]\nx \u{5b}\u{5b}span]]\n* \u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}ul]]\n* \u{5b}\u{5b}collapsible]]\n* x\n* \u{5b}\u{5b}/collapsible]]\n* y\n\u{5b}\u{5b}/ul]]\nx \u{5b}\u{5b}foo]]\n* \u{5b}\u{5b}/foo]]\n\u{5b}\u{5b}/div]]",
         ];
         for raw in sources {
             let raw_tokenization = crate::tokenize(raw);
@@ -5469,5 +5497,203 @@ mod targeted_div_tests {
             let tokenization = crate::tokenize(&source);
             let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
         }
+    }
+    #[test]
+    fn div_literal_recovery_covers_li_bare_after_block() {
+        let source = "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]\n\u{5b}\u{5b}collapsible]]\nx\n\u{5b}\u{5b}/collapsible]]\n\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]";
+        let (tokenization, page_info, settings) = parser_for(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let owner_start = source.find("\u{5b}\u{5b}div]]x").expect("div line");
+        let body_start = owner_start + "\u{5b}\u{5b}div]]".len();
+        while parser.current().span.start < body_start {
+            parser.step().expect("advance to body");
+        }
+        parser.set_wikidot_line_follows_block(true);
+        parser.push_body_end_boundary(&["li"], false);
+        let mut arguments = Arguments::new();
+        let result = try_recover_wikidot_div_literal(
+            &mut parser,
+            &mut arguments,
+            DivLiteralRecoveryContext {
+                owner_start,
+                body_start: BlockBodyStart::Inline,
+                flag_score: false,
+                follows_inline_structural_close: false,
+                inline_surplus: false,
+            },
+        )
+        .expect("literal recovery");
+        assert!(result.is_some());
+    }
+
+    #[test]
+    fn scored_alias_head_covers_span_swallow_and_post_close_edges() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (source, expected) in [
+            (
+                "\u{5b}\u{5b}div class=\"l2\"]]\n\u{5b}\u{5b}span_]]\n@@@@ pre\n\u{5b}\u{5b}note]]\nbody\n\u{5b}\u{5b}/note]]\npost @@@@\n\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/div]]",
+                "swallowed-span",
+            ),
+            (
+                "\u{5b}\u{5b}div class=\"x\"]]\n\u{5b}\u{5b}a_ href=\"#x\"]]body\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/div]]\u{5b}\u{5b}/span]]",
+                "literal",
+            ),
+            (
+                "\u{5b}\u{5b}div class=\"x\"]]\n\u{5b}\u{5b}a_ href=\"#x\"]]body\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/div]]\u{5b}\u{5b}/div]]",
+                "literal",
+            ),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &info, &settings);
+            while parser.current().token != Token::LeftBlock {
+                parser.step().expect("advance to head");
+            }
+            let opener_start = parser.current().span.start;
+            let head = parser.get_block_name(false).expect("head");
+            let in_head = head.in_head;
+            let (_arguments, body_start) = parser
+                .get_head_map_with_body_start_wikidot(&BLOCK_DIV, in_head)
+                .expect("head map");
+            let mut head_end = parser.current().span.start;
+            let bytes = source.as_bytes();
+            while head_end > opener_start
+                && matches!(bytes[head_end - 1], b' ' | b'\t' | b'\r' | b'\n')
+            {
+                head_end -= 1;
+            }
+            let outcome = try_consume_wikidot_div_scored_alias_head(
+                &mut parser,
+                opener_start,
+                head_end,
+                body_start,
+                in_head,
+            )
+            .expect("alias head");
+            assert!(
+                (expected == "swallowed-span"
+                    && matches!(
+                        outcome,
+                        Some(ScoredAliasDivHead::AbsorbSwallowedAliasBody(closer))
+                            if closer == "\u{5b}\u{5b}/span]]"
+                    ))
+                    || (expected == "literal"
+                        && matches!(outcome, Some(ScoredAliasDivHead::LiteralHead(_)))),
+                "unexpected outcome for {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn finalize_div_output_covers_blockquote_scored_anchor_literal() {
+        let source = "\u{5b}\u{5b}div_]]\n\u{5b}\u{5b}/div]]";
+        let (tokenization, page_info, settings) = parser_for(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::InputEnd {
+            parser.step().expect("advance to input end");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        let mut anchor_attributes = AttributeMap::new();
+        anchor_attributes.insert(
+            crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+            Cow::Borrowed(""),
+        );
+        let elements = vec![
+            Element::Partial(PartialElement::InlineAnchorOpen(anchor_attributes, None)),
+            Element::Text(Cow::Borrowed("\n")),
+            Element::Text(Cow::Borrowed(" body\n")),
+        ];
+        let closer = source.find("\u{5b}\u{5b}/div]]").expect("closer");
+        let result = finalize_wikidot_div_output(
+            &mut parser,
+            0,
+            closer,
+            closer,
+            true,
+            AttributeMap::new(),
+            elements,
+            None,
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("blockquote scored anchor finalize");
+        assert!(result.paragraph_safe);
+        assert!(matches!(
+            result.item,
+            Elements::Multiple(ref items)
+                if matches!(items.first(), Some(Element::Text(text)) if text == "\u{5b}\u{5b}div_]]")
+                    && matches!(items.last(), Some(Element::Text(text)) if text == "\u{5b}\u{5b}/div]]")
+        ));
+    }
+
+    #[test]
+    fn parse_fn_covers_span_flat_empty_raw_and_scored_body_closer() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "|| \u{5b}\u{5b}div]]\n@@@@\n\u{5b}\u{5b}/div]] ||";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        let opener_start = source.find("\u{5b}\u{5b}div]]").expect("head");
+        while parser.current().token != Token::LeftBlock
+            || parser.current().span.start != opener_start
+        {
+            parser.step().expect("advance to head");
+        }
+        parser.set_rule(crate::parsing::rule::impls::block::RULE_BLOCK);
+        parser.get_block_name(false).expect("head");
+        parser.enter_wikidot_span_body(false);
+        let result = parse_fn(&mut parser, "div", opener_start, false, false, false)
+            .expect("span flat parse");
+        assert!(matches!(
+            result.item,
+            Elements::Single(Element::Container(ref container))
+                if container.ctype() == ContainerType::Div
+                    && matches!(
+                        container.elements(),
+                        [Element::Container(paragraph)]
+                            if paragraph.ctype() == ContainerType::Paragraph
+                                && matches!(
+                                    paragraph.elements(),
+                                    [Element::Container(span)]
+                                        if span.ctype() == ContainerType::Span
+                                )
+                    )
+        ));
+
+        let source =
+            "\u{5b}\u{5b}/ul]] \u{5b}\u{5b}div_]]\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/div]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        let opener_start = source.find("\u{5b}\u{5b}div_]]").expect("head");
+        while parser.current().token != Token::LeftBlock
+            || parser.current().span.start != opener_start
+        {
+            parser.step().expect("advance to head");
+        }
+        parser.set_rule(crate::parsing::rule::impls::block::RULE_BLOCK);
+        parser.get_block_name(false).expect("head");
+        parser.enter_wikidot_div_body();
+        assert_eq!(parser.current().token, Token::LeftBlockEnd);
+        assert!(parser.wikidot_div_has_compatible_close(opener_start));
+        let _ = parse_fn(&mut parser, "div", opener_start, false, true, false);
+    }
+
+    #[test]
+    fn parse_fn_covers_iftags_head_segment() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("advance to head");
+        }
+        let opener_start = parser.current().span.start;
+        parser.set_rule(crate::parsing::rule::impls::block::RULE_BLOCK);
+        parser.get_block_name(false).expect("head");
+        parser.set_head_had_segment(true);
+        let error = parse_fn(&mut parser, "div", opener_start, false, false, false)
+            .expect_err("segment head should fail");
+        assert_eq!(error.kind(), crate::parsing::ParseErrorKind::RuleFailed);
     }
 }

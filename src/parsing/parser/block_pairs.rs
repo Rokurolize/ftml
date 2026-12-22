@@ -6697,11 +6697,12 @@ mod tests {
         source: String,
     }
 
-    fn load_cases() -> Vec<Case> {
-        let mut cases = Vec::new();
-        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let root = manifest.join("test");
-        let mut stack = vec![root];
+    fn collect_corpus_cases(
+        root: &std::path::Path,
+        manifest: &std::path::Path,
+        cases: &mut Vec<Case>,
+    ) {
+        let mut stack = vec![root.to_path_buf()];
         while let Some(dir) = stack.pop() {
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
@@ -6713,8 +6714,7 @@ mod tests {
                 } else if path.file_name().is_some_and(|name| name == "input.ftml")
                     && let Ok(source) = std::fs::read_to_string(&path)
                 {
-                    let relative =
-                        path.strip_prefix(&manifest).unwrap_or(&path).display();
+                    let relative = path.strip_prefix(manifest).unwrap_or(&path).display();
                     cases.push(Case {
                         id: format!("corpus-{relative}"),
                         source,
@@ -6722,6 +6722,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn load_battery_cases(text: &str, label: &str, cases: &mut Vec<Case>) {
+        for line in text.lines() {
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+                continue;
+            };
+            if value["layout"]
+                .as_str()
+                .is_some_and(|layout| layout != "wikidot")
+            {
+                continue;
+            }
+            if let (Some(id), Some(source)) =
+                (value["case_id"].as_str(), value["source"].as_str())
+            {
+                cases.push(Case {
+                    id: format!("{label}-{id}"),
+                    source: source.to_string(),
+                });
+            }
+        }
+    }
+
+    fn load_cases() -> Vec<Case> {
+        let mut cases = Vec::new();
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let root = manifest.join("test");
+        collect_corpus_cases(&root, &manifest, &mut cases);
         for line in include_str!("block_pairs_cases.jsonl").lines() {
             let value: serde_json::Value = serde_json::from_str(line).unwrap();
             cases.push(Case {
@@ -6738,152 +6767,144 @@ mod tests {
         ];
         for (file, label) in battery_files {
             let path = format!("/home/roku/.local/state/wikijump/muse-bhl/{file}");
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|_| {
                 eprintln!("battery set {path} absent, skipped");
-                continue;
-            };
-            for line in text.lines() {
-                let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
-                    continue;
-                };
-                if value["layout"]
-                    .as_str()
-                    .is_some_and(|layout| layout != "wikidot")
-                {
-                    continue;
-                }
-                if let (Some(id), Some(source)) =
-                    (value["case_id"].as_str(), value["source"].as_str())
-                {
-                    cases.push(Case {
-                        id: format!("{label}-{id}"),
-                        source: source.to_string(),
-                    });
-                }
-            }
+                String::new()
+            });
+            load_battery_cases(&text, label, &mut cases);
         }
         cases
     }
 
-    fn tree_counts(tree: &SyntaxTree<'_>) -> BTreeMap<WikidotBlockKind, usize> {
-        fn bump(
-            counts: &mut BTreeMap<WikidotBlockKind, usize>,
-            kind: WikidotBlockKind,
-            by: usize,
-        ) {
-            *counts.entry(kind).or_insert(0) += by;
-        }
-        fn walk(
-            value: &serde_json::Value,
-            counts: &mut BTreeMap<WikidotBlockKind, usize>,
-        ) {
-            match value {
-                serde_json::Value::Object(map) => {
-                    if let Some(element) = map.get("element").and_then(|e| e.as_str()) {
-                        match element {
-                            "container" => {
-                                if let Some(kind) =
-                                    map.get("data").and_then(|d| d.get("type"))
-                                {
-                                    if let Some(name) = kind.as_str() {
-                                        match name {
-                                            "div" => {
-                                                bump(counts, WikidotBlockKind::Div, 1)
-                                            }
-                                            "note" => {
-                                                bump(counts, WikidotBlockKind::Note, 1)
-                                            }
-                                            _ => {}
-                                        }
-                                    } else if let Some(align) =
-                                        kind.get("align").and_then(|a| a.as_str())
-                                    {
-                                        match align {
-                                            "center" => bump(
-                                                counts,
-                                                WikidotBlockKind::AlignCenter,
-                                                1,
-                                            ),
-                                            "right" => bump(
-                                                counts,
-                                                WikidotBlockKind::AlignRight,
-                                                1,
-                                            ),
-                                            "left" => bump(
-                                                counts,
-                                                WikidotBlockKind::AlignLeft,
-                                                1,
-                                            ),
-                                            "justify" => bump(
-                                                counts,
-                                                WikidotBlockKind::AlignJustify,
-                                                1,
-                                            ),
-                                            _ => {}
-                                        }
-                                    }
-                                }
-                            }
-                            "collapsible" => {
-                                bump(counts, WikidotBlockKind::Collapsible, 1)
-                            }
-                            "tab-view" => {
-                                bump(counts, WikidotBlockKind::TabView, 1);
-                                if let Some(items) =
-                                    map.get("data").and_then(|d| d.as_array())
-                                {
-                                    let tabs = items
-                                        .iter()
-                                        .filter(|item| item.get("label").is_some())
-                                        .count();
-                                    bump(counts, WikidotBlockKind::Tab, tabs);
-                                }
-                            }
-                            "table"
-                                if map
-                                    .get("data")
-                                    .and_then(|d| d.get("type"))
-                                    .and_then(|t| t.as_str())
-                                    == Some("advanced") =>
+    fn bump_tree_counts(
+        counts: &mut BTreeMap<WikidotBlockKind, usize>,
+        kind: WikidotBlockKind,
+        by: usize,
+    ) {
+        *counts.entry(kind).or_insert(0) += by;
+    }
+
+    fn walk_tree_counts(
+        value: &serde_json::Value,
+        counts: &mut BTreeMap<WikidotBlockKind, usize>,
+    ) {
+        match value {
+            serde_json::Value::Object(map) => {
+                if let Some(element) = map.get("element").and_then(|e| e.as_str()) {
+                    match element {
+                        "container" => {
+                            if let Some(kind) =
+                                map.get("data").and_then(|d| d.get("type"))
                             {
-                                bump(counts, WikidotBlockKind::Table, 1);
-                                if let Some(rows) = map
-                                    .get("data")
-                                    .and_then(|d| d.get("rows"))
-                                    .and_then(|r| r.as_array())
+                                if let Some(name) = kind.as_str() {
+                                    match name {
+                                        "div" => bump_tree_counts(
+                                            counts,
+                                            WikidotBlockKind::Div,
+                                            1,
+                                        ),
+                                        "note" => bump_tree_counts(
+                                            counts,
+                                            WikidotBlockKind::Note,
+                                            1,
+                                        ),
+                                        _ => {}
+                                    }
+                                } else if let Some(align) =
+                                    kind.get("align").and_then(|a| a.as_str())
                                 {
-                                    bump(counts, WikidotBlockKind::Row, rows.len());
-                                    for row in rows {
-                                        if let Some(cells) =
-                                            row.get("cells").and_then(|c| c.as_array())
-                                        {
-                                            bump(
-                                                counts,
-                                                WikidotBlockKind::Cell,
-                                                cells.len(),
-                                            );
-                                        }
+                                    match align {
+                                        "center" => bump_tree_counts(
+                                            counts,
+                                            WikidotBlockKind::AlignCenter,
+                                            1,
+                                        ),
+                                        "right" => bump_tree_counts(
+                                            counts,
+                                            WikidotBlockKind::AlignRight,
+                                            1,
+                                        ),
+                                        "left" => bump_tree_counts(
+                                            counts,
+                                            WikidotBlockKind::AlignLeft,
+                                            1,
+                                        ),
+                                        "justify" => bump_tree_counts(
+                                            counts,
+                                            WikidotBlockKind::AlignJustify,
+                                            1,
+                                        ),
+                                        _ => {}
                                     }
                                 }
                             }
-                            _ => {}
                         }
-                    }
-                    for value in map.values() {
-                        walk(value, counts);
+                        "collapsible" => {
+                            bump_tree_counts(counts, WikidotBlockKind::Collapsible, 1)
+                        }
+                        "tab-view" => {
+                            bump_tree_counts(counts, WikidotBlockKind::TabView, 1);
+                            if let Some(items) =
+                                map.get("data").and_then(|d| d.as_array())
+                            {
+                                let tabs = items
+                                    .iter()
+                                    .filter(|item| item.get("label").is_some())
+                                    .count();
+                                bump_tree_counts(counts, WikidotBlockKind::Tab, tabs);
+                            }
+                        }
+                        "table"
+                            if map
+                                .get("data")
+                                .and_then(|d| d.get("type"))
+                                .and_then(|t| t.as_str())
+                                == Some("advanced") =>
+                        {
+                            bump_tree_counts(counts, WikidotBlockKind::Table, 1);
+                            if let Some(rows) = map
+                                .get("data")
+                                .and_then(|d| d.get("rows"))
+                                .and_then(|r| r.as_array())
+                            {
+                                bump_tree_counts(
+                                    counts,
+                                    WikidotBlockKind::Row,
+                                    rows.len(),
+                                );
+                                for row in rows {
+                                    if let Some(cells) =
+                                        row.get("cells").and_then(|c| c.as_array())
+                                    {
+                                        bump_tree_counts(
+                                            counts,
+                                            WikidotBlockKind::Cell,
+                                            cells.len(),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
-                serde_json::Value::Array(items) => {
-                    for item in items {
-                        walk(item, counts);
-                    }
+                for value in map.values() {
+                    walk_tree_counts(value, counts);
                 }
-                _ => {}
             }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    walk_tree_counts(item, counts);
+                }
+            }
+            _ => {}
         }
+    }
+
+    fn tree_counts(tree: &SyntaxTree<'_>) -> BTreeMap<WikidotBlockKind, usize> {
         let value = serde_json::to_value(tree).unwrap();
         let mut counts = BTreeMap::new();
-        walk(&value, &mut counts);
+        walk_tree_counts(&value, &mut counts);
         counts
     }
 
@@ -6950,6 +6971,36 @@ mod tests {
         findings: Vec<String>,
         inexact: Vec<String>,
         total_pairs: usize,
+    }
+
+    fn push_differential_detail(
+        findings_set: &std::collections::HashSet<(String, String)>,
+        case_id: &str,
+        detail: &str,
+        findings: &mut Vec<String>,
+        violations: &mut Vec<String>,
+    ) {
+        if findings_set.contains(&(case_id.to_string(), detail.to_string())) {
+            findings.push(format!("{case_id}: {detail}"));
+        } else {
+            violations.push(format!("{case_id}: {detail}"));
+        }
+    }
+
+    fn print_differential_entries(
+        inexact: &[String],
+        findings: &[String],
+        violations: &[String],
+    ) {
+        for entry in inexact {
+            println!("inexact: {entry}");
+        }
+        for entry in findings {
+            println!("finding: {entry}");
+        }
+        for entry in violations {
+            println!("violation: {entry}");
+        }
     }
 
     fn run_differential_chunk(
@@ -7065,11 +7116,13 @@ mod tests {
                             tree_count,
                             contained
                         );
-                        if findings_set.contains(&(case.id.clone(), detail.clone())) {
-                            findings.push(format!("{}: {detail}", case.id));
-                        } else {
-                            violations.push(format!("{}: {detail}", case.id));
-                        }
+                        push_differential_detail(
+                            findings_set,
+                            &case.id,
+                            &detail,
+                            &mut findings,
+                            &mut violations,
+                        );
                     }
                     continue;
                 }
@@ -7104,11 +7157,13 @@ mod tests {
                         && !rec.iter().any(|&(rs, re)| rs == *s && ends_match(*e, re))
                     {
                         let detail = format!("{kind:?}@{s}..{e} scan-only");
-                        if findings_set.contains(&(case.id.clone(), detail.clone())) {
-                            findings.push(format!("{}: {detail}", case.id));
-                        } else {
-                            violations.push(format!("{}: {detail}", case.id));
-                        }
+                        push_differential_detail(
+                            findings_set,
+                            &case.id,
+                            &detail,
+                            &mut findings,
+                            &mut violations,
+                        );
                     }
                 }
                 for (s, e) in &rec {
@@ -7123,11 +7178,13 @@ mod tests {
                         .any(|(_, fs, fe, flat)| *flat && fs < s && e <= fe);
                     if !covered {
                         let detail = format!("{kind:?}@{s}..{e} descent-only");
-                        if findings_set.contains(&(case.id.clone(), detail.clone())) {
-                            findings.push(format!("{}: {detail}", case.id));
-                        } else {
-                            violations.push(format!("{}: {detail}", case.id));
-                        }
+                        push_differential_detail(
+                            findings_set,
+                            &case.id,
+                            &detail,
+                            &mut findings,
+                            &mut violations,
+                        );
                     }
                 }
             }
@@ -7219,15 +7276,7 @@ mod tests {
             inexact.len(),
             findings.len()
         );
-        for entry in &inexact {
-            println!("inexact: {entry}");
-        }
-        for entry in &findings {
-            println!("finding: {entry}");
-        }
-        for entry in &violations {
-            println!("violation: {entry}");
-        }
+        print_differential_entries(&inexact, &findings, &violations);
         assert!(
             violations.is_empty(),
             "{} differential violations (see output above)",
@@ -7333,14 +7382,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn block_pairs_stray_row_opener_gap_emits_no_structural_pairs() {
-        let info = PageInfo::dummy();
-        let source =
-            include_str!("../../../test/table/doubled-row-opener-middle/input.ftml");
-        let tokenization = crate::tokenize(source);
-        let pairs = compute_wikidot_block_pairs(tokenization.tokens(), source, &info);
-        let structural: Vec<_> = pairs
+    fn structural_block_pairs(pairs: &WikidotBlockPairs) -> Vec<&WikidotBlockPair> {
+        pairs
             .pairs()
             .iter()
             .filter(|pair| {
@@ -7351,8 +7394,24 @@ mod tests {
                         | WikidotBlockKind::Cell
                 )
             })
-            .collect();
+            .collect()
+    }
+
+    #[test]
+    fn block_pairs_stray_row_opener_gap_emits_no_structural_pairs() {
+        let info = PageInfo::dummy();
+        let source =
+            include_str!("../../../test/table/doubled-row-opener-middle/input.ftml");
+        let tokenization = crate::tokenize(source);
+        let pairs = compute_wikidot_block_pairs(tokenization.tokens(), source, &info);
+        let structural = structural_block_pairs(&pairs);
         assert!(structural.is_empty(), "{structural:?}");
+
+        let table_source = "\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]";
+        let tokenization = crate::tokenize(table_source);
+        let table_pairs =
+            compute_wikidot_block_pairs(tokenization.tokens(), table_source, &info);
+        assert!(!structural_block_pairs(&table_pairs).is_empty());
     }
 
     #[test]
@@ -8071,7 +8130,42 @@ mod tests {
             assert!(scanner.index.surplus_div_heads.contains(&head));
         });
 
-        let source = "\u{5b}\u{5b}footnote]]\n  \nabcabc\ndef";
+        let tagged = PageInfo {
+            tags: vec![Cow::Borrowed("a")],
+            ..PageInfo::dummy()
+        };
+        let source = "\u{5b}\u{5b}div class=\"x\"]] \u{5b}\u{5b}/div\u{5b}\u{5b}iftags +a]]x\u{5b}\u{5b}/iftags]] ]]\n\u{5b}\u{5b}/div]]";
+        with_scanner(source, &tagged, |scanner| {
+            let head = scanner
+                .tokens
+                .iter()
+                .position(|token| token.token == Token::LeftBlock)
+                .expect("div head token");
+            let head_byte = scanner.tokens[head].span.start;
+            let code_candidates = crate::wikidot_code::candidates(source);
+            let literal = crate::preproc::LiteralRegionIndex::new_with_code_candidates(
+                source,
+                &code_candidates,
+            );
+            let marks = crate::parsing::parser::wikidot_state::compute_wikidot_div_stream_marks_with_literal(
+                scanner.tokens,
+                source,
+                &literal,
+            );
+            let mark = marks.get(&head_byte).expect("head div mark");
+            assert_eq!(mark.balance_before, 0);
+            assert!(mark.own_line_closers > 0);
+            assert!(mark.line_initial_closers_after > 0);
+            assert!(scanner.line_prefix_clean(head));
+            assert!(
+                scanner
+                    .read_kind_head(head, WikidotBlockKind::Div)
+                    .is_some_and(|head| head.has_args)
+            );
+            assert!(!scanner.index.surplus_div_heads.contains(&head));
+        });
+
+        let source = "\u{5b}\u{5b}footnote]]\n  \n   abc\ndef";
         let tokens = vec![
             ExtractedToken {
                 token: Token::InputStart,
@@ -8095,13 +8189,13 @@ mod tests {
             },
             ExtractedToken {
                 token: Token::RuntimeText,
-                slice: &source[12..22],
-                span: 12..22,
+                slice: &source[12..19],
+                span: 12..19,
             },
             ExtractedToken {
                 token: Token::RuntimeText,
-                slice: &source[22..26],
-                span: 22..26,
+                slice: &source[19..26],
+                span: 19..26,
             },
             ExtractedToken {
                 token: Token::InputEnd,
@@ -8113,7 +8207,7 @@ mod tests {
             assert!(!scanner.index.footnote_zones.is_empty());
         });
 
-        let source = format!("\u{5b}\u{5b}div{}]]", " a".repeat(4200));
+        let source = format!("\u{5b}\u{5b}div{}]]", "a.".repeat(4200));
         let tokenization = crate::tokenize(&source);
         let pairs = compute_wikidot_block_pairs(tokenization.tokens(), &source, &info);
         assert!(pairs.pairs().is_empty());
@@ -8300,6 +8394,19 @@ mod tests {
                     .is_none()
             );
         });
+
+        let source = "\u{5b}\u{5b}div class=\"x\"]]\n\u{5b}\u{5b}span_]]\u{5b}\u{5b}/div]]x\u{5b}\u{5b}/span]] ]]   \n\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/div]]";
+        with_scanner(source, &info, |scanner| {
+            let head = scanner.read_head(1, false).expect("div head");
+            assert!(matches!(
+                scanner.scored_alias_swallowed_close_end(
+                    &head,
+                    scanner.tokens.len(),
+                    &[],
+                ),
+                Some(ScoredAliasSwallow::Accepted(_))
+            ));
+        });
     }
 
     #[test]
@@ -8446,6 +8553,11 @@ mod tests {
         with_scanner(source, &info, |scanner| {
             let mut events = Vec::new();
             assert!(scanner.scan_head(1, scanner.tokens.len(), 0, &mut events) > 1);
+            assert!(
+                scanner
+                    .skip_construct_in_body(1, scanner.tokens.len(), 0)
+                    .is_none()
+            );
         });
     }
 
@@ -8649,6 +8761,89 @@ mod tests {
                 .pairs()
                 .iter()
                 .any(|pair| pair.kind == WikidotBlockKind::Collapsible)
+        );
+    }
+
+    #[test]
+    fn block_pairs_test_helpers_cover_missing_and_serialization_paths() {
+        let mut cases = Vec::new();
+        collect_corpus_cases(
+            &PathBuf::from("/nonexistent/ftml/coverage/missing"),
+            &PathBuf::from("."),
+            &mut cases,
+        );
+        assert!(cases.is_empty());
+
+        let battery = concat!(
+            "not json\n",
+            "{\"layout\":\"wikijump\",\"case_id\":\"skip\",\"source\":\"x\"}\n",
+            "{\"layout\":\"wikidot\",\"case_id\":\"keep\",\"source\":\"x\"}\n",
+            "{\"layout\":\"wikidot\",\"case_id\":\"missing-source\"}\n",
+        );
+        load_battery_cases(battery, "battery", &mut cases);
+        assert_eq!(cases.len(), 1);
+        assert_eq!(cases[0].id, "battery-keep");
+
+        let mut counts = BTreeMap::new();
+        for value in [
+            serde_json::json!({
+                "element": "container",
+                "data": {"type": {"align": "unknown"}},
+            }),
+            serde_json::json!({
+                "element": "container",
+                "data": {"type": {}},
+            }),
+            serde_json::json!({
+                "element": "container",
+                "data": {},
+            }),
+            serde_json::json!({
+                "element": "tab-view",
+                "data": {},
+            }),
+            serde_json::json!({
+                "element": "table",
+                "data": {"type": "advanced"},
+            }),
+            serde_json::json!({
+                "element": "table",
+                "data": {"type": "advanced", "rows": [{}]},
+            }),
+            serde_json::json!({
+                "element": "container",
+                "data": {"type": {"align": "center"}},
+            }),
+        ] {
+            walk_tree_counts(&value, &mut counts);
+        }
+        assert_eq!(counts.get(&WikidotBlockKind::AlignCenter).copied(), Some(1));
+
+        let mut findings = Vec::new();
+        let mut violations = Vec::new();
+        let findings_set =
+            std::collections::HashSet::from([("case".to_string(), "detail".to_string())]);
+        push_differential_detail(
+            &findings_set,
+            "case",
+            "detail",
+            &mut findings,
+            &mut violations,
+        );
+        assert_eq!(findings, vec!["case: detail".to_string()]);
+        assert!(violations.is_empty());
+        push_differential_detail(
+            &findings_set,
+            "other",
+            "detail",
+            &mut findings,
+            &mut violations,
+        );
+        assert_eq!(violations, vec!["other: detail".to_string()]);
+        print_differential_entries(
+            &["inexact".to_string()],
+            &["finding".to_string()],
+            &["violation".to_string()],
         );
     }
 }

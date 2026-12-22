@@ -1891,6 +1891,10 @@ mod targeted_batch5_tests {
                 "\n\nx\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/note]]",
                 true,
             ),
+            (
+                "\n\n \n\nx\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/note]]",
+                true,
+            ),
         ] {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
@@ -1910,6 +1914,7 @@ mod targeted_batch5_tests {
         }
         for source in [
             "\u{5b}\u{5b}note]]\n\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li_]]\n\u{5b}\u{5b}note]]x\u{5b}\u{5b}/note]]\n \u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/note]]",
+            "\u{5b}\u{5b}note]]\n\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li_]]\n\u{5b}\u{5b}note]]x\u{5b}\u{5b}/note]]\n\u{5b}\u{5b}/li]] \u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/note]]",
             "\u{5b}\u{5b}note]]\n\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li_]]\n\u{5b}\u{5b}note]]x\u{5b}\u{5b}/note]]\n\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/note]]",
             "\u{5b}\u{5b}note]]\n\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li_]]\n\u{5b}\u{5b}note]]x\u{5b}\u{5b}/note]]\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\u{5b}\u{5b}/note]]",
             "\u{5b}\u{5b}note]]\n\u{5b}\u{5b}ol]]\n\u{5b}\u{5b}li_]]\n\u{5b}\u{5b}note]]x\u{5b}\u{5b}/note]]\n\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ol]]\u{5b}\u{5b}/note]]",

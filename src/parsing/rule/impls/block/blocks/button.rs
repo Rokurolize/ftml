@@ -1562,6 +1562,19 @@ mod targeted_batch5_tests {
         let error = parse_fn(&mut parser, "button", 0, false, false, true)
             .expect_err("empty button head");
         assert_eq!(error.kind(), ParseErrorKind::BlockMissingArguments);
+
+        let modern = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let source = "\u{5b}\u{5b}button [!--c--] ]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &modern);
+        while parser.current().token != Token::LeftComment
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let error = parse_fn(&mut parser, "button", 0, false, false, true)
+            .expect_err("commented empty button head");
+        assert_eq!(error.kind(), ParseErrorKind::BlockMissingArguments);
     }
 
     #[test]
@@ -1573,13 +1586,13 @@ mod targeted_batch5_tests {
             token(Token::Identifier, "ab", 0..2),
             token(Token::Identifier, "c", 2..3),
             token(Token::RightBlock, "]]", 3..5),
-            token(Token::Identifier, "efg", 5..8),
-            token(Token::Identifier, "h", 8..9),
-            token(Token::InputEnd, "", 9..9),
+            token(Token::Identifier, "efg", 4..8),
+            token(Token::Identifier, "h", 8..8),
+            token(Token::InputEnd, "", 8..8),
         ]);
         let parser = Parser::new(&tokenization, &page_info, &settings);
         let scanned = ScannedButtonHead {
-            head_range: 2..9,
+            head_range: 2..8,
             trailing_bracket: false,
             has_generated_input: false,
             saw_seam: true,
@@ -1594,16 +1607,20 @@ mod targeted_batch5_tests {
     fn button_scan_iftags_fused_closer_consumes_extra_bracket() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let source = "\u{5b}\u{5b}iftags -x]]\u{5b}\u{5b}/iftags]]]]";
-        let tokenization = crate::tokenize(source);
-        let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().token != Token::LeftBlock
-            && parser.current().token != Token::InputEnd
-        {
-            parser.step().unwrap();
+        for (source, trailing) in [
+            ("\u{5b}\u{5b}iftags -x]]\u{5b}\u{5b}/iftags]]]]", false),
+            ("\u{5b}\u{5b}iftags -x]]\u{5b}\u{5b}/iftags]]]", true),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::LeftBlock
+                && parser.current().token != Token::InputEnd
+            {
+                parser.step().unwrap();
+            }
+            let scanned = scan_button_head(&mut parser, true).expect("scanned head");
+            assert_eq!(scanned.trailing_bracket, trailing, "{source:?}");
         }
-        let scanned = scan_button_head(&mut parser, true).expect("scanned head");
-        assert!(!scanned.trailing_bracket);
     }
 
     #[test]

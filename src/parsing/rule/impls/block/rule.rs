@@ -1822,6 +1822,16 @@ mod targeted_block_rule_residual_tests {
             let parsed = parse_wikidot_scored_span_residual(&mut parser);
             assert!(parsed.is_ok(), "{source:?}: {parsed:?}");
         }
+        let source = "\u{5b}\u{5b}span_]]]\nintro\n* item\n\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}size 10px]]\nx\n\u{5b}\u{5b}/size]]\n";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+        parser.step().expect("left block token");
+        let parsed = parse_wikidot_scored_span_residual(&mut parser)
+            .expect("scored span list-size shape");
+        assert!(
+            matches!(parsed.item, Elements::Multiple(ref items) if items.len() > 2),
+            "{source:?}: {parsed:?}",
+        );
         for source in ["\u{5b}\u{5b}social]]]x", "\u{5b}\u{5b}gallery]]]"] {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
@@ -1837,6 +1847,13 @@ mod targeted_block_rule_residual_tests {
         parser.enter_exhibited_body();
         let parsed = RULE_BLOCK_SKIP_NEWLINE.try_consume(&mut parser);
         assert!(parsed.is_ok());
+        let tokenization =
+            crate::tokenize("\u{5b}\u{5b}collapsible]]x\u{5b}\u{5b}/collapsible]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
+        parser.step().expect("left block token");
+        parser.note_fused_name_residual(1);
+        let parsed = parse_block(&mut parser, false).expect("collapsible block");
+        assert!(matches!(parsed.item, Elements::Multiple(_)));
     }
 
     #[test]

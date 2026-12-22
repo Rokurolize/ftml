@@ -18451,4 +18451,87 @@ mod residual_batch4_tests {
         }
         assert!(saw_quote_row);
     }
+    #[test]
+    fn residual_batch6_remaining_edges() {
+        let (page_info, settings) = page_settings(Layout::Wikidot);
+        let div_source = "x\n\n\u{5b}\u{5b}div]]\u{5b}\u{5b}/div]]";
+        let base = crate::tokenize(div_source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        parser.step().expect("x token");
+        parser.mark_virtual_start_of_line();
+        parser.set_gate_items_allowed(true);
+        parser.set_in_wikidot_single_line_content(true);
+        parser.set_in_wikidot_definition_list_line(true);
+        let result = parser.get_body_element_segments_iftags(&BLOCK_IFTAGS);
+        assert!(result.is_ok());
+
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        parser.step().expect("x token");
+        parser.install_quote_body_cursor_at_current_line_with_literal_residuals(1);
+        let result = parser.get_body_element_segments_iftags_in_quote(&BLOCK_IFTAGS, 1);
+        assert!(result.is_ok());
+
+        let sentinel_source = "> b\n> [!--ftml-crossed-ol-open--]\n\n> c";
+        let base = crate::tokenize(sentinel_source);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        parser.step().expect("quote token");
+        parser.set_native_blockquote_depth(Some(2));
+        parser.install_quote_body_cursor_with_literal_residuals(2);
+        let result = parser.get_body_element_segments_iftags_in_quote(&BLOCK_IFTAGS, 2);
+        assert!(result.is_ok());
+
+        let hoist_source = "alpha\u{5b}\u{5b}/ul]]";
+        let base = crate::tokenize(hoist_source);
+        let synthetic = base.with_tokens(vec![
+            tok(Token::Identifier, "alpha", 0..5),
+            tok(Token::InputEnd, "", 5..5),
+            tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 5..8),
+            tok(Token::Identifier, "ul", 8..10),
+            tok(Token::RightBlock, "]]", 10..12),
+            tok(Token::InputEnd, "", 12..12),
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        assert_eq!(
+            parser.hoist_unquoted_close_shallow_text(&BLOCK_UL).ok(),
+            Some(true)
+        );
+
+        let noncontiguous = "alpha\n\n> deeper\nbeta\n\u{5b}\u{5b}/ul]]";
+        let base = crate::tokenize(noncontiguous);
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        parser.step().expect("alpha token");
+        assert_eq!(
+            parser.hoist_unquoted_close_shallow_text(&BLOCK_UL).ok(),
+            Some(true)
+        );
+
+        let math_source = "\u{5b}\u{5b}math]]\n\u{5b}\u{5b}xxxx\n\u{5b}\u{5b}/math]]";
+        let base = crate::tokenize(math_source);
+        let body = math_source.find('\n').expect("body newline") + 1;
+        let closer = math_source
+            .rfind("\u{5b}\u{5b}/math]]")
+            .expect("math closer");
+        let synthetic = base.with_tokens(vec![
+            tok(Token::LeftBlock, "\u{5b}\u{5b}", body..body + 2),
+            tok(Token::GeneratedPageLink, "", body + 2..body + 2),
+            tok(Token::LineBreak, "\n", closer - 1..closer),
+            tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", closer..closer + 3),
+            tok(Token::Identifier, "math", closer + 3..closer + 7),
+            tok(Token::RightBlock, "]]", closer + 7..closer + 9),
+            tok(Token::InputEnd, "", closer + 9..closer + 9),
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        let result = parser.get_math_body_text(&BLOCK_MATH);
+        assert!(result.is_ok());
+
+        let nested_source = "\u{5b}\u{5b}li]]\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]y\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\n\n\u{5b}\u{5b}div]]z\u{5b}\u{5b}/div]]";
+        let base = crate::tokenize(nested_source);
+        let nested = nested_source.find("\u{5b}\u{5b}ul]]").expect("nested list");
+        let mut parser = Parser::new(&base, &page_info, &settings);
+        while parser.current().span.start < nested {
+            parser.step().expect("item body token");
+        }
+        let result = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
+        assert!(result.is_ok());
+    }
 }

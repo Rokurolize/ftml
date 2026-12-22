@@ -3283,6 +3283,46 @@ mod coverage_batch5_paragraph_tests {
     }
 
     #[test]
+    fn gather_iftags_underscore_break_splits_multiple_linebreak() {
+        use crate::parsing::rule::impls::RULE_PAGE;
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        let mut source =
+            "\u{5b}\u{5b}iftags +foo]] _\ny\n\u{5b}\u{5b}/iftags]] ".to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let result = gather_paragraphs(&mut parser, RULE_PAGE, no_close_condition());
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn gather_flat_list_collapsible_blank_tail_pops_singleton_split() {
+        use crate::parsing::rule::impls::RULE_PAGE;
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        let mut source = "x\n* \u{5b}\u{5b}collapsible]]x\u{5b}\u{5b}/collapsible]]\u{5b}\u{5b}iframe https://example.com]]\n\nplain".to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let result = gather_paragraphs(&mut parser, RULE_PAGE, no_close_condition());
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn gather_shown_iftags_control_seam_after_list_drops_lone_break() {
+        use crate::parsing::rule::impls::RULE_PAGE;
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        let mut source = "\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}iftags -outer]]\u{1}\n\u{5b}\u{5b}/iftags]]x".to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let result = gather_paragraphs(&mut parser, RULE_PAGE, no_close_condition());
+        assert!(result.is_ok());
+    }
+
+    #[test]
     fn gather_aftermath_close_step_errors_break_peek() {
         use crate::parsing::rule::impls::RULE_PAGE;
         let page_info = PageInfo::dummy();
@@ -3304,6 +3344,33 @@ mod coverage_batch5_paragraph_tests {
             },
         ] {
             let base = crate::tokenize("\u{5b}\u{5b}/ul]]\n\n");
+            let custom = base.with_tokens(tokens);
+            let mut parser = Parser::new(&custom, &page_info, &settings);
+            parser.set_wikidot_pending_unquoted_evaporation_close(Some(
+                UnquotedCloseAftermath::Closed {
+                    list: UnquotedListKind::Ul,
+                },
+            ));
+            let _ = gather_paragraphs(&mut parser, RULE_PAGE, no_close_condition());
+        }
+        let text = "\u{5b}\u{5b}/ul]]\n\nz";
+        let base = crate::tokenize(text);
+        for tokens in [
+            {
+                let mut tokens = close_tokens(text);
+                tokens.push(tok(Token::LineBreak, &text[7..8], 7..8));
+                tokens.push(tok(Token::LineBreak, &text[8..9], 8..9));
+                tokens.push(tok(Token::Other, &text[9..10], 9..10));
+                tokens
+            },
+            {
+                let mut tokens = close_tokens(text);
+                tokens.push(tok(Token::ParagraphBreak, &text[7..8], 7..8));
+                tokens.push(tok(Token::ParagraphBreak, &text[8..9], 8..9));
+                tokens.push(tok(Token::Other, &text[9..10], 9..10));
+                tokens
+            },
+        ] {
             let custom = base.with_tokens(tokens);
             let mut parser = Parser::new(&custom, &page_info, &settings);
             parser.set_wikidot_pending_unquoted_evaporation_close(Some(

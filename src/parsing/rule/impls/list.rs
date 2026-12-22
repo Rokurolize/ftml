@@ -5213,6 +5213,32 @@ mod tests {
             &mut errors,
         );
         assert!(matches!(result, Ok(false)));
+
+        let mut heading_parser =
+            leaked_parser_with_layout("+ heading\nnext", Layout::Wikidot);
+        while heading_parser.current().token != Token::Heading
+            && heading_parser.current().token != Token::InputEnd
+        {
+            heading_parser.step().unwrap();
+        }
+        let mut heading_elements = Vec::new();
+        let mut heading_errors = Vec::new();
+        let mut paragraph_safe = true;
+        let mut escaped = Vec::new();
+        let mut escaped_out = Some(&mut escaped);
+        let heading_result = absorb_wikidot_scored_prespan_block(
+            &mut heading_parser,
+            &mut heading_elements,
+            &mut heading_errors,
+            &mut paragraph_safe,
+            &mut escaped_out,
+        );
+        assert!(matches!(heading_result, Ok(Some(true))));
+        assert!(
+            heading_elements
+                .iter()
+                .any(|el| matches!(el, Element::Container(_)))
+        );
     }
 
     #[test]

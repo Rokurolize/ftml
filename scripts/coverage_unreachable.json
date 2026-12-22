@@ -1767,6 +1767,18 @@
       "Preceding match requires Token::BulletItem or Token::NumberedItem."
     ],
     [
+      4265,
+      "wikidot_assemble_blank_runs",
+      "9140707c79b3ca79",
+      "wikidot_split_blank_runs only emits Other when !element.paragraph_safe(), so all_paragraph_safe rules it out."
+    ],
+    [
+      4284,
+      "wikidot_assemble_blank_runs",
+      "6be6f7fd916eb979",
+      "WikidotBlankSegment::Other is never emitted when all_paragraph_safe is true."
+    ],
+    [
       4759,
       "wikidot_li_split_external_close",
       "9900247cf1594439",

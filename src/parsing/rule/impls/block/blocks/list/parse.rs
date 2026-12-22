@@ -4262,7 +4262,7 @@ pub(super) fn wikidot_assemble_blank_runs(
             .into_iter()
             .flat_map(|seg| match seg {
                 WikidotBlankSegment::Run { elements, .. } => elements,
-                WikidotBlankSegment::Other(element) => vec![*element],
+                WikidotBlankSegment::Other(_) => unreachable!(),
             })
             .collect();
         return;
@@ -4281,16 +4281,9 @@ pub(super) fn wikidot_assemble_blank_runs(
             }
             WikidotBlankSegment::Other(element) => {
                 if all_paragraph_safe {
-                    let mut run = vec![*element];
-                    if (index == 0 && first_bare) || (index == last && last_bare) {
-                        neutralize_wikidot_unmatched_double_dash(&mut run);
-                        wikidot_push_bare_mid_run(&mut combined, &mut run);
-                    } else {
-                        push_wikidot_mid_list_paragraph(&mut combined, &mut run);
-                    }
-                } else {
-                    combined.push(*element);
+                    unreachable!();
                 }
+                combined.push(*element);
             }
         }
     }

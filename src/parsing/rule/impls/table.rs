@@ -6004,6 +6004,8 @@ mod coverage_tests {
             "|| a || \u{5b}\u{5b}div_]]\rX\n|| b ||",
             "|| \u{5b}\u{5b}div_]] X\n|| b ||",
             "|| a || \u{5b}\u{5b}div_]] X\n|| b ||",
+            "|| \u{5b}\u{5b}div_]]X\u{5b}\u{5b}/div]]\n|| b ||",
+            "|| a || \u{5b}\u{5b}div_]]X\u{5b}\u{5b}/div]]\n|| b ||",
             "|| \u{5b}\u{5b}div]]x\n\u{5b}\u{5b}/div]] trailing",
             "|| \u{5b}\u{5b}div]]x\n\u{5b}\u{5b}/div]]",
             "|| \u{5b}\u{5b}div]]x\n\u{5b}\u{5b}/div]]\nplain",
@@ -6012,6 +6014,25 @@ mod coverage_tests {
         ] {
             with_parser_mut(source, Layout::Wikidot, |parser| {
                 let _ = try_consume_fn(parser);
+            });
+        }
+    }
+
+    #[test]
+    fn spill_closer_drops_post_list_break_checks_trailing_line() {
+        for source in [
+            "|| \u{5b}\u{5b}div]]x\n\u{5b}\u{5b}/div]] trailing",
+            "|| \u{5b}\u{5b}div]]x\n\u{5b}\u{5b}/div]]",
+            "|| \u{5b}\u{5b}div]]x\n\u{5b}\u{5b}/div]]\nplain",
+            "|| \u{5b}\u{5b}div]]x\n\u{5b}\u{5b}/div]]\n|| b ||",
+        ] {
+            with_parser_mut(source, Layout::Wikidot, |parser| {
+                while parser.current().token != Token::LineBreak
+                    && parser.current().token != Token::InputEnd
+                {
+                    parser.step().expect("step to line break");
+                }
+                let _ = wikidot_spill_closer_drops_post_list_break(parser);
             });
         }
     }

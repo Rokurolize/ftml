@@ -12556,14 +12556,6 @@ where
                             },
                             WikidotHeadScan::Plain => match current.token {
                                 Token::RightBlock | Token::RightLink => break,
-                                Token::RightBracket
-                                    if raw_head
-                                        && self.full_text().inner()
-                                            [current.span.start..]
-                                            .starts_with("]]") =>
-                                {
-                                    break;
-                                }
                                 _ => {}
                             },
                             WikidotHeadScan::QuotedLinksPass => match current.token {

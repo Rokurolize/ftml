@@ -393,7 +393,10 @@ fn render_wikidot_gallery(
             ctx.push_raw_str("\n");
         });
 
-    if gallery_argument(gallery, "viewer") != Some("false") {
+    if !matches!(
+        gallery_argument(gallery, "viewer"),
+        Some("no") | Some("false")
+    ) {
         ctx.push_raw_str(
             "\n<script type=\"text/javascript\" src=\"https://d3g0gp89917ko0.cloudfront.net/v--1e049c54eb7c/common--javascript/lightbox-jquery.js\"></script>\n<script type=\"text/javascript\">\n//<![CDATA[\n\njQuery(function(){\njQuery('#",
         );
@@ -479,6 +482,31 @@ mod wave46_gallery_tests {
                 "{with_scripts}"
             );
             assert!(with_scripts.contains(".lightBox();"), "{with_scripts}");
+        }
+    }
+
+    #[test]
+    fn viewer_no_and_false_omit_lightbox_scripts_and_keep_with_lb() {
+        for viewer in ["no", "false"] {
+            let source = format!(
+                "[[gallery viewer=\"{viewer}\"]]\n: https://example.com/a.png alt=\"NoViewer\"\n[[/gallery]]"
+            );
+            let html = render_wikidot("i204", &source);
+            assert!(
+                html.contains(
+                    "<a href=\"https://example.com/a.png\" class=\"with-lb\"><img src=\"https://example.com/a.png\" alt=\"NoViewer\" class=\"gallery-image-size-thumbnail\" /></a>"
+                ),
+                "{viewer}: {html}"
+            );
+            assert!(!html.contains("<script"), "{viewer}: {html}");
+        }
+        for viewer in ["yes", "true", "0"] {
+            let source = format!(
+                "[[gallery viewer=\"{viewer}\"]]\n: https://example.com/a.png alt=\"Viewer\"\n[[/gallery]]"
+            );
+            let html = render_wikidot("i204-ctrl", &source);
+            assert!(html.contains("lightbox-jquery.js"), "{viewer}: {html}");
+            assert!(html.contains(".lightBox();"), "{viewer}: {html}");
         }
     }
 

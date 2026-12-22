@@ -274,6 +274,9 @@ mod wikidot_comment_consumers;
 #[path = "wikidot_image_attachment_default.rs"]
 mod wikidot_image_attachment_default;
 
+#[path = "wikidot_image_first.rs"]
+mod wikidot_image_first;
+
 #[path = "wikidot_image_src_url_form.rs"]
 mod wikidot_image_src_url_form;
 

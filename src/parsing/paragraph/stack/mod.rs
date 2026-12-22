@@ -2384,7 +2384,10 @@ impl<'t> ParagraphStack<'t> {
         let empty_first_image = matches!(
             &element,
             Element::Image(image)
-                if matches!(image.source, crate::tree::ImageSource::FirstAttachment)
+                if matches!(
+                    image.source,
+                    crate::tree::ImageSource::FirstAttachment { .. }
+                )
                     && image.alignment.is_none()
         );
         if self.pending_aligned_image_separator.is_some()
@@ -2615,10 +2618,13 @@ impl<'t> ParagraphStack<'t> {
                             element,
                             Element::Delayed(delayed) if delayed.is_suppression_seam()
                         ) || matches!(
-                            element,
-                            Element::Image(image)
-                                if matches!(image.source, crate::tree::ImageSource::FirstAttachment)
+                                    element,
+                                    Element::Image(image)
+                                        if matches!(
+                            image.source,
+                            crate::tree::ImageSource::FirstAttachment { .. }
                         )
+                                )
                     })
                     || self
                         .current
@@ -2630,10 +2636,13 @@ impl<'t> ParagraphStack<'t> {
                                 Element::Delayed(delayed)
                                     if delayed.is_discarded_control_boundary()
                             ) && !matches!(
-                                element,
-                                Element::Image(image)
-                                    if matches!(image.source, crate::tree::ImageSource::FirstAttachment)
+                                            element,
+                                            Element::Image(image)
+                                                if matches!(
+                                image.source,
+                                crate::tree::ImageSource::FirstAttachment { .. }
                             )
+                                        )
                         })
                         .is_some_and(|element| {
                             matches!(element, Element::LineBreak)
@@ -4652,7 +4661,7 @@ mod tests {
     fn end_paragraph_at_break_sees_delayed_image_alignment() {
         let image =
             crate::delayed::DelayedElement::tag_image(crate::delayed::DelayedTagImage {
-                source: crate::tree::ImageSource::FirstAttachment,
+                source: crate::tree::ImageSource::FirstAttachment { size: None },
                 link: None,
                 target: None,
                 alignment: crate::tree::FloatAlignment::parse("="),

@@ -106,6 +106,7 @@ const WIKIDOT_MATH_ENVIRONMENTS: &[&str] = &[
     "alignedat",
     "alignat",
     "array",
+    "subarray",
 ];
 
 /// The environment for one Wikidot math block: either the valid `Ok` name

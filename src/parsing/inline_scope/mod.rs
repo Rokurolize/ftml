@@ -16561,7 +16561,7 @@ mod targeted_inline_scope_edge_tests {
 
         assert_eq!(wikidot_aligned_image_div(text("plain")), text("plain"));
         let image = Element::Image(Box::new(ImageElement {
-            source: ImageSource::FirstAttachment,
+            source: ImageSource::FirstAttachment { size: None },
             link: None,
             alignment: None,
             attributes: AttributeMap::new(),
@@ -16572,7 +16572,7 @@ mod targeted_inline_scope_edge_tests {
             Element::Image(_)
         ));
         let aligned = Element::Image(Box::new(ImageElement {
-            source: ImageSource::FirstAttachment,
+            source: ImageSource::FirstAttachment { size: None },
             link: None,
             alignment: Some(crate::tree::FloatAlignment {
                 align: crate::tree::Alignment::Right,

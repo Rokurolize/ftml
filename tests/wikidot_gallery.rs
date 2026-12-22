@@ -720,6 +720,49 @@ fn wikidot_explicit_gallery_renders_gallery_box() {
 }
 
 #[test]
+fn gallery_viewer_no_and_false_disable_lightbox_scripts() {
+    for viewer in ["no", "false"] {
+        let source = format!(
+            "[[gallery viewer=\"{viewer}\"]]\n: https://example.com/a.png alt=\"NoViewer\"\n[[/gallery]]"
+        );
+        let output = render(&source);
+        assert!(
+            output
+                .body
+                .contains("href=\"https://example.com/a.png\" class=\"with-lb\""),
+            "{viewer}: {}",
+            output.body
+        );
+        assert!(
+            !output.body.contains("<script"),
+            "{viewer}: {}",
+            output.body
+        );
+        assert!(
+            !output.body.contains("lightbox"),
+            "{viewer}: {}",
+            output.body
+        );
+    }
+    for viewer in ["yes", "true", "0"] {
+        let source = format!(
+            "[[gallery viewer=\"{viewer}\"]]\n: https://example.com/a.png alt=\"Viewer\"\n[[/gallery]]"
+        );
+        let output = render(&source);
+        assert!(
+            output.body.contains("lightbox-jquery.js"),
+            "{viewer}: {}",
+            output.body
+        );
+        assert!(
+            output.body.contains(".lightBox();"),
+            "{viewer}: {}",
+            output.body
+        );
+    }
+}
+
+#[test]
 fn refcorr370_gallery_token_placeholders_and_bracketed_urls() {
     let source = concat!(
         "[[gallery size=\"small\"]]\n",

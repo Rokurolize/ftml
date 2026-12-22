@@ -3088,11 +3088,7 @@ fn finish_wikidot_swallow_li_blank_tail<'r, 't>(
             let (nested_item, nested_errors, _) = nested_table.into();
             errors.extend(nested_errors);
             out.append(&mut tail_elements);
-            match nested_item {
-                Elements::None => {}
-                Elements::Single(el) => out.push(el),
-                Elements::Multiple(els) => out.extend(els),
-            }
+            out.extend(nested_item);
             saw_nested_table = true;
             continue;
         }
@@ -3416,12 +3412,8 @@ fn try_consume_fn<'r, 't>(
                                     && let Some(last_row) = table.rows.last_mut()
                                     && !next_table.rows.is_empty()
                                 {
-                                    let list_elements: Vec<Element<'t>> = match list_item
-                                    {
-                                        Elements::None => Vec::new(),
-                                        Elements::Single(el) => vec![el],
-                                        Elements::Multiple(els) => els,
-                                    };
+                                    let list_elements: Vec<Element<'t>> =
+                                        list_item.into_iter().collect();
                                     last_row.cells.push(TableCell {
                                         elements: list_elements,
                                         attributes: AttributeMap::new(),
@@ -3519,11 +3511,7 @@ fn try_consume_fn<'r, 't>(
                         parser.step()?;
                     }
                     let (table_item, errors, flag) = success.into();
-                    let mut combined = match table_item {
-                        Elements::None => Vec::new(),
-                        Elements::Single(el) => vec![el],
-                        Elements::Multiple(els) => els,
-                    };
+                    let mut combined: Vec<Element<'t>> = table_item.into_iter().collect();
                     if let Some(para) = bq_para {
                         combined.push(para);
                     }
@@ -3652,11 +3640,7 @@ fn try_consume_fn<'r, 't>(
                         parser.step()?;
                     }
                     let (table_item, errors, flag) = success.into();
-                    let mut combined = match table_item {
-                        Elements::None => Vec::new(),
-                        Elements::Single(el) => vec![el],
-                        Elements::Multiple(els) => els,
-                    };
+                    let mut combined: Vec<Element<'t>> = table_item.into_iter().collect();
                     match void_kind {
                         WikidotPipeAnchorVoid::Hr => {
                             combined.push(Element::HorizontalRule)
@@ -3702,11 +3686,8 @@ fn try_consume_fn<'r, 't>(
                     let ((tail_elements, _), tail_errors, _) = tail_res.into();
                     if !tail_elements.is_empty() {
                         let (table_item, mut errors, flag) = success.into();
-                        let mut combined = match table_item {
-                            Elements::None => Vec::new(),
-                            Elements::Single(el) => vec![el],
-                            Elements::Multiple(els) => els,
-                        };
+                        let mut combined: Vec<Element<'t>> =
+                            table_item.into_iter().collect();
                         combined.extend(tail_elements);
                         errors.extend(tail_errors);
                         success = crate::parsing::ParseSuccess::new(
@@ -4404,11 +4385,8 @@ fn try_consume_inner_with<'r, 't>(
                             } else {
                                 Vec::new()
                             };
-                            let abandoned_items: Vec<Element> = match abandoned {
-                                Elements::None => Vec::new(),
-                                Elements::Single(element) => vec![element],
-                                Elements::Multiple(items) => items,
-                            };
+                            let abandoned_items: Vec<Element> =
+                                abandoned.into_iter().collect();
                             rollback_discarded_cell_scopes(
                                 parser,
                                 &abandoned_items,
@@ -4736,9 +4714,9 @@ fn wikidot_table_head_abandons(parser: &Parser<'_, '_>) -> bool {
     let mut depth = 1u32;
     let mut index = 0usize;
     loop {
-        let Some(token) = parser.look_ahead(index) else {
-            return false;
-        };
+        let token = parser
+            .look_ahead(index)
+            .expect("InputEnd precedes lookahead end");
         index += 1;
         match token.token {
             Token::LeftBlock | Token::LeftBlockEnd => depth += 1,
@@ -4753,9 +4731,9 @@ fn wikidot_table_head_abandons(parser: &Parser<'_, '_>) -> bool {
         }
     }
     loop {
-        let Some(token) = parser.look_ahead(index) else {
-            return false;
-        };
+        let token = parser
+            .look_ahead(index)
+            .expect("InputEnd precedes lookahead end");
         index += 1;
         match token.token {
             Token::TableColumn

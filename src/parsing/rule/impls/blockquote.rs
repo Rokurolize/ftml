@@ -1075,9 +1075,10 @@ fn cleanup_step_up_quoted_ul_close(elements: &mut [Element<'_>], scored: bool) -
     }
     let mut joined = String::new();
     for element in tail {
-        if let Element::Text(text) = element {
-            joined.push_str(text);
-        }
+        let Element::Text(text) = element else {
+            unreachable!("tail elements verified as Text");
+        };
+        joined.push_str(text);
     }
     if !joined.trim().eq_ignore_ascii_case("[[/ul]]") {
         return false;

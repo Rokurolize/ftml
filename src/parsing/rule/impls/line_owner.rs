@@ -1594,11 +1594,12 @@ fn collect_hoisted_leaf_items<'t>(item: ListItem<'t>, leaves: &mut Vec<ListItem<
             }
             for list in lists {
                 crate::work::record_work(1);
-                if let Element::List { items, .. } = list {
-                    for sub in items {
-                        crate::work::record_work(1);
-                        collect_hoisted_leaf_items(sub, leaves);
-                    }
+                let Element::List { items, .. } = list else {
+                    unreachable!("partition_hoisted_elements only pushes List");
+                };
+                for sub in items {
+                    crate::work::record_work(1);
+                    collect_hoisted_leaf_items(sub, leaves);
                 }
             }
         }

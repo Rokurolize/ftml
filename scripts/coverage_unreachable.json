@@ -1867,10 +1867,22 @@
   ],
   "src/parsing/rule/impls/block/blocks/list/parse.rs": [
     [
+      1031,
+      "assemble_explicit_list_items",
+      "a062a12cf2629ef1",
+      "Immediately preceded by matches!(items.last(), Some(ListItem::SubList { .. })) without mutation."
+    ],
+    [
       2918,
       "try_rejoin_following_native_list",
       "866453d744c7efcb",
       "Preceding match requires Token::BulletItem or Token::NumberedItem."
+    ],
+    [
+      2935,
+      "try_rejoin_following_native_list",
+      "8d868d4640ad74ce",
+      "rejoin_marker only returns Some when *element matches Element::List."
     ],
     [
       4265,
@@ -1955,6 +1967,24 @@
       "wikidot_blank_separated_from_explicit_table_or_div",
       "4aba0f484f260f86",
       "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
+    ],
+    [
+      6301,
+      "parse_list_item",
+      "411ba880308ab8aa",
+      "Preceded by items.iter().all(|item| matches!(item, ListItem::Elements { .. }))."
+    ],
+    [
+      6435,
+      "parse_list_item",
+      "aa31a1694550f4b8",
+      "partial_escape is only Some when elements[..core_end] starts with two Element::List entries."
+    ],
+    [
+      6508,
+      "parse_list_item",
+      "bfe81b93a7d1591a",
+      "elements.truncate(1) followed matching split_first as Element::List, so last_mut is always Element::List."
     ],
     [
       6850,
@@ -2363,6 +2393,12 @@
       "segment_ends_in_blockquote verified elements.last_mut() is Some(Element::Container(_))."
     ],
     [
+      1079,
+      "cleanup_step_up_quoted_ul_close",
+      "a8cce7fb4330c0cc",
+      "Lines 1070-1072 returned false unless every element in tail matches Element::Text."
+    ],
+    [
       4280,
       "demote_indented_list_row",
       "1626ec6437b5ba65",
@@ -2569,6 +2605,12 @@
       "collect_hoisted_chunk_item",
       "cef4eb782a65a3be",
       "The enclosing any predicate rules out every List variant before consuming the sequence."
+    ],
+    [
+      1598,
+      "collect_hoisted_leaf_items",
+      "0f133aa78515fcdc",
+      "partition_hoisted_elements only pushes Element::List into lists."
     ]
   ],
   "src/parsing/rule/impls/link_single.rs": [

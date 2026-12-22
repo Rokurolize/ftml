@@ -8,7 +8,9 @@ impl Log for DiscardLogger {
         true
     }
 
-    fn log(&self, _record: &Record<'_>) {}
+    fn log(&self, record: &Record<'_>) {
+        let _ = self.enabled(record.metadata());
+    }
 
     fn flush(&self) {}
 }
@@ -16,9 +18,8 @@ impl Log for DiscardLogger {
 pub(crate) fn enable_trace_logging() {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
-        if log::set_logger(&DiscardLogger).is_ok() {
-            log::set_max_level(LevelFilter::Trace);
-        }
+        let _ = log::set_logger(&DiscardLogger);
+        log::set_max_level(LevelFilter::Trace);
         log::logger().flush();
     });
 }

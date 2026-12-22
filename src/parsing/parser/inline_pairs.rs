@@ -2026,6 +2026,8 @@ mod tests {
         for source in [
             "**[[div]] x [[/div]]**",
             "**[[collapsible]] x [[/collapsible]]**",
+            "**[[collapsible]] x**",
+            "**x [[/collapsible]]**",
             "**[[unknownblock]] x [[/unknownblock]]**",
         ] {
             let tokenization = crate::tokenize(source);

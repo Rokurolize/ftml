@@ -1415,6 +1415,14 @@
       "The button error predicate tests the children of the same matched container."
     ]
   ],
+  "src/parsing/rule/impls/block/blocks/collapsible.rs": [
+    [
+      720,
+      "parse_fn",
+      "27258f546395f4d5",
+      "Loop condition excludes Token::InputEnd, so probe.step() cannot fail."
+    ]
+  ],
   "src/parsing/rule/impls/block/blocks/div/empty_inline.rs": [
     [
       133,
@@ -2087,6 +2095,14 @@
       "wikidot_eject_after_lost_owner_collapsible",
       "0b9dfd3802ab8864",
       "The explicit list match guards the same list before item extraction."
+    ]
+  ],
+  "src/parsing/rule/impls/block/blocks/note.rs": [
+    [
+      906,
+      "try_consume_wikidot_crossed_ol_sibling_li",
+      "b99e6f81c898d3fb",
+      "Loop condition requires Token::LineBreak (!= Token::InputEnd), so probe.step() cannot fail."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/span.rs": [

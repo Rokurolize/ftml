@@ -4713,29 +4713,7 @@ pub(crate) fn wikidot_spill_closer_drops_post_list_break(
     let Some(pair) = parser.wikidot_block_pair_at_closer_byte(next.span.start) else {
         return false;
     };
-    if !parser.wikidot_head_on_table_row_line(pair.head_byte) {
-        return false;
-    }
-    let source = parser.full_text().inner();
-    let line_end = source[next.span.end..]
-        .find('\n')
-        .map_or(source.len(), |offset| next.span.end + offset);
-    if !source[next.span.end..line_end]
-        .trim_matches([' ', '\t', '\r'])
-        .is_empty()
-    {
-        return true;
-    }
-    if line_end >= source.len() {
-        return true;
-    }
-    let after = line_end + 1;
-    let after_end = source[after..]
-        .find('\n')
-        .map_or(source.len(), |offset| after + offset);
-    !source[after..after_end]
-        .trim_start_matches([' ', '\t', '\r'])
-        .starts_with("||")
+    parser.wikidot_head_on_table_row_line(pair.head_byte)
 }
 
 fn wikidot_table_closer_cuts(parser: &Parser<'_, '_>) -> bool {

@@ -5423,3 +5423,297 @@ mod tests {
         assert_eq!(html, "<p>Before</p><p>After</p>");
     }
 }
+
+#[cfg(test)]
+mod targeted_compatibility_tests {
+    use super::*;
+    use crate::preproc::LiteralRegionIndex;
+
+    fn lines(items: &[&str]) -> Vec<String> {
+        items.iter().map(|line| (*line).to_owned()).collect()
+    }
+
+    #[test]
+    fn direct_compatibility_helpers_cover_edge_cases() {
+        assert!(!is_control_ws_angle_raw_body(""));
+        assert!(!is_control_ws_angle_raw_body("plain"));
+        assert!(is_control_ws_angle_raw_body("\t\r\n&Tab;&NewLine;&#9;"));
+        assert!(!is_control_ws_angle_raw_body("&#;"));
+        assert!(!is_control_ws_angle_raw_body("&#x110000;"));
+
+        assert!(wikidot_footnoteblock_line_follower("----"));
+        assert!(wikidot_footnoteblock_line_follower("= x"));
+        assert!(!wikidot_footnoteblock_line_follower("plain"));
+        assert_eq!(bibliography_open_end("[[bibliographyx", 0), None);
+        assert_eq!(
+            bibliography_open_end("[[bibliography]]", 0),
+            Some("[[bibliography]]".len())
+        );
+        assert_eq!(
+            matching_bibliography_opener(
+                "[[bibliography]]\n[[/bibliography]]",
+                "[[bibliography]]\n".len(),
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            matching_bibliography_opener(
+                "x[[bibliography]][[/bibliography]]",
+                "x[[bibliography]]".len(),
+            ),
+            None
+        );
+        assert_eq!(
+            matching_bibliography_opener(
+                "[[bibliographyx]][[/bibliography]]",
+                "[[bibliographyx]]".len(),
+            ),
+            None
+        );
+        assert_eq!(
+            matching_bibliography_opener(
+                "[[bibliography]][[/bibliography]] extra [[/bibliography]]",
+                "[[bibliography]][[/bibliography]] extra ".len(),
+            ),
+            None
+        );
+        assert_eq!(
+            inline_head_attribute_holds("[[a class='x']] rest", 11, 11),
+            Some("a".to_owned())
+        );
+        assert_eq!(inline_head_attribute_holds("x", 1, 1), None);
+        assert_eq!(inline_head_attribute_holds("[[div x]]", 8, 8), None);
+
+        assert!(crossed_tail_keeps_break("+ H\n"));
+        assert!(crossed_tail_keeps_break("----\n"));
+        assert!(crossed_tail_keeps_break("\n"));
+        assert!(!crossed_tail_keeps_break("plain"));
+        assert!(!crossed_tail_keeps_break("[[ul]]"));
+        assert!(blank_separated_follower_drops_break("+ H\n"));
+        assert!(blank_separated_follower_drops_break("----\n"));
+        assert!(!blank_separated_follower_drops_break("\n"));
+        assert!(!blank_separated_follower_drops_break("plain"));
+        assert!(!blank_separated_follower_drops_break("[[ol]]"));
+
+        assert!(!wikidot_div_opener_is_standalone("[[div]]", 100));
+        assert!(wikidot_div_opener_is_standalone("[[div]] \n", 0));
+        assert!(!wikidot_div_opener_is_standalone("[[div]]x", 0));
+        assert!(!is_wikidot_div_opener_at("[[div]]", 100));
+        assert!(!is_wikidot_div_opener_at("xxdiv", 0));
+        assert!(is_wikidot_div_opener_at("[[div_]]", 0));
+        assert!(is_wikidot_div_opener_at("[[div class]]", 0));
+        assert!(!is_wikidot_div_opener_at("[[divx]]", 0));
+    }
+
+    #[test]
+    fn center_close_and_early_closed_canonicalizers_cover_shapes() {
+        let source_lines = lines(&[
+            "> body\n",
+            "> [[div]]\n",
+            "> [[/div]]\n",
+            "> [[/div]]\n",
+            "> tail\n",
+        ]);
+        let literal = vec![false; source_lines.len()];
+        assert_eq!(
+            crossed_center_close_insertion_line(&source_lines, &literal, 0, "> ", 0),
+            Some(0)
+        );
+        assert_eq!(
+            crossed_center_close_insertion_line(&source_lines, &literal, 0, "> ", 1),
+            Some(3)
+        );
+        let mut with_literal = literal.clone();
+        with_literal[1] = true;
+        assert_eq!(
+            crossed_center_close_insertion_line(&source_lines, &with_literal, 0, "> ", 1,),
+            None
+        );
+        let marker_lines = lines(&["> body\n", "> [[collapsible]]\n"]);
+        let marker_literal = vec![false; marker_lines.len()];
+        assert_eq!(
+            crossed_center_close_insertion_line(
+                &marker_lines,
+                &marker_literal,
+                0,
+                "> ",
+                1,
+            ),
+            None
+        );
+        let shallow_lines = lines(&["> body\n", "[[/div]]\n"]);
+        let shallow_literal = vec![false; shallow_lines.len()];
+        assert_eq!(
+            crossed_center_close_insertion_line(
+                &shallow_lines,
+                &shallow_literal,
+                0,
+                "> ",
+                1,
+            ),
+            None
+        );
+
+        let mut div_lines = lines(&[
+            "[[div]]\n",
+            "[[collapsible]]\n",
+            "[[/div]]\n",
+            "[[div]]\n",
+            "body\n",
+            "[[/collapsible]]\n",
+            "[[/div]]\n",
+        ]);
+        canonicalize_early_closed_div_wrapped_collapsible(&mut div_lines);
+        let debug = format!("{div_lines:?}");
+        assert!(debug.contains("[[/div]]"), "{debug}");
+
+        let mut missing_close = lines(&[
+            "[[div]]\n",
+            "[[collapsible]]\n",
+            "[[/div]]\n",
+            "[[div]]\n",
+            "body\n",
+            "[[/div]]\n",
+        ]);
+        canonicalize_early_closed_div_wrapped_collapsible(&mut missing_close);
+        let mut bad_div_close = lines(&[
+            "[[div]]\n",
+            "[[collapsible]]\n",
+            "[[/div]]\n",
+            "[[div]]\n",
+            "body\n",
+            "[[/collapsible]]\n",
+            "not a div close\n",
+        ]);
+        canonicalize_early_closed_div_wrapped_collapsible(&mut bad_div_close);
+
+        let mut align_lines = lines(&[
+            "> [[>]]\n",
+            "> [[collapsible]]\n",
+            "> [[/>]]\n",
+            "> body\n",
+            "> [[/collapsible]]\n",
+            "> [[>]]\n",
+            "> [[/>]]\n",
+        ]);
+        canonicalize_early_closed_align_wrapped_collapsible(&mut align_lines);
+        let mut align_no_pair = lines(&[
+            "> [[>]]\n",
+            "> [[collapsible]]\n",
+            "> [[/>]]\n",
+            "> body\n",
+            "> [[/collapsible]]\n",
+            "> plain\n",
+            "> plain\n",
+        ]);
+        canonicalize_early_closed_align_wrapped_collapsible(&mut align_no_pair);
+        let mut align_break = lines(&[
+            "> [[>]]\n",
+            "> [[collapsible]]\n",
+            "> [[/>]]\n",
+            "> [[/>]]\n",
+            "> [[/collapsible]]\n",
+        ]);
+        canonicalize_early_closed_align_wrapped_collapsible(&mut align_break);
+
+        let mut unquoted = lines(&[
+            "> [[collapsible]]\n",
+            ">> [[/collapsible]]\n",
+            "> [[/collapsible]]\n",
+            "\n",
+            "> [[collapsible]]\n",
+            "> [[/collapsible]]\n",
+        ]);
+        let literal_lines = vec![false; unquoted.len()];
+        canonicalize_unquoted_collapsible_closers(&mut unquoted, &literal_lines);
+        let mut unquoted_with_diff_prefix = lines(&[
+            "> [[collapsible]]\n",
+            "> [[collapsible]]\n",
+            ">> [[/collapsible]]\n",
+        ]);
+        let literal_lines = vec![false; unquoted_with_diff_prefix.len()];
+        canonicalize_unquoted_collapsible_closers(
+            &mut unquoted_with_diff_prefix,
+            &literal_lines,
+        );
+        let mut unquoted_literal = lines(&[
+            "> [[collapsible]]\n",
+            "[!-- literal --]\n",
+            "[[/collapsible]]\n",
+        ]);
+        canonicalize_unquoted_collapsible_closers(
+            &mut unquoted_literal,
+            &[false, true, false],
+        );
+
+        let substantive = lines(&[
+            "[[div]]\n",
+            "[!-- literal --]\n",
+            "> blank\n",
+            "   \n",
+            "content\n",
+        ]);
+        assert_eq!(
+            first_substantive_line_after_open_div(
+                &substantive,
+                &[false, true, true, false, false],
+                0,
+                0,
+            ),
+            Some(4)
+        );
+        let shallow = lines(&["[[div]]\n", "> deeper\n", "content\n"]);
+        assert_eq!(
+            first_substantive_line_after_open_div(&shallow, &[false, false, false], 0, 2,),
+            None
+        );
+        assert_eq!(
+            first_substantive_line_after_open_div(
+                &substantive,
+                &[false, false, false, false, false],
+                4,
+                0,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn outer_div_collapsible_scan_covers_malformed_and_nested_markers() {
+        let empty_literal = LiteralRegionIndex::for_parser_functions("[[div]]\n");
+        assert_eq!(
+            wikidot_outer_div_still_open_at_collapsible_close(
+                "[[div]]\n",
+                &empty_literal,
+                100,
+                100,
+            ),
+            (false, false)
+        );
+        for source in [
+            "[[div]]\n[[collapsible]]\nbody\n[[/collapsible]]\n[[/div]]\n",
+            "[[iftagsx]]\n[[div]]\n[[collapsible]]\n[[iftags]]x\n[[/iftags]]\nbody\n[[/collapsible]]\n[[/div]]\n",
+            "[[iftags x\n[[div]]\n[[collapsible]]\n[[iftags ]]\nbody\n[[/collapsible]]\n[[/div]]\n",
+            "[[div]]\n[[collapsible]]\n[[div]]\nx\n[[/div]]\n[[/collapsible]]\n[[/div]]\ny\n",
+            "[[div]]\n[[collapsible]]\n[[div]]\nx\n[[/collapsible]]\n[[/div]]\ny\n",
+            "[[div]]\n[[collapsible]]\n[[div]]\nx\n[[/collapsible]]\n[[/div]]\n\n[[div]]\n[[collapsible]]\nbody\n[[/collapsible]]\n[[/div]]\n",
+        ] {
+            let literal = LiteralRegionIndex::for_parser_functions(source);
+            let head = source.find("[[collapsible]]").unwrap_or(0);
+            let close = source.rfind("[[/collapsible]]").unwrap_or(source.len());
+            let _ = wikidot_outer_div_still_open_at_collapsible_close(
+                source, &literal, head, close,
+            );
+        }
+        let literal_source = "[[div]]\n[[collapsible]]\n[!-- [[/collapsible]] --]\n[[/collapsible]]\n[[/div]]\n";
+        let literal = LiteralRegionIndex::for_parser_functions(literal_source);
+        let head = literal_source.find("[[collapsible]]").unwrap();
+        let close = literal_source.rfind("[[/collapsible]]").unwrap();
+        let _ = wikidot_outer_div_still_open_at_collapsible_close(
+            literal_source,
+            &literal,
+            head,
+            close,
+        );
+    }
+}

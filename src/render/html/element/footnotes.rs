@@ -885,7 +885,7 @@ mod targeted_footnote_tests {
             AttributeMap::new(),
         ));
         assert!(!wikidot_footnote_separator_space(
-            &[empty_paragraph.clone()],
+            std::slice::from_ref(&empty_paragraph),
             &[FootnoteRenderTier::InsideFooter],
         ));
         let filled_paragraph = Element::Container(Container::new(

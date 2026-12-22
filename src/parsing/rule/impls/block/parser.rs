@@ -14447,7 +14447,11 @@ mod targeted_parser_helpers_tests {
             None
         );
         assert_eq!(
-            Parser::wikidot_math_prev_valid_closer("[[/math]]\nbody", 13, &[0..1],),
+            Parser::wikidot_math_prev_valid_closer(
+                "[[/math]]\nbody",
+                13,
+                std::slice::from_ref(&(0..1)),
+            ),
             None
         );
         assert!(!Parser::wikidot_math_later_clean_closer("[[/math]]", 0));

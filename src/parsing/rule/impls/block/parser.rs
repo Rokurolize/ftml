@@ -3662,7 +3662,7 @@ where
         }
 
         if stepped_line_break && self.step().is_err() {
-            return false;
+            unreachable!("stepped line break already proved next token exists");
         }
         self.record_wikidot_crossed_close(block_rule.name);
         // u10: a body terminated by the item's own `[[/li]]` close with
@@ -5946,7 +5946,7 @@ where
                     WikidotLiCloseDisposition::Literal => {
                         let start = self.current().span.start;
                         let Some(end) = self.exact_wikidot_li_close_end() else {
-                            return Err(self.make_err(ParseErrorKind::BlockExpectedEnd));
+                            unreachable!("exact_wikidot_li_close_end already succeeded");
                         };
                         if self.get_end_block().is_err() {
                             self.step()?;
@@ -5962,7 +5962,7 @@ where
                             )));
                         continue;
                     }
-                    WikidotLiCloseDisposition::End => {}
+                    WikidotLiCloseDisposition::End => unreachable!("End mapped to None"),
                 }
             }
 

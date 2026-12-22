@@ -963,9 +963,7 @@ fn parse_tabview<'r, 't>(
                 break;
             }
             if wikidot_at_block_closer_named(parser, BLOCK_TABVIEW.accepts_names) {
-                if let Err(error) = parser.get_end_block() {
-                    loop_err = Some(error);
-                }
+                parser.get_end_block().expect("validated tabview closer");
                 break;
             }
             if parser.current().token == Token::InputEnd {

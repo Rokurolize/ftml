@@ -2177,9 +2177,10 @@ fn collect_list_item_elements<'r, 't>(
         && parser.wikidot_stack_accepts_table_cell_end()
     {
         parser.set_wikidot_list_cut_by_cell_end();
-        if let Some(previous) = restore_line {
-            parser.set_in_wikidot_single_line_content(previous);
-        }
+        let Some(previous) = restore_line else {
+            unreachable!("legacy restore saved for cell end");
+        };
+        parser.set_in_wikidot_single_line_content(previous);
         return Ok(crate::parsing::ParseSuccess::new(
             (Vec::new(), false, false, None),
             Vec::new(),
@@ -2190,9 +2191,10 @@ fn collect_list_item_elements<'r, 't>(
         && parser.native_blockquote_depth().is_some()
         && !parser.in_note()
     {
-        if let Some(previous) = restore_line {
-            parser.set_in_wikidot_single_line_content(previous);
-        }
+        let Some(previous) = restore_line else {
+            unreachable!("legacy restore saved for quote list");
+        };
+        parser.set_in_wikidot_single_line_content(previous);
         return collect_wikidot_quoted_list_item_elements(parser);
     }
     let result =

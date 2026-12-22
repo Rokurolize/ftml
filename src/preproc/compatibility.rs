@@ -239,10 +239,7 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
     while before < head_line_start {
         crate::work::record_work(1);
         before = skip_past_literal(literal, before, head_line_start);
-        while !source.is_char_boundary(before) {
-            crate::work::record_work(1);
-            before += 1;
-        }
+        debug_assert!(source.is_char_boundary(before));
         if before >= head_line_start {
             break;
         }
@@ -296,10 +293,7 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
     while pos < limit {
         crate::work::record_work(1);
         pos = skip_past_literal(literal, pos, limit);
-        while !source.is_char_boundary(pos) {
-            crate::work::record_work(1);
-            pos += 1;
-        }
+        debug_assert!(source.is_char_boundary(pos));
         if pos >= limit {
             break;
         }
@@ -392,10 +386,7 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
         while pos < tail_limit {
             crate::work::record_work(1);
             pos = skip_past_literal(literal, pos, tail_limit);
-            while !source.is_char_boundary(pos) {
-                crate::work::record_work(1);
-                pos += 1;
-            }
+            debug_assert!(source.is_char_boundary(pos));
             if pos >= tail_limit {
                 break;
             }

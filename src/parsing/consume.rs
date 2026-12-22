@@ -4053,10 +4053,7 @@ fn try_consume_comma_run_subscript<'r, 't>(
         }
         ""
     };
-    if parser.step().is_err() {
-        parser.update(&checkpoint);
-        return miss();
-    }
+    parser.step().expect("step past comma-run");
 
     let mut items = Vec::new();
     let mut errors = Vec::new();

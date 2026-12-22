@@ -168,9 +168,7 @@ where
             probe.current().token,
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
         ) {
-            if probe.step().is_err() {
-                return false;
-            }
+            probe.step().expect("probe step before InputEnd");
         }
     }
 }
@@ -267,9 +265,7 @@ where
                         break;
                     }
                     if parser.current().token == Token::ParagraphBreak {
-                        if parser.step().is_err() {
-                            return Err(parser.make_err(ParseErrorKind::EndOfInput));
-                        }
+                        parser.step().expect("step past ParagraphBreak");
                         continue;
                     }
                     let start = parser.current().span.start;
@@ -279,9 +275,7 @@ where
                         Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
                     ) {
                         end = parser.current().span.end;
-                        if parser.step().is_err() {
-                            return Err(parser.make_err(ParseErrorKind::EndOfInput));
-                        }
+                        parser.step().expect("step before InputEnd");
                     }
                     let text = &parser.full_text().inner()[start..end];
                     if first_line {
@@ -451,9 +445,7 @@ where
                                         | Token::InputEnd
                                 ) {
                                     end = parser.current().span.end;
-                                    if parser.step().is_err() {
-                                        break;
-                                    }
+                                    parser.step().expect("step before InputEnd");
                                 }
                                 let text = &parser.full_text().inner()[start..end];
                                 if !first_line {

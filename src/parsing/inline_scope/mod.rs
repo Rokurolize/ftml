@@ -11651,17 +11651,12 @@ fn lower_children<'t>(
                         })
                 );
             if empty_anchor_only || scored_anchor_killed_outer {
-                if let Some(Element::Anchor { elements, .. }) =
+                let Some(Element::Anchor { elements, .. }) =
                     container.elements_mut().first_mut()
-                    && elements.iter().all(|item| {
-                        matches!(
-                            item,
-                            Element::Partial(PartialElement::WikidotEmptyInlineOwner)
-                        )
-                    })
-                {
-                    elements.clear();
-                }
+                else {
+                    unreachable!("heading barrier anchor verified above");
+                };
+                elements.clear();
                 container.attributes_mut().insert(
                     crate::tree::WIKIDOT_HEADING_BARRIER_MARKER,
                     Cow::Borrowed(""),

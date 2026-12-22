@@ -1536,4 +1536,74 @@ mod targeted_align_batch5_tests {
             assert!(tree.elements.len() < 1000, "{source:?}");
         }
     }
+
+    #[test]
+    fn align_batch21_escaped_owner_and_heading_closer_variants() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (block_rule, alignment, name, source) in [
+            (
+                &crate::parsing::rule::impls::block::blocks::BLOCK_ALIGN_CENTER,
+                Alignment::Center,
+                "=",
+                "x \\\u{5b}\u{5b}=]]\nA\n\u{5b}\u{5b}/=]]",
+            ),
+            (
+                &crate::parsing::rule::impls::block::blocks::BLOCK_ALIGN_CENTER,
+                Alignment::Center,
+                "=",
+                "x \\\u{5b}\u{5b}=]]\n@@y@@\n\u{5b}\u{5b}/=]]",
+            ),
+            (
+                &crate::parsing::rule::impls::block::blocks::BLOCK_ALIGN_LEFT,
+                Alignment::Left,
+                "<",
+                "x\\\u{5b}\u{5b}<]]\nA\n\u{5b}\u{5b}/<]]",
+            ),
+            (
+                &crate::parsing::rule::impls::block::blocks::BLOCK_ALIGN_RIGHT,
+                Alignment::Right,
+                ">",
+                "x\\\u{5b}\u{5b}>]]\nA\n\u{5b}\u{5b}/>]]",
+            ),
+            (
+                &crate::parsing::rule::impls::block::blocks::BLOCK_ALIGN_JUSTIFY,
+                Alignment::Justify,
+                "==",
+                "x\\\u{5b}\u{5b}==]]\nA\n\u{5b}\u{5b}/==]]",
+            ),
+        ] {
+            let opener_start = source.find("\u{5b}\u{5b}").expect("align opener");
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::RightBlock {
+                parser.step().expect("advance to right block");
+            }
+            let _ = parse_alignment_block(
+                (block_rule, alignment),
+                &mut parser,
+                name,
+                opener_start,
+                false,
+                false,
+                true,
+            );
+        }
+        for source in [
+            "> \u{5b}\u{5b}=]]\n> + h \u{5b}\u{5b}/=]]\n> + h2",
+            "> \u{5b}\u{5b}=]]\n> + h \u{5b}\u{5b}/=]]\n> + h2 \u{5b}\u{5b}/=]]",
+            "\u{5b}\u{5b}div]]\n\u{5b}\u{5b}=]]\n+ h \u{5b}\u{5b}/=]]\n+ h2\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}<]]\n+ h \u{5b}\u{5b}/<]]\n+ h2 \u{5b}\u{5b}/<]]",
+            "\u{5b}\u{5b}>]]\n+ h \u{5b}\u{5b}/>]]\n+ h2 \u{5b}\u{5b}/>]]",
+            "\u{5b}\u{5b}==]]\n+ h \u{5b}\u{5b}/==]]\n+ h2 \u{5b}\u{5b}/==]]",
+            "\u{5b}\u{5b}=]]\n+ h\n+ h2 \u{5b}\u{5b}/=]]\n+ h3 \u{5b}\u{5b}/=]]",
+        ] {
+            let mut processed = source.to_owned();
+            crate::preprocess_for_layout(&mut processed, Layout::Wikidot);
+            let tokenization = crate::tokenize(&processed);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(tree.elements.len() < 1000, "{source:?}");
+        }
+    }
 }

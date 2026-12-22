@@ -950,9 +950,7 @@ fn table_region_scan_step(
         }
         return TableRegionScanStep::Next((next + 2, depth, in_cell, first_end));
     }
-    let Some(at) = closer else {
-        return TableRegionScanStep::End(first_end.unwrap_or(source.len()));
-    };
+    let at = closer.expect("closer matches minimum next");
     let after = at + "[[/table]]".len();
     if depth == 0 && in_cell {
         return TableRegionScanStep::Next((after, depth, in_cell, first_end));
@@ -4430,6 +4428,25 @@ mod coverage_tests {
             let _ = parser.get_block_name(false).expect("hcell head");
             let result = parse_cell_header(parser, "hcell", 0, false, false, false);
             assert!(result.is_err());
+        });
+    }
+
+    #[test]
+    fn try_recover_line_block_cell_close_rejects_broken_synthetic_table() {
+        with_parser_mut("* [[cell]]a[[/table]][[/cell]][[/row]]", |parser| {
+            parser.step().expect("step past bullet");
+            parser.step().expect("step past space");
+            let opener_start = parser.current().span.start;
+            let _ = parser.get_block_name(false).expect("cell head");
+            let probe = parser.clone();
+            let result = try_recover_line_block_cell_close(
+                parser,
+                &probe,
+                opener_start,
+                false,
+                &BLOCK_TABLE_CELL_BODY,
+            );
+            assert!(result.is_some());
         });
     }
 }

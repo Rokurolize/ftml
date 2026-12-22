@@ -1163,14 +1163,13 @@ fn slug_trailing_trim(raw: &str) -> &str {
         return raw;
     }
     if run == ":_" {
-        if let Some(first) = raw.find(":_") {
-            if first == end {
-                return raw;
-            }
-            let after = raw[first + 2..].chars().next();
-            if after.is_some_and(|character| character.is_alphanumeric()) {
-                return raw;
-            }
+        let first = raw.find(":_").expect("raw ends with :_");
+        if first == end {
+            return raw;
+        }
+        let after = raw[first + 2..].chars().next();
+        if after.is_some_and(|character| character.is_alphanumeric()) {
+            return raw;
         }
         return &raw[..end];
     }

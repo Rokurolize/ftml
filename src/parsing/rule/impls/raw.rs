@@ -289,7 +289,9 @@ where
         parser.step_n(3)?;
         let raw_result = finish_double_at_raw(parser, Element::Raw(Cow::Borrowed("@")))?;
         match wikidot_fold_crossed_break_at_residue(raw_result.item) {
-            Elements::None => {}
+            Elements::None => {
+                unreachable!("finish_double_at_raw never returns Elements::None")
+            }
             Elements::Single(el) => elements.push(el),
             Elements::Multiple(els) => elements.extend(els),
         }
@@ -2974,5 +2976,22 @@ mod targeted_batch4_tests {
         let tokenization = crate::tokenize("@@ a\n>@@");
         let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
         assert!(!format!("{tree:?}").is_empty());
+    }
+
+    #[test]
+    fn push_wikidot_angle_trailing_at_handles_single_raw_result() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "@@@\n@@";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            token(Token::Raw, "@@", 1..3),
+            token(Token::LineBreak, "\n", 3..4),
+            token(Token::Raw, "@@", 4..6),
+            token(Token::InputEnd, "", 6..6),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let mut elements = Vec::new();
+        push_wikidot_angle_trailing_at(&mut parser, &mut elements, 0, 1).unwrap();
+        assert_eq!(elements, vec![raw!("@"), text!(" ")]);
     }
 }

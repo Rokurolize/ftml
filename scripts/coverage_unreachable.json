@@ -821,6 +821,12 @@
   ],
   "src/parsing/paragraph/mod.rs": [
     [
+      1463,
+      "gather_paragraphs",
+      "c99e4c37e9107ad9",
+      "split batch counts are non-empty; line 1479 computes counts.len() - 1 unconditionally."
+    ],
+    [
       2805,
       "prepare_wikidot_unwrapped_deflist_div",
       "fc9678d110863086",
@@ -1371,12 +1377,26 @@
       "after_nl_start = parser.current().span.end <= source.len()."
     ]
   ],
+  "src/parsing/rule/impls/block/blocks/anchor/mod.rs": [
+    [
+      520,
+      "parse_fn",
+      "81dc92fae858057f",
+      "close_start points at the 6-byte ASCII anchor closer."
+    ]
+  ],
   "src/parsing/rule/impls/block/blocks/anchor/scored_split.rs": [
     [
       103,
       "wikidot_classify_unscored_anchor_native_list_scored_split",
       "9748cab565445c97",
       "str::split always yields at least one element."
+    ],
+    [
+      2423,
+      "wikidot_classify_scored_anchor_nested_deflist_sibling_split",
+      "cd76a910e9fd376a",
+      "depth > 1 implies cur_child was already set to Some at depth == 1."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/anchor/void_body.rs": [
@@ -1439,9 +1459,9 @@
   ],
   "src/parsing/rule/impls/block/blocks/div/list_crossing.rs": [
     [
-      557,
+      552,
       "consume_wikidot_crossed_scored_list_nested_div_tail",
-      "152d96af92b2587b",
+      "4859ee70c6f9a306",
       "Preceding guard confirmed sibling_li_items is non-empty."
     ],
     [
@@ -2789,6 +2809,14 @@
       "The header collection creates a single heading container before the three consumers inspect it."
     ]
   ],
+  "src/parsing/rule/impls/inline_delimiter.rs": [
+    [
+      1330,
+      "validate_and_clean_inline_format",
+      "9f885e4984b1e93c",
+      "hoisted_trailing_space is only set inside Elements::Single(Container) without variant change."
+    ]
+  ],
   "src/parsing/rule/impls/line_break.rs": [
     [
       135,
@@ -3043,6 +3071,12 @@
   ],
   "src/parsing/rule/impls/raw.rs": [
     [
+      293,
+      "push_wikidot_angle_trailing_at",
+      "cca4c246c0857761",
+      "finish_double_at_raw returns only Elements::Single or Elements::Multiple."
+    ],
+    [
       1136,
       "try_consume_fn",
       "5c855884dc0aba31",
@@ -3051,10 +3085,28 @@
   ],
   "src/parsing/rule/impls/strikethrough.rs": [
     [
+      310,
+      "try_consume_strikethrough",
+      "d2308c094a01b74c",
+      "vertical_control_literal_span slices source bounded by opening Token::DoubleDash."
+    ],
+    [
+      314,
+      "try_consume_strikethrough",
+      "a070cd1704bf5461",
+      "vertical_control_literal_span slices source bounded by closing Token::DoubleDash."
+    ],
+    [
       393,
       "try_consume_strikethrough",
       "59857d5bd8bf1eff",
       "collect_container always returns Elements::Single(Element::Container(...))."
+    ],
+    [
+      557,
+      "try_consume_wikidot_strike_across_scored_list",
+      "1be6ff402f97c083",
+      "Lines 520-523 already matched Elements::Single(Element::List)."
     ]
   ],
   "src/parsing/rule/impls/table.rs": [

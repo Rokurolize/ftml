@@ -530,68 +530,44 @@ where
                         .is_ok_and(|name| name.eq_ignore_ascii_case("div"))
                     {
                         let closer_end = trailing_close.current().span.start;
-                        if let Some(raw_closer) = source.get(closer_start..closer_end) {
-                            if list_name == "ol" {
-                                let in_cell_close = trailing_close.current().token
-                                    == Token::LeftBlockEnd
-                                    && trailing_close.clone().get_end_block().is_ok_and(
-                                        |name| {
-                                            name.eq_ignore_ascii_case("cell")
-                                                || name.eq_ignore_ascii_case("hcell")
-                                        },
-                                    );
-                                if in_cell_close && sibling_li_items.is_empty() {
-                                    collected.push(text!(" "));
-                                    collected
-                                        .push(Element::Text(Cow::Borrowed(raw_closer)));
-                                } else {
-                                    let mut list_items = Vec::new();
-                                    if !sibling_li_items.is_empty() {
-                                        if let Some(last_li) = sibling_li_items.last_mut()
-                                        {
-                                            last_li.extend(tail_after_sibling_li);
-                                        } else {
-                                            unreachable!();
-                                        }
-                                        for li_elems in sibling_li_items {
-                                            list_items.push(
-                                                crate::tree::ListItem::Elements {
-                                                    elements: li_elems,
-                                                    attributes: AttributeMap::new(),
-                                                },
-                                            );
-                                        }
-                                    }
-                                    let mut item_attrs = AttributeMap::new();
-                                    item_attrs.insert("style", cow!("list-style: none"));
-                                    list_items.push(crate::tree::ListItem::Elements {
-                                        elements: vec![Element::Text(Cow::Borrowed(
-                                            raw_closer,
-                                        ))],
-                                        attributes: item_attrs,
-                                    });
-                                    collected.push(Element::List {
-                                        ltype: crate::tree::ListType::Bullet,
-                                        items: list_items,
-                                        attributes: AttributeMap::new(),
-                                        wikidot_explicit_block: false,
-                                        wikidot_marker_head_spawn: false,
-                                        wikidot_unclosed: false,
-                                    });
-                                }
-                            } else if !sibling_li_items.is_empty() {
+                        let raw_closer = &source[closer_start..closer_end];
+                        if list_name == "ol" {
+                            let in_cell_close = trailing_close.current().token
+                                == Token::LeftBlockEnd
+                                && trailing_close.clone().get_end_block().is_ok_and(
+                                    |name| {
+                                        name.eq_ignore_ascii_case("cell")
+                                            || name.eq_ignore_ascii_case("hcell")
+                                    },
+                                );
+                            if in_cell_close && sibling_li_items.is_empty() {
+                                collected.push(text!(" "));
+                                collected.push(Element::Text(Cow::Borrowed(raw_closer)));
+                            } else {
                                 let mut list_items = Vec::new();
-                                let mut last_li = sibling_li_items
-                                    .pop()
-                                    .expect("sibling items are non-empty here");
-                                last_li.extend(tail_after_sibling_li);
-                                sibling_li_items.push(last_li);
-                                for li_elems in sibling_li_items {
-                                    list_items.push(crate::tree::ListItem::Elements {
-                                        elements: li_elems,
-                                        attributes: AttributeMap::new(),
-                                    });
+                                if !sibling_li_items.is_empty() {
+                                    if let Some(last_li) = sibling_li_items.last_mut() {
+                                        last_li.extend(tail_after_sibling_li);
+                                    } else {
+                                        unreachable!();
+                                    }
+                                    for li_elems in sibling_li_items {
+                                        list_items.push(
+                                            crate::tree::ListItem::Elements {
+                                                elements: li_elems,
+                                                attributes: AttributeMap::new(),
+                                            },
+                                        );
+                                    }
                                 }
+                                let mut item_attrs = AttributeMap::new();
+                                item_attrs.insert("style", cow!("list-style: none"));
+                                list_items.push(crate::tree::ListItem::Elements {
+                                    elements: vec![Element::Text(Cow::Borrowed(
+                                        raw_closer,
+                                    ))],
+                                    attributes: item_attrs,
+                                });
                                 collected.push(Element::List {
                                     ltype: crate::tree::ListType::Bullet,
                                     items: list_items,
@@ -600,12 +576,33 @@ where
                                     wikidot_marker_head_spawn: false,
                                     wikidot_unclosed: false,
                                 });
-                                collected.push(Element::Text(Cow::Borrowed(raw_closer)));
-                            } else {
-                                collected.push(Element::Text(Cow::Borrowed(raw_closer)));
                             }
-                            scan.update(&trailing_close);
+                        } else if !sibling_li_items.is_empty() {
+                            let mut list_items = Vec::new();
+                            let mut last_li = sibling_li_items
+                                .pop()
+                                .expect("sibling items are non-empty here");
+                            last_li.extend(tail_after_sibling_li);
+                            sibling_li_items.push(last_li);
+                            for li_elems in sibling_li_items {
+                                list_items.push(crate::tree::ListItem::Elements {
+                                    elements: li_elems,
+                                    attributes: AttributeMap::new(),
+                                });
+                            }
+                            collected.push(Element::List {
+                                ltype: crate::tree::ListType::Bullet,
+                                items: list_items,
+                                attributes: AttributeMap::new(),
+                                wikidot_explicit_block: false,
+                                wikidot_marker_head_spawn: false,
+                                wikidot_unclosed: false,
+                            });
+                            collected.push(Element::Text(Cow::Borrowed(raw_closer)));
+                        } else {
+                            collected.push(Element::Text(Cow::Borrowed(raw_closer)));
                         }
+                        scan.update(&trailing_close);
                     }
                 }
                 parser.update(&scan);

@@ -3886,8 +3886,15 @@ mod targeted_definition_batch5_tests {
             ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n----\nnext",
             ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n+ H\n",
             ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n+ H",
+            ": t : \u{5b}\u{5b}a_]]x\n\u{5b}\u{5b}/a]]\n~~~~",
+            ": t : \u{5b}\u{5b}a_]]x\n\u{5b}\u{5b}/a]]\n~~~~<",
+            ": t : \u{5b}\u{5b}a_]]x\n\u{5b}\u{5b}/a]]\n~~~~>",
+            ": t : \u{5b}\u{5b}a_]]x\n\u{5b}\u{5b}/a]]\n----",
+            ": t : \u{5b}\u{5b}a_]]x\n\u{5b}\u{5b}/a]]\n+ H\n",
         ] {
-            parse_wikidot(source);
+            let mut input = source.to_owned();
+            crate::preprocess_for_layout(&mut input, Layout::Wikidot);
+            parse_wikidot(&input);
         }
     }
 
@@ -3899,6 +3906,45 @@ mod targeted_definition_batch5_tests {
             ": t : \u{5b}\u{5b}span_]]x\n\u{5b}\u{5b}/span]]\n  \u{5b}\u{5b}=]]\ny\n\u{5b}\u{5b}/=]]",
         ] {
             parse_wikidot(source);
+        }
+    }
+
+    #[test]
+    fn definition_batch21_scan_item_direct_swallow() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (source, in_anchor) in [
+            (": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n~~~~\n", false),
+            (
+                ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n~~~~\n~~~~\n",
+                false,
+            ),
+            (": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n----\n", false),
+            (": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n+ H\n", false),
+            (": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n> q\n", false),
+            (": t : \u{5b}\u{5b}a_]]x\n\u{5b}\u{5b}/a]]\n~~~~\n", true),
+            (": t : \u{5b}\u{5b}a_]]x\n\u{5b}\u{5b}/a]]\n----\n", true),
+            (": t : \u{5b}\u{5b}a_]]x\n\u{5b}\u{5b}/a]]\n+ H\n", true),
+        ] {
+            let mut input = source.to_owned();
+            crate::preprocess_for_layout(&mut input, Layout::Wikidot);
+            let tokenization = crate::tokenize(&input);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            if in_anchor {
+                parser.enter_wikidot_anchor_body();
+            }
+            let mut escape = None;
+            let mut residue_span_close = None;
+            let mut residue_collapsible_body = None;
+            let mut trailing_after_dl = Vec::new();
+            let _ = scan_item(
+                &mut parser,
+                &mut escape,
+                &mut residue_span_close,
+                &mut residue_collapsible_body,
+                &mut trailing_after_dl,
+            );
+            assert!(trailing_after_dl.len() < 100);
         }
     }
 }

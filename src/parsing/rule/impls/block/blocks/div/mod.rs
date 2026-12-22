@@ -5718,4 +5718,75 @@ mod targeted_div_tests {
         assert!(matches!(parsed.item, Elements::None));
         assert_eq!(parser.current().slice, "x");
     }
+
+    #[test]
+    fn finalize_wikidot_div_output_extends_hoisted_on_pipe_row() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}div_]]\n||a||\n\u{5b}\u{5b}/div]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        let body_start = source.find("||a||").expect("pipe row");
+        let closer = source.find("\u{5b}\u{5b}/div]]").expect("closer");
+        let table = Element::Table(Table {
+            table_type: TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        });
+        let parsed = finalize_wikidot_div_output(
+            &mut parser,
+            0,
+            body_start,
+            closer,
+            true,
+            AttributeMap::new(),
+            vec![table],
+            Some(vec![text!("hoisted")]),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("pipe row finalize");
+        assert!(matches!(
+            parsed.item,
+            Elements::Multiple(ref items) if items.contains(&text!("hoisted"))
+        ));
+    }
+
+    #[test]
+    fn finalize_wikidot_div_output_keeps_untrimmed_text_in_blockquote() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}div_]]\nx\n\u{5b}\u{5b}/div]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        parser.set_native_blockquote_depth(Some(1));
+        let mut anchor_attrs = AttributeMap::new();
+        anchor_attrs.insert(
+            crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+            cow!(""),
+        );
+        let parsed = finalize_wikidot_div_output(
+            &mut parser,
+            0,
+            0,
+            source.len(),
+            true,
+            AttributeMap::new(),
+            vec![
+                Element::Partial(PartialElement::InlineAnchorOpen(anchor_attrs, None)),
+                text!("trimmed"),
+            ],
+            None,
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("blockquote finalize");
+        assert!(matches!(
+            parsed.item,
+            Elements::Multiple(ref items)
+                if items.first() == Some(&text!("\u{5b}\u{5b}div_]]"))
+                    && items.last() == Some(&text!("\u{5b}\u{5b}/div]]"))
+                    && items.contains(&text!("trimmed"))
+        ));
+    }
 }

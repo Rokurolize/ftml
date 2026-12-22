@@ -823,12 +823,11 @@ fn parse_fn<'r, 't>(
         paragraph_safe,
     );
 
-    let mut result =
-        success_elements_with_paragraph_safety(paragraph_safe, elements, errors);
-    if let Ok(success) = result.as_mut() {
-        success.paragraph_split = paragraph_split;
-    }
-    result
+    let mut success =
+        success_elements_with_paragraph_safety(paragraph_safe, elements, errors)
+            .expect("size block success");
+    success.paragraph_split = paragraph_split;
+    Ok(success)
 }
 
 #[cfg(all(test, feature = "html"))]

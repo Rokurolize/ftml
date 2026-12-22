@@ -2012,6 +2012,8 @@ mod targeted_header_batch5_tests {
             "+ Head \u{5b}\u{5b}span id=x]]\u{5b}\u{5b}/span]]",
             "+ Head \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]]@@@@",
             "+ Head \u{5b}\u{5b}span]]@@@@\u{5b}\u{5b}/span]]",
+            "+ \u{000b}\u{5b}\u{5b}footnote]]note\u{5b}\u{5b}/footnote]]",
+            "+ \u{5b}\u{5b}collapsible show=\"\"]]\u{5b}\u{5b}/collapsible]]",
         ] {
             let tokenization = crate::tokenize(source);
             let (tree, _errors) =

@@ -2418,7 +2418,10 @@ pub(super) fn wikidot_classify_scored_anchor_nested_deflist_sibling_split(
                 let scored = bytes.get(pos + 3) == Some(&b'_');
                 if depth == 1 {
                     cur_child = Some((pos, end, scored, false));
-                } else if let Some((_, _, _, ref mut has_nested)) = cur_child {
+                } else {
+                    let Some((_, _, _, ref mut has_nested)) = cur_child else {
+                        unreachable!("depth > 1 implies cur_child was set at depth == 1");
+                    };
                     *has_nested = true;
                 }
                 depth += 1;
@@ -3994,5 +3997,56 @@ mod targeted_scored_split_tests {
             let (tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
             let _ = tree;
         }
+    }
+
+    #[test]
+    fn direct_nested_split_helpers_trim_nonempty_space_edges() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "\u{5b}\u{5b}a href=\"1\"]]a \u{5b}\u{5b}a href=\"2\"]]b\u{5b}\u{5b}/a]] c\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]";
+        let o1 = source.find("\u{5b}\u{5b}a href=\"1\"]]").unwrap();
+        let o2 = source.find("\u{5b}\u{5b}a href=\"2\"]]").unwrap();
+        let closers: Vec<(usize, usize)> = source
+            .match_indices("\u{5b}\u{5b}/a]]")
+            .map(|(start, slice)| (start, start + slice.len()))
+            .collect();
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        while parser.current().token == Token::InputStart {
+            parser.step().unwrap();
+        }
+        parser.set_block(&BLOCK_ANCHOR);
+        let _ = parse_wikidot_scored_anchor_nested_unscored_split(
+            &mut parser,
+            AttributeMap::new(),
+            None,
+            &[(o1, o1 + 14, false), (o2, o2 + 14, false)],
+            &closers,
+            false,
+            false,
+        );
+
+        let source = "\u{5b}\u{5b}a_ href=\"1\"]]a \u{5b}\u{5b}a_ href=\"2\"]]b\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]";
+        let o1 = source.find("\u{5b}\u{5b}a_ href=\"1\"]]").unwrap();
+        let o2 = source.find("\u{5b}\u{5b}a_ href=\"2\"]]").unwrap();
+        let closers: Vec<(usize, usize)> = source
+            .match_indices("\u{5b}\u{5b}/a]]")
+            .map(|(start, slice)| (start, start + slice.len()))
+            .collect();
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        while parser.current().token == Token::InputStart {
+            parser.step().unwrap();
+        }
+        parser.set_block(&BLOCK_ANCHOR);
+        let _ = parse_wikidot_scored_anchor_nested_scored_split(
+            &mut parser,
+            AttributeMap::new(),
+            None,
+            &[(o1, o1 + 15, true), (o2, o2 + 15, true)],
+            &closers,
+            false,
+        );
     }
 }

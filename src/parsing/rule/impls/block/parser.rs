@@ -9609,7 +9609,10 @@ where
                                     return false;
                                 }
                             }
-                        } else if let Some((resolved_start, scored)) = owners.pop() {
+                        } else {
+                            let (resolved_start, scored) = owners
+                                .pop()
+                                .expect("owners non-empty during block end scan");
                             if block_rule.kind == BlockKind::Span {
                                 self.cache_wikidot_span_alias_close_score(
                                     close_start,

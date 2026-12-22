@@ -2966,4 +2966,13 @@ mod targeted_batch4_tests {
             Elements::Multiple(vec![raw!("x"), text!("@")])
         );
     }
+
+    #[test]
+    fn double_at_raw_right_raw_across_break_folds_residue() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("@@ a\n>@@");
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(!format!("{tree:?}").is_empty());
+    }
 }

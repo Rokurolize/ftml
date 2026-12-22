@@ -1684,7 +1684,7 @@ where
     }
     let close_name = fallback.get_end_block().ok()?;
     if !close_name.eq_ignore_ascii_case("table") {
-        return None;
+        unreachable!("first_close_start points to [[/table]]");
     }
     let flat_source_end = fallback.current().span.start;
     let Ok((mut rows, residuals, foster)) = extract_table_rows(

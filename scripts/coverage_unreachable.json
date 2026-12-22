@@ -2251,6 +2251,12 @@
       "Every non-InputEnd token strictly advances span.start in flat table recovery."
     ],
     [
+      1687,
+      "try_recover_legacy_table_flat_to_first_close",
+      "8a21af2f536b2229",
+      "first_close_start came from find_ignore_ascii_case(raw_body, [[/table]]) and matched span.start."
+    ],
+    [
       1871,
       "consume_legacy_paired_elements_until",
       "6041013453c05746",
@@ -2537,6 +2543,12 @@
       "ok!(...) macro always constructs Ok(...)."
     ],
     [
+      3157,
+      "wikidot_unquoted_quote_footnote_tail",
+      "5c5aeab147aab692",
+      "source.get(opener..cursor) matched [[/footnote]] at closer, so closer_end <= cursor <= source.len()."
+    ],
+    [
       4025,
       "unwrap_lead_paragraph_before_tail_explicit_list",
       "f74b2fb27205075b",
@@ -2583,6 +2595,12 @@
       "merge_native_definition_list_rows",
       "31264a3b358bcc89",
       "row_is_definition_list_row verified previous.elements.first_mut() is Element::DefinitionList."
+    ],
+    [
+      5316,
+      "normalize_wikidot_scored_anchor_quote_rows",
+      "a75bd617d4e53b01",
+      "item_ends_scored verified wikidot_last_list_or_deflist_item_mut is Some without mutating depths[i]."
     ],
     [
       5463,

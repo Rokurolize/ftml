@@ -1493,12 +1493,12 @@ mod targeted_align_batch5_tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         for escaped in [
-            "\\\u{5b}\u{5b}=]]\n+ h \u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/=]]",
-            "\\\u{5b}\u{5b}=]]\n@@x@@\n+ h \u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/=]]",
-            "\\\u{5b}\u{5b}=]]\nx\n\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/=]]",
-            "\\\u{5b}\u{5b}=]]\n@@x@@\n\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/=]]",
-            "\\\u{5b}\u{5b}=]]\n\u{5b}\u{5b}/=]]",
+            "x\\\u{5b}\u{5b}=]]\nA\n\u{5b}\u{5b}/=]]",
+            "x\\\u{5b}\u{5b}=]]\n@@y@@\n\u{5b}\u{5b}/=]]",
+            "\\\u{5b}\u{5b}= ]]\nx\n\u{5b}\u{5b}/=]]",
+            "\\\u{5b}\u{5b}= ]]\n@@x@@\n\u{5b}\u{5b}/=]]",
         ] {
+            let opener_start = escaped.find("\u{5b}\u{5b}").expect("align opener");
             let tokenization = crate::tokenize(escaped);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
             while parser.current().token != Token::RightBlock {
@@ -1511,7 +1511,7 @@ mod targeted_align_batch5_tests {
                 ),
                 &mut parser,
                 "=",
-                1,
+                opener_start,
                 false,
                 false,
                 true,

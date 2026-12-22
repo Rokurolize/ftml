@@ -3879,8 +3879,8 @@ mod targeted_definition_batch5_tests {
         for source in [
             ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n~~~~",
             ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n~~~~\nnext",
-            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n<~~~",
-            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n~~~>",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n~~~~<",
+            ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n~~~~>",
             ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n----",
             ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n----\nnext",
             ": t : \u{5b}\u{5b}a_]]x\u{5b}\u{5b}/a]]\n+ H\n",

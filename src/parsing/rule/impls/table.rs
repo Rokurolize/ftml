@@ -2465,9 +2465,6 @@ fn glued_source_list_cells(
     text = apply_ullist(&text);
     let (row, rest) = first_unclosed_table_row(&text)?;
     let parts: Vec<&str> = row.split("||").collect();
-    if parts.len() < 2 {
-        return None;
-    }
     let last = parts.len() - 1;
     let mut span = 1u32;
     let mut cells = Vec::new();
@@ -6164,6 +6161,11 @@ mod corpus_coverage_tests {
             "||a||[[/li]][[/ol]]\n||b||",
             "||a||[[/li_]][[/ul_]]\n||b||",
             "||a||\n[[/cell]][[/row]][[/table]]",
+            "||[!--c--] x||",
+            "||[[div]] [[span]]x || b||",
+            "||[[div]] [[size 120%]]x || b||",
+            "||[[div]] [[a href=\"x\"]]x || b||",
+            "||--a--||",
         ] {
             let mut input = source.to_owned();
             crate::preprocess_for_layout(&mut input, settings.layout);

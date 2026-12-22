@@ -6629,7 +6629,7 @@ where
                 }
             }
         }
-        None
+        unreachable!("fossil search returns inside stack loop");
     }
 
     fn wikidot_math_prev_valid_closer(

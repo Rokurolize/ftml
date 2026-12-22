@@ -683,19 +683,21 @@ fn normalize_wikidot_tab_leading_scored_anchor<'t>(
         return;
     }
     if wikidot_tab_scored_anchor_unwraps_before(&elements[1]) {
-        if let Element::Container(container) = elements.remove(0) {
-            let inner = Vec::<Element<'t>>::from(container);
-            elements.splice(0..0, inner);
-        }
+        let Element::Container(container) = elements.remove(0) else {
+            unreachable!("first_is_single_anchor_para verified container");
+        };
+        let inner = Vec::<Element<'t>>::from(container);
+        elements.splice(0..0, inner);
     } else if matches!(
         &elements[1],
         Element::Container(container) if container.ctype() == ContainerType::Paragraph
     ) && let Element::Container(first) = elements.remove(0)
     {
         let inner = Vec::<Element<'t>>::from(first);
-        if let Some(Element::Container(second)) = elements.first_mut() {
-            second.elements_mut().splice(0..0, inner);
-        }
+        let Some(Element::Container(second)) = elements.first_mut() else {
+            unreachable!("elements[1] verified paragraph container");
+        };
+        second.elements_mut().splice(0..0, inner);
     }
 }
 
@@ -1457,9 +1459,10 @@ fn append_blockquote_tail<'t>(elements: &mut Vec<Element<'t>>, nesting: usize) {
         Some(Element::Container(container))
             if container.ctype() == ContainerType::Blockquote
     ) {
-        if let Some(Element::Container(container)) = elements.last_mut() {
-            append_blockquote_tail(container.elements_mut(), nesting);
-        }
+        let Some(Element::Container(container)) = elements.last_mut() else {
+            unreachable!("matches! verified last element is blockquote container");
+        };
+        append_blockquote_tail(container.elements_mut(), nesting);
         return;
     }
     elements.extend(empty_blockquote_nest(nesting));

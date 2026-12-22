@@ -515,11 +515,12 @@ pub(super) fn format_explicit_list_segments<'t>(
             _ => unreachable!(),
         };
         if !crosses_list || has_flow {
-            if let Element::Color { attributes, .. } = element {
-                strip_span_list_close_tail_markers(attributes);
-                strip_understrike_list_close_tail_markers(attributes);
-                strip_format_label_list_close_tail_markers(attributes);
-            }
+            let Element::Color { attributes, .. } = element else {
+                unreachable!();
+            };
+            strip_span_list_close_tail_markers(attributes);
+            strip_understrike_list_close_tail_markers(attributes);
+            strip_format_label_list_close_tail_markers(attributes);
             return None;
         }
         // A color pair that crosses an explicit list whose item subtree holds
@@ -617,110 +618,109 @@ pub(super) fn format_explicit_list_segments<'t>(
             }
             return Some(cleaned);
         }
-        if let Element::Color { elements, .. } = element {
-            let children = std::mem::take(elements);
-            let mut segmented: Vec<Element<'t>> = Vec::new();
-            let mut current_run: Vec<Element<'t>> = Vec::new();
-            let mut seen_list = false;
-            for child in children {
-                match &child {
-                    Element::List {
-                        wikidot_explicit_block: true,
-                        ..
-                    } => {
-                        // Mirror `seal_format_segment`: post-boundary runs
-                        // lose leading breaks, so the newline after the list
-                        // does not become a leading `<br>` in the post-list
-                        // segment (anchres R1: the color tail was
-                        // keep-everything, unlike the Container path). The
-                        // first (pre-list) run keeps them for a stopped pair
-                        // like it already does for a crossing one: live keeps
-                        // the opener-line break inside the color span
-                        // (`##red|\na` renders `<span color><br>a<br></span>`).
-                        if seen_list {
-                            strip_leading_breaks(&mut current_run);
+        let Element::Color { elements, .. } = element else {
+            unreachable!();
+        };
+        let children = std::mem::take(elements);
+        let mut segmented: Vec<Element<'t>> = Vec::new();
+        let mut current_run: Vec<Element<'t>> = Vec::new();
+        let mut seen_list = false;
+        for child in children {
+            match &child {
+                Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                } => {
+                    // Mirror `seal_format_segment`: post-boundary runs
+                    // lose leading breaks, so the newline after the list
+                    // does not become a leading `<br>` in the post-list
+                    // segment (anchres R1: the color tail was
+                    // keep-everything, unlike the Container path). The
+                    // first (pre-list) run keeps them for a stopped pair
+                    // like it already does for a crossing one: live keeps
+                    // the opener-line break inside the color span
+                    // (`##red|\na` renders `<span color><br>a<br></span>`).
+                    if seen_list {
+                        strip_leading_breaks(&mut current_run);
+                    }
+                    if !current_run.is_empty() {
+                        let mut seg_attrs = AttributeMap::new();
+                        if stops_at_list && !seen_list {
+                            seg_attrs.insert(
+                                WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER,
+                                Cow::Borrowed(""),
+                            );
                         }
-                        if !current_run.is_empty() {
-                            let mut seg_attrs = AttributeMap::new();
-                            if stops_at_list && !seen_list {
-                                seg_attrs.insert(
-                                    WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER,
-                                    Cow::Borrowed(""),
-                                );
-                            }
-                            if stops_at_list && seen_list {
-                                segmented.append(&mut current_run);
-                            } else {
-                                let mut segment_children =
-                                    std::mem::take(&mut current_run);
-                                let trailing = split_trailing_breaks_after_anchor_close(
-                                    &mut segment_children,
-                                );
-                                segmented.push(Element::Color {
-                                    color: color_clone.clone(),
-                                    background: bg_clone,
-                                    elements: segment_children,
-                                    attributes: seg_attrs,
-                                });
-                                segmented.extend(trailing);
-                                current_run.clear();
-                            }
-                            if !(stops_at_list && seen_list) {
-                                current_run.clear();
-                            }
+                        if stops_at_list && seen_list {
+                            segmented.append(&mut current_run);
+                        } else {
+                            let mut segment_children = std::mem::take(&mut current_run);
+                            let trailing = split_trailing_breaks_after_anchor_close(
+                                &mut segment_children,
+                            );
+                            segmented.push(Element::Color {
+                                color: color_clone.clone(),
+                                background: bg_clone,
+                                elements: segment_children,
+                                attributes: seg_attrs,
+                            });
+                            segmented.extend(trailing);
+                            current_run.clear();
                         }
-                        let list = child;
-                        segmented.push(list);
-                        seen_list = true;
+                        if !(stops_at_list && seen_list) {
+                            current_run.clear();
+                        }
                     }
-                    _ => {
-                        current_run.push(child);
-                    }
+                    let list = child;
+                    segmented.push(list);
+                    seen_list = true;
+                }
+                _ => {
+                    current_run.push(child);
                 }
             }
-            strip_leading_breaks(&mut current_run);
-            if !current_run.is_empty() {
-                segmented.append(&mut current_run);
-            }
-            if let Some(tail_mark) = understrike_tail_mark
-                && stops_at_list
-            {
-                let marker = match tail_mark {
-                    SpanListCloseTail::Break => {
-                        WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER
-                    }
-                    SpanListCloseTail::Bare => {
-                        WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BARE_MARKER
-                    }
-                    SpanListCloseTail::Lead => {
-                        WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_LEAD_MARKER
-                    }
-                    SpanListCloseTail::Fold => {
-                        WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_FOLD_MARKER
-                    }
-                    SpanListCloseTail::Blank => {
-                        unreachable!("blank tails only stamp the span family")
-                    }
-                };
-                for elem in segmented.iter_mut() {
-                    if let Element::List { attributes, .. } = elem {
-                        attributes.insert(marker, Cow::Borrowed(""));
-                    }
-                }
-            }
-            if understrike_blank && stops_at_list {
-                for elem in segmented.iter_mut() {
-                    if let Element::List { attributes, .. } = elem {
-                        attributes.insert(
-                            WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER,
-                            Cow::Borrowed(""),
-                        );
-                    }
-                }
-            }
-            return Some(segmented);
         }
-        unreachable!();
+        strip_leading_breaks(&mut current_run);
+        if !current_run.is_empty() {
+            segmented.append(&mut current_run);
+        }
+        if let Some(tail_mark) = understrike_tail_mark
+            && stops_at_list
+        {
+            let marker = match tail_mark {
+                SpanListCloseTail::Break => {
+                    WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER
+                }
+                SpanListCloseTail::Bare => {
+                    WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BARE_MARKER
+                }
+                SpanListCloseTail::Lead => {
+                    WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_LEAD_MARKER
+                }
+                SpanListCloseTail::Fold => {
+                    WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_FOLD_MARKER
+                }
+                SpanListCloseTail::Blank => {
+                    unreachable!("blank tails only stamp the span family")
+                }
+            };
+            for elem in segmented.iter_mut() {
+                if let Element::List { attributes, .. } = elem {
+                    attributes.insert(marker, Cow::Borrowed(""));
+                }
+            }
+        }
+        if understrike_blank && stops_at_list {
+            for elem in segmented.iter_mut() {
+                if let Element::List { attributes, .. } = elem {
+                    attributes.insert(
+                        WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER,
+                        Cow::Borrowed(""),
+                    );
+                }
+            }
+        }
+        return Some(segmented);
     }
 
     let Element::Container(container) = &element else {

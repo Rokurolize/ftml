@@ -4647,7 +4647,7 @@ fn merge_native_list_rows<'t>(
         ..
     } = &*previous_list
     else {
-        return false;
+        unreachable!();
     };
     let previous_type = *previous_type;
     let previous_ends_with_empty_block = matches!(
@@ -4680,7 +4680,7 @@ fn merge_native_list_rows<'t>(
         ..
     } = current_list
     else {
-        return false;
+        unreachable!();
     };
     let current_type = *current_type;
     if depth == 0 && previous_type != current_type {

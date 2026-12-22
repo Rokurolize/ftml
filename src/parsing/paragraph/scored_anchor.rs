@@ -94,14 +94,14 @@ pub(super) fn lower_wikidot_unsplit_and_distant_scored_anchors<'t>(
                         if attrs.get().contains_key("data-ftml-unsplit-scored-anchor")
                 )
             }) {
-                if let Element::Partial(PartialElement::InlineAnchorOpen(attrs, _)) =
+                let Element::Partial(PartialElement::InlineAnchorOpen(attrs, _)) =
                     &mut p_elems[open_idx]
-                {
-                    attrs.remove("data-ftml-unsplit-scored-anchor");
-                    attrs.remove(
-                        crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
-                    );
-                }
+                else {
+                    unreachable!();
+                };
+                attrs.remove("data-ftml-unsplit-scored-anchor");
+                attrs
+                    .remove(crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE);
                 let mut open_pos = open_idx;
                 if open_pos > 0 && matches!(p_elems[open_pos - 1], Element::LineBreak) {
                     p_elems.remove(open_pos - 1);
@@ -443,11 +443,13 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                 && let Some(close_idx) = find_wikidot_scored_anchor_close(elements, i + 1)
             {
                 let anchor: Vec<_> = elements.drain(i + 1..=close_idx).collect();
-                if let Element::DefinitionList(items) = &mut elements[i]
-                    && let Some(last) = items.last_mut()
-                {
-                    last.value_elements.extend(anchor);
-                }
+                let Element::DefinitionList(items) = &mut elements[i] else {
+                    unreachable!();
+                };
+                let Some(last) = items.last_mut() else {
+                    unreachable!();
+                };
+                last.value_elements.extend(anchor);
                 continue;
             }
             let dl_ends_scored = matches!(
@@ -465,11 +467,13 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                 )
                 && let Element::Container(mut p) = elements.remove(i + 1)
             {
-                if let Element::DefinitionList(items) = &mut elements[i]
-                    && let Some(last) = items.last_mut()
-                {
-                    last.value_elements.extend(std::mem::take(p.elements_mut()));
-                }
+                let Element::DefinitionList(items) = &mut elements[i] else {
+                    unreachable!();
+                };
+                let Some(last) = items.last_mut() else {
+                    unreachable!();
+                };
+                last.value_elements.extend(std::mem::take(p.elements_mut()));
                 continue;
             }
         }
@@ -488,14 +492,16 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                 && let Some(close_idx) = find_wikidot_scored_anchor_close(elements, i + 1)
             {
                 let anchor: Vec<_> = elements.drain(i + 1..=close_idx).collect();
-                if let Element::List { items, .. } = &mut elements[i]
-                    && let Some(crate::tree::ListItem::Elements {
-                        elements: li_elems,
-                        ..
-                    }) = items.last_mut()
-                {
-                    li_elems.extend(anchor);
-                }
+                let Element::List { items, .. } = &mut elements[i] else {
+                    unreachable!();
+                };
+                let Some(crate::tree::ListItem::Elements {
+                    elements: li_elems, ..
+                }) = items.last_mut()
+                else {
+                    unreachable!();
+                };
+                li_elems.extend(anchor);
                 continue;
             }
             let list_ends_scored = matches!(
@@ -511,14 +517,16 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                 )
                 && let Element::Container(mut p) = elements.remove(i + 1)
             {
-                if let Element::List { items, .. } = &mut elements[i]
-                    && let Some(crate::tree::ListItem::Elements {
-                        elements: li_elems,
-                        ..
-                    }) = items.last_mut()
-                {
-                    li_elems.extend(std::mem::take(p.elements_mut()));
-                }
+                let Element::List { items, .. } = &mut elements[i] else {
+                    unreachable!();
+                };
+                let Some(crate::tree::ListItem::Elements {
+                    elements: li_elems, ..
+                }) = items.last_mut()
+                else {
+                    unreachable!();
+                };
+                li_elems.extend(std::mem::take(p.elements_mut()));
                 if i + 1 < elements.len()
                     && matches!(
                         &elements[i + 1],
@@ -531,8 +539,10 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                     && let Element::List {
                         items: more_items, ..
                     } = elements.remove(i + 1)
-                    && let Element::List { items, .. } = &mut elements[i]
                 {
+                    let Element::List { items, .. } = &mut elements[i] else {
+                        unreachable!();
+                    };
                     items.extend(more_items);
                 }
                 continue;
@@ -1129,11 +1139,12 @@ pub(super) fn merge_wikidot_scored_anchor_html_paragraphs<'t>(
             let Element::Container(mut next) = elements.remove(i + 1) else {
                 unreachable!();
             };
-            if let Element::Container(first) = &mut elements[i] {
-                first
-                    .elements_mut()
-                    .extend(std::mem::take(next.elements_mut()));
-            }
+            let Element::Container(first) = &mut elements[i] else {
+                unreachable!();
+            };
+            first
+                .elements_mut()
+                .extend(std::mem::take(next.elements_mut()));
         } else {
             i += 1;
         }
@@ -1477,10 +1488,10 @@ pub(super) fn lower_wikidot_anchor_table_and_tail_fixes<'t>(
                 && matches!(elements[dl_idx - 1], Element::LineBreak)
             {
                 if outer_in_para {
-                    if let Element::Container(p_mut) = &mut elements[i - 1] {
-                        p_mut.elements_mut()[0] =
-                            empty_anchor(&outer_attrs, outer_target);
-                    }
+                    let Element::Container(p_mut) = &mut elements[i - 1] else {
+                        unreachable!();
+                    };
+                    p_mut.elements_mut()[0] = empty_anchor(&outer_attrs, outer_target);
                 } else {
                     elements[i - 1] = empty_anchor(&outer_attrs, outer_target);
                 }
@@ -1600,15 +1611,17 @@ pub(super) fn lower_wikidot_anchor_table_and_tail_fixes<'t>(
                 && para_ends_with_single_anchor_close(p.elements())
             {
                 if in_para {
-                    if let Element::Container(p_mut) = &mut elements[i] {
-                        p_mut.elements_mut()[0] = empty_anchor(&clean_attrs, target);
-                    }
+                    let Element::Container(p_mut) = &mut elements[i] else {
+                        unreachable!();
+                    };
+                    p_mut.elements_mut()[0] = empty_anchor(&clean_attrs, target);
                 } else {
                     elements[i] = empty_anchor(&clean_attrs, target);
                 }
-                if let Element::Container(tail_mut) = &mut elements[j] {
-                    tail_mut.elements_mut().pop();
-                }
+                let Element::Container(tail_mut) = &mut elements[j] else {
+                    unreachable!();
+                };
+                tail_mut.elements_mut().pop();
                 i = j + 1;
                 continue;
             }
@@ -1655,43 +1668,45 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
             if let Element::Container(first_mut) = &mut pair[0] {
                 lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
             }
-            if let Element::Container(second_mut) = &mut pair[1] {
-                let mut child_bq_elem = second_mut.elements_mut().pop().unwrap();
-                let mut lead_elems = if in_para {
-                    match second_mut.elements_mut().remove(0) {
-                        Element::Container(mut p) => std::mem::take(p.elements_mut()),
-                        _ => unreachable!(),
-                    }
-                } else {
-                    std::mem::take(second_mut.elements_mut())
-                };
-                let (inner_attrs, inner_target) = match lead_elems.remove(0) {
-                    Element::Partial(PartialElement::InlineAnchorOpen(a, t)) => {
-                        (clean_wikidot_anchor_attributes(&a), t)
-                    }
+            let Element::Container(second_mut) = &mut pair[1] else {
+                unreachable!();
+            };
+            let mut child_bq_elem = second_mut.elements_mut().pop().unwrap();
+            let mut lead_elems = if in_para {
+                match second_mut.elements_mut().remove(0) {
+                    Element::Container(mut p) => std::mem::take(p.elements_mut()),
                     _ => unreachable!(),
-                };
-                lead_elems.pop(); // remove inner InlineAnchorClose
-                let inner_anchor = Element::Anchor {
-                    elements: lead_elems,
-                    attributes: inner_attrs,
-                    target: inner_target,
-                };
-                if let Element::Container(cbq) = &mut child_bq_elem {
-                    let mut inner_p = match cbq.elements_mut().remove(0) {
-                        Element::Container(mut p) => std::mem::take(p.elements_mut()),
-                        _ => unreachable!(),
-                    };
-                    inner_p.pop(); // remove outer InlineAnchorClose
-                    *cbq.elements_mut() = inner_p;
                 }
-                *second_mut.elements_mut() = vec![
-                    empty_anchor(outer_attrs, outer_target),
-                    empty_anchor(outer_attrs, outer_target),
-                    inner_anchor,
-                    child_bq_elem,
-                ];
-            }
+            } else {
+                std::mem::take(second_mut.elements_mut())
+            };
+            let (inner_attrs, inner_target) = match lead_elems.remove(0) {
+                Element::Partial(PartialElement::InlineAnchorOpen(a, t)) => {
+                    (clean_wikidot_anchor_attributes(&a), t)
+                }
+                _ => unreachable!(),
+            };
+            lead_elems.pop(); // remove inner InlineAnchorClose
+            let inner_anchor = Element::Anchor {
+                elements: lead_elems,
+                attributes: inner_attrs,
+                target: inner_target,
+            };
+            let Element::Container(cbq) = &mut child_bq_elem else {
+                unreachable!();
+            };
+            let mut inner_p = match cbq.elements_mut().remove(0) {
+                Element::Container(mut p) => std::mem::take(p.elements_mut()),
+                _ => unreachable!(),
+            };
+            inner_p.pop(); // remove outer InlineAnchorClose
+            *cbq.elements_mut() = inner_p;
+            *second_mut.elements_mut() = vec![
+                empty_anchor(outer_attrs, outer_target),
+                empty_anchor(outer_attrs, outer_target),
+                inner_anchor,
+                child_bq_elem,
+            ];
             return true;
         }
     }
@@ -1734,41 +1749,42 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
     if let Element::Container(first_mut) = &mut pair[0] {
         lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
     }
-    if let Element::Container(second_mut) = &mut pair[1] {
-        let mut all = if in_para {
-            match second_mut.elements_mut().remove(0) {
-                Element::Container(mut p) => std::mem::take(p.elements_mut()),
-                _ => unreachable!(),
-            }
-        } else {
-            std::mem::take(second_mut.elements_mut())
-        };
-        let mut rest = all.split_off(close_idx + 1);
-        rest.pop(); // remove outer InlineAnchorClose
-        while matches!(rest.first(), Some(Element::LineBreak)) {
-            rest.remove(0);
-        }
-        let (inner_attrs, inner_target) = match all.remove(0) {
-            Element::Partial(PartialElement::InlineAnchorOpen(a, t)) => {
-                (clean_wikidot_anchor_attributes(&a), t)
-            }
+    let Element::Container(second_mut) = &mut pair[1] else {
+        unreachable!();
+    };
+    let mut all = if in_para {
+        match second_mut.elements_mut().remove(0) {
+            Element::Container(mut p) => std::mem::take(p.elements_mut()),
             _ => unreachable!(),
-        };
-        all.pop(); // remove inner InlineAnchorClose
-        let inner_anchor = Element::Anchor {
-            elements: all,
-            attributes: inner_attrs,
-            target: inner_target,
-        };
-        let mut new_bq = vec![
-            empty_anchor(outer_attrs, outer_target),
-            empty_anchor(outer_attrs, outer_target),
-            inner_anchor,
-            Element::LineBreak,
-        ];
-        new_bq.extend(rest);
-        *second_mut.elements_mut() = new_bq;
+        }
+    } else {
+        std::mem::take(second_mut.elements_mut())
+    };
+    let mut rest = all.split_off(close_idx + 1);
+    rest.pop(); // remove outer InlineAnchorClose
+    while matches!(rest.first(), Some(Element::LineBreak)) {
+        rest.remove(0);
     }
+    let (inner_attrs, inner_target) = match all.remove(0) {
+        Element::Partial(PartialElement::InlineAnchorOpen(a, t)) => {
+            (clean_wikidot_anchor_attributes(&a), t)
+        }
+        _ => unreachable!(),
+    };
+    all.pop(); // remove inner InlineAnchorClose
+    let inner_anchor = Element::Anchor {
+        elements: all,
+        attributes: inner_attrs,
+        target: inner_target,
+    };
+    let mut new_bq = vec![
+        empty_anchor(outer_attrs, outer_target),
+        empty_anchor(outer_attrs, outer_target),
+        inner_anchor,
+        Element::LineBreak,
+    ];
+    new_bq.extend(rest);
+    *second_mut.elements_mut() = new_bq;
     true
 }
 
@@ -1805,15 +1821,17 @@ pub(super) fn lower_wikidot_cross_blockquote_anchors<'t>(
                         AttributeMap::new(),
                     )),
                 );
-                if let Element::Container(bq_mut) = &mut elements[i + 1] {
-                    if let Element::Container(bq_para_mut) = &mut bq_mut.elements_mut()[0]
-                    {
-                        bq_para_mut.elements_mut().drain(close_idx..close_idx + 2);
-                    }
-                    bq_mut
-                        .elements_mut()
-                        .insert(0, empty_anchor(&clean_attrs, target));
-                }
+                let Element::Container(bq_mut) = &mut elements[i + 1] else {
+                    unreachable!();
+                };
+                let Element::Container(bq_para_mut) = &mut bq_mut.elements_mut()[0]
+                else {
+                    unreachable!();
+                };
+                bq_para_mut.elements_mut().drain(close_idx..close_idx + 2);
+                bq_mut
+                    .elements_mut()
+                    .insert(0, empty_anchor(&clean_attrs, target));
                 i += 2;
                 continue;
             }
@@ -1833,21 +1851,23 @@ pub(super) fn lower_wikidot_cross_blockquote_anchors<'t>(
             && let Some((_, clean_attrs, target, true, false)) =
                 inspect_trailing_open_anchor(first.elements())
         {
-            if let Element::Container(first_mut) = &mut elements[i] {
-                lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
-            }
-            if let Element::Container(second_mut) = &mut elements[i + 1] {
-                let mut inner = match second_mut.elements_mut().remove(0) {
-                    Element::Container(mut p) => std::mem::take(p.elements_mut()),
-                    _ => unreachable!(),
-                };
-                inner.pop(); // remove InlineAnchorClose
-                second_mut.elements_mut().push(Element::Anchor {
-                    elements: inner,
-                    attributes: clean_attrs,
-                    target,
-                });
-            }
+            let Element::Container(first_mut) = &mut elements[i] else {
+                unreachable!();
+            };
+            lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
+            let Element::Container(second_mut) = &mut elements[i + 1] else {
+                unreachable!();
+            };
+            let mut inner = match second_mut.elements_mut().remove(0) {
+                Element::Container(mut p) => std::mem::take(p.elements_mut()),
+                _ => unreachable!(),
+            };
+            inner.pop(); // remove InlineAnchorClose
+            second_mut.elements_mut().push(Element::Anchor {
+                elements: inner,
+                attributes: clean_attrs,
+                target,
+            });
             i += 2;
             continue;
         }
@@ -1963,30 +1983,34 @@ pub(super) fn lower_wikidot_blockquote_anchor_tree<'t>(
             inspect_scored_depth_drop_chain(first_bq.elements())
         && chain_depth >= 1
     {
-        if let Element::Container(first_mut) = &mut elems[0] {
-            lower_scored_depth_drop_chain(
-                first_mut.elements_mut(),
-                chain_depth,
-                &attrs,
-                target,
-            );
-        }
-        if let Element::Container(mid_mut) = &mut elems[1] {
-            let inner = std::mem::take(mid_mut.elements_mut());
-            mid_mut.elements_mut().push(Element::Anchor {
-                elements: inner,
-                attributes: attrs.clone(),
-                target,
-            });
-        }
-        if let Element::Container(last_mut) = &mut elems[2] {
-            if let Element::Container(last_para_mut) = &mut last_mut.elements_mut()[0] {
-                last_para_mut.elements_mut().drain(close_idx..close_idx + 2);
-            }
-            last_mut
-                .elements_mut()
-                .insert(0, empty_anchor(&attrs, target));
-        }
+        let Element::Container(first_mut) = &mut elems[0] else {
+            unreachable!();
+        };
+        lower_scored_depth_drop_chain(
+            first_mut.elements_mut(),
+            chain_depth,
+            &attrs,
+            target,
+        );
+        let Element::Container(mid_mut) = &mut elems[1] else {
+            unreachable!();
+        };
+        let inner = std::mem::take(mid_mut.elements_mut());
+        mid_mut.elements_mut().push(Element::Anchor {
+            elements: inner,
+            attributes: attrs.clone(),
+            target,
+        });
+        let Element::Container(last_mut) = &mut elems[2] else {
+            unreachable!();
+        };
+        let Element::Container(last_para_mut) = &mut last_mut.elements_mut()[0] else {
+            unreachable!();
+        };
+        last_para_mut.elements_mut().drain(close_idx..close_idx + 2);
+        last_mut
+            .elements_mut()
+            .insert(0, empty_anchor(&attrs, target));
         return true;
     }
 
@@ -2003,17 +2027,19 @@ pub(super) fn lower_wikidot_blockquote_anchor_tree<'t>(
         && let Some((chain_depth, attrs, target)) =
             inspect_scored_depth_drop_chain(first_bq.elements())
     {
-        if let Element::Container(first_mut) = &mut elems[0] {
-            lower_scored_depth_drop_chain(
-                first_mut.elements_mut(),
-                chain_depth,
-                &attrs,
-                target,
-            );
-        }
-        if let Element::Container(close_mut) = &mut elems[1] {
-            close_mut.elements_mut().drain(close_idx..close_idx + 2);
-        }
+        let Element::Container(first_mut) = &mut elems[0] else {
+            unreachable!();
+        };
+        lower_scored_depth_drop_chain(
+            first_mut.elements_mut(),
+            chain_depth,
+            &attrs,
+            target,
+        );
+        let Element::Container(close_mut) = &mut elems[1] else {
+            unreachable!();
+        };
+        close_mut.elements_mut().drain(close_idx..close_idx + 2);
         if chain_depth == 0 {
             elems.insert(1, empty_anchor(&attrs, target));
         }
@@ -2036,25 +2062,28 @@ pub(super) fn lower_wikidot_blockquote_anchor_tree<'t>(
         && let Some(close_idx) =
             para_anchor_close_before_continuation(close_para.elements())
     {
-        if let Element::Container(first_mut) = &mut elems[0] {
-            if let Element::Container(inner_para_mut) = &mut first_mut.elements_mut()[0] {
-                lower_inline_anchors_with_trailing_open(inner_para_mut.elements_mut());
-            }
-            first_mut.elements_mut().push(empty_anchor(&attrs, target));
-        }
-        if let Element::Container(close_mut) = &mut elems[1] {
-            let p_elems = close_mut.elements_mut();
-            let before: Vec<_> = p_elems.drain(..close_idx).collect();
-            p_elems.remove(0); // remove InlineAnchorClose, keep LineBreak + tail
-            p_elems.insert(
-                0,
-                Element::Anchor {
-                    elements: before,
-                    attributes: attrs,
-                    target,
-                },
-            );
-        }
+        let Element::Container(first_mut) = &mut elems[0] else {
+            unreachable!();
+        };
+        let Element::Container(inner_para_mut) = &mut first_mut.elements_mut()[0] else {
+            unreachable!();
+        };
+        lower_inline_anchors_with_trailing_open(inner_para_mut.elements_mut());
+        first_mut.elements_mut().push(empty_anchor(&attrs, target));
+        let Element::Container(close_mut) = &mut elems[1] else {
+            unreachable!();
+        };
+        let p_elems = close_mut.elements_mut();
+        let before: Vec<_> = p_elems.drain(..close_idx).collect();
+        p_elems.remove(0); // remove InlineAnchorClose, keep LineBreak + tail
+        p_elems.insert(
+            0,
+            Element::Anchor {
+                elements: before,
+                attributes: attrs,
+                target,
+            },
+        );
         return false;
     }
 
@@ -2077,14 +2106,16 @@ pub(super) fn lower_wikidot_blockquote_anchor_tree<'t>(
             // rc288-03: remove InlineAnchorClose + LineBreak, glue d2tail.
             let mut lead: Vec<_> = elems.drain(..bq_idx).collect();
             lower_inline_anchors_with_trailing_open(&mut lead);
-            if let Element::Container(child_mut) = &mut elems[0]
-                && let Element::Container(child_para_mut) =
-                    &mut child_mut.elements_mut()[0]
-            {
-                child_para_mut
-                    .elements_mut()
-                    .drain(close_idx..close_idx + 2);
-            }
+            let Element::Container(child_mut) = &mut elems[0] else {
+                unreachable!();
+            };
+            let Element::Container(child_para_mut) = &mut child_mut.elements_mut()[0]
+            else {
+                unreachable!();
+            };
+            child_para_mut
+                .elements_mut()
+                .drain(close_idx..close_idx + 2);
             elems.splice(0..0, lead);
             return false;
         }
@@ -2093,14 +2124,15 @@ pub(super) fn lower_wikidot_blockquote_anchor_tree<'t>(
             // nested blockquote unwraps `<p>x3</p>` -> `x3`.
             let mut lead: Vec<_> = elems.drain(..bq_idx).collect();
             lower_inline_anchors_with_trailing_open(&mut lead);
-            if let Element::Container(child_mut) = &mut elems[0] {
-                let mut inner = match child_mut.elements_mut().remove(0) {
-                    Element::Container(mut p) => std::mem::take(p.elements_mut()),
-                    _ => unreachable!(),
-                };
-                inner.pop(); // remove InlineAnchorClose
-                *child_mut.elements_mut() = inner;
-            }
+            let Element::Container(child_mut) = &mut elems[0] else {
+                unreachable!();
+            };
+            let mut inner = match child_mut.elements_mut().remove(0) {
+                Element::Container(mut p) => std::mem::take(p.elements_mut()),
+                _ => unreachable!(),
+            };
+            inner.pop(); // remove InlineAnchorClose
+            *child_mut.elements_mut() = inner;
             elems.splice(0..0, lead);
             return false;
         }
@@ -2117,9 +2149,10 @@ pub(super) fn lower_wikidot_blockquote_anchor_tree<'t>(
         && let Some((_, attrs, target, true, true)) =
             inspect_trailing_open_anchor(first_bq.elements())
     {
-        if let Element::Container(first_mut) = &mut elems[0] {
-            lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
-        }
+        let Element::Container(first_mut) = &mut elems[0] else {
+            unreachable!();
+        };
+        lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
         let mut inner = match elems.remove(1) {
             Element::Container(mut p) => std::mem::take(p.elements_mut()),
             _ => unreachable!(),
@@ -2147,21 +2180,23 @@ pub(super) fn lower_wikidot_blockquote_anchor_tree<'t>(
         && let Some((_, attrs, target, true, true)) =
             inspect_trailing_open_anchor(first_para.elements())
     {
-        if let Element::Container(first_mut) = &mut elems[0] {
-            lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
-        }
-        if let Element::Container(child_mut) = &mut elems[1] {
-            let mut inner = match child_mut.elements_mut().remove(0) {
-                Element::Container(mut p) => std::mem::take(p.elements_mut()),
-                _ => unreachable!(),
-            };
-            inner.pop(); // remove InlineAnchorClose
-            child_mut.elements_mut().push(Element::Anchor {
-                elements: inner,
-                attributes: attrs,
-                target,
-            });
-        }
+        let Element::Container(first_mut) = &mut elems[0] else {
+            unreachable!();
+        };
+        lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
+        let Element::Container(child_mut) = &mut elems[1] else {
+            unreachable!();
+        };
+        let mut inner = match child_mut.elements_mut().remove(0) {
+            Element::Container(mut p) => std::mem::take(p.elements_mut()),
+            _ => unreachable!(),
+        };
+        inner.pop(); // remove InlineAnchorClose
+        child_mut.elements_mut().push(Element::Anchor {
+            elements: inner,
+            attributes: attrs,
+            target,
+        });
         return false;
     }
 

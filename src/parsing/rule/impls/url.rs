@@ -468,7 +468,6 @@ pub(crate) fn glued_scheme_url_start(
         return None;
     }
     let text = &source[start..end];
-    let mut best = None;
     for (name, prefix) in GLUED_SCHEME_NAMES {
         let Some(head) = text.strip_suffix(name) else {
             continue;
@@ -484,11 +483,9 @@ pub(crate) fn glued_scheme_url_start(
         if !source[url_start..].starts_with(prefix) {
             continue;
         }
-        if best.is_none_or(|current| url_start < current) {
-            best = Some(url_start);
-        }
+        return Some(url_start);
     }
-    best
+    None
 }
 
 fn wikidot_url_elements_rest<'r, 't>(

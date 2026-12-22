@@ -241,7 +241,7 @@ pub(super) fn wikidot_immediately_after_explicit_list(
         return false;
     };
     let Some(gap) = source.get(last_end..opener_start) else {
-        return false;
+        unreachable!("last_end <= opener_start <= source.len() on valid token spans");
     };
     let mut newlines = 0usize;
     for byte in gap.bytes() {
@@ -863,7 +863,7 @@ pub(super) fn wikidot_unshielded_anchor_has_closer(
             continue;
         }
         let Some(after) = prefix.get(idx + 2..) else {
-            break;
+            unreachable!("find matched ASCII [[ at idx");
         };
         let Some(head_rel) = after.find("]]") else {
             break;
@@ -1822,7 +1822,7 @@ pub(super) fn wikidot_next_line_is_scored_anchor_inline_cont(
     let source = parser.full_text().inner();
     let after_nl_start = parser.current().span.end;
     let Some(rest) = source.get(after_nl_start..) else {
-        return false;
+        unreachable!("token span end is within source");
     };
     let Some(nl_pos) = rest.find('\n') else {
         return false;

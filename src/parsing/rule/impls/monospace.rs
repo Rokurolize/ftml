@@ -338,7 +338,7 @@ fn unform_strike_ate_close<'t>(elements: &mut Vec<Element<'t>>) -> bool {
         return false;
     }
     let Some(Element::Container(strike)) = elements.pop() else {
-        return false;
+        unreachable!();
     };
     let mut children: Vec<Element<'t>> = strike.into();
     children.pop();

@@ -205,7 +205,7 @@ where
             }
         }
         if scan.step().is_err() || scan.current().span.start == before {
-            break;
+            unreachable!();
         }
     }
     closers
@@ -2121,7 +2121,7 @@ pub(super) fn apply_wikidot_never_close_tail<'r, 't>(
                         saw_blank_before_align_tail = true;
                     }
                     if parser.step().is_err() {
-                        break;
+                        unreachable!();
                     }
                     continue;
                 }

@@ -3946,9 +3946,7 @@ fn try_consume_inner_with<'r, 't>(
                         parser.step()?;
                     }
                     if action == WikidotRowTailListCloseAction::JoinRows {
-                        if wikidot_current_explicit_list_is_scored(parser) {
-                            elements.push(text!(li_close));
-                        }
+                        elements.push(text!(li_close));
                         join_tail_list_close_row = true;
                     }
                     continue;
@@ -4170,22 +4168,6 @@ fn try_consume_inner_with<'r, 't>(
                             && parser
                                 .look_ahead(0)
                                 .is_some_and(|token| is_table_column_token(token.token));
-                        if join_tail_list_close_row && next_row_starts {
-                            push_cell(
-                                &mut cells,
-                                &mut elements,
-                                TableCellStart {
-                                    align: None,
-                                    header: false,
-                                    column_span: NonZeroU32::new(1).unwrap(),
-                                    literal_prefix: None,
-                                },
-                                &mut pending_inline_scopes,
-                            );
-                            parser.step()?;
-                            join_tail_list_close_row = false;
-                            continue 'row;
-                        }
                         if next_row_starts {
                             parser.step()?;
                             break 'row;
@@ -6017,6 +5999,21 @@ mod coverage_tests {
                 let result = try_consume_fn(parser);
                 assert!(result.is_ok(), "{source}: {result:?}");
                 assert!(parser.take_wikidot_table_cut_boundary(), "{source}");
+            });
+        }
+        for source in [
+            "|| \u{5b}\u{5b}div_]]\rX\n|| b ||",
+            "|| a || \u{5b}\u{5b}div_]]\rX\n|| b ||",
+            "|| \u{5b}\u{5b}div_]] X\n|| b ||",
+            "|| a || \u{5b}\u{5b}div_]] X\n|| b ||",
+            "|| \u{5b}\u{5b}div]]x\n\u{5b}\u{5b}/div]] trailing",
+            "|| \u{5b}\u{5b}div]]x\n\u{5b}\u{5b}/div]]",
+            "|| \u{5b}\u{5b}div]]x\n\u{5b}\u{5b}/div]]\nplain",
+            "|| \u{5b}\u{5b}div]]x\n\u{5b}\u{5b}/div]]\n|| b ||",
+            "\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]||a||\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n||b||",
+        ] {
+            with_parser_mut(source, Layout::Wikidot, |parser| {
+                let _ = try_consume_fn(parser);
             });
         }
     }

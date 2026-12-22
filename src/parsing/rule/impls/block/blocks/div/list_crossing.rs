@@ -173,21 +173,18 @@ where
                             .is_ok_and(|name| name.eq_ignore_ascii_case("div"))
                         {
                             let closer_end = trailing_close.current().span.start;
-                            if let Some(raw_closer) = source.get(closer_start..closer_end)
-                            {
-                                let closer_element =
-                                    Element::Text(Cow::Borrowed(raw_closer));
-                                if matches!(collected.last(), Some(Element::Table(_))) {
-                                    collected.push(Element::Container(Container::new(
-                                        ContainerType::Paragraph,
-                                        vec![closer_element],
-                                        AttributeMap::new(),
-                                    )));
-                                } else {
-                                    collected.push(closer_element);
-                                }
-                                scan.update(&trailing_close);
+                            let raw_closer = &source[closer_start..closer_end];
+                            let closer_element = Element::Text(Cow::Borrowed(raw_closer));
+                            if matches!(collected.last(), Some(Element::Table(_))) {
+                                collected.push(Element::Container(Container::new(
+                                    ContainerType::Paragraph,
+                                    vec![closer_element],
+                                    AttributeMap::new(),
+                                )));
+                            } else {
+                                collected.push(closer_element);
                             }
+                            scan.update(&trailing_close);
                         }
                     }
                     parser.update(&scan);

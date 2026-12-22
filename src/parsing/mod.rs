@@ -4752,12 +4752,11 @@ fn restore_wikidot_quoted_div_residuals_in_elements(
                     )
                 {
                     children.insert(index, Element::Text(Cow::Borrowed(" ")));
-                    if let Some(Element::Container(div)) = children.get_mut(index + 1) {
-                        replace_wikidot_close_residual_text(
-                            div.elements_mut(),
-                            close_text,
-                        );
-                    }
+                    let Some(Element::Container(div)) = children.get_mut(index + 1)
+                    else {
+                        unreachable!()
+                    };
+                    replace_wikidot_close_residual_text(div.elements_mut(), close_text);
                     return true;
                 }
             }

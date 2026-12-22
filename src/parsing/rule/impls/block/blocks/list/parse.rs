@@ -5251,15 +5251,16 @@ where
                         }
                     }
                     scan.update(&probe);
-                    if scan.current().span.start != before {
-                        continue;
+                    if scan.current().span.start == before {
+                        unreachable!();
                     }
+                    continue;
                 }
             }
             _ => {}
         }
         if scan.step().is_err() || scan.current().span.start == before {
-            break;
+            unreachable!();
         }
     }
     closers
@@ -5681,11 +5682,11 @@ pub(super) fn wikidot_single_nl_followed_by_tabview<'r: 't, 't>(
     }
     let mut probe = parser.clone();
     if probe.step().is_err() {
-        return false;
+        unreachable!();
     }
     while probe.current().token == Token::Whitespace {
         if probe.step().is_err() {
-            return false;
+            unreachable!();
         }
     }
     if probe.current().token != Token::LeftBlock {
@@ -5703,7 +5704,7 @@ pub(super) fn wikidot_single_nl_followed_by_tabview<'r: 't, 't>(
     if in_head {
         while probe.current().token == Token::Whitespace {
             if probe.step().is_err() {
-                return false;
+                unreachable!();
             }
         }
         if probe.current().token != Token::RightBlock {
@@ -5722,13 +5723,13 @@ pub(super) fn wikidot_blank_separated_from_explicit_table_or_div<'r: 't, 't>(
         match probe.current().token {
             Token::Whitespace | Token::LineBreak => {
                 if probe.step().is_err() {
-                    return false;
+                    unreachable!();
                 }
             }
             Token::ParagraphBreak => {
                 saw_blank = true;
                 if probe.step().is_err() {
-                    return false;
+                    unreachable!();
                 }
             }
             _ => break,
@@ -5749,12 +5750,12 @@ pub(super) fn wikidot_blank_separated_from_explicit_table_or_div<'r: 't, 't>(
             }
         }
         if probe.step().is_err() {
-            return false;
+            unreachable!();
         }
     }
     while probe.current().token == Token::Whitespace {
         if probe.step().is_err() {
-            return false;
+            unreachable!();
         }
     }
     if !matches!(
@@ -6850,12 +6851,13 @@ pub(super) fn splice_dissolved_formation_run<'t>(
             unreachable!();
         };
         for item in items {
-            if let ListItem::Elements {
+            let ListItem::Elements {
                 elements: inner, ..
             } = item
-            {
-                elements.extend(inner);
-            }
+            else {
+                unreachable!();
+            };
+            elements.extend(inner);
         }
     }
 }

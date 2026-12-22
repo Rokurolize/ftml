@@ -686,7 +686,7 @@ pub(super) fn push_foster_run<'t>(
 ) {
     if run.iter().all(|element| element.is_whitespace()) {
         run.clear();
-    } else if !run.is_empty() {
+    } else {
         pre.push(Element::Partial(PartialElement::WikidotFoster(
             std::mem::take(run),
         )));

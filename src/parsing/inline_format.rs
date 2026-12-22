@@ -688,12 +688,13 @@ fn deinject_resumed_segment_spaces(elements: &mut Vec<Element<'_>>) {
             .collect();
         for pair in positions.chunks(2) {
             let opener: &Vec<usize> = pair[0];
-            if let Some(next) = opener.last().map(|last| last + 1) {
-                let mut path = opener.clone();
-                *path.last_mut().expect("marker path is non-empty") = next;
-                if is_lone_space_at(elements, &path) {
-                    remove_paths.push(path);
-                }
+            let Some(next) = opener.last().map(|last| last + 1) else {
+                unreachable!();
+            };
+            let mut path = opener.clone();
+            *path.last_mut().expect("marker path is non-empty") = next;
+            if is_lone_space_at(elements, &path) {
+                remove_paths.push(path);
             }
             if let Some(closer) = pair.get(1)
                 && let Some(prev_index) =
@@ -1031,9 +1032,10 @@ fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Elemen
             } else if !bridge_empty {
                 let (head, tail) = elements.split_at_mut(index + 1);
                 let mut segments = segment_vecs_mut(&mut head[index]);
-                if let Element::Container(container) = &mut tail[0] {
-                    segments.push(container.elements_mut());
-                }
+                let Element::Container(container) = &mut tail[0] else {
+                    unreachable!();
+                };
+                segments.push(container.elements_mut());
                 normalize_segments(&mut segments, 1);
             }
         } else if is_scored_bare_bridge(&elements[index])
@@ -1045,9 +1047,10 @@ fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Elemen
         {
             let (head, tail) = elements.split_at_mut(index + 1);
             let mut segments = Vec::new();
-            if let Element::Container(container) = &mut head[index] {
-                segments.push(container.elements_mut());
-            }
+            let Element::Container(container) = &mut head[index] else {
+                unreachable!();
+            };
+            segments.push(container.elements_mut());
             segments.extend(segment_vecs_mut(&mut tail[0]));
             normalize_segments(&mut segments, 1);
         }
@@ -1096,9 +1099,10 @@ fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Elemen
                 normalize_sequence_passes(&mut combined, false);
                 unwrapped.extend(combined);
             } else if is_scored_bare_bridge(&element) {
-                if let Element::Container(mut container) = element {
-                    unwrapped.append(container.elements_mut());
-                }
+                let Element::Container(mut container) = element else {
+                    unreachable!();
+                };
+                unwrapped.append(container.elements_mut());
             } else {
                 unwrapped.push(element);
             }
@@ -3150,18 +3154,21 @@ fn repair_wikidot_scheme_star_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool 
         let has_star =
             matches!(&elements[index - 1], Element::Text(value) if value.ends_with('*'));
         if is_scheme_link && has_star {
-            if let Element::Text(value) = &mut elements[index - 1]
-                && let Some(stripped) = value.strip_suffix('*')
-            {
-                *value = Cow::Owned(stripped.to_owned());
-            }
+            let Element::Text(value) = &mut elements[index - 1] else {
+                unreachable!();
+            };
+            let Some(stripped) = value.strip_suffix('*') else {
+                unreachable!();
+            };
+            *value = Cow::Owned(stripped.to_owned());
             if matches!(&elements[index - 1], Element::Text(value) if value.is_empty()) {
                 elements.remove(index - 1);
                 index -= 1;
             }
-            if let Element::Link { target, .. } = &mut elements[index] {
-                *target = Some(AnchorTarget::NewTab);
-            }
+            let Element::Link { target, .. } = &mut elements[index] else {
+                unreachable!();
+            };
+            *target = Some(AnchorTarget::NewTab);
             changed = true;
         }
         index += 1;
@@ -5187,9 +5194,10 @@ fn repair_crossed_dash_shell_boundary_pass<'t>(elements: &mut Vec<Element<'t>>) 
         }
 
         let mut strike = strike_shell();
-        if let FormatShell::Container { attributes, .. } = &mut strike {
-            attributes.insert("data-ftml-retain-control-format", Cow::Borrowed(""));
-        }
+        let FormatShell::Container { attributes, .. } = &mut strike else {
+            unreachable!();
+        };
+        attributes.insert("data-ftml-retain-control-format", Cow::Borrowed(""));
         first_children.push(strike.build(Vec::new()));
         if second_children.is_empty()
             && let FormatShell::Container { attributes, .. } = &mut second_shell
@@ -6686,11 +6694,12 @@ fn unwrap_wikidot_bare_color_ol_lead_paragraphs(elements: &mut Vec<Element<'_>>)
         }
     }
     for index in unwrap_indices.into_iter().rev() {
-        if let Element::Container(mut paragraph) = elements.remove(index) {
-            let mut inner = Vec::new();
-            inner.append(paragraph.elements_mut());
-            elements.splice(index..index, inner);
-        }
+        let Element::Container(mut paragraph) = elements.remove(index) else {
+            unreachable!();
+        };
+        let mut inner = Vec::new();
+        inner.append(paragraph.elements_mut());
+        elements.splice(index..index, inner);
     }
 }
 

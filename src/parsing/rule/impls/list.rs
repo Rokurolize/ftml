@@ -1089,11 +1089,11 @@ where
             )))
         );
         let mut escaped = elements.split_off(boundary + 1);
-        let open = elements.pop();
+        let Some(open) = elements.pop() else {
+            unreachable!();
+        };
         trim_wikidot_flat_close_space(&mut elements);
-        if let Some(open) = open {
-            elements.push(open);
-        }
+        elements.push(open);
         if flat_collapsible_open
             && ends_at_break
             && next_line_is_plain_continuation(&sub_parser)
@@ -1459,7 +1459,7 @@ fn wikidot_line_ends_with_scored_anchor_close(
 fn next_line_opens_list(parser: &Parser) -> bool {
     let mut probe = parser.clone();
     if probe.current().token == Token::Whitespace && probe.step().is_err() {
-        return false;
+        unreachable!();
     }
     matches!(
         probe.current().token,
@@ -1490,7 +1490,7 @@ where
 {
     let mut probe = parser.clone();
     if probe.current().token == Token::LineBreak && probe.step().is_err() {
-        return Ok(false);
+        unreachable!();
     }
     if probe.current().token != Token::LeftBlockEnd {
         return Ok(false);
@@ -1504,7 +1504,7 @@ where
     }
     while close.current().token == Token::Whitespace {
         if close.step().is_err() {
-            return Ok(false);
+            unreachable!();
         }
     }
     if close.current().token != Token::LineBreak {
@@ -1559,12 +1559,12 @@ where
         Token::LineBreak | Token::ParagraphBreak
     ) && probe.step().is_err()
     {
-        return Ok(false);
+        unreachable!();
     }
     loop {
         while probe.current().token == Token::Whitespace {
             if probe.step().is_err() {
-                return Ok(false);
+                unreachable!();
             }
         }
         if !matches!(
@@ -1574,7 +1574,7 @@ where
             break;
         }
         if probe.step().is_err() {
-            return Ok(false);
+            unreachable!();
         }
     }
     if probe.current().token != Token::LeftBlockEnd {
@@ -1791,11 +1791,11 @@ where
         Token::LineBreak | Token::ParagraphBreak
     ) && probe.step().is_err()
     {
-        return Ok(false);
+        unreachable!();
     }
     while probe.current().token == Token::Whitespace {
         if probe.step().is_err() {
-            return Ok(false);
+            unreachable!();
         }
     }
     if probe.current().token != Token::LeftBlockEnd {
@@ -1925,11 +1925,11 @@ fn wikidot_item_multiline_embed_swallowed_close(
 fn next_line_is_plain_continuation(parser: &Parser) -> bool {
     let mut probe = parser.clone();
     if probe.current().token == Token::LineBreak && probe.step().is_err() {
-        return false;
+        unreachable!();
     }
     while probe.current().token == Token::Whitespace {
         if probe.step().is_err() {
-            return false;
+            unreachable!();
         }
     }
     !matches!(
@@ -1962,7 +1962,7 @@ fn next_line_is_orphan_closer(parser: &Parser) -> bool {
         match probe.current().token {
             Token::Whitespace | Token::LineBreak => {
                 if probe.step().is_err() {
-                    return false;
+                    unreachable!();
                 }
             }
             Token::LeftBlockEnd => {
@@ -2054,7 +2054,7 @@ where
         return false;
     }
     if close.step().is_err() {
-        return false;
+        unreachable!();
     }
     let Ok(name) = close.get_end_block() else {
         return false;
@@ -2634,7 +2634,7 @@ where
         Token::LineBreak | Token::ParagraphBreak
     ) {
         if probe.step().is_err() {
-            return Ok(None);
+            unreachable!();
         }
     }
     match probe.current().token {
@@ -3042,7 +3042,7 @@ fn fuse_run_leaf_list<'t>(
         items: own_items, ..
     } = &mut elements[list_count - 1]
     else {
-        return;
+        unreachable!();
     };
     own_items.extend(leaf_items);
 }
@@ -3435,9 +3435,10 @@ fn flatten_wikidot_run_partial<'t>(partial: &Element<'t>) -> Option<Element<'t>>
         return None;
     }
     let mut inner = inner.clone();
-    if let ListItem::Elements { elements: slot, .. } = &mut inner {
-        *slot = elements;
-    }
+    let ListItem::Elements { elements: slot, .. } = &mut inner else {
+        unreachable!();
+    };
+    *slot = elements;
     Some(Element::Partial(PartialElement::ListItem(inner)))
 }
 

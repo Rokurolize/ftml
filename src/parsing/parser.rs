@@ -4996,9 +4996,10 @@ impl<'r, 't> Parser<'r, 't> {
                 if cache.rule_attempt_success_tokens <= target {
                     break;
                 }
-                if cache.rule_attempt_successes.remove(&key).is_some() {
-                    cache.rule_attempt_success_tokens -= size;
-                }
+                let Some(_) = cache.rule_attempt_successes.remove(&key) else {
+                    unreachable!()
+                };
+                cache.rule_attempt_success_tokens -= size;
             }
         }
         let position = self.remaining.len();

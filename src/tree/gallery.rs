@@ -769,3 +769,66 @@ fn entry_source_data_matches(
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+
+    #[test]
+    fn gallery_deserialization_rejects_malformed_shapes() {
+        let source = "[[gallery size=\"original\"]]\n: x.png\n[[/gallery]]";
+        let valid = Gallery::new_cow(
+            Cow::Borrowed(source),
+            vec![GalleryArgument {
+                source: Cow::Borrowed("size=\"original\""),
+                name: Cow::Borrowed("size"),
+                value: Cow::Borrowed("original"),
+            }],
+            GallerySelection::Explicit(vec![GalleryEntry {
+                source: Cow::Borrowed(": x.png"),
+                image: GalleryEntrySource::File(Cow::Borrowed("x.png")),
+                arguments: Vec::new(),
+            }]),
+        );
+        let serialized = serde_json::to_value(&valid).unwrap();
+        let parsed: Gallery<'_> = serde_json::from_value(serialized).unwrap();
+        assert_eq!(parsed, valid);
+        assert_eq!(parsed.source(), source);
+
+        let mut value = serde_json::to_value(&valid).unwrap();
+        value["source"] = serde_json::json!("no opener");
+        value["source-sha256"] =
+            serde_json::json!(SourceSha256::digest("no opener").to_hex());
+        assert!(serde_json::from_value::<Gallery<'_>>(value).is_err());
+
+        let mut value = serde_json::to_value(&valid).unwrap();
+        value["source"] = serde_json::json!("[[gallery bad]]");
+        value["source-sha256"] =
+            serde_json::json!(SourceSha256::digest("[[gallery bad]]").to_hex());
+        assert!(serde_json::from_value::<Gallery<'_>>(value).is_err());
+
+        let mut value = serde_json::to_value(&valid).unwrap();
+        value["arguments"] = serde_json::json!([]);
+        assert!(serde_json::from_value::<Gallery<'_>>(value).is_err());
+
+        let mut value = serde_json::to_value(&valid).unwrap();
+        value["selection"] = serde_json::json!({"type": "explicit", "entries": ["bad"]});
+        assert!(serde_json::from_value::<Gallery<'_>>(value).is_err());
+
+        let mut value = serde_json::to_value(&valid).unwrap();
+        value["selection"] = serde_json::json!({"type": "current-page-files"});
+        assert!(serde_json::from_value::<Gallery<'_>>(value).is_err());
+
+        let mut value = serde_json::to_value(&valid).unwrap();
+        let bad_body = "[[gallery size=\"original\"]]\nNOPE\n[[/gallery]]";
+        value["source"] = serde_json::json!(bad_body);
+        value["source-sha256"] =
+            serde_json::json!(SourceSha256::digest(bad_body).to_hex());
+        assert!(serde_json::from_value::<Gallery<'_>>(value).is_err());
+
+        let mut value = serde_json::to_value(&valid).unwrap();
+        value["selection"]["entries"][0]["image"] =
+            serde_json::json!({"type": "file", "source": "other.png"});
+        assert!(serde_json::from_value::<Gallery<'_>>(value).is_err());
+    }
+}

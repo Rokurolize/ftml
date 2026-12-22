@@ -487,3 +487,37 @@ fn bibliography_list_helpers_cover_lookup_and_append() {
         Some((1, beta.as_slice()))
     );
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+
+    #[test]
+    fn wrappers_residual_insertion_and_lookup_cover_fallbacks() {
+        let wrapper = BibliographyScopeWrapper::Color {
+            color: Cow::Borrowed("red"),
+            background: true,
+        };
+        assert_eq!(wrapper.to_owned(), wrapper);
+        let mut first = Bibliography::new();
+        first.add(cow!("alpha"), vec![Element::Text(cow!("a"))]);
+        let mut second = Bibliography::new();
+        second.add(cow!("alpha"), vec![Element::Text(cow!("a"))]);
+        assert_eq!(first, second);
+        second.add(cow!("beta"), vec![]);
+        assert_ne!(first, second);
+
+        let mut bibliography = Bibliography::new();
+        bibliography.add(cow!("alpha"), vec![Element::Text(cow!("a"))]);
+        bibliography.insert_residual_at(1, vec![Element::Text(cow!("residual"))]);
+        assert_eq!(bibliography.citation_at(1), 0);
+        let nested = bibliography.add_nested(cow!("alpha"));
+        assert!(Bibliography::is_nested(&format!(
+            "{NESTED_LABEL_PREFIX}alpha"
+        )));
+        assert!(bibliography.get("alpha").is_some());
+        assert_eq!(bibliography.citation_at(0), 1);
+        assert!(nested >= 1);
+        assert!(!Bibliography::is_residual("alpha"));
+    }
+}

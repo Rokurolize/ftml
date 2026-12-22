@@ -1084,3 +1084,116 @@ mod tests {
         assert!(size_of::<Element<'static>>() <= 160);
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{RubyText, SourceSha256, Tab};
+
+    fn exercise<'t>(element: &mut Element<'t>) {
+        let _name = element.name();
+        let _safe = element.paragraph_safe();
+        let mut visited = 0usize;
+        element.visit_child_slices(|children| visited += children.len());
+        element.visit_child_slices_mut(|children| {
+            for child in children {
+                let _ = child.name();
+            }
+        });
+        let _ = element.to_owned();
+        let _ = visited;
+    }
+
+    #[test]
+    fn element_names_paragraph_safety_and_child_visits_cover_variants() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[module Rate]]\n@<angle>@\n[[email test@example.com]]x[[/email]]\n\
+[[social reddit]]\n[[embedvideo]]payload[[/embedvideo]]\n[[gallery]]\n: a.png\n[[/gallery]]\n\
+[[div]]\n|| a ||\n[[/div]]\n[[a href=\"#\"]][[span]]x[[/span]][[/a]]\n\
+[[collapsible]]body[[/collapsible]]\n[[tabview]][[tab]]t[[/tab]][[/tabview]]\n\
+[[ul]][[li]]x[[/li][[/ul]]\n: k : v\n[[html]]x[[/html]]\n";
+        let mut pre = source.to_owned();
+        crate::preprocess_for_layout(&mut pre, Layout::Wikidot);
+        let tokens = crate::tokenize(&pre);
+        let (mut tree, _) = crate::parse(&tokens, &page_info, &settings).into();
+        let walk = |elements: &mut Vec<Element<'_>>| {
+            for element in elements {
+                exercise(element);
+            }
+        };
+        tree.footnotes.push(vec![Element::Text(cow!("footnote"))]);
+        let mut bibliography = crate::tree::Bibliography::new();
+        bibliography.add(cow!("ref"), vec![Element::Text(cow!("entry"))]);
+        tree.bibliographies.push(bibliography);
+        let mut elements = std::mem::take(&mut tree.elements);
+        walk(&mut elements);
+        for (_, elements) in tree
+            .bibliographies
+            .slice_mut()
+            .iter_mut()
+            .flat_map(|b| b.slice_mut())
+        {
+            walk(elements);
+        }
+        for footnote in &mut tree.footnotes {
+            walk(footnote);
+        }
+        let partials = [
+            PartialElement::WikidotFoster(vec![Element::Text(cow!("foster"))]),
+            PartialElement::WikidotCollapsibleTail(vec![Element::Text(cow!("tail"))]),
+            PartialElement::Tab(Tab {
+                label: cow!("tab"),
+                elements: vec![Element::Text(cow!("content"))],
+                wikidot_label_spans: Vec::new(),
+                wikidot_row_cut: None,
+            }),
+            PartialElement::RubyText(RubyText {
+                attributes: AttributeMap::new(),
+                elements: vec![Element::Text(cow!("ruby"))],
+            }),
+        ];
+        for partial in partials {
+            let mut element = Element::Partial(partial);
+            exercise(&mut element);
+        }
+        let mut angle = Element::AngleRaw(cow!("angle"));
+        exercise(&mut angle);
+        let mut described = Element::EmailDescribed {
+            email: cow!("a@b.example"),
+            label: cow!("label"),
+            claimed_placeholder: Some(1),
+            newline_placeholders: Vec::new(),
+        };
+        exercise(&mut described);
+        let mut separated = Element::ContentSeparator;
+        exercise(&mut separated);
+        let mut social = Element::SocialButtons(SocialButtons::parse("reddit"));
+        exercise(&mut social);
+        let mut embed = Element::EmbedVideo(
+            serde_json::from_value(serde_json::json!({
+                "source": "[[embedvideo]]x[[/embedvideo]]",
+                "payload": "x",
+                "source-sha256": SourceSha256::digest(
+                    "[[embedvideo]]x[[/embedvideo]]",
+                )
+                .to_hex(),
+            }))
+            .unwrap(),
+        );
+        exercise(&mut embed);
+        let mut gallery = Element::Gallery(
+            serde_json::from_value(serde_json::json!({
+                "source": "[[gallery]]",
+                "arguments": [],
+                "selection": {"type": "current-page-files"},
+                "source-sha256": SourceSha256::digest("[[gallery]]").to_hex(),
+            }))
+            .unwrap(),
+        );
+        exercise(&mut gallery);
+    }
+}

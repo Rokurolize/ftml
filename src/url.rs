@@ -461,4 +461,32 @@ fn test_normalize_href() {
     test!("system:some-page#target" => "/system:some-page#target");
     test!("http://example.com/a\u{1b}b" => "http://example.com/a%1Bb");
     test!("http://example.com/a\u{7f}b" => "http://example.com/a%7Fb");
+    test!("http://example.com", "?x=1" => "http://example.com?x=1");
+    test!("#section", "-suffix" => "#section-suffix");
+    test!(
+        "https://example.com/日",
+        "?q=文" => "https://example.com/%E6%97%A5?q=%E6%96%87"
+    );
+}
+
+#[cfg(feature = "html")]
+#[test]
+fn normalize_link_builds_site_urls_with_extra() {
+    struct TestSiteUrl;
+
+    impl BuildSiteUrl for TestSiteUrl {
+        fn build_url(&self, site: &str, path: &str, extra: Option<&str>) -> String {
+            format!(":{site}:{path}{}", extra.unwrap_or(""))
+        }
+    }
+
+    let location = LinkLocation::Page(crate::data::PageRef {
+        site: Some("site".into()),
+        page: "page".into(),
+        extra: Some("/edit".into()),
+    });
+    assert_eq!(
+        normalize_link(&location, &TestSiteUrl).as_ref(),
+        ":site:page/edit"
+    );
 }

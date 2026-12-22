@@ -432,3 +432,38 @@ fn test() {
     test_wikidot_text!("\u{201e}", "&#8222;");
     test_wikidot_text!("\u{2026}", "&#8230;");
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+
+    #[test]
+    fn escaping_helpers_cover_nul_and_sentinel_paths() {
+        let mut buffer = String::new();
+        escape_preserving_nul(&mut buffer, "a\0b&");
+        assert_eq!(buffer, "a\0b&amp;");
+        let mut buffer = String::new();
+        escape_wikidot_attribute_preserving_nul(&mut buffer, "a\0b'");
+        assert_eq!(buffer, "a\0b'");
+        let mut buffer = String::new();
+        escape_wikidot_iframe_attribute(&mut buffer, "a\u{a0}b'");
+        assert!(buffer.contains("&nbsp;"));
+        let mut buffer = String::new();
+        escape_wikidot_attribute(
+            &mut buffer,
+            &format!(
+                "a{WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL}\0{WIKIDOT_STRIPPED_FFFD_SENTINEL}"
+            ),
+        );
+        assert!(buffer.contains("&#160;"));
+        let mut buffer = String::new();
+        escape_wikidot_math(&mut buffer, "a\0<>&\"");
+        assert!(buffer.contains(" "));
+        let mut buffer = String::new();
+        escape_wikidot_text_preserving_nul(&mut buffer, "a\0\u{a0}\u{2014}");
+        assert!(buffer.contains('\0'));
+        let mut buffer = String::new();
+        escape_wikidot_text_content_preserving_nul(&mut buffer, "a\0\u{fdd3}");
+        assert!(buffer.contains('\0'));
+    }
+}

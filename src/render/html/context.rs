@@ -961,3 +961,37 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn context_debug_and_preserving_nul_helpers_are_covered() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let elements: [Element<'static>; 0] = [];
+        let footnotes: [Vec<Element<'static>>; 0] = [];
+        let bibliographies = BibliographyList::new();
+        let handle = Handle;
+        let mut ctx = HtmlContext::new(
+            &page_info,
+            &handle,
+            &settings,
+            &elements,
+            &footnotes,
+            &bibliographies,
+            0,
+        );
+        let debug = format!("{ctx:?}");
+        assert!(debug.contains("HtmlContext"));
+        ctx.push_escaped_preserving_nul("a\0b");
+        ctx.push_escaped_wikidot_attribute_preserving_nul("a\0b");
+        ctx.push_raw('x');
+        let output = HtmlOutput::from(ctx);
+        assert!(output.body.contains("a\0b"));
+    }
+}

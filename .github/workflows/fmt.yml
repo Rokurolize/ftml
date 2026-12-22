@@ -38,7 +38,7 @@ jobs:
             git fetch --depth=1000 origin "+${{ github.event.merge_group.base_sha }}:refs/remotes/ci/pr-base" "+${{ github.sha }}:refs/remotes/ci/pr-head"
             git log --no-merges --format="%B%n---" "refs/remotes/ci/pr-base..refs/remotes/ci/pr-head" > /tmp/pr-commit-messages.txt
           else
-            gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/commits" --paginate --jq '.[].commit.message + "\n---\n"' > /tmp/pr-commit-messages.txt
+            bash scripts/gh_api_retry.sh "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/commits" --paginate --jq '.[].commit.message + "\n---\n"' > /tmp/pr-commit-messages.txt
           fi
 
       - name: Check the agent text policy
@@ -52,7 +52,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename' > /tmp/pr-changed-files.txt
+        run: bash scripts/gh_api_retry.sh "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename' > /tmp/pr-changed-files.txt
 
       - name: Check pull-request evidence
         if: github.event_name != 'merge_group'
@@ -77,6 +77,10 @@ jobs:
       - name: Run Codecov ingestion check tests
         if: github.event_name == 'merge_group' || github.event.action != 'edited'
         run: python3 -m unittest scripts/codecov_ingest_check_test.py
+
+      - name: Run gh api retry helper tests
+        if: github.event_name == 'merge_group' || github.event.action != 'edited'
+        run: python3 -m unittest scripts/gh_api_retry_test.py
 
       - name: Select cross-repository parity validation
         if: github.event_name == 'merge_group' || github.event.action != 'edited'
@@ -130,7 +134,7 @@ jobs:
             git fetch --depth=1 origin "+${{ github.event.merge_group.base_sha }}:refs/remotes/ci/pr-base"
             git diff --name-only refs/remotes/ci/pr-base HEAD > /tmp/pr-changed-files.txt
           else
-            gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename' > /tmp/pr-changed-files.txt
+            bash scripts/gh_api_retry.sh "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename' > /tmp/pr-changed-files.txt
           fi
           selection="$(python3 scripts/select_verification_checks.py --paths-file /tmp/pr-changed-files.txt)"
           echo "selection=$selection"

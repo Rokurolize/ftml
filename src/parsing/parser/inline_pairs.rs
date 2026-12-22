@@ -1049,6 +1049,9 @@ fn rescue_padded_opener_across_list(
                 }
                 Token::LeftBlockEnd => {
                     if list_name_at(tokens, index) {
+                        if list_depth == 0 {
+                            break;
+                        }
                         list_depth -= 1;
                     } else if list_depth == 0 {
                         break;
@@ -1721,6 +1724,23 @@ mod tests {
                 markers.role_at_byte(byte)
             );
         }
+    }
+
+    #[test]
+    fn unmatched_list_closers_do_not_underflow_padded_rescue() {
+        let source = "**a **b\n[[ol]]\n[!--\n[[[div_]][li]]i[[/li]]\n[[/ol]]c** ";
+        let tokenization = crate::tokenize(source);
+        let pairs = block_pairs::compute_wikidot_block_pairs(
+            tokenization.tokens(),
+            source,
+            &PageInfo::dummy(),
+        );
+        let markers = compute_wikidot_inline_markers(tokenization.tokens(), &pairs);
+        let tail = source.rfind("**").expect("tail bold marker");
+        assert!(!matches!(
+            markers.role_at_byte(tail),
+            Some(InlineMarkerRole::Close(_))
+        ));
     }
 
     #[test]

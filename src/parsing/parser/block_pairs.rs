@@ -2174,7 +2174,7 @@ impl<'a, 't> Scanner<'a, 't> {
             .and_then(|end| self.tokens.get(end))
             .map(|token| token.span.end)
         else {
-            return false;
+            unreachable!()
         };
         let rest = &self.source[alias_end_byte..];
         let mut pos = 0;
@@ -3446,7 +3446,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 continue;
             }
             let Some(body_start) = self.tokens.get(pair.head_end) else {
-                continue;
+                unreachable!()
             };
             if !crate::parsing::wikidot_block_shapes::wikidot_crossed_inline_bare_div_close_in_body(
                 self.source,
@@ -4082,9 +4082,7 @@ impl<'a, 't> Scanner<'a, 't> {
             ) && let Some(end_byte) = self.skip_line_start_math(index)
             {
                 let end = self.token_at_or_after(end_byte);
-                if index < end {
-                    zones.push((index, end));
-                }
+                zones.push((index, end));
                 index = end;
                 continue;
             }

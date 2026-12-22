@@ -3278,7 +3278,7 @@ fn try_consume_pending_iftags_end_swallow<'r, 't>(
     let mut probe = parser.clone();
     let fused = step_over_wikidot_designated_end(&mut probe)?;
     if !parser.take_pending_iftags_end_swallow(position) {
-        return None;
+        unreachable!()
     }
     step_over_wikidot_designated_end(parser)?;
     Some(consume_past_iftags_end(parser, fused))

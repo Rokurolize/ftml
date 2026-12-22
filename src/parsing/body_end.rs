@@ -720,7 +720,7 @@ impl<'r, 't> Parser<'r, 't> {
                 }
                 _ => {
                     if probe.step().is_err() {
-                        return None;
+                        unreachable!();
                     }
                 }
             }
@@ -775,7 +775,7 @@ impl<'r, 't> Parser<'r, 't> {
                 }
                 _ => {
                     if probe.step().is_err() {
-                        return false;
+                        unreachable!();
                     }
                 }
             }

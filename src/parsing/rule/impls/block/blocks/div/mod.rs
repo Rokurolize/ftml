@@ -3866,7 +3866,7 @@ where
         return Ok(None);
     };
     if !name.eq_ignore_ascii_case("div") {
-        return Ok(None);
+        unreachable!("scored flat div closer");
     }
     if !in_simple_table_cell && sub.current().token == Token::LineBreak {
         sub.step()?;
@@ -3994,7 +3994,7 @@ where
         return Ok(None);
     };
     if !name.eq_ignore_ascii_case("div") {
-        return Ok(None);
+        unreachable!("unscored flat div closer");
     }
     if sub.current().token == Token::LineBreak {
         sub.step()?;

@@ -1565,9 +1565,10 @@ fn repair_wikidot_blockquote_crossed_malformed_block<'t>(
             index += 1;
             continue;
         }
-        if let Some(Element::Container(container)) = elements.get_mut(index) {
-            container.elements_mut().pop();
-        }
+        let Some(Element::Container(container)) = elements.get_mut(index) else {
+            unreachable!();
+        };
+        container.elements_mut().pop();
         if leading_space {
             elements.remove(index + 1);
         }
@@ -5892,7 +5893,7 @@ fn paragraph_scope_tail_continues<'t>(tail: &Element<'t>, next: &Element<'t>) ->
         Element::Container(tail_container) => tail_container.elements(),
         Element::Anchor { elements, .. } => elements,
         Element::Color { elements, .. } => elements,
-        _ => return false,
+        _ => unreachable!(),
     };
     let is_break_or_empty_owner = |element: &Element<'_>| {
         matches!(
@@ -5996,9 +5997,10 @@ fn merge_frame_prelist_chunks<'t>(children: &mut Vec<Element<'t>>) {
         && !initem_close_segment
     {
         let mut chunk: Vec<Element<'t>> = children.drain(..list_index).collect();
-        if let Some(last) = chunk.last_mut() {
-            trim_prelist_scope_tail_space(last);
-        }
+        let Some(last) = chunk.last_mut() else {
+            unreachable!();
+        };
+        trim_prelist_scope_tail_space(last);
         children.insert(
             0,
             Element::Container(Container::new(
@@ -6067,12 +6069,12 @@ fn deep_scope_sibling_merge<'t>(
     let next_children = match next {
         Element::Container(c) => Vec::from(c),
         Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements,
-        _ => return Ok(()),
+        _ => unreachable!(),
     };
     let prev_children = match previous {
         Element::Container(c) => c.elements_mut(),
         Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements,
-        _ => return Ok(()),
+        _ => unreachable!(),
     };
     for child in next_children {
         if let Some(last) = prev_children.last_mut()
@@ -12560,9 +12562,7 @@ fn split_scored_span_blank_line_list_items<'t>(
                     {
                         let mut tail = para_elems.split_off(brk);
                         tail.remove(0); // drop the separating LineBreak
-                        if !tail.is_empty() {
-                            elements.extend(tail);
-                        }
+                        elements.extend(tail);
                     }
                 }
                 for child in elements.iter_mut() {

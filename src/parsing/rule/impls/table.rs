@@ -4704,9 +4704,7 @@ pub(crate) fn wikidot_spill_closer_drops_post_list_break(
     if parser.current().token != Token::LineBreak {
         return false;
     }
-    let Some(next) = parser.look_ahead(0) else {
-        return false;
-    };
+    let next = parser.look_ahead(0).expect("token follows LineBreak");
     if next.token != Token::LeftBlockEnd {
         return false;
     }
@@ -4846,9 +4844,7 @@ fn wikidot_cell_marker_without_space<'t>(
     if matches!(parser.current().token, Token::Whitespace) {
         let mut lookahead = parser.clone();
         while lookahead.current().token == Token::Whitespace {
-            if lookahead.step().is_err() {
-                break;
-            }
+            lookahead.step().expect("Whitespace is not InputEnd");
         }
         if matches!(
             lookahead.current().token,

@@ -266,7 +266,7 @@ fn wikidot_body_has_row_tail_list_close(body: &str) -> bool {
             return false;
         }
         let pipe = line.rfind("||").unwrap_or(0);
-        if pipe == 0 || line[2..pipe].trim().is_empty() {
+        if pipe < 2 || line[2..pipe].trim().is_empty() {
             return false;
         }
         let tail = line[pipe + 2..].trim_start_matches([' ', '\t']);
@@ -1094,7 +1094,7 @@ where
 mod tests {
     use super::{
         mark_wikidot_scored_div_crossed_list_table_tail,
-        wikidot_li_open_is_attributed_or_scored,
+        wikidot_body_has_row_tail_list_close, wikidot_li_open_is_attributed_or_scored,
     };
     use crate::tree::{AttributeMap, Element, ListItem, ListType};
     use std::borrow::Cow;
@@ -1128,6 +1128,16 @@ mod tests {
         assert!(!mark_wikidot_scored_div_crossed_list_table_tail(
             &mut text_tail,
             "|| h ||[[/li]][[/ul]]",
+        ));
+    }
+
+    #[test]
+    fn row_tail_list_close_rejects_leading_triple_pipe() {
+        assert!(!wikidot_body_has_row_tail_list_close(
+            "|||il/[[/li]][[/ul]]"
+        ));
+        assert!(wikidot_body_has_row_tail_list_close(
+            "|| h ||[[/li]][[/ul]]"
         ));
     }
 

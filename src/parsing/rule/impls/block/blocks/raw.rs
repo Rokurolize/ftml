@@ -94,12 +94,17 @@ fn parse_fn<'r, 't>(
     if content == "\n" {
         content = Cow::Borrowed("");
     } else if content.starts_with('\n') && content.ends_with('\n') {
-        content = Cow::Owned(
-            content
-                .trim_start_matches('\n')
-                .trim_end_matches('\n')
-                .to_owned(),
-        );
+        content = match content {
+            Cow::Borrowed(content) => {
+                Cow::Borrowed(content.trim_start_matches('\n').trim_end_matches('\n'))
+            }
+            Cow::Owned(content) => Cow::Owned(
+                content
+                    .trim_start_matches('\n')
+                    .trim_end_matches('\n')
+                    .to_owned(),
+            ),
+        };
     }
 
     let element = Element::Raw(content);

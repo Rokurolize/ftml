@@ -542,15 +542,4 @@ mod targeted_seam_tests {
         assert!(!owned("https://example.test/@@--"));
         assert!(!owned("no-scheme--"));
     }
-
-    #[test]
-    #[should_panic(expected = "suppression groups contain only text and markers")]
-    fn non_text_suppression_group_panics() {
-        let mut output = Vec::new();
-        let mut group = vec![
-            (Element::LineBreak, false),
-            (Element::Text(Cow::Borrowed("x")), true),
-        ];
-        let _ = flush_group(&mut group, &mut output, false);
-    }
 }

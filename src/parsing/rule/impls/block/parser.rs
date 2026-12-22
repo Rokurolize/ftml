@@ -6561,7 +6561,7 @@ where
                 let done = stack.pop().unwrap();
                 let _ = done;
                 if stack.is_empty() {
-                    return None;
+                    unreachable!("fossil search start never marked dead");
                 }
                 outcome = FossilStepOutcome::Resolved(None);
                 continue;

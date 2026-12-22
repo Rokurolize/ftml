@@ -1095,4 +1095,234 @@ mod matcher_tests {
         assert_eq!(find_cpp_line_end(input, 0), Some((end, end)));
         assert_eq!(find_cpp_line_end(input, end + 1), None);
     }
+
+    #[test]
+    fn custom_matcher_and_end_helpers_cover_empty_and_rejection_paths() {
+        assert!(find_html_tagname("x", 0).is_none());
+        assert_eq!(find_css_prop_end("color: red", 0), None);
+
+        let table = HlLang {
+            def_class: "code",
+            kwmap: &[],
+            disabled: &[],
+            ends: &[],
+            states: &[],
+        };
+        let rule = HlRule {
+            pattern: "x",
+            groups: 1,
+            custom: HlCustom::None,
+            target: 0,
+            remember: true,
+            delim: "",
+            inner: "code",
+            parts: None,
+            keywords: None,
+        };
+        let end = resolve_remember_end(&table, &rule, "x", &[]);
+        let _ = find_end(&end, "x", 0);
+    }
+
+    #[test]
+    fn rule_part_emission_skips_missing_parts_and_spans() {
+        static PARTS_ONE: [(usize, &str); 1] = [(1, "string")];
+        static PARTS_TWO: [(usize, &str); 1] = [(2, "string")];
+
+        let rule = HlRule {
+            pattern: "x",
+            groups: 2,
+            custom: HlCustom::None,
+            target: -1,
+            remember: false,
+            delim: "",
+            inner: "inner",
+            parts: None,
+            keywords: None,
+        };
+        let hit = RuleHit {
+            start: 0,
+            end: 2,
+            groups: vec![Some((0, 2)), Some((0, 2))],
+        };
+        emit_rule_parts(&rule, &hit, &mut |_, _, _| {});
+
+        let rule = HlRule {
+            parts: Some(&PARTS_ONE),
+            ..rule
+        };
+        let hit_missing = RuleHit {
+            start: 0,
+            end: 2,
+            groups: vec![Some((0, 2)), None],
+        };
+        let mut emitted = Vec::new();
+        emit_rule_parts(&rule, &hit_missing, &mut |class, start, end| {
+            emitted.push((class, start, end));
+        });
+        assert_eq!(emitted, vec![("inner", 0, 2)]);
+
+        let hit_equal = RuleHit {
+            start: 0,
+            end: 2,
+            groups: vec![Some((0, 2)), Some((0, 2))],
+        };
+        let mut emitted = Vec::new();
+        emit_rule_parts(&rule, &hit_equal, &mut |class, start, end| {
+            emitted.push((class, start, end));
+        });
+        assert_eq!(emitted, vec![("string", 0, 2), ("inner", 2, 2)],);
+
+        let hit_after = RuleHit {
+            start: 0,
+            end: 2,
+            groups: vec![Some((0, 2)), Some((1, 2))],
+        };
+        let mut emitted = Vec::new();
+        emit_rule_parts(&rule, &hit_after, &mut |class, start, end| {
+            emitted.push((class, start, end));
+        });
+        assert_eq!(
+            emitted,
+            vec![("inner", 0, 1), ("string", 1, 2), ("inner", 2, 2)],
+        );
+
+        let rule_unmatched = HlRule {
+            parts: Some(&PARTS_TWO),
+            ..rule
+        };
+        let mut emitted = Vec::new();
+        emit_rule_parts(&rule_unmatched, &hit_after, &mut |class, start, end| {
+            emitted.push((class, start, end));
+        });
+        assert_eq!(emitted, vec![("inner", 2, 2)]);
+
+        let compiled = CompiledLang {
+            states: HashMap::new(),
+            ends: HashMap::new(),
+            keywords: HashMap::new(),
+            def_class: "code",
+            kwmap: HashMap::new(),
+            disabled: Vec::new(),
+            tabsize: 4,
+        };
+        let keywordless = HlRule {
+            keywords: None,
+            ..rule_unmatched
+        };
+        assert_eq!(
+            resolve_keyword_class(&compiled, &keywordless, "x", &[]),
+            "inner",
+        );
+    }
+
+    #[test]
+    fn find_rule_rejects_matches_inside_multibyte_character_boundaries() {
+        let rule = HlRule {
+            pattern: "(.)",
+            groups: 1,
+            custom: HlCustom::None,
+            target: -1,
+            remember: false,
+            delim: "",
+            inner: "code",
+            parts: None,
+            keywords: None,
+        };
+        let state = CompiledState {
+            regex: Some(compile_pattern("(.)")),
+        };
+        assert!(find_rule(&[rule], &state, "é", 0).is_none());
+    }
+
+    #[test]
+    fn synthetic_tokenizer_tables_cover_missing_state_and_zero_width_matches() {
+        static CONSUMED_RULES: [HlRule; 1] = [HlRule {
+            pattern: "((a))",
+            groups: 2,
+            custom: HlCustom::None,
+            target: 0,
+            remember: false,
+            delim: "delim",
+            inner: "inner",
+            parts: None,
+            keywords: None,
+        }];
+        static CONSUMED_STATES: [(i32, &[HlRule]); 1] = [(-1, &CONSUMED_RULES)];
+        static CONSUMED_LANG: HlLang = HlLang {
+            def_class: "code",
+            kwmap: &[],
+            disabled: &[],
+            ends: &[],
+            states: &CONSUMED_STATES,
+        };
+        static EMPTY_RULES: [HlRule; 1] = [HlRule {
+            pattern: "()",
+            groups: 1,
+            custom: HlCustom::None,
+            target: -1,
+            remember: false,
+            delim: "",
+            inner: "zero",
+            parts: None,
+            keywords: None,
+        }];
+        static EMPTY_STATES: [(i32, &[HlRule]); 1] = [(-1, &EMPTY_RULES)];
+        static EMPTY_LANG: HlLang = HlLang {
+            def_class: "zero",
+            kwmap: &[],
+            disabled: &[],
+            ends: &[],
+            states: &EMPTY_STATES,
+        };
+
+        let mut states = HashMap::new();
+        states.insert(
+            -1,
+            CompiledState {
+                regex: Some(compile_pattern("(?:((a)))")),
+            },
+        );
+        let compiled = CompiledLang {
+            states,
+            ends: HashMap::new(),
+            keywords: HashMap::new(),
+            def_class: "code",
+            kwmap: HashMap::new(),
+            disabled: Vec::new(),
+            tabsize: 4,
+        };
+        let tokens = tokenize(&compiled, &CONSUMED_LANG, "ab");
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|token| (token.class, token.start, token.end))
+                .collect::<Vec<_>>(),
+            vec![("delim", 0, 1), ("inner", 1, 2)],
+        );
+
+        let mut states = HashMap::new();
+        states.insert(
+            -1,
+            CompiledState {
+                regex: Some(compile_pattern("(?:())")),
+            },
+        );
+        let compiled = CompiledLang {
+            states,
+            ends: HashMap::new(),
+            keywords: HashMap::new(),
+            def_class: "zero",
+            kwmap: HashMap::new(),
+            disabled: Vec::new(),
+            tabsize: 4,
+        };
+        let tokens = tokenize(&compiled, &EMPTY_LANG, "a");
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|token| (token.class, token.start, token.end))
+                .collect::<Vec<_>>(),
+            vec![("zero", 0, 1)],
+        );
+    }
 }

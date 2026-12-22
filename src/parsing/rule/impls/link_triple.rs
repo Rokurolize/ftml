@@ -1601,3 +1601,129 @@ fn test_transliterate_triple_target() {
     test!("pa\u{ad}ge", "pa ge");
     test!("pa\u{2060}ge", "pa ge");
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn slug_and_colon_helpers_cover_edge_branches() {
+        assert_eq!(collapse_underscore_colon_runs(":__:x"), ":_x");
+        assert_eq!(collapse_underscore_colon_runs("_:x"), "_x");
+        assert_eq!(normalize_triple_slug_multi("..."), "");
+        assert_eq!(slug_trailing_trim(":_"), ":_");
+        assert_eq!(slug_trailing_trim(":_!:_"), ":_!");
+        assert_eq!(slug_collapse_start("::abc"), "::abc");
+        assert_eq!(slug_collapse_start("_abc"), "_abc");
+        assert_eq!(collapse_colon_runs("a:b"), "a:b");
+        assert_eq!(collapse_colon_runs("a:::b::c"), "a:b:c");
+    }
+
+    #[test]
+    fn native_label_raw_scan_covers_invalid_comments_and_known_raws() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "[!--";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::LeftComment, source, 0..4),
+            token(Token::InputEnd, "", 4..4),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!native_label_raw_forbids_link(&parser).unwrap());
+
+        let source = "@<@<";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::LeftRaw, &source[0..2], 0..2),
+            token(Token::LeftRaw, &source[2..4], 2..4),
+            token(Token::InputEnd, "", 4..4),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!native_label_raw_forbids_link(&parser).unwrap());
+
+        let source = "@<\u{1f}>@";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::LeftRaw, &source[0..2], 0..2),
+            token(Token::DiscardedControl, &source[2..3], 2..3),
+            token(Token::RightRaw, &source[3..5], 3..5),
+            token(Token::InputEnd, "", 5..5),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!native_label_raw_forbids_link(&parser).unwrap());
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert!(collect_wikidot_separate_label(&mut parser, 0).is_err());
+    }
+
+    #[test]
+    fn separate_label_comment_and_iftags_paths() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "label[!--c--]]]",
+            "label[!--c--]]]]",
+            "label[[iftags +x]]body[[/iftags]] ]]]",
+            "label[[iftags +x]]body[[/iftags]]]]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            parser.step().unwrap();
+            let result = collect_wikidot_separate_label(&mut parser, 0);
+            let _ = result;
+        }
+    }
+
+    #[test]
+    fn parse_link_location_covers_empty_host_and_mailto_page_fallback() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let authored = AuthoredUrlFlags {
+            is_url: true,
+            is_freelink: true,
+        };
+        assert!(
+            parse_link_location(
+                &parser,
+                Cow::Borrowed("gopher://["),
+                false,
+                false,
+                authored,
+            )
+            .is_none()
+        );
+        let plain = AuthoredUrlFlags {
+            is_url: false,
+            is_freelink: false,
+        };
+        assert!(matches!(
+            parse_link_location(
+                &parser,
+                Cow::Borrowed("mailto:foo"),
+                false,
+                false,
+                plain,
+            ),
+            Some((LinkLocation::Page(_), LinkType::Page))
+        ));
+    }
+}

@@ -186,3 +186,55 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_equation_ref_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn freelink_head_value_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[eref x]]",
+            "[[eref [[[x]]] ]]",
+            "[[eref [[x]] ]]",
+            "[[eref [[x]]]]",
+            "[[eref",
+            "[[eref [[x]] [[",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            loop {
+                let mut probe = parser.clone();
+                let _ = wikidot_freelink_head_value(&mut probe);
+                if parser.step().is_err() {
+                    break;
+                }
+            }
+        }
+        let shape = crate::tokenize("x]]");
+        let tokenization = shape.with_tokens(vec![
+            crate::parsing::ExtractedToken {
+                token: Token::Other,
+                slice: "x",
+                span: 0..1,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::LeftLink,
+                slice: "[[[",
+                span: 1..4,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 4..6,
+            },
+        ]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(wikidot_freelink_head_value(&mut parser).is_none());
+    }
+}

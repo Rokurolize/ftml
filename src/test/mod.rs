@@ -29,3 +29,55 @@ mod large;
 pub(crate) mod logging;
 mod settings;
 mod table_edges;
+
+pub(crate) fn element_container<'a, 't>(
+    element: &'a crate::tree::Element<'t>,
+) -> Option<&'a crate::tree::Container<'t>> {
+    match element {
+        crate::tree::Element::Container(container) => Some(container),
+        _ => None,
+    }
+}
+
+pub(crate) fn element_container_mut<'a, 't>(
+    element: &'a mut crate::tree::Element<'t>,
+) -> Option<&'a mut crate::tree::Container<'t>> {
+    match element {
+        crate::tree::Element::Container(container) => Some(container),
+        _ => None,
+    }
+}
+
+pub(crate) fn take_container<'t>(
+    element: crate::tree::Element<'t>,
+) -> Option<crate::tree::Container<'t>> {
+    match element {
+        crate::tree::Element::Container(container) => Some(container),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod helper_coverage_tests {
+    use super::*;
+    use crate::tree::{Container, ContainerType};
+
+    #[test]
+    fn take_container_returns_some_and_none() {
+        let container =
+            Container::new(ContainerType::Paragraph, Vec::new(), Default::default());
+        assert!(take_container(crate::tree::Element::Container(container)).is_some());
+        assert!(take_container(crate::tree::Element::LineBreak).is_none());
+        let mut container =
+            Container::new(ContainerType::Paragraph, Vec::new(), Default::default());
+        assert!(
+            element_container_mut(&mut crate::tree::Element::Container(
+                container.clone()
+            ))
+            .is_some()
+        );
+        let mut line = crate::tree::Element::LineBreak;
+        assert!(element_container_mut(&mut line).is_none());
+        let _ = &mut container;
+    }
+}

@@ -245,3 +245,131 @@ pub(super) fn lower_foster<'t>(
 ) {
     lower_cell_like_inner(elements, valid, ordinal, active, bib, true);
 }
+
+#[cfg(test)]
+mod targeted_foster_tests {
+    use super::*;
+
+    fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: crate::tree::ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements,
+        }
+    }
+
+    fn format_element(
+        ctype: ContainerType,
+        attributes: AttributeMap<'static>,
+        children: Vec<Element<'static>>,
+    ) -> Element<'static> {
+        Element::Container(Container::new(ctype, children, attributes))
+    }
+
+    #[test]
+    fn foster_poisoned_list_stamps_each_span_tail_marker() {
+        for marker in [
+            WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER,
+            WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER,
+            WIKIDOT_SPAN_LIST_CLOSE_TAIL_FOLD_MARKER,
+        ] {
+            let mut attributes = AttributeMap::new();
+            attributes.insert(marker, Cow::Borrowed(""));
+            let mut element = format_element(
+                ContainerType::Italics,
+                attributes,
+                vec![list(vec![item(vec![Element::HorizontalRule])])],
+            );
+            let output = foster_sole_explicit_list(&mut element)
+                .expect("poisoned foster candidate was not rewritten");
+            assert_eq!(output.len(), 3);
+            let attributes = test_list_attributes(&output[1]).unwrap();
+            assert!(attributes.get().contains_key(marker));
+        }
+    }
+
+    #[test]
+    fn foster_unpoisoned_list_stamps_lead_and_blank_span_tails() {
+        let mut lead_attributes = AttributeMap::new();
+        lead_attributes
+            .insert(WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER, Cow::Borrowed(""));
+        let mut lead = format_element(
+            ContainerType::Italics,
+            lead_attributes,
+            vec![list(vec![item(vec![Element::Text(cow!("body"))])])],
+        );
+        let lead_output = foster_sole_explicit_list(&mut lead)
+            .expect("lead-tail foster candidate was not rewritten");
+        let attributes = test_list_attributes(&lead_output[0]).unwrap();
+        assert!(
+            attributes
+                .get()
+                .contains_key(WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER)
+        );
+
+        let mut blank_attributes = AttributeMap::new();
+        blank_attributes
+            .insert(WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER, Cow::Borrowed(""));
+        let mut blank = format_element(
+            ContainerType::Italics,
+            blank_attributes,
+            vec![list(vec![item(vec![Element::Text(cow!("body"))])])],
+        );
+        let blank_output = foster_sole_explicit_list(&mut blank)
+            .expect("blank-tail foster candidate was not rewritten");
+        let attributes = test_list_attributes(&blank_output[0]).unwrap();
+        assert!(
+            attributes
+                .get()
+                .contains_key(WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER)
+        );
+    }
+
+    #[test]
+    fn foster_stopped_and_understrike_fold_lists_stamp_markers() {
+        let mut stopped_attributes = AttributeMap::new();
+        stopped_attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
+        let mut stopped = format_element(
+            ContainerType::Italics,
+            stopped_attributes,
+            vec![list(vec![item(vec![Element::Text(cow!("body"))])])],
+        );
+        let stopped_output = foster_sole_explicit_list(&mut stopped)
+            .expect("stopped foster candidate was not rewritten");
+        let attributes = test_list_attributes(&stopped_output[0]).unwrap();
+        assert!(
+            attributes
+                .get()
+                .contains_key(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER)
+        );
+
+        let mut fold_attributes = AttributeMap::new();
+        fold_attributes.insert(
+            WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_FOLD_MARKER,
+            Cow::Borrowed(""),
+        );
+        let mut fold = format_element(
+            ContainerType::Underline,
+            fold_attributes,
+            vec![list(vec![item(vec![Element::Text(cow!("body"))])])],
+        );
+        let fold_output = foster_sole_explicit_list(&mut fold)
+            .expect("understrike fold foster candidate was not rewritten");
+        let attributes = test_list_attributes(&fold_output[0]).unwrap();
+        assert!(
+            attributes
+                .get()
+                .contains_key(WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_FOLD_MARKER)
+        );
+    }
+}

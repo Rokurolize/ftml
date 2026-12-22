@@ -1316,3 +1316,242 @@ mod targeted_format_scope_tests {
         assert!(subtree_has_color(&[Element::Container(nested)]));
     }
 }
+
+#[cfg(test)]
+mod targeted_format_scope_branch_tests {
+    use super::*;
+    use crate::tree::{
+        CodeBlock, ContainerType, Element, InlineFormatKind, ListItem, ListType,
+    };
+
+    fn list(items: Vec<ListItem<'static>>, explicit: bool) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: explicit,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
+    fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            elements,
+            attributes: AttributeMap::new(),
+        }
+    }
+
+    fn code() -> Element<'static> {
+        Element::Code(Box::new(CodeBlock {
+            contents: cow!("code"),
+            language: None,
+            name: None,
+            show_lines: None,
+            show_link: None,
+            wikidot_block_open_elements: Vec::new(),
+            wikidot_label_spans: Vec::new(),
+            wikidot_code_format_wrappers: Vec::new(),
+        }))
+    }
+
+    #[test]
+    fn segment_format_run_drains_blank_gap_breaks_after_list() {
+        let mut first_list = list(vec![item(vec![text!("one")])], true);
+        let attributes = test_list_attributes_mut(&mut first_list).unwrap();
+        attributes.insert(WIKIDOT_LIST_POST_BLANK_GAP_MARKER, Cow::Borrowed(""));
+        let elements = vec![
+            first_list,
+            Element::LineBreak,
+            Element::LineBreak,
+            text!("tail"),
+            list(vec![item(vec![text!("two")])], true),
+        ];
+        let mut formed = false;
+        let output =
+            segment_format_run(elements, ContainerType::Bold, &mut formed, false);
+        assert!(formed);
+        assert_eq!(output.len(), 3);
+
+        let mut last_list = list(vec![item(vec![text!("one")])], true);
+        let attributes = test_list_attributes_mut(&mut last_list).unwrap();
+        attributes.insert(WIKIDOT_LIST_POST_BLANK_GAP_MARKER, Cow::Borrowed(""));
+        let mut formed = false;
+        let output = segment_format_run(
+            vec![
+                last_list,
+                Element::LineBreak,
+                Element::LineBreak,
+                text!("tail"),
+            ],
+            ContainerType::Bold,
+            &mut formed,
+            false,
+        );
+        assert!(formed);
+        assert_eq!(output.len(), 2);
+    }
+
+    #[test]
+    fn segment_format_run_handles_code_without_format_kind() {
+        let mut formed = false;
+        let output = segment_format_run(
+            vec![text!("before"), code()],
+            ContainerType::Paragraph,
+            &mut formed,
+            false,
+        );
+        assert_eq!(output.len(), 2);
+        assert!(formed);
+    }
+
+    #[test]
+    fn segment_format_list_items_skips_non_matching_children() {
+        let mut outer = list(
+            vec![item(vec![list(vec![item(vec![text!("nested")])], true)])],
+            true,
+        );
+        let mut formed = false;
+        segment_format_list_items(
+            &mut outer,
+            ContainerType::Bold,
+            &mut formed,
+            false,
+            true,
+        );
+        assert!(formed);
+    }
+
+    #[test]
+    fn segment_color_run_strips_leading_breaks_before_second_list() {
+        let mut elements = vec![
+            list(vec![item(vec![text!("one")])], true),
+            Element::LineBreak,
+            list(vec![item(vec![text!("two")])], true),
+        ];
+        let output =
+            segment_color_run(std::mem::take(&mut elements), &cow!("red"), false);
+        assert_eq!(output.len(), 2);
+    }
+
+    #[test]
+    fn color_close_inside_list_ignores_plain_children() {
+        let list = list(vec![item(vec![text!("plain")])], true);
+        assert!(!color_close_inside_list(&list));
+    }
+
+    #[test]
+    fn format_explicit_list_segments_returns_none_for_non_crossing_color() {
+        let mut color = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![text!("plain")],
+            attributes: AttributeMap::new(),
+        };
+        assert!(format_explicit_list_segments(&mut color).is_none());
+    }
+
+    #[test]
+    fn format_explicit_list_segments_segments_stopped_color_lists() {
+        let mut attributes = AttributeMap::new();
+        attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
+        let mut color = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![
+                list(vec![item(vec![text!("one")])], true),
+                text!("middle"),
+                list(vec![item(vec![text!("two")])], true),
+            ],
+            attributes,
+        };
+        let output = format_explicit_list_segments(&mut color)
+            .expect("stopped color crossing a list was not segmented");
+        assert_eq!(output.len(), 3);
+        assert_eq!(output[1], text!("middle"));
+    }
+
+    #[test]
+    fn format_explicit_list_segments_stamps_stopped_color_understrike_lead_tail() {
+        let mut attributes = AttributeMap::new();
+        attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
+        attributes.insert(
+            WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_LEAD_MARKER,
+            Cow::Borrowed(""),
+        );
+        let mut color = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![list(vec![item(vec![text!("one")])], true)],
+            attributes,
+        };
+        let output = format_explicit_list_segments(&mut color)
+            .expect("stopped color did not segment");
+        assert_eq!(output.len(), 1);
+        let attributes = test_list_attributes(&output[0]).unwrap();
+        assert!(
+            attributes
+                .get()
+                .contains_key(WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_LEAD_MARKER)
+        );
+    }
+
+    #[test]
+    fn format_explicit_list_segments_flattens_anchor_straddling_lists_with_tail_markers()
+    {
+        for marker in [
+            WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER,
+            WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER,
+            WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER,
+            WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER,
+            WIKIDOT_SPAN_LIST_CLOSE_TAIL_FOLD_MARKER,
+        ] {
+            let mut attributes = AttributeMap::new();
+            attributes.insert(marker, Cow::Borrowed(""));
+            let mut container = Element::Container(Container::new(
+                ContainerType::Bold,
+                vec![
+                    Element::Partial(PartialElement::InlineAnchorOpen(
+                        AttributeMap::new(),
+                        None,
+                    )),
+                    list(vec![item(vec![text!("item")])], true),
+                    Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]"))),
+                ],
+                attributes,
+            ));
+            let output = format_explicit_list_segments(&mut container)
+                .expect("anchor-straddling container was not flattened");
+            assert!(matches!(
+                output.first(),
+                Some(Element::Partial(PartialElement::InlineFormatOpen(
+                    InlineFormatKind::Bold
+                )))
+            ));
+            assert!(matches!(
+                output.last(),
+                Some(Element::Partial(PartialElement::InlineFormatClose(
+                    InlineFormatKind::Bold
+                )))
+            ));
+            assert!(output.iter().any(|element| matches!(
+                element,
+                Element::List { attributes, .. } if attributes.get().contains_key(marker)
+            )));
+        }
+    }
+
+    #[test]
+    fn format_explicit_list_segments_literalises_unformed_list_container() {
+        let mut container = Element::Container(Container::new(
+            ContainerType::Bold,
+            vec![list(vec![item(vec![Element::LineBreak])], true)],
+            AttributeMap::new(),
+        ));
+        let output = format_explicit_list_segments(&mut container)
+            .expect("unformed list container was not literalised");
+        assert_eq!(output.len(), 3);
+        assert_eq!(output[0], text!("**"));
+        assert_eq!(output[2], text!("**"));
+    }
+}

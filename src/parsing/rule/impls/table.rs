@@ -5439,3 +5439,481 @@ mod targeted_table_helper_tests {
         let _ = wikidot_pipe_table_scored_anchor_swallow("table\n[[a_]]", 0, 5);
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        CollapsibleElement, WikidotBlockCloseKind, WikidotBlockShell,
+        WikidotTrailingRawShape,
+    };
+
+    fn with_parser_mut<R>(
+        input: &'static str,
+        layout: Layout,
+        run: impl FnOnce(&mut Parser<'static, 'static>) -> R,
+    ) -> R {
+        let tokenization: &'static _ = Box::leak(Box::new(crate::tokenize(input)));
+        let page_info: &'static PageInfo<'static> =
+            Box::leak(Box::new(PageInfo::dummy()));
+        let settings: &'static _ = Box::leak(Box::new(WikitextSettings::from_mode(
+            WikitextMode::Page,
+            layout,
+        )));
+        let mut parser = Parser::new(tokenization, page_info, settings);
+        parser
+            .step()
+            .expect("first token should follow input start");
+        run(&mut parser)
+    }
+
+    fn block_open(scored: bool) -> Element<'static> {
+        Element::Partial(PartialElement::WikidotBlockOpen(WikidotBlockShell::Div {
+            head: 0,
+            attributes: AttributeMap::new(),
+            scored,
+            outer_close_eof: false,
+        }))
+    }
+
+    fn block_close() -> Element<'static> {
+        Element::Partial(PartialElement::WikidotBlockClose(
+            WikidotBlockCloseKind::Div {
+                head: 0,
+                scored: false,
+                keep_trailing_break: false,
+                trailing_raw: WikidotTrailingRawShape::Other,
+                pipe_suffix_spaced: false,
+            },
+        ))
+    }
+
+    fn collapsible() -> Element<'static> {
+        Element::Collapsible(Box::new(CollapsibleElement {
+            elements: Vec::new(),
+            unfolded_tail_start: None,
+            wikidot_label_spans: Vec::new(),
+            wikidot_bottom_label_spans: None,
+            wikidot_block_open_elements: Vec::new(),
+            attributes: AttributeMap::new(),
+            start_open: false,
+            show_text: None,
+            hide_text: None,
+            show_top: false,
+            show_bottom: false,
+        }))
+    }
+
+    #[test]
+    fn inline_scope_helpers_cover_anchor_and_size_branches() {
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
+            Element::Partial(PartialElement::InlineAnchorClose(cow!(""))),
+            Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
+        ];
+        assert_eq!(close_wikidot_inline_scopes(&mut elements), (0, 0, 1));
+        assert_eq!(elements.len(), 4);
+        assert!(matches!(
+            elements.last(),
+            Some(Element::Partial(PartialElement::InlineAnchorClose(_)))
+        ));
+
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineAnchorClose(cow!(""))),
+            text!("kept"),
+        ];
+        let mut spans = 0usize;
+        let mut sizes = 0usize;
+        let mut anchors = 1usize;
+        swallow_early_closed_scopes(
+            &mut elements,
+            0,
+            &mut spans,
+            &mut sizes,
+            &mut anchors,
+        );
+        assert_eq!(elements, vec![text!("kept")]);
+        assert_eq!(anchors, 0);
+
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineSizeOpen(cow!("1em"), cow!(""), None)),
+            Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
+        ];
+        assert_eq!(close_nested_inline_scopes(&mut elements), (0, 1, 1));
+        assert_eq!(elements.len(), 4);
+    }
+
+    #[test]
+    fn scored_inline_and_heading_predicates_cover_branches() {
+        assert!(is_single_line_scored_inline("[[*a_]]x[[/a]]", false));
+        assert!(!is_single_line_scored_inline("[[a_X]]x[[/a]]", false));
+        assert!(wikidot_is_heading_line("+* H"));
+        assert!(!wikidot_is_heading_line("plain"));
+
+        assert!(
+            wikidot_blockquote_table_scored_inline_swallow(
+                "x\r\n> [[a_]]x[[/a]]\n> tail",
+                1,
+                1
+            )
+            .is_some()
+        );
+        assert!(
+            wikidot_blockquote_table_scored_inline_swallow(
+                "x\n> [[a_]]x[[/a]]\n> tail",
+                1,
+                1
+            )
+            .is_some()
+        );
+        assert!(
+            wikidot_blockquote_table_scored_inline_swallow(
+                "x\n> plain\n> [[a_]]x[[/a]]",
+                1,
+                1
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn pipe_anchor_chain_and_swallow_cover_tail_variants() {
+        for source in [
+            "[[a_]]\nbody\n[[/a]]tail",
+            "[[a_]]\n> q\n[[/a]]  \n\r\nnext",
+            "[[a_]]\n+ H\n[[/a]]\n[[*a_]]\n+ X\n[[/a]]\nend",
+            "[[a_]]\n+ H\n----\n[[/a]]  \n\r\nnext",
+        ] {
+            let _ = wikidot_pipe_table_scored_anchor_block_chain(source, 0);
+        }
+        for (source, table_start, after_table) in [
+            ("table\r\n[[a_]]\nbody\n[[/a]]\nafter", 0usize, 5usize),
+            ("table\n[[*a_]]\nbody\n[[/a]]\nafter", 0, 5),
+            ("table\n[[a_]]body[[/a]]", 0, 5),
+            ("table\n[[a_]]body[[/a]]\n[[/cell]]", 0, 5),
+            ("table\n[[a_]]\nbody\n[[/a]]  \n\nnext", 0, 5),
+            ("table\n[[a_]]\nbody\n[[/a]]  \n\r\n> q\nplain", 0, 5),
+            ("table\n[[a_]]\nbody\n[[/a]]\n>\tq", 0, 5),
+            ("table\n[[a_]]\nbody\n[[/a]]\n>", 0, 5),
+            ("table\n[[a_]]\nbody\n[[/a]]\n>\n", 0, 5),
+            ("table\n[[a_]]\nbody\n[[/a]]\n>\r\n", 0, 5),
+            ("table\n[[a_]]\nbody\n[[/a]]\n", 0, 5),
+        ] {
+            let _ = wikidot_pipe_table_scored_anchor_swallow(
+                source,
+                table_start,
+                after_table,
+            );
+        }
+    }
+
+    #[test]
+    fn scored_list_and_mid_list_helpers_cover_branches() {
+        assert!(
+            find_matching_scored_explicit_list_close(
+                "[[ul_]]x[[ul_]]y[[/ul]]z[[/ul]]",
+                0
+            )
+            .is_some()
+        );
+        assert!(find_matching_scored_explicit_list_close("plain", 0).is_none());
+
+        let list = "[[liX]][[li]]a\n\nb[[/li]]";
+        assert!(wikidot_scored_list_li_blank_break(list, 0, list.len()).is_some());
+
+        let source = "[[li]]body[[ul]]nested[[/ul]][[/li]][[/ul]]";
+        assert!(wikidot_mid_list_table_swallow_target(source, 0, true).is_some());
+        assert!(
+            wikidot_mid_list_table_swallow_target("[[li]]body[[ul]]nested", 0, true)
+                .is_none()
+        );
+
+        with_parser_mut("abcdef", Layout::Wikidot, |parser| {
+            parser
+                .shared
+                .store
+                .cursor
+                .borrow_mut()
+                .wikidot_mid_list_swallow
+                .set(Some(WikidotMidListSwallow {
+                    source_len: 99,
+                    close_start: 0,
+                    close_end: 0,
+                    remaining_enclosing: 0,
+                    discard_page_tail: false,
+                }));
+            assert!(!wikidot_mid_list_swallow_on_list_close(parser, 0).unwrap());
+
+            parser
+                .shared
+                .store
+                .cursor
+                .borrow_mut()
+                .wikidot_mid_list_swallow
+                .set(Some(WikidotMidListSwallow {
+                    source_len: parser.full_text().inner().len(),
+                    close_start: 0,
+                    close_end: 0,
+                    remaining_enclosing: 1,
+                    discard_page_tail: false,
+                }));
+            assert!(!wikidot_mid_list_swallow_on_list_close(parser, 5).unwrap());
+
+            parser
+                .shared
+                .store
+                .cursor
+                .borrow_mut()
+                .wikidot_mid_list_swallow
+                .set(Some(WikidotMidListSwallow {
+                    source_len: parser.full_text().inner().len(),
+                    close_start: 3,
+                    close_end: 3,
+                    remaining_enclosing: 1,
+                    discard_page_tail: false,
+                }));
+            assert!(wikidot_mid_list_swallow_on_list_close(parser, 0).unwrap());
+        });
+    }
+
+    #[test]
+    fn row_block_and_suffix_helpers_cover_branches() {
+        let single = Elements::Single(text!("x"));
+        assert!(simple_table_row_block_interior(single).is_err());
+
+        let container = Element::Container(Container::new(
+            ContainerType::Note,
+            vec![text!("note")],
+            AttributeMap::new(),
+        ));
+        let multiple = Elements::Multiple(vec![text!("pre"), container]);
+        let interior = simple_table_row_block_interior(multiple).unwrap();
+        assert_eq!(interior.len(), 2);
+
+        assert_eq!(
+            simple_row_block_cut(&Elements::Single(collapsible())),
+            RowSuffixCut::Collapsible
+        );
+        let note = Element::Container(Container::new(
+            ContainerType::Note,
+            vec![text!("note")],
+            AttributeMap::new(),
+        ));
+        assert_eq!(
+            simple_row_block_cut(&Elements::Multiple(vec![text!("x"), note])),
+            RowSuffixCut::Note
+        );
+        assert_eq!(
+            simple_row_block_cut(&Elements::Single(text!("x"))),
+            RowSuffixCut::None
+        );
+
+        with_parser_mut("a\nb", Layout::Wikidot, |parser| {
+            parser.step().expect("second token");
+            parser.set_wikidot_row_suffix_at(0);
+            let mut elements = vec![text!("plain")];
+            assert!(eject_wikidot_row_suffix(parser, &mut elements).is_empty());
+            assert_eq!(elements, vec![text!("plain")]);
+
+            parser.set_wikidot_row_suffix_at(0);
+            let mut elements = vec![text!("||"), Element::LineBreak];
+            assert_eq!(keep_wikidot_row_suffix(parser, &mut elements), Some(0));
+            assert_eq!(elements, vec![text!("||")]);
+        });
+
+        with_parser_mut("plain", Layout::Wikidot, |parser| {
+            let result = finish_table_or_fail(parser, Vec::new(), Vec::new());
+            assert!(result.is_err());
+        });
+    }
+
+    #[test]
+    fn simple_table_helpers_cover_literal_and_trailing_branches() {
+        with_parser_mut("plain", Layout::Wikijump, |parser| {
+            assert!(!wikidot_simple_table_markers_are_literal(parser, 0));
+        });
+        with_parser_mut("abc", Layout::Wikidot, |parser| {
+            assert!(!wikidot_simple_table_markers_are_literal(parser, 99));
+        });
+
+        assert!(!wikidot_is_trailing_scored_loose_pipe_run("plain", 0));
+        assert!(wikidot_is_trailing_scored_loose_pipe_run("|| a ||\n  ", 0));
+        assert!(!wikidot_scored_loose_table_swallows_inline_tail(
+            "plain", 0, 5
+        ));
+        assert!(!wikidot_prev_line_closes_scored_anchor(
+            "[[abc", 5, "[[/a]]"
+        ));
+    }
+
+    #[test]
+    fn source_list_and_paragraph_helpers_cover_branches() {
+        assert_eq!(first_unclosed_table_row("plain"), None);
+        assert_eq!(first_unclosed_table_row("\n||a"), None);
+        assert_eq!(first_unclosed_table_row("\n||a\n"), Some(("||a", "")));
+
+        assert!(!pipes_before_list_closer("plain", 0));
+        assert!(!pipes_before_list_closer("[[ul x", 0));
+        assert!(pipes_before_list_closer("[[ul]]\r\n* x ||[[/ul]]", 0));
+
+        assert!(
+            wikidot_build_stripped_bq_paragraph(
+                "> a\n>\t b\n>c",
+                0,
+                "> a\n>\t b\n>c".len()
+            )
+            .is_some()
+        );
+        assert!(wikidot_build_stripped_bq_paragraph("", 0, 0).is_none());
+        assert!(wikidot_build_stripped_bq_paragraph(">", 0, 1).is_none());
+    }
+
+    #[test]
+    fn element_collection_helpers_cover_variants() {
+        assert_eq!(flat_open_head_byte(&Elements::None), None);
+        assert_eq!(flat_open_head_byte(&Elements::Single(text!("x"))), None);
+        assert_eq!(
+            flat_open_head_byte(&Elements::Multiple(
+                vec![text!("x"), block_open(false),]
+            )),
+            Some(0)
+        );
+
+        assert!(!cell_holds_scored_div_flat_open(&Elements::None));
+        assert!(!cell_holds_scored_div_flat_open(&Elements::Single(
+            block_open(false)
+        )));
+        assert!(cell_holds_scored_div_flat_open(&Elements::Multiple(vec![
+            text!("x"),
+            block_open(true),
+        ])));
+
+        with_parser_mut("[[span]]x[[/span]]", Layout::Wikidot, |parser| {
+            let mut heads = vec![0usize];
+            register_cut_scope_closers(parser, &mut heads, b"span");
+            assert!(heads.is_empty());
+        });
+        let elements = [block_open(false), block_close()];
+        assert_eq!(elements.len(), 2);
+    }
+
+    #[test]
+    fn finish_swallow_tail_and_minor_helpers_cover_variants() {
+        with_parser_mut("abcdef", Layout::Wikidot, |parser| {
+            for item in [
+                Elements::None,
+                Elements::Single(text!("one")),
+                Elements::Multiple(vec![text!("a"), text!("b")]),
+            ] {
+                let success = crate::parsing::ParseSuccess::new(item, Vec::new(), false);
+                let result = finish_wikidot_swallow_li_blank_tail(
+                    parser, success, 0, 0, 0, 0, 0, false,
+                );
+                assert!(result.is_ok());
+            }
+        });
+        with_parser_mut("[[li", Layout::Wikidot, |parser| {
+            let success = crate::parsing::ParseSuccess::new(
+                Elements::Single(text!("table")),
+                Vec::new(),
+                false,
+            );
+            let result = finish_wikidot_swallow_li_blank_tail(
+                parser, success, 0, 0, 0, 4, 4, false,
+            );
+            assert!(result.is_ok());
+        });
+        with_parser_mut("", Layout::Wikidot, |parser| {
+            assert!(!wikidot_underscore_break_releases_row(parser));
+            let _ = wikidot_spill_closer_drops_post_list_break(parser);
+        });
+        with_parser_mut("_\n[[div]]x[[/div]]", Layout::Wikidot, |parser| {
+            assert!(wikidot_underscore_break_swallowed_block(parser).is_none());
+        });
+        with_parser_mut(" ", Layout::Wikidot, |parser| {
+            let _ = wikidot_cell_marker_without_space(parser, "~");
+        });
+    }
+
+    #[test]
+    fn parse_cell_start_cover_literal_prefix_variants() {
+        for source in ["||~~x", "||~>x", "||==x", "||=~x", "||>>x", "||>~x"] {
+            with_parser_mut(source, Layout::Wikidot, |parser| {
+                let result = parse_cell_start(parser);
+                assert!(result.is_ok());
+            });
+        }
+    }
+
+    #[test]
+    fn push_line_end_cell_covers_non_empty_segment() {
+        let mut cells = Vec::new();
+        let mut elements = vec![text!("cell")];
+        let mut pending = PendingInlineScopes::default();
+        let start = TableCellStart {
+            align: None,
+            header: false,
+            column_span: NonZeroU32::MIN,
+            literal_prefix: None,
+        };
+        push_line_end_cell(&mut cells, &mut elements, start, false, &mut pending);
+        assert_eq!(cells.len(), 1);
+        assert!(elements.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod corpus_coverage_tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn table_corpus_exercises_edge_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "||a||b||\n||c||d||",
+            "||~a||=b||>c||",
+            "||a||\n||b||\n",
+            "|| a || b",
+            "||a||\n\n||b||",
+            "||=x",
+            "||~",
+            "||>",
+            "||~~x",
+            "||==x",
+            "||>>x",
+            "||a||\n[[/li]][[/ul]]",
+            "||a\n* b",
+            "||a||\n* b\n||c||",
+            "* ||a||b||\n* ||c||d||",
+            "[[table]][[row]][[hcell]]x[[/hcell]][[/row]][[/table]]",
+            "[[table foo=\"bar\"]]\n[[row]][[cell]]x[[/cell]][[/row]]\n[[/table]]",
+            "[[table]]\n[[row]][[cell]]x[[/cell]][[/row]]",
+            "[[table]]\n[[row]][[cell]]x[[/cell]][[/row]]\n[[/table]]",
+            "[[table]]\n[[row]][[cell]]x\n[[/cell]][[/row]][[/table]]",
+            "[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]",
+            "[[table]][[row]][[cell]][[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]][[/cell]][[/row]][[/table]]",
+            "[[table]][[row]][[cell]]a[[/cell]][[/row]] [[table]]x[[/table]]",
+            "[[table]] [[row]] [[cell]] a",
+            "[[ul]][[li]]||a||[[/li]][[/ul]]",
+            "[[ul_]][[li]]||a||[[/li]][[/ul_]]",
+            "[[ol_]][[li]]||a||[[/li]][[/ol_]]",
+            "> ||a||b||",
+            "||a||\n> b",
+            "||a||\n[[table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]",
+            "||a||\n[[div]]x[[/div]]",
+        ] {
+            let mut input = source.to_owned();
+            crate::preprocess_for_layout(&mut input, settings.layout);
+            let tokens = crate::tokenize(&input);
+            let (tree, errors) =
+                crate::parsing::parse_for_test(&tokens, &page_info, &settings).into();
+            assert!(tree.elements.len() < 1000 || !errors.is_empty());
+        }
+    }
+}

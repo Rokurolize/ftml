@@ -1444,3 +1444,436 @@ mod tests {
         assert!(size_and_anchor.matches_close_name("A"));
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::delayed::DelayedElement;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, ParseSuccess, Parser};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{AcceptsPartial, AttributeMap, CodeBlock, ContainerType, ListType};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements,
+        }
+    }
+
+    fn code() -> Element<'static> {
+        Element::Code(Box::new(CodeBlock::default()))
+    }
+
+    fn container(children: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            children,
+            AttributeMap::new(),
+        ))
+    }
+
+    #[test]
+    fn legacy_code_preceded_content_walks_nested_lists() {
+        let content_list = list(vec![item(vec![text!("x"), code()])]);
+        assert!(code_preceded_by_content_in_elements(std::slice::from_ref(
+            &content_list
+        )));
+        let nested = container(vec![content_list.clone()]);
+        assert!(list_items_have_content_before_code(&[nested]));
+
+        let sublist_non_list = ListItem::SubList {
+            element: Box::new(text!("x")),
+        };
+        assert!(!item_has_content_before_code(&sublist_non_list));
+
+        let mut content = false;
+        assert!(scope_has_content_before_code(&[content_list], &mut content));
+
+        let mut content = false;
+        assert!(scope_has_content_before_code(
+            &[container(vec![text!("x"), code()])],
+            &mut content,
+        ));
+    }
+
+    #[test]
+    fn unpadded_open_rejects_plain_whitespace_body() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "** ";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Bold, "**", 0..2),
+            token(Token::Whitespace, " ", 2..3),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert!(assert_unpadded_open(&mut parser, Token::Bold).is_err());
+    }
+
+    #[test]
+    fn seam_helpers_detect_hidden_gates_and_space_text() {
+        let hidden = Element::Delayed(DelayedElement::suppressed(&[]));
+        let elements = [hidden, text!(" ")];
+        assert!(inline_body_padded_through_seams(&elements));
+        assert!(is_space_text(&text!(" ")));
+        assert!(is_space_text(&text!("\t ")));
+        assert!(!is_space_text(&text!("")));
+        assert!(!is_space_text(&text!(" x")));
+        assert!(!is_space_text(&text!("x")));
+    }
+
+    #[test]
+    fn list_gap_definition_line_and_simple_token_helpers() {
+        let empty: Vec<ExtractedToken<'_>> = Vec::new();
+        assert!(!post_list_gap_before(&empty, 0));
+
+        let tokens = [
+            token(Token::LeftBlockEnd, "[[/li]]", 0..7),
+            token(Token::Whitespace, " ", 7..8),
+            token(Token::Identifier, "ul", 8..10),
+            token(Token::Whitespace, " ", 10..11),
+            token(Token::RightBlock, "]]", 11..13),
+            token(Token::Whitespace, " ", 13..14),
+        ];
+        assert!(post_list_gap_before(&tokens, 6));
+
+        let page_info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let page = crate::tokenize("x");
+        let parser = Parser::new(&page, &page_info, &legacy);
+        assert!(!close_on_vanished_definition_line(&parser, 5));
+        let line = crate::tokenize(": :");
+        let parser = Parser::new(&line, &page_info, &legacy);
+        assert!(close_on_vanished_definition_line(&parser, 0));
+
+        assert!(closer_bare_before(
+            &[token(Token::Whitespace, " ", 0..1)],
+            1
+        ));
+        assert!(!paragraph_break_after_list_close(&empty, 0));
+        assert!(!paragraph_break_after_list_close(
+            &[
+                token(Token::LineBreak, "\n", 0..1),
+                token(Token::ParagraphBreak, "\n\n", 1..3),
+            ],
+            1,
+        ));
+        assert!(block_start_at_line_start("   ", 3));
+    }
+
+    #[test]
+    fn control_only_and_format_validation_branches() {
+        let hidden_boundary = Element::Delayed(DelayedElement::typography_boundary());
+        let mut elements =
+            Elements::Single(Element::Container(crate::tree::Container::new(
+                ContainerType::Paragraph,
+                vec![hidden_boundary],
+                AttributeMap::new(),
+            )));
+        retain_control_only_format(&mut elements, true);
+        assert!(matches!(
+            &elements,
+            Elements::Single(Element::Container(container))
+                if container
+                    .attributes()
+                    .get()
+                    .contains_key("data-ftml-retain-control-format")
+        ));
+
+        let page_info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "x";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![token(Token::Other, "", 0..0)]);
+        let parser = Parser::new(&custom, &page_info, &legacy);
+        assert!(!format_body_is_control_only(&parser, 1));
+        let empty = crate::tokenize("");
+        let custom = empty.with_tokens(vec![token(Token::Other, "", 0..0)]);
+        let parser = Parser::new(&custom, &page_info, &legacy);
+        assert!(!format_body_is_control_only(&parser, 0));
+    }
+
+    #[test]
+    fn triple_run_completion_and_segment_close_helpers() {
+        let page_info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "xxxx";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Other, &source[2..3], 2..3),
+            token(Token::Other, &source[3..4], 3..4),
+            token(Token::InputEnd, "", 4..4),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &legacy);
+        let close = TripleRunClose {
+            open_end: 0,
+            run_start: 0,
+            run_end: 4,
+            close_byte: 1,
+        };
+        let mut collected = ParseSuccess::new(
+            Elements::Single(container(vec![text!("a")])),
+            Vec::new(),
+            true,
+        );
+        complete_triple_run_close(&mut parser, &mut collected, close, ',')
+            .expect("triple run completion should succeed");
+        assert!(matches!(
+            collected.item,
+            Elements::Multiple(ref list) if list.len() == 2
+        ));
+
+        let simple = crate::tokenize("x");
+        let parser = Parser::new(&simple, &page_info, &legacy);
+        assert!(triple_run_close(&parser, Token::Subscript, b',').is_none());
+
+        let tokens = [
+            token(Token::LeftBlock, "[[", 0..2),
+            token(Token::Identifier, "iftags", 2..8),
+            token(Token::LeftBlock, "[[", 8..10),
+            token(Token::Identifier, "iftags", 10..16),
+            token(Token::LeftBlockEnd, "[[/", 16..19),
+            token(Token::Identifier, "iftags", 19..25),
+            token(Token::RightBlock, "]]", 25..27),
+            token(Token::LeftBlockEnd, "[[/", 27..30),
+            token(Token::Identifier, "iftags", 30..36),
+            token(Token::RightBlock, "]]", 36..38),
+        ];
+        assert_eq!(segment_close_at(&tokens, 0), Some(10));
+        assert_eq!(segment_close_at(&tokens[..2], 0), None);
+    }
+
+    #[test]
+    fn split_leftover_and_inline_format_cleanup_paths() {
+        assert_eq!(
+            append_split_close_leftover(Elements::None, "x".to_owned()),
+            Elements::Single(text!("x")),
+        );
+        assert_eq!(
+            append_split_close_leftover(Elements::Single(text!("a")), "x".to_owned(),),
+            Elements::Multiple(vec![text!("a"), text!("x")]),
+        );
+        assert_eq!(
+            append_split_close_leftover(
+                Elements::Multiple(vec![text!("a")]),
+                "x".to_owned(),
+            ),
+            Elements::Multiple(vec![text!("a"), text!("x")]),
+        );
+
+        let collected = ParseSuccess::new(Elements::Single(text!("a")), Vec::new(), true);
+        let result = prepend_split_close_leftover(collected, "x");
+        assert_eq!(result.item, Elements::Single(text!("a")));
+
+        let page_info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let mut parser = Parser::new(&tokenization, &page_info, &legacy);
+        let ctx = InlineFinishContext {
+            in_anchor_body: false,
+            inside_note: false,
+            body_has_control: false,
+        };
+        let checks = InlineFormatChecks {
+            flow_block_and_note: false,
+            table: false,
+            keep_empty_footnote_owner: false,
+        };
+        let hidden = Element::Delayed(DelayedElement::suppressed(&[]));
+        let padded = Elements::Single(container(vec![hidden, text!(" ")]));
+        assert!(
+            validate_and_clean_inline_format(&mut parser, padded, ctx, None, checks)
+                .is_err()
+        );
+
+        let trailing = Elements::Single(container(vec![text!(" ")]));
+        let result = validate_and_clean_inline_format(
+            &mut parser,
+            trailing,
+            ctx,
+            Some("x".to_owned()),
+            checks,
+        )
+        .expect("trailing space format should vanish");
+        assert!(matches!(
+            result,
+            PostCollectInlineFormat::Vanished(Elements::Multiple(list)) if list.len() == 2
+        ));
+
+        let kept = Elements::Single(container(vec![text!("a"), text!(" ")]));
+        let result =
+            validate_and_clean_inline_format(&mut parser, kept, ctx, None, checks)
+                .expect("container with content should continue");
+        assert!(matches!(
+            result,
+            PostCollectInlineFormat::Continue(Elements::Multiple(list), None)
+                if list.len() == 2
+        ));
+
+        let empty = Elements::Single(container(Vec::new()));
+        let result = validate_and_clean_inline_format(
+            &mut parser,
+            empty,
+            ctx,
+            Some("x".to_owned()),
+            checks,
+        )
+        .expect("empty format should vanish with leftover");
+        assert!(matches!(
+            result,
+            PostCollectInlineFormat::Vanished(Elements::Single(_))
+        ));
+    }
+
+    #[test]
+    fn inline_body_boundary_and_tail_scan_guards() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "x";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![token(Token::Other, "x", 0..1)]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        parser.set_accepts_partial(AcceptsPartial::ListItem);
+        assert!(!body_crosses_item_boundary(&parser, Token::Bold));
+
+        let open = OpenInlineScopes {
+            span: true,
+            size: false,
+            anchor: false,
+        };
+        assert!(!wikidot_tail_closes_open_inline(&parser, open));
+    }
+}
+
+#[cfg(test)]
+mod targeted_tests_more {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn reachable_close_reports_split_paragraph_and_gap_errors() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let segment_source = "[[iftags +missing]]x[[/iftags]]*";
+        let segment_tokenization = crate::tokenize(segment_source);
+        let all = segment_tokenization.tokens();
+        let segment = all
+            .get(1..all.len().saturating_sub(1))
+            .expect("inner tokens")
+            .to_vec();
+
+        let mut tokens = vec![
+            token(Token::Bold, "**", 0..0),
+            token(Token::ParagraphBreak, "\n\n", 0..0),
+            token(Token::BulletItem, "*", 0..0),
+        ];
+        tokens.extend(segment.clone());
+        let tokenization = segment_tokenization.with_tokens(tokens);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(
+            validate_reachable_close(
+                &parser,
+                Token::Bold,
+                Some(SplitDelimiter::Bold),
+                ReachableCloseMode::Standard,
+                None,
+            )
+            .is_err()
+        );
+
+        let mut tokens = vec![
+            token(Token::Bold, "**", 0..0),
+            token(Token::Whitespace, " ", 0..0),
+            token(Token::LeftBlockEnd, "[[/li]]", 0..0),
+            token(Token::Whitespace, " ", 0..0),
+            token(Token::Identifier, "ul", 0..0),
+            token(Token::Whitespace, " ", 0..0),
+            token(Token::RightBlock, "]]", 0..0),
+            token(Token::Whitespace, " ", 0..0),
+            token(Token::ParagraphBreak, "\n\n", 0..0),
+            token(Token::BulletItem, "*", 0..0),
+        ];
+        tokens.extend(segment);
+        let tokenization = segment_tokenization.with_tokens(tokens);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(
+            validate_reachable_close(
+                &parser,
+                Token::Bold,
+                Some(SplitDelimiter::Bold),
+                ReachableCloseMode::Standard,
+                None,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn reachable_close_skips_triple_run_tokens_before_close_byte() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "xxxx";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Subscript, ",,", 0..0),
+            token(Token::Subscript, ",,", 2..3),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        let triple = TripleRunClose {
+            open_end: 1,
+            run_start: 0,
+            run_end: 10,
+            close_byte: 5,
+        };
+        assert!(
+            validate_reachable_close(
+                &parser,
+                Token::Subscript,
+                None,
+                ReachableCloseMode::Standard,
+                Some(triple),
+            )
+            .is_err()
+        );
+    }
+}

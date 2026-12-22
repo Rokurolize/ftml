@@ -573,3 +573,161 @@ pub(crate) fn comment_bridge_end(window: TokenWindow<'_, '_>) -> Option<usize> {
         index += 1;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn wikidot_settings() -> WikitextSettings {
+        WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+    }
+
+    #[test]
+    fn comment_elided_text_merges_comments_and_segment_ranges() {
+        let text = CommentElidedText::new(
+            "0123456789",
+            0..10,
+            std::slice::from_ref(&(2..4)).to_vec(),
+        )
+        .with_segments(std::slice::from_ref(&(6..8)).to_vec());
+        let (elided, seams) = text.elide_range_with_seams(0..10);
+        assert_eq!(elided, "014589");
+        assert_eq!(seams, vec![2, 4]);
+    }
+
+    #[test]
+    fn elide_ranges_with_seams_breaks_after_range_end() {
+        let (elided, seams) = elide_ranges_with_seams("0123456789", &[1..2, 5..6], 0..4);
+        assert_eq!(elided, "023");
+        assert_eq!(seams, vec![1]);
+    }
+
+    #[test]
+    fn comment_collect_stops_at_input_end_without_stepping() {
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        let tokenization = crate::tokenize("alpha");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("identifier should follow input start");
+        let (field, last) = collect_comment_elided_keep(
+            &mut parser,
+            &[ParseCondition::current(Token::InputEnd)],
+            &[],
+            None,
+            None,
+        )
+        .expect("input end should terminate comment collection");
+        assert_eq!(last.token, Token::InputEnd);
+        assert_eq!(field.source, "alpha");
+        assert_eq!(parser.current().token, Token::InputEnd);
+    }
+
+    #[test]
+    fn comment_collect_forbids_closed_raw_span() {
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        let tokenization = crate::tokenize("@@x@@tail");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("raw token should follow input start");
+        let error = collect_comment_elided_keep_forbidding_raw(
+            &mut parser,
+            &[ParseCondition::current(Token::RightBlock)],
+            &[],
+            None,
+        )
+        .expect_err("closed raw span must be rejected");
+        assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
+    }
+
+    #[test]
+    fn comment_collect_handles_fused_iftags_segment_closers() {
+        let mut page_info = PageInfo::dummy();
+        page_info.tags = vec!["a".into()];
+        let settings = wikidot_settings();
+
+        let tokenization = crate::tokenize("[[iftags +a]]beta[[/iftags]]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("block opener should exist");
+        let closes = [
+            ParseCondition::TokenPair(Token::Identifier, Token::Identifier),
+            ParseCondition::AtSourceByte(usize::MAX),
+            ParseCondition::QuotePreparedListMarker,
+            ParseCondition::TripleRunClose {
+                token: Token::RightBracket,
+                open_end: 0,
+                run_start: 0,
+                close_byte: 0,
+            },
+            ParseCondition::current(Token::RightLink),
+        ];
+        let (field, last) =
+            collect_comment_elided_keep(&mut parser, &closes, &[], None, None)
+                .expect("fused iftags segment should terminate at its closer");
+        assert_eq!(last.token, Token::RightLink);
+        assert_eq!(
+            &field.source[field.span.clone()],
+            "[[iftags +a]]beta[[/iftags]]"
+        );
+
+        let tokenization = crate::tokenize("[[iftags +a]]beta[[/iftags]]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("block opener should exist");
+        let (_, last) = collect_comment_elided_keep(
+            &mut parser,
+            &[ParseCondition::current(Token::RightBracket)],
+            &[],
+            None,
+            None,
+        )
+        .expect("single bracket close should match the fused segment");
+        assert_eq!(last.token, Token::RightLink);
+    }
+
+    #[test]
+    fn comment_collect_handles_fused_segment_with_only_brackets_left() {
+        let mut page_info = PageInfo::dummy();
+        page_info.tags = vec!["a".into()];
+        let settings = wikidot_settings();
+        let tokenization = crate::tokenize("[[iftags +a]]beta[[/iftags]]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("block opener should exist");
+        let (field, last) = collect_comment_elided_keep(
+            &mut parser,
+            &[ParseCondition::current(Token::RightLink)],
+            &[],
+            None,
+            None,
+        )
+        .expect("trailing bracket tail should resolve at the straddle token");
+        assert_eq!(last.token, Token::RightLink);
+        assert!(field.span.start == 0);
+    }
+
+    #[test]
+    fn comment_bridge_end_handles_missing_and_terminated_comments() {
+        let tokenization = crate::tokenize("tail");
+        let tokens = tokenization.tokens();
+        let start = tokens
+            .iter()
+            .position(|token| token.token == Token::Identifier)
+            .expect("identifier token should exist");
+        assert_eq!(
+            comment_bridge_end(TokenWindow::from_slice(&tokens[start..]).unwrap()),
+            None
+        );
+        let tokenization = crate::tokenize("[!--x--]tail");
+        let tokens = tokenization.tokens();
+        let start = tokens
+            .iter()
+            .position(|token| token.token == Token::LeftComment)
+            .expect("comment token should exist");
+        assert!(
+            comment_bridge_end(TokenWindow::from_slice(&tokens[start..]).unwrap())
+                .is_some()
+        );
+    }
+}

@@ -835,3 +835,180 @@ fn delayed_image_attribute<'a>(
     let suffix = &source[slot.source_range.end..slot.source_range.end + suffix_end];
     (!key.is_empty()).then_some((key, suffix))
 }
+
+#[cfg(test)]
+mod targeted_image_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::delayed::{
+        DelayedInput, GeneratedInput, GeneratedKind, InputSegment, SlotId, TextOrigin,
+        parse_delayed_list,
+    };
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::FileSource;
+
+    fn slot(range: std::ops::Range<usize>) -> GeneratedInput {
+        GeneratedInput {
+            source_range: range,
+            id: SlotId::new(1),
+            kind: GeneratedKind::PageLink,
+            occurrence: 0,
+        }
+    }
+
+    #[test]
+    fn raw_image_attributes_cover_bare_whitespace_and_unterminated_values() {
+        let mut arguments = Arguments::new();
+        parse_raw_image_attributes(
+            " alt = \"quoted\" empty=\"\" bare  link=value key = 'open",
+            &mut arguments,
+        );
+        assert_eq!(arguments.get("alt").as_deref(), Some("quoted"));
+        assert_eq!(arguments.get("bare").as_deref(), Some(""));
+        assert_eq!(arguments.get("link").as_deref(), Some("value"));
+
+        let mut arguments = Arguments::new();
+        parse_raw_image_attributes("   ", &mut arguments);
+        assert!(arguments.is_empty());
+
+        let mut arguments = Arguments::new();
+        parse_raw_image_attributes(" =value =", &mut arguments);
+        assert!(arguments.is_empty());
+    }
+
+    #[test]
+    fn wikidot_image_source_handles_owned_flickr_and_entity_paths() {
+        let owned_flickr =
+            parse_wikidot_image_source(Cow::Owned("flickr:12345rest".to_owned()), None);
+        assert!(matches!(
+            owned_flickr,
+            Some(ImageSource::Flickr { photo_id }) if photo_id == "12345"
+        ));
+
+        let borrowed_entity =
+            parse_wikidot_image_source(Cow::Borrowed("img&#1.png"), None);
+        assert!(matches!(
+            borrowed_entity,
+            Some(ImageSource::Direct(FileSource::File1 { file }))
+                if file == "img&#1.png"
+        ));
+        let owned_entity =
+            parse_wikidot_image_source(Cow::Owned("page/img&#1.png".to_owned()), None);
+        assert!(matches!(
+            owned_entity,
+            Some(ImageSource::Direct(FileSource::File2 { page, file }))
+                if page == "page" && file == "img&#1.png"
+        ));
+        let owned_entity_plain =
+            parse_wikidot_image_source(Cow::Owned("img&#2.png".to_owned()), None);
+        assert!(matches!(
+            owned_entity_plain,
+            Some(ImageSource::Direct(FileSource::File1 { file }))
+                if file == "img&#2.png"
+        ));
+    }
+
+    #[test]
+    fn classify_wikidot_image_source_uses_owned_alt_path_segment() {
+        let classified = classify_wikidot_image_source(
+            FileSource::File2 {
+                page: Cow::Borrowed("page"),
+                file: Cow::Borrowed(""),
+            },
+            Cow::Owned("dir/name.png".to_owned()),
+            Some(ImageSize::Small),
+        );
+        assert!(matches!(
+            classified,
+            ImageSource::ImplicitAttachment { alt, size, .. }
+                if alt == "name.png" && size == ImageSize::Small
+        ));
+    }
+
+    #[test]
+    fn delayed_image_attribute_rejects_bad_prefix_and_quote() {
+        let bad_prefix = "alt=plain";
+        assert_eq!(delayed_image_attribute(bad_prefix, &slot(7..7)), None);
+        let missing_quote = "alt=";
+        assert_eq!(delayed_image_attribute(missing_quote, &slot(4..4)), None);
+        let valid = "alt=\"value\"";
+        assert_eq!(
+            delayed_image_attribute(valid, &slot(5..10)),
+            Some(("alt", ""))
+        );
+    }
+
+    #[test]
+    fn image_parse_rejects_malformed_link_and_raw_sources() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[image foo link=\"http://\"]]",
+            "[[image foo@@\n@@bar]]",
+            "[[image foo alt=\"@@\n@@x\"]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(!errors.is_empty(), "{source}");
+        }
+        let tokenization = crate::tokenize("[[image foo alt=\"@@\n@@\"]]");
+        let (_tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+    }
+
+    #[test]
+    fn delayed_image_head_rejects_invalid_generated_attributes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
+        for (source, marker) in [
+            ("[[image foo alt=%%g%%]]", "%%g%%"),
+            ("[[image foo class=\"%%g%%\"]]", "%%g%%"),
+        ] {
+            let start = source.find(marker).expect("marker present");
+            let end = start + marker.len();
+            let input = DelayedInput::new(
+                source,
+                vec![
+                    InputSegment::text(0..start, TextOrigin::Authored),
+                    InputSegment::generated(GeneratedInput {
+                        source_range: start..end,
+                        id: SlotId::new(1),
+                        kind: GeneratedKind::PageLink,
+                        occurrence: 0,
+                    }),
+                    InputSegment::text(end..source.len(), TextOrigin::Authored),
+                ],
+            )
+            .expect("valid delayed input");
+            let parsed = parse_delayed_list(&input, &page_info, &settings);
+            assert!(parsed.is_ok(), "{source}");
+        }
+
+        let source = "[[image foo alt=\"%%a%%%%b%%\"]]";
+        let first = source.find("%%a%%").expect("first marker");
+        let second = source.find("%%b%%").expect("second marker");
+        let input = DelayedInput::new(
+            source,
+            vec![
+                InputSegment::text(0..first, TextOrigin::Authored),
+                InputSegment::generated(GeneratedInput {
+                    source_range: first..first + 5,
+                    id: SlotId::new(1),
+                    kind: GeneratedKind::PageLink,
+                    occurrence: 0,
+                }),
+                InputSegment::generated(GeneratedInput {
+                    source_range: second..second + 5,
+                    id: SlotId::new(2),
+                    kind: GeneratedKind::PageLink,
+                    occurrence: 0,
+                }),
+                InputSegment::text(second + 5..source.len(), TextOrigin::Authored),
+            ],
+        )
+        .expect("valid delayed input");
+        let parsed = parse_delayed_list(&input, &page_info, &settings);
+        assert!(parsed.is_ok());
+    }
+}

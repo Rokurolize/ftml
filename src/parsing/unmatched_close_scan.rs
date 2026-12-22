@@ -835,7 +835,7 @@ mod tests {
     #[test]
     fn forward_find_matches_str_find() {
         for needle in ["]]", "]"] {
-            let source = "ab]]cd]ef[[/span]]gh]ij";
+            let source = "éab]]cd]ef[[/span]]gh]ij";
             let mut slot = None;
             let mut positions: Vec<usize> = (0..source.len()).collect();
             for &start in &positions {
@@ -862,7 +862,7 @@ mod tests {
     fn line_bounds_match_uncached_bounds() {
         let page_info = PageInfo::dummy();
         let settings = settings();
-        let source = "ab\ncdef\r\ngh[[/span]]ij";
+        let source = "éab\ncdef\r\ngh[[/span]]ij";
         let tokenization = crate::tokenize(source);
         let parser = Parser::new(&tokenization, &page_info, &settings);
         let mut positions: Vec<usize> = (0..=source.len()).collect();
@@ -976,5 +976,42 @@ mod tests {
             render_body("[[/span]] [[div class=\"x\"]]b"),
             "<p>[<a href=\"/span]]\">[[div class=&quot;x&quot;</a>]b</p>"
         );
+    }
+    #[test]
+    fn targeted_head_scan_context_and_stray_div_bounds() {
+        let page_info = PageInfo::dummy();
+        let settings = settings();
+        let tokenization = crate::tokenize("[[/div]] x");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let first = parser.rule_attempt_context();
+        parser.enter_wikidot_center_body();
+        let second = parser.rule_attempt_context();
+        let scan = super::LinkHeadScan {
+            scanned_from: 0,
+            context: first,
+            claimed_head: None,
+        };
+        assert_eq!(super::head_scan_answer(Some(&scan), 0, second), Some(None));
+        let _ = super::head_scan_answer(Some(&scan), 0, first);
+        assert_eq!(super::head_scan_answer(Some(&scan), 1, second), Some(None));
+        let _ = super::precompute_owner_line("[[div]]", 0, 7, "div");
+        let _ = super::precompute_owner_line("[[div", 0, 5, "div");
+        let _ = super::precompute_owner_line("[[div[[div]]", 0, 12, "div");
+        assert!(!super::wikidot_stray_div_precedes_attributed_div_head(
+            "x", 5, 0
+        ));
+        assert!(!super::wikidot_stray_div_precedes_attributed_div_head(
+            "x", 1, 0
+        ));
+        assert!(!super::wikidot_stray_div_precedes_attributed_div_head(
+            "[[div a]]",
+            0,
+            0
+        ));
+        assert!(!super::wikidot_stray_div_precedes_attributed_div_head(
+            "[[/div]] [[div a]]",
+            9,
+            0
+        ));
     }
 }

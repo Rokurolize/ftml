@@ -1684,3 +1684,229 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, feature = "html"))]
+mod targeted_iftags_tests {
+    use super::*;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn literal_unit_elements_covers_break_runs_and_plain_breaks() {
+        let source = "a\n\nb";
+        let breaks = [
+            LiteralLineBreak {
+                start: 1,
+                end: 2,
+                is_paragraph_break: true,
+            },
+            LiteralLineBreak {
+                start: 2,
+                end: 3,
+                is_paragraph_break: true,
+            },
+        ];
+        let (elements, split) = literal_unit_elements(source, 0, 4, &breaks);
+        assert!(matches!(elements, Elements::Multiple(_)));
+        assert!(split.is_some());
+
+        let (elements, split) = literal_unit_elements(
+            "a\nb",
+            0,
+            3,
+            &[LiteralLineBreak {
+                start: 1,
+                end: 2,
+                is_paragraph_break: false,
+            }],
+        );
+        assert!(matches!(elements, Elements::Multiple(_)));
+        assert!(split.is_none());
+
+        let (elements, split) = literal_unit_elements(
+            "a\n\nb",
+            0,
+            4,
+            &[
+                LiteralLineBreak {
+                    start: 1,
+                    end: 2,
+                    is_paragraph_break: false,
+                },
+                LiteralLineBreak {
+                    start: 2,
+                    end: 3,
+                    is_paragraph_break: false,
+                },
+            ],
+        );
+        assert!(matches!(elements, Elements::Multiple(_)));
+        assert!(split.is_none());
+
+        let (elements, split) = literal_unit_elements("plain", 0, 5, &[]);
+        assert!(matches!(elements, Elements::Single(_)));
+        assert!(split.is_none());
+    }
+
+    #[test]
+    fn gate_pre_break_and_head_matching_cover_edge_positions() {
+        assert!(gate_pre_break(b"prev\r\n[[iftags", 6));
+        assert!(!gate_pre_break(b"\n  [[iftags", 3));
+        assert!(!gate_pre_break(b"x[[iftags", 1));
+        assert!(!gate_pre_break(b"[[iftags", 0));
+        assert!(!gate_pre_break(b"\n> [[iftags", 3));
+
+        assert!(!opener_head_matches("short", 9, "iftags"));
+        assert!(!opener_head_matches("not-brackets", 0, "iftags"));
+        assert!(opener_head_matches("[[IfTags]]", 0, "iftags"));
+
+        assert_eq!(fused_comment_head_close_at("[[]]", 0), None);
+        assert_eq!(
+            fused_comment_head_close_at("[[iftags [!--x--]--]]", 0),
+            None
+        );
+        assert_eq!(
+            fused_comment_head_close_at("[[iftags [!--x--]]", 0),
+            Some(18)
+        );
+        assert_eq!(fused_comment_head_close_at("[[iftags]]]", 0), None);
+    }
+
+    #[test]
+    fn prepend_head_leftover_covers_single_none_multiple_and_error() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("[[iftags]]x[[/iftags]]");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+
+        let mut success = crate::parsing::ParseSuccess::new(
+            Elements::Single(text!("x")),
+            Vec::new(),
+            true,
+        );
+        success.paragraph_split = Some(vec![(1, true, ParagraphSplitKind::Paragraph)]);
+        let result = prepend_head_leftover(Ok(success));
+        assert!(
+            matches!(result, Ok(success) if matches!(success.item, Elements::Multiple(_)))
+        );
+
+        let success = crate::parsing::ParseSuccess::new(Elements::None, Vec::new(), true);
+        let result = prepend_head_leftover(Ok(success));
+        assert!(
+            matches!(result, Ok(success) if matches!(success.item, Elements::Single(_)))
+        );
+
+        let success = crate::parsing::ParseSuccess::new(
+            Elements::Multiple(vec![text!("x")]),
+            Vec::new(),
+            true,
+        );
+        let result = prepend_head_leftover(Ok(success));
+        assert!(
+            matches!(result, Ok(success) if matches!(success.item, Elements::Multiple(_)))
+        );
+
+        let result =
+            prepend_head_leftover(Err(parser.make_err(ParseErrorKind::RuleFailed)));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn head_keeps_inline_body_rejects_comment_spec_and_missing_opener() {
+        let page_info = PageInfo {
+            tags: vec![Cow::Borrowed("tag")],
+            ..PageInfo::dummy()
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[iftags +tag [!--x--]]body[[/iftags]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 8 {
+            parser.step().expect("advance into iftags head");
+        }
+        assert!(!iftags_head_keeps_inline_body(&parser));
+
+        let source = "[[iftags +tag]]body[[/iftags]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 8 {
+            parser.step().expect("advance into iftags head");
+        }
+        assert!(iftags_head_keeps_inline_body(&parser));
+
+        let source = "x[[iftags +tag]]body[[/iftags]]";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!opener_starts_line(&parser, "iftags", 1));
+        let source = "  [[iftags +tag]]body[[/iftags]]";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(opener_starts_line(&parser, "iftags", 2));
+    }
+
+    #[test]
+    fn skip_discarded_iftags_segment_covers_false_and_malformed_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (source, same_line) in [
+            ("plain", false),
+            ("[[div]]x[[/div]]", false),
+            ("[[iftags +missing]]body[[/iftags]]", false),
+            ("[[iftags *x]]body[[/iftags]]", false),
+            ("[[iftags -x\n]]body[[/iftags]]", false),
+            ("[[iftags -x]]body", false),
+            ("[[iftags -x]]body\nmore[[/iftags]]", true),
+            (
+                "[[iftags -x]][[iftags -x]]body[[/iftags]][[/iftags]]",
+                false,
+            ),
+            ("[[iftags -missing]]body[[/iftags]] ", false),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::LeftBlock
+                && parser.current().token != Token::InputEnd
+            {
+                parser.step().expect("advance to left block");
+            }
+            let skipped = parser.skip_discarded_iftags_segment(same_line);
+            if source.starts_with("[[iftags +missing]]body[[/iftags]]") && !same_line {
+                assert!(skipped, "{source}");
+            }
+        }
+    }
+
+    #[test]
+    fn iftags_parse_branches_cover_spacing_crlf_and_nested_shapes() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[iftags +missing]] \nbody\n[[/iftags]]",
+            "[[iftags +missing]]\nbody\n[[/iftags]]",
+            "prev\r\n[[iftags +missing]]\nbody\n[[/iftags]]",
+            "[[iftags +missing]]\r\nbody\r\n[[/iftags]]",
+            "[[iftags +missing]]\nbody\n [[/iftags]]",
+            "[[iftags +missing]]\nbody\n [[/iftags]]\r\n",
+            "[[iftags +missing]]body [[/iftags]] ",
+            "[[iftags +missing]]\nbody\n [[/iftags]]",
+            "[[iftags +missing]][[iftags +missing2]]body[[/iftags]][[/iftags]]",
+            "[[iftags +missing]]\n> quote\n[[/iftags]]",
+            "> [[iftags +missing]]\n> body\n> [[/iftags]]",
+            "> [[iftags +missing]]quote[[/iftags]]",
+            "[[iftags +missing]] [[/iftags]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
+        }
+        let modern = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        for source in [
+            "[[iftags +missing]]body[[/iftags]]",
+            "[[iftags +missing]]body",
+            "[[iftags]]body[[/iftags]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) = crate::parse(&tokenization, &info, &modern).into();
+        }
+    }
+}

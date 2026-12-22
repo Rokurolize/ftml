@@ -841,13 +841,13 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:?}");
-        let [Element::Container(container)] = tree.elements.as_slice() else {
-            panic!("expected alignment container, got {:?}", tree.elements);
-        };
+        assert_eq!(tree.elements.len(), 1);
+        let container =
+            crate::test::element_container(&tree.elements[0]).expect("align container");
         assert_eq!(container.ctype(), ContainerType::Align(Alignment::Center));
-        let [Element::Container(paragraph)] = container.elements() else {
-            panic!("expected paragraph body, got {:?}", container.elements());
-        };
+        assert_eq!(container.elements().len(), 1);
+        let paragraph = crate::test::element_container(&container.elements()[0])
+            .expect("paragraph container");
         assert_eq!(paragraph.ctype(), ContainerType::Paragraph);
         assert_eq!(paragraph.elements(), &[text!("centered")]);
     }
@@ -1136,5 +1136,185 @@ mod tests {
             ),
             "<table>\n<tr>\n<td>x</td>\n</tr>\n</table><p><br />\n[[&gt;]]</p><div style=\"clear:left; height: 0px; font-size: 1px\"></div><p>[[/&gt;]]</p>",
         );
+    }
+}
+
+#[cfg(test)]
+mod targeted_align_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::rule::impls::block::{RULE_BLOCK, blocks::BLOCK_ALIGN_CENTER};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, CollapsibleElement, Container, ContainerType, Element, Heading,
+        HeadingLevel,
+    };
+
+    #[test]
+    fn targeted_align_helpers_cover_branches() {
+        let literal = literal_elements("a\nb\r\n\n");
+        assert!(matches!(literal, Elements::Multiple(_)));
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x [[/=]]");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert_eq!(
+            align_last_consumed_closer(&parser, Alignment::Center, 0, 0),
+            None
+        );
+        assert_eq!(
+            align_next_line_end_closer(&parser, Alignment::Center, 0),
+            Some(2)
+        );
+        assert_eq!(
+            align_next_line_end_closer(&parser, Alignment::Right, 0),
+            None
+        );
+
+        let tokenization = crate::tokenize(" \n");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.enter_wikidot_span_body(false);
+        while parser.current().token != Token::Whitespace {
+            parser.step().expect("whitespace token");
+        }
+        assert!(align_span_keeps_head_breaks(&parser, 0));
+        let tokenization = crate::tokenize("\n");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.enter_wikidot_span_body(false);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("line break token");
+        }
+        assert!(align_span_keeps_head_breaks(&parser, 0));
+        let tokenization = crate::tokenize("x");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.enter_wikidot_size_body();
+        parser.step().expect("identifier");
+        assert!(!align_span_keeps_head_breaks(&parser, 0));
+
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Container(Container::new(
+                ContainerType::HeadingLabel,
+                Vec::new(),
+                AttributeMap::new(),
+            ))],
+            AttributeMap::new(),
+        ))];
+        assert!(append_align_closer_to_heading_label(&mut elements, "x"));
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(cow!("x"))],
+            AttributeMap::new(),
+        ))];
+        assert!(!append_align_closer_to_heading_label(&mut elements, "x"));
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Container(Container::new(
+                ContainerType::Paragraph,
+                vec![Element::Container(Container::new(
+                    ContainerType::HeadingLabel,
+                    Vec::new(),
+                    AttributeMap::new(),
+                ))],
+                AttributeMap::new(),
+            ))],
+            AttributeMap::new(),
+        ))];
+        assert!(!append_align_closer_to_last_heading(&mut elements, "x"));
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Header(Heading {
+                level: HeadingLevel::One,
+                has_toc: false,
+            }),
+            vec![Element::Container(Container::new(
+                ContainerType::HeadingLabel,
+                Vec::new(),
+                AttributeMap::new(),
+            ))],
+            AttributeMap::new(),
+        ))];
+        assert!(append_align_closer_to_last_heading(&mut elements, "x"));
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Container(Container::new(
+                ContainerType::Header(Heading {
+                    level: HeadingLevel::One,
+                    has_toc: false,
+                }),
+                vec![Element::Container(Container::new(
+                    ContainerType::HeadingLabel,
+                    Vec::new(),
+                    AttributeMap::new(),
+                ))],
+                AttributeMap::new(),
+            ))],
+            AttributeMap::new(),
+        ))];
+        assert!(append_align_closer_to_last_heading(&mut elements, "x"));
+        let mut elements = vec![Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: vec![Element::Container(Container::new(
+                ContainerType::Header(Heading {
+                    level: HeadingLevel::One,
+                    has_toc: false,
+                }),
+                vec![Element::Container(Container::new(
+                    ContainerType::HeadingLabel,
+                    Vec::new(),
+                    AttributeMap::new(),
+                ))],
+                AttributeMap::new(),
+            ))],
+        }];
+        assert!(append_align_closer_to_last_heading(&mut elements, "x"));
+        let mut elements = vec![Element::Collapsible(Box::new(CollapsibleElement {
+            elements: vec![Element::Container(Container::new(
+                ContainerType::Header(Heading {
+                    level: HeadingLevel::One,
+                    has_toc: false,
+                }),
+                vec![Element::Container(Container::new(
+                    ContainerType::HeadingLabel,
+                    Vec::new(),
+                    AttributeMap::new(),
+                ))],
+                AttributeMap::new(),
+            ))],
+            unfolded_tail_start: None,
+            wikidot_label_spans: Vec::new(),
+            wikidot_bottom_label_spans: None,
+            wikidot_block_open_elements: Vec::new(),
+            attributes: AttributeMap::new(),
+            start_open: false,
+            show_text: None,
+            hide_text: None,
+            show_top: true,
+            show_bottom: true,
+        }))];
+        assert!(append_align_closer_to_last_heading(&mut elements, "x"));
+
+        let tokenization = crate::tokenize("x[[/=]]");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let mut probe = parser.clone();
+        let _ = align_salvage_segment(&mut probe, &BLOCK_ALIGN_CENTER, 4, false);
+        let _ = align_salvage_segment(&mut probe, &BLOCK_ALIGN_CENTER, 1, true);
+        let _ = align_salvage_segment(&mut probe, &BLOCK_ALIGN_CENTER, 0, false);
+
+        for source in [
+            "[[=]]\ncentered\n[[/=]]",
+            "\\[[=]]\ncentered\n[[/=]]",
+            "+ [[=]]x[[/=]]",
+            "[[=]]x[[/=]]",
+            "[[=]]\n+ heading [[/=]]\n",
+            "[[=]]\n+ heading\n[[/=]]\n",
+            "[[=]]\nline\n[[/=]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            let _ = RULE_BLOCK.try_consume(&mut parser);
+        }
     }
 }

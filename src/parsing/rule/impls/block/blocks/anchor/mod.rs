@@ -791,3 +791,84 @@ fn trim_trailing_separator(elements: &mut Vec<Element<'_>>) {
         }
     }
 }
+
+#[cfg(all(test, feature = "html"))]
+mod targeted_anchor_mod_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::Element;
+    use std::borrow::Cow;
+
+    #[test]
+    fn trim_separator_helpers_cover_empty_partial_and_removed_elements() {
+        let mut elements = vec![Element::Text(Cow::Borrowed("  x"))];
+        trim_leading_separator(&mut elements);
+        assert!(matches!(
+            elements.as_slice(),
+            [Element::Text(text)] if text == "x"
+        ));
+
+        let mut elements = vec![Element::Text(Cow::Borrowed("  ")), Element::LineBreak];
+        trim_leading_separator(&mut elements);
+        assert_eq!(elements.len(), 1);
+        assert!(matches!(elements[0], Element::LineBreak));
+
+        let mut elements = vec![Element::Text(Cow::Borrowed("x"))];
+        trim_leading_separator(&mut elements);
+        assert!(matches!(
+            elements.as_slice(),
+            [Element::Text(text)] if text == "x"
+        ));
+
+        let mut elements = vec![Element::Text(Cow::Borrowed("x  "))];
+        trim_trailing_separator(&mut elements);
+        assert!(matches!(
+            elements.as_slice(),
+            [Element::Text(text)] if text == "x"
+        ));
+
+        let mut elements = vec![Element::LineBreak, Element::Text(Cow::Borrowed("  "))];
+        trim_trailing_separator(&mut elements);
+        assert_eq!(elements.len(), 1);
+        assert!(matches!(elements[0], Element::LineBreak));
+
+        let mut elements = vec![Element::Text(Cow::Borrowed("x"))];
+        trim_trailing_separator(&mut elements);
+        assert!(matches!(
+            elements.as_slice(),
+            [Element::Text(text)] if text == "x"
+        ));
+    }
+
+    #[test]
+    fn anchor_block_parse_covers_legacy_and_modern_separator_and_fused_shapes() {
+        let info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let modern = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        for source in [
+            "[[anchor]] text [[/anchor]]",
+            "x[[anchor]] text [[/anchor]]y",
+            "x[[anchor]] text[[/anchor]]y",
+            "x[[anchor]]text [[/anchor]]y",
+            "[[anchor]]body[[/anchor]]]",
+            "x[[anchor]] text [[/anchor]]]y",
+            "[[anchor_]]body[[/anchor]]\nnext",
+            "* [[a_ href=\"#x\"]]one[[/a]] [[a_ href=\"#y\"]]two[[/a]]\n* next",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) = crate::parse(&tokenization, &info, &legacy).into();
+        }
+        for source in [
+            "[[a href=\"#x\"]]body[[/a]]",
+            "x[[a href=\"#x\"]] body [[/a]]y",
+            "[[a href=\"#x\"]]body[[/a]]]",
+            "x[[a href=\"#x\"]] body [[/a]]]y",
+            "[[anchor href=\"#x\"]]body[[/anchor]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) = crate::parse(&tokenization, &info, &modern).into();
+        }
+    }
+}

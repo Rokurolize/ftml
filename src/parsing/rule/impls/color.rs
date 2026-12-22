@@ -1168,3 +1168,123 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(test, feature = "html"))]
+mod targeted_color_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser};
+    use crate::render::Render;
+    use crate::render::html::HtmlRender;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn tok(
+        token: Token,
+        slice: &str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'_> {
+        ExtractedToken { token, slice, span }
+    }
+
+    #[test]
+    fn color_crossed_bold_leading_space_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "##orange| **ORANGE##-PRIME:**",
+            "x ##orange| **ORANGE##-PRIME:**",
+            "##orange|**ORANGE##-PRIME:**",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings);
+        }
+    }
+
+    #[test]
+    fn color_body_leading_hash_runs() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "##blue|###x##",
+            "##blue|#####x##",
+            "##blue|######red|y##",
+            "##blue|######x##",
+            "##blue|#######x##",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings);
+        }
+    }
+
+    #[test]
+    fn color_swallowed_url_inner_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "##blue|[[!--c--]]https://example.com/a###",
+            "##blue|x ##red|y https://example.com/a###",
+            "##blue|[[ ",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings);
+        }
+    }
+
+    #[test]
+    fn color_helper_direct_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let shape = crate::tokenize("");
+
+        let tokenization = shape.with_tokens(vec![
+            tok(Token::LeftBlock, "[[", 0..2),
+            tok(Token::Whitespace, " ", 2..3),
+        ]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(swallowed_color_close_url_start(&parser).is_none());
+
+        let tokenization = shape.with_tokens(vec![tok(Token::Color, "##", 0..2)]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(swallowed_color_close_url_start(&parser).is_none());
+
+        let mut elements = vec![Element::LineBreak];
+        assert!(strip_swallowed_color_close(&mut elements).is_none());
+
+        assert!(!ws_color_space_survives("a##|b", 1, 3, true));
+        assert!(ws_color_space_survives("a##|b", 1, 3, false));
+        assert!(!trailing_break_space_survives("##|", 2, true));
+        assert!(trailing_break_space_survives("##|", 2, false));
+
+        for input in ["a##b", "##ab", "ab##", "a##b##c"] {
+            let mut elements = vec![Element::Container(Container::new(
+                ContainerType::Monospace,
+                vec![Element::Text(Cow::Borrowed(input))],
+                AttributeMap::new(),
+            ))];
+            let tail = split_swallowed_mono_close(&mut elements);
+            assert!(tail.is_some(), "{input}");
+        }
+
+        let tokenization = shape.with_tokens(vec![
+            tok(Token::Bold, "**", 0..2),
+            tok(Token::Color, "##", 2..4),
+            tok(Token::InputEnd, "", 4..4),
+        ]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!has_crossed_bold_close(&parser));
+
+        let tokenization = shape.with_tokens(vec![
+            tok(Token::Bold, "**", 0..2),
+            tok(Token::Color, "##", 2..4),
+        ]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!has_crossed_bold_close(&parser));
+    }
+}

@@ -4472,3 +4472,200 @@ body
         assert!(!html.contains("yui-navset"), "{html}");
     }
 }
+
+#[cfg(test)]
+mod targeted_tabs_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{AttributeMap, Container, ContainerType, Element, TabViewItem};
+    use std::borrow::Cow;
+
+    #[test]
+    fn targeted_tab_helper_edges() {
+        assert_eq!(
+            wikidot_find_failed_opener(b"[[tab ]] [[tab\n]]", 0),
+            Some((0, 8))
+        );
+        assert_eq!(wikidot_find_failed_opener(b"[[tab]]", 0), None);
+        assert_eq!(wikidot_find_failed_opener(b"[[tab a]]", 0), None);
+
+        let items = vec![
+            TabViewItem::Content(vec![Element::Text(Cow::Borrowed("text"))]),
+            TabViewItem::Content(vec![Element::Text(Cow::Borrowed("more"))]),
+        ];
+        let (kept, runs, splices) = relocate_ejected_tab_prose(items, &[]);
+        assert!(kept.is_empty());
+        assert_eq!(runs, 0);
+        assert_eq!(splices.len(), 2);
+
+        let mut elements = vec![Element::Text(Cow::Borrowed("tail"))];
+        eject_collapsible_row_suffix_paragraph(&mut elements);
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![
+                Element::Text(Cow::Borrowed("||")),
+                Element::Text(Cow::Borrowed("x")),
+            ],
+            AttributeMap::new(),
+        ))];
+        let tail = eject_collapsible_row_suffix_paragraph(&mut elements);
+        assert!(tail.is_some());
+        assert!(elements.is_empty());
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![
+                Element::Text(Cow::Borrowed("x")),
+                Element::Text(Cow::Borrowed("||")),
+                Element::Text(Cow::Borrowed("y")),
+            ],
+            AttributeMap::new(),
+        ))];
+        assert!(eject_collapsible_row_suffix_paragraph(&mut elements).is_some());
+
+        let mut elements = vec![Element::Text(Cow::Borrowed("x"))];
+        append_blockquote_tail(&mut elements, 2);
+        assert!(
+            matches!(elements.last(), Some(Element::Container(c)) if c.ctype() == ContainerType::Blockquote)
+        );
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Blockquote,
+            vec![Element::Container(Container::new(
+                ContainerType::Blockquote,
+                Vec::new(),
+                AttributeMap::new(),
+            ))],
+            AttributeMap::new(),
+        ))];
+        append_blockquote_tail(&mut elements, 1);
+
+        let mut units: Vec<QuoteEscapedUnit<'static>> = Vec::new();
+        append_quote_scan_closer_nest(&mut units, 2);
+        assert_eq!(units.len(), 1);
+
+        assert_eq!(
+            tab_label_finish("abcdef", 0, Some("x".to_owned()), 2, 4),
+            Cow::<str>::Owned("xcd".to_owned())
+        );
+        assert_eq!(
+            tab_label_finish("abcdef", 1, Some("x".to_owned()), 4, 2),
+            Cow::<str>::Owned("x".to_owned())
+        );
+        assert_eq!(
+            tab_label_finish("abcdef", 1, None, 0, 3),
+            Cow::<str>::Borrowed("bc")
+        );
+
+        assert_eq!(wikidot_tab_head_label(""), "untitled");
+        assert_eq!(wikidot_tab_head_label("title=\"A\""), "A");
+        assert_eq!(wikidot_tab_head_label("foo=\"bar\""), "untitled");
+        assert_eq!(wikidot_tab_head_label("a=\"1\" b=\"2\""), "untitled");
+        assert_eq!(wikidot_tab_head_label("head title=\"A\""), "A");
+        assert_eq!(wikidot_tab_head_label("head  "), "head");
+        assert_eq!(wikidot_tab_head_label("  @@x@@"), "");
+        assert_eq!(wikidot_tab_head_label("title=\"env @@x@@\""), "");
+        assert_eq!(wikidot_tab_head_label("title=\"0\""), "untitled");
+        assert_eq!(wikidot_tab_head_construct_label("title=\"A\""), "A");
+        assert_eq!(wikidot_tab_head_construct_label("a=1"), "");
+
+        let literal =
+            wikidot_degraded_tab_head_literal("[[tab [[footnoteblock]]]]rest", 0);
+        assert!(literal.is_some());
+        let literal = wikidot_degraded_tab_head_literal("[[tab [[footnoteblockx]]]]", 0);
+        assert!(literal.is_none());
+        let literal = wikidot_degraded_tab_head_literal("[[tab [[footnoteblock", 0);
+        assert!(literal.is_none());
+
+        assert!(wikidot_quote_prev_line_closes_scored_anchor(
+            "> [[a_]]x[[/a]]\n> ",
+            18,
+            1
+        ));
+        assert!(!wikidot_quote_prev_line_closes_scored_anchor(
+            "> [[a_]]x[[/a]]\n> ",
+            18,
+            2
+        ));
+        assert!(wikidot_quote_prev_line_closes_scored_anchor(
+            "> [[*a_]]x[[/a]]\n> ",
+            19,
+            1
+        ));
+        assert!(!wikidot_quote_prev_line_closes_scored_anchor("x", 0, 1));
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[tab]]x[[/tab]]",
+            "[[tabview]]\n[[tab]]x[[/tab]]\n[[/tabview]]",
+            "[[tab [[footnote]]x[[/footnote]]]]x[[/tab]]",
+            "[[tab =]]",
+            "[[tab \"a]\"]",
+            "[[tab a || b]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            let tokens: Vec<_> = tokenization.tokens().iter().collect();
+            let _ = tab_title_footnote_closes(&tokens, Layout::Wikidot);
+            let _ = tab_title_footnote_closes(&tokens, Layout::Wikijump);
+            while parser.current().token != Token::InputEnd {
+                let _ = wikidot_tabview_body_starts_with_tab_head(&parser);
+                let _ = div_closer_line(&parser);
+                let mut probe = parser.clone();
+                let _ = absorb_yielded_div_tail(&mut probe);
+                let _ = tab_title_remainder_empty(&parser);
+                let _ = tab_title_scoped_block_unit(&parser, BlockKind::Footnote);
+                let _ = tab_title_scoped_block_unit(&parser, BlockKind::Tab);
+                let _ = tab_title_link_unit(&parser);
+                let _ = tab_title_footnote_construct(&parser, false);
+                let _ = tab_title_footnote_construct(&parser, true);
+                let mut probe = parser.clone();
+                let _ = finish_tab_label_at_construct(
+                    &mut probe,
+                    source,
+                    parser.current().span.start,
+                    Some(String::new()),
+                    parser.current().span.start,
+                    false,
+                );
+                let mut probe = parser.clone();
+                probe.set_bibliography_split_tail(true);
+                let _ = take_bibliography_split_tail(&mut probe);
+                parser.step().expect("advance");
+            }
+        }
+    }
+    #[test]
+    fn targeted_tab_and_tabview_parse_shapes() {
+        let page_info = PageInfo::dummy();
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+            for source in [
+                "[[tabview]]\n[[tab]]x[[/tab]]\n[[/tabview]]",
+                "[[tabview]]\n[[tab a]]x[[/tab]]\n[[tab b]]y[[/tab]]\n[[/tabview]]",
+                "[[tabview]] prose [[/tabview]]",
+                "[[tabview]] [[/tab]] [[/tabview]]",
+                "[[tabview]]\n[[tab]]\n[[/tab]]\n[[/tabview]]",
+                "[[tabview]]\n[[tab title=\"A\"]]x[[/tab]]\n[[/tabview]]",
+                "[[tabview]]\n[[tab [[span]]x[[/span]]]]y[[/tab]]\n[[/tabview]]",
+                "[[tabview]]\n[[tab x]]y[[/tab]]\n[[/tabview]]\nz",
+                "[[tabs]]\n[[tab]]x[[/tab]]\n[[/tabs]]",
+                "[[tabview]]\n[[tab]]x[[/tab]]",
+                "\n[[tabview]]\n[[tab]]x[[/tab]]\n[[/tabview]]",
+                "> [[tabview]]\n> [[tab]]x[[/tab]]\n> [[/tabview]]",
+                "[[tabview]]\n[[tab a=1 b=2]]x[[/tab]]\n[[/tabview]]",
+                "[[tabview]]\n[[tab *a]]x[[/tab]]\n[[/tabview]]",
+                "[[tabview]]\n[[tab_]]x[[/tab]]\n[[/tabview]]",
+                "[[tab]]x[[/tab]]",
+                "[[tab [[footnote]]x[[/footnote]]]]y[[/tab]]",
+                "[[tab [[footnoteblock]]]]y[[/tab]]",
+            ] {
+                let mut preprocessed = source.to_owned();
+                crate::preprocess_for_layout(&mut preprocessed, layout);
+                let tokenization = crate::tokenize(&preprocessed);
+                let _ = crate::parse(&tokenization, &page_info, &settings);
+            }
+        }
+    }
+}

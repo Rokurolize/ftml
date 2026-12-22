@@ -972,6 +972,7 @@ pub(crate) fn lower_wikidot_button_error_blocks<'t>(elements: &mut Vec<Element<'
 mod tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;
+    use crate::parsing::ParseErrorKind;
     use crate::render::Render;
     use crate::settings::{WikitextMode, WikitextSettings};
 
@@ -1360,5 +1361,77 @@ mod tests {
             ),
             "<p>A: <a class=\"wiki-standalone-button\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.updateTagsByButton(event, &#39;+up&#39;)\">Up</a><br />\nB:</p>\n<div class=\"error-block\">You need to set text for set-tags button.</div>"
         );
+    }
+    #[test]
+    fn trim_leading_ascii_spaces_trims_partial_and_removes_blank_text() {
+        use super::trim_leading_ascii_spaces;
+        use crate::tree::Element;
+        use std::borrow::Cow;
+
+        let mut elements = vec![
+            Element::Text(Cow::Borrowed("   ")),
+            Element::Text(Cow::Borrowed("  y")),
+            Element::Text(Cow::Borrowed("z")),
+        ];
+        trim_leading_ascii_spaces(&mut elements);
+        assert_eq!(elements.len(), 2);
+        assert!(matches!(
+            elements.first(),
+            Some(Element::Text(text)) if text.as_ref() == "y"
+        ));
+
+        let mut elements = vec![Element::Text(Cow::Borrowed(" "))];
+        trim_leading_ascii_spaces(&mut elements);
+        assert!(elements.is_empty());
+    }
+
+    #[test]
+    fn oversized_wikidot_button_head_reports_malformed_arguments() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = format!(
+            "[[button edit text=\"{}\"]]",
+            "a".repeat(super::MAX_BUTTON_HEAD_BYTES + 1)
+        );
+        let tokenization = crate::tokenize(&source);
+        let (_tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.kind() == ParseErrorKind::BlockMalformedArguments),
+            "{errors:?}",
+        );
+    }
+
+    #[test]
+    fn button_owned_head_parse_failure_resets_legacy_state() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("[[button [[date 1234567890]]]]");
+        let (_tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.kind() == ParseErrorKind::BlockMissingArguments),
+            "{errors:?}",
+        );
+    }
+
+    #[test]
+    fn button_resolve_text_and_set_tags_style_branches() {
+        for source in [
+            "[[button edit[!--a--] text=\"[[user alice]]\"]]",
+            "[[button edit text=\"[[user alice]][!--b--]\"]]",
+            "[[button edit[!--a--] text=\"[[user alice]]\"[!--b--]]]",
+            "[[button edit text=\"prefix [[user alice]] suffix[!--c--]\"]]",
+            "[[button set-tags +tag text=\"[[user alice]]\" style=\"\"]]",
+            "[[button set-tags +tag text=\"[[user alice]]\" class=\"\"]]",
+            "[[button edit text=\"[[iftags -x]][[/iftags]]]]",
+            "[[button edit [[iftags -x]][[/iftags]]]]",
+            "[[button edit [[iftags +x]]a[[/iftags]]]]",
+            "[[button edit [[iftags -x]][[/iftags]]]]]",
+        ] {
+            let _ = render_wikidot_allow_errors(source);
+        }
     }
 }

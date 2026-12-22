@@ -480,3 +480,82 @@ mod tests {
         assert!(html.contains("frameborder=\"0\""), "{html}");
     }
 }
+
+#[cfg(test)]
+mod targeted_iframe_tests {
+    use super::*;
+
+    #[test]
+    fn greedy_tail_and_span_helper_edges() {
+        assert_eq!(wikidot_greedy_tail("x", "https://e.com", 0, &[]), None);
+        assert!(
+            wikidot_greedy_tail(
+                "https://e.com]]tail[[/iframe]]",
+                "https://e.com",
+                13,
+                &[]
+            )
+            .is_some()
+        );
+        assert!(
+            wikidot_greedy_tail(
+                "https://e.com]]tail[[/iframe]]",
+                "https://e.com",
+                13,
+                std::slice::from_ref(&(15..17))
+            )
+            .is_some()
+        );
+        assert!(
+            wikidot_greedy_tail(
+                "https://e.com]][[code]]x[[/code]][[/iframe]]",
+                "https://e.com",
+                13,
+                &[]
+            )
+            .is_none()
+        );
+        assert!(
+            wikidot_greedy_tail(
+                "https://e.com]][[codex]]x[[/code]][[/iframe]]",
+                "https://e.com",
+                13,
+                &[]
+            )
+            .is_some()
+        );
+        assert!(
+            wikidot_greedy_tail(
+                "https://e.com]]\n[[html]]x[[/html]][[/iframe]]",
+                "https://e.com",
+                13,
+                &[]
+            )
+            .is_some()
+        );
+        assert!(
+            wikidot_greedy_tail(
+                "https://e.com]]\n[[htmlx]]x[[/html]][[/iframe]]",
+                "https://e.com",
+                13,
+                &[]
+            )
+            .is_some()
+        );
+        assert!(
+            wikidot_greedy_tail("https://e.com]]\n[[html]]x", "https://e.com", 13, &[])
+                .is_none()
+        );
+        assert!(code_spans("[[codex]]").is_empty());
+        assert!(code_spans("[[code]]").is_empty());
+        assert!(code_spans("[[code]]x[[/code]]").len() == 1);
+        assert!(code_spans("[[code]]x").is_empty());
+        assert!(html_spans("[[html]]x[[/html]]").is_empty());
+        assert!(html_spans("x[[html]]x[[/html]]").is_empty());
+        assert!(html_spans("\n[[html]]x[[/html]]").len() == 1);
+        assert!(html_spans("\n[[htmlx]]").is_empty());
+        assert!(html_spans("\n[[html]]").is_empty());
+        assert!(html_spans("\n[[html]]x[[/html]]x[[/html]]").len() == 1);
+        assert!(html_spans("\n[[html]]x[[/html]]x[[/html]] ").len() == 1);
+    }
+}

@@ -47,3 +47,29 @@ fn try_consume_fn<'r, 't>(
 
     ok!(Element::Variable(cow!(variable)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn variable_rule_consumes_variable_token() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("{$foo}");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::Variable {
+            parser.step().expect("variable token");
+        }
+        let result = RULE_VARIABLE.try_consume(&mut parser);
+        assert!(result.is_ok());
+        let (elements, _, _) = result.expect("variable result").into();
+        assert!(matches!(
+            elements,
+            Elements::Single(Element::Variable(value)) if value == "foo"
+        ));
+    }
+}

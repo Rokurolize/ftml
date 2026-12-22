@@ -519,13 +519,70 @@ fn neutralize_newly_formed_pre_iftags(
     let mut patched = String::with_capacity(output.len() + barriers.len());
     let mut cursor = 0usize;
     for barrier in barriers {
-        if barrier < cursor || barrier > output.len() {
-            continue;
-        }
+        debug_assert!(barrier >= cursor && barrier <= output.len());
         patched.push_str(&output[cursor..barrier]);
         patched.push('\0');
         cursor = barrier;
     }
     patched.push_str(&output[cursor..]);
     *output = patched;
+}
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+
+    fn page() -> PageInfo<'static> {
+        PageInfo::dummy()
+    }
+
+    #[test]
+    fn targeted_iftags_helpers_cover_edges() {
+        let page = page();
+        assert!(matches!(
+            resolve_wikidot_iftags("plain", &page),
+            WikidotIftagsResolution::NotApplicable
+        ));
+        assert!(matches!(
+            resolve_wikidot_iftags("[[iftags +x]]gone[[/iftags]]", &page),
+            WikidotIftagsResolution::Rewritten(_)
+        ));
+        assert!(matches!(
+            resolve_wikidot_iftags("[[iftags +x]]gone[[/iftags]]", &page),
+            WikidotIftagsResolution::Rewritten(_)
+        ));
+        assert!(matches!(
+            resolve_wikidot_iftags(
+                "a@[[iftags +x]]b[[/iftags]]@[[iftags -x]]c[[/iftags]]",
+                &page
+            ),
+            WikidotIftagsResolution::Rewritten(_)
+        ));
+        assert!(matches!(
+            resolve_wikidot_iftags("a@[[iftags -x]]@b[[/iftags]]", &page),
+            WikidotIftagsResolution::Rewritten(_)
+        ));
+        assert!(matches!(
+            resolve_wikidot_iftags("[[iftags +x]]unclosed", &page),
+            WikidotIftagsResolution::Unchanged
+        ));
+        assert!(matches!(
+            resolve_wikidot_iftags("[[iftags +x]]unclosed [!-- x --]", &page),
+            WikidotIftagsResolution::Rewritten(_)
+        ));
+        assert!(matches!(
+            resolve_wikidot_iftags("plain [!-- comment --]", &page),
+            WikidotIftagsResolution::NotApplicable
+        ));
+        for source in [
+            "@@[[if[!--x--]tags +x]]@@",
+            "[[iftags[!--x--]",
+            "[!--[[if[!--x--]tags--]",
+        ] {
+            let _ = resolve_wikidot_iftags(source, &page);
+        }
+        assert_eq!(match_iftags_opener("nope", 0), None);
+        assert_eq!(match_iftags_opener("[[iftags", 0), None);
+        assert_eq!(match_iftags_opener("[[iftags x]]", 0), Some((8..10, 12)));
+    }
 }

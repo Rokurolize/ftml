@@ -159,3 +159,36 @@ fn preserve_wikidot_toc_entities<'t>(elements: &mut Vec<Element<'t>>) {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_toc_label_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::SHARED_HANDLE;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use std::collections::HashMap;
+
+    #[test]
+    fn derive_labels_boundary_mismatch_returns_early() {
+        let raw = vec![RawTocEntry {
+            elements: vec![Element::Text(Cow::Borrowed("\u{ffff}"))],
+            delayed: false,
+        }];
+        let mut depths = vec![(1, String::new())];
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let equations = HashMap::new();
+        let bibliographies = BibliographyList::new();
+        derive_labels(
+            raw,
+            &mut depths,
+            &page_info,
+            &settings,
+            &SHARED_HANDLE,
+            &equations,
+            &bibliographies,
+        );
+        assert!(depths[0].1.is_empty());
+    }
+}

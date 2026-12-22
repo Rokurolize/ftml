@@ -1445,3 +1445,156 @@ fn wikidot_tabview_follows_collapsible_or_tab_head(
     }
     matched && pos == opener_start
 }
+
+#[cfg(test)]
+mod targeted_block_rule_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{AttributeMap, CodeBlock, Container, ContainerType, Element};
+
+    #[test]
+    fn block_rule_helper_edges() {
+        let highlighter = Element::Code(Box::new(CodeBlock::default()));
+        assert!(!elements_open_tabview(&Elements::None));
+        assert!(elements_open_tabview(&Elements::Multiple(vec![
+            Element::TabView(Vec::new())
+        ])));
+        assert!(!elements_open_collapsible(&Elements::None));
+        assert!(elements_open_collapsible(&Elements::Multiple(vec![
+            Element::Collapsible(Box::new(crate::tree::CollapsibleElement {
+                elements: Vec::new(),
+                unfolded_tail_start: None,
+                wikidot_label_spans: Vec::new(),
+                wikidot_bottom_label_spans: None,
+                wikidot_block_open_elements: Vec::new(),
+                attributes: AttributeMap::new(),
+                start_open: false,
+                show_text: None,
+                hide_text: None,
+                show_top: true,
+                show_bottom: true,
+            }))
+        ])));
+        assert!(!elements_open_div(&Elements::None));
+        assert!(elements_open_div(&Elements::Multiple(vec![
+            Element::Container(Container::new(
+                ContainerType::Div,
+                Vec::new(),
+                AttributeMap::new(),
+            ))
+        ])));
+        assert!(!elements_open_note(&Elements::None));
+        assert!(elements_open_note(&Elements::Multiple(vec![
+            Element::Container(Container::new(
+                ContainerType::Note,
+                Vec::new(),
+                AttributeMap::new(),
+            ))
+        ])));
+        assert!(!elements_open_code(&Elements::None));
+        assert!(elements_open_code(&Elements::Multiple(vec![highlighter])));
+        assert!(!wikidot_literal_css_module(&Elements::None));
+        assert!(!wikidot_literal_css_module(&Elements::Single(
+            Element::Text(cow!("plain"))
+        )));
+        assert!(wikidot_literal_css_module(&Elements::Single(
+            Element::Text(cow!("[[module CSS x]]"))
+        )));
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_extra_bracket_complete_block_open(&parser));
+        assert!(!wikidot_label_opens_attributed_block(&parser, "", 0));
+        assert!(!wikidot_label_opens_attributed_block(&parser, "[[div", 0));
+        assert!(!wikidot_label_opens_attributed_block(
+            &parser,
+            "[[div ]]\n",
+            0
+        ));
+        assert!(wikidot_label_opens_attributed_block(
+            &parser,
+            "[[div a=b]]",
+            0
+        ));
+        assert!(!wikidot_label_opens_attributed_block(
+            &parser,
+            "[[div a=b]]",
+            99
+        ));
+        assert!(wikidot_tabview_follows_collapsible_or_tab_head(
+            b"> [[collapsible]]\n",
+            17
+        ));
+        assert!(wikidot_tabview_follows_collapsible_or_tab_head(
+            b">> [[tab]]",
+            10
+        ));
+        assert!(!wikidot_tabview_follows_collapsible_or_tab_head(
+            b"x[[tab]]",
+            8
+        ));
+        assert!(!wikidot_tabview_follows_collapsible_or_tab_head(
+            b"[[tab", 5
+        ));
+        assert!(!wikidot_tabview_follows_collapsible_or_tab_head(
+            b"[[div]]", 7
+        ));
+        for source in [
+            "[[http://x]]",
+            "[[http:x]]",
+            "[[foo:bar]]",
+            "[[foo:]]",
+            "[[foo bar]]",
+            "[[[foo]]]",
+            "[[[foo|label]]]",
+            "[[span a=b]]",
+            "[[div a=b]]",
+            "[[span_]]x[[/span]]",
+            "[[iframe https://x]]",
+            "[[html]]x[[/html]]",
+            "[[module CSS x]]",
+            "[[embedvideo]]",
+            "[[tab]]",
+            "[[tabview]]",
+            "[[collapsible]]",
+            "[[footnote]]",
+            "[[bibliography]]",
+            "[[button x]]",
+            "[[date 0]]",
+            "[[file x]]",
+            "[[image x]]",
+            "[[math]]x[[/math]]",
+            "[[size 1px]]",
+            "[[toc]]",
+            "[[gallery]]",
+            "[[user x]]",
+            "[[eqref x]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::InputEnd {
+                let _ = wikidot_extra_bracket_complete_block_open(&parser);
+                let _ = wikidot_label_opens_attributed_block(
+                    &parser,
+                    source,
+                    parser.current().span.start,
+                );
+                let _ = wikidot_extra_bracket_block_opener(&parser);
+                let _ = wikidot_scored_span_residual_opener(&parser);
+                let mut probe = parser.clone();
+                let _ = wikidot_extra_bracket_single_link(&mut probe);
+                let mut probe = parser.clone();
+                let _ = wikidot_double_bracket_interwiki(&mut probe);
+                let _ = wikidot_extra_bracket_complete_block_open(&parser);
+                parser.step().expect("advance");
+            }
+            let tokenization = crate::tokenize(source);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+        }
+        let _ = parse_wikidot_scored_span_residual;
+    }
+}

@@ -1706,3 +1706,183 @@ fn find_line_owned_align_close_byte(
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::parser::block_pairs::WikidotBlockKind;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tokenizer::Tokenization;
+
+    fn legacy_parser<'r, 't>(
+        tokenization: &'r Tokenization<'t>,
+        page_info: &'r PageInfo<'t>,
+        settings: &'r WikitextSettings,
+    ) -> Parser<'r, 't> {
+        Parser::new(tokenization, page_info, settings)
+    }
+
+    fn settings() -> WikitextSettings {
+        WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+    }
+
+    fn token<'a>(
+        token: Token,
+        slice: &'a str,
+        start: usize,
+        end: usize,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token,
+            slice,
+            span: start..end,
+        }
+    }
+
+    #[test]
+    fn scored_div_direct_state_suppresses_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = settings();
+        let tokenization = crate::tokenize("[[=]]\nline\n[[/=]]");
+        let mut parser = legacy_parser(&tokenization, &page_info, &settings);
+        parser.push_body_end_boundary(&["div"], false);
+        parser.enter_wikidot_scored_div_direct_body(2, 0);
+        assert!(parser.wikidot_in_scored_div_direct_body());
+        assert!(!parser.wikidot_scored_div_first_line_suppresses_at(1));
+        assert!(!parser.wikidot_scored_div_first_line_suppresses_at(3));
+
+        let pair = parser
+            .wikidot_block_pairs_for_test()
+            .pairs()
+            .iter()
+            .find(|pair| {
+                matches!(
+                    pair.kind,
+                    WikidotBlockKind::AlignCenter
+                        | WikidotBlockKind::AlignLeft
+                        | WikidotBlockKind::AlignRight
+                        | WikidotBlockKind::AlignJustify
+                )
+            })
+            .copied()
+            .expect("aligned block pair should exist");
+        parser.enter_wikidot_scored_div_direct_body(pair.head_byte + 1, 0);
+        assert!(
+            !parser.wikidot_scored_div_suppresses_align_at(pair.head_byte, "center",)
+        );
+        assert!(!parser.wikidot_scored_div_suppresses_align_at(pair.head_byte, "==",));
+    }
+
+    #[test]
+    fn crossed_close_slot_saturates_and_clears() {
+        let page_info = PageInfo::dummy();
+        let settings = settings();
+        let tokenization = crate::tokenize("");
+        let mut parser = legacy_parser(&tokenization, &page_info, &settings);
+        for _ in 0..6 {
+            parser.record_wikidot_crossed_close("block-div");
+        }
+        assert!(parser.has_wikidot_crossed_close());
+        for _ in 0..3 {
+            assert!(parser.take_wikidot_crossed_close("div"));
+        }
+        assert!(!parser.take_wikidot_crossed_close("div"));
+        assert!(!parser.has_wikidot_crossed_close());
+        assert!(!parser.take_wikidot_crossed_close("div"));
+        parser.record_wikidot_crossed_close("block-collapsible");
+        assert!(parser.take_wikidot_crossed_close("collapsible"));
+        parser.record_wikidot_crossed_close("blockquote");
+        assert!(parser.has_wikidot_crossed_close());
+        parser.record_wikidot_crossed_close("anchor");
+        parser.record_wikidot_crossed_close("unknown");
+    }
+
+    #[test]
+    fn footnote_head_byte_defaults_to_none() {
+        let page_info = PageInfo::dummy();
+        let settings = settings();
+        let tokenization = crate::tokenize("");
+        let mut parser = legacy_parser(&tokenization, &page_info, &settings);
+        assert_eq!(parser.wikidot_footnote_body_head_byte(), None);
+        parser.set_wikidot_footnote_body_head_byte(Some(54));
+        assert_eq!(parser.wikidot_footnote_body_head_byte(), Some(54));
+        parser.set_wikidot_footnote_body_head_byte(None);
+        assert_eq!(parser.wikidot_footnote_body_head_byte(), None);
+    }
+
+    #[test]
+    fn simple_table_crossed_split_closer_bit_marks_state() {
+        let page_info = PageInfo::dummy();
+        let settings = settings();
+        let tokenization = crate::tokenize("");
+        let mut parser = legacy_parser(&tokenization, &page_info, &settings);
+        parser.mark_wikidot_simple_table_crossed_split_closer(SplitDelimiter::Bold);
+        parser.mark_wikidot_simple_table_crossed_split_closer(SplitDelimiter::Italics);
+        let bits = parser.take_wikidot_simple_table_crossed_closers();
+        assert_eq!(
+            bits,
+            Parser::wikidot_simple_table_split_closer_bit(SplitDelimiter::Bold)
+                | Parser::wikidot_simple_table_split_closer_bit(SplitDelimiter::Italics)
+        );
+        assert_eq!(parser.take_wikidot_simple_table_crossed_closers(), 0);
+    }
+
+    #[test]
+    fn div_stream_skips_absent_segments_and_comments() {
+        assert_eq!(div_stream_skip_segment(&[], 0), None);
+        assert_eq!(
+            div_stream_skip_segment(&[token(Token::LeftBlock, "[[", 0, 2)], 0),
+            None
+        );
+        let tokens = [token(Token::Identifier, "x", 0, 1)];
+        assert_eq!(div_stream_skip_comment(&tokens, 0), None);
+        let tokens = [
+            token(Token::LeftComment, "[!--", 0, 4),
+            token(Token::Identifier, "x", 4, 5),
+        ];
+        assert_eq!(div_stream_skip_comment(&tokens, 0), None);
+        let tokens = [
+            token(Token::LeftComment, "[!--", 0, 4),
+            token(Token::DoubleDash, "--", 4, 6),
+            token(Token::RightBracket, "]", 6, 7),
+        ];
+        assert_eq!(div_stream_skip_comment(&tokens, 0), Some(3));
+    }
+
+    #[test]
+    fn div_stream_user_head_rejects_truncated_line_and_long_scans() {
+        let tokens = [
+            token(Token::LeftBlock, "[[", 0, 2),
+            token(Token::Identifier, "user", 2, 6),
+            token(Token::Whitespace, " ", 6, 7),
+            token(Token::LineBreak, "\n", 7, 8),
+            token(Token::Identifier, "x", 8, 9),
+        ];
+        assert_eq!(
+            div_stream_user_eating_head_end(&tokens, "[[user \nx", 0),
+            None
+        );
+
+        let mut long = Vec::with_capacity(16386);
+        long.push(token(Token::LeftBlock, "[[", 0, 2));
+        long.push(token(Token::Identifier, "user", 2, 6));
+        long.push(token(Token::Whitespace, " ", 6, 7));
+        for index in 0..16383 {
+            long.push(token(Token::Identifier, "x", 7, 8 + index));
+        }
+        assert_eq!(div_stream_user_eating_head_end(&long, "", 0), None);
+    }
+
+    #[test]
+    fn line_owned_align_close_handles_nesting_and_div_markers() {
+        let nested = "[[=]]\n[[=]]\n[[/=]]\n[[/=]]\n";
+        assert_eq!(find_line_owned_align_close_byte(nested, 0, "="), Some(19));
+        let direct = "[[=]]\nx\n[[/=]]\n";
+        assert_eq!(find_line_owned_align_close_byte(direct, 0, "="), Some(8));
+        let blocked = "[[=]]\n[[/div]]\n[[/=]]\n";
+        assert_eq!(find_line_owned_align_close_byte(blocked, 0, "="), None);
+        assert_eq!(find_line_owned_align_close_byte("no newline", 0, "="), None);
+    }
+}

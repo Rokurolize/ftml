@@ -72,16 +72,13 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:?}");
-        let [Element::Container(paragraph)] = tree.elements.as_slice() else {
-            panic!("expected one paragraph, got {:?}", tree.elements);
-        };
+        assert_eq!(tree.elements.len(), 1);
+        let paragraph =
+            crate::test::element_container(&tree.elements[0]).expect("paragraph");
         assert_eq!(paragraph.ctype(), ContainerType::Paragraph);
-        let [Element::Container(container)] = paragraph.elements() else {
-            panic!(
-                "expected one superscript container, got {:?}",
-                paragraph.elements()
-            );
-        };
+        assert_eq!(paragraph.elements().len(), 1);
+        let container =
+            crate::test::element_container(&paragraph.elements()[0]).expect("container");
 
         assert_eq!(container.ctype(), ContainerType::Superscript);
         assert!(container.attributes().get().is_empty());

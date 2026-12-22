@@ -37,25 +37,24 @@ fn simple_table_first_closer_is_edge_lead(parser: &Parser<'_, '_>) -> bool {
     if !parser.settings().layout.legacy() || !parser.in_wikidot_simple_table_cell() {
         return false;
     }
-    let mut crossed_column = false;
     let mut edge_pending = false;
     let mut edge_space = false;
+    let mut result = false;
     let tokens = parser.remaining();
     for (index, tok) in tokens.iter().enumerate() {
         if matches!(tok.token, Token::ParagraphBreak | Token::InputEnd) {
-            return false;
+            break;
         }
         if tok.token == Token::LineBreak {
             if !tokens
                 .get(index + 1)
                 .is_some_and(|next| is_table_column_token(next.token))
             {
-                return false;
+                break;
             }
             continue;
         }
         if is_table_column_token(tok.token) {
-            crossed_column = true;
             edge_pending = true;
             edge_space = false;
             continue;
@@ -66,17 +65,17 @@ fn simple_table_first_closer_is_edge_lead(parser: &Parser<'_, '_>) -> bool {
                 continue;
             }
             if edge_space && tok.token == Token::Superscript {
-                return true;
+                result = true;
+                break;
             }
             edge_pending = false;
             edge_space = false;
         }
         if tok.token == Token::Superscript {
-            return false;
+            break;
         }
     }
-    let _ = crossed_column;
-    false
+    result
 }
 
 fn try_consume_fn<'r, 't>(

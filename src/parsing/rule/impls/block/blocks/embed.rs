@@ -1031,3 +1031,84 @@ fn wikidot_embed_hex_entity_javascript_src_is_suppressed_to_empty() {
     );
     assert_eq!(html, "");
 }
+
+#[cfg(feature = "html")]
+#[test]
+fn wikidot_embed_opener_and_body_helpers_cover_rejections() {
+    assert!(!wikidot_embed_opener_matches("x", 0, "embed", true));
+    assert!(wikidot_embed_opener_matches("[[embed]]", 0, "embed", true));
+    assert!(wikidot_embed_opener_matches(
+        "[[em[!--c--]bed]]",
+        0,
+        "embed",
+        true
+    ));
+    assert!(!wikidot_embed_opener_matches(
+        "[[em[!--broken]]",
+        0,
+        "embed",
+        true
+    ));
+    assert!(wikidot_embed_opener_matches("[[embed]]", 0, "embed", false));
+    assert!(!wikidot_embed_opener_matches(
+        "[[em[!--c--]bed]]",
+        0,
+        "embed",
+        false
+    ));
+    assert!(!wikidot_embed_opener_matches("[[embed]]", 0, "other", true));
+
+    let cases = [
+        "<iframe>",
+        "<iframe src=\"x\" ",
+        "<iframe src=\"x\" ></iframe>",
+        "<iframe src=\"a\" src=\"b\" ></iframe>",
+        "<iframe src=\"x\" > </iframe>",
+        "<iframe></iframe>",
+        "<iframe src=\"x\" foo></iframe>",
+        "<iframe src=\"a\" src=\"b\"></iframe>",
+        "<iframe src=\"x\">   </iframe>",
+    ];
+    for body in cases {
+        let parsed = wikidot_embed_body(body);
+        let _ = matches!(parsed, WikidotEmbedBody::NoMatch);
+    }
+    let parsed = wikidot_embed_body("<iframe src=\"a\" src=\"b\"></iframe>");
+    assert!(matches!(
+        parsed,
+        WikidotEmbedBody::Iframe(embed)
+            if embed.to_owned()
+                == Embed::Iframe {
+                    url: Cow::Owned("b".to_owned()),
+                    html: Cow::Owned("<iframe src=\"b\"></iframe>".to_owned()),
+                }
+    ));
+
+    let parsed = wikidot_embed_body("<iframe src=\"x\" foo></iframe>");
+    assert!(matches!(
+        parsed,
+        WikidotEmbedBody::Iframe(Embed::Iframe { ref html, .. })
+            if html.contains(" foo=\"\"")
+    ));
+}
+
+#[cfg(feature = "html")]
+#[test]
+fn wikidot_embed_missing_video_argument_reports_block_missing_arguments() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    for source in ["[[embed vimeo]]", "[[embed youtube]]"] {
+        let tokenization = crate::tokenize(source);
+        let (_tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.kind() == ParseErrorKind::BlockMissingArguments),
+            "{source:?}: {errors:?}",
+        );
+    }
+}

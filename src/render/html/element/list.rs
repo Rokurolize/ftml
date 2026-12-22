@@ -298,3 +298,69 @@ pub fn render_list(
         buffer.truncate(end);
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::render::Handle;
+    use crate::render::html::output::HtmlOutput;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{BibliographyList, MathElement};
+
+    fn math_with_labels(labels: Vec<AttributeMap<'static>>) -> Element<'static> {
+        Element::Math(Box::new(MathElement {
+            name: None,
+            latex_source: cow!("x"),
+            environment: None,
+            wikidot_closer_line_br_prefix: false,
+            wikidot_block_open_elements: Vec::new(),
+            wikidot_label_spans: labels,
+            wikidot_capture_eq: false,
+        }))
+    }
+
+    #[test]
+    fn scope_math_pair_checks_labels_assignment_and_line_break_runs() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let handle = Handle;
+        let elements: [Element<'static>; 0] = [];
+        let footnotes: [Vec<Element<'static>>; 0] = [];
+        let bibliographies = BibliographyList::new();
+        let mut ctx = HtmlContext::new(
+            &info,
+            &handle,
+            &settings,
+            &elements,
+            &footnotes,
+            &bibliographies,
+            0,
+        );
+        let empty_span = Element::Container(Container::new(
+            ContainerType::Span,
+            Vec::new(),
+            AttributeMap::new(),
+        ));
+        let unlabeled = vec![empty_span.clone(), math_with_labels(Vec::new())];
+        assert!(!render_scope_math_pair(&mut ctx, &unlabeled, 0));
+
+        let unassigned = vec![empty_span, math_with_labels(vec![AttributeMap::new()])];
+        assert!(!render_scope_math_pair(&mut ctx, &unassigned, 0));
+
+        let breaks_span = Element::Container(Container::new(
+            ContainerType::Span,
+            vec![Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap())],
+            AttributeMap::new(),
+        ));
+        let assigned = vec![breaks_span, math_with_labels(vec![AttributeMap::new()])];
+        let math_ptr = std::ptr::from_ref(&assigned[1]) as usize;
+        ctx.assign_wikidot_equation_number(
+            math_ptr,
+            std::num::NonZeroUsize::new(1).unwrap(),
+        );
+        assert!(render_scope_math_pair(&mut ctx, &assigned, 0));
+        let output = HtmlOutput::from(ctx);
+        assert!(output.body.contains("equation-number"), "{}", output.body);
+    }
+}

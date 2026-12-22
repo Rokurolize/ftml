@@ -135,3 +135,34 @@ where
 {
     operation()
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod targeted_tests {
+    use super::*;
+
+    #[test]
+    fn bounded_stack_checks_short_circuit_inside_worker_and_reenter() {
+        assert!(!on_bounded_tree_stack());
+        let result = run_on_bounded_tree_stack("traversal-test", || {
+            assert!(on_bounded_tree_stack());
+            let element = Element::Text(cow!("x"));
+            assert!(!element_requires_bounded_tree_stack(&element));
+            assert!(!elements_require_bounded_tree_stack(std::slice::from_ref(
+                &element
+            )));
+            let tree = SyntaxTree::default();
+            assert!(!tree_requires_bounded_tree_stack(&tree));
+            run_on_bounded_tree_stack("traversal-nested", || 7)
+        });
+        assert_eq!(result, 7);
+    }
+
+    #[test]
+    fn bounded_stack_worker_panic_is_resumed_on_the_caller() {
+        let result = std::panic::catch_unwind(|| {
+            let _: () =
+                run_on_bounded_tree_stack("traversal-panic", || panic!("worker failure"));
+        });
+        assert!(result.is_err());
+    }
+}

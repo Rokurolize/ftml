@@ -1798,3 +1798,97 @@ mod targeted_literal_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_literal_edge_tests {
+    use super::*;
+
+    #[test]
+    fn post_comment_parser_function_ranges_skip_literal_comment_openers() {
+        let source = "[[code]][!--x--][[/code]][!--y--]";
+        let index = LiteralRegionIndex::for_post_comment_parser_functions(source);
+        assert!(index.contains(source.find("y").unwrap()));
+
+        let nested = "[!--a\n[[code]]\n--] x\n[[/code]]\n--]";
+        let index = LiteralRegionIndex::for_post_comment_parser_functions(nested);
+        assert!(index.contains(nested.find('x').unwrap()));
+    }
+
+    #[test]
+    fn parser_function_footnote_ranges_require_spaced_names_and_skip_literal_closes() {
+        for source in [
+            "[[#ifexprX 1]] [[footnote]]",
+            "[[#ifX 1]] [[footnote]]",
+            "[[#if x ]] [[footnote]]",
+        ] {
+            assert!(
+                LiteralRegionIndex::new(source).ranges().is_empty(),
+                "{source}"
+            );
+        }
+        let source = "[[#if x\n[[code]]\n]]\n[[/code]]\n[[footnote]]";
+        let index = LiteralRegionIndex::new(source);
+        assert!(index.contains(source.find("[[footnote]]").unwrap()));
+    }
+
+    #[test]
+    fn closed_literal_cache_and_unclosed_invalid_closers_are_exercised() {
+        let repeated = "> [[code]]\n> a\n> [[code]]\n> b\n";
+        assert!(
+            LiteralRegionIndex::for_comments(repeated)
+                .ranges()
+                .is_empty()
+        );
+
+        let quoted = "> [[code]]\n> [[/code]]x\noutside";
+        let mut ranges = Vec::new();
+        collect_wikidot_literal_blocks(quoted, &mut ranges, true);
+        assert!(ranges.is_empty());
+
+        let opener_invalid = "[[code]] [[/code]]x\noutside";
+        let mut ranges = Vec::new();
+        collect_wikidot_literal_blocks(opener_invalid, &mut ranges, true);
+        assert!(ranges.is_empty());
+    }
+
+    #[test]
+    fn same_line_paired_ranges_support_non_pair_delimiters() {
+        let source = "a@@@b@@@c";
+        let mut ranges = Vec::new();
+        collect_same_line_paired_ranges(source, "@@@", "@@@", &mut ranges);
+        assert_eq!(ranges, vec![1..8]);
+    }
+
+    #[test]
+    fn module_form_and_html_collectors_cover_blocked_and_body_branches() {
+        let source = "[[module foo]]\nbody\n[[/module]]\n";
+        let base = LiteralRegionIndex::default();
+        let mut ranges = Vec::new();
+        collect_wikidot_module_body_ranges(source, &base, &mut ranges);
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(&source[ranges[0].clone()], "body\n");
+
+        let form = "[[code]]\n[[form]]\n[[/form]]\n[[/code]]";
+        let opener = form.find("[[form]]").unwrap();
+        assert_eq!(wikidot_form_block_end(form, opener), None);
+
+        let blocked_form = "x[[form]]\n[[/form]]";
+        let mut ranges = Vec::new();
+        collect_wikidot_form_ranges(
+            blocked_form,
+            std::slice::from_ref(&(1..9)),
+            &mut ranges,
+        );
+        assert!(ranges.is_empty());
+
+        let html = "[[html]]\nbody\n[[/html]]\n[[/html]]\n";
+        let first_close = html.find("[[/html]]").unwrap();
+        let mut ranges = Vec::new();
+        collect_wikidot_html_ranges(
+            html,
+            std::slice::from_ref(&(first_close..first_close + 9)),
+            &mut ranges,
+        );
+        assert_eq!(ranges, vec![0..html.len() - 1]);
+    }
+}

@@ -2963,3 +2963,196 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_footnote_block_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{AttributeMap, Container, ContainerType, Element};
+    use std::borrow::Cow;
+
+    #[test]
+    fn targeted_footnote_block_string_helpers() {
+        assert!(wikidot_footnote_has_blank_before_unscored_list(
+            "a\n  \n[[ul]]x[[/ul]]"
+        ));
+        assert!(!wikidot_footnote_has_blank_before_unscored_list(
+            "a\n[[ul]]"
+        ));
+        assert!(!wikidot_ends_with_closed_scored_inline(
+            "[[span]]x[[/span]]"
+        ));
+        assert!(wikidot_ends_with_closed_scored_inline(
+            "[[span_]]x[[/span]]"
+        ));
+        assert!(!wikidot_ends_with_closed_scored_inline("[[a]]x[[/a]]"));
+        assert!(wikidot_ends_with_closed_scored_inline("[[a_]]x[[/a]]"));
+        assert!(!wikidot_ends_with_closed_scored_inline("[[ul]]x[[/ul]]"));
+        assert!(wikidot_ends_with_closed_scored_inline("[[ul_]]x[[/ul]]"));
+        assert!(!wikidot_ends_with_closed_scored_inline("[[ol]]x[[/ol]]"));
+        assert!(wikidot_ends_with_closed_scored_inline("[[ol_]]x[[/ol]]"));
+        assert!(!wikidot_ends_with_closed_scored_inline("x[[/b]]"));
+        assert!(wikidot_starts_with_closed_scored_inline(
+            " [[span_]]x[[/span]]"
+        ));
+        assert!(!wikidot_starts_with_closed_scored_inline(" [[span_]]"));
+        assert!(!wikidot_starts_with_closed_scored_inline("[[span]]"));
+
+        let mut elements = Vec::new();
+        assert!(!wikidot_footnote_apply_trailing_underscore_break(
+            "--]",
+            &mut elements
+        ));
+        let mut elements =
+            vec![Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap())];
+        assert!(wikidot_footnote_apply_trailing_underscore_break(
+            "a _",
+            &mut elements
+        ));
+        let mut elements = vec![Element::Text(Cow::Borrowed("x"))];
+        assert!(wikidot_footnote_apply_trailing_underscore_break(
+            "a _\n",
+            &mut elements
+        ));
+        let mut elements = vec![Element::Text(Cow::Borrowed("x"))];
+        assert!(!wikidot_footnote_apply_trailing_underscore_break(
+            "a _",
+            &mut elements
+        ));
+        let mut elements = vec![Element::LineBreak];
+        assert!(!wikidot_footnote_apply_trailing_underscore_break(
+            "a _",
+            &mut elements
+        ));
+        let mut elements = vec![
+            Element::Text(Cow::Borrowed("a ")),
+            Element::Text(Cow::Borrowed("_")),
+        ];
+        assert!(wikidot_footnote_apply_trailing_underscore_break(
+            "a _",
+            &mut elements
+        ));
+        let mut elements = vec![Element::Text(Cow::Borrowed("a_"))];
+        assert!(wikidot_footnote_apply_trailing_underscore_break(
+            "a _",
+            &mut elements
+        ));
+        assert_eq!(wikidot_footnote_trailing_center_line("a\n= "), None);
+        assert_eq!(
+            wikidot_footnote_trailing_center_line("a\n= x"),
+            Some(("= x", "x"))
+        );
+
+        let mut elements = Vec::new();
+        wikidot_footnote_strip_malformed_empty_definition(&mut elements, "x");
+        wikidot_footnote_strip_malformed_empty_definition(&mut elements, ":  :");
+        assert!(elements.is_empty());
+
+        let mut elements = vec![Element::Text(Cow::Borrowed("a"))];
+        assert!(!wikidot_footnote_strip_trailing_text(&mut elements, "  "));
+        let mut elements = vec![Element::Text(Cow::Borrowed("abc"))];
+        assert!(wikidot_footnote_strip_trailing_text(&mut elements, "bc"));
+        assert_eq!(elements, vec![Element::Text(Cow::Borrowed("a"))]);
+
+        assert!(!wikidot_unclosed_before_bibliography_closer(
+            &Parser::new(
+                &crate::tokenize("x"),
+                &PageInfo::dummy(),
+                &WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+            ),
+            999
+        ));
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_quote_close_tail_at(&parser, 999));
+        assert!(!wikidot_footnote_follows_quote_close("x", 99));
+        assert!(!wikidot_footnote_in_bibliography("x", 99));
+        assert!(!wikidot_fused_close_swallowed_token("é", 1));
+        assert!(!wikidot_fused_close_swallowed_token("x", 0));
+        assert!(!wikidot_token_space_precedes_footnote("é", 1));
+        assert!(wikidot_token_space_precedes_footnote("x {{   }}", 9));
+        assert!(wikidot_token_space_precedes_footnote("##  ****", 8));
+
+        let mut elements = vec![Element::Text(Cow::Borrowed(">>>tail"))];
+        restore_wikidot_footnote_first_body_line(
+            &mut elements,
+            "[[footnote]]\n>>>tail\n[[/footnote]]",
+            0,
+        );
+        let mut elements = Vec::new();
+        restore_wikidot_footnote_first_body_line(
+            &mut elements,
+            "[[footnote]]\n>tail\n[[/footnote]]",
+            0,
+        );
+        let mut elements = Vec::new();
+        restore_wikidot_footnote_first_body_line(
+            &mut elements,
+            "[[footnote]]\n= center\n[[/footnote]]",
+            0,
+        );
+
+        assert_eq!(wikidot_marked_bare_close("*[[/footnote]]", 0), Some("*"));
+        assert_eq!(wikidot_marked_bare_close("#[[/footnote]]", 0), Some("#"));
+        assert_eq!(wikidot_marked_bare_close("[[/footnote]]", 0), None);
+        assert_eq!(wikidot_marked_bare_close("x", 99), None);
+
+        let mut elements = Vec::new();
+        restore_wikidot_footnote_trailing_colon_line(&mut elements, "x", 0);
+        let mut elements = vec![Element::Text(Cow::Borrowed("x"))];
+        restore_wikidot_footnote_trailing_colon_line(
+            &mut elements,
+            "[[footnote]]x\n:[[/footnote]]",
+            0,
+        );
+        assert!(elements.contains(&Element::Text(Cow::Borrowed(":"))));
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Borrowed(":"))],
+            AttributeMap::new(),
+        ))];
+        restore_wikidot_footnote_trailing_colon_line(
+            &mut elements,
+            "[[footnote]]: a\n:[[/footnote]]",
+            0,
+        );
+        let mut elements = vec![Element::Text(Cow::Borrowed(":"))];
+        restore_wikidot_footnote_trailing_colon_line(
+            &mut elements,
+            "[[footnote]]: a\n:[[/footnote]]",
+            0,
+        );
+        let mut elements = vec![Element::Text(Cow::Borrowed("x"))];
+        restore_wikidot_footnote_trailing_colon_line(
+            &mut elements,
+            "[[footnote]]: a\n:[[/footnote]]",
+            0,
+        );
+        assert!(!wikidot_joined_definition_term_swallows_footnote(
+            ":  [[footnote]]",
+            3
+        ));
+        assert!(wikidot_joined_definition_term_swallows_footnote(
+            ": term[[footnote]]",
+            6
+        ));
+
+        let mut elements = vec![Element::Text(Cow::Borrowed("*"))];
+        assert!(wikidot_footnote_strip_trailing_marker(&mut elements, "*"));
+        let mut elements = vec![Element::Text(Cow::Borrowed("x"))];
+        assert!(!wikidot_footnote_strip_trailing_marker(&mut elements, "*"));
+        assert!(!wikidot_empty_body_list_close("[[footnote]]x", 0));
+        assert!(wikidot_empty_body_list_close(
+            "[[footnote]]\n*[[/footnote]]",
+            0
+        ));
+        assert!(!wikidot_footnote_blank_line_before("[[footnote]]x", 0, 99));
+        assert!(!wikidot_footnote_blank_line_before("[[footnote]]", 0, 0));
+        assert!(!wikidot_footnote_blank_line_before("[[footnote]]x", 0, 999));
+        assert!(!wikidot_footnote_blank_line_before("[[footnote]]x", 0, 13));
+    }
+}

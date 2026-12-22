@@ -1063,4 +1063,83 @@ mod tests {
             output.body,
         );
     }
+    #[test]
+    fn css_closer_helpers_handle_whitespace_and_rejections() {
+        assert!(matches!(
+            css_module_closer_at(b"[[/ module ]]", 0),
+            Some(CssModuleCloser { start: 0, end: 13 })
+        ));
+        assert!(css_module_closer_at(b"[[/ ]", 0).is_none());
+        assert!(css_module_closer_at(b"[[/module", 0).is_none());
+        let source = "x[[/div]]y[[/module]]z";
+        assert_eq!(
+            wikidot_css_closer(source, 0, source.len()),
+            Some("[[/module]]"),
+        );
+        assert_eq!(wikidot_css_closer("[[/div]]", 0, 8), None);
+    }
+
+    #[test]
+    fn css_module_head_line_checks_cover_invalid_heads() {
+        assert!(!wikidot_line_starts_module("[[moduleListPages]]", "css"));
+        assert!(!wikidot_line_starts_module("[[module c", "css"));
+        assert!(wikidot_line_starts_module("[[module css]]", "css"));
+        assert!(wikidot_line_starts_module("[[module CSS x", "css"));
+        assert_eq!(wikidot_module_head_offsets("[[module CSS]]\n"), [0]);
+    }
+
+    #[test]
+    fn css_body_helpers_cover_non_legacy_and_missing_opener_close() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization = crate::tokenize("abc");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_css_body_starts_on_new_line(&parser));
+
+        let tokenization = crate::tokenize("body[[/module]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("body token");
+        assert_eq!(get_css_body_text(&mut parser).expect("body text"), "body",);
+
+        let tokenization = crate::tokenize("body[[/module]][[/module]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("body token");
+        assert_eq!(
+            get_css_body_text_after_skipping_end_blocks(&mut parser, 1)
+                .expect("skipped body text"),
+            "body[[/module]]",
+        );
+    }
+
+    #[test]
+    fn wikijump_css_quoted_closer_strips_crlf_before_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization =
+            crate::tokenize("[[module CSS]]\n.a{content:\"[[/module]]\"}\r\n[[/module]]");
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            tree.elements,
+            vec![Element::Style(cow!(".a{content:\"[[/module]]\"}"))],
+        );
+    }
+    #[test]
+    fn wikidot_css_nested_module_body_branches() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[module CSS]]\n[[module Rate]][[/module]]\n[[/module]]",
+            "[[module CSS]]\n[[module Rate]][[/module]]",
+            "[[module CSS]]\n[[module Rate]]\nbody\n[[/module]]\n[[/module]]",
+            "[[module CSS]]\n[[module Rate]]\nbody\n[[/module]]",
+            "[[module CSS]]\n[[/div]]",
+            "[[module CSS]]\nok\n[[module Rate]]\nbody\n[[/module]]\n[[/module]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = (tree, errors);
+        }
+    }
 }

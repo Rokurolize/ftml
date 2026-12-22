@@ -105,29 +105,27 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty());
-        match tree.elements.as_slice() {
-            [Element::Container(container)] => match container.elements() {
-                [
-                    Element::BibliographyCite {
-                        label: first_label,
-                        brackets: first_brackets,
-                        ..
-                    },
-                    Element::LineBreak,
-                    Element::BibliographyCite {
-                        label: second_label,
-                        brackets: second_brackets,
-                        ..
-                    },
-                ] => {
-                    assert_eq!(first_label, "alpha");
-                    assert!(*first_brackets);
-                    assert_eq!(second_label, "beta");
-                    assert!(!second_brackets);
-                }
-                other => panic!("expected two bibliography cites, got {other:?}"),
-            },
-            other => panic!("expected citation paragraph, got {other:?}"),
-        }
+        assert_eq!(tree.elements.len(), 1);
+        let container = crate::test::element_container(&tree.elements[0])
+            .expect("paragraph container");
+        assert!(matches!(
+            container.elements(),
+            [
+                Element::BibliographyCite {
+                    label: first_label,
+                    brackets: first_brackets,
+                    ..
+                },
+                Element::LineBreak,
+                Element::BibliographyCite {
+                    label: second_label,
+                    brackets: second_brackets,
+                    ..
+                },
+            ] if first_label == "alpha"
+                && *first_brackets
+                && second_label == "beta"
+                && !*second_brackets
+        ));
     }
 }

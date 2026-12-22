@@ -1875,3 +1875,290 @@ pub(super) fn wikidot_next_line_starts_pipe_table_or_deflist(
                 .get(1)
                 .is_some_and(|b| matches!(b, b' ' | b'\t')))
 }
+
+#[cfg(test)]
+mod targeted_lookahead_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn anchor_lookahead_string_helpers_cover_short_and_missing_inputs() {
+        assert!(!wikidot_preceded_by_underscore_break("abc", 10, 2));
+        assert!(!wikidot_preceded_by_underscore_break("x_\n", 3, 2));
+        assert!(wikidot_preceded_by_underscore_break(" _\n", 3, 2));
+
+        assert!(!wikidot_scored_anchor_leads_explicit_list_with_scored_tail(
+            "x", 10
+        ));
+        assert!(!wikidot_scored_anchor_leads_explicit_list_with_scored_tail(
+            "x[[/a]]\n[[ul]]\n[[ul]]\n[[/ul]]",
+            0
+        ));
+        assert!(!wikidot_scored_anchor_leads_explicit_list_with_scored_tail(
+            "x[[/a]]\n[[ul]]\n[[/ul]]\n\n",
+            0
+        ));
+        assert!(wikidot_scored_anchor_leads_explicit_list_with_scored_tail(
+            "x[[/a]]\n[[ul]]\n[[/ul]]\n\n[[a_]]x[[/a]]tail",
+            0
+        ));
+
+        assert!(!wikidot_scored_anchor_in_demoted_div_before_explicit_list(
+            "abc", 10, 0
+        ));
+        assert!(!wikidot_scored_anchor_in_demoted_div_before_explicit_list(
+            "[[div]]\n",
+            8,
+            50
+        ));
+        assert!(wikidot_scored_anchor_in_demoted_div_before_explicit_list(
+            "[[div]]\n[[a_ href=\"x\"]]body[[/a]]\n\n[[ol]]x[[/ol]]\n[[/div]]",
+            8,
+            23
+        ));
+        assert!(!wikidot_scored_anchor_in_demoted_div_before_explicit_list(
+            "[[div]]\n[[a_ href=\"x\"]]body[[/a]]\n\n[[xx]]x[[/xx]]\n[[/div]]",
+            8,
+            23
+        ));
+
+        assert!(!wikidot_anchor_body_single_line("abc", 10));
+        assert!(!wikidot_anchor_body_single_line("abc", 0));
+        assert!(wikidot_anchor_body_single_line("x[[/a]]", 0));
+        assert!(!wikidot_anchor_close_followed_by_horiz_ws_break("abc", 10));
+        assert!(!wikidot_anchor_close_followed_by_horiz_ws_break("abc", 0));
+        assert!(wikidot_anchor_close_followed_by_horiz_ws_break(
+            "[[/a]] \nx",
+            0
+        ));
+        assert!(!wikidot_after_sibling_scored_registers_score(
+            "> [[a]]", 2, 6
+        ));
+        assert!(!wikidot_after_sibling_scored_registers_score("abc", 0, 10));
+        assert!(wikidot_after_sibling_scored_registers_score(
+            "[[a]]\n+ heading",
+            0,
+            5
+        ));
+        assert!(wikidot_after_sibling_scored_registers_score(
+            "[[a]]\n\n> quote",
+            0,
+            5
+        ));
+        assert!(wikidot_after_sibling_scored_registers_score(
+            "[[a]]\n[[note]]",
+            0,
+            5
+        ));
+        assert!(!wikidot_after_sibling_scored_registers_score(
+            "[[a]]\nplain",
+            0,
+            5
+        ));
+        assert!(!wikidot_scored_anchor_followed_by_bare_block("body", 0));
+        assert!(!wikidot_scored_anchor_followed_by_bare_block(
+            "x[[/a]]plain",
+            0
+        ));
+    }
+
+    #[test]
+    fn nested_anchor_string_helpers_cover_missing_and_nested_closers() {
+        assert!(!wikidot_nested_anchor_stays_literal("abc", 10));
+        assert!(!wikidot_nested_anchor_stays_literal("x[[a]]", 6));
+        assert!(!wikidot_nested_anchor_stays_literal(
+            "x[[a]] [[a]] [[/a]] tail",
+            13
+        ));
+        let nested = "x[[a]] [[a]] [[a]] [[/a]] tail [[/a]]";
+        let opener_start = nested.find("[[a]] [[/a]]").expect("inner opener");
+        assert!(wikidot_nested_anchor_stays_literal(nested, opener_start));
+        assert!(!wikidot_nested_anchor_stays_literal(
+            "x[[a]] [[a]] [[a]] [[/a]][[/a]][[/a]]",
+            13
+        ));
+
+        assert_eq!(
+            wikidot_classify_scored_anchor_nested_unscored_split(
+                "[[a href=\"#y\"]]body[[/a]]x\n\ny\n\n[[/a]]",
+                0,
+                0,
+                19
+            ),
+            None
+        );
+        let two = "[[a href=\"#y\"]]x[[a href=\"#z\"]]y[[/a]]z\n\nw[[/a]][[/a]]";
+        let second_open = two.find("[[a href=\"#z\"]]").expect("second opener");
+        assert_eq!(
+            wikidot_classify_scored_anchor_nested_unscored_split(two, 0, 0, 19),
+            None
+        );
+        assert!(
+            wikidot_classify_scored_anchor_nested_unscored_split(two, 0, 0, 19).is_none()
+        );
+        assert_eq!(
+            wikidot_classify_scored_anchor_nested_unscored_split(
+                two,
+                0,
+                second_open,
+                second_open + 16
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn unscored_nested_scored_split_returns_none_for_trailing_text() {
+        let source = "[[a_ href=\"#x\"]]\nx\n[[/a]][[/a]]tail";
+        assert!(
+            wikidot_classify_unscored_anchor_nested_scored_split(source, 0).is_none()
+        );
+        let source = "[[a_ href=\"#x\"]]\nx\n[[/a]][[/a]]";
+        assert!(
+            wikidot_classify_unscored_anchor_nested_scored_split(source, 0).is_some()
+        );
+    }
+
+    #[test]
+    fn deferred_outer_anchor_duplicate_prefix_covers_quote_and_marker_edges() {
+        assert!(
+            wikidot_deferred_outer_anchor_duplicate_prefix(
+                "[[a href=\"x\"]]\n> body\n> [[a href=\"y\"]]",
+                "[[a href=\"x\"]]\n> body\n> ".len()
+            )
+            .is_none()
+        );
+        assert!(
+            wikidot_deferred_outer_anchor_duplicate_prefix(
+                "[[a href=\"x\"]]\n> [[a href=\"y\"]]\n> next",
+                "[[a href=\"x\"]]\n> ".len()
+            )
+            .is_none()
+        );
+        assert!(
+            wikidot_deferred_outer_anchor_duplicate_prefix(
+                "[[A href=\"x\"]]\n* [[a href=\"y\"]]",
+                "[[A href=\"x\"]]\n* ".len()
+            )
+            .is_some()
+        );
+        assert!(
+            wikidot_deferred_outer_anchor_duplicate_prefix(
+                "[[a href=\"unterminated]]\n* [[a href=\"y\"]]",
+                "[[a href=\"unterminated]]\n* ".len()
+            )
+            .is_some()
+        );
+        assert!(
+            wikidot_deferred_outer_anchor_duplicate_prefix(
+                "[[a href='x']]\n* [[a href=\"y\"]]",
+                "[[a href='x']]\n* ".len()
+            )
+            .is_some()
+        );
+        assert!(
+            wikidot_deferred_outer_anchor_duplicate_prefix(
+                "[[a href='unterminated]]\n* [[a href=\"y\"]]",
+                "[[a href='unterminated]]\n* ".len()
+            )
+            .is_some()
+        );
+        assert!(
+            wikidot_deferred_outer_anchor_duplicate_prefix(
+                "[[a =\"x\"]]\n* [[a href=\"y\"]]",
+                "[[a =\"x\"]]\n* ".len()
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn unshielded_anchor_and_shielded_module_helpers_cover_breaks() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[module x]]\n[[/",
+            "[[module x]]\n[[",
+            "[[module x]]\n[[abc",
+            "[[module x]]\n[[a href=\"#x\"]]x[[/a]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let parser = Parser::new(&tokenization, &page_info, &settings);
+            let _ = wikidot_unshielded_anchor_has_closer(&parser, source.len());
+            let _ = anchor_closers_eaten_by_code_token(&parser, 0);
+        }
+        assert!(!anchor_closers_eaten_by_code_token(
+            &Parser::new(&crate::tokenize("[[/a"), &page_info, &settings),
+            0
+        ));
+        assert!(!wikidot_unshielded_anchor_has_closer(
+            &Parser::new(&crate::tokenize("plain"), &page_info, &settings),
+            0
+        ));
+    }
+
+    #[test]
+    fn simulate_anchor_opener_covers_size_and_nested_states() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let huge = "a".repeat(65_537);
+        let tokenization = crate::tokenize(&huge);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(wikidot_simulate_anchor_opener(&parser, 0).is_none());
+
+        for source in [
+            "[[a href=\"#x\"]]x[[/a]]",
+            "[[a href=\"#x\"]][[a href=\"#y\"]]x[[/a]][[/a]]",
+            "[[a href=\"#x\"]][[a href=\"#y\"]]x[[/a]]tail[[/a]]",
+            "[[a href=\"#x\"]][[a href=\"#y\"]]x[[/a]]\n\n[[a href=\"#z\"]]y[[/a]][[/a]]",
+            "[[a href=\"#x\"]][[a href=\"#y\"]]x[[/a]][[a href=\"#z\"]]y[[/a]]",
+            "[[a href=\"#x\"]][[a href=\"#y\"]]x[[/a]]tail",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let parser = Parser::new(&tokenization, &page_info, &settings);
+            let _ = wikidot_simulate_anchor_opener(&parser, 0);
+        }
+    }
+
+    #[test]
+    fn skip_scored_anchor_blank_leading_ws_covers_comment_break_and_update() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\n\n[!-- unclosed";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftComment
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().expect("advance to comment");
+        }
+        wikidot_skip_scored_anchor_blank_leading_ws(&mut parser, 2);
+
+        let source = "\n\n x\n[[/a]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 2 {
+            parser.step().expect("advance to whitespace");
+        }
+        let before = parser.current().span.start;
+        wikidot_skip_scored_anchor_blank_leading_ws(&mut parser, 2);
+        assert!(parser.current().span.start >= before);
+    }
+
+    #[test]
+    fn native_list_and_pipe_lookaheads_cover_input_end() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::InputEnd {
+            parser.step().expect("advance to input end");
+        }
+        assert!(!wikidot_next_line_starts_native_list(&parser));
+        assert!(!wikidot_next_line_starts_pipe_table_or_deflist(&parser));
+        assert!(!wikidot_next_line_is_scored_anchor_inline_cont(&parser));
+    }
+}

@@ -1904,3 +1904,219 @@ mod tests {
         assert_eq!(html_para, "<p>alpha<br />\n<br />\nbeta</p>");
     }
 }
+
+#[cfg(test)]
+mod targeted_comment_edge_tests {
+    use super::*;
+
+    #[test]
+    fn refine_comment_literal_ranges_handles_invalid_bracketed_openers() {
+        let text = "[[code [!--x--] ]]tail";
+        let mut out = Vec::new();
+        let mut invalidated = BTreeSet::new();
+        refine_comment_literal_ranges(
+            text,
+            0,
+            std::slice::from_ref(&(0..text.len())),
+            &mut out,
+            &mut invalidated,
+        );
+        assert!(out.is_empty());
+        assert!(invalidated.contains(&2));
+    }
+
+    #[test]
+    fn comment_only_line_elision_handles_crlf() {
+        let mut text = "a\n[!--x--]\r\nb".to_owned();
+        substitute_wikidot(&mut text);
+        assert_eq!(text, "a\nb");
+    }
+
+    #[test]
+    fn table_comment_run_covers_crlf_and_invalid_remainders() {
+        let crlf = "|| a ||\n[!--c--] \r\n|| b ||\n";
+        let literal = CommentLiteralRegions::new(crlf);
+        let open = crlf.find("[!--").unwrap();
+        let run = table_comment_run(
+            crlf,
+            open,
+            &literal,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        );
+        assert!(run.is_some());
+
+        for source in ["|| a ||\n[!--c--]x\n|| b ||\n", "|| a ||\n[!--c--]"] {
+            let literal = CommentLiteralRegions::new(source);
+            let open = source.find("[!--").unwrap();
+            let run = table_comment_run(
+                source,
+                open,
+                &literal,
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+            );
+            assert!(run.is_none(), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn list_comment_run_and_line_break_helpers_cover_rejections() {
+        let source = "* a\n[!--x--]\n* b";
+        let open = source.find("[!--").unwrap();
+        let literal = CommentLiteralRegions::new(source);
+        let result = list_comment_run(
+            source,
+            open,
+            false,
+            &literal,
+            &BTreeSet::new(),
+            &BTreeSet::from([open]),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        );
+        assert_eq!(result, None);
+
+        let source = "* a\nplain\n* b";
+        let literal = CommentLiteralRegions::new(source);
+        let result = list_comment_run(
+            source,
+            4,
+            false,
+            &literal,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        );
+        assert_eq!(result, None);
+
+        let source = "* a\n[!--x--]\r\n* b";
+        let open = source.find("[!--").unwrap();
+        let literal = CommentLiteralRegions::new(source);
+        let result = list_comment_run(
+            source,
+            open,
+            false,
+            &literal,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        );
+        assert_eq!(result, Some(source.find("* b").unwrap()));
+
+        assert_eq!(line_break_start("a\r\nb", 3), Some(1));
+        assert_eq!(line_break_start("abc", 0), None);
+    }
+
+    #[test]
+    fn subscript_and_chained_comment_helpers_cover_guard_branches() {
+        let text = ",,,[!--x--],,";
+        let open = text.find("[!--").unwrap();
+        let close = text.find("--]").unwrap() + 3;
+        assert_eq!(comment_only_subscript(text, open, close), None);
+
+        let text = ",,[!--x--],,,";
+        let open = text.find("[!--").unwrap();
+        let close = text.find("--]").unwrap() + 3;
+        assert_eq!(comment_only_subscript(text, open, close), None);
+
+        let text = ",,[!--x--],,";
+        let open = text.find("[!--").unwrap();
+        let close = text.find("--]").unwrap() + 3;
+        assert_eq!(
+            comment_only_subscript(text, open, close),
+            Some((open - 2, close + 2)),
+        );
+
+        let source = "[!--a--]\r\n[!--b--]\nx";
+        let literal = CommentLiteralRegions::new(source);
+        assert!(!line_remainder_splices(
+            source,
+            8,
+            &literal,
+            &BTreeSet::new(),
+        ));
+
+        let empty = CommentLiteralRegions::new("");
+        assert_eq!(
+            chained_comment_close("[!--[[iftags x]]--]", 0, &empty, &BTreeSet::new(),),
+            None,
+        );
+    }
+
+    #[test]
+    fn copied_range_and_barrier_slicing_cover_breaks_and_barriers() {
+        let mut output = String::new();
+        push_copied_range(
+            &mut output,
+            "abcdef",
+            0..5,
+            &[(2..4, "X"), (8..9, "Y")],
+            &[],
+        );
+        assert_eq!(output, "abXe");
+
+        let mut output = String::new();
+        push_slice_with_barriers(&mut output, "abcdef", 0..3, &[1, 5]);
+        assert_eq!(output, "a\0bc");
+    }
+
+    #[test]
+    fn line_start_break_drop_covers_cr_and_multiple_breaks() {
+        assert_eq!(line_start_break_drop("a\r[!--", 2), Some(1..2));
+
+        let source = "a\r\r\n[!--";
+        let open = source.find("[!--").unwrap();
+        assert_eq!(line_start_break_drop(source, open), Some(2..4));
+    }
+
+    #[test]
+    fn owner_barrier_and_interrupted_literal_cover_edge_returns() {
+        let source = "x\r[!--c--]";
+        let literal = CommentLiteralRegions::new(source);
+        assert!(leading_comment_remains_an_owner_barrier(
+            source,
+            2,
+            &literal,
+            &BTreeSet::new(),
+        ));
+
+        let source = "[[#expr 1\n[!--c--]";
+        let literal = CommentLiteralRegions::new(source);
+        let open = source.find("[!--").unwrap();
+        assert!(!leading_comment_remains_an_owner_barrier(
+            source,
+            open,
+            &literal,
+            &BTreeSet::new(),
+        ));
+
+        let source = "[!--unclosed";
+        let literal = CommentLiteralRegions::new(source);
+        assert!(leading_comment_remains_an_owner_barrier(
+            source,
+            0,
+            &literal,
+            &BTreeSet::new(),
+        ));
+
+        assert_eq!(match_comment_interrupted_literal("x", 0, b"[[iftags"), None,);
+    }
+
+    #[test]
+    fn module_head_comment_starts_cover_comment_and_plain_after_close() {
+        let source = "[[module CSS]] [!--x--]\nbody";
+        let comments = module_head_comment_starts(source);
+        assert!(comments.contains(&source.find("[!--").unwrap()));
+
+        let source = "[[module CSS]] plain\n";
+        assert!(module_head_comment_starts(source).is_empty());
+    }
+}

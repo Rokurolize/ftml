@@ -353,6 +353,27 @@ mod tests {
     }
 
     #[test]
+    fn text_render_partial_title_handles_deep_element_trees() {
+        use crate::tree::{AttributeMap, Container, ContainerType};
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let mut element = Element::Text(cow!("deep"));
+        for _ in 0..70 {
+            element = Element::Container(Container::new(
+                ContainerType::Div,
+                vec![element],
+                AttributeMap::new(),
+            ));
+        }
+        let elements = vec![element];
+        assert_eq!(
+            TextRender.render_partial_title(&elements, &page_info, &settings, 0),
+            "deep",
+        );
+    }
+
+    #[test]
     fn text_render_partial_trims_empty_code_block_newlines() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);

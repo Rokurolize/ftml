@@ -73,3 +73,19 @@ fn targetless_include_marker<'t>(
         None
     }
 }
+
+#[cfg(test)]
+mod targeted_include_wikidot_tests {
+    use super::*;
+
+    #[test]
+    fn targetless_include_marker_edges() {
+        assert_eq!(targetless_include_marker("x", 0, "include"), None);
+        assert_eq!(targetless_include_marker("[[div]]", 0, "include"), None);
+        assert_eq!(
+            targetless_include_marker("[[ include ]]", 0, "include"),
+            Some("[[ include ]]")
+        );
+        assert_eq!(targetless_include_marker("x", 99, "include"), None);
+    }
+}

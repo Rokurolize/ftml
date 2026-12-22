@@ -4127,4 +4127,551 @@ mod tests {
         stack.current = vec![Element::LineBreak];
         assert!(!stack.wikidot_current_run_is_plain_prose());
     }
+
+    fn container(
+        ctype: ContainerType,
+        elements: Vec<Element<'static>>,
+    ) -> Element<'static> {
+        Element::Container(Container::new(ctype, elements, AttributeMap::new()))
+    }
+
+    fn explicit_list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            elements,
+            attributes: AttributeMap::new(),
+        }
+    }
+
+    fn scored_anchor_open() -> Element<'static> {
+        let mut attrs = AttributeMap::new();
+        attrs.insert(
+            crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+            cow!(""),
+        );
+        Element::Partial(PartialElement::InlineAnchorOpen(attrs, None))
+    }
+
+    fn anchor_close() -> Element<'static> {
+        Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]")))
+    }
+
+    fn scored_span_open() -> Element<'static> {
+        let mut attrs = AttributeMap::new();
+        attrs.insert("data-ftml-score-span", cow!(""));
+        Element::Partial(PartialElement::InlineSpanOpen(
+            attrs,
+            cow!("[[span_]]"),
+            false,
+        ))
+    }
+
+    fn span_close() -> Element<'static> {
+        Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]")))
+    }
+
+    #[test]
+    fn wikidot_no_visible_content_accepts_breaks_and_discarded_controls() {
+        assert!(wikidot_no_visible_content(&[
+            Element::LineBreak,
+            Element::Delayed(crate::delayed::DelayedElement::discarded_control_boundary()),
+        ]));
+        assert!(!wikidot_no_visible_content(&[Element::HorizontalRule]));
+    }
+
+    #[test]
+    fn wikidot_mark_helpers_set_and_clear_their_flags() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.mark_wikidot_row_suffix_break();
+        assert!(stack.wikidot_row_suffix_break_pending());
+        stack.mark_keep_lone_break_before_list();
+        assert!(stack.keep_lone_break_before_list);
+        stack.mark_wikidot_footnote_joined_math_break();
+        assert!(stack.current_run.footnote_joined_math_break);
+        stack.mark_wikidot_empty_list_break();
+        assert!(stack.wikidot_empty_list_break);
+        stack.mark_wikidot_bare_after_explicit_list();
+        assert!(stack.wikidot_bare_after_explicit_list);
+        stack.mark_wikidot_scored_post_list_break();
+        assert!(stack.wikidot_scored_post_list_break);
+        stack.mark_wikidot_scored_explicit_list_pending();
+        assert!(stack.wikidot_scored_explicit_list_pending);
+        stack.clear_wikidot_paired_close_break_marks();
+        assert!(!stack.wikidot_bare_after_explicit_list);
+        stack.arm_wikidot_stash_br();
+        assert_eq!(stack.wikidot_stash_br, StashBrState::Armed);
+        stack.mark_wikidot_vanished_div_residual();
+        assert!(stack.current_run.unwrapped_after_block_line);
+        stack.mark_crossed_collapsible_tail();
+        assert!(stack.crossed_collapsible_tail);
+        stack.mark_wikidot_same_line_embed_residual();
+        assert!(stack.current_run.embed_error_residual);
+        stack.set_wikidot_post_list_follower_wrap_armed(true);
+        assert!(stack.wikidot_post_list_follower_wrap_armed);
+        stack.mark_wikidot_literal_iftags_line();
+        assert!(stack.current_run.literal_iftags_line);
+        stack.mark_wikidot_advanced_table_cell();
+        assert!(stack.wikidot_advanced_table_cell);
+        stack.mark_wikidot_empty_raw_pair_paragraph();
+        assert!(stack.wikidot_empty_raw_pair_paragraph);
+    }
+
+    #[test]
+    fn wikidot_mark_helpers_return_early_outside_wikidot_mode() {
+        let mut stack = ParagraphStack::new();
+        stack.mark_wikidot_scored_explicit_list_lead();
+        assert_eq!(stack.wikidot_scored_list_lead, (0, 0));
+        stack.arm_wikidot_anchor_capture(WikidotAnchorCapture::new(None, false, false));
+        assert!(!stack.wikidot_anchor_capture_armed());
+        stack.ensure_wikidot_trailing_line_break();
+        assert!(stack.current.is_empty());
+        stack.flush_anchor_capture();
+        assert!(stack.current.is_empty());
+    }
+
+    #[test]
+    fn scored_list_lead_mark_drops_break_before_div() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.current = vec![Element::LineBreak];
+        stack.finished = vec![container(ContainerType::Div, Vec::new())];
+        stack.mark_wikidot_scored_explicit_list_lead();
+        assert!(stack.current.is_empty());
+        assert_eq!(stack.wikidot_scored_list_lead, (0, 0));
+    }
+
+    #[test]
+    fn post_list_keep_block_and_nested_anchor_normalization() {
+        assert!(ParagraphStack::wikidot_post_list_keep_block(
+            &Element::HorizontalRule
+        ));
+        let mut header_attrs = AttributeMap::new();
+        header_attrs.insert(crate::tree::WIKIDOT_HEADING_BARRIER_MARKER, cow!(""));
+        let header = Element::Container(Container::new(
+            ContainerType::Header(crate::tree::Heading {
+                level: crate::tree::HeadingLevel::One,
+                has_toc: false,
+            }),
+            Vec::new(),
+            header_attrs,
+        ));
+        let mut list = explicit_list(vec![item(vec![
+            header,
+            scored_anchor_open(),
+            Element::LineBreak,
+            Element::LineBreak,
+            container(ContainerType::Paragraph, vec![scored_anchor_open()]),
+            container(
+                ContainerType::Paragraph,
+                vec![
+                    anchor_close(),
+                    Element::LineBreak,
+                    anchor_close(),
+                    Element::LineBreak,
+                ],
+            ),
+        ])]);
+        ParagraphStack::wikidot_normalize_nested_anchor_heading_list(&mut list);
+        assert!(matches!(
+            &list,
+            Element::List { items, .. }
+                if matches!(
+                    items.as_slice(),
+                    [ListItem::Elements { elements, .. }]
+                        if elements.len() == 4
+                            && matches!(
+                                elements.last(),
+                                Some(Element::Container(last))
+                                    if last.elements().len() == 2
+                            )
+                )
+        ));
+        let mut plain = Element::LineBreak;
+        ParagraphStack::wikidot_normalize_nested_anchor_heading_list(&mut plain);
+        assert_eq!(plain, Element::LineBreak);
+    }
+
+    #[test]
+    fn scored_alias_matching_handles_nested_and_finished_scopes() {
+        let current = vec![
+            anchor_close(),
+            Element::LineBreak,
+            Element::Delayed(crate::delayed::DelayedElement::typography_boundary()),
+        ];
+        assert!(
+            ParagraphStack::wikidot_unmatched_close_has_scored_open_in_finished(
+                &current,
+                &[scored_anchor_open()],
+            )
+        );
+
+        let nested_span = vec![
+            Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                cow!("[[span_]]"),
+                false,
+            )),
+            scored_span_open(),
+            span_close(),
+            span_close(),
+        ];
+        assert!(
+            !ParagraphStack::wikidot_unmatched_close_has_scored_open_in_finished(
+                &nested_span,
+                &[],
+            )
+        );
+
+        let nested_anchor = vec![
+            Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
+            scored_anchor_open(),
+            anchor_close(),
+            anchor_close(),
+        ];
+        assert!(
+            !ParagraphStack::wikidot_unmatched_close_has_scored_open_in_finished(
+                &nested_anchor,
+                &[],
+            )
+        );
+
+        let finished = vec![
+            Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                cow!("[[span_]]"),
+                false,
+            )),
+            span_close(),
+        ];
+        assert!(
+            !ParagraphStack::wikidot_unmatched_close_has_scored_open_in_finished(
+                &[span_close()],
+                &finished,
+            )
+        );
+
+        let finished_anchor = vec![
+            Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
+            anchor_close(),
+        ];
+        assert!(
+            !ParagraphStack::wikidot_unmatched_close_has_scored_open_in_finished(
+                &[anchor_close()],
+                &finished_anchor,
+            )
+        );
+    }
+
+    #[test]
+    fn content_and_container_predicates_cover_break_and_div_shapes() {
+        assert!(!ParagraphStack::wikidot_element_is_content(
+            &Element::LineBreak
+        ));
+        assert!(ParagraphStack::wikidot_element_is_content(
+            &Element::HorizontalRule
+        ));
+        assert!(!ParagraphStack::wikidot_container_ends_with_native_list(
+            &container(ContainerType::Paragraph, Vec::new())
+        ));
+        assert!(!ParagraphStack::wikidot_explicit_list_holds_block(
+            &Element::LineBreak
+        ));
+        assert!(!ParagraphStack::wikidot_list_holds_nondissolving_block(
+            &Element::LineBreak
+        ));
+        assert!(!ParagraphStack::wikidot_explicit_list_holds_blockquote(
+            &Element::LineBreak
+        ));
+    }
+
+    #[test]
+    fn blockquote_and_escaped_note_predicates() {
+        let bq = container(ContainerType::Blockquote, Vec::new());
+        let nested = container(ContainerType::Div, vec![bq.clone()]);
+        assert!(ParagraphStack::wikidot_element_holds_blockquote(&nested));
+        let colored = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![bq],
+            attributes: AttributeMap::new(),
+        };
+        assert!(ParagraphStack::wikidot_element_holds_blockquote(&colored));
+        assert!(!ParagraphStack::wikidot_element_holds_blockquote(
+            &Element::LineBreak
+        ));
+
+        let mut attrs = AttributeMap::new();
+        attrs.insert("class", cow!("wiki-note"));
+        let note =
+            Element::Container(Container::new(ContainerType::Div, Vec::new(), attrs));
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.current = vec![text!("\\")];
+        assert!(stack.wikidot_note_follows_escaped_prefix(&note));
+    }
+
+    #[test]
+    fn literal_table_opener_and_oversized_line() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.current = vec![text!("[[table]]")];
+        let mut attrs = AttributeMap::new();
+        attrs.insert("style", cow!("list-style: none"));
+        let synthetic = Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items: vec![ListItem::Elements {
+                elements: vec![text!("a")],
+                attributes: attrs,
+            }],
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        };
+        stack.push_element(synthetic, false);
+        assert_eq!(stack.finished.first(), Some(&text!("\n\n")));
+
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.current = vec![Element::Text(Cow::Owned("a".repeat(4_097)))];
+        assert!(!stack.wikidot_current_line_is_literal_advanced_table_opener());
+    }
+
+    #[test]
+    fn push_element_anchor_capture_chrome_and_stash_breaks() {
+        let mut stack = ParagraphStack::new_wikidot();
+        let chrome = Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items: vec![item(vec![text!("old")])],
+            wikidot_explicit_block: true,
+            wikidot_unclosed: true,
+            wikidot_marker_head_spawn: false,
+        };
+        stack.arm_wikidot_anchor_capture(WikidotAnchorCapture::new(
+            Some(chrome),
+            false,
+            false,
+        ));
+        stack.push_element(Element::HorizontalRule, false);
+        assert!(stack.finished.iter().any(|element| matches!(
+            element,
+            Element::List {
+                items,
+                wikidot_unclosed: false,
+                ..
+            } if items.len() == 1
+        )));
+
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.arm_wikidot_stash_br();
+        stack.wikidot_note_stash_br_blank();
+        stack.push_element(text!("x"), true);
+        assert_eq!(stack.current[0], Element::LineBreak);
+
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.arm_wikidot_stash_br();
+        stack.push_element(
+            Element::Delayed(crate::delayed::DelayedElement::typography_boundary()),
+            false,
+        );
+        assert_eq!(stack.wikidot_stash_br, StashBrState::Armed);
+    }
+
+    #[test]
+    fn push_element_post_list_and_reopen_branches() {
+        let mut stack = ParagraphStack::new_wikidot();
+        let list = explicit_list(vec![item(vec![text!("a")])]);
+        stack.finished = vec![list, Element::LineBreak];
+        stack.push_element(
+            Element::Delayed(crate::delayed::DelayedElement::typography_boundary()),
+            false,
+        );
+        assert!(!stack.finished.contains(&Element::LineBreak));
+        assert!(matches!(stack.finished.first(), Some(Element::List { .. })));
+
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.current = vec![
+            Element::Delayed(crate::delayed::DelayedElement::typography_boundary()),
+            Element::LineBreak,
+        ];
+        stack.keep_lone_break_before_list = true;
+        stack.push_element(explicit_list(vec![item(vec![text!("a")])]), false);
+        assert!(!stack.keep_lone_break_before_list);
+
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.finished = vec![text!("plain")];
+        stack.wikidot_reopen_for_footnote = true;
+        stack.push_element(Element::Footnote(0.into()), true);
+        assert_eq!(stack.finished, vec![text!("plain")]);
+
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.wikidot_reopen_for_footnote = true;
+        stack.push_element(Element::Footnote(0.into()), true);
+        assert!(stack.finished.is_empty());
+
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.finished = vec![container(ContainerType::Paragraph, vec![text!("reopen")])];
+        stack.wikidot_reopen_for_footnote = true;
+        stack.push_element(Element::Footnote(0.into()), true);
+        assert!(stack.current.contains(&Element::Footnote(0.into())));
+    }
+
+    #[test]
+    fn push_element_suppression_and_carried_break_paths() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.current_run.suppress_next_line_break = true;
+        stack.push_element(Element::LineBreak, false);
+        assert!(!stack.current_run.suppress_next_line_break);
+        stack.current_run.suppress_next_line_break = true;
+        stack.push_element(text!("x"), true);
+        assert_eq!(stack.current, vec![text!("x")]);
+
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.literal_div_run.enable_wrap();
+        stack.literal_div_run.note_pending();
+        stack.current = vec![Element::LineBreak];
+        stack.paragraph_break_since_element = true;
+        stack.push_element(text!("abc"), false);
+        assert!(stack.finished.contains(&text!("abc")));
+
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.current = vec![text!("\\")];
+        let mut attrs = AttributeMap::new();
+        attrs.insert("class", cow!("wiki-note"));
+        let note =
+            Element::Container(Container::new(ContainerType::Div, Vec::new(), attrs));
+        stack.push_element(note, false);
+        assert!(matches!(
+            stack.finished.first(),
+            Some(Element::Text(t)) if t == "\\"
+        ));
+    }
+
+    #[test]
+    fn push_element_lead_capture_and_scored_list_lead_reset() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.wikidot_scored_list_lead = (u32::MAX, 0);
+        stack.push_element(explicit_list(vec![item(vec![text!("a")])]), false);
+        assert_eq!(stack.wikidot_scored_list_lead, (0, 0));
+
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.suppression_seams.keep_pending_unwrap = true;
+        stack.push_paragraph_safe_elements(vec![text!("x")]);
+        assert!(!stack.suppression_seams.keep_pending_unwrap);
+        assert!(stack.current_run.unwrapped);
+    }
+
+    #[test]
+    fn literal_div_range_and_close_paths() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.register_wikidot_div_literal_range(0, 1);
+        assert!(stack.literal_div_run.range.is_none());
+        stack.enable_wikidot_div_literal_run_wrap();
+        stack.register_wikidot_div_literal_range(2, 2);
+        assert!(stack.literal_div_run.range.is_none());
+        stack.finished = vec![text!("a"), text!("b"), text!("c\n")];
+        stack.register_wikidot_div_literal_range(1, 3);
+        stack.register_wikidot_div_literal_range(1, 4);
+        assert_eq!(stack.finished[2], text!("c"));
+
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.enable_wikidot_div_literal_run_wrap();
+        stack.finished = vec![text!("\n")];
+        stack.literal_div_run.range = Some((0, 1));
+        stack.close_wikidot_div_literal_run(false);
+        assert!(stack.finished.is_empty());
+    }
+
+    #[test]
+    fn merge_tables_and_finished_list_scans() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.merge_wikidot_adjacent_simple_tables();
+        assert!(stack.finished.is_empty());
+        assert!(!stack.wikidot_finished_before_is_explicit_list(0));
+        stack.finished = vec![text!("a")];
+        assert!(!stack.wikidot_finished_before_is_explicit_list(1));
+    }
+
+    #[test]
+    fn trailing_break_collapse_and_trailing_line_break_helpers() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.current = vec![Element::LineBreaks(NonZeroU32::new(2).unwrap())];
+        stack.collapse_trailing_line_breaks();
+        assert_eq!(stack.current, vec![Element::LineBreak]);
+        stack.current = vec![Element::LineBreaks(NonZeroU32::new(3).unwrap())];
+        stack.collapse_trailing_line_breaks();
+        assert_eq!(
+            stack.current,
+            vec![Element::LineBreaks(NonZeroU32::new(2).unwrap())]
+        );
+        stack.current = vec![text!("a")];
+        stack.ensure_wikidot_trailing_line_break();
+        assert_eq!(stack.current.last(), Some(&Element::LineBreak));
+        stack.current.clear();
+        stack.finished = vec![text!("a")];
+        stack.ensure_wikidot_trailing_line_break();
+        assert_eq!(stack.finished.last(), Some(&Element::LineBreak));
+    }
+
+    #[test]
+    fn anchor_capture_flush_rewrites_chrome_and_run() {
+        let mut stack = ParagraphStack::new_wikidot();
+        let chrome = Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items: vec![item(vec![text!("old")])],
+            wikidot_explicit_block: true,
+            wikidot_unclosed: true,
+            wikidot_marker_head_spawn: false,
+        };
+        stack.arm_wikidot_anchor_capture(WikidotAnchorCapture::new(
+            Some(chrome),
+            false,
+            false,
+        ));
+        stack.current = vec![Element::LineBreak, Element::LineBreak, text!("\nbody")];
+        stack.flush_anchor_capture();
+        assert!(matches!(
+            stack.finished.last(),
+            Some(Element::List {
+                items,
+                wikidot_unclosed: false,
+                ..
+            }) if items.len() == 1
+        ));
+    }
+
+    #[test]
+    fn end_paragraph_at_break_sees_delayed_image_alignment() {
+        let image =
+            crate::delayed::DelayedElement::tag_image(crate::delayed::DelayedTagImage {
+                source: crate::tree::ImageSource::FirstAttachment,
+                link: None,
+                target: None,
+                alignment: crate::tree::FloatAlignment::parse("="),
+                attributes: AttributeMap::new(),
+                attribute: crate::delayed::GeneratedImageAttribute::Alt,
+                suffix: cow!(""),
+                id: crate::delayed::SlotId::new(1),
+            });
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.finished = vec![Element::Delayed(image)];
+        stack.end_paragraph_at_break();
+        assert_eq!(stack.finished.last(), Some(&text!("\n")));
+    }
+
+    #[test]
+    fn unwrap_paragraph_at_returns_zero_for_non_container() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.finished = vec![Element::LineBreak];
+        assert_eq!(stack.unwrap_paragraph_at(0), 0);
+        assert!(stack.finished.is_empty());
+    }
 }

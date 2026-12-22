@@ -5717,3 +5717,285 @@ mod targeted_compatibility_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_compatibility_edge_tests {
+    use super::*;
+    use crate::preproc::LiteralRegionIndex;
+
+    fn lines(items: &[&str]) -> Vec<String> {
+        items.iter().map(|line| (*line).to_owned()).collect()
+    }
+
+    #[test]
+    fn outer_div_collapsible_scan_covers_invalid_iftags_and_literal_skips() {
+        let source = "[[collapsible]]\n[[iftagsx]]\nbody\n[[/collapsible]]\n";
+        let literal = LiteralRegionIndex::for_parser_functions(source);
+        let head = source.find("[[collapsible]]").unwrap();
+        let close = source.rfind("[[/collapsible]]").unwrap();
+        assert_eq!(
+            wikidot_outer_div_still_open_at_collapsible_close(
+                source, &literal, head, close,
+            ),
+            (false, false),
+        );
+
+        let source = "[[collapsible]]\nx@@y[[/collapsible]]@@\n";
+        let literal = LiteralRegionIndex::for_parser_functions(source);
+        let head = source.find("[[collapsible]]").unwrap();
+        let close = source.rfind("[[/collapsible]]").unwrap();
+        assert_eq!(
+            wikidot_outer_div_still_open_at_collapsible_close(
+                source, &literal, head, close,
+            ),
+            (false, false),
+        );
+
+        let source = "[[collapsible]]\nx@@[[x]]y[[/collapsible]]@@\n";
+        let literal = LiteralRegionIndex::for_parser_functions(source);
+        let head = source.find("[[collapsible]]").unwrap();
+        let close = source.rfind("[[/collapsible]]").unwrap();
+        assert_eq!(
+            wikidot_outer_div_still_open_at_collapsible_close(
+                source, &literal, head, close,
+            ),
+            (false, false),
+        );
+    }
+
+    #[test]
+    fn outer_div_collapsible_tail_walk_covers_literal_and_nested_div_paths() {
+        let continued = concat!(
+            "[[collapsible]]\n",
+            "[[div]]\n",
+            "body\n",
+            "[[/collapsible]]\n",
+            "[[code]]x[[/code]]\n",
+            "[[/div]]\n",
+        );
+        let literal = LiteralRegionIndex::for_parser_functions(continued);
+        let head = continued.find("[[collapsible]]").unwrap();
+        let close = continued.find("[[/collapsible]]").unwrap();
+        assert_eq!(
+            wikidot_outer_div_still_open_at_collapsible_close(
+                continued, &literal, head, close,
+            ),
+            (true, false),
+        );
+
+        let broken = concat!(
+            "[[collapsible]]\n",
+            "[[div]]\n",
+            "body\n",
+            "[[/collapsible]]\n",
+            "[[code]]x[[/code]]",
+        );
+        let literal = LiteralRegionIndex::for_parser_functions(broken);
+        let head = broken.find("[[collapsible]]").unwrap();
+        let close = broken.find("[[/collapsible]]").unwrap();
+        assert_eq!(
+            wikidot_outer_div_still_open_at_collapsible_close(
+                broken, &literal, head, close,
+            ),
+            (false, false),
+        );
+
+        let nested = concat!(
+            "[[collapsible]]\n",
+            "[[div]]\n",
+            "[[div]]\n",
+            "body\n",
+            "[[/collapsible]]\n",
+            "[[div]]\n",
+            "[[/div]]\n",
+            "[[/div]]\n",
+        );
+        let literal = LiteralRegionIndex::for_parser_functions(nested);
+        let head = nested.find("[[collapsible]]").unwrap();
+        let close = nested.find("[[/collapsible]]").unwrap();
+        assert_eq!(
+            wikidot_outer_div_still_open_at_collapsible_close(
+                nested, &literal, head, close,
+            ),
+            (true, false),
+        );
+    }
+
+    #[test]
+    fn center_close_insertion_handles_extra_divs_and_shortfall() {
+        let source_lines = lines(&[
+            "> body\n",
+            "> [[div]]\n",
+            "> [[/div]]\n",
+            "> [[/div]]\n",
+            "> tail\n",
+        ]);
+        let literal = vec![false; source_lines.len()];
+        assert_eq!(
+            crossed_center_close_insertion_line(&source_lines, &literal, 0, "> ", 2),
+            None,
+        );
+    }
+
+    #[test]
+    fn inject_footnote_block_leaves_span_attribute_with_reference() {
+        let original = "[[span title=\"[[footnoteblock]]\"]]x[[footnote]]y[[/footnote]]";
+        let mut text = original.to_owned();
+        inject_wikidot_footnote_block_lines(&mut text);
+        assert_eq!(text, original);
+    }
+
+    #[test]
+    fn math_closer_split_skips_block_heads_after_space() {
+        for source in [
+            "[[math]]\n[[/math]] [[code x]]\n",
+            "[[math]]\n[[/math]] [[code]]\n",
+        ] {
+            let mut text = source.to_owned();
+            split_wikidot_math_closer_trailing_space(&mut text);
+            assert_eq!(text, source);
+        }
+    }
+
+    #[test]
+    fn bibliography_footnoteblock_split_covers_space_and_footnote_guards() {
+        let mut text =
+            "  [[footnoteblock]] [[bibliography]]x[[/bibliography]]\n".to_owned();
+        split_wikidot_bibliography_footnoteblock(&mut text);
+        assert_eq!(
+            text,
+            "  [[footnoteblock]]\n[[bibliography]]x[[/bibliography]]\n",
+        );
+
+        let mut text =
+            "[[bibliography]]\nx\n[[/bibliography]] [[footnoteblock]]\n".to_owned();
+        split_wikidot_bibliography_footnoteblock(&mut text);
+        assert_eq!(
+            text,
+            "[[bibliography]]\nx\n[[/bibliography]]\n[[footnoteblock]]\n",
+        );
+
+        let source = concat!(
+            "[[footnote]]\n",
+            "[[bibliography]]\n",
+            "x\n",
+            "[[/bibliography]] [[footnoteblock]]\n",
+            "[[/footnote]]\n",
+        );
+        let mut text = source.to_owned();
+        split_wikidot_bibliography_footnoteblock(&mut text);
+        assert_eq!(text, source);
+    }
+
+    #[test]
+    fn unquoted_collapsible_closers_cover_mismatched_prefix_pop() {
+        let original = lines(&[
+            "> [[collapsible]]\n",
+            ">  [[collapsible]]\n",
+            "> [[/collapsible]]\n",
+        ]);
+        let mut source_lines = original.clone();
+        let literal = vec![false; source_lines.len()];
+        canonicalize_unquoted_collapsible_closers(&mut source_lines, &literal);
+        assert_eq!(source_lines, original);
+    }
+
+    #[test]
+    fn crossed_outer_owner_closers_cover_ol_and_follower_branches() {
+        let mut ol_open = lines(&[
+            "[[div]]\n",
+            "[[ol]]\n",
+            "* item\n",
+            "[[/div]]\n",
+            "[[/ol]]\n",
+            "\n",
+            "tail\n",
+        ]);
+        let literal = vec![false; ol_open.len()];
+        canonicalize_crossed_outer_owner_closers(&mut ol_open, &literal);
+        assert!(ol_open[3].contains(WIKIDOT_CROSSED_OL_OPEN_SENTINEL));
+
+        let mut blank_follower = lines(&[
+            "[[div]]\n",
+            "[[ul]]\n",
+            "* item\n",
+            "[[/div]]\n",
+            "\n",
+            "[[/ul]]\n",
+            "\n",
+            "+ H\n",
+        ]);
+        let literal = vec![false; blank_follower.len()];
+        canonicalize_crossed_outer_owner_closers(&mut blank_follower, &literal);
+        assert!(blank_follower[4].is_empty());
+
+        let mut eof_follower = lines(&[
+            "> [[div]]\n",
+            "> [[ul]]\n",
+            "> * item\n",
+            "> [[/div]]\n",
+            "> [[/ul]]\n",
+        ]);
+        let original = eof_follower.clone();
+        let literal = vec![false; eof_follower.len()];
+        canonicalize_crossed_outer_owner_closers(&mut eof_follower, &literal);
+        assert_eq!(eof_follower, original);
+
+        let mut collapsible_cross = lines(&[
+            "[[div]]\n",
+            "[[collapsible]]\n",
+            "body\n",
+            "[[/div]]\n",
+            "\n",
+            "[[/collapsible]]\n",
+        ]);
+        let literal = vec![false; collapsible_cross.len()];
+        canonicalize_crossed_outer_owner_closers(&mut collapsible_cross, &literal);
+        assert_eq!(collapsible_cross[3], "[[/collapsible]]\n");
+        assert!(collapsible_cross[4].is_empty());
+
+        let mut nested_inner =
+            lines(&["[[div]]\n", "[[ul]]\n", "[[ul]]\n", "[[/div]]\n"]);
+        let original = nested_inner.clone();
+        let literal = vec![false; nested_inner.len()];
+        canonicalize_crossed_outer_owner_closers(&mut nested_inner, &literal);
+        assert_eq!(nested_inner, original);
+    }
+
+    #[test]
+    fn crossed_div_center_closers_break_on_shallower_quote_depth() {
+        let original = lines(&["> [[div]]\n", "> [[=]]\n", "[[/div]]\n"]);
+        let mut source_lines = original.clone();
+        let literal = vec![false; source_lines.len()];
+        canonicalize_crossed_div_center_closers(&mut source_lines, &literal);
+        assert_eq!(source_lines, original);
+    }
+
+    #[test]
+    fn crossed_center_collapsible_closers_cover_tail_failure_and_early_rewrite() {
+        let mut mismatch = lines(&[
+            "[[=]]\n",
+            "[[div]]\n",
+            "[[collapsible]]\n",
+            "[[/=]]\n",
+            "[[=]]\n",
+            "[[/collapsible]]\n",
+            "plain\n",
+        ]);
+        let original = mismatch.clone();
+        let literal = vec![false; mismatch.len()];
+        canonicalize_crossed_center_collapsible_closers(&mut mismatch, &literal, true);
+        assert_eq!(mismatch, original);
+
+        let mut early = lines(&[
+            "[[=]]\n",
+            "[[collapsible]]\n",
+            "[[/=]]\n",
+            "[[/collapsible]]\n",
+        ]);
+        let literal = vec![false; early.len()];
+        canonicalize_crossed_center_collapsible_closers(&mut early, &literal, false);
+        assert_eq!(early[2], "\n");
+        assert_eq!(early[3], "[[/collapsible]]\n[[/=]]\n");
+    }
+}

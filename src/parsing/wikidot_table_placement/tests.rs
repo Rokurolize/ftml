@@ -388,3 +388,35 @@ fn container_elements_mut_matches_only_containers() {
     };
     assert_eq!(container.elements().len(), 2);
 }
+
+#[test]
+fn split_literal_rejects_non_blockquote_quote_container() {
+    let mut children = vec![
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            Vec::new(),
+            AttributeMap::new(),
+        )),
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            Vec::new(),
+            AttributeMap::new(),
+        )),
+        Element::Text(Cow::Borrowed("nested")),
+        Element::List {
+            ltype: crate::tree::ListType::Bullet,
+            items: Vec::new(),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        },
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            Vec::new(),
+            AttributeMap::new(),
+        )),
+    ];
+    let mut pending = table(Vec::new());
+    assert!(split_literal(&mut children, &mut pending).is_none());
+}

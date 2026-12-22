@@ -631,6 +631,7 @@ mod targeted_gallery_tests {
             None
         );
         assert_eq!(unquoted_gallery_source("\"quoted.png\""), "quoted.png");
+        assert_eq!(unquoted_gallery_source("'quoted.png'"), "quoted.png");
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         for size in ["medium", "square"] {

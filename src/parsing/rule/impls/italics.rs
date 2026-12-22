@@ -228,13 +228,15 @@ fn has_ambiguous_crossed_bold_pair(parser: &Parser<'_, '_>) -> bool {
     let tokens = parser.remaining();
     let mut saw_intermediate_bold = false;
     let mut open_blocks: Vec<String> = Vec::new();
+    let mut result = false;
     for (index, token) in tokens.iter().enumerate().skip(1) {
         match token.token {
             Token::Italics => {
-                return saw_intermediate_bold
+                result = saw_intermediate_bold
                     && tokens
                         .get(index + 1)
                         .is_some_and(|next| next.token == Token::Bold);
+                break;
             }
             Token::Bold => saw_intermediate_bold = true,
             Token::LeftBlock | Token::LeftBlockStar => {
@@ -254,14 +256,14 @@ fn has_ambiguous_crossed_bold_pair(parser: &Parser<'_, '_>) -> bool {
                 } else if let Some(pos) = open_blocks.iter().rposition(|n| *n == name) {
                     open_blocks.truncate(pos);
                 } else {
-                    return false;
+                    break;
                 }
             }
-            Token::ParagraphBreak | Token::InputEnd => return false,
+            Token::ParagraphBreak | Token::InputEnd => break,
             _ => {}
         }
     }
-    false
+    result
 }
 
 fn collect_ambiguous_crossed_bold_italics<'r, 't>(
@@ -301,12 +303,14 @@ fn has_crossed_bold_pair(parser: &Parser<'_, '_>) -> bool {
 
     let tokens = parser.remaining();
     let mut open_blocks: Vec<String> = Vec::new();
+    let mut result = false;
     for (index, token) in tokens.iter().enumerate().skip(1) {
         match token.token {
             Token::Italics => {
-                return tokens
+                result = tokens
                     .get(index + 1)
                     .is_some_and(|next| next.token == Token::Bold);
+                break;
             }
             Token::LeftBlock | Token::LeftBlockStar => {
                 let name = block_name_at(tokens, index);
@@ -325,15 +329,15 @@ fn has_crossed_bold_pair(parser: &Parser<'_, '_>) -> bool {
                 } else if let Some(pos) = open_blocks.iter().rposition(|n| *n == name) {
                     open_blocks.truncate(pos);
                 } else {
-                    return false;
+                    break;
                 }
             }
-            Token::Bold | Token::ParagraphBreak | Token::InputEnd => return false,
+            Token::Bold | Token::ParagraphBreak | Token::InputEnd => break,
             _ => {}
         }
     }
 
-    false
+    result
 }
 
 fn collect_crossed_bold_italics<'r, 't>(
@@ -452,6 +456,14 @@ mod tests {
             crate::work_units(),
             crate::input_bytes(),
         );
+    }
+
+    #[test]
+    fn split_italics_opener_rejects_whitespace_after_split_match() {
+        let (html, _errors) = render("/[[iftags -zzz]][[/iftags]]/ word//");
+        assert!(html.contains("/ word//"), "{html}");
+        let (html, _errors) = render("//[!--x--]//");
+        assert_eq!(html, "");
     }
 
     #[test]

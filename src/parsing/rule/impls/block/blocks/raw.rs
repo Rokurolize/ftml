@@ -94,17 +94,12 @@ fn parse_fn<'r, 't>(
     if content == "\n" {
         content = Cow::Borrowed("");
     } else if content.starts_with('\n') && content.ends_with('\n') {
-        content = match content {
-            Cow::Borrowed(content) => {
-                Cow::Borrowed(content.trim_start_matches('\n').trim_end_matches('\n'))
-            }
-            Cow::Owned(content) => Cow::Owned(
-                content
-                    .trim_start_matches('\n')
-                    .trim_end_matches('\n')
-                    .to_owned(),
-            ),
-        };
+        content = Cow::Owned(
+            content
+                .trim_start_matches('\n')
+                .trim_end_matches('\n')
+                .to_owned(),
+        );
     }
 
     let element = Element::Raw(content);
@@ -145,15 +140,16 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:?}");
-        let [Element::Container(paragraph)] = tree.elements.as_slice() else {
-            panic!("expected one paragraph, got {:?}", tree.elements);
-        };
-        assert_eq!(paragraph.ctype(), ContainerType::Paragraph);
-
-        let [Element::Raw(text)] = paragraph.elements() else {
-            panic!("expected one raw element, got {:?}", paragraph.elements());
-        };
-        assert_eq!(text.as_ref(), "**not bold**");
+        assert!(matches!(
+            tree.elements.as_slice(),
+            [Element::Container(paragraph)] if paragraph.ctype() == ContainerType::Paragraph
+        ));
+        let paragraph = crate::test::element_container(&tree.elements[0])
+            .expect("paragraph container");
+        assert!(matches!(
+            paragraph.elements(),
+            [Element::Raw(text)] if text.as_ref() == "**not bold**"
+        ));
     }
 
     #[test]
@@ -191,5 +187,37 @@ mod tests {
             assert!(!rendered.contains("Raw("), "{input:?}: {rendered}");
             assert!(rendered.contains("Text(\"raw\")"), "{input:?}: {rendered}");
         }
+    }
+}
+
+#[cfg(test)]
+mod targeted_raw_block_tests {
+    use super::*;
+
+    #[test]
+    fn strip_internal_sentinel_handles_none_single_and_multiple() {
+        let mut none = Elements::None;
+        strip_internal_sentinel(&mut none);
+        let mut single = Elements::Single(Element::Text(Cow::Borrowed("a\u{1}b")));
+        strip_internal_sentinel(&mut single);
+        assert!(matches!(
+            single,
+            Elements::Single(Element::Text(ref text)) if text.as_ref() == "ab"
+        ));
+        let mut plain = Elements::Single(Element::Text(Cow::Borrowed("plain")));
+        strip_internal_sentinel(&mut plain);
+        let mut line = Elements::Single(Element::LineBreak);
+        strip_internal_sentinel(&mut line);
+        let mut multiple = Elements::Multiple(vec![
+            Element::Text(Cow::Borrowed("x\u{1}")),
+            Element::Text(Cow::Borrowed("y")),
+            Element::LineBreak,
+        ]);
+        strip_internal_sentinel(&mut multiple);
+        assert!(matches!(
+            multiple,
+            Elements::Multiple(ref items)
+                if matches!(&items[0], Element::Text(text) if text.as_ref() == "x")
+        ));
     }
 }

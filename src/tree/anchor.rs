@@ -119,3 +119,9 @@ fn anchor_target_names_are_available_for_all_variants() {
     assert!(!AnchorTarget::Top.name().is_empty());
     assert!(!AnchorTarget::Same.name().is_empty());
 }
+
+#[test]
+fn anchor_target_from_str_delegates_to_try_from() {
+    assert_eq!("_blank".parse::<AnchorTarget>(), Ok(AnchorTarget::NewTab));
+    assert_eq!("invalid".parse::<AnchorTarget>(), Err(()));
+}

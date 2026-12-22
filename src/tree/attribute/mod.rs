@@ -610,3 +610,35 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_edge_tests {
+    use super::*;
+
+    #[test]
+    fn attribute_upsert_handles_uppercase_keys_and_raw_nul_duplicates() {
+        let mut map = AttributeMap::new();
+        assert!(map.insert("data-mixed", cow!("first")));
+        assert!(map.insert("DATA-MIXED", cow!("second")));
+        assert_eq!(map.get().get("data-mixed").map(Cow::as_ref), Some("second"),);
+        assert_eq!(map.get().len(), 1);
+
+        map.mark_attribute_raw_nul("data-mixed");
+        map.mark_attribute_raw_nul("DATA-MIXED");
+        assert!(map.attribute_has_raw_nul("data-mixed"));
+        assert_eq!(map.raw_nul_attributes.len(), 1);
+    }
+
+    #[test]
+    fn wikidot_ordering_falls_back_to_key_order_for_unindexed_entries() {
+        let mut map = AttributeMap::new();
+        map.insert_wikidot_iframe_attribute("zeta", cow!("1"));
+        map.insert_wikidot_iframe_attribute("alpha", cow!("2"));
+        let keys: Vec<&str> = map
+            .ordered_entries_wikidot()
+            .into_iter()
+            .map(|(key, _)| key.as_ref())
+            .collect();
+        assert_eq!(keys, vec!["alpha", "zeta"]);
+    }
+}

@@ -1161,3 +1161,176 @@ mod tests {
         assert!(!wikidot_li_open_is_attributed_or_scored(""));
     }
 }
+
+#[cfg(test)]
+mod targeted_list_crossing_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, Container, ContainerType, Element, ListItem, ListType,
+    };
+    use std::borrow::Cow;
+
+    fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
+    fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            elements,
+            attributes: AttributeMap::new(),
+        }
+    }
+
+    #[test]
+    fn flatten_breached_list_covers_sublist_and_nested_list_elements() {
+        let nested = list(vec![item(vec![Element::Text(Cow::Borrowed("nested"))])]);
+        let outer = list(vec![
+            item(vec![
+                Element::Text(Cow::Borrowed("a")),
+                nested,
+                Element::Text(Cow::Borrowed("b")),
+            ]),
+            ListItem::SubList {
+                element: Box::new(list(vec![item(vec![Element::Text(Cow::Borrowed(
+                    "sub",
+                ))])])),
+            },
+            item(vec![Element::Text(Cow::Borrowed("c"))]),
+        ]);
+        let mut out = Vec::new();
+        flatten_wikidot_scored_div_breached_list(outer, &mut out);
+        assert!(out.len() >= 3);
+        let mut out = Vec::new();
+        flatten_wikidot_scored_div_breached_list(
+            Element::Text(Cow::Borrowed("plain")),
+            &mut out,
+        );
+        assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn wrap_crossed_list_table_div_tail_handles_non_container_and_tail() {
+        let mut plain = Element::Text(Cow::Borrowed("x"));
+        wrap_wikidot_crossed_list_table_div_tail(&mut plain);
+        assert!(matches!(plain, Element::Text(_)));
+
+        let table = Element::Table(crate::tree::Table {
+            table_type: crate::tree::TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        });
+        let mut div = Element::Container(Container::new(
+            ContainerType::Div,
+            vec![list(vec![item(vec![
+                table,
+                Element::Text(Cow::Borrowed("[[div x]]tail")),
+            ])])],
+            AttributeMap::new(),
+        ));
+        wrap_wikidot_crossed_list_table_div_tail(&mut div);
+        assert!(matches!(
+            &div,
+            Element::Container(container)
+                if matches!(
+                    &container.elements()[0],
+                    Element::List { items, .. }
+                        if matches!(
+                            &items[0],
+                            ListItem::Elements { elements, .. }
+                                if matches!(
+                                    elements.last(),
+                                    Some(Element::Container(c))
+                                        if c.ctype() == ContainerType::Paragraph
+                                )
+                        )
+                )
+        ));
+    }
+
+    #[test]
+    fn scored_div_has_close_reuses_cached_nested_outcome() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[div_]][[div_]]x[[/div]][[/div]]";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let first = wikidot_scored_div_has_close(&parser, 0);
+        let second = wikidot_scored_div_has_close(&parser, 1);
+        assert_eq!(first, second);
+        let source = "[[div_]]x";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_scored_div_has_close(&parser, 0));
+    }
+
+    #[test]
+    fn crossed_list_tail_helpers_cover_invalid_bodies() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "plain";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(
+            consume_wikidot_crossed_scored_list_tail(&mut parser, 10, 2)
+                .expect("invalid range")
+                .is_none()
+        );
+        assert!(
+            consume_wikidot_crossed_scored_list_nested_div_tail(&mut parser, 10, 2)
+                .expect("invalid range")
+                .is_none()
+        );
+        assert!(
+            consume_wikidot_crossed_scored_div_unscored_list_tail(
+                &mut parser,
+                10,
+                2,
+                false
+            )
+            .expect("invalid range")
+            .is_none()
+        );
+
+        let source = "[[ul_]]x[[/ul]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(
+            consume_wikidot_crossed_scored_list_tail(&mut parser, 0, source.len())
+                .expect("valid range")
+                .is_none()
+        );
+        let source = "[[ul]]x[[/ul]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(
+            consume_wikidot_crossed_scored_list_nested_div_tail(
+                &mut parser,
+                0,
+                source.len()
+            )
+            .expect("valid range")
+            .is_none()
+        );
+        assert!(
+            consume_wikidot_crossed_scored_div_unscored_list_tail(
+                &mut parser,
+                0,
+                source.len(),
+                false
+            )
+            .expect("valid range")
+            .is_none()
+        );
+    }
+}

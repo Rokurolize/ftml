@@ -990,8 +990,10 @@ mod targeted_tests {
         assert!(debug.contains("HtmlContext"));
         ctx.push_escaped_preserving_nul("a\0b");
         ctx.push_escaped_wikidot_attribute_preserving_nul("a\0b");
+        ctx.push_escaped_text_preserving_nul("c\0d<");
         ctx.push_raw('x');
         let output = HtmlOutput::from(ctx);
         assert!(output.body.contains("a\0b"));
+        assert!(output.body.contains("c\0d&lt;"));
     }
 }

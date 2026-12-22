@@ -127,20 +127,6 @@ impl<'t> SourceCursor<'t> {
         advanced
     }
 
-    /// Consume a single `\r\n` or `\n` if present at the cursor.
-    pub(crate) fn strip_newline(&mut self) -> bool {
-        let rest = self.rest();
-        if rest.starts_with("\r\n") {
-            self.pos += 2;
-            true
-        } else if rest.starts_with('\n') {
-            self.pos += 1;
-            true
-        } else {
-            false
-        }
-    }
-
     /// Read the next line (without trailing `\r`/`\n`) and advance past its line ending.
     pub(crate) fn next_line(&mut self) -> Option<&'t str> {
         if self.is_eof() {
@@ -291,14 +277,6 @@ fn skip_table_ws(bytes: &[u8], mut pos: usize, quote_depth: usize) -> Option<usi
             return Some(pos);
         }
     }
-}
-
-#[inline]
-fn skip_pcre_space(bytes: &[u8], mut pos: usize) -> usize {
-    while pos < bytes.len() && is_pcre_space(bytes[pos]) {
-        pos += 1;
-    }
-    pos
 }
 
 #[inline]
@@ -1367,6 +1345,51 @@ mod tests {
         assert_eq!(
             wikidot_deflist_landing_after_list(src, 0, src.len()),
             Some(src.find("ww").unwrap() - 1),
+        );
+    }
+    #[test]
+    fn targeted_source_cursor_and_table_scan_bounds() {
+        let mut cursor = SourceCursor::from_start(" \t\r\nx");
+        assert_eq!(cursor.skip_ws(), 4);
+        assert_eq!(cursor.rest(), "x");
+        assert_eq!(cursor.skip_ws(), 0);
+        let mut cursor = SourceCursor::from_start("");
+        assert_eq!(cursor.next_line(), None);
+        let mut cursor = SourceCursor::from_start("a\r\nb");
+        assert_eq!(cursor.next_line(), Some("a"));
+        assert_eq!(cursor.next_line(), Some("b"));
+        assert_eq!(cursor.next_line(), None);
+        let mut cursor = SourceCursor::from_start("a\r");
+        assert_eq!(cursor.next_line(), Some("a"));
+        assert!(!SourceCursor::from_start("x").starts_with_tag_open("x"));
+        assert!(!SourceCursor::from_start("xx").starts_with_tag_open("x"));
+        assert!(!SourceCursor::from_start("[[di").starts_with_tag_open("div"));
+        assert!(!SourceCursor::from_start("[[div").starts_with_tag_open("abc"));
+        assert!(!SourceCursor::from_start("[[di").starts_with_tag_close("div"));
+        assert!(!SourceCursor::from_start("[[div]]").starts_with_tag_close("div"));
+        assert_eq!(skip_table_ws(b"\n  >x", 0, 1), Some(4));
+        assert_eq!(skip_table_ws(b"\n  x", 0, 1), None);
+        assert_eq!(match_table_open("x", 0), None);
+        assert_eq!(match_table_open("[[table]]", 0), None);
+        assert_eq!(scan_table_rows("[[row x]]", 0..5, &[], &[]), Vec::new());
+        assert_eq!(
+            scan_table_rows("[[row]][[cell]]", 0..12, &[], &[]),
+            Vec::new()
+        );
+        assert_eq!(scan_table_cells("[[cell]]", 0..5, &[], &[]), Vec::new());
+        let mut memo = TableScanMemo::default();
+        assert_eq!(scan_table_body_depth("[[table]]", 9, &mut memo, 0), None);
+        assert_eq!(scan_table_body_depth("x", 1, &mut memo, 0), None);
+        assert_eq!(scan_table_body_depth("x[[", 0, &mut memo, 0), None);
+        assert_eq!(scan_table_body_depth("x[[table]]", 0, &mut memo, 0), None);
+        let _ = scan_table_block_depth("[[table]]", 0, &mut memo, 0);
+        let _ = scan_table_block_depth("[[table]]x", 0, &mut memo, 0);
+        let _ = deflist_line_extent_end("[[/li]]\n[[/ul]]\n[[/row]]", 7, true);
+        let _ = table_comment_line_end("[!--x--]\r\n", 0);
+        let _ = wikidot_deflist_landing_after_list(
+            "[[ul]]\n[[li]]\n: a : b[[/li]]\n[[/ul]]\n[[/table]]",
+            0,
+            40,
         );
     }
 }

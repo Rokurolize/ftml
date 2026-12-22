@@ -319,6 +319,8 @@ mod tests {
         assert_eq!(sanitize_mathml("<!DOCTYPE>"), "&lt;!DOCTYPE&gt;");
         assert!(sanitize_mathml("<?xml?>").contains("&lt;?xml?&gt;"));
         assert!(sanitize_mathml("</math >").contains("&lt;/math &gt;"));
+        assert!(sanitize_mathml("</math extra>").contains("&lt;/math extra&gt;"));
+        assert!(sanitize_mathml("</math/>").contains("&lt;/math/&gt;"));
         assert!(sanitize_mathml("<math =1>").contains("&lt;math =1&gt;"));
         assert!(sanitize_mathml("<math xmlns>").contains("&lt;math xmlns&gt;"));
         assert!(sanitize_mathml("<math xmlns=\"unclosed>").contains("&lt;math"));

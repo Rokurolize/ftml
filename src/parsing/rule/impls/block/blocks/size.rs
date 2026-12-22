@@ -1408,3 +1408,76 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(test, feature = "html"))]
+mod targeted_size_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn empty_raw_units_cover_blank_skips_boundaries_and_aligned_images() {
+        assert_eq!(wikidot_size_empty_raw_units("plain"), None);
+        assert_eq!(
+            wikidot_size_empty_raw_units("text\n@@@@\n\n= heading"),
+            Some(1)
+        );
+        assert_eq!(
+            wikidot_size_empty_raw_units("text\n@@@@\nmore\n= heading"),
+            Some(1)
+        );
+        assert_eq!(
+            wikidot_size_empty_raw_units("text\n@@@@\nmore\n[[=image foo]]"),
+            Some(1)
+        );
+        assert_eq!(
+            wikidot_size_empty_raw_units("text\n@@\n@@\nmore\n----"),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn shadow_head_elements_cover_raw_angle_rawold_and_overlap_ranges() {
+        let elements =
+            wikidot_shadow_head_elements("a @@raw@@ b @<x&semi;y>@ c ``old`` d\n@@\n@@");
+        assert!(!elements.is_empty());
+        assert!(
+            elements
+                .iter()
+                .any(|element| matches!(element, Element::Raw(_)))
+        );
+        assert!(
+            elements
+                .iter()
+                .any(|element| matches!(element, Element::AngleRaw(_)))
+        );
+        let overlapping = wikidot_shadow_head_elements("``@@x@@``");
+        assert!(!overlapping.is_empty());
+        let plain = wikidot_shadow_head_elements("  spaced\ttext  ");
+        assert_eq!(plain.len(), 1);
+    }
+
+    #[test]
+    fn blank_separated_explicit_list_requires_a_previous_list_end() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("[[size 1em]]x[[/size]]");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_blank_separated_from_explicit_list(&parser, 0));
+        assert!(wikidot_size_whitespace(b' '));
+        assert!(!wikidot_size_whitespace(b'x'));
+        assert!(wikidot_size_whitespace_char('\u{000c}'));
+        assert!(wikidot_size_closer_at("x[[/size]]", 1).is_some());
+        assert!(wikidot_size_closer_at("x", 0).is_none());
+        assert!(wikidot_size_horiz_line("----"));
+        assert!(!wikidot_size_horiz_line("---"));
+        assert!(wikidot_size_blockquote_line("> x"));
+        assert!(!wikidot_size_blockquote_line(">x"));
+        assert!(wikidot_size_aligned_image_line("[[f=image foo]]"));
+        assert!(!wikidot_size_aligned_image_line("[[image foo]]"));
+        assert!(wikidot_size_block_boundary_line("= x"));
+        assert!(!wikidot_size_block_boundary_line("plain"));
+    }
+}

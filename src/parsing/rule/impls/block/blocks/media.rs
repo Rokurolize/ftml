@@ -188,40 +188,30 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         assert!(errors.is_empty(), "{errors:?}");
 
-        let [Element::Container(paragraph)] = tree.elements.as_slice() else {
-            panic!("expected paragraph, got {:?}", tree.elements);
-        };
-        let [
+        assert_eq!(tree.elements.len(), 1);
+        let paragraph =
+            crate::test::element_container(&tree.elements[0]).expect("paragraph");
+        assert!(matches!(
+            &paragraph.elements()[0],
             Element::Audio {
                 source,
                 alignment,
                 attributes,
-            },
-        ] = paragraph.elements()
-        else {
-            panic!("expected audio element, got {:?}", paragraph.elements());
-        };
-
-        assert_eq!(
-            source,
-            &FileSource::File2 {
-                page: cow!("page"),
-                file: cow!("song.mp3"),
-            },
-        );
-        assert_eq!(
-            *alignment,
-            Some(FloatAlignment {
-                align: Alignment::Right,
-                float: false,
-                recognized: true,
-            }),
-        );
-        assert_eq!(
-            attributes.get().get("class").map(|value| value.as_ref()),
-            Some("player")
-        );
-        assert!(!attributes.get().contains_key("align"));
+            } if source
+                == &FileSource::File2 {
+                    page: cow!("page"),
+                    file: cow!("song.mp3"),
+                }
+                && *alignment
+                    == Some(FloatAlignment {
+                        align: Alignment::Right,
+                        float: false,
+                        recognized: true,
+                    })
+                && attributes.get().get("class").map(|value| value.as_ref())
+                    == Some("player")
+                && !attributes.get().contains_key("align")
+        ));
 
         let tokenization = crate::tokenize(
             r#"[[video https://example.com/video.mp4 align="center" title="Demo"]]"#,
@@ -229,37 +219,26 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         assert!(errors.is_empty(), "{errors:?}");
 
-        let [Element::Container(paragraph)] = tree.elements.as_slice() else {
-            panic!("expected paragraph, got {:?}", tree.elements);
-        };
-        let [
+        assert_eq!(tree.elements.len(), 1);
+        let paragraph =
+            crate::test::element_container(&tree.elements[0]).expect("paragraph");
+        assert!(matches!(
+            &paragraph.elements()[0],
             Element::Video {
                 source,
                 alignment,
                 attributes,
-            },
-        ] = paragraph.elements()
-        else {
-            panic!("expected video element, got {:?}", paragraph.elements());
-        };
-
-        assert_eq!(
-            source,
-            &FileSource::Url(cow!("https://example.com/video.mp4"))
-        );
-        assert_eq!(
-            *alignment,
-            Some(FloatAlignment {
-                align: Alignment::Center,
-                float: false,
-                recognized: true,
-            }),
-        );
-        assert_eq!(
-            attributes.get().get("title").map(|value| value.as_ref()),
-            Some("Demo")
-        );
-        assert!(!attributes.get().contains_key("align"));
+            } if source == &FileSource::Url(cow!("https://example.com/video.mp4"))
+                && *alignment
+                    == Some(FloatAlignment {
+                        align: Alignment::Center,
+                        float: false,
+                        recognized: true,
+                    })
+                && attributes.get().get("title").map(|value| value.as_ref())
+                    == Some("Demo")
+                && !attributes.get().contains_key("align")
+        ));
     }
 
     #[test]
@@ -270,13 +249,22 @@ mod tests {
         let tokenization = crate::tokenize("[[audio song.mp3]]");
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         assert!(errors.is_empty(), "{errors:?}");
-        let [Element::Container(paragraph)] = tree.elements.as_slice() else {
-            panic!("expected paragraph, got {:?}", tree.elements);
-        };
-        let [Element::Audio { alignment, .. }] = paragraph.elements() else {
-            panic!("expected audio element, got {:?}", paragraph.elements());
-        };
-        assert_eq!(*alignment, None);
+        assert_eq!(tree.elements.len(), 1);
+        let paragraph =
+            crate::test::element_container(&tree.elements[0]).expect("paragraph");
+        assert_eq!(paragraph.elements().len(), 1);
+        assert!(matches!(
+            &paragraph.elements()[0],
+            Element::Audio {
+                alignment: None,
+                ..
+            }
+        ));
+
+        let tokenization = crate::tokenize("[[audio [!--c--]song.mp3]]");
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(tree.elements.len(), 1);
 
         let tokenization = crate::tokenize("[[audio]]");
         let (_tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();

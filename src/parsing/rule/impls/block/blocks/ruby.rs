@@ -240,29 +240,17 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:?}");
-        match tree.elements.as_slice() {
-            [Element::Container(paragraph)] => {
-                let container = paragraph
-                    .elements()
-                    .iter()
-                    .find_map(|element| match element {
-                        Element::Container(container)
-                            if container.ctype() == ContainerType::Ruby =>
-                        {
-                            Some(container)
-                        }
-                        _ => None,
-                    })
-                    .expect("paragraph should contain a ruby container");
-                assert!(
-                    container
-                        .elements()
-                        .iter()
-                        .any(|element| matches!(element, Element::Container(inner) if inner.ctype() == ContainerType::RubyText))
-                );
-            }
-            other => panic!("expected ruby container, got {other:?}"),
-        }
+        assert_eq!(tree.elements.len(), 1);
+        let paragraph =
+            crate::test::element_container(&tree.elements[0]).expect("paragraph");
+        assert!(paragraph.elements().iter().any(|element| matches!(
+            element,
+            Element::Container(inner) if inner.ctype() == ContainerType::Ruby
+                && inner.elements().iter().any(|child| matches!(
+                    child,
+                    Element::Container(text) if text.ctype() == ContainerType::RubyText
+                ))
+        )));
     }
 
     #[test]
@@ -273,16 +261,13 @@ mod tests {
         let tokenization = crate::tokenize("[[rb base | reading]]");
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         assert!(errors.is_empty(), "{errors:?}");
-        match tree.elements.as_slice() {
-            [Element::Container(paragraph)] => assert!(paragraph
-                .elements()
-                .iter()
-                .any(|element| matches!(
-                    element,
-                    Element::Container(container) if container.ctype() == ContainerType::Ruby
-                ))),
-            other => panic!("expected paragraph containing ruby shortcut, got {other:?}"),
-        }
+        assert_eq!(tree.elements.len(), 1);
+        let paragraph =
+            crate::test::element_container(&tree.elements[0]).expect("paragraph");
+        assert!(paragraph.elements().iter().any(|element| matches!(
+            element,
+            Element::Container(container) if container.ctype() == ContainerType::Ruby
+        )));
 
         for input in [
             "[[rb]]",

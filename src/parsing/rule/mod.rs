@@ -217,3 +217,63 @@ mod tests {
         assert_eq!(error.kind(), ParseErrorKind::NotStartOfLine);
     }
 }
+
+#[cfg(test)]
+mod targeted_rule_cache_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::parsing::result::ParseSuccess;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{AttributeMap, Element, Elements, ListItem, PartialElement};
+    use std::borrow::Cow;
+
+    fn synthetic_bad_partial<'r, 't>(
+        _parser: &mut Parser<'r, 't>,
+    ) -> ParseResult<'r, 't, Elements<'t>> {
+        let item = Element::Partial(PartialElement::ListItem(ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements: vec![Element::Text(Cow::Borrowed("item"))],
+        }));
+        success_elements(Elements::Single(item))
+    }
+
+    #[test]
+    fn cached_success_rechecks_partials_and_caches_rejection() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("* item");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("token");
+        let _ = synthetic_bad_partial(&mut parser.clone());
+        let rule = Rule {
+            name: "synthetic_bad_partial",
+            position: LineRequirement::Any,
+            try_consume_fn: synthetic_bad_partial,
+        };
+        let state = parser.get_mutable_state();
+        let sub_parser = parser.clone();
+        let output = ParseSuccess::new(
+            Elements::Single(Element::Partial(PartialElement::ListItem(
+                ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![Element::Text(Cow::Borrowed("item"))],
+                },
+            ))),
+            Vec::new(),
+            true,
+        );
+        parser.cache_rule_attempt_success(
+            "synthetic_bad_partial",
+            &state,
+            &sub_parser,
+            &output,
+            0,
+        );
+        let error = rule
+            .try_consume(&mut parser)
+            .expect_err("partial rejection should surface");
+        assert_eq!(error.kind(), ParseErrorKind::ListItemOutsideList);
+    }
+}

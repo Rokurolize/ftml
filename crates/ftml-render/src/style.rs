@@ -158,16 +158,7 @@ mod tests {
 
     #[test]
     fn style_css_helper_covers_printer_success_and_error_paths() {
-        let css = build_style_css(
-            "body { color: red; }",
-            false,
-            |stylesheet, print_options| {
-                stylesheet
-                    .to_css(print_options)
-                    .map(|output| output.code)
-                    .map_err(|error| error.to_string())
-            },
-        );
+        let css = render_uncached_style_css("body { color: red; }", false);
         assert!(css.as_deref().is_some_and(|css| css.contains("color: red")));
 
         let css = build_style_css(

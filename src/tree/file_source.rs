@@ -254,4 +254,12 @@ mod tests {
             assert_eq!(FileSource::parse_wikidot(source), None, "{source}");
         }
     }
+
+    #[test]
+    fn wikidot_rejects_empty_sources_and_unsafe_quoted_names() {
+        assert_eq!(FileSource::parse_wikidot(""), None);
+        assert!(!is_safe_quoted_wikidot_filename(""));
+        assert!(!is_safe_quoted_wikidot_filename("."));
+        assert!(!is_safe_quoted_wikidot_filename(".."));
+    }
 }

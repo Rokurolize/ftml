@@ -351,3 +351,18 @@ fn float_alignment_helpers_cover_classes() {
     );
     assert_eq!(FloatAlignment::try_from("=="), Err(()));
 }
+
+#[test]
+fn str_parse_delegates_to_alignment_try_from() {
+    assert_eq!("<".parse::<Alignment>(), Ok(Alignment::Left));
+    assert_eq!(
+        "f=".parse::<FloatAlignment>(),
+        Ok(FloatAlignment {
+            align: Alignment::Center,
+            float: true,
+            recognized: true,
+        }),
+    );
+    assert_eq!("bad".parse::<Alignment>(), Err(()));
+    assert_eq!("bad".parse::<FloatAlignment>(), Err(()));
+}

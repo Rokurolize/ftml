@@ -2855,3 +2855,263 @@ fn prepare_wikidot_unwrapped_deflist_div(
     }
     true
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use std::ops::Range;
+
+    fn wikidot_settings() -> WikitextSettings {
+        WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+    }
+
+    fn tok<'a>(token: Token, slice: &'a str, span: Range<usize>) -> ExtractedToken<'a> {
+        ExtractedToken { token, slice, span }
+    }
+
+    fn container(
+        ctype: ContainerType,
+        elements: Vec<Element<'static>>,
+    ) -> Element<'static> {
+        Element::Container(Container::new(ctype, elements, AttributeMap::new()))
+    }
+
+    fn explicit_list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    #[test]
+    fn plain_text_row_step_errors_return_false() {
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        {
+            let tokenization = crate::tokenize(" ");
+            let custom =
+                tokenization.with_tokens(vec![tok(Token::Whitespace, " ", 0..1)]);
+            let parser = Parser::new(&custom, &page_info, &settings);
+            assert!(!wikidot_plain_text_row(&parser));
+        }
+        {
+            let tokenization = crate::tokenize("a");
+            let custom = tokenization.with_tokens(vec![tok(Token::Other, "a", 0..1)]);
+            let parser = Parser::new(&custom, &page_info, &settings);
+            assert!(!wikidot_plain_text_row(&parser));
+        }
+    }
+
+    #[test]
+    fn plain_rows_then_unquoted_close_step_errors_return_false() {
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        {
+            let tokenization = crate::tokenize("\n");
+            let custom =
+                tokenization.with_tokens(vec![tok(Token::LineBreak, "\n", 0..1)]);
+            let parser = Parser::new(&custom, &page_info, &settings);
+            assert!(!plain_rows_then_unquoted_close(
+                &parser,
+                UnquotedListKind::Ul
+            ));
+        }
+        {
+            let tokenization = crate::tokenize("[[/li]]");
+            let custom =
+                tokenization.with_tokens(vec![tok(Token::LeftBlockEnd, "[[/li]]", 0..7)]);
+            let parser = Parser::new(&custom, &page_info, &settings);
+            assert!(!plain_rows_then_unquoted_close(
+                &parser,
+                UnquotedListKind::Ul
+            ));
+        }
+    }
+
+    #[test]
+    fn content_ahead_and_line_after_break_step_errors() {
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        {
+            let tokenization = crate::tokenize(" ");
+            let custom =
+                tokenization.with_tokens(vec![tok(Token::Whitespace, " ", 0..1)]);
+            let parser = Parser::new(&custom, &page_info, &settings);
+            assert!(!wikidot_content_ahead_on_line(&parser));
+        }
+        {
+            let tokenization = crate::tokenize("a");
+            let custom = tokenization.with_tokens(vec![tok(Token::Other, "a", 0..1)]);
+            let parser = Parser::new(&custom, &page_info, &settings);
+            assert!(!wikidot_line_after_break_has_content(&parser));
+        }
+        {
+            let tokenization = crate::tokenize("\n ");
+            let custom = tokenization.with_tokens(vec![
+                tok(Token::LineBreak, "\n", 0..1),
+                tok(Token::Whitespace, " ", 1..2),
+            ]);
+            let parser = Parser::new(&custom, &page_info, &settings);
+            assert!(!wikidot_line_after_break_has_content(&parser));
+        }
+    }
+
+    #[test]
+    fn div_after_line_break_without_lookahead_is_false() {
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        let tokenization = crate::tokenize("\n");
+        let custom = tokenization.with_tokens(vec![tok(Token::LineBreak, "\n", 0..1)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!wikidot_div_after_line_break(&parser));
+    }
+
+    #[test]
+    fn previous_line_and_toc_spaced_tail_handle_crlf() {
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        {
+            let tokenization = crate::tokenize("a\n\n");
+            let custom = tokenization.with_tokens(vec![tok(Token::Other, "", 3..3)]);
+            let parser = Parser::new(&custom, &page_info, &settings);
+            assert!(wikidot_previous_line_has_no_trailing_space(&parser));
+        }
+        {
+            let source = "[[toc]]  \r\nx";
+            let tokenization = crate::tokenize(source);
+            let custom = tokenization.with_tokens(vec![tok(Token::Other, "x", 11..12)]);
+            let parser = Parser::new(&custom, &page_info, &settings);
+            assert!(wikidot_toc_spaced_tail(&parser));
+        }
+    }
+
+    #[test]
+    fn empty_raw_line_kind_breaks_on_unclosed_comment() {
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        let tokenization = crate::tokenize("[[!--");
+        let custom = tokenization.with_tokens(vec![
+            tok(Token::Raw, "", 0..0),
+            tok(Token::Raw, "", 0..0),
+            tok(Token::LeftComment, "[[!--", 0..5),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(wikidot_empty_raw_line_kind(&parser).is_none());
+    }
+
+    #[test]
+    fn comment_gap_skipping_rejects_non_linebreak_and_missing_comments() {
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        {
+            let tokenization = crate::tokenize("a");
+            let custom = tokenization.with_tokens(vec![tok(Token::Other, "a", 0..1)]);
+            let parser = Parser::new(&custom, &page_info, &settings);
+            assert!(wikidot_skip_comment_gap_before_paired_div(&parser).is_none());
+        }
+        {
+            let tokenization = crate::tokenize("\n ");
+            let custom = tokenization.with_tokens(vec![
+                tok(Token::LineBreak, "\n", 0..1),
+                tok(Token::Whitespace, " ", 1..2),
+            ]);
+            let parser = Parser::new(&custom, &page_info, &settings);
+            assert!(wikidot_skip_comment_gap_before_paired_div(&parser).is_none());
+        }
+        {
+            let tokenization = crate::tokenize("\n\n");
+            let custom = tokenization.with_tokens(vec![
+                tok(Token::LineBreak, "\n", 0..1),
+                tok(Token::LineBreak, "\n", 1..2),
+            ]);
+            let parser = Parser::new(&custom, &page_info, &settings);
+            assert!(wikidot_skip_comment_gap_before_paired_div(&parser).is_none());
+        }
+    }
+
+    #[test]
+    fn iftags_head_helper_rejects_non_block_prefix() {
+        let page_info = PageInfo::dummy();
+        let settings = wikidot_settings();
+        let tokenization = crate::tokenize("abc");
+        let custom = tokenization.with_tokens(vec![tok(Token::LeftBlock, "abc", 0..3)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!wikidot_iftags_head_followed_by_underscore_break(&parser));
+    }
+
+    #[test]
+    fn list_collapsible_and_split_batch_helpers() {
+        let list = explicit_list(vec![ListItem::SubList {
+            element: Box::new(Element::LineBreak),
+        }]);
+        assert!(!elements_start_with_list_collapsible_open(&[list]));
+        let entries = vec![
+            (2, false, crate::parsing::ParagraphSplitKind::Paragraph),
+            (1, false, crate::parsing::ParagraphSplitKind::Paragraph),
+        ];
+        assert!(
+            paragraph_split_batch(&Elements::Single(text!("a")), Some(entries)).is_none()
+        );
+    }
+
+    #[test]
+    fn unwrapped_deflist_div_rejects_and_marks_sublist() {
+        let mut none_elements = Elements::None;
+        assert!(!prepare_wikidot_unwrapped_deflist_div(
+            "abc",
+            10,
+            10,
+            &mut none_elements,
+        ));
+        let source = ": a : b\\\n[[div]]x[[/div]]";
+        let rule_start = source.find("[[div]]").unwrap();
+        let inner = explicit_list(Vec::new());
+        let outer = explicit_list(vec![ListItem::SubList {
+            element: Box::new(inner),
+        }]);
+        let mut elements = Elements::Single(outer);
+        assert!(prepare_wikidot_unwrapped_deflist_div(
+            source,
+            rule_start,
+            source.len(),
+            &mut elements,
+        ));
+        let mut none_elements = Elements::None;
+        assert!(prepare_wikidot_unwrapped_deflist_div(
+            source,
+            rule_start,
+            source.len(),
+            &mut none_elements,
+        ));
+    }
+
+    #[test]
+    fn batch_helpers_see_delayed_seams_and_center_shapes() {
+        let seam =
+            Element::Delayed(crate::delayed::DelayedElement::typography_boundary());
+        assert!(batch_ends_with_kept_list(&Elements::Multiple(vec![
+            explicit_list(Vec::new()),
+            seam.clone(),
+        ])));
+        assert!(!batch_ends_with_kept_list(&Elements::Multiple(vec![
+            seam.clone()
+        ])));
+        assert!(batch_keeps_tail_pending(&Elements::Single(seam)));
+        assert!(elements_begin_with_wikidot_center(&Elements::Multiple(
+            vec![
+                container(
+                    ContainerType::Align(crate::tree::Alignment::Center),
+                    Vec::new(),
+                ),
+                text!("x"),
+            ]
+        )));
+    }
+}

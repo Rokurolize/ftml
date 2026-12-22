@@ -4322,3 +4322,474 @@ fn wikidot_enclosing_span_has_id(source: &str, opener_start: usize) -> bool {
     }
     stack.into_iter().any(|has_id| has_id)
 }
+
+#[cfg(all(test, feature = "html"))]
+mod targeted_div_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, Container, ContainerType, Element, ListItem, ListType,
+        PartialElement, Table, TableType,
+    };
+    use std::borrow::Cow;
+
+    fn container(
+        ctype: ContainerType,
+        elements: Vec<Element<'static>>,
+    ) -> Element<'static> {
+        Element::Container(Container::new(ctype, elements, AttributeMap::new()))
+    }
+
+    fn footnote_block() -> Element<'static> {
+        Element::FootnoteBlock {
+            title: None,
+            hide: false,
+            wikidot_wrappers: Vec::new(),
+            wikidot_inline_suffix: false,
+            wikidot_inline_prefix: false,
+            wikidot_tail_attached: false,
+        }
+    }
+
+    fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
+    fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            elements,
+            attributes: AttributeMap::new(),
+        }
+    }
+
+    fn parser_for<'t>(
+        source: &'t str,
+    ) -> (
+        crate::tokenizer::Tokenization<'t>,
+        PageInfo<'static>,
+        WikitextSettings,
+    ) {
+        (
+            crate::tokenize(source),
+            PageInfo::dummy(),
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot),
+        )
+    }
+
+    #[test]
+    fn line_head_and_footnote_head_helpers_cover_missing_delimiters() {
+        assert!(!wikidot_line_head_resolves_to_div("[[iftags x"));
+        assert!(!wikidot_line_head_resolves_to_div("[[[!--x--]]div x"));
+        assert!(!wikidot_line_head_resolves_to_div("[[[!--c--]][[iftags x"));
+        assert!(wikidot_line_head_resolves_to_div("[[div]]"));
+        assert!(wikidot_line_head_resolves_to_div("[[div class=\"x\"]]"));
+        assert!(wikidot_line_head_resolves_to_div("[[div x]]tail"));
+
+        assert!(!wikidot_div_head_fuses_later_closed_footnote("[[div", 0, 5));
+        assert!(!wikidot_div_head_fuses_later_closed_footnote(
+            "[[div x]]",
+            0,
+            5
+        ));
+        assert!(!wikidot_div_head_fuses_later_closed_footnote(
+            "[[div x]]plain",
+            0,
+            13
+        ));
+        assert!(!wikidot_div_head_fuses_later_closed_footnote(
+            "[[div x]][[footnote]]",
+            0,
+            21
+        ));
+        assert!(wikidot_div_head_fuses_later_closed_footnote(
+            "x\n[[div x]][[footnote]]\n [[/footnote]]",
+            2,
+            23
+        ));
+        assert!(!wikidot_div_head_fuses_later_closed_footnote(
+            "[[div x]][[footnote]][[/footnote]]",
+            0,
+            21
+        ));
+
+        assert!(!wikidot_div_head_then_closed_footnote("[[div", 0));
+        assert!(!wikidot_div_head_then_closed_footnote(
+            "[[div class=\"x\"]] plain",
+            0
+        ));
+        assert!(!wikidot_div_head_then_closed_footnote(
+            "[[div class=\"x\"]][[footnote]]x",
+            0
+        ));
+        assert!(!wikidot_div_head_then_closed_footnote(
+            "[[div class=\"x\"]][[footnote]]x[[/footnote]]",
+            0
+        ));
+        assert!(wikidot_div_head_then_closed_footnote(
+            "[[div class=\"x\"]][[footnote]]x[[/footnote]]\n[[/div]]",
+            0
+        ));
+    }
+
+    #[test]
+    fn div_literal_scan_helpers_cover_lists_and_close_names() {
+        assert_eq!(wikidot_literal_list_item_close_name("[[]]"), None);
+        assert_eq!(wikidot_literal_list_item_close_name("[[/a b]]"), None);
+        assert_eq!(
+            wikidot_literal_list_item_close_name("[[/DIV]]"),
+            Some("div".to_owned())
+        );
+        assert!(
+            wikidot_concat_text_literals(&[Element::Text(Cow::Borrowed("a"))]).is_some()
+        );
+        assert!(wikidot_concat_text_literals(&[Element::LineBreak]).is_none());
+
+        let mut text = String::new();
+        wikidot_collect_text_for_literal_scan(
+            &[
+                Element::Text(Cow::Borrowed("a")),
+                list(vec![
+                    ListItem::SubList {
+                        element: Box::new(list(vec![item(vec![Element::Text(
+                            Cow::Borrowed("x"),
+                        )])])),
+                    },
+                    item(vec![Element::Text(Cow::Borrowed("b"))]),
+                ]),
+            ],
+            &mut text,
+        );
+        assert_eq!(text, "ab");
+
+        let mut elements = vec![list(vec![ListItem::SubList {
+            element: Box::new(list(vec![])),
+        }])];
+        assert!(
+            wikidot_div_try_hoist_trailing_literal_close_lists(
+                &mut elements,
+                &AttributeMap::new(),
+                false
+            )
+            .is_none()
+        );
+        let mut elements = vec![list(vec![item(vec![Element::Text(Cow::Borrowed(
+            "[[/div]]",
+        ))])])];
+        assert!(
+            wikidot_div_try_hoist_trailing_literal_close_lists(
+                &mut elements,
+                &AttributeMap::new(),
+                false
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn footnote_and_normalization_helpers_cover_paragraph_wrapping() {
+        let block = footnote_block();
+        assert!(only_footnote_block(std::slice::from_ref(&block)).is_some());
+        assert!(
+            only_footnote_block(&[container(ContainerType::Paragraph, vec![block])])
+                .is_some()
+        );
+        assert!(
+            only_footnote_block(&[container(
+                ContainerType::Paragraph,
+                vec![Element::Text(Cow::Borrowed("x"))]
+            )])
+            .is_none()
+        );
+        assert!(only_footnote_block(&[]).is_none());
+
+        let mut elements = vec![
+            Element::Text(Cow::Borrowed("a")),
+            Element::Text(Cow::Borrowed(" ")),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed(" ")),
+            container(ContainerType::Note, vec![]),
+        ];
+        normalize_wikidot_div_elements(
+            &mut elements,
+            true,
+            crate::tree::WikidotTrailingRawShape::Other,
+            false,
+        );
+        assert!(elements.len() >= 3);
+
+        let mut elements = vec![
+            container(ContainerType::Div, vec![]),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed("[[div_]]x")),
+        ];
+        normalize_wikidot_div_elements(
+            &mut elements,
+            false,
+            crate::tree::WikidotTrailingRawShape::Other,
+            false,
+        );
+        assert!(matches!(elements[1], Element::Text(ref text) if text == "\n"));
+    }
+
+    #[test]
+    fn strip_swallowed_alias_orphan_closer_covers_raw_and_space_trimming() {
+        let mut elements = vec![
+            Element::Text(Cow::Borrowed("x")),
+            Element::Raw(Cow::Borrowed("")),
+            Element::Text(Cow::Borrowed("[[/a]]")),
+        ];
+        strip_swallowed_alias_orphan_closer(&mut elements, "[[/a]]", false);
+        assert_eq!(elements.len(), 1);
+
+        let mut elements = vec![
+            Element::Text(Cow::Borrowed("x  ")),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed("[[/a]]")),
+        ];
+        strip_swallowed_alias_orphan_closer(&mut elements, "[[/a]]", false);
+        assert!(matches!(
+            elements.first(),
+            Some(Element::Text(text)) if text == "x"
+        ));
+
+        let mut elements = vec![Element::Text(Cow::Borrowed("a[[/a]]b"))];
+        strip_swallowed_alias_orphan_closer(&mut elements, "[[/a]]", false);
+        assert_eq!(elements.len(), 2);
+
+        let mut elements = vec![Element::Text(Cow::Borrowed("[[/a]]"))];
+        strip_swallowed_alias_orphan_closer(&mut elements, "[[/a]]", false);
+        assert!(elements.is_empty());
+    }
+
+    #[test]
+    fn enclosing_anchor_and_span_helpers_cover_quote_and_bracket_edges() {
+        assert!(wikidot_enclosing_unscored_anchor_before_scored_div("[[/a", 4).is_none());
+        assert!(
+            wikidot_enclosing_unscored_anchor_before_scored_div("[[a]]x", 2).is_none()
+        );
+        assert!(
+            wikidot_enclosing_unscored_anchor_before_scored_div("x[[a]]\n[[div_]]", 6)
+                .is_none()
+        );
+        let uppercase = "[[A href=\"x\"]]\n[[div_]]";
+        let attrs = wikidot_enclosing_unscored_anchor_before_scored_div(
+            uppercase,
+            uppercase.find("[[div_]]").expect("div opener"),
+        );
+        assert!(attrs.is_some());
+        let unterminated_double = "[[a href=\"x]]\n[[div_]]";
+        assert!(
+            wikidot_enclosing_unscored_anchor_before_scored_div(
+                unterminated_double,
+                unterminated_double.find("[[div_]]").expect("div opener")
+            )
+            .is_none()
+        );
+        let unterminated_single = "[[a href='x]]\n[[div_]]";
+        assert!(
+            wikidot_enclosing_unscored_anchor_before_scored_div(
+                unterminated_single,
+                unterminated_single.find("[[div_]]").expect("div opener")
+            )
+            .is_none()
+        );
+        let single = "[[a href='x']]\n[[div_]]";
+        assert!(
+            wikidot_enclosing_unscored_anchor_before_scored_div(
+                single,
+                single.find("[[div_]]").expect("div opener")
+            )
+            .is_some()
+        );
+        let empty_key = "[[a =\"x\"]]\n[[div_]]";
+        assert!(
+            wikidot_enclosing_unscored_anchor_before_scored_div(
+                empty_key,
+                empty_key.find("[[div_]]").expect("div opener")
+            )
+            .is_none()
+        );
+
+        assert!(!wikidot_enclosing_span_has_id("[[/span", 7));
+        let span_underscore = "[[span_ id=\"x\"]]x";
+        assert!(wikidot_enclosing_span_has_id(
+            span_underscore,
+            span_underscore.len()
+        ));
+        let span_plain = "[[span id=\"x\"]]x";
+        assert!(!wikidot_enclosing_span_has_id(span_plain, 5));
+        assert!(wikidot_enclosing_span_has_id(span_plain, span_plain.len()));
+        let span_no_id = "[[span class=\"x\"]]x";
+        assert!(!wikidot_enclosing_span_has_id(span_no_id, span_no_id.len()));
+    }
+
+    #[test]
+    fn pop_and_hoist_anchor_space_helpers_cover_edge_elements() {
+        let mut elements = vec![
+            Element::Text(Cow::Borrowed("  ")),
+            Element::Text(Cow::Borrowed("\n")),
+        ];
+        assert!(wikidot_pop_trailing_hws_past_nl(&mut elements).is_none());
+        assert!(
+            elements
+                .iter()
+                .any(|element| matches!(element, Element::Text(t) if t == "  "))
+        );
+
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
+            Element::Text(Cow::Borrowed("x")),
+        ];
+        wikidot_hoist_scored_div_outer_anchor_space(&mut elements, AttributeMap::new());
+        assert_eq!(elements.len(), 2);
+
+        let mut elements = vec![
+            Element::Text(Cow::Borrowed("x ")),
+            Element::Text(Cow::Borrowed("\n")),
+            Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
+        ];
+        wikidot_hoist_scored_div_outer_anchor_space(&mut elements, AttributeMap::new());
+        assert!(elements.len() >= 3);
+    }
+
+    #[test]
+    fn div_parser_helpers_cover_input_end_and_invalid_ranges() {
+        let (tokenization, page_info, settings) = parser_for("abc");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_div_head_recovers_as_plain_fallback(&parser, 5));
+        while parser.current().token != Token::InputEnd {
+            parser.step().expect("advance to input end");
+        }
+        assert!(!wikidot_div_block_follows_break(&parser));
+
+        let (tokenization, page_info, settings) = parser_for("[[div]]\nx\n[[/div]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::InputEnd {
+            parser.step().expect("advance to input end");
+        }
+        assert!(!wikidot_div_body_has_deeper_quote_line(&parser, 0, 0));
+
+        assert!(!wikidot_div_head_has_unquoted_raw("abc", 5, 2));
+        assert!(wikidot_div_head_has_unquoted_raw("a @@x@@", 0, 7));
+        assert!(!wikidot_div_head_has_unquoted_raw("a \"@@x@@\"", 0, 9));
+        assert!(!wikidot_div_head_has_unquoted_raw("a [!-- @@ --]", 0, 13));
+        assert!(!wikidot_div_head_has_unquoted_raw("a [!-- open", 0, 11));
+
+        let table = Element::Table(Table {
+            table_type: TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        });
+        assert!(!wikidot_scored_div_ends_with_pipe_row(
+            "abc",
+            10,
+            2,
+            std::slice::from_ref(&table)
+        ));
+        assert!(!wikidot_preceded_by_backslash_continued_deflist("abc", 10));
+        let deflist = ": k : v\\\n[[div]]";
+        assert!(wikidot_preceded_by_backslash_continued_deflist(
+            deflist,
+            deflist.find("[[div]]").expect("div opener")
+        ));
+    }
+
+    #[test]
+    fn div_parser_helpers_cover_list_line_heads_and_iftags_scan() {
+        let (tokenization, page_info, settings) = parser_for(" \n[[div]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::Whitespace {
+            parser.step().expect("advance to whitespace");
+        }
+        assert!(
+            consume_wikidot_list_line_div_head(&mut parser, true)
+                .expect("list head consume")
+                .is_none()
+        );
+
+        let (tokenization, page_info, settings) = parser_for(" \n\n[[div]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::Whitespace {
+            parser.step().expect("advance to whitespace");
+        }
+        assert!(
+            consume_wikidot_list_line_div_head(&mut parser, true)
+                .expect("list head consume")
+                .is_none()
+        );
+
+        let (tokenization, page_info, settings) =
+            parser_for("[[iftags +missing]]body[[/iftags]]");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_div_body_end_ahead(&parser, &BLOCK_DIV));
+
+        let (tokenization, page_info, settings) = parser_for("[!-- unclosed");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftComment
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().expect("advance to comment");
+        }
+        skip_wikidot_scored_div_leading_comments(&mut parser);
+    }
+
+    #[test]
+    fn div_parse_covers_literal_scored_and_crossed_shapes() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[div]]\n[[div]]\n[[/div]]\n[[/div]]",
+            "[[div class=\"x\"]] tail [[/div]]",
+            "[[div class=\"x\"]]\n[[footnote]]f[[/footnote]]\n[[/div]]",
+            "[[div]]\n[[footnote]]f[[/footnote]]\n[[/div]]",
+            "[[span]]\n[[div]]\n@@@@\n[[/div]]\n[[/span]]",
+            "[[div_]]\na\n* l\n[[/div]]\n* next",
+            "[[div_]]\nx\n||a||b||\n[[/div]]",
+            "[[div_]]\nx\n||a||b||\n[[/div]]]",
+            "[[div_]]\n[[ul]][[li]]0[[/li]][[li]]text\n|| h ||\n|| second ||\n[[/li]][[/ul]]\n[[/div]]",
+            "[[div_]]\n[[ul]][[li]]0[[/li]][[li]]text\n|| h ||\n|| second ||[[/li]][[/ul]]\n[[/div]]",
+            "[[div_]]\n[[note]]\n* l\n[[/note]]\n[[/div]]",
+            "[[div_]]\na\n[[=]]\nm\n[[/=]]\n[[/div]]",
+            "[[div_]]\n[[gallery]]\n[[/div]]",
+            "[[div_]]\n[[ul]][[li class=\"folded\"]][[div class=\"colmod-link-top\"]]\n[[/div]][[/div]]\n||~ Anomaly Class ||\n|| Astaroth ||\n[[/li]][[/ul]]\n[[/div]]",
+            "[[div_]]\n[[ul]][[li class=\"folded\"]][[ul]]_[[/ul]][[div class=\"colmod-link-top\"]]\n[[/div]][[/div]]\n[[=]]\ninside\n[[/li]][[/=]]\n[[/li]][[/ul]]\n[[/div]]",
+            "> [[div_]]\n> in div\n> [[/div]]\n> [[ul_]]\n> [[li]]l1[[/li]]\n> [[/ul]]",
+            "[[div_]]\nin div\n[[/div]]\n[[ul_]]\n[[li]]l1[[/li]]\n[[/ul]]",
+            "[[div]]\n> quoted line [[/div]]\nafter text",
+            "> [[div]]\n> hello\n> [[/div]]\n> world",
+            ": term : [[div]]x[[/div]]",
+            "[[div]]\n[[a_ href=\"#x\"]]body[[/a]]\n[[/div]]",
+            "[[div_]]\n[[a href=\"#x\"]]body[[/a]]\n[[/div]]",
+            "[[div]]\n@@@\n[[/div]]",
+            "[[span]]\n[[div_]]x[[/div]]\n[[/span]]",
+            "[[div_]]\nx\n||a||b||\n[[/div]]]",
+            "[[div_]]\na\n* l\n[[/div]]\n# next",
+            "> [[div_]]\n> [[a_ href=\"#x\"]]x[[/a]]\n> [[/div]]",
+            "[[div_]]\n[[a_ href=\"#x\"]]x[[/a]]\n[[/div]]",
+            ": term : [[div]]x[[/div]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
+        }
+        let modern = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        for source in [
+            "[[div]]\nbody\n[[/div]]",
+            "[[div]]\nbody",
+            "[[div_]]\nbody\n[[/div]]",
+            "[[div_]]\n[[ul]][[li]]a[[/li]][[/ul]]\n[[/div]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) = crate::parse(&tokenization, &info, &modern).into();
+        }
+    }
+}

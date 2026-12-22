@@ -838,13 +838,14 @@ fn restore_quoted_collapsible_bodies<'t>(elements: &mut Vec<Element<'t>>) {
             if newline {
                 elements.remove(index + 1);
             }
-            if let Element::Collapsible(collapsible) = &mut elements[index] {
-                collapsible.elements = vec![Element::Container(Container::new(
-                    ContainerType::Paragraph,
-                    vec![body],
-                    AttributeMap::new(),
-                ))];
-            }
+            let Element::Collapsible(collapsible) = &mut elements[index] else {
+                unreachable!();
+            };
+            collapsible.elements = vec![Element::Container(Container::new(
+                ContainerType::Paragraph,
+                vec![body],
+                AttributeMap::new(),
+            ))];
         }
         index += 1;
     }
@@ -1671,5 +1672,210 @@ mod targeted_collapsible_placement_tests {
             elements: vec![Element::Text(cow!("x"))],
         }))];
         repair_quote_elements_inner(&mut elements, true, flags);
+    }
+    #[test]
+    fn targeted_collapsible_remaining_helpers_cover_nested_children() {
+        let mut elements = vec![Element::Include(Box::new(IncludeElement {
+            paragraph_safe: true,
+            variables: crate::tree::VariableMap::new(),
+            location: PageRef::page_only("x"),
+            elements: vec![Element::Text(cow!("x"))],
+        }))];
+        visit_elements_mut(&mut elements, |_| {});
+
+        let mut class_attrs = AttributeMap::new();
+        class_attrs.insert("class", cow!("collapsible-block-content"));
+        let align = Element::Container(Container::new(
+            ContainerType::Align(crate::tree::Alignment::Center),
+            vec![Element::Text(cow!("a"))],
+            AttributeMap::new(),
+        ));
+        let mut elements = vec![
+            frame(class_attrs.clone(), Vec::new()),
+            align,
+            Element::Include(Box::new(IncludeElement {
+                paragraph_safe: true,
+                variables: crate::tree::VariableMap::new(),
+                location: PageRef::page_only("x"),
+                elements: vec![frame(class_attrs.clone(), Vec::new())],
+            })),
+            Element::DefinitionList(vec![crate::tree::DefinitionListItem {
+                key_string: cow!("k"),
+                key_elements: vec![Element::Text(cow!("k"))],
+                value_elements: vec![frame(class_attrs, Vec::new())],
+            }]),
+            Element::TabView(vec![crate::tree::TabViewItem::Content(vec![
+                Element::Text(cow!("tab")),
+            ])]),
+        ];
+        let mut region = 0;
+        repair_swapped_walk(&mut elements, &[true, false], &mut region);
+        assert!(elements.iter().any(|e| matches!(e, Element::LineBreak)));
+
+        let inner = Element::List {
+            ltype: crate::tree::ListType::Bullet,
+            items: vec![ListItem::Elements {
+                elements: vec![Element::Container(Container::new(
+                    ContainerType::Span,
+                    vec![Element::Text(cow!("x"))],
+                    AttributeMap::new(),
+                ))],
+                attributes: AttributeMap::new(),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let mut items = vec![ListItem::SubList {
+            element: Box::new(inner),
+        }];
+        unwrap_leaked_heading_span_in_list_items(&mut items);
+
+        let existing = list(Vec::new());
+        let mut elements = vec![existing, Element::Text(cow!("x"))];
+        retain_cross_line_empty_div_list(&mut elements, "x");
+        assert_eq!(elements.len(), 2);
+
+        let flags = QuoteRepairFlags {
+            empty_list_tail: true,
+            nonempty_collapsible_tail: false,
+            text_then_collapsible: false,
+            literal_continuation: true,
+        };
+        let mut elements = vec![
+            list(vec![ListItem::Elements {
+                elements: vec![collapsible(vec![paragraph(vec![Element::Text(cow!(
+                    "tail"
+                ))])])],
+                attributes: AttributeMap::new(),
+            }]),
+            paragraph(vec![Element::Text(cow!("a"))]),
+            Element::Text(cow!(">")),
+        ];
+        repair_quote_vector(&mut elements, flags);
+
+        let mut elements = vec![Element::Include(Box::new(IncludeElement {
+            paragraph_safe: true,
+            variables: crate::tree::VariableMap::new(),
+            location: PageRef::page_only("x"),
+            elements: vec![Element::Text(cow!("x"))],
+        }))];
+        let flags = QuoteRepairFlags {
+            empty_list_tail: false,
+            nonempty_collapsible_tail: false,
+            text_then_collapsible: true,
+            literal_continuation: false,
+        };
+        repair_quote_elements_inner(&mut elements, false, flags);
+
+        let mut include = Element::Include(Box::new(IncludeElement {
+            paragraph_safe: true,
+            variables: crate::tree::VariableMap::new(),
+            location: PageRef::page_only("x"),
+            elements: vec![collapsible(Vec::new())],
+        }));
+        let mut region = 0;
+        repair_swapped_walk_into(&mut include, &[true], &mut region);
+
+        let mut container = Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(cow!("x"))],
+            AttributeMap::new(),
+        ));
+        let _ =
+            push_into_empty_collapsible_content(&mut container, paragraph(Vec::new()));
+    }
+}
+
+#[cfg(all(test, feature = "html"))]
+mod targeted_collapsible_extra_tests {
+    use super::*;
+    use crate::data::PageRef;
+    use crate::tree::{
+        AttributeMap, Container, ContainerType, Element, IncludeElement, ListItem,
+        ListType,
+    };
+
+    fn test_list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
+    #[test]
+    fn collapsible_helpers_cover_sub_lists_and_existing_div_list() {
+        let mut region = 0;
+        let list_element = test_list(vec![
+            ListItem::Elements {
+                elements: vec![Element::Text(cow!("x"))],
+                attributes: AttributeMap::new(),
+            },
+            ListItem::SubList {
+                element: Box::new(Element::Text(cow!("sub"))),
+            },
+        ]);
+        let mut elements = vec![list_element];
+        repair_swapped_walk(&mut elements, &[], &mut region);
+
+        let span_item = ListItem::Elements {
+            elements: vec![Element::Container(Container::new(
+                ContainerType::Span,
+                vec![Element::Text(cow!("x"))],
+                AttributeMap::new(),
+            ))],
+            attributes: AttributeMap::new(),
+        };
+        let plain_item = ListItem::Elements {
+            elements: vec![Element::Text(cow!("plain"))],
+            attributes: AttributeMap::new(),
+        };
+        let non_list_sub = ListItem::SubList {
+            element: Box::new(Element::Text(cow!("not list"))),
+        };
+        let inner_list = test_list(vec![span_item, plain_item]);
+        let mut items = vec![
+            ListItem::Elements {
+                elements: vec![Element::Text(cow!("head"))],
+                attributes: AttributeMap::new(),
+            },
+            ListItem::SubList {
+                element: Box::new(inner_list),
+            },
+            non_list_sub,
+        ];
+        unwrap_leaked_heading_span_in_list_items(&mut items);
+
+        let mut elements = vec![test_list(Vec::new()), Element::Text(cow!("x"))];
+        retain_cross_line_empty_div_list(&mut elements, "* [[div]]\n[[/div]]");
+        assert_eq!(elements.len(), 2);
+
+        let mut include = Element::Include(Box::new(IncludeElement {
+            paragraph_safe: true,
+            variables: crate::tree::VariableMap::new(),
+            location: PageRef::page_only("x"),
+            elements: vec![Element::Collapsible(Box::new(
+                crate::tree::CollapsibleElement {
+                    elements: Vec::new(),
+                    unfolded_tail_start: None,
+                    wikidot_label_spans: Vec::new(),
+                    wikidot_bottom_label_spans: None,
+                    wikidot_block_open_elements: Vec::new(),
+                    attributes: AttributeMap::new(),
+                    start_open: false,
+                    show_text: None,
+                    hide_text: None,
+                    show_top: true,
+                    show_bottom: true,
+                },
+            ))],
+        }));
+        let mut region = 0;
+        repair_swapped_walk_into(&mut include, &[], &mut region);
     }
 }

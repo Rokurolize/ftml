@@ -241,10 +241,7 @@ fn each_outer_tabview_consumes_its_own_lift() {
     let html = page(Layout::Wikidot, &tree);
     let navs = yui_navs(&html);
     assert!(navs.len() >= 2, "{html}");
-    let second = html
-        .find(&navs[navs.len() / 2])
-        .or_else(|| html.find("<em>Second</em>"))
-        .expect("second view");
+    let second = html.find(&navs[navs.len() / 2]).expect("second view");
     let (left, right) = html.split_at(second);
     assert_eq!(
         left.matches("<br>[[/tab]]").count(),

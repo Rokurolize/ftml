@@ -396,3 +396,14 @@ fn container_type_html_tags_and_paragraph_safety() {
         HtmlTag::with_class("div", "wj-align-right"),
     );
 }
+
+#[test]
+fn internal_flags_empty_state_tracks_insert_and_remove() {
+    let mut flags = WikidotInternalFlags::EMPTY;
+    assert!(flags.is_empty());
+    flags.insert(WikidotInternalFlags::RETAIN_EMPTY_SPAN);
+    assert!(!flags.is_empty());
+    assert!(flags.contains(WikidotInternalFlags::RETAIN_EMPTY_SPAN));
+    flags.remove(WikidotInternalFlags::RETAIN_EMPTY_SPAN);
+    assert!(flags.is_empty());
+}

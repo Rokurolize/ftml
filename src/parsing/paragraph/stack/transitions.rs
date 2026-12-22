@@ -213,3 +213,33 @@ impl CurrentRunLifecycle {
         *self = Self::default();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn literal_div_range_shift_and_unwrap_adjustments() {
+        let mut state = LiteralDivRunState {
+            range: Some((3, 6)),
+            ..LiteralDivRunState::default()
+        };
+        state.shift_before(2);
+        assert_eq!(state.range, Some((2, 5)));
+        state.shift_before(3);
+        assert_eq!(state.range, Some((2, 4)));
+        state.shift_before(9);
+        assert_eq!(state.range, Some((2, 4)));
+
+        let mut state = LiteralDivRunState {
+            range: Some((2, 6)),
+            ..LiteralDivRunState::default()
+        };
+        state.adjust_after_unwrap(1, 3);
+        assert_eq!(state.range, Some((4, 8)));
+        state.adjust_after_unwrap(4, 2);
+        assert_eq!(state.range, Some((4, 9)));
+        state.adjust_after_unwrap(4, 1);
+        assert_eq!(state.range, Some((4, 9)));
+    }
+}

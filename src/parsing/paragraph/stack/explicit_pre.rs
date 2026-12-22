@@ -730,4 +730,80 @@ mod tests {
             },
         ));
     }
+
+    fn explicit_list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }
+    }
+
+    #[test]
+    fn dissolve_formed_candidate_handles_short_and_sublist_shapes() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.explicit_pre.arm_formed(false);
+        stack.wikidot_dissolve_explicit_pre_candidate(false);
+        assert!(!stack.explicit_pre.candidate);
+
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.finished = vec![text!("x"), Element::LineBreak];
+        stack.explicit_pre.arm_formed(false);
+        stack.wikidot_dissolve_explicit_pre_candidate(false);
+        assert_eq!(stack.finished, vec![text!("x"), Element::LineBreak]);
+
+        let mut stack = ParagraphStack::new_wikidot();
+        let paragraph = container(ContainerType::Paragraph, vec![text!("lead")]);
+        let list = explicit_list(vec![ListItem::SubList {
+            element: Box::new(text!("x")),
+        }]);
+        stack.finished = vec![paragraph, list.clone(), Element::LineBreak];
+        stack.explicit_pre.arm_formed(false);
+        stack.wikidot_dissolve_explicit_pre_candidate(false);
+        assert_eq!(
+            stack.finished,
+            vec![text!("lead"), list, Element::LineBreak],
+        );
+    }
+
+    #[test]
+    fn dissolve_empty_list_candidate_rejects_non_paragraph_and_quote_residue() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.wikidot_dissolve_empty_list_pre_candidate();
+        assert!(stack.finished.is_empty());
+
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.finished = vec![text!("x"), Element::LineBreak];
+        stack.explicit_pre.arm_dissolved();
+        stack.wikidot_dissolve_empty_list_pre_candidate();
+        assert_eq!(stack.finished, vec![text!("x"), Element::LineBreak]);
+
+        let mut stack = ParagraphStack::new_wikidot();
+        let residue = container(ContainerType::Paragraph, vec![text!(">")]);
+        stack.finished = vec![residue.clone(), Element::LineBreak];
+        stack.explicit_pre.arm_dissolved();
+        stack.wikidot_dissolve_empty_list_pre_candidate();
+        assert_eq!(stack.finished, vec![residue, Element::LineBreak]);
+    }
+
+    #[test]
+    fn explicit_pre_predicates_reject_non_pair_marker_and_non_list() {
+        let mut stack = ParagraphStack::new_wikidot();
+        let paragraph =
+            container(ContainerType::Paragraph, vec![Element::HorizontalRule]);
+        let list = explicit_list(vec![ListItem::Elements {
+            elements: vec![text!("a")],
+            attributes: AttributeMap::new(),
+        }]);
+        stack.finished = vec![paragraph, list, Element::LineBreak];
+        assert!(!stack.wikidot_explicit_pre_is_pair_marker());
+        assert!(
+            !ParagraphStack::wikidot_explicit_pre_list_holds_dissolving_content(
+                &Element::LineBreak
+            )
+        );
+    }
 }

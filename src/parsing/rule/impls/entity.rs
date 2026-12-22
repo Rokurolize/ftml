@@ -454,3 +454,25 @@ fn decode_semicolon_entities_rejects_signed_numeric_spellings() {
     );
     assert_eq!(decode_semicolon_entities("&#X41; &#xA0;"), "A \u{a0}");
 }
+
+#[cfg(test)]
+mod targeted_entity_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn legacy_entity_rule_fails() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("&amp;");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("ampersand");
+        parser.set_rule(RULE_ENTITY);
+        let error = RULE_ENTITY
+            .try_consume(&mut parser)
+            .expect_err("legacy entity rule fails");
+        assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
+    }
+}

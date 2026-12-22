@@ -642,3 +642,95 @@ mod tests {
         assert_eq!(last.token, Token::RightLink);
     }
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::delayed::{
+        GeneratedInput, GeneratedKind, InputSegment, SlotId, TextOrigin,
+    };
+    use crate::layout::Layout;
+    use crate::parsing::condition::SplitDelimiter;
+    use crate::parsing::rule::impls::RULE_TEXT;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tokenizer::tokenize_delayed_segments;
+
+    #[test]
+    fn collect_text_keep_rejects_generated_tokens() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = tokenize_delayed_segments(
+            "ab",
+            &[
+                InputSegment::generated(GeneratedInput {
+                    source_range: 0..1,
+                    id: SlotId::new(1),
+                    kind: GeneratedKind::PageLink,
+                    occurrence: 0,
+                }),
+                InputSegment::text(1..2, TextOrigin::Authored),
+            ],
+        );
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let error = collect_text_keep(
+            &mut parser,
+            RULE_TEXT,
+            &[ParseCondition::current(Token::InputEnd)],
+            &[],
+            None,
+        )
+        .expect_err("generated token must fail text collection");
+        assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
+    }
+
+    #[test]
+    fn collect_text_resolved_elides_comment_and_consumes_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("alpha[!--c--]tail]]rest");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("identifier should follow input start");
+        let (text, last) = collect_text_resolved(
+            &mut parser,
+            RULE_TEXT,
+            &[ParseCondition::current(Token::RightBlock)],
+            &[],
+            None,
+        )
+        .expect("comment should be elided and block close consumed");
+        assert_eq!(text, "alphatail");
+        assert_eq!(last.token, Token::RightBlock);
+        assert_eq!(parser.current().slice, "rest");
+    }
+
+    #[test]
+    fn collect_text_resolved_fused_skips_other_close_conditions() {
+        let mut page_info = PageInfo::dummy();
+        page_info.tags = vec!["a".into()];
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("alpha[[iftags +a]]beta[[/iftags]]]]]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("identifier should follow input start");
+        let closes = [
+            ParseCondition::TokenPair(Token::Identifier, Token::Identifier),
+            ParseCondition::CurrentTokenAtSourceLineStart(Token::RightBracket),
+            ParseCondition::AtSourceByte(usize::MAX),
+            ParseCondition::QuotePreparedListMarker,
+            ParseCondition::SplitClose(SplitDelimiter::Bold),
+            ParseCondition::PaddedSplitClose(SplitDelimiter::Bold),
+            ParseCondition::TripleRunClose {
+                token: Token::RightBracket,
+                open_end: 0,
+                run_start: 0,
+                close_byte: 0,
+            },
+            ParseCondition::current(Token::RightLink),
+        ];
+        let (text, last) =
+            collect_text_resolved_fused(&mut parser, RULE_TEXT, &closes, &[], None, true)
+                .expect("fused iftags segment should resolve at the link closer");
+        assert_eq!(text, "alphabeta");
+        assert_eq!(last.token, Token::RightLink);
+    }
+}

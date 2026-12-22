@@ -1195,3 +1195,215 @@ pub(super) fn tree_contains_anchor_element(element: &Element<'_>) -> bool {
     });
     found
 }
+
+#[cfg(test)]
+mod targeted_anchor_scope_tests {
+    use super::*;
+    use crate::tree::{Heading, HeadingLevel, Table, TableType};
+
+    fn anchor_open() -> Element<'static> {
+        Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None))
+    }
+
+    fn anchor_close() -> Element<'static> {
+        Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]")))
+    }
+
+    fn anchor(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements,
+        }
+    }
+
+    fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn header(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Header(Heading {
+                level: HeadingLevel::One,
+                has_toc: false,
+            }),
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    #[test]
+    fn collapse_empty_anchor_multiplicity_keeps_leading_items() {
+        let mut elements = vec![
+            text!("leading"),
+            anchor_open(),
+            anchor_open(),
+            anchor_close(),
+        ];
+        collapse_empty_anchor_multiplicity(&mut elements);
+        assert_eq!(elements.len(), 3);
+        assert_eq!(elements[0], text!("leading"));
+        assert!(matches!(elements[1], Element::Anchor { .. }));
+        assert!(matches!(elements[2], Element::Anchor { .. }));
+    }
+
+    #[test]
+    fn flatten_anchor_container_items_flattens_crossing_color() {
+        let mut elements = vec![
+            anchor_open(),
+            Element::Color {
+                color: cow!("red"),
+                background: false,
+                elements: vec![anchor_open()],
+                attributes: AttributeMap::new(),
+            },
+        ];
+        flatten_anchor_container_items(&mut elements, false);
+        assert!(matches!(
+            elements.last(),
+            Some(Element::Partial(PartialElement::InlineColorClose))
+        ));
+    }
+
+    #[test]
+    fn split_trailing_breaks_after_anchor_close_returns_break_tail() {
+        let mut elements = vec![anchor_close(), Element::LineBreak, Element::LineBreak];
+        let tail = split_trailing_breaks_after_anchor_close(&mut elements);
+        assert_eq!(tail, vec![Element::LineBreak, Element::LineBreak]);
+        assert_eq!(elements, vec![anchor_close()]);
+
+        let mut without_breaks = vec![anchor_close()];
+        assert!(split_trailing_breaks_after_anchor_close(&mut without_breaks).is_empty());
+
+        let mut without_close = vec![Element::LineBreak];
+        assert!(split_trailing_breaks_after_anchor_close(&mut without_close).is_empty());
+    }
+
+    #[test]
+    fn anchor_straddles_counts_color_and_nested_anchor_controls() {
+        let color = Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: Vec::new(),
+            attributes: AttributeMap::new(),
+        };
+        let nested = anchor(vec![anchor_open()]);
+        assert!(!anchor_straddles_explicit_list(&[color, nested]));
+    }
+
+    #[test]
+    fn swallow_simple_table_anchor_removes_multiline_anchor() {
+        let table = Element::Table(Table {
+            table_type: TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        });
+        let mut attributes = AttributeMap::new();
+        attributes.insert(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE, Cow::Borrowed(""));
+        let mut elements = vec![
+            table,
+            Element::Partial(PartialElement::InlineAnchorOpen(attributes, None)),
+            Element::LineBreak,
+            anchor_close(),
+        ];
+        swallow_wikidot_simple_table_multiline_scored_anchor(&mut elements);
+        assert_eq!(elements.len(), 1);
+        assert!(matches!(elements[0], Element::Table(_)));
+    }
+
+    #[test]
+    fn split_scored_anchor_after_unscored_span_blank() {
+        let mut elements = vec![paragraph(vec![
+            Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                cow!(""),
+                false,
+            )),
+            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+            text!("\n\n"),
+        ])];
+        split_scored_anchor_after_blank_anchor(&mut elements);
+        assert_eq!(elements.len(), 1);
+    }
+
+    #[test]
+    fn strip_anchor_containers_recurses_through_color() {
+        let mut elements = vec![Element::Color {
+            color: cow!("red"),
+            background: false,
+            elements: vec![anchor(vec![text!("inner")])],
+            attributes: AttributeMap::new(),
+        }];
+        strip_anchor_containers(&mut elements);
+        let elements = test_color_elements(&elements[0]).unwrap();
+        assert_eq!(elements, &[text!("inner")]);
+    }
+
+    #[test]
+    fn prepare_scored_anchor_wrap_handles_empty_anchor_before_rule_and_header() {
+        let mut before_rule = vec![
+            paragraph(vec![text!("x"), anchor(Vec::new())]),
+            Element::HorizontalRule,
+        ];
+        assert!(!prepare_frame_scored_anchor_block_wrap(&mut before_rule));
+
+        let mut before_header = vec![
+            paragraph(vec![text!("x"), anchor(Vec::new())]),
+            header(vec![anchor(vec![text!("heading")])]),
+        ];
+        assert!(prepare_frame_scored_anchor_block_wrap(&mut before_header));
+    }
+
+    #[test]
+    fn finalize_scored_anchor_wrap_merges_following_paragraph() {
+        let mut children = vec![
+            paragraph(vec![text!("a"), anchor(Vec::new())]),
+            header(vec![text!("h")]),
+            Element::HorizontalRule,
+            paragraph(vec![anchor(Vec::new())]),
+            paragraph(vec![text!("merged")]),
+        ];
+        finalize_frame_scored_anchor_block_wrap(&mut children);
+        assert!(children.contains(&text!("merged")));
+        assert!(children.iter().all(|element| !matches!(
+            element,
+            Element::Container(container) if container.ctype() == ContainerType::Paragraph && container.elements() == [text!("merged")]
+        )));
+    }
+
+    #[test]
+    fn finalize_scored_anchor_wrap_unwraps_anchor_header_after_rule() {
+        let mut children = vec![
+            paragraph(vec![text!("a"), anchor(Vec::new())]),
+            Element::HorizontalRule,
+            header(vec![anchor(vec![text!("heading")])]),
+        ];
+        finalize_frame_scored_anchor_block_wrap(&mut children);
+        let header = test_container(children.last().unwrap()).unwrap();
+        assert!(matches!(header.ctype(), ContainerType::Header(_)));
+        assert_eq!(header.elements(), &[text!("heading")]);
+    }
+
+    #[test]
+    fn fix_crossing_anchor_breaks_counts_multi_breaks() {
+        let mut children = vec![
+            anchor(vec![text!("open")]),
+            text!("after"),
+            Element::Container(Container::new(
+                ContainerType::Span,
+                vec![
+                    text!("[[/div]]"),
+                    Element::LineBreaks(std::num::NonZeroU32::new(1).unwrap()),
+                ],
+                AttributeMap::new(),
+            )),
+        ];
+        assert!(fix_crossing_anchor_breaks(&mut children, 1, false));
+        let container = test_container(&children[2]).unwrap();
+        assert_eq!(container.elements().len(), 4);
+    }
+}

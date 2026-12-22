@@ -621,3 +621,77 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_comment_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn targeted_comment_helper_branches() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let sources = [
+            "[[div]]",
+            "[[ iftags -x]]body[[/iftags]]",
+            "[[iftags -x]]body[[/iftags]]",
+            "[[iftags +x]]body[[/iftags]]",
+            "[[iftags *x]]body[[/iftags]]",
+            "[[iftags x[!--y--]]]body[[/iftags]]",
+            "[[iftags x[[y]]]]body[[/iftags]]",
+            "[[iftags -x]]body",
+            "[[iftags -x]]body[[/iftags]] tail",
+            "[[iftags -x]]body\n[[/iftags]]",
+            "[[iftags -x]]body[[/div]]",
+            "[[iftags -x]]body[[/iftags",
+            "[!-- c --]\n|| a ||\n",
+            "  [!-- c --]\n: a : b\n",
+            " [!-- c --]\n|| a ||",
+            "x [!-- c --]",
+            " ",
+        ];
+        for source in sources {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            loop {
+                let _ = match_wikidot_iftags_in_comment(&parser);
+                let _ = comment_closer_token_count(&parser);
+                let _ = indented_comment_followed_by_table_or_deflist(&parser);
+                if parser.current().token == Token::LeftComment {
+                    let mut probe = parser.clone();
+                    let _ = RULE_COMMENT.try_consume(&mut probe);
+                }
+                let mut probe = parser.clone();
+                swallow_comment_followed_block_head(
+                    &mut probe,
+                    parser.current().span.end,
+                );
+                if parser.current().token == Token::InputEnd {
+                    break;
+                }
+                parser.step().expect("advance");
+            }
+        }
+        let tokenization = crate::tokenize("[[iftags -x]]body[[/iftags]][!--c--]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().unwrap();
+        }
+        let matched = match_wikidot_iftags_in_comment(&parser);
+        assert!(matched.is_some());
+        while parser.current().token != Token::LeftComment
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        assert_eq!(parser.current().token, Token::LeftComment);
+        let _ = RULE_COMMENT.try_consume(&mut parser);
+        let tokenization = crate::tokenize("[!-- [[iftags -x]]body[[/iftags]] --]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("comment token");
+        assert_eq!(parser.current().token, Token::LeftComment);
+        let _ = RULE_COMMENT.try_consume(&mut parser);
+    }
+}

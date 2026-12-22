@@ -1126,3 +1126,80 @@ fn wikidot_collapsible_body_completes_span_scope(elements: &[Element<'_>]) -> bo
     let mut saw_size_open = false;
     walk(elements, &mut saw_span_open, &mut saw_size_open)
 }
+
+#[cfg(all(test, feature = "html"))]
+mod tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::AttributeMap;
+
+    #[test]
+    fn collapsible_heading_tail_helpers_cover_missing_ranges_and_line_breaks() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization = crate::tokenize("abc");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("text token");
+        assert!(collect_wikidot_heading_line_tail_after_close(&mut parser).is_ok());
+
+        let tokenization = crate::tokenize("abc");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("text token");
+        assert!(collect_wikidot_heading_line_tail(&mut parser, 0).is_ok());
+
+        let tokenization = crate::tokenize("\n");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("line break token");
+        let tail =
+            collect_wikidot_heading_line_tail(&mut parser, 0).expect("line break tail");
+        assert!(tail.item.is_empty());
+
+        let tokenization = crate::tokenize("abc");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_collapsible_close_crosses_footnote(&parser, 0));
+    }
+
+    #[test]
+    fn collapsible_span_scope_helper_detects_span_containers() {
+        let span = Element::Container(Container::new(
+            ContainerType::Span,
+            vec![text!("x")],
+            AttributeMap::new(),
+        ));
+        assert!(wikidot_collapsible_body_completes_span_scope(&[span]));
+        assert!(!wikidot_collapsible_body_completes_span_scope(&[text!(
+            "x"
+        )]));
+    }
+
+    #[test]
+    fn collapsible_heading_and_quote_parse_shapes_cover_branches() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "+ [[collapsible]]x[[/collapsible]]",
+            "+ [[collapsible]][[/collapsible]]\n\nAFTER",
+            "++ [[collapsible]]alpha\n++ [[/collapsible]]\nafter",
+            "+ [[collapsible]] **bold**\nbody\n[[/collapsible]]",
+            "+ [[collapsible show=\"x\"]]label\nbody\n[[/collapsible]]",
+            "> * [[collapsible]][[/collapsible]]x",
+            "> [[collapsible]]\nbody\n[[/collapsible]]",
+            "[[collapsible]]   \n[[div]]body[[/div]]\n[[/collapsible]]",
+            "[[collapsible]]\nbody\n[[/collapsible]] tail",
+            "[[collapsible hideLocation=\"bottom\"]]\n[[span]]x[[/span]]\n[[/collapsible]]",
+        ] {
+            let mut prepped = source.to_owned();
+            crate::preprocess_for_layout(&mut prepped, Layout::Wikidot);
+            let tokenization = crate::tokenize(&prepped);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            let _ = (html, errors);
+        }
+    }
+}

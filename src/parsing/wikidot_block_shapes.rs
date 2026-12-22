@@ -121,3 +121,36 @@ pub(crate) fn wikidot_crossed_inline_bare_div_close_in_body(
     }
     false
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targeted_block_shape_helpers_cover_invalid_offsets() {
+        assert_eq!(find_ascii_case_insensitive("abc", ""), None);
+        assert_eq!(find_ascii_case_insensitive("abc", "D"), None);
+        assert!(!wikidot_footnote_div_body_literalizes("x", 2));
+        assert!(!wikidot_footnote_div_body_literalizes("x", 3));
+        assert!(!wikidot_footnote_div_body_literalizes("x\nbody", 0));
+        assert!(wikidot_footnote_div_body_literalizes("\n \n[[/div]]", 0));
+        assert!(wikidot_footnote_div_body_literalizes(
+            "\r\n[[code x]][[/div]]",
+            0
+        ));
+        assert!(!wikidot_crossed_html_pair("[[html]]x", 0));
+        assert!(!wikidot_crossed_html_pair("[[html]]x[[/html]]", 0));
+        let collapsible = "[[collapsible]][[html]][[/collapsible]][[/html]]";
+        let html_pos = collapsible.find("[[html]]").unwrap();
+        assert!(wikidot_crossed_html_pair(collapsible, html_pos));
+        let span = "[[span]][[html]][[/span]][[/html]]";
+        let html_pos = span.find("[[html]]").unwrap();
+        assert!(wikidot_crossed_html_pair(span, html_pos));
+        let other = "x[[html]][[/span]][[/html]]";
+        let html_pos = other.find("[[html]]").unwrap();
+        assert!(!wikidot_crossed_html_pair(other, html_pos));
+        assert!(!wikidot_crossed_inline_bare_div_close_in_body("x", 1, 0));
+        assert!(!wikidot_crossed_inline_bare_div_close_in_body("é", 1, 2));
+        assert!(!wikidot_crossed_inline_bare_div_close_in_body("abc", 1, 2));
+    }
+}

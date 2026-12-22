@@ -87,3 +87,24 @@ pub fn string_map_to_owned(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::tree::{AttributeMap, Container, ContainerType};
+
+    #[test]
+    fn elements_to_owned_dispatches_deep_trees_to_the_bounded_stack() {
+        let mut deep = Element::Text(cow!("leaf"));
+        for _ in 0..70 {
+            deep = Element::Container(Container::new(
+                ContainerType::Div,
+                vec![deep],
+                AttributeMap::new(),
+            ));
+        }
+        let owned = elements_to_owned(std::slice::from_ref(&deep));
+        assert_eq!(owned.len(), 1);
+        assert!(!on_bounded_tree_stack());
+    }
+}

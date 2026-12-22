@@ -2392,6 +2392,470 @@ pub(super) fn apply_wikidot_crossed_tail_flags<'r: 't, 't>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::parser::Parser;
+    use crate::parsing::rule::impls::block::blocks::BLOCK_DIV;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn leaked_parser(source: &'static str) -> Parser<'static, 'static> {
+        let page_info: &'static PageInfo<'static> =
+            Box::leak(Box::new(PageInfo::dummy()));
+        let settings: &'static WikitextSettings = Box::leak(Box::new(
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot),
+        ));
+        let tokenization: &'static crate::Tokenization<'static> =
+            Box::leak(Box::new(crate::tokenize(source)));
+        Parser::new(tokenization, page_info, settings)
+    }
+
+    fn table_simple() -> Element<'static> {
+        Element::Table(crate::tree::Table {
+            table_type: TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        })
+    }
+
+    fn table_item() -> ListItem<'static> {
+        ListItem::Elements {
+            elements: vec![Element::Text(Cow::Borrowed("a")), table_simple()],
+            attributes: AttributeMap::new(),
+        }
+    }
+
+    fn explicit_list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
+    fn plain_list(items: Vec<ListItem<'static>>) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
+    #[test]
+    fn rest_close_predicates_and_borrowed_closers() {
+        let parser = leaked_parser("[[/tab]]");
+        assert!(!wikidot_rest_starts_with_container_close(&parser, 999));
+        assert!(!wikidot_rest_starts_with_immediate_bare_close(&parser, 999));
+        let mut parser = parser;
+        parser.push_body_end_boundary(&["tab"], true);
+        assert!(wikidot_rest_starts_with_immediate_bare_close(&parser, 0));
+        assert!(!wikidot_remainder_starts_with_loose_li_tail("   "));
+        assert!(wikidot_remainder_starts_with_loose_li_tail("loose"));
+
+        let parser = leaked_parser("x");
+        let _guard = WikidotBorrowedListCloserGuard::push(&parser);
+        {
+            let _inner = WikidotBorrowedListCloserGuard::push(&parser);
+            wikidot_record_parent_borrowed_list_closer(&parser);
+        }
+        assert!(wikidot_take_borrowed_list_closer(&parser));
+        assert!(wikidot_in_borrowed_continuation(&parser));
+    }
+
+    #[test]
+    fn remaining_closers_and_split_helpers() {
+        let mut parser = leaked_parser("[[/ul]]\n[[/ol]]");
+        parser.step().unwrap();
+        assert_eq!(wikidot_remaining_list_closers_ahead(&parser), 2);
+
+        assert_eq!(
+            split_wikidot_never_close_nested_list(&mut Element::LineBreak),
+            None
+        );
+        assert_eq!(
+            split_wikidot_never_close_paragraph(&mut Element::LineBreak, false),
+            None
+        );
+
+        let nested = plain_list(Vec::new());
+        let mut outer = explicit_list(vec![ListItem::Elements {
+            elements: vec![
+                nested.clone(),
+                Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
+            ],
+            attributes: AttributeMap::new(),
+        }]);
+        let tail = split_wikidot_never_close_nested_list(&mut outer).unwrap();
+        assert_eq!(tail.len(), 2);
+        assert!(matches!(
+            &outer,
+            Element::List {
+                wikidot_unclosed: false,
+                ..
+            }
+        ));
+
+        assert!(!wikidot_rest_starts_with_blank_explicit_list("abc", 10));
+        assert!(wikidot_rest_starts_with_blank_explicit_list(
+            "\n\n[[ul]]",
+            0
+        ));
+
+        assert_eq!(
+            split_wikidot_upper_cell_blank_paragraph(&mut Element::LineBreak),
+            None
+        );
+        let paragraph = Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Borrowed("p"))],
+            AttributeMap::new(),
+        ));
+        let mut upper = explicit_list(vec![
+            ListItem::SubList {
+                element: Box::new(Element::LineBreak),
+            },
+            ListItem::Elements {
+                elements: vec![
+                    Element::Text(Cow::Borrowed("x")),
+                    Element::LineBreak,
+                    paragraph,
+                ],
+                attributes: AttributeMap::new(),
+            },
+        ]);
+        let trailing = split_wikidot_upper_cell_blank_paragraph(&mut upper).unwrap();
+        assert_eq!(trailing.len(), 1);
+        assert!(matches!(
+            &upper,
+            Element::List {
+                wikidot_explicit_block: false,
+                ..
+            }
+        ));
+
+        assert!(!wikidot_list_items_have_blank_line(&[ListItem::SubList {
+            element: Box::new(Element::LineBreak),
+        }]));
+    }
+
+    #[test]
+    fn list_close_predicates_and_adjacent_lists() {
+        assert!(wikidot_source_ends_with_list_close(
+            "[[/ul_]]", 8, &BLOCK_UL
+        ));
+        assert!(wikidot_source_ends_with_list_close(
+            "[[/ul]]]", 8, &BLOCK_UL
+        ));
+        assert!(wikidot_source_ends_with_list_close("[[/li]]", 7, &BLOCK_LI));
+        assert!(!wikidot_source_ends_with_list_close("[[/€]]", 8, &BLOCK_LI));
+        assert!(!wikidot_source_ends_with_list_close(
+            "[[/ul]]", 7, &BLOCK_DIV
+        ));
+
+        assert!(!wikidot_after_list_is_adjacent_split_lead_explicit_list(
+            "[[ul]]\n[[li]]text\n[[code]]x[[/li]]"
+        ));
+        assert!(wikidot_after_list_is_adjacent_blank_li_explicit_list(
+            "[[ul]]\n[[li]]text\n\nmore[[/li]]"
+        ));
+        assert!(!wikidot_explicit_list_ends_with_simple_table(
+            &Element::LineBreak
+        ));
+    }
+
+    #[test]
+    fn restore_pipe_table_literal_li_tail_shapes() {
+        let mut items = vec![table_item()];
+        assert!(restore_wikidot_pipe_table_swallowed_literal_li_tail(
+            &mut items,
+            "|| a ||\n[[/li]]\n[[li]]x\n[[/ul]]",
+            false,
+        ));
+        let mut items = vec![table_item()];
+        assert!(!restore_wikidot_pipe_table_swallowed_literal_li_tail(
+            &mut items,
+            "|| a ||\n[[/li]][[li",
+            false,
+        ));
+        let mut items = vec![table_item()];
+        assert!(!restore_wikidot_pipe_table_swallowed_literal_li_tail(
+            &mut items,
+            "|| a ||\n[[/li]][[li!x",
+            false,
+        ));
+        let mut items = vec![table_item()];
+        assert!(!restore_wikidot_pipe_table_swallowed_literal_li_tail(
+            &mut items,
+            "|| a ||\n[[/li]]\n[[li]]x\n[[/li]]",
+            false,
+        ));
+    }
+
+    #[test]
+    fn next_list_close_token_shapes() {
+        assert_eq!(wikidot_next_list_close("[[/li]]", 0, &BLOCK_LI), Some(0));
+        assert_eq!(wikidot_next_list_close("[[/ ul]]", 0, &BLOCK_UL), Some(0));
+        assert_eq!(wikidot_next_list_close("[[/_ul]]", 0, &BLOCK_UL), Some(0));
+        assert_eq!(wikidot_next_list_close("[[/ul_]]", 0, &BLOCK_UL), Some(0));
+        assert_eq!(wikidot_next_list_close("[[/ul]]", 0, &BLOCK_DIV), None);
+    }
+
+    #[test]
+    fn post_table_unclosed_list_tail_shapes() {
+        let before = "[[table]][[ul]][[li]]a[[/table]]";
+        let trailing_source: &'static str =
+            Box::leak(format!("{before}[[ul]][[/ul]]x").into_boxed_str());
+        let mut parser = leaked_parser(trailing_source);
+        assert!(
+            try_consume_wikidot_post_table_unclosed_list_tail(&mut parser, before.len())
+                .is_none()
+        );
+
+        let ok_source: &'static str =
+            Box::leak(format!("{before}[[ul]]text[[/ul]]").into_boxed_str());
+        let mut parser = leaked_parser(ok_source);
+        let result =
+            try_consume_wikidot_post_table_unclosed_list_tail(&mut parser, before.len());
+        assert!(matches!(
+            result,
+            Some(Elements::Multiple(items)) if items.len() >= 2
+        ));
+    }
+
+    #[test]
+    fn crossed_explicit_table_and_blockquote_shapes() {
+        let items = vec![table_item()];
+        assert!(!wikidot_explicit_list_crossed_explicit_table_impl(
+            "abc",
+            5,
+            1,
+            ListType::Bullet,
+            &items,
+        ));
+        let crossed_source = "[[ul]] x [[table]] [[/table]]";
+        assert!(!wikidot_explicit_list_crossed_explicit_table_impl(
+            crossed_source,
+            0,
+            crossed_source.len(),
+            ListType::Generic,
+            &items,
+        ));
+        let mut sub_items = vec![ListItem::SubList {
+            element: Box::new(Element::LineBreak),
+        }];
+        assert!(!wikidot_explicit_ul_closed_inside_blockquote(
+            "[[ul]]\n> [[/ul]]",
+            5,
+            1,
+            ListType::Bullet,
+            &mut sub_items,
+        ));
+        assert!(!wikidot_explicit_ul_closed_inside_blockquote(
+            "[[ul]]\n> [[/ul]]",
+            0,
+            16,
+            ListType::Bullet,
+            &mut sub_items,
+        ));
+    }
+
+    #[test]
+    fn literal_div_note_pair_and_pair_span_text() {
+        assert!(!line_is_single_literal_div_note_pair("   "));
+        assert!(line_is_single_literal_div_note_pair("[[div]]x[[/div]]"));
+        let segment = [Element::Text(Cow::Borrowed("**bold**"))];
+        assert!(post_table_run_is_pair_span(&segment, 0));
+    }
+
+    #[test]
+    fn wrap_inline_line_pops_deep_paragraph_trailing_break() {
+        let mut segment = vec![
+            plain_list(vec![ListItem::Elements {
+                elements: vec![Element::Text(Cow::Borrowed("a"))],
+                attributes: AttributeMap::new(),
+            }]),
+            Element::Text(Cow::Borrowed("**deep**")),
+            Element::LineBreak,
+        ];
+        wrap_inline_line_after_list(
+            &mut segment,
+            PostListInlineWrapContext {
+                formation_present: true,
+                in_cell: false,
+                doc_final: DocFinalSignals {
+                    literal: false,
+                    plain: false,
+                },
+                segment_is_last: true,
+                terminated_at_cross_close: false,
+                run_followed_by_blank: false,
+                followed_by_loose_tail: false,
+            },
+        );
+        assert_eq!(segment.len(), 2);
+        assert!(matches!(
+            &segment[1],
+            Element::Container(container) if container.ctype() == ContainerType::Paragraph
+        ));
+    }
+
+    #[test]
+    fn stamp_deflist_tail_blank_flags_container() {
+        let mut element = Element::Container(Container::new(
+            ContainerType::Paragraph,
+            Vec::new(),
+            AttributeMap::new(),
+        ));
+        stamp_wikidot_deflist_tail_blank(&mut element);
+        assert!(matches!(
+            &element,
+            Element::Container(container)
+                if container.has_internal_flag(
+                    WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH
+                )
+        ));
+    }
+
+    fn never_close_outcome(list_end: usize) -> NeverCloseTailOutcome {
+        NeverCloseTailOutcome {
+            unclosed: false,
+            swallowed_break: false,
+            had_tail: false,
+            had_post_close_tail: false,
+            absorbed_scored: false,
+            close_upper_in_cell_blank: false,
+            list_end,
+            fused_close: false,
+            closer_line_marker: None,
+        }
+    }
+
+    fn partial_item_element() -> Element<'static> {
+        Element::Partial(PartialElement::ListItem(ListItem::Elements {
+            elements: vec![text!("item")],
+            attributes: AttributeMap::new(),
+        }))
+    }
+
+    #[test]
+    fn never_close_post_list_tail_consumes_remainder() {
+        let source = "[[/ul]]x";
+        for quote_context_body in [true, false] {
+            let mut parser = leaked_parser(source);
+            while parser.current().span.start < 7
+                && parser.current().token != Token::InputEnd
+            {
+                let _ = parser.step();
+            }
+            let mut outcome = never_close_outcome(7);
+            let mut elements = vec![partial_item_element()];
+            let mut errors = Vec::new();
+            let result = apply_wikidot_never_close_tail(
+                &mut parser,
+                &BLOCK_UL,
+                0,
+                false,
+                false,
+                quote_context_body,
+                false,
+                &mut outcome,
+                &mut elements,
+                &mut errors,
+            );
+            assert!(matches!(result, Ok(None)));
+            assert_eq!(elements.len(), 2);
+        }
+
+        let source = "[[/ul]]\n\nx";
+        for quote_context_body in [true, false] {
+            let mut parser = leaked_parser(source);
+            while parser.current().span.start < 7
+                && parser.current().token != Token::InputEnd
+            {
+                let _ = parser.step();
+            }
+            let mut outcome = never_close_outcome(7);
+            let mut elements = vec![partial_item_element(), text!("loose")];
+            let mut errors = Vec::new();
+            let result = apply_wikidot_never_close_tail(
+                &mut parser,
+                &BLOCK_UL,
+                0,
+                false,
+                false,
+                quote_context_body,
+                false,
+                &mut outcome,
+                &mut elements,
+                &mut errors,
+            );
+            assert!(matches!(result, Ok(None)));
+        }
+    }
+
+    #[test]
+    fn never_close_alignment_tail_stamps_break() {
+        let source = "[[/ul]]\n\n[[ul]]";
+        let mut parser = leaked_parser(source);
+        while parser.current().span.start < 7 && parser.current().token != Token::InputEnd
+        {
+            let _ = parser.step();
+        }
+        parser.push_body_end_boundary(&["<"], true);
+        let mut outcome = never_close_outcome(7);
+        let mut elements = vec![partial_item_element()];
+        let mut errors = Vec::new();
+        let result = apply_wikidot_never_close_tail(
+            &mut parser,
+            &BLOCK_UL,
+            0,
+            false,
+            false,
+            false,
+            false,
+            &mut outcome,
+            &mut elements,
+            &mut errors,
+        );
+        assert!(matches!(result, Ok(None)));
+        assert!(matches!(
+            &elements[0],
+            Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                elements,
+                ..
+            })) if elements.iter().any(|el| matches!(el, Element::LineBreak))
+        ));
+    }
+
+    #[test]
+    fn post_list_blank_gap_shapes() {
+        let parser = leaked_parser("abc");
+        assert!(!post_list_blank_gap(&parser, 100));
+
+        let mut parser = leaked_parser("a\n \n\nb");
+        while parser.current().token != Token::LineBreak
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let list_end = parser.current().span.start;
+        assert!(post_list_blank_gap(&parser, list_end));
+
+        let mut parser = leaked_parser("a\nb");
+        while parser.current().token != Token::LineBreak
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let list_end = parser.current().span.start;
+        assert!(!post_list_blank_gap(&parser, list_end));
+    }
+
     #[test]
     fn scored_table_tail_swallow_shape_gates() {
         let table_list = Element::List {

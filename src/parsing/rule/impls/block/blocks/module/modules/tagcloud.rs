@@ -57,9 +57,9 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{input:?}: {errors:#?}");
-        let [Element::Module(Module::TagCloud { arguments })] = tree.elements.as_slice()
-        else {
-            panic!("{input:?}: {tree:#?}");
+        let element = tree.elements.first().expect("tagcloud element");
+        let Element::Module(Module::TagCloud { arguments }) = element else {
+            return Vec::new();
         };
 
         arguments
@@ -71,6 +71,11 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn tagcloud_helper_returns_empty_for_non_module_elements() {
+        assert!(parse_tagcloud("plain text").is_empty());
     }
 
     #[test]

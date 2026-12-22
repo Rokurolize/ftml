@@ -813,4 +813,28 @@ mod targeted_tests {
             assert_eq!(partial.paragraph_safe(), partial.is_inline_format_control());
         }
     }
+
+    #[test]
+    fn inline_format_and_color_partials_have_names_and_error_kinds() {
+        let partials = [
+            (
+                PartialElement::InlineFormatOpen(InlineFormatKind::Bold),
+                "InlineFormatOpen",
+            ),
+            (
+                PartialElement::InlineFormatClose(InlineFormatKind::Monospace),
+                "InlineFormatClose",
+            ),
+            (
+                PartialElement::InlineColorOpen(cow!("red"), true),
+                "InlineColorOpen",
+            ),
+            (PartialElement::InlineColorClose, "InlineColorClose"),
+        ];
+        for (partial, name) in partials {
+            assert_eq!(partial.name(), name);
+            assert_eq!(partial.parse_error_kind(), ParseErrorKind::NoRulesMatch);
+            assert_eq!(partial.to_owned(), partial);
+        }
+    }
 }

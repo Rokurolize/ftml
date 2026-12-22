@@ -65,27 +65,28 @@ mod tests {
     use crate::layout::Layout;
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn parse_page_tree(input: &str) -> (Option<String>, bool, Option<u32>) {
+    fn parse_page_tree(input: &str) -> Option<(Option<String>, bool, Option<u32>)> {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tokenization = crate::tokenize(input);
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{input:?}: {errors:#?}");
-        let Some(Element::Module(Module::PageTree {
+        let element = tree.elements.first()?;
+        let Element::Module(Module::PageTree {
             root,
             show_root,
             depth,
-        })) = tree.elements.first()
+        }) = element
         else {
-            panic!("{input:?}: {tree:#?}");
+            return None;
         };
 
-        (
+        Some((
             root.as_deref().map(str::to_owned),
             *show_root,
             depth.map(|depth| depth.get()),
-        )
+        ))
     }
 
     #[test]
@@ -108,7 +109,7 @@ mod tests {
                 (Some("start".to_owned()), true, None),
             ),
         ] {
-            assert_eq!(parse_page_tree(input), expected, "{input:?}");
+            assert_eq!(parse_page_tree(input), Some(expected), "{input:?}");
         }
     }
 
@@ -123,8 +124,17 @@ mod tests {
             ("1", false),
         ] {
             let input = format!("[[module PageTree showRoot=\"{value}\"]]");
-            assert_eq!(parse_page_tree(&input), (None, expected, None), "{input:?}",);
+            assert_eq!(
+                parse_page_tree(&input),
+                Some((None, expected, None)),
+                "{input:?}",
+            );
         }
+    }
+
+    #[test]
+    fn page_tree_helper_returns_none_for_non_module_elements() {
+        assert_eq!(parse_page_tree("plain text"), None);
     }
 
     #[test]
@@ -144,7 +154,7 @@ mod tests {
             );
             assert_eq!(
                 parse_page_tree(&input),
-                (None, false, expected),
+                Some((None, false, expected)),
                 "{input:?}",
             );
         }

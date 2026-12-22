@@ -142,3 +142,26 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_dash_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn double_dash_without_remaining_tokens_occupies_line() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let shape = crate::tokenize("--");
+        let tokenization = shape.with_tokens(vec![crate::parsing::ExtractedToken {
+            token: Token::DoubleDash,
+            slice: "--",
+            span: 0..2,
+        }]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(double_dash_occupies_its_line(&parser));
+    }
+}

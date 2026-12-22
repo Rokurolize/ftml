@@ -49,20 +49,19 @@ mod tests {
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::Module;
 
-    fn parse_redirect(input: &str) -> Option<String> {
+    fn parse_redirect(input: &str) -> Option<Option<String>> {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tokenization = crate::tokenize(input);
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{input:?}: {errors:#?}");
-        let [Element::Module(Module::Redirect { destination })] =
-            tree.elements.as_slice()
-        else {
-            panic!("{input:?}: {tree:#?}");
+        let element = tree.elements.first()?;
+        let Element::Module(Module::Redirect { destination }) = element else {
+            return None;
         };
 
-        destination.as_deref().map(str::to_owned)
+        Some(destination.as_deref().map(str::to_owned))
     }
 
     #[test]
@@ -83,19 +82,24 @@ mod tests {
             ("[[module Redirect]]", None),
             ("[[module Redirect destination=\"\"]]", Some(String::new())),
         ] {
-            assert_eq!(parse_redirect(input), expected, "{input:?}");
+            assert_eq!(parse_redirect(input), Some(expected), "{input:?}");
         }
+    }
+
+    #[test]
+    fn redirect_helper_returns_none_for_non_module_elements() {
+        assert_eq!(parse_redirect("plain text"), None);
     }
 
     #[test]
     fn redirect_argument_names_are_case_insensitive() {
         assert_eq!(
             parse_redirect("[[module Redirect Destination=\"start\"]]"),
-            Some("start".to_owned())
+            Some(Some("start".to_owned()))
         );
         assert_eq!(
             parse_redirect("[[module Redirect DESTINATION=\"start\"]]"),
-            Some("start".to_owned())
+            Some(Some("start".to_owned()))
         );
     }
 
@@ -124,7 +128,11 @@ mod tests {
             "[[module REDIRECT destination=\"start\"]]",
             "[[module ReDiReCt destination=\"start\"]]",
         ] {
-            assert_eq!(parse_redirect(input), Some("start".to_owned()), "{input:?}",);
+            assert_eq!(
+                parse_redirect(input),
+                Some(Some("start".to_owned())),
+                "{input:?}",
+            );
         }
     }
 }

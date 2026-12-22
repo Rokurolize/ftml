@@ -49,6 +49,17 @@ fn tab_nav_flat_match_permutes_the_known_nest() {
 }
 
 #[test]
+fn tab_nav_assignment_helper_checks_known_tabs() {
+    let events = vec![
+        NavMarker::ViewOpen(0),
+        NavMarker::TabOpen(0),
+        NavMarker::TabClose,
+        NavMarker::ViewClose,
+    ];
+    assert_assignment(&events, 1);
+}
+
+#[test]
 fn tab_nav_duplicate_view_assignment_is_rejected() {
     let events = vec![
         NavMarker::ViewOpen(0),

@@ -1106,3 +1106,64 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_underscore_break_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token(
+        token: Token,
+        slice: &str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'_> {
+        ExtractedToken { token, slice, span }
+    }
+
+    #[test]
+    fn underscore_break_helper_edge_branches() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let shape = crate::tokenize(">\n\n");
+        let tokenization = shape.with_tokens(vec![
+            token(Token::Quote, ">", 0..1),
+            token(Token::LineBreak, "\n", 1..2),
+            token(Token::ParagraphBreak, "\n", 2..3),
+        ]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.set_native_blockquote_depth(Some(1));
+        assert_eq!(
+            strip_same_depth_quote_prefix(&mut parser).unwrap(),
+            QuotePrefixStrip::ReachedEnd
+        );
+        assert!(!wikidot_preceded_only_by_empty_footnoteblock(&parser, 1));
+
+        let shape = crate::tokenize("x");
+        let tokenization = shape.with_tokens(vec![
+            token(Token::LineBreak, "\n", 0..1),
+            token(Token::Underscore, "_", 1..2),
+        ]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!list_next_line_is_pre_break_rule(&parser));
+
+        let source = "[[footnoteblock ]] _";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let start_pos = source.find('_').unwrap();
+        assert!(wikidot_preceded_only_by_empty_footnoteblock(
+            &parser, start_pos
+        ));
+
+        let shape = crate::tokenize("x");
+        let tokenization = shape.with_tokens(vec![
+            token(Token::Heading, "x", 0..1),
+            token(Token::Other, "x", 0..1),
+        ]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_current_is_valid_heading(&parser));
+        assert!(!wikidot_heading_owns_underscore(&parser));
+    }
+}

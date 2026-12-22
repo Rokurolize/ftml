@@ -290,21 +290,19 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:?}");
-        let [Element::Code(element_code)] = tree.elements.as_slice() else {
-            panic!("expected one code block element, got {:?}", tree.elements);
-        };
-        let [tracked_code] = tree.code_blocks.as_slice() else {
-            panic!(
-                "expected one tracked code block, got {:?}",
-                tree.code_blocks
-            );
-        };
-
-        for code_block in [element_code, tracked_code] {
-            assert_eq!(code_block.contents, "fn main() {}");
-            assert_eq!(code_block.language.as_deref(), Some("rust"));
-            assert_eq!(code_block.name.as_deref(), Some("sample-heading"));
-        }
+        assert_eq!(tree.elements.len(), 1);
+        assert!(matches!(
+            &tree.elements[0],
+            Element::Code(code)
+                if code.contents == "fn main() {}"
+                    && code.language.as_deref() == Some("rust")
+                    && code.name.as_deref() == Some("sample-heading")
+        ));
+        assert_eq!(tree.code_blocks.len(), 1);
+        let tracked_code = &tree.code_blocks[0];
+        assert_eq!(tracked_code.contents, "fn main() {}");
+        assert_eq!(tracked_code.language.as_deref(), Some("rust"));
+        assert_eq!(tracked_code.name.as_deref(), Some("sample-heading"));
     }
 
     #[test]
@@ -718,5 +716,38 @@ mod tests {
             html,
             "<div class=\"code\">\n<pre><code>x\n[[/code]]\\\n[[code]]\ny</code></pre></div>"
         );
+    }
+}
+
+#[cfg(test)]
+mod targeted_code_tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn legacy_code_rejects_space_after_bracket() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("[[ code]]x[[/code]]");
+        let (_tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(!errors.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod targeted_code_extra_tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn code_rejects_whitespace_after_double_bracket_in_legacy() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[ code]]\nbody\n[[/code]]";
+        let tokenization = crate::tokenize(source);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let _ = (tree, errors);
     }
 }

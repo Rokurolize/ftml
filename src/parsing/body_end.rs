@@ -798,3 +798,60 @@ impl<'r, 't> Parser<'r, 't> {
         self.body_end_boundary_accepts(name.strip_suffix('_').unwrap_or(name.as_ref()))
     }
 }
+
+#[cfg(test)]
+mod targeted_body_end_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn body_end_probe_methods_cover_empty_and_malformed_states() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let sources = [
+            "",
+            "x",
+            "[[/div]]",
+            "[[/cell]]",
+            "[[/hcell]]",
+            "[[/footnote]]",
+            "[[/div]]\n[[/div]]",
+            "\n\n",
+            "\n x",
+            "[[/div]] trailing",
+            "[[/row]]",
+            "[[div]]\n> x\n[[/div]]",
+            "[[footnote]]x[[/footnote]]",
+            "[[table]]\n[[row]]\n[[cell]]x[[/cell]]\n[[/row]]\n[[/table]]",
+        ];
+        for source in sources {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            loop {
+                let pos = parser.current().span.start;
+                let _ = parser.wikidot_ancestor_boundary_accepts("div");
+                let _ = parser.wikidot_table_wrapped_by_flat_block();
+                let _ = parser.wikidot_ancestor_boundary_accepts_table_cell_end();
+                let _ = parser.wikidot_stack_accepts_table_cell_end();
+                let _ = parser.wikidot_footnote_at_enclosing_closer();
+                let _ = parser.at_ancestor_body_end_boundary();
+                let _ = parser.at_body_end_boundary();
+                let _ = parser.at_wikidot_row_absorb_div_close();
+                let _ = parser.wikidot_row_absorb_stray_break_run();
+                let _ = parser.wikidot_row_absorb_break_before_closer_line();
+                let _ = parser.at_enclosing_flat_pair_closer(0);
+                let _ = parser.at_enclosing_flat_pair_closer(100);
+                let _ = wikidot_footnote_yields_enclosing_closer(&parser, pos, "div");
+                let _ =
+                    wikidot_footnote_yields_enclosing_closer(&parser, pos, "footnote");
+                let _ = wikidot_footnote_yields_enclosing_closer(&parser, pos, "span");
+                if parser.current().token == Token::InputEnd {
+                    break;
+                }
+                parser.step().expect("advance");
+            }
+        }
+    }
+}

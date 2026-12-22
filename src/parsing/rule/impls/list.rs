@@ -3934,6 +3934,817 @@ mod tests {
         assert_eq!(after_elements, &[text!("after")]);
     }
 
+    fn leaked_parser_with_layout(
+        source: &'static str,
+        layout: Layout,
+    ) -> Parser<'static, 'static> {
+        let page_info: &'static PageInfo<'static> =
+            Box::leak(Box::new(PageInfo::dummy()));
+        let settings: &'static WikitextSettings = Box::leak(Box::new(
+            WikitextSettings::from_mode(WikitextMode::Page, layout),
+        ));
+        let tokenization: &'static crate::Tokenization<'static> =
+            Box::leak(Box::new(crate::tokenize(source)));
+        Parser::new(tokenization, page_info, settings)
+    }
+
+    fn paragraph_element(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            elements,
+            AttributeMap::new(),
+        ))
+    }
+
+    fn footnote_block_element() -> Element<'static> {
+        Element::FootnoteBlock {
+            title: None,
+            hide: false,
+            wikidot_wrappers: Vec::new(),
+            wikidot_inline_suffix: false,
+            wikidot_inline_prefix: false,
+            wikidot_tail_attached: false,
+        }
+    }
+
+    fn aligned_image_element() -> Element<'static> {
+        Element::Image(Box::new(crate::tree::ImageElement {
+            source: crate::tree::ImageSource::Direct(crate::tree::FileSource::File1 {
+                file: std::borrow::Cow::Borrowed("x.png"),
+            }),
+            link: None,
+            alignment: Some(crate::tree::FloatAlignment::parse("<").unwrap()),
+            attributes: AttributeMap::new(),
+            target: None,
+        }))
+    }
+
+    fn scored_collapsible_element() -> Element<'static> {
+        Element::Collapsible(Box::new(crate::tree::CollapsibleElement {
+            elements: vec![text!("inner")],
+            unfolded_tail_start: None,
+            wikidot_label_spans: Vec::new(),
+            wikidot_bottom_label_spans: None,
+            wikidot_block_open_elements: Vec::new(),
+            attributes: AttributeMap::new(),
+            start_open: false,
+            show_text: None,
+            hide_text: None,
+            show_top: false,
+            show_bottom: false,
+        }))
+    }
+
+    #[test]
+    fn inline_space_and_aligned_image_split_shapes() {
+        let mut run = vec![text!("  lead")];
+        trim_leading_inline_spaces(&mut run);
+        assert!(matches!(&run[0], Element::Text(t) if &**t == "lead"));
+
+        let mut run = vec![text!("trail  ")];
+        trim_trailing_inline_spaces(&mut run);
+        assert!(matches!(&run[0], Element::Text(t) if &**t == "trail"));
+
+        let mut empty_run = vec![text!(" ")];
+        let mut out = Vec::new();
+        flush_aligned_image_paragraph(&mut empty_run, &mut out);
+        assert!(out.is_empty());
+
+        let inner_list = Element::List {
+            ltype: ListType::Bullet,
+            items: Vec::new(),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let mut outer = Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: vec![
+                    text!(" a "),
+                    aligned_image_element(),
+                    text!(" "),
+                    aligned_image_element(),
+                    text!("  b"),
+                    inner_list,
+                    text!("  c"),
+                    aligned_image_element(),
+                    text!("  d"),
+                ],
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        split_wikidot_list_aligned_images(std::slice::from_mut(&mut outer));
+        assert!(matches!(&outer, Element::List { .. }));
+    }
+
+    #[test]
+    fn control_only_list_items_and_empty_marker_lines() {
+        assert!(wikidot_empty_marker_line("* **** ", 0));
+
+        let list = Element::List {
+            ltype: ListType::Bullet,
+            items: vec![
+                ListItem::SubList {
+                    element: Box::new(Element::LineBreak),
+                },
+                ListItem::Elements {
+                    elements: vec![
+                        Element::Delayed(
+                            crate::delayed::DelayedElement::discarded_control_boundary(),
+                        ),
+                        Element::LineBreak,
+                        text!(" "),
+                    ],
+                    attributes: AttributeMap::new(),
+                },
+            ],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let mut elements = vec![Element::LineBreak, list];
+        mark_wikidot_control_only_list_items(&mut elements);
+        assert!(matches!(
+            &elements[1],
+            Element::List { items, .. }
+                if matches!(&items[1], ListItem::Elements { attributes, elements }
+                    if elements.is_empty()
+                        && attributes.get().contains_key(
+                            crate::tree::WIKIDOT_CONTROL_ONLY_LIST_ITEM_MARKER
+                        ))
+        ));
+    }
+
+    #[test]
+    fn flat_close_space_and_escape_batch_markers() {
+        let mut elements = vec![text!("tail  ")];
+        trim_wikidot_flat_close_space(&mut elements);
+        assert_eq!(elements, vec![text!("tail")]);
+
+        let mut elements = vec![text!("tail")];
+        trim_wikidot_flat_close_space(&mut elements);
+        assert_eq!(elements, vec![text!("tail")]);
+
+        let open = Element::Partial(PartialElement::WikidotBlockOpen(
+            crate::tree::WikidotBlockShell::Note {
+                head: 0,
+                outer_close_eof: false,
+            },
+        ));
+        let close = Element::Partial(PartialElement::WikidotBlockClose(
+            crate::tree::WikidotBlockCloseKind::Note { head: 0 },
+        ));
+        assert!(!wikidot_escape_batch_breaks_block(&open));
+        assert!(!wikidot_escape_batch_breaks_block(&close));
+        let table = Element::Table(crate::tree::Table {
+            table_type: crate::tree::TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        });
+        assert!(wikidot_escape_batch_breaks_block(&table));
+
+        assert_eq!(format_markers(ContainerType::Bold), Some(("**", "**")));
+        assert_eq!(format_markers(ContainerType::Italics), Some(("//", "//")));
+        assert_eq!(format_markers(ContainerType::Underline), Some(("__", "__")));
+        assert_eq!(
+            format_markers(ContainerType::Superscript),
+            Some(("^^", "^^"))
+        );
+        assert_eq!(format_markers(ContainerType::Subscript), Some((",,", ",,")));
+        assert_eq!(
+            format_markers(ContainerType::Strikethrough),
+            Some(("--", "--"))
+        );
+        assert_eq!(format_markers(ContainerType::Monospace), Some(("{{", "}}")));
+        assert_eq!(format_markers(ContainerType::Paragraph), None);
+    }
+
+    #[test]
+    fn scored_void_split_anchor_blockquote_and_trailing_div() {
+        let heading = Element::Container(Container::new(
+            ContainerType::Header(crate::tree::Heading {
+                level: crate::tree::HeadingLevel::One,
+                has_toc: false,
+            }),
+            Vec::new(),
+            AttributeMap::new(),
+        ));
+        let elements = vec![
+            heading.clone(),
+            Element::Delayed(crate::delayed::DelayedElement::typography_boundary()),
+            heading,
+        ];
+        assert_eq!(wikidot_scored_void_split_index(&elements), Some(1));
+
+        let mut elements = vec![
+            Element::Anchor {
+                target: None,
+                attributes: AttributeMap::new(),
+                elements: Vec::new(),
+            },
+            Element::Container(Container::new(
+                ContainerType::Blockquote,
+                vec![text!("q")],
+                AttributeMap::new(),
+            )),
+        ];
+        let escaped = wikidot_split_scored_anchor_blockquote(&mut elements).unwrap();
+        assert_eq!(escaped, vec![text!("q")]);
+
+        let div = |source: &'static str| {
+            Element::Container(Container::new(
+                ContainerType::Div,
+                vec![paragraph_element(vec![text!(source)])],
+                AttributeMap::new(),
+            ))
+        };
+        let mut elements = vec![text!("a"), div("p")];
+        assert!(
+            wikidot_split_trailing_unscored_div(&mut elements, "[[div]]p[[/div]]", 0, 14)
+                .is_none()
+        );
+        let mut elements = vec![text!("a"), div("p")];
+        let split_source = "\\\n[[div]]p[[/div]]";
+        assert!(
+            wikidot_split_trailing_unscored_div(
+                &mut elements,
+                split_source,
+                0,
+                split_source.len(),
+            )
+            .is_some()
+        );
+
+        assert!(!wikidot_unscored_crossed_container_open_here("abc", 10));
+        assert!(wikidot_unscored_crossed_container_open_here("[[div]]", 0));
+        assert!(wikidot_unscored_crossed_container_open_here("[[NOTE]]", 0));
+        assert!(wikidot_unscored_crossed_container_open_here(
+            "[[collapsible]]",
+            0
+        ));
+        assert!(!wikidot_unscored_crossed_container_open_here("[[x]]", 0));
+
+        let mut elements = Vec::new();
+        let mut escaped = Vec::new();
+        let mut attrs = AttributeMap::new();
+        attrs.insert("id", std::borrow::Cow::Borrowed("d"));
+        let div = Element::Container(Container::new(
+            ContainerType::Div,
+            vec![text!("in")],
+            attrs,
+        ));
+        assert!(wikidot_split_crossed_container_element(
+            div,
+            &mut elements,
+            &mut escaped
+        ));
+        assert_eq!(elements.len(), 1);
+        assert_eq!(escaped, vec![text!("in")]);
+
+        let mut elements = Vec::new();
+        let mut escaped = Vec::new();
+        let note = Element::Container(Container::new(
+            ContainerType::Note,
+            vec![text!("n")],
+            AttributeMap::new(),
+        ));
+        assert!(wikidot_split_crossed_container_element(
+            note,
+            &mut elements,
+            &mut escaped
+        ));
+        assert_eq!(escaped, vec![text!("n")]);
+
+        let mut elements = Vec::new();
+        let mut escaped = Vec::new();
+        assert!(wikidot_split_crossed_container_element(
+            scored_collapsible_element(),
+            &mut elements,
+            &mut escaped
+        ));
+        assert_eq!(escaped, vec![text!("inner")]);
+
+        let mut elements = Vec::new();
+        let mut escaped = Vec::new();
+        assert!(!wikidot_split_crossed_container_element(
+            text!("other"),
+            &mut elements,
+            &mut escaped
+        ));
+        assert_eq!(elements, vec![text!("other")]);
+
+        assert!(!wikidot_line_ends_with_scored_anchor_close("abc", 3, 1));
+        assert!(!flat_close_left_inline_residue(&[Element::LineBreak]));
+        assert!(flat_close_left_inline_residue(&[text!("x")]));
+    }
+
+    #[test]
+    fn footnote_run_and_embed_helpers() {
+        let block = footnote_block_element();
+        assert!(wikidot_item_is_only_footnote_block(&[
+            Element::LineBreak,
+            block.clone(),
+        ]));
+        assert!(wikidot_item_is_only_footnote_block(&[paragraph_element(
+            vec![block.clone()]
+        ),]));
+        assert!(footnote_block_in(&[paragraph_element(vec![block.clone()])]).is_some());
+        assert!(
+            footnote_block_in(&[
+                Element::Container(Container::new(
+                    ContainerType::Div,
+                    Vec::new(),
+                    AttributeMap::new(),
+                )),
+                paragraph_element(Vec::new()),
+            ])
+            .is_none()
+        );
+
+        let mut elements = Vec::new();
+        fuse_run_leaf_list(
+            &mut elements,
+            0,
+            0,
+            Some((0, ListType::Bullet)),
+            Some((0, ListType::Bullet, vec![text!("x")])),
+        );
+        assert_eq!(elements, vec![text!("x")]);
+
+        let mut elements = vec![Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                elements: vec![text!("a")],
+                attributes: AttributeMap::new(),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }];
+        let leaf = Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                elements: vec![text!("b")],
+                attributes: AttributeMap::new(),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        fuse_run_leaf_list(
+            &mut elements,
+            1,
+            0,
+            Some((0, ListType::Bullet)),
+            Some((0, ListType::Bullet, vec![leaf])),
+        );
+        assert!(matches!(
+            &elements[0],
+            Element::List { items, .. } if items.len() == 2
+        ));
+
+        let embed = Element::Embed(crate::tree::Embed::Youtube {
+            video_id: std::borrow::Cow::Borrowed("abc"),
+        });
+        assert!(!wikidot_item_multiline_embed_swallowed_close(
+            "[[embed x",
+            0,
+            9,
+            &[embed],
+        ));
+    }
+
+    #[test]
+    fn run_list_collapse_and_flatten_shapes() {
+        assert_eq!(
+            collapse_wikidot_run_list(Element::LineBreak),
+            Element::LineBreak
+        );
+
+        let explicit_inner = Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                elements: vec![text!("x")],
+                attributes: AttributeMap::new(),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let flattened = collapse_wikidot_run_list(Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                elements: vec![explicit_inner.clone()],
+                attributes: AttributeMap::new(),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        });
+        assert!(matches!(
+            &flattened,
+            Element::List { items, .. }
+                if matches!(&items[0], ListItem::Elements { elements, .. }
+                    if matches!(elements.as_slice(), [Element::Text(t)] if &**t == "x"))
+        ));
+
+        let with_break = collapse_wikidot_run_list(Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                elements: vec![explicit_inner.clone(), Element::LineBreak],
+                attributes: AttributeMap::new(),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        });
+        assert!(matches!(with_break, Element::List { .. }));
+
+        let sublist = collapse_wikidot_run_list(Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::SubList {
+                element: Box::new(explicit_inner.clone()),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        });
+        assert!(matches!(sublist, Element::List { .. }));
+
+        let pushed_back = collapse_wikidot_run_list(Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                elements: vec![explicit_inner.clone(), text!("extra")],
+                attributes: AttributeMap::new(),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        });
+        assert!(matches!(
+            &pushed_back,
+            Element::List { items, .. } if items.len() == 1
+        ));
+
+        assert_eq!(
+            hoist_wikidot_run_list(ListType::Bullet, Element::LineBreak),
+            Element::LineBreak
+        );
+        assert_eq!(
+            hoist_fuse_wikidot_run_items(Element::LineBreak),
+            Element::LineBreak
+        );
+
+        let empty = fuse_wikidot_run_item(ListItem::Elements {
+            elements: Vec::new(),
+            attributes: AttributeMap::new(),
+        });
+        assert!(matches!(
+            &empty[..],
+            [ListItem::Elements { elements, .. }] if elements.is_empty()
+        ));
+
+        let flatten_non_partial = flatten_wikidot_run_partial(&Element::LineBreak);
+        assert!(flatten_non_partial.is_none());
+        let flatten_non_elements = flatten_wikidot_run_partial(&Element::Partial(
+            PartialElement::ListItem(ListItem::SubList {
+                element: Box::new(Element::LineBreak),
+            }),
+        ));
+        assert!(flatten_non_elements.is_none());
+
+        let partial_from =
+            |inner: ListItem<'static>| Element::Partial(PartialElement::ListItem(inner));
+        let deep = partial_from(ListItem::Elements {
+            elements: vec![text!("deep")],
+            attributes: AttributeMap::new(),
+        });
+        let nested_item = ListItem::Elements {
+            elements: vec![deep],
+            attributes: AttributeMap::new(),
+        };
+        let nested_list = Element::List {
+            ltype: ListType::Bullet,
+            items: vec![nested_item],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let flattened_deep =
+            flatten_wikidot_run_partial(&partial_from(ListItem::Elements {
+                elements: vec![nested_list],
+                attributes: AttributeMap::new(),
+            }))
+            .unwrap();
+        assert!(matches!(
+            &flattened_deep,
+            Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                elements,
+                ..
+            })) if matches!(elements.as_slice(), [Element::Text(t)] if &**t == "deep")
+        ));
+
+        let shallow_list = Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::Elements {
+                elements: vec![text!("inner")],
+                attributes: AttributeMap::new(),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let shallow = flatten_wikidot_run_partial(&partial_from(ListItem::Elements {
+            elements: vec![shallow_list],
+            attributes: AttributeMap::new(),
+        }))
+        .unwrap();
+        assert!(matches!(
+            &shallow,
+            Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                elements,
+                ..
+            })) if matches!(elements.as_slice(), [Element::Text(t)] if &**t == "inner")
+        ));
+
+        let sub_list = Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::SubList {
+                element: Box::new(Element::LineBreak),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let from_sublist =
+            flatten_wikidot_run_partial(&partial_from(ListItem::Elements {
+                elements: vec![sub_list],
+                attributes: AttributeMap::new(),
+            }))
+            .unwrap();
+        assert!(matches!(
+            &from_sublist,
+            Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                elements,
+                ..
+            })) if matches!(elements.as_slice(), [Element::LineBreak])
+        ));
+
+        let multi_item_list = Element::List {
+            ltype: ListType::Bullet,
+            items: Vec::new(),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let unchanged = flatten_wikidot_run_partial(&partial_from(ListItem::Elements {
+            elements: vec![multi_item_list],
+            attributes: AttributeMap::new(),
+        }));
+        assert!(unchanged.is_none());
+    }
+
+    #[test]
+    fn comment_skip_gate_collect_and_continuation_states() {
+        let mut parser = leaked_parser_with_layout("x", Layout::Wikidot);
+        assert!(matches!(
+            skip_wikidot_list_comment_lines(&mut parser, &[]),
+            Ok(false)
+        ));
+        let depths = vec![(0, ListType::Generic, Vec::new())];
+        assert!(matches!(
+            skip_wikidot_list_comment_lines(&mut parser, &depths),
+            Ok(false)
+        ));
+
+        let mut parser = leaked_parser_with_layout("* body\nnext", Layout::Wikidot);
+        parser.step().unwrap();
+        let success = collect_gate_body_list_line(&mut parser).unwrap();
+        assert!(matches!(
+            success.item,
+            (elements, false, _)
+                if matches!(elements.first(), Some(Element::Text(t)) if &**t == "body")
+        ));
+
+        let mut parser = leaked_parser_with_layout("* body\nnext", Layout::Wikijump);
+        parser.step().unwrap();
+        let success = collect_gate_body_list_line(&mut parser).unwrap();
+        assert!(!success.item.1);
+
+        let mut parser = leaked_parser_with_layout(">x", Layout::Wikidot);
+        parser.step().unwrap();
+        assert!(matches!(
+            advance_wikidot_quoted_list_continuation(&mut parser, 1),
+            Ok(false)
+        ));
+
+        let mut parser = leaked_parser_with_layout("> \n", Layout::Wikidot);
+        parser.step().unwrap();
+        assert!(matches!(
+            advance_wikidot_quoted_list_continuation(&mut parser, 1),
+            Ok(false)
+        ));
+
+        let mut parser = leaked_parser_with_layout("> x", Layout::Wikidot);
+        parser.step().unwrap();
+        assert!(matches!(
+            advance_wikidot_quoted_list_continuation(&mut parser, 1),
+            Ok(true)
+        ));
+    }
+
+    #[test]
+    fn absorb_close_helpers_decline_wrong_names() {
+        let mut parser = leaked_parser_with_layout("[[/]]", Layout::Wikidot);
+        while parser.current().token != Token::LeftBlockEnd
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let mut elements = Vec::new();
+        let mut errors = Vec::new();
+        assert!(
+            !absorb_scored_div_close_line_before_list(
+                &mut parser,
+                &mut elements,
+                &mut errors
+            )
+            .unwrap()
+        );
+
+        let mut parser = leaked_parser_with_layout("[[/div]]", Layout::Wikidot);
+        while parser.current().token != Token::LeftBlockEnd
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let mut elements = Vec::new();
+        assert!(!absorb_scored_anchor_close_line(&mut parser, &mut elements).unwrap());
+
+        let mut parser = leaked_parser_with_layout("[[/span]]\n", Layout::Wikidot);
+        while parser.current().token != Token::LeftBlockEnd
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let mut elements = Vec::new();
+        assert!(absorb_empty_span_close_line(&mut parser, &mut elements).unwrap());
+        assert_eq!(elements.len(), 1);
+    }
+
+    #[test]
+    fn scored_prespan_and_alias_absorb_paths() {
+        let mut parser = leaked_parser_with_layout("x", Layout::Wikijump);
+        let mut elements = Vec::new();
+        let mut errors = Vec::new();
+        let mut paragraph_safe = true;
+        let mut escaped_out: Option<&mut Vec<Element<'static>>> = None;
+        let result = absorb_wikidot_scored_prespan_block(
+            &mut parser,
+            &mut elements,
+            &mut errors,
+            &mut paragraph_safe,
+            &mut escaped_out,
+        );
+        assert!(matches!(result, Ok(None)));
+
+        let mut parser = leaked_parser_with_layout("\n~~~~\n", Layout::Wikidot);
+        while parser.current().token != Token::LineBreak
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let mut elements = Vec::new();
+        let mut errors = Vec::new();
+        let mut paragraph_safe = true;
+        let mut escaped_out: Option<&mut Vec<Element<'static>>> = None;
+        let result = absorb_wikidot_scored_prespan_block(
+            &mut parser,
+            &mut elements,
+            &mut errors,
+            &mut paragraph_safe,
+            &mut escaped_out,
+        );
+        assert!(matches!(result, Ok(Some(true))));
+        assert!(matches!(elements.as_slice(), [Element::ClearFloat(_)]));
+
+        let mut parser = leaked_parser_with_layout("\n+ Heading\n", Layout::Wikidot);
+        while parser.current().token != Token::LineBreak
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let mut elements = Vec::new();
+        let mut errors = Vec::new();
+        let mut paragraph_safe = true;
+        let mut escaped_out: Option<&mut Vec<Element<'static>>> = None;
+        let result = absorb_wikidot_scored_prespan_block(
+            &mut parser,
+            &mut elements,
+            &mut errors,
+            &mut paragraph_safe,
+            &mut escaped_out,
+        );
+        assert!(matches!(result, Ok(Some(true))));
+        assert!(matches!(
+            elements.as_slice(),
+            [Element::Container(container)]
+                if matches!(container.ctype(), ContainerType::Header(_))
+        ));
+
+        let mut parser = leaked_parser_with_layout("", Layout::Wikidot);
+        while parser.current().token != Token::InputEnd {
+            parser.step().unwrap();
+        }
+        let mut elements = Vec::new();
+        let mut errors = Vec::new();
+        let mut paragraph_safe = true;
+        let result = absorb_wikidot_scored_alias_line(
+            &mut parser,
+            &mut elements,
+            &mut errors,
+            &mut paragraph_safe,
+            false,
+            true,
+            None,
+        );
+        assert!(matches!(result, Ok(false)));
+
+        for layout in [Layout::Wikijump, Layout::Wikidot] {
+            let mut parser = leaked_parser_with_layout("text", layout);
+            parser.step().unwrap();
+            let mut elements = Vec::new();
+            let mut errors = Vec::new();
+            let mut paragraph_safe = true;
+            let result = absorb_wikidot_scored_alias_line(
+                &mut parser,
+                &mut elements,
+                &mut errors,
+                &mut paragraph_safe,
+                false,
+                true,
+                None,
+            );
+            assert!(result.is_ok());
+        }
+    }
+
+    #[test]
+    fn scored_anchor_trailer_and_suppression_gates() {
+        let parser = leaked_parser_with_layout("+x", Layout::Wikidot);
+        assert!(!wikidot_scored_anchor_trailer_is_block_stop(&parser));
+        let parser = leaked_parser_with_layout("+* x", Layout::Wikidot);
+        assert!(wikidot_scored_anchor_trailer_is_block_stop(&parser));
+        let parser = leaked_parser_with_layout("[[divx", Layout::Wikidot);
+        assert!(!wikidot_scored_anchor_trailer_is_block_stop(&parser));
+        let parser = leaked_parser_with_layout("[[/div]]", Layout::Wikidot);
+        assert!(wikidot_scored_anchor_trailer_is_block_stop(&parser));
+
+        let source = "[[a_]]\n* item\n[[/a]]\n\n\n\nrest";
+        assert!(!wikidot_list_suppressed_by_scored_anchor_close(source, 7));
+        let source = "[[a_]]\n* item\n[[/a]]  ";
+        assert!(wikidot_list_suppressed_by_scored_anchor_close(source, 7));
+    }
+
+    #[test]
+    fn next_line_predicates_and_logger_methods() {
+        let mut parser = leaked_parser_with_layout("a\n  b", Layout::Wikidot);
+        while parser.current().token != Token::LineBreak
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        assert!(next_line_is_plain_continuation(&parser));
+
+        let logger = TestLogger;
+        assert!(<TestLogger as log::Log>::enabled(
+            &logger,
+            &log::Metadata::builder()
+                .target("test")
+                .level(log::Level::Info)
+                .build()
+        ));
+        <TestLogger as log::Log>::flush(&logger);
+    }
+
     #[test]
     fn native_list_paragraph_break_starts_a_sibling_run() {
         enable_test_logging();

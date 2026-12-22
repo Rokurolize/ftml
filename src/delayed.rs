@@ -1751,3 +1751,115 @@ mod targeted_delayed_tests {
         assert!(fragment.output.body.contains("resolved"));
     }
 }
+
+#[cfg(test)]
+mod targeted_delayed_core_tests {
+    use super::*;
+    use crate::tree::{
+        AttributeMap, Container, ContainerType, Element, IncludeElement, ListItem,
+        ListType, PartialElement, RubyText, WikidotBlockFrameElement,
+    };
+
+    fn tag_bindings() -> BTreeMap<SlotId, GeneratedValue<'static>> {
+        BTreeMap::from([(
+            SlotId::new(2),
+            GeneratedValue::TagLinks {
+                tags: Cow::Owned(vec![
+                    ResolvedTagRef {
+                        tag: Cow::Borrowed("a"),
+                    },
+                    ResolvedTagRef {
+                        tag: Cow::Borrowed("b"),
+                    },
+                ]),
+                separator: Cow::Borrowed(","),
+            },
+        )])
+    }
+
+    #[test]
+    fn resolve_sublist_rejects_flattened_generated_owner() {
+        let bindings = tag_bindings();
+        let subtree = Element::Delayed(DelayedElement::active(
+            SlotId::new(2),
+            GeneratedKind::TagLinks,
+        ));
+        let mut elements = vec![Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::SubList {
+                element: Box::new(subtree),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }];
+        let mut resolved = 0usize;
+        assert!(matches!(
+            resolve_elements(&mut elements, &bindings, &mut resolved),
+            Err(DelayedError::UnresolvedGeneratedOwner)
+        ));
+
+        let partial_subtree = Element::Delayed(DelayedElement::active(
+            SlotId::new(2),
+            GeneratedKind::TagLinks,
+        ));
+        let mut elements = vec![Element::Partial(PartialElement::ListItem(
+            ListItem::SubList {
+                element: Box::new(partial_subtree),
+            },
+        ))];
+        assert!(matches!(
+            resolve_elements(&mut elements, &bindings, &mut resolved),
+            Err(DelayedError::UnresolvedGeneratedOwner)
+        ));
+    }
+
+    #[test]
+    fn trim_trailing_ascii_space_pops_empty_text() {
+        let mut elements = vec![Element::Text(Cow::Borrowed("   "))];
+        trim_trailing_ascii_space(&mut elements);
+        assert!(elements.is_empty());
+        let mut elements = vec![Element::Text(Cow::Borrowed("a "))];
+        trim_trailing_ascii_space(&mut elements);
+        assert_eq!(elements.len(), 1);
+    }
+
+    #[test]
+    fn elements_contain_delayed_covers_frame_partial_sublist_and_ruby() {
+        let runtime = || DelayedElement::runtime_text("x");
+        let frame = Element::WikidotBlockFrame(Box::new(WikidotBlockFrameElement {
+            attributes: AttributeMap::new(),
+            children: vec![Element::Delayed(runtime())],
+            collapsible_link: None,
+            omit_close: false,
+            outer_close_eof: false,
+        }));
+        let sublist = Element::Partial(PartialElement::ListItem(ListItem::SubList {
+            element: Box::new(Element::Delayed(runtime())),
+        }));
+        let ruby = Element::Partial(PartialElement::RubyText(RubyText {
+            attributes: AttributeMap::new(),
+            elements: vec![Element::Delayed(runtime())],
+        }));
+        for element in [frame, sublist, ruby] {
+            assert!(
+                elements_contain_delayed(std::slice::from_ref(&element)),
+                "{element:?}"
+            );
+        }
+        let nested_include = Element::Include(Box::new(IncludeElement {
+            paragraph_safe: true,
+            variables: crate::tree::VariableMap::new(),
+            location: crate::data::PageRef::page_only("x"),
+            elements: vec![Element::Container(Container::new(
+                ContainerType::Paragraph,
+                vec![Element::Delayed(runtime())],
+                AttributeMap::new(),
+            ))],
+        }));
+        assert!(elements_contain_delayed(std::slice::from_ref(
+            &nested_include
+        )));
+    }
+}

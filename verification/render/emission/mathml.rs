@@ -80,6 +80,11 @@ fn mathml_mismatched_close_stays_escaped() {
 }
 
 #[test]
+fn mathml_self_closing_tag_is_accepted() {
+    assert_emitted_mathml("<mspace/>");
+}
+
+#[test]
 fn mathml_balanced_input_ends_balanced() {
     let output =
         sanitize_mathml("<math><mrow><msup><mi>x</mi><mn>2</mn></msup></mrow></math>");

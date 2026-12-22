@@ -134,9 +134,12 @@ fn take_wrapped_list<'t>(elements: &mut Vec<Element<'t>>) -> Option<Vec<ListItem
     let rest_start = elements
         .iter()
         .position(|element| !matches!(element, Element::Text(_)))?;
-    if !elements[..rest_start].iter().all(|element| match element {
-        Element::Text(text) => quote_marker_residue(text) || text.trim().is_empty(),
-        _ => false,
+    if elements[..rest_start].iter().any(|element| {
+        !matches!(
+            element,
+            Element::Text(text)
+                if quote_marker_residue(text) || text.trim().is_empty()
+        )
     }) {
         return None;
     }
@@ -1048,15 +1051,16 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
             output_contains.pop();
             let _ = iter.next();
             let mut block = element;
-            if let Element::FootnoteBlock {
+            let Element::FootnoteBlock {
                 wikidot_inline_prefix,
                 wikidot_inline_suffix,
                 ..
             } = &mut block
-            {
-                *wikidot_inline_prefix = false;
-                *wikidot_inline_suffix = false;
-            }
+            else {
+                unreachable!();
+            };
+            *wikidot_inline_prefix = false;
+            *wikidot_inline_suffix = false;
             output.push(Element::Container(Container::new(
                 ContainerType::Div,
                 vec![block],
@@ -1190,9 +1194,10 @@ fn repair_wikidot_inline_div_eref_and_bib<'t>(elements: &mut Vec<Element<'t>>) {
                 take_end += 1;
             }
             let tail: Vec<_> = elements.drain(index + 1..take_end).collect();
-            if let Element::Container(container) = &mut elements[index] {
-                container.elements_mut().extend(tail);
-            }
+            let Element::Container(container) = &mut elements[index] else {
+                unreachable!();
+            };
+            container.elements_mut().extend(tail);
             index += 1;
             continue;
         }
@@ -1613,7 +1618,7 @@ fn trim_hoisted_before(elements: &mut Vec<Element<'_>>) {
             }
             HoistTrim::Paragraph => {
                 let Some(Element::Container(mut container)) = elements.pop() else {
-                    break;
+                    unreachable!();
                 };
                 trim_hoisted_before(container.elements_mut());
                 if !container.elements().is_empty() {
@@ -1917,10 +1922,9 @@ mod tests {
         normalize_wikidot_blocks(&mut elements, false);
 
         for _ in 0..DEPTH {
-            let Element::Container(container) = elements.pop().expect("nested div")
-            else {
-                panic!("expected nested div");
-            };
+            let element = elements.pop().expect("nested div");
+            assert!(matches!(element, Element::Container(_)));
+            let container = crate::test::take_container(element).expect("container");
             assert_eq!(container.ctype(), ContainerType::Div);
             elements = container.into();
         }
@@ -2005,10 +2009,9 @@ mod tests {
         crate::work::observe_input(DEPTH);
         normalize_wikidot_blocks(&mut elements, false);
         for _ in 0..DEPTH {
-            let Element::Container(container) = elements.pop().expect("nested div")
-            else {
-                panic!("expected nested div");
-            };
+            let element = elements.pop().expect("nested div");
+            assert!(matches!(element, Element::Container(_)));
+            let container = crate::test::take_container(element).expect("container");
             assert_eq!(container.ctype(), ContainerType::Div);
             elements = container.into();
         }
@@ -2572,7 +2575,7 @@ mod targeted_footnote_helpers_tests {
             paragraph(vec![Element::Text(cow!("keep"))]),
             footnote_block(),
         ];
-        let _ = hoist_block_sequence(elements.drain(..).collect());
+        let _ = hoist_block_sequence(std::mem::take(&mut elements));
         let mut list_elements =
             vec![list(vec![item(vec![Element::Text(cow!("x"))])], false)];
         hoist_wikidot_footnote_blocks(&mut list_elements);
@@ -2587,5 +2590,127 @@ mod targeted_footnote_helpers_tests {
                 .iter()
                 .any(|e| matches!(e, Element::Text(t) if t.contains('—')))
         );
+    }
+
+    fn footnote_block_with_flags(
+        inline_prefix: bool,
+        inline_suffix: bool,
+        tail_attached: bool,
+    ) -> Element<'static> {
+        Element::FootnoteBlock {
+            title: None,
+            hide: false,
+            wikidot_wrappers: Vec::new(),
+            wikidot_inline_suffix: inline_suffix,
+            wikidot_inline_prefix: inline_prefix,
+            wikidot_tail_attached: tail_attached,
+        }
+    }
+    #[test]
+    fn targeted_footnote_helpers_cover_remaining_shapes() {
+        let mut id_attrs = AttributeMap::new();
+        id_attrs.insert_raw(
+            cow!(crate::tree::WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER),
+            cow!(""),
+        );
+        id_attrs.insert("id", cow!("x"));
+        let mut elements = vec![paragraph(vec![
+            Element::Container(Container::new(
+                ContainerType::Span,
+                Vec::new(),
+                id_attrs.clone(),
+            )),
+            Element::Container(Container::new(ContainerType::Span, Vec::new(), id_attrs)),
+        ])];
+        repair_wikidot_blank_footnote_spans(&mut elements);
+
+        let mut whitespace = vec![text!("  "), Element::Text(cow!(" x"))];
+        trim_leading_inline_ws(&mut whitespace);
+        assert_eq!(whitespace, vec![Element::Text(cow!("x"))]);
+
+        let mut elements = vec![
+            paragraph(vec![Element::Text(cow!("[[div]]"))]),
+            footnote_block_with_flags(true, true, false),
+            Element::Text(cow!("[[/div]]")),
+        ];
+        let mut contains = vec![true, true, false];
+        normalize_block_sequence(&mut elements, &mut contains);
+        assert!(elements.iter().any(
+            |e| matches!(e, Element::Container(c) if c.ctype() == ContainerType::Div)
+        ));
+
+        let mut elements = vec![
+            paragraph(vec![Element::Text(cow!("[[div]]"))]),
+            Element::EquationReference(cow!("x")),
+            Element::Text(cow!("[[/div]]")),
+        ];
+        repair_wikidot_inline_div_eref_and_bib(&mut elements);
+        assert_eq!(elements.len(), 1);
+
+        let mut paragraph_el = vec![paragraph(vec![Element::Text(cow!(" x "))])];
+        trim_hoisted_before(&mut paragraph_el);
+        assert_eq!(paragraph_el.len(), 1);
+        let mut paragraph_el = vec![paragraph(vec![Element::Text(cow!("  "))])];
+        trim_hoisted_before(&mut paragraph_el);
+        assert!(paragraph_el.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod targeted_footnote_core_tests {
+    use super::*;
+    use crate::tree::{AttributeMap, Container, ContainerType};
+
+    fn footnote_block() -> Element<'static> {
+        Element::FootnoteBlock {
+            title: None,
+            hide: false,
+            wikidot_wrappers: Vec::new(),
+            wikidot_inline_suffix: false,
+            wikidot_inline_prefix: false,
+            wikidot_tail_attached: false,
+        }
+    }
+
+    #[test]
+    fn footnote_newline_strip_and_hoist_trim_edges() {
+        let mut elements = vec![Element::Text(Cow::Borrowed("a\n"))];
+        strip_one_trailing_newline(&mut elements, 0);
+        assert!(matches!(
+            &elements[0],
+            Element::Text(text) if text.as_ref() == "a"
+        ));
+        let mut elements = vec![Element::Text(Cow::Borrowed("\n"))];
+        strip_one_trailing_newline(&mut elements, 0);
+        assert!(elements.is_empty());
+
+        let mut elements = vec![Element::Text(Cow::Borrowed("x  "))];
+        trim_hoisted_before(&mut elements);
+        assert!(matches!(
+            &elements[0],
+            Element::Text(text) if text.as_ref() == "x"
+        ));
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Borrowed("y  "))],
+            AttributeMap::new(),
+        ))];
+        trim_hoisted_before(&mut elements);
+        assert_eq!(elements.len(), 1);
+    }
+
+    #[test]
+    fn remove_empty_inline_blocks_handles_hyphen_then_non_text() {
+        let mut elements = vec![
+            Element::Text(Cow::Borrowed("x-")),
+            footnote_block(),
+            Element::Container(Container::new(
+                ContainerType::Paragraph,
+                vec![Element::Text(Cow::Borrowed("body"))],
+                AttributeMap::new(),
+            )),
+        ];
+        remove_empty_inline_blocks(&mut elements);
+        assert_eq!(elements.len(), 2);
     }
 }

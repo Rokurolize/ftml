@@ -465,5 +465,8 @@ mod targeted_tests {
         let mut buffer = String::new();
         escape_wikidot_text_content_preserving_nul(&mut buffer, "a\0\u{fdd3}");
         assert!(buffer.contains('\0'));
+        let mut buffer = String::new();
+        escape_wikidot_text(&mut buffer, &format!("a{WIKIDOT_STRIPPED_FFFD_SENTINEL}b"));
+        assert_eq!(buffer, "ab");
     }
 }

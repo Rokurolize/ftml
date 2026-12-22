@@ -344,3 +344,135 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_rawold_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn rawold_tail_and_code_block_filter_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("`x`");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let tail = wikidot_rawold_tail_elements(&parser, "[[div]]x[[/div]]");
+        assert!(!tail.is_empty());
+        let tail = wikidot_rawold_tail_elements(&parser, "x **bold**");
+        assert!(!tail.is_empty());
+        assert_eq!(wikidot_rawold_body_without_code_blocks("plain"), None);
+        assert_eq!(
+            wikidot_rawold_body_without_code_blocks("[[code]]x[[/code]]"),
+            None
+        );
+        assert_eq!(
+            wikidot_rawold_body_without_code_blocks("a\n[[code]]x\n[[/code]]\nb"),
+            Some("a\nb".to_owned())
+        );
+        assert_eq!(
+            wikidot_rawold_body_without_code_blocks(
+                "a\n[[codex]]b\n[[/codex]]\nc\n[[code]]x\n[[/code]]\n"
+            ),
+            Some("a\n[[codex]]b\n[[/codex]]\nc\n".to_owned())
+        );
+        assert_eq!(
+            wikidot_rawold_body_without_code_blocks("a\n[[code]]x\n[[/codex]]\n"),
+            None
+        );
+        assert_eq!(
+            wikidot_rawold_body_without_code_blocks("a\n[[code]]x\n[[/code"),
+            None
+        );
+        let tokenization = crate::tokenize("``x``tail");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let result = RULE_RAWOLD.try_consume(&mut parser);
+        assert!(result.is_ok());
+    }
+}
+
+#[cfg(test)]
+mod targeted_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn rawold_body_filter_covers_invalid_code_names_and_missing_heads() {
+        assert_eq!(
+            wikidot_rawold_body_without_code_blocks("\n[[codex]]body"),
+            None,
+        );
+        assert_eq!(
+            wikidot_rawold_body_without_code_blocks("\n[[code]]x\n[[/codex]]"),
+            None,
+        );
+        assert_eq!(
+            wikidot_rawold_body_without_code_blocks("\n[[code]]x\n[[/code "),
+            None,
+        );
+        assert_eq!(
+            wikidot_rawold_body_without_code_blocks("\n[[code]]x\n[[/code]]\n"),
+            Some("\n".to_owned()),
+        );
+    }
+
+    #[test]
+    fn rawold_tail_elements_keep_non_paragraph_elements() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("tail");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let elements = wikidot_rawold_tail_elements(&parser, "tail");
+        assert_eq!(elements, vec![Element::Text(cow!("tail"))]);
+    }
+
+    #[test]
+    fn rawold_try_consume_handles_input_end_and_straddling_tail_tokens() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "``abc``";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![
+            token(Token::Other, &source[0..2], 0..2),
+            token(Token::InputEnd, &source[6..6], 6..6),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let result = try_consume_fn(&mut parser);
+        assert!(matches!(
+            result,
+            Err(error) if error.kind() == ParseErrorKind::RuleFailed
+        ));
+
+        let source = "``abc``tail";
+        for kind in [Token::Other, Token::Url] {
+            let tokenization = crate::tokenize(source);
+            let custom = tokenization.with_tokens(vec![
+                token(Token::Other, &source[0..2], 0..2),
+                token(kind, &source[2..11], 2..11),
+                token(Token::InputEnd, &source[11..11], 11..11),
+            ]);
+            let mut parser = Parser::new(&custom, &page_info, &settings);
+            let result = try_consume_fn(&mut parser).map(|success| success.item);
+            assert_eq!(
+                result.expect("rawold should consume straddling token"),
+                Elements::Multiple(vec![text!("abc"), text!("tail")]),
+            );
+        }
+    }
+}

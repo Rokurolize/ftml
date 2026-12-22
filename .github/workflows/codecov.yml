@@ -222,9 +222,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename' > coverage-changed-files.txt
+            bash scripts/gh_api_retry.sh "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename' > coverage-changed-files.txt
           else
-            gh api "repos/${{ github.repository }}/compare/${{ github.event.before }}...${{ github.sha }}" --jq '.files[].filename' > coverage-changed-files.txt
+            bash scripts/gh_api_retry.sh "repos/${{ github.repository }}/compare/${{ github.event.before }}...${{ github.sha }}" --jq '.files[].filename' > coverage-changed-files.txt
           fi
 
       - name: Validate coverage report before upload

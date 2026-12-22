@@ -70,7 +70,7 @@ jobs:
             git -C head diff -z --name-status -M -C "$merge_base" "$HEAD_SHA" > /tmp/changes.tsv
             echo "file=/tmp/changes.tsv" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT_NAME" = "push" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
-            gh api "repos/${GITHUB_REPOSITORY}/compare/${PUSH_BEFORE}...${PUSH_AFTER}" > /tmp/compare.json
+            bash trusted/scripts/gh_api_retry.sh "repos/${GITHUB_REPOSITORY}/compare/${PUSH_BEFORE}...${PUSH_AFTER}" > /tmp/compare.json
             file_count=$(jq '.files | length' /tmp/compare.json)
             commit_count=$(jq '.total_commits' /tmp/compare.json)
             if [ "$file_count" -ge 300 ] || [ "$commit_count" -ge 250 ]; then

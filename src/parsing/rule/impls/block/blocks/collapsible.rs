@@ -1239,3 +1239,52 @@ mod targeted_batch4_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_batch5_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn collapsible_batch5_heading_quote_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "+ Head \u{5b}\u{5b}collapsible]]x\n+ \u{5b}\u{5b}/collapsible]]",
+            "+ Head \u{5b}\u{5b}collapsible]]\n+ \u{5b}\u{5b}/collapsible]]",
+            "+ Head \u{5b}\u{5b}collapsible]]x\n+ \u{5b}\u{5b}/collapsible]]\n+ after",
+            "\u{5b}\u{5b}div]]\n> \u{5b}\u{5b}collapsible]]* x\n> \u{5b}\u{5b}/collapsible]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n> \u{5b}\u{5b}collapsible]]|| a ||\n> \u{5b}\u{5b}/collapsible]]\n\u{5b}\u{5b}/div]]",
+            "> * \u{5b}\u{5b}collapsible]]trailing\n> y",
+            "> * \u{5b}\u{5b}collapsible]]x\n> y",
+            "> \u{5b}\u{5b}collapsible]]\n> x\n> \u{5b}\u{5b}/collapsible]]",
+        ] {
+            let mut prepped = source.to_owned();
+            crate::preprocess_for_layout(&mut prepped, Layout::Wikidot);
+            for input in [source.to_owned(), prepped] {
+                let tokenization = crate::tokenize(&input);
+                let (tree, _errors) =
+                    crate::parse(&tokenization, &page_info, &settings).into();
+                let _ = HtmlRender.render(&tree, &page_info, &settings);
+            }
+        }
+    }
+
+    #[test]
+    fn collapsible_batch5_pending_closer_line_break_steps() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}collapsible]]\nx\n\u{5b}\u{5b}/collapsible]]\nviewer";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 13 {
+            parser.step().unwrap();
+        }
+        parser.set_pending_wikidot_collapsible_closer(true);
+        let _ = parse_fn(&mut parser, "collapsible", 0, false, false, false);
+    }
+}

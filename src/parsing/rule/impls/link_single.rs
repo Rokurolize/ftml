@@ -15176,3 +15176,311 @@ mod targeted_batch4_tests {
         assert!(collect_wikidot_target(&mut parser).is_err());
     }
 }
+
+#[cfg(test)]
+mod targeted_batch5_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::delayed::{
+        GeneratedInput, GeneratedKind, InputSegment, SlotId, TextOrigin,
+    };
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tokenizer::tokenize_delayed_segments;
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn link_single_tag_external_label_branches() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let source = "http://x ]";
+        let segments = [
+            InputSegment::text(0..9, TextOrigin::Authored),
+            InputSegment::generated(GeneratedInput {
+                source_range: 9..9,
+                id: SlotId::new(1),
+                kind: GeneratedKind::TagLinks,
+                occurrence: 0,
+            }),
+            InputSegment::text(9..10, TextOrigin::Authored),
+        ];
+        let delayed = tokenize_delayed_segments(source, &segments);
+        let custom = delayed.with_tokens(vec![
+            token(Token::Url, &source[..8], 0..8),
+            token(Token::Whitespace, &source[8..9], 8..9),
+            token(Token::GeneratedTagLinks, "", 9..9),
+            token(Token::RightBracket, &source[9..10], 9..10),
+            token(Token::InputEnd, "", 10..10),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let result = try_consume_link(&mut parser, RULE_LINK_SINGLE, None);
+        assert!(result.is_ok());
+
+        let custom = delayed.with_tokens(vec![
+            token(Token::Url, &source[..8], 0..8),
+            token(Token::Whitespace, &source[8..9], 8..9),
+            token(Token::GeneratedTagLinks, "", 9..9),
+            token(Token::Other, "x", 9..10),
+            token(Token::InputEnd, "", 10..10),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        assert!(try_consume_link(&mut parser, RULE_LINK_SINGLE, None).is_err());
+    }
+
+    #[test]
+    fn link_single_described_email_iftags_false_body() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}iftags +x]]body\u{5b}\u{5b}/iftags]]]",
+            "\u{5b}\u{5b}iftags +x]]body\u{5b}\u{5b}/iftags]]]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            let _ = collect_wikidot_described_email_label(&mut parser);
+        }
+    }
+
+    #[test]
+    fn link_single_numbering_direct_edges() {
+        let source = "[!-- c --]x";
+        let tokens = crate::tokenize(source).tokens().to_vec();
+        let mut numbering = WikidotTokenNumbering::new(&tokens, source);
+        numbering.pass_comment();
+
+        let source = "x\n";
+        let tokens = crate::tokenize(source).tokens().to_vec();
+        let mut numbering = WikidotTokenNumbering::new(&tokens, source);
+        numbering.swallow_to_table_end(0);
+
+        let tokens = crate::tokenize("").tokens().to_vec();
+        let mut numbering = WikidotTokenNumbering::new(&tokens, "");
+        assert!(!numbering.charge_zone_quote_runs(
+            &[],
+            &[],
+            &|_| false,
+            false,
+            false,
+            None,
+        ));
+
+        let source = "\n> x";
+        let tokens = crate::tokenize(source).tokens().to_vec();
+        let mut numbering = WikidotTokenNumbering::new(&tokens, source);
+        numbering.skip_para_boundary[0] = true;
+        let line = NumberingLine {
+            start: 1,
+            end: 4,
+            break_idx: None,
+            first_content: Some(1),
+            item: None,
+            comment_space: false,
+        };
+        let item = ListRegionItem {
+            opener_start: 0,
+            opener_end: 0,
+            closer_start: 4,
+            closer_end: 4,
+        };
+        let region = ListRegion {
+            start: 1,
+            opener_end: 0,
+            closer_start: 4,
+            end: 4,
+            upper: false,
+            scored: false,
+            in_block: false,
+            modeled: false,
+            parent: None,
+            items: vec![ListRegionItem {
+                opener_start: 0,
+                opener_end: 0,
+                closer_start: 4,
+                closer_end: 4,
+            }],
+            pseudo_items: Vec::new(),
+            children: Vec::new(),
+        };
+        let _ = numbering.charge_explicit_item_quotes_and_deflists(
+            &[line],
+            &[],
+            &region,
+            &item,
+            &[0],
+        );
+
+        let source = "||";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            token(Token::InputStart, "", 0..0),
+            token(Token::TableColumn, "||", 0..2),
+            token(Token::InputEnd, "", 2..2),
+        ]);
+        let tokens = custom.tokens().to_vec();
+        let mut numbering = WikidotTokenNumbering::new(&tokens, source);
+        numbering.raw_spans = vec![(0, 2)];
+        let _ = numbering.finish(&[]);
+
+        let source = "a >";
+        let tokens = crate::tokenize(source).tokens().to_vec();
+        let mut numbering = WikidotTokenNumbering::new(&tokens, source);
+        numbering.skip_para_boundary[0] = true;
+        numbering.skip_tableadv_boundary[0] = true;
+        numbering.explicit_delim[1] = true;
+        numbering.list_event[1] = 1;
+        numbering.quote_interior[3] = true;
+        let _ = numbering.finish(&[]);
+
+        let source = "@@\nx";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            token(Token::InputStart, "", 0..0),
+            token(Token::Raw, "@@", 0..2),
+            token(Token::LineBreak, "\n", 2..3),
+            token(Token::Identifier, "x", 3..4),
+            token(Token::InputEnd, "", 4..4),
+        ]);
+        let tokens = custom.tokens().to_vec();
+        let mut numbering = WikidotTokenNumbering::new(&tokens, source);
+        numbering.raw_spans = vec![(0, 2)];
+        let _ = numbering.finish(&[]);
+    }
+
+    #[test]
+    fn link_single_placeholder_and_unlabeled_interwiki_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "@<x>@";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let _ = wikidot_claimed_placeholder_index(&parser, 0, false);
+
+        let source = "\u{5b}\u{5b}/div]]\u{5b}\u{5b}div]] label]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("advance to closer");
+        }
+        parser.enter_wikidot_div_body();
+        let _ = try_consume_wikidot_divprefilter_join_link(&mut parser);
+
+        let source = "\u{5b}\u{5b}/div]]\u{5b}\u{5b}div]] label \u{5b}\u{5b}/div]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("advance to closer");
+        }
+        parser.enter_wikidot_div_body();
+        let _ = try_consume_wikidot_divprefilter_join_link(&mut parser);
+
+        let source = "\u{5b}\u{5b}/div]]";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            token(Token::InputStart, "", 0..0),
+            token(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 0..3),
+            token(Token::Identifier, "div", 0..0),
+            token(Token::RightBlock, "]]", 3..5),
+            token(Token::InputEnd, "", 5..5),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("advance to closer");
+        }
+        let _ = try_consume_wikidot_end_block_link(&mut parser);
+    }
+
+    #[test]
+    fn link_single_target_limits_and_triple_close_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = format!("{} ", "a".repeat(MAX_WIKIDOT_SINGLE_LINK_TARGET_BYTES + 1));
+        let tokenization = crate::tokenize(&source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start == 0
+            && parser.current().token == Token::InputStart
+        {
+            parser.step().expect("advance from input start");
+        }
+        assert!(collect_wikidot_target(&mut parser).is_err());
+
+        let source = "\u{5b}\u{5b}";
+        let custom = crate::tokenize(source).with_tokens(vec![token(
+            Token::LeftLink,
+            "\u{5b}\u{5b}",
+            0..2,
+        )]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!wikidot_target_triple_link_closes(&parser));
+
+        let source = "[WIKIPEDIA:Albert_Einstein Upper]";
+        let tokenization = crate::tokenize(source);
+        let _ = crate::parse(&tokenization, &page_info, &settings);
+    }
+
+    #[test]
+    fn link_single_owner_scan_branches() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in ["\u{5b}\u{5b} ", "\u{5b}\u{5b}* "] {
+            let tokenization = crate::tokenize(source);
+            let parser = Parser::new(&tokenization, &page_info, &settings);
+            assert!(!wikidot_target_has_complete_owner(&parser));
+        }
+
+        let source = "\u{5b}\u{5b}*user test]]";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(wikidot_target_has_complete_owner(&parser));
+
+        let source = "\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(wikidot_label_has_complete_owner_with_math(&parser, false));
+
+        let source = "\u{5b}\u{5b}nosuchblock]]x";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let _ = wikidot_label_has_complete_owner_with_math(&parser, true);
+
+        let source = "\u{5b}\u{5b}footnote]]\u{5b}\u{5b}iftags +missing]]\u{5b}\u{5b}/footnote]]\u{5b}\u{5b}/iftags]]";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(wikidot_label_has_complete_owner_with_math(&parser, true));
+        assert!(wikidot_label_has_complete_owner_with_math(&parser, false));
+
+        let source = "x";
+        let custom =
+            crate::tokenize(source).with_tokens(vec![token(Token::Other, "x", 0..1)]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!wikidot_label_has_complete_owner_with_math(&parser, false));
+    }
+
+    #[test]
+    fn link_single_raw_forbids_link_and_scheme_control_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "@<\u{001f}>@";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let _ = single_link_raw_forbids_link(&parser);
+
+        assert!(!wikidot_target_has_discarded_control_in_scheme_prefix(
+            "http://x"
+        ));
+        assert!(wikidot_target_has_discarded_control_in_scheme_prefix(
+            "\u{0001}http://x"
+        ));
+        assert!(!wikidot_target_has_discarded_control_inside_scheme_prefix(
+            "http://x"
+        ));
+    }
+}

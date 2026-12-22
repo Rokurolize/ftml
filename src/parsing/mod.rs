@@ -7888,4 +7888,22 @@ mod targeted_batch3d_tests {
         };
         assert!(gate.head_name_may_form(&tokens, "x", 0, layout));
     }
+
+    #[test]
+    fn bibliography_literal_text_lowering_covers_rawold_items() {
+        let page_info = PageInfo::dummy();
+        let settings = legacy_settings();
+        for source in [
+            "\u{5b}\u{5b}bibliography]]\n``**``\n\u{5b}\u{5b}/bibliography]]",
+            "\u{5b}\u{5b}bibliography]]\n: x : ``**``\n\u{5b}\u{5b}/bibliography]]",
+            "\u{5b}\u{5b}bibliography]]\n: x : ``...``\n\u{5b}\u{5b}/bibliography]]",
+        ] {
+            let mut source = source.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(!tree.bibliographies.is_empty());
+        }
+    }
 }

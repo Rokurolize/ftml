@@ -5942,6 +5942,79 @@ mod coverage_tests {
             assert!(wikidot_underscore_break_swallowed_block(parser).is_some());
         });
     }
+
+    #[test]
+    fn cut_scope_closer_uses_block_pair() {
+        with_parser_mut(
+            "\u{5b}\u{5b}div]]\nx\n\u{5b}\u{5b}/div]]",
+            Layout::Wikidot,
+            |parser| {
+                assert!(parser.wikidot_block_pair_at_head_byte(0).is_some());
+                let mut heads = vec![0usize];
+                register_cut_scope_closers(parser, &mut heads, b"span");
+                assert!(heads.is_empty());
+            },
+        );
+    }
+
+    #[test]
+    fn targeted_simple_table_split_join_and_anchor_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "||**a||*[!--c--]*||",
+            "||**a||*[!--c--]**||",
+            "||**a||*plain||",
+            "||//a||/[!--c--]/||",
+            "|| \u{5b}\u{5b}div_ class=\"l\"]]\nLeft\n\u{5b}\u{5b}/div]] || \u{5b}\u{5b}div_ class=\"r\"]]\nRight\n\u{5b}\u{5b}/div]] ||",
+            "|| \u{5b}\u{5b}div_ class=\"l\"]]\nLine1\nLine2\n\u{5b}\u{5b}/div]] || \u{5b}\u{5b}div_ class=\"r\"]]\nRight\n\u{5b}\u{5b}/div]] ||",
+            "||~ \u{5b}\u{5b}div_ class=\"h1\"]]\nH1\n\u{5b}\u{5b}/div]] ||~ \u{5b}\u{5b}div_ class=\"h2\"]]\nH2\n\u{5b}\u{5b}/div]] ||",
+            "|| \u{5b}\u{5b}div_]]\na\n\u{5b}\u{5b}/div]] ||",
+            "|| a || \u{5b}\u{5b}div_]]\n|| b ||",
+            "|| a || \u{5b}\u{5b}div_]]\nplain",
+            "|| \u{5b}\u{5b}div_]]\n\nx\n\u{5b}\u{5b}/div]] ||",
+            "\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]0\u{5b}\u{5b}/li]]\u{5b}\u{5b}li_]]t\n|| h ||\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n|| s ||",
+            "\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]0\u{5b}\u{5b}/li]]\u{5b}\u{5b}li_]]t\n|| h ||\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\nthen",
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]0\u{5b}\u{5b}/li]]\u{5b}\u{5b}li]]t\n|| h ||\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n|| s ||",
+            "|| a ||\n\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]x\n|| b ||\n\ny\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]",
+            "\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]x\n|| z ||\n\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n|| w ||",
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]x\n|| z ||\n\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n* x",
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]x\n|| z ||\n\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]] \n* x",
+            "\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]head\n\n||a||b||\n\ntail\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}>]]\nright\n\u{5b}\u{5b}/>]]",
+            "|| a || b ||\n\n\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]p\n\n|| c || d ||\n\nq\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]",
+            "|| bracket ||\n\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]text\n\n|| h ||\n\ntail\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}div]]\nend\n\u{5b}\u{5b}/div]]",
+            "|| a || b ||\n\u{5b}\u{5b}a_ href=\"https://example.com\"]]lk\u{5b}\u{5b}/a]]",
+            "|| a || b ||\n\u{5b}\u{5b}a_ href=\"https://example.com\"]]line1\nline2\u{5b}\u{5b}/a]]",
+            "|| a || b ||\n\u{5b}\u{5b}a_ href=\"https://example.com\"]]only\u{5b}\u{5b}/a]]\nafter",
+            "> || a || b ||\n> \u{5b}\u{5b}a_ href=\"https://example.com\"]]lk\u{5b}\u{5b}/a]]",
+            "> outer\n>> || a || b ||\n>> \u{5b}\u{5b}a_ href=\"https://example.com\"]]lk\u{5b}\u{5b}/a]]\n> back",
+            "|| x || y ||\n\u{5b}\u{5b}a_ href=\"https://example.com\"]]\nunder-tbl\n\u{5b}\u{5b}/a]]\n----\npara",
+            "|| x || y ||\n\u{5b}\u{5b}a_ href=\"https://example.com\"]]\nunder-tbl\n\u{5b}\u{5b}/a]]\n> q1\n> q2",
+            "|| a || b ||\n\u{5b}\u{5b}a_ href=\"https://example.com\"]]\n> quoted\n\u{5b}\u{5b}/a]]\n\nend",
+            "|| a || b ||\n\u{5b}\u{5b}a_ href=\"https://example.com\"]]\n++ H2\n----\n\u{5b}\u{5b}/a]]\n\nend",
+            "|| a || b ||\n\u{5b}\u{5b}a_ href=\"https://example.com/1\"]]\n++ H1\n\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}a_ href=\"https://example.com/2\"]]\n++ H2\n\u{5b}\u{5b}/a]]\n\nend",
+            "|| a || b ||\n\u{5b}\u{5b}a_ href=\"https://example.com\"]]\n++ H2\n\u{5b}\u{5b}/a]]\n|| c || d ||",
+            "> || a || b ||\n> \u{5b}\u{5b}div_]]d1\u{5b}\u{5b}/div]]\n> \u{5b}\u{5b}a_ href=\"https://example.com\"]]a1\u{5b}\u{5b}/a]]",
+            "> || a || b ||\n> \u{5b}\u{5b}span_]]s1\u{5b}\u{5b}/span]]\n> \u{5b}\u{5b}div_]]d1\u{5b}\u{5b}/div]]\n> \u{5b}\u{5b}a_ href=\"https://example.com\"]]a1\u{5b}\u{5b}/a]]",
+            "|| a || b ||\n\n\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]x\n\ny\u{5b}\u{5b}/li]]\u{5b}\u{5b}li]]z\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]",
+            "|| a || _\n\u{5b}\u{5b}collapsible]]x",
+            "|| a || _\n\u{5b}\u{5b}collapsible]]x\nplain",
+            "|| a || _\n\u{5b}\u{5b}collapsible]]\nbody",
+            "|| \u{5b}\u{5b}div_]]\n\u{5b}\u{5b}span_]]x\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/div]] ||",
+            "|| \u{5b}\u{5b}div_]]\n\u{5b}\u{5b}size 1em]]x\u{5b}\u{5b}/size]]\n\u{5b}\u{5b}/div]] ||",
+            "|| \u{5b}\u{5b}div_]]\n\u{5b}\u{5b}a_ href=\"#x\"]]x\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/div]] ||",
+            "|| \u{5b}\u{5b}div_]]\n[!--c--]\n\u{5b}\u{5b}/div]] ||",
+            "\u{5b}\u{5b}div_]]\n|| A ||\n\u{5b}\u{5b}/div]]",
+            "|| \u{5b}\u{5b}div_]]\n\u{5b}\u{5b}span]]x\u{5b}\u{5b}/span]]\n\u{5b}\u{5b}/div]] ||",
+        ] {
+            let mut input = source.to_owned();
+            crate::preprocess_for_layout(&mut input, settings.layout);
+            let tokens = crate::tokenize(&input);
+            let (tree, _) =
+                crate::parsing::parse_for_test(&tokens, &page_info, &settings).into();
+            assert!(tree.elements.len() < 1000);
+        }
+    }
 }
 
 #[cfg(test)]

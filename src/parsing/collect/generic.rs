@@ -625,4 +625,29 @@ mod tests {
             .expect_err("plain text collection should hit input end");
         assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
     }
+
+    #[test]
+    fn simple_table_scans_handle_missing_input_end() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let base = crate::tokenize("xy");
+        let custom = base.with_tokens(vec![
+            crate::parsing::ExtractedToken {
+                token: Token::Other,
+                slice: "x",
+                span: 0..1,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::Other,
+                slice: "y",
+                span: 1..2,
+            },
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert!(!simple_table_inline_closer_follows(&parser, Token::Bold));
+        assert!(!simple_table_split_closer_follows(
+            &parser,
+            SplitDelimiter::Bold
+        ));
+    }
 }

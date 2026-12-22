@@ -833,4 +833,25 @@ mod targeted_batch4_tests {
             assert!(!tree.elements.is_empty());
         }
     }
+
+    #[test]
+    fn strikethrough_batch5_scored_list_validation_and_empty_item() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "--open\n\n\u{5b}\u{5b}ul_x]]\n\u{5b}\u{5b}/ul_x]]",
+            "--open\n\n\u{5b}\u{5b}ol_x]]\n\u{5b}\u{5b}/ol_x]]",
+            "--open\n\n\u{5b}\u{5b}ul_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\n--close",
+            "--open\n\n\u{5b}\u{5b}ul_]]\n\u{5b}\u{5b}li]]\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\nclose--",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::DoubleDash
+                && parser.current().token != Token::InputEnd
+            {
+                parser.step().unwrap();
+            }
+            let _ = try_consume_wikidot_strike_across_scored_list(&mut parser);
+        }
+    }
 }

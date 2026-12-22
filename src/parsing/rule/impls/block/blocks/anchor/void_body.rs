@@ -1153,4 +1153,74 @@ mod targeted_void_body_tests {
             let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
         }
     }
+    #[test]
+    fn trailing_blank_inline_helpers_cover_paragraph_and_leading_break() {
+        let info = PageInfo::dummy();
+        for (source, kind) in [
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\n\n\u{5b}\u{5b}p]]y\u{5b}\u{5b}/p]]\n\n\u{5b}\u{5b}/a]]",
+                WikidotScoredAnchorBlockKind::TrailingBlankInline,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\n\n\u{5b}\u{5b}p]]\n\n y\n\n\u{5b}\u{5b}/p]]\n\n\u{5b}\u{5b}/a]]",
+                WikidotScoredAnchorBlockKind::TrailingBlankInline,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\n\n\u{5b}\u{5b}p]]\ny\n\u{5b}\u{5b}/p]]\n\n\u{5b}\u{5b}/a]]",
+                WikidotScoredAnchorBlockKind::TrailingBlankInline,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\n\n\u{5b}\u{5b}p]]\n\n\n y\n\u{5b}\u{5b}/p]]\n\n\u{5b}\u{5b}/a]]",
+                WikidotScoredAnchorBlockKind::TrailingBlankInline,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\n\n\u{5b}\u{5b}p]] y \u{5b}\u{5b}/p]]\n\n\u{5b}\u{5b}/a]]",
+                WikidotScoredAnchorBlockKind::TrailingBlankInline,
+            ),
+            (
+                "* \u{5b}\u{5b}a_ href=\"#x\"]]\n\n\u{5b}\u{5b}p]]y\u{5b}\u{5b}/p]]\n\n\u{5b}\u{5b}/a]]\n> quote",
+                WikidotScoredAnchorBlockKind::ListBeforeBlockquoteInline,
+            ),
+        ] {
+            let modern =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+            let body_start = source.find("]]").expect("outer head") + 2;
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &info, &modern);
+            while parser.current().token != Token::InputEnd
+                && parser.current().span.start < body_start
+            {
+                parser.step().expect("advance to body");
+            }
+            let _ = parse_wikidot_scored_anchor_block_body(
+                &mut parser,
+                0,
+                AttributeMap::new(),
+                None,
+                kind,
+            );
+        }
+    }
+
+    #[test]
+    fn scored_anchor_heading_body_covers_linebreak_flush_and_tail_consumption() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n+ heading\n----\ntext\n\u{5b}\u{5b}/a]]\nmore",
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n+ heading\n----\ntext\n\u{5b}\u{5b}/a]]\n* next",
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n+ heading\ntext\n----\n\nmore\n\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n+ heading\n\ntext\n----\nmore\n\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n+ heading\ntext\n\n----\nmore\n\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n+ heading\n----\ntext\n\u{5b}\u{5b}/a]]\n* next\n\nmore",
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n+ heading\n----\ntext\n\u{5b}\u{5b}/a]]\n\n* next",
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n----\ntext\n\u{5b}\u{5b}/a]]\n* next",
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n----\ntext\n\u{5b}\u{5b}/a]]\n: k : v",
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n----\ntext\n----\nmore\n\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\n----\ntext\n+ heading\n\u{5b}\u{5b}/a]]\nmore",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
+        }
+    }
 }

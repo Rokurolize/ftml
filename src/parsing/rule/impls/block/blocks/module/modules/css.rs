@@ -1142,6 +1142,42 @@ mod tests {
             let _ = (tree, errors);
         }
     }
+
+    #[test]
+    fn css_batch5_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}module CSS]]\n\u{5b}\u{5b}module Rate]]\n \n\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module CSS]]\n\u{5b}\u{5b}module Rate]]\nbody",
+            "\u{5b}\u{5b}module CSS]]\n\u{5b}\u{5b}module Rate]]\n\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module CSS]]\n\u{5b}\u{5b}module Rate]]\n\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module CSS]]\n\u{5b}\u{5b}module Rate]]\n\n\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module CSS]]\n\u{5b}\u{5b}module Rate]]\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module CSS]]\n\u{5b}\u{5b}module Rate]]\u{5b}\u{5b}/module]]\n\n\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}iftags]]\n\u{5b}\u{5b}module CSS]]\n.a{}\n\u{5b}\u{5b}/iftags]]",
+            "\u{5b}\u{5b}module CSS]]\n\u{5b}\u{5b}iftags]]\u{5b}\u{5b}/iftags]]\n\u{5b}\u{5b}module CSS]]\n.x{}\n\u{5b}\u{5b}/module]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = (tree, errors);
+        }
+        let modern = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        for source in [
+            "\u{5b}\u{5b}module CSS]]\n.x{}\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module CSS]]\n.a{content:\"\u{5b}\u{5b}/module]]\"}\u{5b}\u{5b}/module]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) = crate::parse(&tokenization, &page_info, &modern).into();
+            let _ = (tree, errors);
+        }
+        let tokenization = crate::tokenize(
+            "\u{5b}\u{5b}module CSS]]\n\u{5b}\u{5b}/module]]\n.y{}\n\u{5b}\u{5b}/module]]",
+        );
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let _ = (tree, errors);
+    }
 }
 
 #[cfg(test)]

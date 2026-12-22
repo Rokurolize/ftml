@@ -1821,3 +1821,202 @@ mod targeted_header_batch4_more_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod targeted_header_batch5_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::ExtractedToken;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{ContainerType, Heading, HeadingLevel};
+
+    fn tok<'a>(
+        token: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken { token, slice, span }
+    }
+
+    #[test]
+    fn header_batch5_trim_prefix_space_without_change() {
+        let mut container = Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Borrowed("x"))],
+            AttributeMap::new(),
+        );
+        trim_heading_prefix_space(&mut container);
+        assert_eq!(container.elements().len(), 1);
+        let mut container = Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Borrowed(" x"))],
+            AttributeMap::new(),
+        );
+        trim_heading_prefix_space(&mut container);
+        assert_eq!(container.elements(), &[text!(" x")]);
+    }
+
+    #[test]
+    fn header_batch5_list_closer_and_split_closer_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let close = [
+            ParseCondition::current(Token::InputEnd),
+            ParseCondition::current(Token::LineBreak),
+            ParseCondition::current(Token::ParagraphBreak),
+        ];
+        let heading = Heading {
+            level: HeadingLevel::One,
+            has_toc: true,
+        };
+        let tokenization = crate::tokenize("+ h\n");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("heading");
+        parser.step().expect("whitespace");
+        let result =
+            collect_deleting_list_closers(&mut parser, heading, &close, &[(100, false)]);
+        assert!(result.is_ok());
+
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("heading");
+        parser.step().expect("whitespace");
+        let result = collect_split_wikidot_heading(
+            &mut parser,
+            ContainerType::Header(heading),
+            heading,
+            &close,
+            None,
+            &[(100, 100, WikidotBlockKind::Collapsible)],
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn header_batch5_empty_heading_control_footnote() {
+        let source = "+ \u{0008}\u{5b}\u{5b}footnote]]\n\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]";
+        let base = crate::tokenize(source);
+        let custom = base.with_tokens(vec![
+            tok(Token::Heading, "+", 0..1),
+            tok(Token::Whitespace, " ", 1..2),
+            tok(Token::DiscardedControl, "\u{0008}", 2..3),
+            tok(Token::LineBreak, "]\n", 14..16),
+            tok(Token::LeftBlock, "\u{5b}\u{5b}", 16..18),
+            tok(Token::Identifier, "footnote", 18..26),
+            tok(Token::RightBlock, "]]", 26..28),
+            tok(Token::Identifier, "x", 28..29),
+            tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 29..32),
+            tok(Token::Identifier, "footnote", 32..40),
+            tok(Token::RightBlock, "]]", 40..42),
+            tok(Token::InputEnd, "", 42..42),
+        ]);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let success = consume_header_once(&mut parser).expect("heading");
+        let elements: &[Element] = success.item.as_ref();
+        let container = crate::test::element_container(&elements[0])
+            .expect("expected heading container");
+        assert!(
+            container
+                .elements()
+                .iter()
+                .any(|element| matches!(element, Element::Footnote(_))),
+            "{:?}",
+            container.elements()
+        );
+    }
+
+    #[test]
+    fn header_batch5_spaced_inline_trailing_space_and_owner() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "+ Head \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]]";
+        let base = crate::tokenize(source);
+        let custom = base.with_tokens(vec![
+            tok(Token::Heading, "+", 0..1),
+            tok(Token::Whitespace, " ", 1..2),
+            tok(Token::Identifier, "Head ", 2..7),
+            tok(Token::InputEnd, "", source.len()..source.len()),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let success = consume_header_once(&mut parser).expect("heading");
+        let elements: &[Element] = success.item.as_ref();
+        let container = crate::test::element_container(&elements[0])
+            .expect("expected heading container");
+        assert!(
+            matches!(
+                container.elements().last(),
+                Some(Element::Text(text)) if text.ends_with(' ')
+            ),
+            "{:?}",
+            container.elements()
+        );
+
+        let source = "+ Head @@@@ \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]]";
+        let base = crate::tokenize(source);
+        let mut tokens: Vec<_> = base
+            .tokens()
+            .iter()
+            .filter(|token| token.token != Token::InputStart && token.span.start < 11)
+            .cloned()
+            .collect();
+        tokens.push(tok(Token::InputEnd, "", source.len()..source.len()));
+        let custom = base.with_tokens(tokens);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let success = consume_header_once(&mut parser).expect("heading");
+        let elements: &[Element] = success.item.as_ref();
+        let container = crate::test::element_container(&elements[0])
+            .expect("expected heading container");
+        assert!(
+            matches!(
+                container.elements().last(),
+                Some(Element::Partial(
+                    crate::tree::PartialElement::WikidotEmptyInlineOwner
+                ))
+            ),
+            "{:?}",
+            container.elements()
+        );
+    }
+
+    #[test]
+    fn header_batch5_spaced_inline_and_collapsible_variants() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "+ Head \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]]",
+            "+ Head  \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]]",
+            "+ Head\t\u{5b}\u{5b}span]]\u{5b}\u{5b}/span]]",
+            "+ Head \t \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]]",
+            "+ Head \u{5b}\u{5b}span id=\"x\"]]\u{5b}\u{5b}/span]]",
+            "+ Head \u{5b}\u{5b}a]]\u{5b}\u{5b}/a]]",
+            "+ Head \u{5b}\u{5b}size 1%]]\u{5b}\u{5b}/size]]",
+            "+ Head @@@@ \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]]",
+            "+ Head \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]] \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]]",
+            "+ \u{5b}\u{5b}collapsible_]]\u{5b}\u{5b}/collapsible]]",
+            "+ \u{5b}\u{5b}collapsible show=\"unclosed]]\u{5b}\u{5b}/collapsible]]",
+            "+ \u{5b}\u{5b}collapsible]]\u{5b}\u{5b}/collapsible]]",
+            "+ Head \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]] ",
+            "+ Head \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]][!--c--]",
+            "+ Head \u{5b}\u{5b}span id=\"x\"]]\u{5b}\u{5b}/span]] ",
+            "+ Head \u{5b}\u{5b}a]]\u{5b}\u{5b}/a]] ",
+            "+ Head \u{5b}\u{5b}size 1%]]\u{5b}\u{5b}/size]] ",
+            "+ Head \u{5b}\u{5b}span bad\\ value]]\u{5b}\u{5b}/span]]",
+            "+ Head \u{5b}\u{5b}span =]]\u{5b}\u{5b}/span]]",
+            "+ Head \u{5b}\u{5b}a bad]]\u{5b}\u{5b}/a]]",
+            "+ Head \u{5b}\u{5b}size bad]]\u{5b}\u{5b}/size]]",
+            "+ Head \u{5b}\u{5b}size]]\u{5b}\u{5b}/size]]",
+            "+ Head \u{5b}\u{5b}span_]]\u{5b}\u{5b}/span]]",
+            "+ Head \u{5b}\u{5b}span ]]\u{5b}\u{5b}/span]]",
+            "+ Head \u{5b}\u{5b}span id=x]]\u{5b}\u{5b}/span]]",
+            "+ Head \u{5b}\u{5b}span]]\u{5b}\u{5b}/span]]@@@@",
+            "+ Head \u{5b}\u{5b}span]]@@@@\u{5b}\u{5b}/span]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(!tree.elements.is_empty(), "{source:?}");
+        }
+    }
+}

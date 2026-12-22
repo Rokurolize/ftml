@@ -471,3 +471,27 @@ mod targeted_batch4_tests {
         let _ = parse_fn(&mut parser, "toc", 0, false, false, false);
     }
 }
+
+#[cfg(test)]
+mod targeted_batch5_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::AcceptsPartial;
+
+    #[test]
+    fn toc_suffix_table_literal_error_falls_back_to_toc() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}li]]||";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 4 {
+            parser.step().unwrap();
+        }
+        parser.set_accepts_partial(AcceptsPartial::ListItem);
+        assert!(parse_fn(&mut parser, "toc", 0, false, false, true).is_ok());
+    }
+}

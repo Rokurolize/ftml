@@ -1528,3 +1528,96 @@ mod targeted_batch4_tests {
         let _ = scanned.resolve_text(&parser);
     }
 }
+
+#[cfg(test)]
+mod targeted_batch5_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn button_borrowed_empty_head_resets_legacy_state() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}button]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 8 {
+            parser.step().unwrap();
+        }
+        let error = parse_fn(&mut parser, "button", 0, false, false, true)
+            .expect_err("empty button head");
+        assert_eq!(error.kind(), ParseErrorKind::BlockMissingArguments);
+    }
+
+    #[test]
+    fn button_resolve_text_advances_head_probe_before_tail() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "abc]]efgh";
+        let tokenization = crate::tokenize(source).with_tokens(vec![
+            token(Token::Identifier, "ab", 0..2),
+            token(Token::Identifier, "c", 2..3),
+            token(Token::RightBlock, "]]", 3..5),
+            token(Token::Identifier, "efg", 5..8),
+            token(Token::Identifier, "h", 8..9),
+            token(Token::InputEnd, "", 9..9),
+        ]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let scanned = ScannedButtonHead {
+            head_range: 2..9,
+            trailing_bracket: false,
+            has_generated_input: false,
+            saw_seam: true,
+            earlier_token_ranges: std::slice::from_ref(&(3..5)).to_vec(),
+            head_probe: parser.clone(),
+        };
+        let text = scanned.resolve_text(&parser);
+        assert!(text.contains(WIKIDOT_TOKEN_SENTINEL));
+    }
+
+    #[test]
+    fn button_scan_iftags_fused_closer_consumes_extra_bracket() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}iftags -x]]\u{5b}\u{5b}/iftags]]]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let scanned = scan_button_head(&mut parser, true).expect("scanned head");
+        assert!(!scanned.trailing_bracket);
+    }
+
+    #[test]
+    fn button_set_tags_keeps_safe_nonempty_style() {
+        let parsed = parse_button_head(
+            "set-tags +tag text=\"x\" style=\"color:red\"",
+            true,
+            false,
+        )
+        .expect("parsed button");
+        assert!(matches!(
+            parsed,
+            ParsedButton::Active(crate::tree::StandaloneButton { style: Some(ref style), .. })
+                if style.as_ref() == "color:red"
+        ));
+    }
+}

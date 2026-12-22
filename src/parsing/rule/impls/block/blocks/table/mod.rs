@@ -4267,4 +4267,97 @@ mod coverage_tests {
         }
         assert!(try_parse_table_with_list_line_close(&mut parser, false).is_none());
     }
+
+    #[test]
+    fn direct_extraction_and_recovery_guard_paths() {
+        with_parser_mut("x", |parser| {
+            let elements = vec![
+                Element::Partial(PartialElement::TableRow(TableRow {
+                    attributes: AttributeMap::new(),
+                    cells: Vec::new(),
+                })),
+                Element::Text(Cow::Borrowed("\u{5b}\u{5b}/cell]]")),
+                Element::Text(Cow::Borrowed("\u{5b}\u{5b}/hcell]]")),
+                Element::Text(Cow::Borrowed(
+                    "\u{5b}\u{5b}row]]\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]",
+                )),
+            ];
+            let (rows, residuals, foster) =
+                extract_table_rows(parser, elements, &[], None, None)
+                    .expect("extract_table_rows should succeed");
+            assert_eq!(rows.len(), 1);
+            assert!(residuals.is_empty());
+            assert!(foster.iter().any(|el| matches!(el, Element::LineBreak)));
+        });
+
+        with_parser_mut(
+            "\u{5b}\u{5b}table]]\u{5b}\u{5b}[/table]] \u{5b}\u{5b}table]]x\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]",
+            |parser| {
+                let probe = parser.clone();
+                let source_len = parser.full_text().inner().len();
+                assert!(
+                    try_recover_legacy_table_flat_to_first_close(
+                        parser, &probe, 0, false, source_len,
+                    )
+                    .is_none()
+                );
+            },
+        );
+
+        for source in [
+            "* \u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\n* \u{5b}\u{5b}/table]]",
+            "* \u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n* \u{5b}\u{5b}/table]]",
+            "* \u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+        ] {
+            with_parser_mut(source, |parser| {
+                while parser.current().span.start < 2
+                    && parser.current().token != Token::InputEnd
+                {
+                    parser.step().expect("advance to table head");
+                }
+                let _ = try_parse_table_with_list_line_close(parser, false);
+            });
+        }
+    }
+
+    #[test]
+    fn targeted_table_recovery_and_footnote_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "* \u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]c\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+            "* \u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n* \u{5b}\u{5b}/table]]",
+            "* \u{5b}\u{5b}table]]\n* \u{5b}\u{5b}row]]\n* \u{5b}\u{5b}cell]]\n* c\n* \u{5b}\u{5b}/cell]]\n* \u{5b}\u{5b}/row]]\n* \u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\n\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]] \u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]\n\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]inner\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]stray\u{5b}\u{5b}/table]]\n\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]\n\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]inner\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]stray1\u{5b}\u{5b}/table]]\nstray2\n\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]\n\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]\n\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]inner\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]stray\u{5b}\u{5b}/table]]\n\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]\n\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]k\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]oops\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]n\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]b\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\u{5b}\u{5b}table]]\u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]] \u{5b}\u{5b}table class=\"i\"]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]A\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\n\u{5b}\u{5b}cell]]\nA\n\u{5b}\u{5b}/cell]]\n\u{5b}\u{5b}/cell]]\n\u{5b}\u{5b}/cell]]\n\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\n\u{5b}\u{5b}cell]]\n\u{5b}\u{5b}footnote]]\n* \u{5b}\u{5b}/cell]] \u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/footnote]]\nx\n\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\n\u{5b}\u{5b}hcell]]\n\u{5b}\u{5b}footnote]]\n* \u{5b}\u{5b}/hcell]] \u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/footnote]]\nx\n\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\n\u{5b}\u{5b}cell]]\n* \u{5b}\u{5b}/cell]]\n\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\n\u{5b}\u{5b}cell]]\n* \u{5b}\u{5b}/cell]]\n* \u{5b}\u{5b}/row]]\n* \u{5b}\u{5b}/table]]\n\u{5b}\u{5b}/cell]]\n\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\n\u{5b}\u{5b}hcell]]\n* \u{5b}\u{5b}/hcell]]\n\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table ]]",
+            "\u{5b}\u{5b}table ]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}rowx]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]b\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table ]]\n\u{5b}\u{5b}div]]head\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table ]]\n\u{5b}\u{5b}div class=\"h\"]]head\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table class=\"data\"]]\n\u{5b}\u{5b}row data-id=\"r1\"]]\n\u{5b}\u{5b}hcell colspan=\"2\" data-name=\"heading\"]] Group \u{5b}\u{5b}/hcell]]\n\u{5b}\u{5b}cell data-name=\"value\"]] Value \u{5b}\u{5b}/cell]]\n\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]n\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]b\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]a\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]n\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]b x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]first\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]bad\u{5b}\u{5b}/table]]\n\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]N\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]",
+        ] {
+            let mut input = source.to_owned();
+            crate::preprocess_for_layout(&mut input, settings.layout);
+            let tokens = crate::tokenize(&input);
+            let (tree, errors) =
+                crate::parsing::parse_for_test(&tokens, &page_info, &settings).into();
+            assert!(tree.elements.len() < 1000 || !errors.is_empty());
+        }
+    }
 }

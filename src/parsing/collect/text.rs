@@ -752,4 +752,25 @@ mod targeted_tests {
         assert_eq!(text, "alpha");
         assert_eq!(last.token, Token::InputEnd);
     }
+
+    #[test]
+    fn collect_text_resolved_fused_completes_different_bracket_close() {
+        let mut page_info = PageInfo::dummy();
+        page_info.tags = vec!["a".into()];
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "alpha\u{5b}\u{5b}iftags +a]]beta\u{5b}\u{5b}/iftags]]]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("identifier");
+        let (text, _last) = collect_text_resolved_fused(
+            &mut parser,
+            RULE_TEXT,
+            &[ParseCondition::current(Token::RightBlock)],
+            &[],
+            None,
+            true,
+        )
+        .expect("fused close");
+        assert_eq!(text, "alphabeta");
+    }
 }

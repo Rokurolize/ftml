@@ -1459,3 +1459,142 @@ mod targeted_gallery_tests {
         let _ = resolve_gallery_entry(&parser, source, 0, source.len(), &mut splices);
     }
 }
+
+#[cfg(test)]
+mod targeted_batch5_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn token<'a>(
+        kind: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken {
+            token: kind,
+            slice,
+            span,
+        }
+    }
+
+    #[test]
+    fn gallery_helper_batch5_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "x";
+        let tokenization =
+            crate::tokenize(source).with_tokens(vec![token(Token::Other, "x", 0..1)]);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert_eq!(seamed_head_end(&parser), None);
+
+        let source = "\u{5b}\u{5b}gallery]]\nabc";
+        let late =
+            crate::tokenize(source).with_tokens(vec![token(Token::Other, "abc", 13..14)]);
+        let mut parser = Parser::new(&late, &page_info, &settings);
+        let early =
+            crate::tokenize(source).with_tokens(vec![token(Token::InputEnd, "", 0..0)]);
+        let snapshot = Parser::new(&early, &page_info, &settings);
+        normalize_degraded_position(&mut parser, &snapshot, source, 11);
+        assert_eq!(parser.current().span.start, 13);
+
+        let mut parser = Parser::new(&late, &page_info, &settings);
+        let no_end =
+            crate::tokenize(source).with_tokens(vec![token(Token::Other, "x", 0..1)]);
+        let snapshot = Parser::new(&no_end, &page_info, &settings);
+        normalize_degraded_position(&mut parser, &snapshot, source, 11);
+        assert_eq!(parser.current().span.start, 13);
+
+        let source = "\u{5b}\u{5b}gallery]]\n: a.png";
+        let mut parser = Parser::new(&no_end, &page_info, &settings);
+        assert!(!consume_fused_gallery_entries(&mut parser, source, 11));
+
+        let source = "\u{5b}\u{5b}gallery]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 9 {
+            parser.step().unwrap();
+        }
+        parser.note_fused_name_residual(5);
+        let result = finish_gallery(&mut parser, 0, 11, Vec::new(), None, false, true)
+            .expect("gallery result");
+        assert!(matches!(
+            result.item,
+            Elements::Multiple(items) if items.len() == 2
+        ));
+
+        let modern = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization = crate::tokenize("\u{5b}\u{5b}gallery]]]");
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &modern).into();
+        let _ = tree;
+
+        let tagged = PageInfo {
+            tags: vec![Cow::Borrowed("tag")],
+            ..PageInfo::dummy()
+        };
+        let source = "\u{5b}\u{5b}gallery]]\u{5b}\u{5b}iftags +tag]]\u{5b}\u{5b}/iftags]]\n: a.png\n\u{5b}\u{5b}/gallery]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &tagged, &settings);
+        while parser.current().span.start < 9 {
+            parser.step().unwrap();
+        }
+        let result = finish_gallery(&mut parser, 0, 11, Vec::new(), None, false, true);
+        assert!(result.is_ok());
+
+        let source = ": \u{5b}\u{5b}iftags +tag]]\u{5b}\u{5b}/iftags]] ";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &tagged, &settings);
+        while parser.current().span.start < 2 {
+            parser.step().unwrap();
+        }
+        let mut splices = Vec::new();
+        assert!(
+            resolve_gallery_entry(&parser, source, 0, source.len(), &mut splices)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn gallery_finish_nonauthored_closer_and_early_eof_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source =
+            "\u{5b}\u{5b}gallery]]\n: a[!--x--].png\n\u{5b}\u{5b}/gallery[!--x--]]]";
+        let tokenization = crate::tokenize(source);
+        let tokens: Vec<_> = tokenization
+            .tokens()
+            .iter()
+            .cloned()
+            .map(|mut token| {
+                if token.span.start == 12 {
+                    token.token = Token::RuntimeText;
+                }
+                token
+            })
+            .collect();
+        let custom = tokenization.with_tokens(tokens);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        while parser.current().span.start < 11 {
+            parser.step().unwrap();
+        }
+        let _ = finish_gallery(&mut parser, 0, 11, Vec::new(), None, false, true);
+
+        let source = "\u{5b}\u{5b}gallery]]\n: a.png\n\u{5b}\u{5b}/gallery]]";
+        let base = crate::tokenize(source);
+        let mut tokens: Vec<_> = base
+            .tokens()
+            .iter()
+            .filter(|token| token.span.end <= 11)
+            .cloned()
+            .collect();
+        tokens.push(token(Token::InputEnd, "", 11..11));
+        let custom = base.with_tokens(tokens);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        while parser.current().span.start < 9 {
+            parser.step().unwrap();
+        }
+        let _ = finish_gallery(&mut parser, 0, 11, Vec::new(), None, false, true);
+    }
+}

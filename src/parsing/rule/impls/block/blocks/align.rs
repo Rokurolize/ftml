@@ -1452,3 +1452,41 @@ mod targeted_align_batch4_tests {
         assert!(salvaged.is_some());
     }
 }
+
+#[cfg(test)]
+mod targeted_align_batch5_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn align_literal_elements_without_trailing_newline() {
+        assert!(matches!(literal_elements("abc"), Elements::Multiple(_)));
+        assert!(matches!(literal_elements(""), Elements::Multiple(_)));
+    }
+
+    #[test]
+    fn align_heading_closer_loop_and_salvage_sources() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}=]]\n+\u{5b}\u{5b}/=]]\nafter",
+            "\u{5b}\u{5b}=]]\n+\u{5b}\u{5b}/=]]",
+            "\u{5b}\u{5b}=]]\n+\u{5b}\u{5b}/=]]\nline\n\u{5b}\u{5b}/=]]\nafter",
+            "\u{5b}\u{5b}=]]\n+\u{5b}\u{5b}/=]]\n+ h \u{5b}\u{5b}/=]]\nline\n\u{5b}\u{5b}/=]]\nafter",
+            "\u{5b}\u{5b}=]]\n+\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}div]]\nline\n\u{5b}\u{5b}/=]]\nafter",
+            "\u{5b}\u{5b}=]]\n+\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}div]]\nline\n+ h \u{5b}\u{5b}/=]]\nafter",
+            "\u{5b}\u{5b}=]]\n+ \u{5b}\u{5b}/=]]\nline\n\u{5b}\u{5b}/=]]\nafter",
+            "\u{5b}\u{5b}=]]\n+ \u{5b}\u{5b}/=]]\n+ h \u{5b}\u{5b}/=]]\nline\n\u{5b}\u{5b}/=]]\nafter",
+            "\u{5b}\u{5b}=]]\n+\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}div]]\nline",
+        ] {
+            let mut processed = source.to_owned();
+            crate::preprocess_for_layout(&mut processed, Layout::Wikidot);
+            let tokenization = crate::tokenize(&processed);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            assert!(!tree.elements.is_empty(), "{source:?}");
+        }
+    }
+}

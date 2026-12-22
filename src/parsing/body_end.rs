@@ -856,6 +856,67 @@ mod targeted_body_end_tests {
     }
 
     #[test]
+    fn body_end_row_table_list_closer_and_truncated_probes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("* \u{5b}\u{5b}/row]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.push_body_end_boundary(&["row"], false);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("step to row closer");
+        }
+        assert!(!parser.at_body_end_boundary());
+
+        let tokenization = crate::tokenize("\u{5b}\u{5b}/div]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.push_body_end_boundary(&["div"], false);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("step to div closer");
+        }
+        assert!(parser.at_body_end_boundary());
+
+        let base = crate::tokenize("\u{5b}\u{5b}/");
+        let tokenization = base.with_tokens(base.tokens()[..2].to_vec());
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("left block end");
+        parser.set_wikidot_row_absorb_div_close(true);
+        assert!(!parser.at_wikidot_row_absorb_div_close());
+
+        let base = crate::tokenize("\u{5b}\u{5b}/div");
+        let tokenization = base.with_tokens(base.tokens()[..3].to_vec());
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("left block end");
+        parser.set_wikidot_row_absorb_div_close(true);
+        assert!(!parser.at_wikidot_row_absorb_div_close());
+
+        let base = crate::tokenize("\n");
+        let tokenization = base.with_tokens(base.tokens()[..2].to_vec());
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("line break");
+        parser.set_wikidot_row_absorb_div_close(true);
+        assert!(parser.wikidot_row_absorb_stray_break_run().is_none());
+        assert!(!parser.wikidot_row_absorb_break_before_closer_line());
+
+        let base = crate::tokenize("\n\u{5b}\u{5b}/div]] ");
+        let mut tokens = base.tokens().to_vec();
+        tokens.pop();
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("line break");
+        parser.set_wikidot_row_absorb_div_close(true);
+        assert!(parser.wikidot_row_absorb_stray_break_run().is_none());
+
+        let base = crate::tokenize("\n\u{5b}\u{5b}/div]]\n");
+        let mut tokens = base.tokens().to_vec();
+        tokens.pop();
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("line break");
+        parser.set_wikidot_row_absorb_div_close(true);
+        assert!(!parser.wikidot_row_absorb_break_before_closer_line());
+    }
+
+    #[test]
     fn pair_accepts_close_name_rejects_unlisted_block_kinds() {
         let pair = WikidotBlockPair {
             kind: WikidotBlockKind::Table,

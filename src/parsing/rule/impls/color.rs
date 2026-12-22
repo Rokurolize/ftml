@@ -1342,4 +1342,58 @@ mod targeted_batch4_tests {
             Some("tail".to_owned())
         );
     }
+
+    #[test]
+    fn color_batch5_crossed_bold_leading_space_and_collector_terminators() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tok =
+            |token, slice, span| crate::parsing::ExtractedToken { token, slice, span };
+        let source = "x ##orange| **ORANGE##-PRIME:**";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            tok(Token::Other, "x", 0..1),
+            tok(Token::Whitespace, " ", 1..2),
+            tok(Token::Color, "##", 2..4),
+            tok(Token::Other, "orange", 4..10),
+            tok(Token::Pipe, "|", 10..11),
+            tok(Token::Whitespace, " ", 11..12),
+            tok(Token::Bold, "**", 12..14),
+            tok(Token::Other, "ORANGE", 14..20),
+            tok(Token::Color, "##", 20..22),
+            tok(Token::Other, "-PRIME:", 22..29),
+            tok(Token::Bold, "**", 29..31),
+            tok(Token::InputEnd, "", 31..31),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        parser.step().unwrap();
+        parser.step().unwrap();
+        let success = RULE_COLOR.try_consume(&mut parser).expect("color");
+        assert!(matches!(success.item, Elements::Multiple(_)));
+
+        let custom =
+            crate::tokenize("").with_tokens(vec![tok(Token::InputEnd, "", 0..0)]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let mut tail = None;
+        assert!(
+            collect_color_body_swallowed_url_close(&mut parser, RULE_COLOR, 0, &mut tail)
+                .is_err()
+        );
+
+        let source = "a##";
+        let custom = crate::tokenize(source).with_tokens(vec![
+            tok(Token::Other, "a", 0..1),
+            tok(Token::Color, "##", 1..3),
+            tok(Token::InputEnd, "", 3..3),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let mut tail = None;
+        let success = collect_color_body_swallowed_url_close(
+            &mut parser,
+            RULE_COLOR,
+            usize::MAX,
+            &mut tail,
+        )
+        .expect("collector");
+        assert_eq!(success.item.1.token, Token::Color);
+    }
 }

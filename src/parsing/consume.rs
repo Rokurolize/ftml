@@ -5555,6 +5555,490 @@ mod tests {
             .expect("interior chain ending at truncated break should not error");
         assert!(!chain.is_empty());
     }
+
+    fn parser_at_with_limit<'r, 't>(
+        tokenization: &'r crate::tokenizer::Tokenization<'t>,
+        page_info: &'r PageInfo<'static>,
+        settings: &'r WikitextSettings,
+        steps: usize,
+        limit: usize,
+    ) -> Parser<'r, 't> {
+        let mut parser = Parser::new_with_recursion_limit_and_user_info(
+            tokenization,
+            page_info,
+            settings,
+            limit,
+            &crate::render::SHARED_HANDLE,
+        );
+        for _ in 0..steps {
+            parser.step().expect("test token step should succeed");
+        }
+        parser
+    }
+
+    #[test]
+    fn render_interior_chain_covers_multiple_and_error_paths() {
+        let (tokens, page_info, mut settings) =
+            parser_for("https://example.com/test. next\n");
+        settings.layout = Layout::Wikidot;
+        let mut parser = parser_at(&tokens, &page_info, &settings, 1);
+        let mut errors = Vec::new();
+        let chain = consume_render_interior_chain(&mut parser, &mut errors)
+            .expect("multiple chain should not error");
+        assert!(chain.len() > 1);
+        assert!(errors.is_empty());
+
+        let (tokens, page_info, settings) = parser_for("word");
+        let mut parser = parser_at_with_limit(&tokens, &page_info, &settings, 1, 0);
+        let mut errors = Vec::new();
+        let chain = consume_render_interior_chain(&mut parser, &mut errors)
+            .expect("recursion error should be recorded");
+        assert!(chain.is_empty());
+        assert_eq!(errors.len(), 1);
+    }
+
+    #[test]
+    fn render_interior_close_step_error_and_structural_outer_div_close() {
+        let source = "* \u{5b}\u{5b}div]]\nx\n\u{5b}\u{5b}/div]]   \n";
+        let base = crate::tokenize(source);
+        let closer = base
+            .tokens()
+            .iter()
+            .rposition(|token| token.token == Token::LeftBlockEnd)
+            .expect("closer token");
+        let whitespace = closer + 3;
+        let tokens = base.tokens()[..=whitespace].to_vec();
+        let tokenization = base.with_tokens(tokens);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start != source.rfind("\u{5b}\u{5b}/div]]").unwrap() {
+            parser.step().expect("step to render interior closer");
+        }
+        assert!(
+            try_consume_wikidot_render_interior_close(&mut parser)
+                .expect("render interior close should not error")
+                .is_some()
+        );
+
+        for source in [
+            "\u{5b}\u{5b}div]]\n* \u{5b}\u{5b}collapsible]]\n\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/collapsible]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}div]]\n* \u{5b}\u{5b}collapsible]]\n\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}div]]x\u{5b}\u{5b}/div]]\n\u{5b}\u{5b}/collapsible]]y\n\u{5b}\u{5b}/div]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            let closer = source
+                .rfind("\u{5b}\u{5b}/collapsible]]")
+                .expect("collapsible closer");
+            while parser.current().span.start != closer {
+                parser.step().expect("step to collapsible closer");
+            }
+            let mut deferred = None;
+            let result = try_consume_structural_close(&mut parser, &mut deferred)
+                .expect("structural close should not error")
+                .expect("outer div collapsible close should consume");
+            assert_eq!(result, Elements::None);
+        }
+    }
+
+    #[test]
+    fn structural_close_fused_residual_and_adjacent_anchor_guards() {
+        let source =
+            "\u{5b}\u{5b}/span\u{5b}\u{5b}iftags +missing]]\u{5b}\u{5b}/iftags]]\n]]";
+        let tokenization = crate::tokenize(source);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = parser_at(&tokenization, &page_info, &settings, 1);
+        assert!(
+            parser
+                .clone()
+                .get_wikidot_end_block_with_residual()
+                .is_err()
+        );
+        let mut probe = parser.clone();
+        probe.get_end_block().expect("seamed block end");
+        let end = probe.current().span.start;
+        parser.note_fused_name_residual(end);
+        let mut deferred = None;
+        let result = try_consume_structural_close(&mut parser, &mut deferred)
+            .expect("seamed close should not error");
+        assert!(result.is_some());
+        assert!(parser.fused_name_residual().is_none());
+
+        let base = crate::tokenize("\u{5b}\u{5b}/ ");
+        let tokens = vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::LeftBlockEnd,
+                slice: "\u{5b}\u{5b}/",
+                span: 0..3,
+            },
+            ExtractedToken {
+                token: Token::Whitespace,
+                slice: " ",
+                span: 3..4,
+            },
+        ];
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = parser_at(&tokenization, &page_info, &settings, 1);
+        assert!(
+            try_consume_wikidot_adjacent_unmatched_closes_as_link(&mut parser)
+                .expect("truncated spaced close should not error")
+                .is_none()
+        );
+
+        let (tokens, page_info, mut settings) =
+            parser_for("\u{5b}\u{5b}/span]] \u{5b}\u{5b}# a b");
+        settings.layout = Layout::Wikidot;
+        let mut parser = parser_at(&tokens, &page_info, &settings, 1);
+        assert!(
+            try_consume_wikidot_adjacent_unmatched_closes_as_link(&mut parser)
+                .expect("invalid anchor bridge should not error")
+                .is_none()
+        );
+
+        let (tokens, page_info, mut settings) =
+            parser_for("\u{5b}\u{5b}/div]] \u{5b}\u{5b}div class=\"x\"]]b");
+        settings.layout = Layout::Wikidot;
+        let mut parser = parser_at(&tokens, &page_info, &settings, 1);
+        let elements = try_consume_wikidot_adjacent_unmatched_closes_as_link(&mut parser)
+            .expect("adjacent div head should not error")
+            .expect("adjacent div head should form link");
+        assert!(matches!(elements, Elements::Multiple(_)));
+    }
+
+    #[test]
+    fn structural_close_scored_div_align_residual_returns_literal() {
+        let source = "> \u{5b}\u{5b}=]]\n> x\n\n> \u{5b}\u{5b}/=]]]";
+        let tokenization = crate::tokenize(source);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let closer = source.rfind("\u{5b}\u{5b}/=]]]").expect("align closer");
+        while parser.current().span.start != closer {
+            parser.step().expect("step to align closer");
+        }
+        parser.push_body_end_boundary(&["div"], false);
+        parser.enter_wikidot_scored_div_direct_body(0, 0);
+        let mut deferred = None;
+        let elements = try_consume_structural_close(&mut parser, &mut deferred)
+            .expect("align residual close should not error")
+            .expect("align residual close should return literal");
+        assert!(matches!(
+            elements,
+            Elements::Single(Element::Text(text)) if text.as_ref() == "\u{5b}\u{5b}/=]]]"
+        ));
+    }
+
+    #[test]
+    fn iftags_end_consumption_and_silent_li_close_branches() {
+        let (tokens, page_info, mut settings) = parser_for("x");
+        settings.layout = Layout::Wikidot;
+        let mut parser = parser_at_with_limit(&tokens, &page_info, &settings, 1, 0);
+        let error = consume_past_iftags_end(&mut parser, false)
+            .expect_err("recursion failure should propagate");
+        assert_eq!(error.kind(), ParseErrorKind::RecursionDepthExceeded);
+
+        let (tokens, page_info, mut settings) =
+            parser_for("x\n\u{5b}\u{5b}iftags +missing]]body\u{5b}\u{5b}/iftags]]\ntail");
+        settings.layout = Layout::Wikidot;
+        let mut parser = parser_at(&tokens, &page_info, &settings, 3);
+        let success = consume_past_iftags_end(&mut parser, true)
+            .expect("hidden iftags consumption should succeed");
+        assert!(success.paragraph_split.is_some());
+
+        let source = "\u{5b}\u{5b}/li]]\n\n\n";
+        let base = crate::tokenize(source);
+        let tokens = vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::LeftBlockEnd,
+                slice: "\u{5b}\u{5b}/",
+                span: 0..3,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "li",
+                span: 3..5,
+            },
+            ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 5..7,
+            },
+            ExtractedToken {
+                token: Token::LineBreak,
+                slice: "\n",
+                span: 7..8,
+            },
+            ExtractedToken {
+                token: Token::ParagraphBreak,
+                slice: "\n\n",
+                span: 8..10,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 10..10,
+            },
+        ];
+        let tokenization = base.with_tokens(tokens);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("left block end");
+        parser.push_wikidot_li_collect(None);
+        parser.set_wikidot_li_stream(
+            vec![crate::parsing::parser::WikidotLiHead { pos: 0, depth: 1 }],
+            vec![crate::parsing::parser::WikidotLiClose {
+                pos: 0,
+                depth: 2,
+                paired: Some(0),
+                prev_paired: None,
+            }],
+        );
+        parser.shared.store.memos.borrow_mut().wikidot_li_cross_scan =
+            Some(crate::parsing::parser::block_pairs::WikidotLiCrossScan {
+                tail_li_close: Some(0),
+                ..Default::default()
+            });
+        let result = try_consume_wikidot_li_listbody_silent_close(&mut parser)
+            .expect("silent close should return")
+            .expect("silent close should consume");
+        assert_eq!(result.item, Elements::None);
+        assert_eq!(parser.current().token, Token::InputEnd);
+    }
+
+    #[test]
+    fn discarded_row_closer_tail_and_row_absorb_whitespace_branch() {
+        let (tokens, page_info, mut settings) =
+            parser_for("* item\n\u{5b}\u{5b}/li]] tail");
+        settings.layout = Layout::Wikidot;
+        let mut parser = parser_at(&tokens, &page_info, &settings, 5);
+        let position = parser.current().span.start;
+        parser.push_wikidot_discarded_row_closer(position);
+        let result = try_consume_discarded_row_closer(&mut parser)
+            .expect("discarded row closer should not error")
+            .expect("discarded row closer should consume");
+        assert!(matches!(result.item, Elements::Multiple(_)));
+
+        let (tokens, page_info, mut settings) = parser_for("* item\n\u{5b}\u{5b}/li]]\n");
+        settings.layout = Layout::Wikidot;
+        let mut parser = parser_at(&tokens, &page_info, &settings, 1);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().expect("step to li closer");
+        }
+        let position = parser.current().span.start;
+        parser.push_wikidot_discarded_row_closer(position);
+        let result = try_consume_discarded_row_closer(&mut parser)
+            .expect("empty discarded row tail should not error")
+            .expect("empty discarded row tail should consume");
+        assert_eq!(result.item, Elements::None);
+
+        let (tokens, page_info, mut settings) = parser_for("\u{5b}\u{5b}/div]]   \nnext");
+        settings.layout = Layout::Wikidot;
+        let mut parser = parser_at(&tokens, &page_info, &settings, 1);
+        parser.set_wikidot_row_absorb_div_close(true);
+        assert!(
+            try_consume_wikidot_row_absorb_div_close(&mut parser)
+                .expect("row absorb should not error")
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn comma_run_subscript_valid_close_and_errors_cover_remaining_branches() {
+        let (tokens, page_info, mut settings) = parser_for(",,,x ,,,");
+        settings.layout = Layout::Wikidot;
+        let mut parser = parser_at(&tokens, &page_info, &settings, 1);
+        let result = try_consume_comma_run_subscript(&mut parser)
+            .expect("comma run should not error");
+        assert!(result.item.is_some());
+
+        let (tokens, page_info, mut settings) = parser_for(",,x\x0c,,,");
+        settings.layout = Layout::Wikidot;
+        let mut parser = parser_at(&tokens, &page_info, &settings, 1);
+        let result = try_consume_comma_run_subscript(&mut parser)
+            .expect("bare comma close should not error");
+        assert!(result.item.is_none(), "{:?}", result.item);
+
+        let (tokens, page_info, mut settings) = parser_for(",,,x ,,,");
+        settings.layout = Layout::Wikidot;
+        let mut parser = parser_at_with_limit(&tokens, &page_info, &settings, 1, 0);
+        let result = try_consume_comma_run_subscript(&mut parser)
+            .expect("comma body recursion error should fall back");
+        assert!(result.item.is_none());
+    }
+
+    #[test]
+    fn comma_run_consumes_multiple_item_and_space_guard_false() {
+        let (tokens, page_info, mut settings) = parser_for(",,,x @@a,,,b@@ ");
+        settings.layout = Layout::Wikidot;
+        let mut parser = parser_at(&tokens, &page_info, &settings, 1);
+        let result = try_consume_comma_run_subscript(&mut parser)
+            .expect("comma run with raw multiple should not error");
+        assert!(result.item.is_none());
+    }
+
+    #[test]
+    fn fused_span_close_and_bibliography_split_closer_guards() {
+        let source = "\u{5b}\u{5b}/span]]x";
+        let base = crate::tokenize(source);
+        let tokens = vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::LeftBlockEnd,
+                slice: "\u{5b}\u{5b}/",
+                span: 0..3,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "span",
+                span: 3..7,
+            },
+            ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 7..9,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "x",
+                span: 0..1,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 10..10,
+            },
+        ];
+        let tokenization = base.with_tokens(tokens);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("left block end");
+        parser.enter_wikidot_span_body(false);
+        assert!(
+            try_consume_wikidot_fused_span_close_then_table_column(&mut parser)
+                .expect("fused span guard should not error")
+                .is_none()
+        );
+
+        let source = "\u{5b}\u{5b}/bibliography]]";
+        let base = crate::tokenize(source);
+        let tokens = vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::LeftBlockEnd,
+                slice: "\u{5b}\u{5b}/",
+                span: 0..3,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "bibliography",
+                span: 3..15,
+            },
+        ];
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("left block end");
+        parser.set_bibliography_split_tail(true);
+        assert!(try_consume_bibliography_split_closer(&mut parser).is_none());
+    }
+
+    #[test]
+    fn crossed_ol_tail_remainder_zero_progress_and_error_paths() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for (source, steps, fused) in [
+            ("\u{5b}\u{5b}li]]", 1, true),
+            ("\u{5b}\u{5b}/div]]", 1, true),
+            ("\u{5b}\u{5b}/div]]x", 1, false),
+            ("\u{5b}\u{5b}/li]]", 1, true),
+            ("x", 1, true),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            for _ in 0..steps {
+                parser.step().expect("step to target token");
+            }
+            let position = if fused {
+                parser.current().span.start
+            } else {
+                source.rfind('x').expect("x token")
+            };
+            parser.note_fused_name_residual(position);
+            let result = wikidot_crossed_ol_tail_remainder(&mut parser)
+                .expect("remainder should complete");
+            assert!(!result.0.is_empty() || source == "\u{5b}\u{5b}/div]]x");
+        }
+
+        let tokenization = crate::tokenize("\u{5b}\u{5b}/ol]]x");
+        let mut parser = parser_at_with_limit(&tokenization, &page_info, &settings, 1, 0);
+        parser.shared.store.memos.borrow_mut().wikidot_li_cross_scan =
+            Some(crate::parsing::parser::block_pairs::WikidotLiCrossScan {
+                redundant: std::iter::once(0).collect(),
+                tail_ol_close: Some(0),
+                ..Default::default()
+            });
+        let result = try_consume_wikidot_li_cross_redundant_close(&mut parser)
+            .expect("redundant close should return")
+            .expect_err("remainder error should propagate");
+        assert_eq!(result.kind(), ParseErrorKind::RecursionDepthExceeded);
+    }
+
+    #[test]
+    fn comma_run_zero_progress_and_step_error_tail_paths() {
+        let (tokens, page_info, mut settings) = parser_for(",,,x ,,,");
+        settings.layout = Layout::Wikidot;
+        let mut parser = parser_at(&tokens, &page_info, &settings, 1);
+        parser.note_fused_name_residual(0);
+        let result = try_consume_comma_run_subscript(&mut parser)
+            .expect("zero progress comma body should fall back");
+        assert!(result.item.is_none());
+
+        let source = ",,,x,,,";
+        let base = crate::tokenize(source);
+        let mut tokens = base.tokens().to_vec();
+        tokens.pop();
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("comma run");
+        let result = try_consume_comma_run_subscript(&mut parser)
+            .expect("truncated comma close should fall back");
+        assert!(result.item.is_none());
+
+        let source = ",,,x,,,,,y,,,";
+        let base = crate::tokenize(source);
+        let mut tokens = base.tokens().to_vec();
+        tokens.pop();
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("comma run");
+        let result = try_consume_comma_run_subscript(&mut parser)
+            .expect("reopened comma run should complete");
+        assert!(result.item.is_some());
+    }
 }
 
 #[cfg(all(test, feature = "html"))]

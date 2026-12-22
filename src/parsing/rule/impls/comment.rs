@@ -896,4 +896,20 @@ mod targeted_comment_batch4_more_tests {
             let _ = match_wikidot_iftags_in_comment(&parser);
         }
     }
+
+    #[test]
+    fn comment_batch5_swallow_head_without_newline() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[!--c--]\u{5b}\u{5b}=]]x";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            assert_ne!(parser.current().token, Token::InputEnd);
+            parser.step().expect("left block");
+        }
+        let close_end = parser.current().span.start;
+        swallow_comment_followed_block_head(&mut parser, close_end);
+        assert_eq!(parser.current().token, Token::LeftBlock);
+    }
 }

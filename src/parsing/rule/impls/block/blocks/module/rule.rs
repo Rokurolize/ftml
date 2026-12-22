@@ -968,3 +968,31 @@ mod targeted_batch4_tests {
         assert!(!wikidot_module_extra_closer_ahead(&parser));
     }
 }
+
+#[cfg(test)]
+mod targeted_batch5_tests {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn module_same_line_close_and_nested_unknown_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}module Rate x=\"1\"]]\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module Foo x=\"1\"]]\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module Foo]]\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module Foo]]\n\u{5b}\u{5b}module Bar]]\n\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module Foo]]\n\u{5b}\u{5b}module Bar]]\n\n\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module Foo]]\n\u{5b}\u{5b}module Bar]]\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module Foo]]\n\u{5b}\u{5b}module Bar]]\n\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module]]",
+            "\u{5b}\u{5b}module Foo]]\n\u{5b}\u{5b}module Bar]]\n\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = (tree, errors);
+        }
+    }
+}

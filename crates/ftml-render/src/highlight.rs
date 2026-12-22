@@ -1325,4 +1325,11 @@ mod matcher_tests {
             vec![("zero", 0, 1)],
         );
     }
+
+    #[test]
+    fn html_tag_fallback_scans_to_end() {
+        assert!(find_html_tagname("x", 0).is_none());
+        assert!(find_html_tagname("xy", 0).is_none());
+        assert!(html_tag_re().is_match(b"x"));
+    }
 }

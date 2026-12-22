@@ -2235,4 +2235,52 @@ mod targeted_lookahead_tests {
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         wikidot_skip_scored_anchor_blank_leading_ws(&mut parser, 2);
     }
+    #[test]
+    fn lookahead_covers_nested_split_blank_tail_nested_opener_and_module_guard() {
+        let source = "\u{5b}\u{5b}a]]\u{5b}\u{5b}a]]x\u{5b}\u{5b}/a]]\n\ny\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]";
+        let first_end = "\u{5b}\u{5b}a]]".len();
+        assert!(
+            wikidot_classify_scored_anchor_nested_unscored_split(source, 0, 0, first_end)
+                .is_none()
+        );
+
+        let nested = "x\u{5b}\u{5b}a]] \u{5b}\u{5b}a]] \u{5b}\u{5b}a]]\u{5b}\u{5b}/a]]\u{5b}\u{5b}a]]\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]";
+        let outer_prefix = "x\u{5b}\u{5b}a]] ";
+        let inner = outer_prefix.len();
+        assert!(!wikidot_nested_anchor_stays_literal(nested, inner));
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (source, expect_ranges) in [
+            (
+                "\u{5b}\u{5b}module x]]\n \n\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}a href=\"#x\"]]x\u{5b}\u{5b}/a]]",
+                false,
+            ),
+            (
+                "\u{5b}\u{5b}module x]]\nbody\n\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}a href=\"#x\"]]x\u{5b}\u{5b}/a]]",
+                true,
+            ),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let parser = Parser::new(&tokenization, &page_info, &settings);
+            let (_, ranges) = wikidot_accurate_anchor_shielded(&parser)
+                .expect("module source shielded");
+            assert_eq!(!ranges.is_empty(), expect_ranges, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn skip_blank_ws_covers_whitespace_without_closer_and_absent_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in ["\n\n x", "\n\n x\n\u{5b}\u{5b}/a]]"] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < 2 {
+                parser.step().expect("advance to whitespace");
+            }
+            wikidot_skip_scored_anchor_blank_leading_ws(&mut parser, 2);
+            assert!(parser.current().span.start >= 2);
+        }
+    }
 }

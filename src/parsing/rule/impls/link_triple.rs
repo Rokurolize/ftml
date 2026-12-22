@@ -1756,4 +1756,20 @@ mod targeted_batch4_tests {
             let _ = collect_wikidot_separate_label(&mut parser, 0);
         }
     }
+
+    #[test]
+    fn separate_label_fused_iftags_closer_with_only_brackets_left() {
+        let mut page_info = PageInfo::dummy();
+        page_info.tags = vec![cow!("x")];
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "label\u{5b}\u{5b}iftags +x]]body\u{5b}\u{5b}/iftags]]]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        let label = collect_wikidot_separate_label(&mut parser, 0)
+            .expect("fused closer with trailing bracket parses");
+        assert!(
+            matches!(label, WikidotLabelCandidate::Label(ref text) if text == "labelbody")
+        );
+    }
 }

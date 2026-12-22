@@ -904,4 +904,53 @@ mod targeted_anchor_mod_tests {
             );
         }
     }
+
+    #[test]
+    fn anchor_legacy_head_path_covers_body_separators_fused_and_scored() {
+        let info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (source, opener_start, flag_score) in [
+            ("x\u{5b}\u{5b}anchor]] text \u{5b}\u{5b}/a]]y", 1, false),
+            ("\u{5b}\u{5b}anchor]] text \u{5b}\u{5b}/a]]y", 0, false),
+            ("x\u{5b}\u{5b}anchor]] text\u{5b}\u{5b}/a]]y", 1, false),
+            ("x\u{5b}\u{5b}anchor]]text \u{5b}\u{5b}/a]]y", 1, false),
+            ("x\u{5b}\u{5b}anchor]] text \u{5b}\u{5b}/a]]]y", 1, false),
+            ("\u{5b}\u{5b}anchor]]body\u{5b}\u{5b}/a]]]", 0, false),
+            ("\u{5b}\u{5b}anchor_]]\ntext\n\u{5b}\u{5b}/a]]", 0, true),
+            ("x\u{5b}\u{5b}anchor_]] text \u{5b}\u{5b}/a]]y", 1, true),
+            ("x\u{5b}\u{5b}anchor_]]text \u{5b}\u{5b}/a]]\nnext", 1, true),
+            ("\u{5b}\u{5b}anchor]]text \u{5b}\u{5b}/a]]\nnext", 0, false),
+            ("x\u{5b}\u{5b}anchor]]text \u{5b}\u{5b}/a]]\nnext", 1, false),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &info, &legacy);
+            while parser.current().span.start <= opener_start
+                || parser.current().token == Token::LeftBlock
+                || parser.current().token == Token::Identifier
+            {
+                parser.step().expect("advance to right block");
+            }
+            parser.set_block(&BLOCK_ANCHOR);
+            let result =
+                parse_fn(&mut parser, "anchor", opener_start, false, flag_score, true);
+            assert!(result.is_ok(), "{result:?} for {source:?}");
+        }
+    }
+
+    #[test]
+    fn anchor_suppressed_sibling_score_covers_plain_and_list_followers() {
+        let info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}a]]x\u{5b}\u{5b}/a]]\u{5b}\u{5b}a_ href=\"#x\"]]y\u{5b}\u{5b}/a]]\nnext",
+            "* \u{5b}\u{5b}a]]x\u{5b}\u{5b}/a]] \u{5b}\u{5b}a_ href=\"#x\"]]y\u{5b}\u{5b}/a]]\n* next",
+            "* \u{5b}\u{5b}a]]x\u{5b}\u{5b}/a]] \u{5b}\u{5b}a_ href=\"#x\"]]y\u{5b}\u{5b}/a]]\n# next",
+            "* \u{5b}\u{5b}a]]x\u{5b}\u{5b}/a]] \u{5b}\u{5b}a_ href=\"#x\"]]y\u{5b}\u{5b}/a]]\n\n* next",
+            "* \u{5b}\u{5b}a]]x\u{5b}\u{5b}/a]] \u{5b}\u{5b}a_ href=\"#x\"]]y\u{5b}\u{5b}/a]]\nplain",
+            "* \u{5b}\u{5b}a]]x\u{5b}\u{5b}/a]] \u{5b}\u{5b}a_ href=\"#x\"]]y\u{5b}\u{5b}/a]]\n\n\n* next",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (_tree, _errors) = crate::parse(&tokenization, &info, &legacy).into();
+        }
+    }
 }

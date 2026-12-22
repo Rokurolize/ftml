@@ -623,13 +623,30 @@ mod targeted_batch4_tests {
             );
         }
         for source in [
-            "[[iftags +x]]body[[/iftags]]]]",
-            "[[iftags +x]]body[[/iftags]]]",
-            "pre[[iftags +x]]body[[/iftags]]]]",
+            "\u{5b}\u{5b}iftags +x]]body\u{5b}\u{5b}/iftags]]]]",
+            "\u{5b}\u{5b}iftags +x]]body\u{5b}\u{5b}/iftags]]]",
+            "pre\u{5b}\u{5b}iftags +x]]body\u{5b}\u{5b}/iftags]]]]",
         ] {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
             let _ = collect_wikidot_anchor_label(&mut parser);
         }
+    }
+
+    #[test]
+    fn anchor_name_and_label_skip_excluded_iftags_with_plain_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "pre\u{5b}\u{5b}iftags +x]]body\u{5b}\u{5b}/iftags]]post Label";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let (name, _) = collect_wikidot_anchor_name(&mut parser).expect("name parses");
+        assert_eq!(name, "prepost");
+
+        let source = "\u{5b}\u{5b}iftags +x]]body\u{5b}\u{5b}/iftags]] tail]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let label = collect_wikidot_anchor_label(&mut parser).expect("label parses");
+        assert_eq!(label.text, " tail");
     }
 }

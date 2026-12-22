@@ -3083,4 +3083,96 @@ mod tests {
         stamp_wikidot_deflist_tail_blank(&mut element);
         assert!(matches!(element, Element::LineBreak));
     }
+
+    #[test]
+    fn never_close_tail_align_and_loose_item_edges() {
+        let source = "\n\n\u{5b}\u{5b}ul\u{5d}\u{5d}\u{5b}\u{5b}/ul\u{5d}\u{5d}\u{5b}\u{5b}/=\u{5d}\u{5d}";
+        let mut parser = leaked_parser(source);
+        parser.push_body_end_boundary(&["="], true);
+        parser.step().unwrap();
+        let mut elements = vec![Element::Partial(PartialElement::ListItem(
+            ListItem::Elements {
+                elements: vec![Element::Text(Cow::Borrowed("item"))],
+                attributes: AttributeMap::new(),
+            },
+        ))];
+        let mut errors = Vec::new();
+        let mut outcome = NeverCloseTailOutcome {
+            unclosed: false,
+            swallowed_break: false,
+            had_tail: false,
+            had_post_close_tail: false,
+            absorbed_scored: false,
+            close_upper_in_cell_blank: false,
+            list_end: 0,
+            fused_close: false,
+            closer_line_marker: None,
+        };
+        let result = apply_wikidot_never_close_tail(
+            &mut parser,
+            &BLOCK_UL,
+            0,
+            false,
+            false,
+            false,
+            false,
+            &mut outcome,
+            &mut elements,
+            &mut errors,
+        );
+        assert!(result.is_ok());
+        assert!(matches!(
+            &elements[0],
+            Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                elements,
+                ..
+            })) if elements.iter().any(|el| matches!(el, Element::LineBreak))
+        ));
+
+        let source = "\u{5b}\u{5b}ul\u{5d}\u{5d}\u{5b}\u{5b}/ul\u{5d}\u{5d} \n\n\u{5b}\u{5b}ul\u{5d}\u{5d}x\u{5b}\u{5b}/ul\u{5d}\u{5d}";
+        let after_close = "\u{5b}\u{5b}ul\u{5d}\u{5d}\u{5b}\u{5b}/ul\u{5d}\u{5d}".len();
+        let mut parser = leaked_parser(source);
+        while parser.current().span.start < after_close
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        let mut elements = vec![
+            Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                elements: vec![Element::Text(Cow::Borrowed("item"))],
+                attributes: AttributeMap::new(),
+            })),
+            Element::Text(Cow::Borrowed("loose")),
+        ];
+        let mut errors = Vec::new();
+        let mut outcome = NeverCloseTailOutcome {
+            unclosed: false,
+            swallowed_break: false,
+            had_tail: false,
+            had_post_close_tail: false,
+            absorbed_scored: false,
+            close_upper_in_cell_blank: false,
+            list_end: after_close,
+            fused_close: false,
+            closer_line_marker: None,
+        };
+        let result = apply_wikidot_never_close_tail(
+            &mut parser,
+            &BLOCK_UL,
+            0,
+            false,
+            false,
+            false,
+            false,
+            &mut outcome,
+            &mut elements,
+            &mut errors,
+        );
+        assert!(result.is_ok());
+        let loose = elements
+            .iter()
+            .position(|el| matches!(el, Element::Text(t) if &**t == "loose"))
+            .unwrap();
+        assert!(matches!(elements[loose + 1], Element::LineBreak));
+    }
 }

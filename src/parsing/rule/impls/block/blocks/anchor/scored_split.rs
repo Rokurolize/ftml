@@ -2788,6 +2788,36 @@ mod targeted_scored_split_tests {
     use crate::parsing::Parser;
     use crate::settings::{WikitextMode, WikitextSettings};
 
+    fn advance_to(parser: &mut Parser<'_, '_>, position: usize) {
+        while parser.current().token != Token::InputEnd
+            && parser.current().span.start < position
+        {
+            parser.step().expect("advance parser");
+        }
+    }
+
+    type AnchorTags = (Vec<(usize, usize, bool)>, Vec<(usize, usize)>);
+
+    fn anchor_tags(source: &str) -> AnchorTags {
+        let mut openers = Vec::new();
+        let mut closers = Vec::new();
+        let mut pos = 0usize;
+        while pos < source.len() {
+            if let Some(end) = wikidot_anchor_opener_end(source, pos) {
+                openers.push((pos, end, source.as_bytes().get(pos + 3) == Some(&b'_')));
+                pos = end;
+                continue;
+            }
+            if let Some(end) = wikidot_anchor_closer_end(source, pos) {
+                closers.push((pos, end));
+                pos = end;
+                continue;
+            }
+            pos += 1;
+        }
+        (openers, closers)
+    }
+
     #[test]
     fn native_list_scored_split_classifier_covers_lead_and_gap_edges() {
         let source = "\n* item[[a_ href=\"#x\"]]x[[/a]][[/a]]";
@@ -3007,5 +3037,402 @@ mod targeted_scored_split_tests {
             let _ =
                 wikidot_classify_scored_anchor_nested_deflist_sibling_split(source, 0);
         }
+    }
+    #[test]
+    fn native_list_scored_split_parse_covers_hoisted_trim_and_inner_gaps() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}a]]\n* \u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a_ href=\"#y\"]]x \u{5b}\u{5b}/a]]y\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a]]\n* \u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a_ href=\"#y\"]]**x**\u{5b}\u{5b}/a]]y\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/a]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let body_start = source.find("]]").expect("outer head") + 2;
+            let (openers, closers) =
+                wikidot_classify_unscored_anchor_native_list_scored_split(
+                    source, 0, body_start,
+                )
+                .expect("native list split");
+            let mut parser = Parser::new(&tokenization, &info, &settings);
+            advance_to(&mut parser, body_start);
+            parser.set_block(&BLOCK_ANCHOR);
+            let result = parse_wikidot_unscored_anchor_native_list_scored_split(
+                &mut parser,
+                AttributeMap::new(),
+                None,
+                &openers,
+                &closers,
+            );
+            assert!(result.is_ok(), "{result:?} for {source:?}");
+        }
+    }
+
+    #[test]
+    fn nested_unscored_split_parse_covers_outer_trim_seg_trim_and_tail_blocks() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (source, has_tail, trailing_blank, outers, closers_count) in [
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]A  \u{5b}\u{5b}a]]x\u{5b}\u{5b}/a]] tail\n\u{5b}\u{5b}/a]]",
+                false,
+                false,
+                1,
+                2,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a_ href=\"#y\"]] \nbody\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]",
+                false,
+                false,
+                1,
+                2,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a]]x  \u{5b}\u{5b}a]]y\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/a]]  tail\u{5b}\u{5b}/a]]",
+                true,
+                false,
+                2,
+                3,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a]]x  \u{5b}\u{5b}a]]y\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}/a]]**tail**\u{5b}\u{5b}/a]]",
+                true,
+                false,
+                2,
+                3,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a]]x\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}code]]x\u{5b}\u{5b}/code]]\u{5b}\u{5b}/a]]",
+                true,
+                false,
+                1,
+                2,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a]]x\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}code]]x\u{5b}\u{5b}/code]]\u{5b}\u{5b}/a]]\n+ heading",
+                true,
+                false,
+                1,
+                2,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a]]x\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}html]]<b>x</b>\u{5b}\u{5b}/html]]\u{5b}\u{5b}/a]]",
+                true,
+                false,
+                1,
+                2,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a]]x\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}html]]<b>x</b>\u{5b}\u{5b}/html]]\u{5b}\u{5b}/a]]\n+ heading",
+                true,
+                false,
+                1,
+                2,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a]]x\u{5b}\u{5b}/a]]\n----\ninline\n----\ntail\u{5b}\u{5b}/a]]",
+                true,
+                false,
+                1,
+                2,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a]]x\u{5b}\u{5b}/a]]\n\n\u{5b}\u{5b}/a]]",
+                false,
+                true,
+                1,
+                2,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a]]x\u{5b}\u{5b}/a]]\n\n\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}a_ href=\"#y\"]] \nnext\u{5b}\u{5b}/a]]",
+                false,
+                true,
+                1,
+                2,
+            ),
+        ] {
+            let (tag_openers, tag_closers) = anchor_tags(source);
+            let openers = &tag_openers[1..1 + outers];
+            let closers = &tag_closers[..closers_count];
+            let body_start = tag_openers[0].1;
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &info, &settings);
+            advance_to(&mut parser, body_start);
+            parser.set_block(&BLOCK_ANCHOR);
+            let result = parse_wikidot_scored_anchor_nested_unscored_split(
+                &mut parser,
+                AttributeMap::new(),
+                None,
+                openers,
+                closers,
+                has_tail,
+                trailing_blank,
+            );
+            assert!(result.is_ok(), "{result:?} for {source:?}");
+        }
+    }
+
+    #[test]
+    fn nested_scored_split_parse_covers_outer_paragraph_trim_hoist_and_blocks() {
+        let info = PageInfo::dummy();
+        let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let cases = [
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]A  \u{5b}\u{5b}a_ href=\"#y\"]]z\u{5b}\u{5b}/a]] tail\u{5b}\u{5b}/a]]",
+                false,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a_ href=\"#y\"]] \nbody\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]",
+                false,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a_ href=\"#y\"]]x\n\u{5b}\u{5b}a]]z\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]",
+                false,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a_ href=\"#y\"]]x  \u{5b}\u{5b}a_ href=\"#z\"]]z\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]",
+                false,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a_ href=\"#y\"]]z\u{5b}\u{5b}/a]]\n----\nmore\u{5b}\u{5b}/a]]",
+                false,
+            ),
+        ];
+        for (source, tail_block) in cases {
+            let (tag_openers, closers) = anchor_tags(source);
+            let openers = &tag_openers[1..];
+            let body_start = tag_openers[0].1;
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &info, &legacy);
+            advance_to(&mut parser, body_start);
+            parser.set_block(&BLOCK_ANCHOR);
+            let result = parse_wikidot_scored_anchor_nested_scored_split(
+                &mut parser,
+                AttributeMap::new(),
+                None,
+                openers,
+                &closers,
+                tail_block,
+            );
+            assert!(result.is_ok(), "{result:?} for {source:?}");
+        }
+
+        let modern = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let source = "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}p]]y\u{5b}\u{5b}/p]]\u{5b}\u{5b}a_ href=\"#y\"]]z\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]";
+        let (tag_openers, closers) = anchor_tags(source);
+        let openers = &tag_openers[1..];
+        let body_start = tag_openers[0].1;
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &modern);
+        advance_to(&mut parser, body_start);
+        parser.set_block(&BLOCK_ANCHOR);
+        let result = parse_wikidot_scored_anchor_nested_scored_split(
+            &mut parser,
+            AttributeMap::new(),
+            None,
+            openers,
+            &closers,
+            false,
+        );
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn nested_block_lead_split_parse_covers_ws_loops_tail_blocks_and_math_tail() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (
+            source,
+            lead_kind,
+            inner_scored,
+            next_is_scored_anchor,
+            opener_index,
+            inner_close_index,
+        ) in [
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]] \n+ lead\n\u{5b}\u{5b}a]]inner\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]",
+                WikidotNestedBlockLeadKind::Heading,
+                false,
+                false,
+                1usize,
+                0usize,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a_ href=\"#y\"]] \ninner\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]",
+                WikidotNestedBlockLeadKind::Heading,
+                true,
+                false,
+                1usize,
+                0usize,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a]]inner\u{5b}\u{5b}/a]]\n+ tail\n\u{5b}\u{5b}/a]]",
+                WikidotNestedBlockLeadKind::VoidBlock,
+                false,
+                false,
+                1usize,
+                0usize,
+            ),
+            (
+                "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a]]inner\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}code]]x\u{5b}\u{5b}/code]]\u{5b}\u{5b}/a]]\n+ heading",
+                WikidotNestedBlockLeadKind::VoidBlock,
+                false,
+                false,
+                1usize,
+                0usize,
+            ),
+        ] {
+            let (tag_openers, closers) = anchor_tags(source);
+            let spec = WikidotNestedBlockLeadSplit {
+                inner_open_start: tag_openers[opener_index].0,
+                inner_close_start: closers[inner_close_index].0,
+                outer_close_start: closers.last().expect("outer closer").0,
+                lead_kind,
+                inner_scored,
+                next_is_scored_anchor,
+            };
+            let body_start = tag_openers[0].1;
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &info, &settings);
+            advance_to(&mut parser, body_start);
+            parser.set_block(&BLOCK_ANCHOR);
+            let result = parse_wikidot_scored_anchor_nested_block_lead_split(
+                &mut parser,
+                AttributeMap::new(),
+                None,
+                spec,
+            );
+            assert!(result.is_ok(), "{result:?} for {source:?}");
+        }
+    }
+
+    #[test]
+    fn unscored_nested_scored_split_parse_covers_trims_block_tails_and_blank_end() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}a href=\"#x\"]]\n\u{5b}\u{5b}a]]x\u{5b}\u{5b}a_ href=\"#y\"]]y\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a href=\"#x\"]]A  \u{5b}\u{5b}a]]x\u{5b}\u{5b}a_ href=\"#y\"]]y\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a href=\"#x\"]]\u{5b}\u{5b}a_ href=\"#y\"]]x\n\u{5b}\u{5b}a]]z\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a href=\"#x\"]]\n\u{5b}\u{5b}a_ href=\"#y\"]]inner\u{5b}\u{5b}/a]]\n----\n\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a href=\"#x\"]]\u{5b}\u{5b}a_ href=\"#y\"]]inner\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}html]]<b>x</b>\u{5b}\u{5b}/html]]\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a href=\"#x\"]]\u{5b}\u{5b}a_ href=\"#y\"]]x\u{5b}\u{5b}a]]y\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]\n----\ninline\n----\ntext\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a href=\"#x\"]]\u{5b}\u{5b}a_ href=\"#y\"]]x\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]\n\n",
+        ] {
+            let (tag_openers, closers) = anchor_tags(source);
+            let openers = &tag_openers[1..];
+            let body_start = tag_openers[0].1;
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &info, &settings);
+            advance_to(&mut parser, body_start);
+            parser.set_block(&BLOCK_ANCHOR);
+            let result = parse_wikidot_unscored_anchor_nested_scored_split(
+                &mut parser,
+                AttributeMap::new(),
+                None,
+                openers,
+                &closers,
+            );
+            assert!(result.is_ok(), "{result:?} for {source:?}");
+        }
+    }
+
+    #[test]
+    fn distant_and_sibling_native_split_parse_cover_trim_crlf_and_nested_deflist() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "\u{5b}\u{5b}a href=\"#x\"]]A  \u{5b}\u{5b}a_ href=\"#y\"]]inner\u{5b}\u{5b}/a]]\n\ntail\n\u{5b}\u{5b}/a]]";
+        let (tag_openers, closers) = anchor_tags(source);
+        let body_start = tag_openers[0].1;
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        advance_to(&mut parser, body_start);
+        parser.set_block(&BLOCK_ANCHOR);
+        let result = parse_wikidot_unscored_anchor_distant_scored_split(
+            &mut parser,
+            AttributeMap::new(),
+            None,
+            tag_openers[1].0,
+            closers[0].0,
+            closers[1].0,
+        );
+        assert!(result.is_ok(), "{result:?}");
+
+        for source in [
+            "\u{5b}\u{5b}a_ href=\"#x\"]]A  \u{5b}\u{5b}a]]Out\u{5b}\u{5b}/a]]\u{5b}\u{5b}a_ href=\"#y\"]]In1\u{5b}\u{5b}/a]]\n* Item1\n* Item2\n\u{5b}\u{5b}/a]]",
+            "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a]]Out\u{5b}\u{5b}/a]]\u{5b}\u{5b}a_ href=\"#y\"]]In1\u{5b}\u{5b}/a]]\n* Item1\r\n* Item2\n\u{5b}\u{5b}/a]]",
+        ] {
+            let body_start = source.find("]]").expect("outer head") + 2;
+            let spec = wikidot_classify_scored_anchor_sibling_native_list_split(
+                source, body_start,
+            )
+            .expect("sibling spec");
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &info, &settings);
+            advance_to(&mut parser, body_start);
+            parser.set_block(&BLOCK_ANCHOR);
+            let result = parse_wikidot_scored_anchor_sibling_native_list_split(
+                &mut parser,
+                AttributeMap::new(),
+                None,
+                spec,
+            );
+            assert!(result.is_ok(), "{result:?} for {source:?}");
+        }
+
+        let source = "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a]]inner\u{5b}\u{5b}/a]]\n* Item1\n* Item2\u{5b}\u{5b}/a]]";
+        {
+            let body_start = source.find("]]").expect("outer head") + 2;
+            let spec = wikidot_classify_scored_anchor_nested_unscored_native_list_split(
+                source, body_start,
+            )
+            .expect("nested list spec");
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &info, &settings);
+            advance_to(&mut parser, body_start);
+            parser.set_block(&BLOCK_ANCHOR);
+            let result = parse_wikidot_scored_anchor_nested_unscored_native_list_split(
+                &mut parser,
+                AttributeMap::new(),
+                None,
+                spec,
+            );
+            assert!(result.is_ok(), "{result:?} for {source:?}");
+        }
+
+        let source = "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a]]inner\u{5b}\u{5b}/a]]\n* Item1\r\n* Item2\u{5b}\u{5b}/a]]";
+        let body_start = source.find("]]").expect("outer head") + 2;
+        let spec = wikidot_classify_scored_anchor_nested_unscored_native_list_split(
+            source, body_start,
+        )
+        .expect("nested list spec");
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        advance_to(&mut parser, body_start);
+        parser.set_block(&BLOCK_ANCHOR);
+        let _ = parse_wikidot_scored_anchor_nested_unscored_native_list_split(
+            &mut parser,
+            AttributeMap::new(),
+            None,
+            spec,
+        );
+
+        let source = "\u{5b}\u{5b}a_ href=\"#x\"]]\u{5b}\u{5b}a]]Out\n: k : v\n\u{5b}\u{5b}/a]]\n\u{5b}\u{5b}a_ href=\"#y\"]]inline\n* item\n\n\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]";
+        let body_start = source.find("]]").expect("outer head") + 2;
+        let spec = wikidot_classify_scored_anchor_nested_deflist_sibling_split(
+            source, body_start,
+        )
+        .expect("deflist spec");
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        advance_to(&mut parser, body_start);
+        parser.set_block(&BLOCK_ANCHOR);
+        let result = parse_wikidot_scored_anchor_nested_deflist_sibling_split(
+            &mut parser,
+            AttributeMap::new(),
+            None,
+            spec,
+        );
+        assert!(result.is_ok(), "{result:?}");
     }
 }

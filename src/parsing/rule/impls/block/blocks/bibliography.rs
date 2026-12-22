@@ -2176,3 +2176,110 @@ mod targeted_batch4_tests {
         wikidot_skip_orphan_closers_after_bibliography_body(&mut parser);
     }
 }
+
+#[cfg(test)]
+mod targeted_batch5_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Parser;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn bibliography_quoted_footnote_zone_inline_and_multiline_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}footnote]]\n> \u{5b}\u{5b}bibliography]]text\u{5b}\u{5b}/bibliography]]\n\u{5b}\u{5b}/footnote]]",
+            "\u{5b}\u{5b}footnote]]\n> \u{5b}\u{5b}bibliography]]\ntext\n\u{5b}\u{5b}/bibliography]]\n\u{5b}\u{5b}/footnote]]",
+            "\u{5b}\u{5b}footnote]]\n> \u{5b}\u{5b}bibliography]]\ntext\n\u{5b}\u{5b}/footnote]]",
+        ] {
+            let mut prepped = source.to_owned();
+            crate::preprocess_for_layout(&mut prepped, Layout::Wikidot);
+            for input in [source.to_owned(), prepped] {
+                let tokenization = crate::tokenize(&input);
+                let (tree, _errors) =
+                    crate::parse(&tokenization, &page_info, &settings).into();
+                let _ = HtmlRender.render(&tree, &page_info, &settings);
+            }
+        }
+    }
+
+    #[test]
+    fn bibliography_quoted_footnote_zone_forced_state_paths() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "> \u{5b}\u{5b}bibliography]]text\u{5b}\u{5b}/bibliography]]",
+            "> \u{5b}\u{5b}bibliography]]\ntext\n\u{5b}\u{5b}/bibliography]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < 16 {
+                parser.step().unwrap();
+            }
+            parser.set_footnote_flag(true);
+            parser.set_wikidot_footnote_zone_until(Some(source.len()));
+            parser.enter_wikidot_bibliography_body();
+            assert!(parse_fn(&mut parser, "bibliography", 2, false, false, true).is_ok());
+        }
+        let source = "> \u{5b}\u{5b}bibliography]]\ntext";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 16 {
+            parser.step().unwrap();
+        }
+        parser.set_footnote_flag(true);
+        parser.set_wikidot_footnote_zone_until(Some(source.len()));
+        parser.enter_wikidot_bibliography_body();
+        let _ = parse_fn(&mut parser, "bibliography", 2, false, false, true);
+        let source = "x\u{5b}\u{5b}bibliography]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 15 {
+            parser.step().unwrap();
+        }
+        parser.enter_wikidot_bibliography_body();
+        assert!(parse_fn(&mut parser, "bibliography", 1, false, false, true).is_ok());
+    }
+
+    #[test]
+    fn bibliography_nested_opener_after_non_newline() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}bibliography]]x\u{5b}\u{5b}bibliography]]\n\u{5b}\u{5b}/bibliography]]",
+            "\u{5b}\u{5b}bibliography]]\n: a : A \u{5b}\u{5b}bibliography]]\n\u{5b}\u{5b}/bibliography]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = HtmlRender.render(&tree, &page_info, &settings);
+        }
+    }
+
+    #[test]
+    fn bibliography_collapsible_closer_malformed_returns_early() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}collapsible]]\n: a : A\n\u{5b}\u{5b}/collapsible]]]";
+        let closer_start = source.rfind("\u{5b}\u{5b}/").unwrap();
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd
+            || parser.current().span.start != closer_start
+        {
+            assert_ne!(parser.current().token, Token::InputEnd);
+            parser.step().unwrap();
+        }
+        assert!(matches!(
+            parser.wikidot_block_pair_at_closer_byte(closer_start),
+            Some(pair)
+                if pair.kind
+                    == crate::parsing::parser::block_pairs::WikidotBlockKind::Collapsible
+        ));
+        wikidot_consume_collapsible_opened_in_body(&mut parser, 0);
+        assert_eq!(parser.current().token, Token::LeftBlockEnd);
+    }
+}

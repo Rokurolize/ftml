@@ -3736,3 +3736,210 @@ mod targeted_footnote_batch4_more_tests {
         assert!(!wikidot_quote_close_tail_at(&parser, 0));
     }
 }
+
+#[cfg(test)]
+mod targeted_footnote_batch5_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::{ExtractedToken, Parser, Token};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{ContainerType, Element};
+    use std::borrow::Cow;
+
+    fn tok<'a>(
+        token: Token,
+        slice: &'a str,
+        span: std::ops::Range<usize>,
+    ) -> ExtractedToken<'a> {
+        ExtractedToken { token, slice, span }
+    }
+
+    #[test]
+    fn footnote_batch5_helper_branch_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut elements = vec![Element::Text(Cow::Borrowed("tail"))];
+        restore_wikidot_footnote_first_body_line(
+            &mut elements,
+            "\u{5b}\u{5b}footnote]]\n>>>tail\n\u{5b}\u{5b}/footnote]]",
+            0,
+        );
+        let mut elements = Vec::new();
+        restore_wikidot_footnote_trailing_colon_line(
+            &mut elements,
+            "\u{5b}\u{5b}footnote]]x\n:\u{5b}\u{5b}/footnote]]",
+            0,
+        );
+        assert_eq!(elements, vec![Element::Text(Cow::Borrowed(":"))]);
+        assert!(!wikidot_token_space_precedes_footnote("x {{}}", 6));
+
+        let mut elements = vec![
+            Element::Container(Container::new(
+                ContainerType::Paragraph,
+                vec![Element::Text(Cow::Borrowed("x")), Element::LineBreak],
+                AttributeMap::new(),
+            )),
+            Element::Text(Cow::Borrowed("\n\u{5b}\u{5b}div]]body\u{5b}\u{5b}/div]]")),
+        ];
+        merge_wikidot_footnote_literal_div_tail(&mut elements);
+        assert_eq!(elements.len(), 1);
+
+        let mut elements = vec![
+            Element::Text(Cow::Borrowed("--")),
+            Element::Text(Cow::Borrowed("\u{5b}\u{5b}div]]body\u{5b}\u{5b}/div]]")),
+            Element::Container(Container::new(
+                ContainerType::Paragraph,
+                vec![Element::Text(Cow::Borrowed("--"))],
+                AttributeMap::new(),
+            )),
+        ];
+        merge_wikidot_footnote_literal_div_tail(&mut elements);
+        assert!(matches!(
+            elements.first(),
+            Some(Element::Container(container))
+                if container.ctype() == ContainerType::Strikethrough
+        ));
+
+        let source = "\u{5b}\u{5b}footnoteblock]] \n+*x";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(
+            !wikidot_footnote_block_trailing_ws_followed_by_blank_or_heading(&parser, 0)
+        );
+
+        let source = "[!--\u{5b}\u{5b}/";
+        let base = crate::tokenize(source);
+        let custom = base.with_tokens(vec![
+            tok(Token::LeftComment, "[!--", 0..4),
+            tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 4..7),
+            tok(Token::InputEnd, "", 7..7),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert_eq!(wikidot_footnote_zone_end(&parser), usize::MAX);
+
+        let source = "\n";
+        let base = crate::tokenize(source);
+        let custom = base.with_tokens(vec![
+            tok(Token::Other, "\n", 0..1),
+            tok(Token::InputEnd, "", 1..1),
+        ]);
+        let parser = Parser::new(&custom, &page_info, &settings);
+        assert_eq!(wikidot_footnote_zone_end(&parser), usize::MAX);
+    }
+
+    #[test]
+    fn footnote_batch5_parse_custom_body_and_marker_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "\u{5b}\u{5b}footnote]]x\n= center\u{5b}\u{5b}/footnote]]";
+        let base = crate::tokenize(source);
+        let custom = base.with_tokens(vec![
+            tok(Token::InputStart, "", 0..0),
+            tok(Token::LeftBlock, &source[0..2], 0..2),
+            tok(Token::Identifier, &source[2..10], 2..10),
+            tok(Token::RightBlock, &source[10..12], 10..12),
+            tok(Token::Identifier, &source[12..13], 12..13),
+            tok(Token::LineBreak, &source[13..14], 13..14),
+            tok(Token::Other, &source[14..15], 14..15),
+            tok(Token::Whitespace, &source[15..16], 15..16),
+            tok(Token::Identifier, &source[16..22], 16..22),
+            tok(Token::LeftBlockEnd, &source[22..25], 22..25),
+            tok(Token::Identifier, &source[25..33], 25..33),
+            tok(Token::RightBlock, &source[33..35], 33..35),
+            tok(Token::InputEnd, "", 35..35),
+        ]);
+        let _ = crate::parse(&custom, &page_info, &settings);
+
+        let source = "\u{5b}\u{5b}footnote]]x\n\n*\u{5b}\u{5b}/footnote]]";
+        let base = crate::tokenize(source);
+        let custom = base.with_tokens(vec![
+            tok(Token::InputStart, "", 0..0),
+            tok(Token::LeftBlock, &source[0..2], 0..2),
+            tok(Token::Identifier, &source[2..10], 2..10),
+            tok(Token::RightBlock, &source[10..12], 10..12),
+            tok(Token::LineBreak, &source[12..13], 12..13),
+            tok(Token::LeftBlockEnd, &source[16..19], 16..19),
+            tok(Token::Identifier, &source[19..27], 19..27),
+            tok(Token::RightBlock, &source[27..29], 27..29),
+            tok(Token::InputEnd, "", 29..29),
+        ]);
+        let _ = crate::parse(&custom, &page_info, &settings);
+
+        let source = "\u{5b}\u{5b}footnote]]\n* \u{5b}\u{5b}/footnote]]";
+        let base = crate::tokenize(source);
+        let custom = base.with_tokens(vec![
+            tok(Token::InputStart, "", 0..0),
+            tok(Token::LeftBlock, &source[0..2], 0..2),
+            tok(Token::Identifier, &source[2..10], 2..10),
+            tok(Token::RightBlock, &source[10..12], 10..12),
+            tok(Token::LeftBlockEnd, &source[15..18], 15..18),
+            tok(Token::Identifier, &source[18..26], 18..26),
+            tok(Token::RightBlock, &source[26..28], 26..28),
+            tok(Token::InputEnd, "", 28..28),
+        ]);
+        let _ = crate::parse(&custom, &page_info, &settings);
+
+        let source = "\u{5b}\u{5b}footnote]]x\n\n=\u{5b}\u{5b}/footnote]]";
+        let base = crate::tokenize(source);
+        let custom = base.with_tokens(vec![
+            tok(Token::InputStart, "", 0..0),
+            tok(Token::LeftBlock, &source[0..2], 0..2),
+            tok(Token::Identifier, &source[2..10], 2..10),
+            tok(Token::RightBlock, &source[10..12], 10..12),
+            tok(Token::LineBreak, &source[12..13], 12..13),
+            tok(Token::LeftBlockEnd, &source[16..19], 16..19),
+            tok(Token::Identifier, &source[19..27], 19..27),
+            tok(Token::RightBlock, &source[27..29], 27..29),
+            tok(Token::InputEnd, "", 29..29),
+        ]);
+        let _ = crate::parse(&custom, &page_info, &settings);
+
+        let source = "\u{5b}\u{5b}footnote]]x\n= \u{5b}\u{5b}/footnote]]";
+        let base = crate::tokenize(source);
+        let custom = base.with_tokens(vec![
+            tok(Token::InputStart, "", 0..0),
+            tok(Token::LeftBlock, &source[0..2], 0..2),
+            tok(Token::Identifier, &source[2..10], 2..10),
+            tok(Token::RightBlock, &source[10..12], 10..12),
+            tok(Token::LineBreak, &source[12..13], 12..13),
+            tok(Token::LeftBlockEnd, &source[16..19], 16..19),
+            tok(Token::Identifier, &source[19..27], 19..27),
+            tok(Token::RightBlock, &source[27..29], 27..29),
+            tok(Token::InputEnd, "", 29..29),
+        ]);
+        let _ = crate::parse(&custom, &page_info, &settings);
+
+        let source = "\u{5b}\u{5b}footnote]]x\n: term\u{5b}\u{5b}/footnote]]";
+        let base = crate::tokenize(source);
+        let custom = base.with_tokens(vec![
+            tok(Token::InputStart, "", 0..0),
+            tok(Token::LeftBlock, &source[0..2], 0..2),
+            tok(Token::Identifier, &source[2..10], 2..10),
+            tok(Token::RightBlock, &source[10..12], 10..12),
+            tok(Token::LineBreak, &source[12..13], 12..13),
+            tok(Token::LeftBlockEnd, &source[20..23], 20..23),
+            tok(Token::Identifier, &source[23..31], 23..31),
+            tok(Token::RightBlock, &source[31..33], 31..33),
+            tok(Token::InputEnd, "", 33..33),
+        ]);
+        let _ = crate::parse(&custom, &page_info, &settings);
+    }
+
+    #[test]
+    fn footnote_batch5_parse_more_marker_shapes() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}footnoteblock title=\"a\n\nb\"]]\nbody\n\u{5b}\u{5b}/footnoteblock]]",
+            "\u{5b}\u{5b}collapsible]]\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]]\u{5b}\u{5b}/collapsible]]",
+            "\u{5b}\u{5b}collapsible]]\n\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]]\u{5b}\u{5b}/collapsible]]",
+            "\u{5b}\u{5b}footnote]]\n= center\u{5b}\u{5b}/footnote]]",
+            "\u{5b}\u{5b}footnote]]\nx\n\u{5b}\u{5b}/footnote]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+        }
+    }
+}

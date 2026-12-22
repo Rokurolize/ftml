@@ -1431,6 +1431,156 @@ mod targeted_list_crossing_tests {
     }
 
     #[test]
+    fn flatten_breached_list_handles_leading_nested_list() {
+        let nested = list(vec![item(vec![Element::Text(Cow::Borrowed("nested"))])]);
+        let mut out = Vec::new();
+        flatten_wikidot_scored_div_breached_list(
+            list(vec![item(vec![nested])]),
+            &mut out,
+        );
+        assert_eq!(out.len(), 1);
+        assert!(matches!(out[0], Element::List { .. }));
+    }
+
+    #[test]
+    fn crossed_list_tail_helpers_cover_line_end_and_comment_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]item\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\nplain",
+            "\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]item\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]item\u{5b}\u{5b}/li]] \u{5b}\u{5b}span_]]]x\u{5b}\u{5b}/span]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]",
+        ] {
+            let closer = source.find("\u{5b}\u{5b}/ul]]").expect("list closer");
+            let item = source.find("item").expect("item text");
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < item {
+                parser.step().expect("advance to item");
+            }
+            let _ = consume_wikidot_crossed_scored_list_tail(&mut parser, 0, closer)
+                .expect("tail parse");
+        }
+
+        for source in [
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li]]first\u{5b}\u{5b}/li]]\u{5b}\u{5b}li]]\u{5b}\u{5b}span]]x\u{5b}\u{5b}/span]]\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li]]first\u{5b}\u{5b}/li]]\u{5b}\u{5b}li]]unclosed\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li]]first\u{5b}\u{5b}/li]]\u{5b}\u{5b}li]]]x\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li]]first\u{5b}\u{5b}/li]] [!-- \u{5b}\u{5b}/ul]] --] \u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li]]first\u{5b}\u{5b}/li]]]\n\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li]]first\u{5b}\u{5b}/li]]\u{5b}\u{5b}li]]\u{5b}\u{5b}span_]]]x\u{5b}\u{5b}/span]]\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]",
+        ] {
+            let target = source.find("\u{5b}\u{5b}/li]]").expect("li closer");
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < target {
+                parser.step().expect("advance to tail");
+            }
+            let _ = consume_wikidot_crossed_scored_list_nested_div_tail(
+                &mut parser,
+                0,
+                source.len(),
+            );
+        }
+
+        for source in [
+            "\u{5b}\u{5b}ol]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li_]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ol]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}span]]y\u{5b}\u{5b}/span]]\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}ol]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li_]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ol]]\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}ul]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li_]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}span\n\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}ol]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li_]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ol]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}ol]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li_]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}span_]]]y\u{5b}\u{5b}/span]]\u{5b}\u{5b}/ol]]\n\u{5b}\u{5b}/div]]",
+        ] {
+            let target = source.find("\u{5b}\u{5b}/li]]").expect("li closer");
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span.start < target {
+                parser.step().expect("advance to tail");
+            }
+            let _ = consume_wikidot_crossed_scored_div_unscored_list_tail(
+                &mut parser,
+                0,
+                source.len(),
+                true,
+            );
+        }
+
+        for source in [
+            "\u{5b}\u{5b}ol]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li_]]x\n\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ol]]\n\u{5b}\u{5b}/div]]",
+            "\u{5b}\u{5b}ol]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li_]]x\n\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ol]]\ntail\u{5b}\u{5b}/div]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::ParagraphBreak
+                && parser.current().token != Token::InputEnd
+            {
+                parser.step().expect("advance to paragraph break");
+            }
+            let _ = consume_wikidot_crossed_scored_div_unscored_list_tail(
+                &mut parser,
+                0,
+                source.len(),
+                true,
+            );
+        }
+    }
+
+    #[test]
+    fn crossed_list_tail_helpers_cover_no_progress_residuals() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "\u{5b}\u{5b}ul_]]\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]tail\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]";
+        let tail_pos = source.find("tail").expect("tail");
+        let closer = source.find("\u{5b}\u{5b}/ul]]").expect("list closer");
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < tail_pos {
+            parser.step().expect("advance to tail");
+        }
+        parser.note_fused_name_residual(tail_pos);
+        assert!(
+            consume_wikidot_crossed_scored_list_tail(&mut parser, 0, closer)
+                .expect("tail parse")
+                .is_none()
+        );
+
+        let source = "\u{5b}\u{5b}ul]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li]]first\u{5b}\u{5b}/li]]tail\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]";
+        let target = source.find("\u{5b}\u{5b}/li]]").expect("li closer");
+        let tail_pos = source.find("tail").expect("tail");
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < target {
+            parser.step().expect("advance to li closer");
+        }
+        parser.note_fused_name_residual(tail_pos);
+        assert!(
+            consume_wikidot_crossed_scored_list_nested_div_tail(
+                &mut parser,
+                0,
+                source.len(),
+            )
+            .expect("nested tail parse")
+            .is_none()
+        );
+
+        let source = "\u{5b}\u{5b}ul]]\u{5b}\u{5b}div]]\u{5b}\u{5b}li]]first\u{5b}\u{5b}/li]]\u{5b}\u{5b}li]]tail\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/div]]";
+        let target = source.find("\u{5b}\u{5b}/li]]").expect("li closer");
+        let tail_pos = source.find("tail").expect("tail");
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < target {
+            parser.step().expect("advance to li closer");
+        }
+        parser.note_fused_name_residual(tail_pos);
+        let _ = consume_wikidot_crossed_scored_list_nested_div_tail(
+            &mut parser,
+            0,
+            source.len(),
+        );
+    }
+
+    #[test]
     fn crossed_tail_helpers_cover_cell_siblings_and_blank_paragraphs() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);

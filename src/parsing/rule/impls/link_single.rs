@@ -9679,7 +9679,7 @@ where
         last.token,
         Token::RightBracket | Token::RightBlock | Token::RightLink
     ) {
-        return None;
+        unreachable!("comment-elided close matched above");
     }
 
     let raw_url = field.into_cow();

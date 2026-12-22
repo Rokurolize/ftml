@@ -365,9 +365,7 @@ fn paragraph_break_after_list_close(tokens: &[ExtractedToken<'_>], index: usize)
     }
     let mut cursor = index;
     while cursor > 0 {
-        let Some(previous) = tokens.get(cursor - 1) else {
-            break;
-        };
+        let previous = &tokens[cursor - 1];
         if matches!(previous.token, Token::LineBreak | Token::ParagraphBreak) {
             cursor -= 1;
             continue;

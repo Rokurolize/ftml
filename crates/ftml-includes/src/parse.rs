@@ -364,8 +364,8 @@ mod tests {
             "[[include page | a=1]]",
             "[[include page a=1 | ]]",
         ] {
-            let (include, _) = parse_include_block(source, 0)
-                .unwrap_or_else(|_| panic!("include should parse: {source:?}"));
+            let (include, _) =
+                parse_include_block(source, 0).expect("include should parse");
             assert!(!include.has_spaced_empty_separator(), "{source:?}");
         }
     }
@@ -379,9 +379,8 @@ mod tests {
             "[[include page x=1]]",
             "[[include page]]",
         ] {
-            parse_include_block(source, 0).unwrap_or_else(|_| {
-                panic!("spaced or target-only include should parse: {source:?}")
-            });
+            parse_include_block(source, 0)
+                .expect("spaced or target-only include should parse");
         }
 
         for source in [
@@ -533,8 +532,8 @@ mod tests {
                 format!("[[include page | a={whitespace}x{whitespace}]]"),
                 format!("[[include page | a={whitespace}x{whitespace}| b=2]]"),
             ] {
-                let (include, _) = parse_include_block(&source, 0)
-                    .unwrap_or_else(|_| panic!("include should parse: {source:?}"));
+                let (include, _) =
+                    parse_include_block(&source, 0).expect("include should parse");
                 assert_eq!(
                     include.variables().get("a").map(Cow::as_ref),
                     Some("x"),
@@ -548,8 +547,8 @@ mod tests {
             "[[include page | a=\u{000c}x\u{000c}]]",
             "[[include page | a=\u{2003}x\u{2003}]]",
         ] {
-            let (include, _) = parse_include_block(source, 0)
-                .unwrap_or_else(|_| panic!("include should parse: {source:?}"));
+            let (include, _) =
+                parse_include_block(source, 0).expect("include should parse");
             let value = include.variables().get("a").map(Cow::as_ref);
             let expected = &source["[[include page | a=".len()..source.len() - 2];
             assert_eq!(value, Some(expected), "{source:?}");
@@ -570,8 +569,8 @@ mod tests {
             "[[include page | [!--c--] a=1]]",
             "[[include page | a [!--c--]=1]]",
         ] {
-            let (include, _) = parse_include_block(source, 0)
-                .unwrap_or_else(|_| panic!("include should parse: {source:?}"));
+            let (include, _) =
+                parse_include_block(source, 0).expect("include should parse");
             assert!(
                 !include.variables().contains_key("a"),
                 "{source:?}: {:?}",
@@ -604,5 +603,12 @@ mod tests {
             ]
             .as_slice(),
         );
+    }
+    #[test]
+    fn include_argument_key_stops_at_incomplete_variable_references() {
+        assert_eq!(include_argument_key_end("{$"), 0);
+        assert_eq!(include_argument_key_end("a{$"), 1);
+        assert_eq!(include_argument_key_end("a{$name}"), 8);
+        assert_eq!(include_argument_key_end("{$name"), 0);
     }
 }

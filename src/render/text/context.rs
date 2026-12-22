@@ -407,3 +407,26 @@ fn text_context_tracks_state_and_buffering() {
     let output = String::from(ctx);
     assert_eq!(output, "alpha\n\n>    \ndone");
 }
+
+#[test]
+fn text_context_debug_lists_fields() {
+    use crate::layout::Layout;
+    use crate::settings::WikitextMode;
+
+    let info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    let table_of_contents: [Element<'static>; 0] = [];
+    let footnotes: [Vec<Element<'static>>; 0] = [];
+    let bibliographies = BibliographyList::new();
+    let ctx = TextContext::new(
+        &info,
+        &SHARED_HANDLE,
+        &settings,
+        &table_of_contents,
+        &footnotes,
+        &bibliographies,
+        0,
+    );
+    let debug = format!("{ctx:?}");
+    assert!(debug.contains("TextContext"));
+}

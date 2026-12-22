@@ -924,6 +924,15 @@ mod targeted_residual_tests {
         );
         assert!(
             handle
+                .get_file_link(
+                    &FileSource::Url(cow!("/local--files/blocked.png")),
+                    &info,
+                    &blocked_settings,
+                )
+                .is_none()
+        );
+        assert!(
+            handle
                 .get_implicit_attachment_image_links(
                     "file.png",
                     None,

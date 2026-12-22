@@ -614,3 +614,21 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod targeted_toc_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::render::html::test_utils::context;
+
+    #[test]
+    fn toc_renders_non_list_and_non_link_entries() {
+        let info = PageInfo::dummy();
+        let mut ctx = context(&info);
+        render_wikidot_toc_entries(&mut ctx, &[Element::Text(cow!("entry"))], 1);
+        render_wikidot_toc_item_elements(&mut ctx, &[Element::Text(cow!("plain"))]);
+        let output = crate::render::html::output::HtmlOutput::from(ctx);
+        assert!(output.body.contains("entry"), "{}", output.body);
+        assert!(output.body.contains("plain"), "{}", output.body);
+    }
+}

@@ -452,3 +452,60 @@ fn image_renders_missing_for_canonical_local_files_when_local_paths_are_disabled
         r#"<div class="wj-error-block">No images in this context</div>"#,
     );
 }
+
+#[cfg(test)]
+mod targeted_image_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{Alignment, Element, FloatAlignment, ImageElement, SyntaxTree};
+
+    #[test]
+    fn image_quoted_source_and_implicit_attachment_paths() {
+        crate::test::logging::enable_trace_logging();
+        assert!(wikidot_quoted_attribute_source("class='x'"));
+        assert!(!wikidot_quoted_attribute_source("=x"));
+        assert!(!wikidot_quoted_attribute_source("bad key='x'"));
+        assert!(!wikidot_quoted_attribute_source("class=x"));
+
+        let page_info = PageInfo::dummy();
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+            let alignment = Some(FloatAlignment {
+                align: Alignment::Center,
+                float: false,
+                recognized: true,
+            });
+            let tree = SyntaxTree {
+                elements: vec![
+                    Element::Image(Box::new(ImageElement {
+                        source: ImageSource::Direct(crate::tree::FileSource::Url(cow!(
+                            "https://example.test/a.png"
+                        ))),
+                        link: None,
+                        alignment,
+                        attributes: AttributeMap::new(),
+                        target: None,
+                    })),
+                    Element::Image(Box::new(ImageElement {
+                        source: ImageSource::ImplicitAttachment {
+                            file: cow!("a.png"),
+                            page: None,
+                            alt: cow!("alt"),
+                            size: crate::tree::ImageSize::Medium,
+                        },
+                        link: None,
+                        alignment: None,
+                        attributes: AttributeMap::new(),
+                        target: None,
+                    })),
+                ],
+                ..SyntaxTree::default()
+            };
+            let output = HtmlRender.render(&tree, &page_info, &settings);
+            assert!(output.body.contains("a.png"), "{}", output.body);
+        }
+    }
+}

@@ -331,3 +331,60 @@ mod tests {
         assert!(output.body.contains("<td>cell &lt;value&gt;</td>"));
     }
 }
+
+#[cfg(test)]
+mod targeted_table_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::render::html::test_utils::context;
+    use crate::tree::{AttributeMap, Container, ListItem, ListType};
+
+    #[test]
+    fn list_paragraph_detection_and_advanced_cell_elements() {
+        let paragraph = || {
+            Element::Container(Container::new(
+                crate::tree::ContainerType::Paragraph,
+                vec![Element::Text(cow!("x"))],
+                AttributeMap::new(),
+            ))
+        };
+        let list = |items: Vec<ListItem<'static>>| Element::List {
+            ltype: ListType::Bullet,
+            items,
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let sublist = list(vec![ListItem::Elements {
+            elements: vec![paragraph()],
+            attributes: AttributeMap::new(),
+        }]);
+        assert!(list_items_contain_paragraph(&[ListItem::SubList {
+            element: Box::new(sublist.clone()),
+        }]));
+        assert!(list_items_contain_paragraph(&[ListItem::SubList {
+            element: Box::new(list(vec![ListItem::Elements {
+                elements: vec![paragraph()],
+                attributes: AttributeMap::new(),
+            }])),
+        }]));
+        assert!(!list_items_contain_paragraph(&[ListItem::SubList {
+            element: Box::new(Element::Text(cow!("x"))),
+        }]));
+
+        let info = PageInfo::dummy();
+        let mut ctx = context(&info);
+        let elements = vec![
+            Element::Text(cow!("lead")),
+            Element::LineBreak,
+            list(vec![ListItem::Elements {
+                elements: vec![paragraph()],
+                attributes: AttributeMap::new(),
+            }]),
+        ];
+        assert!(render_wikidot_advanced_cell_elements(&mut ctx, &elements));
+        let output = crate::render::html::output::HtmlOutput::from(ctx);
+        assert!(output.body.contains("lead"), "{}", output.body);
+    }
+}

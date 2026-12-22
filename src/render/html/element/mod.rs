@@ -1051,3 +1051,53 @@ fn render_partial(ctx: &mut HtmlContext, partial: &PartialElement) {
         PartialElement::RubyText(ruby_text) => render_elements(ctx, &ruby_text.elements),
     }
 }
+
+#[cfg(test)]
+mod targeted_element_tests {
+    use crate::data::PageInfo;
+    use crate::delayed::DelayedElement;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{Element, PartialElement, SyntaxTree};
+
+    #[test]
+    fn bibliography_fallback_and_partial_tails_render() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tree = SyntaxTree {
+            elements: vec![
+                Element::BibliographyBlock {
+                    index: 0,
+                    title: None,
+                    hide: false,
+                },
+                Element::Partial(PartialElement::WikidotCollapsibleTail(vec![
+                    Element::Text(cow!("tail")),
+                ])),
+                Element::Partial(PartialElement::WikidotCollapsibleHeadingEnd),
+                Element::Partial(PartialElement::WikidotFoster(vec![Element::Text(
+                    cow!("foster"),
+                )])),
+                Element::LiteralText(cow!("literal")),
+            ],
+            ..SyntaxTree::default()
+        };
+        let output = HtmlRender.render(&tree, &page_info, &settings);
+        assert!(output.body.contains("tail"), "{}", output.body);
+        assert!(output.body.contains("foster"), "{}", output.body);
+        assert!(output.body.contains("literal"), "{}", output.body);
+    }
+
+    #[test]
+    #[should_panic(expected = "unbound delayed element reached the HTML renderer")]
+    fn unbound_delayed_element_panics() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tree = SyntaxTree {
+            elements: vec![Element::Delayed(DelayedElement::runtime_text("x"))],
+            ..SyntaxTree::default()
+        };
+        let _ = HtmlRender.render(&tree, &page_info, &settings);
+    }
+}

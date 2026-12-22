@@ -1889,10 +1889,46 @@
   ],
   "src/parsing/rule/impls/block/blocks/list/parse.rs": [
     [
+      993,
+      "assemble_explicit_list_items",
+      "3d37dda19822e4ef",
+      "inline_wikidot_sublist_item replaces trailing SubList with Elements, so last_mut is always Elements."
+    ],
+    [
       1031,
       "assemble_explicit_list_items",
       "a062a12cf2629ef1",
       "Immediately preceded by matches!(items.last(), Some(ListItem::SubList { .. })) without mutation."
+    ],
+    [
+      1314,
+      "finalize_explicit_list_trailing_literals",
+      "d821d738c5099b5f",
+      "Preceded by matches!(blank_segments.first(), Some(WikidotBlankSegment::Run { .. }))."
+    ],
+    [
+      1317,
+      "finalize_explicit_list_trailing_literals",
+      "05e96eb8f7f9ddfc",
+      "Preceded by item_elements.last() matching Container(Paragraph)."
+    ],
+    [
+      1354,
+      "finalize_explicit_list_trailing_literals",
+      "c05c809ec0812d27",
+      "Preceded by blank_segments.len() >= 2 with blank_segments[0] matching Run."
+    ],
+    [
+      1357,
+      "finalize_explicit_list_trailing_literals",
+      "41d3a5c3bb839076",
+      "Preceded by item_elements.last() matching Container(Paragraph)."
+    ],
+    [
+      1453,
+      "finalize_explicit_list_trailing_literals",
+      "4510d281404e6075",
+      "Preceded by blank_segments.len() >= 2 with blank_segments[0] matching Run."
     ],
     [
       1511,
@@ -2209,6 +2245,24 @@
   ],
   "src/parsing/rule/impls/block/blocks/table/mod.rs": [
     [
+      1678,
+      "try_recover_legacy_table_flat_to_first_close",
+      "6076331f03414a05",
+      "Every non-InputEnd token strictly advances span.start in flat table recovery."
+    ],
+    [
+      1871,
+      "consume_legacy_paired_elements_until",
+      "6041013453c05746",
+      "Every non-InputEnd token strictly advances span.start in paired table body."
+    ],
+    [
+      2860,
+      "parse_row",
+      "0451ec574b4ec704",
+      "row_pair matched WikidotBlockKind::Row, so get_end_block() at closer_byte is always row."
+    ],
+    [
       3072,
       "cross_relocate_div_break",
       "e39f763e5b8cf477",
@@ -2265,6 +2319,18 @@
       "append_blockquote_tail",
       "079ffeb5afcfad59",
       "Preceding guard matched Blockquote Container at elements.last()."
+    ],
+    [
+      1879,
+      "tab_title_scoped_block_unit",
+      "07e40660aa97187c",
+      "tab_title_head_block_kind and tab_title_token_block_kind inspect the same token slot."
+    ],
+    [
+      2111,
+      "tab_title_footnote_construct",
+      "d4e9a82cea3b109a",
+      "tab_title_head_block_kind already matched Footnote or FootnoteBlock on the same token slot."
     ]
   ],
   "src/parsing/rule/impls/block/parser.rs": [
@@ -2357,6 +2423,12 @@
       "get_math_body_text",
       "ae5eed4425bced94",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
+    ],
+    [
+      7085,
+      "get_math_body_text",
+      "bfaf90c575134673",
+      "Loop top breaks on Token::InputEnd or span.start >= body_end, so walk.step() cannot fail."
     ],
     [
       9324,

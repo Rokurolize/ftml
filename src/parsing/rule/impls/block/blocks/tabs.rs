@@ -1876,7 +1876,7 @@ where
             .chain(parser.remaining())
             .collect();
     if tab_title_token_block_kind(&tokens, 0, layout) != Some(rule_kind) {
-        return None;
+        unreachable!("tab_title_head_block_kind already matched rule_kind");
     }
     let mut depth = 0_usize;
     let mut end_close = None;
@@ -2108,7 +2108,7 @@ where
                 None => TabTitleFootnote::NotFootnote,
             }
         }
-        _ => TabTitleFootnote::NotFootnote,
+        _ => unreachable!("tab_title_head_block_kind already matched footnote kind"),
     }
 }
 

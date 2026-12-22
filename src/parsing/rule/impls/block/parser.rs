@@ -7082,7 +7082,7 @@ where
                 }
             }
             if walk.step().is_err() {
-                break;
+                unreachable!("math body walk not at InputEnd");
             }
         }
         self.set_wikidot_math_closer_line_br_prefix(closer_line_br_prefix);

@@ -1675,7 +1675,7 @@ where
         }
         fallback.step().expect("non-InputEnd token");
         if fallback.current().span.start <= before {
-            return None;
+            unreachable!("token span advances in flat table recovery");
         }
     }
     let row_spans = row_spans_guard.finish();
@@ -1868,7 +1868,7 @@ where
         }
         parser.step()?;
         if parser.current().span.start <= before {
-            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            unreachable!("token span advances in paired table body");
         }
     }
     Ok((elements, errors))
@@ -2580,9 +2580,7 @@ where
             }
         }
 
-        if scan.step().is_err() {
-            break;
-        }
+        scan.step().expect("non-InputEnd scan token");
     }
 
     None
@@ -2859,7 +2857,7 @@ fn parse_row<'r, 't>(
         }
         let close_name = parser.get_end_block()?;
         if !close_name.eq_ignore_ascii_case("row") {
-            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            unreachable!("paired row closer is row");
         }
         ParsedBlock {
             elements,

@@ -453,3 +453,6 @@ mod wikidot_wave36_div_tabview_embed_headings {
         );
     }
 }
+
+#[path = "malformed_input_regressions.rs"]
+mod malformed_input_regressions;

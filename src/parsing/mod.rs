@@ -1536,7 +1536,9 @@ fn wikidot_wrap_crossed_tail_paragraphs<'t>(
     for (position, entry) in entries.iter().enumerate() {
         if position > 0 {
             let previous = entries[position - 1];
-            if wikidot_blank_line_span(&source[previous.2..entry.1]).is_some() {
+            if let Some(gap) = source.get(previous.2..entry.1)
+                && wikidot_blank_line_span(gap).is_some()
+            {
                 chunks.push((chunk_first, std::mem::take(&mut chunk_subs)));
                 chunk_first = previous.0 + 1;
             }

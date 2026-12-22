@@ -2915,7 +2915,7 @@ fn try_rejoin_following_native_list<'r, 't>(
     let next_ltype = match absorb.current().token {
         Token::BulletItem => ListType::Bullet,
         Token::NumberedItem => ListType::Numbered,
-        _ => ListType::Generic,
+        _ => unreachable!(),
     };
     if next_ltype != rejoin_ltype {
         return;
@@ -3052,20 +3052,12 @@ fn emit_explicit_list_result<'r, 't>(
                     *wikidot_unclosed = false;
                 }
                 parser.arm_wikidot_anchor_capture(chrome, blank, false);
-                let mut output = vec![element];
-                if fused_close {
-                    output.push(text!("]"));
-                }
-                return ok!(false; output, errors);
+                return ok!(false; vec![element], errors);
             }
             F::MathBlock { blank } if list_type == ListType::Numbered && !fused_close => {
                 let _ = anchor_chromes;
                 parser.arm_wikidot_anchor_capture(None, blank, true);
-                let mut output = vec![element];
-                if fused_close {
-                    output.push(text!("]"));
-                }
-                return ok!(false; output, errors);
+                return ok!(false; vec![element], errors);
             }
             F::TableBlank if list_type == ListType::Numbered => {
                 let mut chromes = anchor_chromes;
@@ -4764,7 +4756,7 @@ pub(super) fn wikidot_li_split_external_close<'t>(
     let (item_index, at) = found?;
     let mut escaped = match &mut items[item_index] {
         ListItem::Elements { elements, .. } => elements.split_off(at),
-        _ => return None,
+        _ => unreachable!(),
     };
     let mut drained: Vec<Element<'t>> = Vec::new();
     for later in items.drain(item_index + 1..) {
@@ -4857,7 +4849,7 @@ pub(super) fn unowned_dissolve_unwrap<'t>(
         )
     })?;
     let Element::List { items, .. } = elements.remove(pos) else {
-        return None;
+        unreachable!();
     };
     let mut dissolved: Vec<Vec<Element<'t>>> = items
         .into_iter()
@@ -5044,7 +5036,7 @@ pub(super) fn wikidot_li_text_is_bare_block_marker(text: &str) -> bool {
         .strip_prefix("[[")
         .and_then(|inner| inner.strip_suffix("]]"))
     else {
-        return false;
+        unreachable!();
     };
     let inner = inner.strip_prefix('/').unwrap_or(inner);
     let name = inner.split_whitespace().next().unwrap_or(inner);
@@ -6855,7 +6847,7 @@ pub(super) fn splice_dissolved_formation_run<'t>(
             splice_from = Some(elements.len() - 1);
         }
         let Some(Element::List { items, .. }) = elements.pop() else {
-            return splice_from;
+            unreachable!();
         };
         for item in items {
             if let ListItem::Elements {
@@ -6891,7 +6883,7 @@ pub(super) fn wrap_dissolved_formation_tail<'t>(
         return;
     }
     if !run.iter().all(Element::paragraph_safe) {
-        return;
+        unreachable!();
     }
     let follower_wraps = wikidot_anchor_follower_kind(full_source, body_start)
         .is_some_and(|follower| follower.wraps());

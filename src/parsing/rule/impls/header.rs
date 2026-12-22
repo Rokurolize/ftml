@@ -269,15 +269,16 @@ pub(super) fn consume_header_once<'r, 't>(
                 all_errors,
             );
         }
-        if let Elements::Single(Element::Container(container)) = &mut elements {
-            container.elements_mut().retain(|element| {
-                !matches!(
-                    element,
-                    Element::Text(text) | Element::Raw(text)
-                        if text.chars().all(char::is_whitespace)
-                )
-            });
-        }
+        let Elements::Single(Element::Container(container)) = &mut elements else {
+            unreachable!();
+        };
+        container.elements_mut().retain(|element| {
+            !matches!(
+                element,
+                Element::Text(text) | Element::Raw(text)
+                    if text.chars().all(char::is_whitespace)
+            )
+        });
     }
 
     if parser.settings().layout.legacy()
@@ -374,12 +375,10 @@ pub(super) fn consume_header_once<'r, 't>(
         match &toc_elements {
             Some(toc) => parser.push_table_of_contents_entry(heading.level, toc),
             None => {
-                if let Elements::Single(Element::Container(container)) = &elements {
-                    parser.push_table_of_contents_entry(
-                        heading.level,
-                        container.elements(),
-                    );
-                }
+                let Elements::Single(Element::Container(container)) = &elements else {
+                    unreachable!();
+                };
+                parser.push_table_of_contents_entry(heading.level, container.elements());
             }
         }
     }
@@ -500,9 +499,10 @@ fn collect_wikidot_replacement_merged_heading<'r, 't>(
     let second = collect_container(parser, RULE_HEADER, ctype, close, &[], None)?;
     let (second_elements, second_errors, _) = second.into();
     errors.extend(second_errors);
-    if let Elements::Single(Element::Container(container)) = second_elements {
-        elements.extend(Vec::<Element>::from(container));
-    }
+    let Elements::Single(Element::Container(container)) = second_elements else {
+        unreachable!();
+    };
+    elements.extend(Vec::<Element>::from(container));
     elements.push(Element::LineBreak);
     elements.push(Element::LineBreak);
     let content = Elements::Single(Element::Container(Container::new(

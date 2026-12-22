@@ -1938,7 +1938,7 @@ fn repair_wikidot_footnote_bibliography_marker_line<'t>(
         return;
     }
     let Some(last) = elements.last() else {
-        return;
+        unreachable!("elements.iter().any() succeeded above");
     };
     let matches_shape = matches!(
         last,
@@ -4094,5 +4094,26 @@ mod targeted_footnote_batch5_tests {
             "expected paragraph with fused footnote bracket after span close, got {:?}",
             result.item
         );
+    }
+
+    #[test]
+    fn footnote_unclosed_in_bibliography_and_strip_trailing_non_text() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}bibliography]]\n: a \u{5b}\u{5b}footnote]]x\n\u{5b}\u{5b}/bibliography]]";
+        let tokenization = crate::tokenize(source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let _ = tree;
+
+        let mut elements = vec![Element::LineBreak];
+        assert!(!wikidot_footnote_strip_trailing_text(&mut elements, "x"));
+
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Borrowed("x"))],
+            AttributeMap::new(),
+        ))];
+        bare_wikidot_footnote_spent_quote_tail(&mut elements);
+        assert_eq!(elements.len(), 1);
     }
 }

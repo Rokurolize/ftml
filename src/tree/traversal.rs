@@ -118,9 +118,7 @@ where
                     output
                 })
             })
-            .unwrap_or_else(|error| {
-                panic!("unable to start bounded FTML tree worker {name}: {error}")
-            });
+            .expect("unable to start bounded FTML tree worker");
         match handle.join() {
             Ok(output) => output,
             Err(payload) => std::panic::resume_unwind(payload),

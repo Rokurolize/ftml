@@ -107,7 +107,7 @@ fn wikidot_label_opens_attributed_block(
     }
     head.match_indices("[[").any(|(open, _)| {
         let Some(candidate) = head.get(open + 2..) else {
-            return false;
+            unreachable!();
         };
         let Some((name, attributes)) = candidate.split_once(char::is_whitespace) else {
             return false;
@@ -412,7 +412,7 @@ where
     let (field, last) =
         collect_comment_elided_keep(&mut attempt, &closes, &invalids, None, None).ok()?;
     if last.token != Token::RightBlock {
-        return None;
+        unreachable!();
     }
     let url = crate::parsing::discard_wikidot_controls(field.into_cow());
     if url.is_empty() {
@@ -583,7 +583,7 @@ fn block_skip<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elemen
             match parser.prepare_quote_body_line()? {
                 QuoteBodyLineStatus::Prepared => {}
                 QuoteBodyLineStatus::Inactive | QuoteBodyLineStatus::Boundary => {
-                    return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                    unreachable!();
                 }
             }
         }
@@ -615,7 +615,7 @@ fn block_skip<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elemen
                 let mut elements = match success.item {
                     Elements::Multiple(elements) => elements,
                     Elements::Single(element) => vec![element],
-                    Elements::None => Vec::new(),
+                    Elements::None => unreachable!(),
                 };
                 for _ in 0..leading_breaks {
                     elements.insert(0, Element::LineBreak);

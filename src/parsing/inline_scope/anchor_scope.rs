@@ -106,9 +106,10 @@ pub(super) fn collapse_empty_anchor_multiplicity<'t>(elements: &mut Vec<Element<
             if closes > 0 {
                 let mut iter = items.into_iter();
                 for _ in 0..i {
-                    if let Some(item) = iter.next() {
-                        output.push(item);
-                    }
+                    let Some(item) = iter.next() else {
+                        unreachable!();
+                    };
+                    output.push(item);
                 }
                 for _ in i..close_scan {
                     let _ = iter.next();
@@ -1155,11 +1156,11 @@ pub(super) fn fix_crossing_anchor_breaks<'t>(
     };
     let index = anchor + 1 + index;
     let Element::Container(container) = &mut children[index] else {
-        return false;
+        unreachable!();
     };
     let elements = container.elements_mut();
     let Some(literal_end) = closer_literal_end_index(elements) else {
-        return false;
+        unreachable!();
     };
     let mut breaks = 0usize;
     for element in &elements[literal_end..] {

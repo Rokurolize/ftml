@@ -332,7 +332,7 @@ fn join_paragraph_tail_with_next_explicit_list<'t>(elements: &mut Vec<Element<'t
             continue;
         }
         let Element::Container(paragraph) = &elements[index] else {
-            continue;
+            unreachable!();
         };
         if !stream_has_pairing_material(paragraph.elements()) {
             continue;
@@ -340,7 +340,7 @@ fn join_paragraph_tail_with_next_explicit_list<'t>(elements: &mut Vec<Element<'t
         let (head, tail) = elements.split_at_mut(index + 1);
         let paragraph = &mut head[index];
         let Element::Container(paragraph) = paragraph else {
-            continue;
+            unreachable!();
         };
         let mut segments: Vec<&mut Vec<Element<'t>>> = vec![paragraph.elements_mut()];
         segments.extend(segment_vecs_mut(&mut tail[0]));
@@ -1702,9 +1702,7 @@ fn repair_fifo_triples_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
             .as_ref()
             .and_then(FormatShell::from_element)
         else {
-            output.push(take_element(&mut input, index));
-            index += 1;
-            continue;
+            unreachable!();
         };
         let outer_kind = outer.shell.kind();
         let middle_kind = middle.shell.kind();
@@ -1719,9 +1717,7 @@ fn repair_fifo_triples_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
         }
         let Some(children) = input[inner_index].as_ref().and_then(formatter_children)
         else {
-            output.push(take_element(&mut input, index));
-            index += 1;
-            continue;
+            unreachable!();
         };
         let Some(outer_close) = find_text_marker(children, outer_kind.close_marker())
         else {
@@ -2267,7 +2263,7 @@ fn trailing_dash_residual_start(children: &[Element<'_>]) -> Option<usize> {
         .iter()
         .map(|element| match element {
             Element::Text(value) => value.len(),
-            _ => 0,
+            _ => unreachable!(),
         })
         .sum();
     (index > 0 && total >= 2).then_some(index)
@@ -2294,7 +2290,7 @@ fn strike_split_close(
         && let Some(child_index) = trailing_dash_residual_start(children)
     {
         let Element::Text(value) = &children[child_index] else {
-            return None;
+            unreachable!();
         };
         return Some(StrikeSplitClose {
             child_index,
@@ -4566,7 +4562,7 @@ fn expansion_of(element: &Element<'_>) -> Option<Expansion> {
                 FormatKind::Strike => {
                     Some(Expansion::Format(InlineFormatKind::Strikethrough))
                 }
-                FormatKind::Color => None,
+                FormatKind::Color => unreachable!(),
             }
         }
         _ => None,
@@ -5218,7 +5214,7 @@ fn strip_cross_boundary_dash_open(elements: &mut Vec<Element<'_>>) -> bool {
     }
     let mut before = String::new();
     let Some((_, prefix)) = elements.split_last() else {
-        return false;
+        unreachable!();
     };
     for element in prefix {
         let Element::Text(value) = element else {
@@ -6373,7 +6369,7 @@ fn expand_dash_format_container<'t>(
     let children: &[Element<'t>] = match container {
         Element::Container(container) => container.elements(),
         Element::Color { elements, .. } => elements,
-        _ => return None,
+        _ => unreachable!(),
     };
     let child_stream = dash_flatten_scan(children)?;
     let continuation = build_dash_scan(
@@ -6521,9 +6517,8 @@ fn emit_dash_pairs_flat<'t>(
             }
         }
     }
-    while next_event < events.len() {
-        output.push(strike_event(events[next_event].1));
-        next_event += 1;
+    if next_event < events.len() {
+        unreachable!();
     }
 }
 
@@ -6584,7 +6579,7 @@ fn next_crossed_indices(
             continue;
         };
         let Some(children) = formatter_children(&elements[index]) else {
-            continue;
+            unreachable!();
         };
         for outer_kind in FormatKind::ALL {
             if outer_kind == inner_shell.kind() {
@@ -8516,6 +8511,10 @@ mod coverage_batch5_inline_format_tests {
         let mut elements = vec![bare_table(TableType::Advanced)];
         normalize_sequence_children(&mut elements);
         assert_eq!(elements.len(), 1);
+
+        let mut simple = vec![bare_table(TableType::Simple)];
+        normalize_sequence_children(&mut simple);
+        assert_eq!(simple.len(), 1);
     }
 
     #[test]

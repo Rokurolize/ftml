@@ -553,6 +553,8 @@ where
                                         if let Some(last_li) = sibling_li_items.last_mut()
                                         {
                                             last_li.extend(tail_after_sibling_li);
+                                        } else {
+                                            unreachable!();
                                         }
                                         for li_elems in sibling_li_items {
                                             list_items.push(
@@ -751,18 +753,16 @@ where
             if scan.current().token == Token::RightBlock {
                 let tok_end = scan.current().span.end;
                 scan.step()?;
-                if let Some(raw) = source.get(tok_start..tok_end) {
-                    target.push(Element::Text(Cow::Borrowed(raw)));
-                }
-            } else if let Some(raw) = source.get(tok_start..scan.current().span.start) {
-                target.push(Element::Text(Cow::Borrowed(raw)));
+                target.push(Element::Text(Cow::Borrowed(&source[tok_start..tok_end])));
+            } else {
+                target.push(Element::Text(Cow::Borrowed(
+                    &source[tok_start..scan.current().span.start],
+                )));
             }
         } else {
             let tok_end = scan.current().span.end;
             scan.step()?;
-            if let Some(raw) = source.get(cur_start..tok_end) {
-                target.push(Element::Text(Cow::Borrowed(raw)));
-            }
+            target.push(Element::Text(Cow::Borrowed(&source[cur_start..tok_end])));
         }
     }
     let wrap_literal_li_blank_para = flag_score
@@ -887,8 +887,7 @@ where
             _ => {}
         }
         if scan.step().is_err() {
-            parser.cache_block_end_scan_outcomes(CACHE_NAME, &seen_openers, false);
-            return false;
+            unreachable!();
         }
     }
 }

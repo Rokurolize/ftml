@@ -171,7 +171,7 @@ pub(super) fn evaluate(
                     Err(ExpressionError::Invalid) => {
                         let tail = syntax_tail(expression, parser.offset);
                         if tail.is_empty() {
-                            Err(ExpressionError::Invalid)
+                            unreachable!()
                         } else {
                             Err(ExpressionError::SyntaxNear(tail))
                         }
@@ -191,7 +191,7 @@ pub(super) fn evaluate(
         Err(ExpressionError::Invalid) => {
             let tail = syntax_tail(expression, parser.offset);
             if tail.is_empty() {
-                return Err(ExpressionError::Invalid);
+                unreachable!();
             }
             return Err(ExpressionError::SyntaxNear(tail));
         }
@@ -964,7 +964,7 @@ fn format_number(value: f64) -> String {
     }
     let scientific = format!("{value:.11E}");
     let Some((mantissa, raw_exponent)) = scientific.split_once('E') else {
-        return scientific;
+        unreachable!();
     };
     let Ok(exponent) = raw_exponent.parse::<i32>() else {
         return scientific;
@@ -1836,6 +1836,23 @@ mod targeted_expression_tests {
         assert_eq!(
             evaluate("1 !2", options),
             Err(ExpressionError::SyntaxNear("!2".to_owned())),
+        );
+        assert_eq!(
+            evaluate("* ()", options),
+            Err(ExpressionError::TooFewParameters("*", 2, 0)),
+        );
+        assert_eq!(
+            evaluate("* .x", options),
+            Err(ExpressionError::SyntaxNear(".x".to_owned())),
+        );
+        assert_eq!(
+            evaluate(".x", options),
+            Err(ExpressionError::SyntaxNear(".x".to_owned())),
+        );
+        assert_eq!(evaluate("(())", options), Ok(Value::Null));
+        assert_eq!(
+            evaluate("(1, 2)", options),
+            Err(ExpressionError::TooManyValues)
         );
     }
 

@@ -5642,4 +5642,15 @@ mod targeted_tabs_batch5_tests {
         assert!(debug.contains("Content("), "{debug}");
         assert!(debug.contains("Remote("), "{debug}");
     }
+
+    #[test]
+    fn tabs_append_blockquote_tail_nested() {
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Blockquote,
+            Vec::new(),
+            AttributeMap::new(),
+        ))];
+        append_blockquote_tail(&mut elements, 1);
+        assert_eq!(elements.len(), 1);
+    }
 }

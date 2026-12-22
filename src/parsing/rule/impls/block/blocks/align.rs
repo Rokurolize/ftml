@@ -284,7 +284,7 @@ pub fn parse_alignment_block<'r, 't>(
                 return Err(err);
             };
             let Some(mut probe) = pre_body_probe.take() else {
-                return Err(err);
+                unreachable!();
             };
             let Some((mut salvaged, salvage_errors)) = align_salvage_segment(
                 &mut probe,

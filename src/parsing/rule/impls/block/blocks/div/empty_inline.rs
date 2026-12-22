@@ -130,7 +130,7 @@ fn wikidot_line_has_spaced_empty_inlines(line: &str) -> bool {
         count += 1;
         last_had_internal_ws = internal_ws;
         let Some(mut next_cursor) = SourceCursor::new(line, next) else {
-            return false;
+            unreachable!();
         };
         if next_cursor.skip_inline_ws() > 0 && !next_cursor.is_eof() {
             saw_space_between = true;

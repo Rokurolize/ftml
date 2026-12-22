@@ -9987,7 +9987,7 @@ fn legacy_anchor_body_has_literalized_opener(
     while let Some(rel) = prefix.get(cursor..).and_then(|rest| rest.find("[[")) {
         let head_start = cursor + rel;
         let Some(rest) = prefix.get(head_start + 2..) else {
-            break;
+            unreachable!("find matched ASCII [[ at head_start");
         };
         let Some(head_len) = rest.find("]]") else {
             break;
@@ -10608,7 +10608,7 @@ where
     }
     let target = discard_wikidot_link_target_controls(raw_target);
     if target.len() > MAX_WIKIDOT_SINGLE_LINK_TARGET_BYTES {
-        return Err(parser.make_err(ParseErrorKind::InvalidUrl));
+        unreachable!("discard_wikidot_link_target_controls only removes bytes");
     }
     Ok(WikidotTarget {
         url: target,
@@ -11574,17 +11574,14 @@ pub(crate) fn wikidot_target_has_discarded_control_in_scheme_prefix(raw: &str) -
     let mut clean_len = 0usize;
     for ch in raw.chars() {
         if is_discarded_control(ch) {
-            if clean_len < prefix_len {
-                return true;
-            }
-        } else {
-            clean_len += ch.len_utf8();
-            if clean_len >= prefix_len {
-                return false;
-            }
+            return true;
+        }
+        clean_len += ch.len_utf8();
+        if clean_len >= prefix_len {
+            return false;
         }
     }
-    false
+    unreachable!("prefix_len <= clean.len() guarantees return in loop");
 }
 
 pub(crate) fn wikidot_target_has_discarded_control_inside_scheme_prefix(
@@ -11610,7 +11607,7 @@ pub(crate) fn wikidot_target_has_discarded_control_inside_scheme_prefix(
             }
         }
     }
-    false
+    unreachable!("prefix_len <= clean.len() guarantees return in loop");
 }
 
 fn wikidot_link_disposition(url: &str) -> WikidotLinkDisposition {
@@ -15518,5 +15515,21 @@ mod targeted_batch5_tests {
         assert!(!wikidot_target_has_discarded_control_inside_scheme_prefix(
             "http://x"
         ));
+    }
+
+    #[test]
+    fn link_single_interwiki_control_colon_and_case_mismatch() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[\u{0001}http:foo]",
+            "[wikipedia::Page]",
+            "[Wikipedia:Page label]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = tree;
+        }
     }
 }

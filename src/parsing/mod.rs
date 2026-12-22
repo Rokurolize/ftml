@@ -1025,7 +1025,7 @@ fn wikidot_redistribute_crossed_breaks(
         }
         return;
     }
-    if wikidot_blank_line_span(span).is_none() {
+    let Some((blank_start, blank_end)) = wikidot_blank_line_span(span) else {
         let lines: Vec<&str> = span.split('\n').collect();
         if lines.len() >= 2 {
             let head_breaks = usize::from(wikidot_line_ends_with_break_marker(lines[0]));
@@ -1043,9 +1043,6 @@ fn wikidot_redistribute_crossed_breaks(
                 tail.insert(0, element);
             }
         }
-        return;
-    }
-    let Some((blank_start, blank_end)) = wikidot_blank_line_span(span) else {
         return;
     };
     let pre_lines: Vec<&str> = span[..blank_start].split('\n').collect();
@@ -4630,9 +4627,7 @@ fn unwrap_wikidot_bare_div_definition_paragraph<'t>(
     source: &str,
 ) {
     let mut lines = source.split('\n');
-    let Some(div_line) = lines.next() else {
-        return;
-    };
+    let div_line = lines.next().expect("split yields first");
     let lower = div_line.to_ascii_lowercase();
     if !lower.starts_with("[[div]]") || div_line.len() == "[[div]]".len() {
         return;
@@ -4651,7 +4646,7 @@ fn unwrap_wikidot_bare_div_definition_paragraph<'t>(
         return;
     }
     let Some(Element::Container(container)) = elements.pop() else {
-        return;
+        unreachable!()
     };
     *elements = Vec::from(container);
 }

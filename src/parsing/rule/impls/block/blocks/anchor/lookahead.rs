@@ -116,7 +116,7 @@ pub(super) fn wikidot_scored_anchor_leads_explicit_list_with_scored_tail(
         return false;
     }
     let Some(inner) = tag_rest.strip_suffix("]]") else {
-        return false;
+        unreachable!("tag_rest ends_with ]] was checked above");
     };
     let name_end = inner
         .find(|c: char| c.is_ascii_whitespace())
@@ -823,7 +823,7 @@ pub(super) fn wikidot_unshielded_anchor_has_closer(
         let marker_start = pos + rel;
         let start = marker_start + 3;
         let Some(rest) = source.get(start..) else {
-            break;
+            unreachable!("find matched ASCII [[/ at marker_start");
         };
         let Some(close_rel) = rest.find("]]") else {
             break;
@@ -848,7 +848,7 @@ pub(super) fn wikidot_unshielded_anchor_has_closer(
         if prefix.as_bytes().get(idx + 2) == Some(&b'/') {
             let name_start = idx + 3;
             let Some(tail) = prefix.get(name_start..) else {
-                break;
+                unreachable!("ASCII / byte exists at idx + 2");
             };
             let Some(close_rel) = tail.find("]]") else {
                 break;
@@ -898,7 +898,7 @@ pub(super) fn anchor_closers_eaten_by_code_token(
     while let Some(rel) = source.get(pos..).and_then(|suffix| suffix.find("[[/")) {
         let start = pos + rel;
         let Some(rest) = source.get(start + 3..) else {
-            break;
+            unreachable!("find matched ASCII [[/ at start");
         };
         let Some(close_rel) = rest.find("]]") else {
             break;
@@ -2282,5 +2282,27 @@ mod targeted_lookahead_tests {
             wikidot_skip_scored_anchor_blank_leading_ws(&mut parser, 2);
             assert!(parser.current().span.start >= 2);
         }
+    }
+
+    #[test]
+    fn lookahead_ws_list_end_of_input_guard() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\n ";
+        let tokenization = crate::tokenize(source).with_tokens(vec![
+            crate::parsing::ExtractedToken {
+                token: Token::LineBreak,
+                slice: "\n",
+                span: 0..1,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::Whitespace,
+                slice: " ",
+                span: 1..2,
+            },
+        ]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_next_line_starts_native_list(&parser));
+        let _ = parser.step();
     }
 }

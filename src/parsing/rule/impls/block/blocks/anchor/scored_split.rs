@@ -100,7 +100,7 @@ pub(super) fn wikidot_classify_unscored_anchor_native_list_scored_split(
     }
     let lead_lines: Vec<&str> = lead[1..].split('\n').collect();
     if lead_lines.is_empty() {
-        return None;
+        unreachable!("str::split always yields at least one element");
     }
     for (idx, line) in lead_lines.iter().enumerate() {
         let is_list = line.starts_with("* ") || line.starts_with("# ");

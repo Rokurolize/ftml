@@ -430,7 +430,7 @@ fn find_css_selector(text: &str, pos: usize) -> Option<CustomHit> {
         }
         search = next_boundary(text, found.start() + 1);
         if search >= text.len() {
-            return None;
+            unreachable!();
         }
     }
 }
@@ -1331,5 +1331,12 @@ mod matcher_tests {
         assert!(find_html_tagname("x", 0).is_none());
         assert!(find_html_tagname("xy", 0).is_none());
         assert!(html_tag_re().is_match(b"x"));
+    }
+
+    #[test]
+    fn dtd_tag_and_css_selector_cover_eof_and_colon_guard() {
+        assert!(find_dtd_tagname("!x", 0).is_none());
+        assert!(find_css_selector("a:hover", 0).is_some());
+        assert!(find_css_selector("a: ", 0).is_none());
     }
 }

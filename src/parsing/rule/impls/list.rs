@@ -719,7 +719,6 @@ fn wikidot_escape_batch_breaks_block(element: &Element) -> bool {
 
 fn wikidot_escape_batches(escaped: &[Element]) -> Vec<ParagraphSplitEntry> {
     let mut entries: Vec<ParagraphSplitEntry> = Vec::new();
-    let mut bare = false;
     let mut index = 0usize;
     let mut run_start = 0usize;
     let mut run_safe = true;
@@ -738,7 +737,6 @@ fn wikidot_escape_batches(escaped: &[Element]) -> Vec<ParagraphSplitEntry> {
             }
             run_start = index;
             run_safe = false;
-            bare = true;
             index += 1;
         } else if wikidot_escape_batch_breaks_block(element) {
             if index > run_start {
@@ -752,18 +750,7 @@ fn wikidot_escape_batches(escaped: &[Element]) -> Vec<ParagraphSplitEntry> {
             index += 1;
             run_start = index;
             run_safe = true;
-            bare = false;
         } else {
-            let safe = !bare;
-            if safe != run_safe && index > run_start {
-                entries.push((
-                    index - run_start,
-                    run_safe,
-                    ParagraphSplitKind::Paragraph,
-                ));
-                run_start = index;
-                run_safe = safe;
-            }
             index += 1;
         }
     }
@@ -773,9 +760,6 @@ fn wikidot_escape_batches(escaped: &[Element]) -> Vec<ParagraphSplitEntry> {
             run_safe,
             ParagraphSplitKind::Paragraph,
         ));
-    }
-    if entries.is_empty() && !escaped.is_empty() {
-        entries.push((escaped.len(), true, ParagraphSplitKind::Paragraph));
     }
     entries
 }
@@ -928,7 +912,7 @@ fn trim_wikidot_flat_close_space(elements: &mut Vec<Element>) {
             break;
         }
         if trimmed.is_empty() {
-            elements.pop();
+            unreachable!();
         } else {
             *text = trimmed.to_owned().into();
         }
@@ -1462,7 +1446,7 @@ fn wikidot_line_ends_with_scored_anchor_close(
         return false;
     }
     let Ok(before_close) = std::str::from_utf8(before_bytes) else {
-        return false;
+        unreachable!();
     };
     let lower = before_close.to_ascii_lowercase();
     let Some(open_pos) = lower.rfind("[[a_") else {
@@ -2519,9 +2503,10 @@ pub(crate) fn wikidot_split_scored_anchor_blockquote<'t>(
     let tail = elements.split_off(bq_idx);
     let mut escaped = Vec::new();
     let mut iter = tail.into_iter();
-    if let Some(Element::Container(mut bq)) = iter.next() {
-        escaped.extend(std::mem::take(bq.elements_mut()));
-    }
+    let Some(Element::Container(mut bq)) = iter.next() else {
+        unreachable!();
+    };
+    escaped.extend(std::mem::take(bq.elements_mut()));
     escaped.extend(iter);
     Some(escaped)
 }
@@ -2558,10 +2543,10 @@ fn wikidot_split_trailing_unscored_div<'t>(
     if !lower[..last_div_open].contains("\\\n") {
         return None;
     }
-    if let Some(Element::Container(mut div)) = elements.pop() {
-        return Some(std::mem::take(div.elements_mut()));
-    }
-    None
+    let Some(Element::Container(mut div)) = elements.pop() else {
+        unreachable!();
+    };
+    Some(std::mem::take(div.elements_mut()))
 }
 
 fn wikidot_unscored_crossed_container_open_here(source: &str, start: usize) -> bool {
@@ -3397,10 +3382,7 @@ pub(crate) fn fuse_wikidot_run_item<'t>(item: ListItem<'t>) -> Vec<ListItem<'t>>
             attributes,
             elements: vec![other],
         }],
-        None => vec![ListItem::Elements {
-            attributes,
-            elements: Vec::new(),
-        }],
+        None => unreachable!(),
     }
 }
 
@@ -3794,21 +3776,27 @@ mod tests {
             ),
         ];
 
-        let Some(Element::List { items, .. }) =
-            build_list_element(ListType::Bullet, list)
-        else {
-            panic!("expected a list element");
-        };
-        let [ListItem::Elements { elements, .. }] = items.as_slice() else {
-            panic!("expected one parent item, got {items:?}");
-        };
-        let [Element::Text { .. }, Element::List { ltype, items, .. }] =
-            elements.as_slice()
-        else {
-            panic!("expected parent text followed by a nested list, got {elements:?}");
-        };
-        assert_eq!(*ltype, ListType::Numbered);
-        assert_eq!(items.len(), 1);
+        let built =
+            build_list_element(ListType::Bullet, list).expect("expected a list element");
+        assert!(matches!(
+            built,
+            Element::List { items, .. }
+                if matches!(
+                    items.as_slice(),
+                    [ListItem::Elements { elements, .. }]
+                        if matches!(
+                            elements.as_slice(),
+                            [
+                                Element::Text { .. },
+                                Element::List {
+                                    ltype: ListType::Numbered,
+                                    items: nested_items,
+                                    ..
+                                }
+                            ] if nested_items.len() == 1
+                        )
+                )
+        ));
     }
 
     #[test]
@@ -3840,18 +3828,19 @@ mod tests {
         let success = RULE_LIST
             .try_consume(&mut parser)
             .expect("list should skip the empty item and keep the non-empty item");
-        let Elements::Multiple(elements) = success.item else {
-            panic!("expected one list, got {:?}", success.item);
-        };
-        let [Element::List { ltype, items, .. }] = elements.as_slice() else {
-            panic!("expected one list, got {elements:?}");
-        };
-        assert_eq!(*ltype, ListType::Bullet);
-        assert_eq!(items.len(), 1);
-        match &items[0] {
-            ListItem::Elements { elements, .. } => assert_eq!(elements, &[text!("item")]),
-            other => panic!("expected a list item, got {other:?}"),
-        }
+        assert!(matches!(
+            &success.item,
+            Elements::Multiple(elements)
+                if matches!(
+                    elements.as_slice(),
+                    [Element::List { ltype: ListType::Bullet, items, .. }]
+                        if matches!(
+                            items.as_slice(),
+                            [ListItem::Elements { elements, .. }]
+                                if elements == &[text!("item")]
+                        )
+                )
+        ));
 
         let tokenization = crate::tokenize("* good\n*bad");
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
@@ -3863,13 +3852,14 @@ mod tests {
         let success = RULE_LIST
             .try_consume(&mut parser)
             .expect("valid first item should produce a list");
-        let Elements::Multiple(elements) = success.item else {
-            panic!("expected one list, got {:?}", success.item);
-        };
-        let [Element::List { items, .. }] = elements.as_slice() else {
-            panic!("expected one list, got {elements:?}");
-        };
-        assert_eq!(items.len(), 1);
+        assert!(matches!(
+            &success.item,
+            Elements::Multiple(elements)
+                if matches!(
+                    elements.as_slice(),
+                    [Element::List { items, .. }] if items.len() == 1
+                )
+        ));
         assert_eq!(parser.current().token, Token::BulletItem);
         assert_eq!(parser.current().slice, "*");
     }
@@ -3889,49 +3879,41 @@ mod tests {
         let success = RULE_LIST
             .try_consume(&mut parser)
             .expect("empty parent with descendants should parse as one list run");
-        let Elements::Multiple(elements) = success.item else {
-            panic!("expected one list, got {:?}", success.item);
-        };
-        let [Element::List { items, .. }] = elements.as_slice() else {
-            panic!("expected one list, got {elements:?}");
-        };
-        let [
-            ListItem::Elements {
-                elements: parent_elements,
-                ..
-            },
-            ListItem::Elements {
-                elements: after_elements,
-                ..
-            },
-        ] = items.as_slice()
-        else {
-            panic!("expected an empty parent and a root sibling, got {items:?}");
-        };
-        let [
-            Element::List {
-                items: child_items, ..
-            },
-        ] = parent_elements.as_slice()
-        else {
-            panic!(
-                "expected the empty parent to own a nested list, got {parent_elements:?}"
-            );
-        };
-        let [
-            ListItem::Elements {
-                elements: child_elements,
-                ..
-            },
-        ] = child_items.as_slice()
-        else {
-            panic!("expected one child item, got {child_items:?}");
-        };
         assert!(matches!(
-            child_elements.as_slice(),
-            [Element::Text { .. }, Element::List { .. }]
+            &success.item,
+            Elements::Multiple(elements)
+                if matches!(
+                    elements.as_slice(),
+                    [Element::List { items, .. }]
+                        if matches!(
+                            items.as_slice(),
+                            [
+                                ListItem::Elements {
+                                    elements: parent_elements,
+                                    ..
+                                },
+                                ListItem::Elements {
+                                    elements: after_elements,
+                                    ..
+                                },
+                            ] if after_elements == &[text!("after")]
+                                && matches!(
+                                    parent_elements.as_slice(),
+                                    [Element::List { items: child_items, .. }]
+                                        if matches!(
+                                            child_items.as_slice(),
+                                            [ListItem::Elements {
+                                                elements: child_elements,
+                                                ..
+                                            }] if matches!(
+                                                child_elements.as_slice(),
+                                                [Element::Text { .. }, Element::List { .. }]
+                                            )
+                                        )
+                                )
+                        )
+                )
         ));
-        assert_eq!(after_elements, &[text!("after")]);
     }
 
     fn leaked_parser_with_layout(
@@ -4781,13 +4763,14 @@ mod tests {
         let success = RULE_LIST
             .try_consume(&mut parser)
             .expect("first list run should parse");
-        let Elements::Multiple(elements) = success.item else {
-            panic!("expected one list, got {:?}", success.item);
-        };
-        let [Element::List { items, .. }] = elements.as_slice() else {
-            panic!("expected one list, got {elements:?}");
-        };
-        assert_eq!(items.len(), 1);
+        assert!(matches!(
+            &success.item,
+            Elements::Multiple(elements)
+                if matches!(
+                    elements.as_slice(),
+                    [Element::List { items, .. }] if items.len() == 1
+                )
+        ));
         assert_eq!(parser.current().token, Token::BulletItem);
         assert_eq!(parser.current().slice, "*");
 
@@ -4800,13 +4783,14 @@ mod tests {
         let success = RULE_LIST
             .try_consume(&mut parser)
             .expect("contiguous list run should parse");
-        let Elements::Multiple(elements) = success.item else {
-            panic!("expected one list, got {:?}", success.item);
-        };
-        let [Element::List { items, .. }] = elements.as_slice() else {
-            panic!("expected one list, got {elements:?}");
-        };
-        assert_eq!(items.len(), 2);
+        assert!(matches!(
+            &success.item,
+            Elements::Multiple(elements)
+                if matches!(
+                    elements.as_slice(),
+                    [Element::List { items, .. }] if items.len() == 2
+                )
+        ));
     }
 
     #[test]

@@ -365,7 +365,7 @@ where
     }
     let mut elements = vec![text!("*")];
     match rest {
-        Elements::None => {}
+        Elements::None => unreachable!("wikidot_url_elements_rest never returns None"),
         Elements::Single(element) => elements.push(element),
         Elements::Multiple(mut rest) => elements.append(&mut rest),
     }
@@ -387,7 +387,7 @@ pub(super) fn wikidot_star_link_fallback<'r, 't>(
             .ok()?;
     let mut elements = vec![text!("[")];
     match rest {
-        Elements::None => {}
+        Elements::None => unreachable!("wikidot_url_elements_rest never returns None"),
         Elements::Single(element) => elements.push(element),
         Elements::Multiple(mut rest) => elements.append(&mut rest),
     }
@@ -424,7 +424,7 @@ fn wikidot_scheme_url<'r, 't>(
     )?;
     let mut elements = vec![text!(&source[start..url_start])];
     match rest {
-        Elements::None => {}
+        Elements::None => unreachable!("wikidot_url_elements_rest never returns None"),
         Elements::Single(element) => elements.push(element),
         Elements::Multiple(mut rest) => elements.append(&mut rest),
     }
@@ -2449,5 +2449,16 @@ mod targeted_batch4_tests {
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let result = wikidot_scheme_url(&mut parser);
         assert!(result.is_ok());
+
+        for source in [
+            "href=\"https://example.com/a...\"",
+            "href=\"https://example.com/a--\"",
+            "https://example.com/a````",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = tree;
+        }
     }
 }

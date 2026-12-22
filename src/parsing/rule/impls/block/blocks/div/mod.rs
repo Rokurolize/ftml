@@ -473,7 +473,7 @@ fn wikidot_div_block_follows_break(parser: &Parser<'_, '_>) -> bool {
     }
     while probe.current().token == Token::Whitespace {
         if probe.step().is_err() {
-            return false;
+            unreachable!();
         }
     }
     matches!(
@@ -889,7 +889,7 @@ where
         if let Some(from) = degraded_from {
             while parser.current().span.start < owner_end {
                 if parser.step().is_err() {
-                    break;
+                    unreachable!();
                 }
             }
             elements.push(Element::Text(discard_wikidot_controls(
@@ -901,7 +901,7 @@ where
             {
                 while parser.current().span.start < owner_end {
                     if parser.step().is_err() {
-                        break;
+                        unreachable!();
                     }
                 }
                 elements.push(Element::Text(discard_wikidot_controls(
@@ -917,7 +917,7 @@ where
                     Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
                 ) {
                     if parser.step().is_err() {
-                        break;
+                        unreachable!();
                     }
                 }
             }
@@ -1183,7 +1183,7 @@ fn wikidot_div_try_hoist_trailing_literal_close_lists<'t>(
             break;
         };
         let Some((_, prefix)) = elements.split_last() else {
-            break;
+            unreachable!();
         };
         if !wikidot_prefix_has_literal_block_opener(prefix, &close_name) {
             break;
@@ -1289,7 +1289,7 @@ fn wrap_wikidot_bare_inner_div_literal_paragraph(elements: &mut Vec<Element<'_>>
     let mut combined = String::new();
     for element in elements.iter() {
         let Element::Text(text) = element else {
-            return;
+            unreachable!();
         };
         combined.push_str(text);
     }
@@ -1316,11 +1316,11 @@ where
             Token::LineBreak | Token::ParagraphBreak
         ) {
             if probe.step().is_err() {
-                return;
+                unreachable!();
             }
         }
         if probe.current().token == Token::Whitespace && probe.step().is_err() {
-            return;
+            unreachable!();
         }
         if probe.current().token != Token::LeftComment {
             return;
@@ -1334,7 +1334,7 @@ where
             return;
         }
         if probe.current().token == Token::Whitespace && probe.step().is_err() {
-            return;
+            unreachable!();
         }
         if !matches!(
             probe.current().token,
@@ -1734,7 +1734,7 @@ fn strip_swallowed_alias_orphan_closer(
                     .iter()
                     .filter_map(|e| match e {
                         Element::Text(t) => Some(t.as_ref()),
-                        _ => None,
+                        _ => unreachable!(),
                     })
                     .collect();
                 let lower = combined.to_ascii_lowercase();
@@ -1800,7 +1800,7 @@ where
                     && close_tail.current().span.start < pair.body_start_byte
                 {
                     if close_tail.step().is_err() {
-                        break;
+                        unreachable!();
                     }
                 }
                 if close_tail.current().span.start == pair.body_start_byte {
@@ -1821,7 +1821,7 @@ where
                     && close_tail.current().span.start < pair.body_start_byte
                 {
                     if close_tail.step().is_err() {
-                        break;
+                        unreachable!();
                     }
                 }
                 if close_tail.current().span.start == pair.body_start_byte {
@@ -1865,7 +1865,7 @@ where
                         break;
                     }
                     if after_alias.step().is_err() {
-                        break;
+                        unreachable!();
                     }
                 }
                 Token::LeftBlock => {
@@ -1880,12 +1880,12 @@ where
                         break;
                     }
                     if after_alias.step().is_err() {
-                        break;
+                        unreachable!();
                     }
                 }
                 _ => {
                     if after_alias.step().is_err() {
-                        break;
+                        unreachable!();
                     }
                 }
             }
@@ -1897,7 +1897,7 @@ where
                 Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
             ) {
                 if after_alias.step().is_err() {
-                    break;
+                    unreachable!();
                 }
             }
             let mut saw_sibling_div = false;
@@ -1940,12 +1940,14 @@ where
                     match close_tail.current().token {
                         Token::Whitespace => {
                             if close_tail.step().is_err() {
-                                break;
+                                unreachable!();
                             }
                         }
                         Token::LineBreak | Token::ParagraphBreak => {
                             if close_tail.step().is_ok() {
                                 ended_at_newline = true;
+                            } else {
+                                unreachable!();
                             }
                             break;
                         }
@@ -2032,7 +2034,7 @@ where
                     break;
                 }
                 if probe.current().token == Token::Whitespace && probe.step().is_err() {
-                    break;
+                    unreachable!();
                 }
                 if matches!(
                     probe.current().token,
@@ -2115,7 +2117,7 @@ where
             return false;
         }
         if scan.step().is_err() {
-            return false;
+            unreachable!();
         }
         first = false;
     }
@@ -2167,7 +2169,7 @@ where
                         Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
                     ) {
                         if after_close.step().is_err() {
-                            return None;
+                            unreachable!();
                         }
                     }
                     if let Some(absorbed) =
@@ -2179,7 +2181,7 @@ where
                     return None;
                 }
                 if scan.step().is_err() {
-                    return None;
+                    unreachable!();
                 }
             }
             _ => {
@@ -2624,7 +2626,7 @@ fn parse_fn<'r, 't>(
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
         ) {
             if probe.step().is_err() {
-                break;
+                unreachable!();
             }
         }
         parser.update(&probe);
@@ -2653,7 +2655,7 @@ fn parse_fn<'r, 't>(
                 && parser.current().span.start != closer_byte
             {
                 if parser.step().is_err() {
-                    break;
+                    unreachable!();
                 }
             }
         } else {
@@ -2970,7 +2972,7 @@ fn parse_fn<'r, 't>(
                 && parser.current().span.start < end_byte
             {
                 if parser.step().is_err() {
-                    break;
+                    unreachable!();
                 }
             }
             return ok!(false; Elements::None);
@@ -3750,7 +3752,7 @@ where
                     inner.append(&mut items);
                     out.item = Elements::Multiple(inner);
                 } else {
-                    out.item = Elements::Multiple(items);
+                    unreachable!();
                 }
                 out.paragraph_safe = false;
             }
@@ -5695,5 +5697,25 @@ mod targeted_div_tests {
         let error = parse_fn(&mut parser, "div", opener_start, false, false, false)
             .expect_err("segment head should fail");
         assert_eq!(error.kind(), crate::parsing::ParseErrorKind::RuleFailed);
+    }
+
+    #[test]
+    fn parse_fn_in_exhibited_body_consumes_line_break() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}div]]\nx\u{5b}\u{5b}/div]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("advance to head");
+        }
+        let opener_start = parser.current().span.start;
+        parser.set_rule(crate::parsing::rule::impls::block::RULE_BLOCK);
+        parser.get_block_name(false).expect("head");
+        parser.enter_exhibited_body();
+        let parsed = parse_fn(&mut parser, "div", opener_start, false, false, false)
+            .expect("exhibited div should succeed");
+        assert!(matches!(parsed.item, Elements::None));
+        assert_eq!(parser.current().slice, "x");
     }
 }

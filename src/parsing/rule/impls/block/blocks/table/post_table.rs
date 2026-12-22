@@ -361,22 +361,11 @@ pub(super) fn collapse_wikidot_tableadv_blank_lines<'t>(
     segments.push(current);
 
     let len = segments.len();
-    if len < 2 {
-        if let Some(only) = segments.into_iter().next() {
-            *elements = only;
-        }
-        return;
-    }
-
     let mut out = Vec::new();
     let mut iter = segments.into_iter();
-    if let Some(first) = iter.next() {
-        out.extend(first);
-    }
+    out.extend(iter.next().expect("segments has at least two entries"));
     if len == 2 {
-        if let Some(last) = iter.next() {
-            out.extend(last);
-        }
+        out.extend(iter.next().expect("segments has two entries"));
     } else {
         out.push(Element::Text(Cow::Borrowed("\n")));
         let mut remaining: Vec<Vec<Element<'t>>> = iter.collect();
@@ -967,9 +956,10 @@ pub(super) fn strip_trailing_text_suffix(
     }
     let mut combined = String::new();
     for el in &flat[start..] {
-        if let Element::Text(t) = el {
-            combined.push_str(t);
-        }
+        let Element::Text(t) = el else {
+            unreachable!();
+        };
+        combined.push_str(t);
     }
     let trimmed = combined.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
     let Some(before) = strip_ascii_suffix_ignore_case(trimmed, suffix) else {

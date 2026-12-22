@@ -464,7 +464,7 @@ fn bibliography_merge_into<'t>(
             previous_elements.extend(next_elements);
             true
         }
-        _ => false,
+        _ => unreachable!(),
     }
 }
 

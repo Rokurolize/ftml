@@ -815,30 +815,31 @@ fn assemble_explicit_list_items<'r, 't>(
                         .unwrap_or("");
                     let split_lead =
                         wikidot_li_has_split_literal_lead(&list_item, list_body_source);
-                    if let Some(ListItem::Elements {
+                    let Some(ListItem::Elements {
                         elements: item_elements,
                         ..
                     }) = items.last_mut()
-                    {
-                        if split_lead {
-                            join_wikidot_mid_list_literals(
-                                parser.full_text().inner(),
-                                item_elements,
-                                &mut literal_elements,
-                            );
-                        } else {
-                            while literal_elements.first().is_some_and(|el| {
-                                matches!(el, Element::LineBreak | Element::LineBreaks(_))
-                            }) {
-                                literal_elements.remove(0);
-                            }
-                            while literal_elements.last().is_some_and(|el| {
-                                matches!(el, Element::LineBreak | Element::LineBreaks(_))
-                            }) {
-                                literal_elements.pop();
-                            }
-                            item_elements.append(&mut literal_elements);
+                    else {
+                        unreachable!("pre-li inline left Elements tail");
+                    };
+                    if split_lead {
+                        join_wikidot_mid_list_literals(
+                            parser.full_text().inner(),
+                            item_elements,
+                            &mut literal_elements,
+                        );
+                    } else {
+                        while literal_elements.first().is_some_and(|el| {
+                            matches!(el, Element::LineBreak | Element::LineBreaks(_))
+                        }) {
+                            literal_elements.remove(0);
                         }
+                        while literal_elements.last().is_some_and(|el| {
+                            matches!(el, Element::LineBreak | Element::LineBreaks(_))
+                        }) {
+                            literal_elements.pop();
+                        }
+                        item_elements.append(&mut literal_elements);
                     }
                 } else if never_close_unclosed
                     && !nested
@@ -6071,9 +6072,7 @@ pub(super) fn parse_list_item<'r, 't>(
                 wrap_last_blank_run,
             );
         }
-        if wikidot {
-            restore_wikidot_li_underscore_break_before_heading(&mut elements, source);
-        }
+        restore_wikidot_li_underscore_break_before_heading(&mut elements, source);
         reconcile_wikidot_nested_scored_literal_li_close(
             &mut elements,
             !terminated_at_cross_close,
@@ -6218,17 +6217,15 @@ pub(super) fn parse_list_item<'r, 't>(
                 );
             }
         }
-        if wikidot && !post_yield_scope {
-            let full = parser.full_text().inner();
-            let splice_from = splice_dissolved_formation_run(&mut elements, source);
-            wrap_dissolved_formation_tail(
-                &mut elements,
-                source,
-                full,
-                body_start,
-                splice_from,
-            );
-        }
+        let full = parser.full_text().inner();
+        let splice_from = splice_dissolved_formation_run(&mut elements, source);
+        wrap_dissolved_formation_tail(
+            &mut elements,
+            source,
+            full,
+            body_start,
+            splice_from,
+        );
         // lihoist p23: a body folding to a single native run list whose only
         // items are depth-2+ marker lines is no formation in live — the
         // lines dissolve to a paragraph when a starred list pair formation
@@ -9363,6 +9360,13 @@ mod crossed_pipe_follower_tests {
         let mut parser = leaked_wikidot_parser("plain");
         parser.step().unwrap();
         assert!(parse_wikidot_implicit_list_block(&mut parser).is_err());
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization = crate::tokenize("[[li]]x[[/li]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        assert!(parse_wikidot_implicit_list_block(&mut parser).is_ok());
     }
 
     #[test]

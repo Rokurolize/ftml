@@ -3891,11 +3891,7 @@ where
                                         unreachable!();
                                     }
                                 }
-                                None => {
-                                    if scan.step().is_err() {
-                                        break;
-                                    }
-                                }
+                                None => break,
                             }
                         }
                     }
@@ -4540,9 +4536,8 @@ where
                                         sat.iter().any(|kind| *kind == CrossFrame::Li);
                                     tail_pending_list =
                                         sat.iter().any(|kind| *kind == CrossFrame::List);
-                                    if tail_pending_li || tail_pending_list {
-                                        tail_breach = Some(close_pos);
-                                    }
+                                    tail_breach = (tail_pending_li || tail_pending_list)
+                                        .then_some(close_pos);
                                 }
                             }
                         }

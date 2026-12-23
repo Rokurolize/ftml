@@ -444,22 +444,24 @@ fn parse_fn<'r, 't>(
                 }
                 let _ = parser.get_end_block()?;
                 let mut trailing_marker = None;
-                if matches!(
-                    parser.current().token,
-                    Token::LineBreak | Token::ParagraphBreak
-                ) {
+                assert!(
+                    matches!(
+                        parser.current().token,
+                        Token::LineBreak | Token::ParagraphBreak
+                    ),
+                    "anchor collapsed newline must be followed by a line or paragraph break"
+                );
+                parser.step()?;
+                parser.clear_start_of_line();
+                if collapses_deferred_list_nl
+                    && matches!(
+                        parser.current().token,
+                        Token::BulletItem | Token::NumberedItem
+                    )
+                {
+                    trailing_marker = Some(parser.current().slice);
                     parser.step()?;
                     parser.clear_start_of_line();
-                    if collapses_deferred_list_nl
-                        && matches!(
-                            parser.current().token,
-                            Token::BulletItem | Token::NumberedItem
-                        )
-                    {
-                        trailing_marker = Some(parser.current().slice);
-                        parser.step()?;
-                        parser.clear_start_of_line();
-                    }
                 }
                 let anchor_elem = Element::Anchor {
                     elements: body_elements,

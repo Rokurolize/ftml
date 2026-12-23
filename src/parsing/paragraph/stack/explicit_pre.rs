@@ -816,4 +816,19 @@ mod tests {
             )
         );
     }
+
+    #[test]
+    fn dissolve_explicit_pre_dissolves_plain_bullet_list_at_page_root() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.explicit_pre.page_root = true;
+        let paragraph = container(ContainerType::Paragraph, vec![text!("lead")]);
+        let list = explicit_list(vec![ListItem::Elements {
+            elements: vec![text!("a")],
+            attributes: AttributeMap::new(),
+        }]);
+        stack.finished = vec![paragraph, list];
+        stack.explicit_pre.arm_formed(false);
+        stack.wikidot_dissolve_explicit_pre_candidate(false);
+        assert!(matches!(stack.finished.first(), Some(Element::Text(_))));
+    }
 }

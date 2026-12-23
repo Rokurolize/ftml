@@ -2025,11 +2025,12 @@ pub(super) fn parse_wikidot_scored_anchor_sibling_native_list_split<'r, 't>(
             errors.extend(errs);
             item_elems.extend(e);
         }
-        if parser.current().token == Token::LineBreak
-            && parser.current().span.start < spec.outer_close_start
-        {
-            parser.step()?;
-        }
+        assert!(
+            parser.current().token == Token::LineBreak
+                && parser.current().span.start < spec.outer_close_start,
+            "sibling native list item must end with a line break before outer close"
+        );
+        parser.step()?;
         list_items.push(crate::tree::ListItem::Elements {
             elements: item_elems,
             attributes: AttributeMap::new(),

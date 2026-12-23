@@ -3818,4 +3818,31 @@ mod coverage_batch5_scored_anchor_tests {
                 if matches!(c.elements(), [Element::Anchor { .. }])
         ));
     }
+
+    #[test]
+    fn blockquote_scored_anchor_list_merges_paragraph_without_following_list() {
+        let mut attrs = AttributeMap::new();
+        attrs.insert(
+            crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+            cow!("1"),
+        );
+        let list = Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items: vec![ListItem::Elements {
+                elements: vec![
+                    Element::Partial(PartialElement::InlineAnchorOpen(attrs, None)),
+                    text!("a"),
+                    Element::Partial(PartialElement::InlineAnchorClose(cow!(""))),
+                ],
+                attributes: AttributeMap::new(),
+            }],
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        };
+        let mut elements = vec![list, paragraph(vec![text!("tail")]), text!("after")];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert_eq!(elements.len(), 2);
+    }
 }

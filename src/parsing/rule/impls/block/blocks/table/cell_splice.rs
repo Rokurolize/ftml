@@ -379,11 +379,10 @@ pub(super) fn extract_table_cells<'r, 't>(
                         foster.push(Element::Partial(PartialElement::WikidotFoster(
                             vec![Element::LineBreak],
                         )));
-                        if li_yield_tail {
-                            absorb_item_close_breaks = true;
-                            pending_break = false;
-                            yield_foster_len = foster.len();
-                        }
+                        absorb_item_close_breaks |= li_yield_tail;
+                        pending_break &= !li_yield_tail;
+                        yield_foster_len =
+                            [yield_foster_len, foster.len()][usize::from(li_yield_tail)];
                     }
                 } else {
                     foster.push(Element::Partial(PartialElement::WikidotFoster(vec![

@@ -1763,6 +1763,28 @@ mod targeted_align_batch5_tests {
             &mut errors,
         );
         assert!(elements.is_empty());
+
+        for (source, expected_formed) in [
+            ("\nline\n\u{5b}\u{5b}/=]]", false),
+            ("\n+ h \u{5b}\u{5b}/>]]\n\u{5b}\u{5b}/=]]", false),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            assert_eq!(parser.current().token, Token::InputStart);
+            let _ = parser.step();
+            let mut elements = Vec::new();
+            let mut errors = Vec::new();
+            let formed = consume_heading_align_segments(
+                &mut parser,
+                block_rule,
+                Alignment::Right,
+                false,
+                "\u{5b}\u{5b}/>]]",
+                &mut elements,
+                &mut errors,
+            );
+            assert_eq!(formed, expected_formed, "{source:?}");
+        }
     }
 
     #[test]

@@ -331,9 +331,6 @@ where
         if parser.at_body_end_boundary() {
             return None;
         }
-        if crate::parsing::rule::impls::block::parser::wikidot_image_head_at_enclosing_inline_close(parser) {
-            return None;
-        }
         if (current.token == Token::LeftBlock
             && parser
                 .wikidot_block_pair_at_head_byte(current.span.start)

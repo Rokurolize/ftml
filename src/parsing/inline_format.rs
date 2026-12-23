@@ -5978,18 +5978,20 @@ fn truncate_strike_deep<'t>(
     debug_assert_eq!(flat_scan.stream, pair_stream);
     let mut output = Vec::new();
     emit_dash_pairs_flat(&mut flat, &flat_scan, &pairs, &mut output);
-    if let Some(close_index) = output.iter().position(|element| {
-        matches!(
-            element,
-            Element::Partial(PartialElement::InlineFormatClose(
-                InlineFormatKind::Strikethrough,
-            ))
-        )
-    }) {
-        for element in &mut output[..close_index] {
-            if is_exact_text(element, "--") {
-                *element = Element::Text(Cow::Borrowed("\u{2014}"));
-            }
+    let close_index = output
+        .iter()
+        .position(|element| {
+            matches!(
+                element,
+                Element::Partial(PartialElement::InlineFormatClose(
+                    InlineFormatKind::Strikethrough,
+                ))
+            )
+        })
+        .unwrap_or(0);
+    for element in &mut output[..close_index] {
+        if is_exact_text(element, "--") {
+            *element = Element::Text(Cow::Borrowed("\u{2014}"));
         }
     }
     for element in flat.into_iter().skip(flat_scan.end) {

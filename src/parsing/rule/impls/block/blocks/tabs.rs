@@ -3134,14 +3134,16 @@ fn parse_tab<'r, 't>(
             && paragraph.ctype() == ContainerType::Paragraph
         {
             paragraph.elements_mut().insert(0, Element::LineBreak);
-        } else if !elements.is_empty() {
-            elements.insert(
-                0,
-                Element::Container(Container::new(
-                    ContainerType::Paragraph,
-                    vec![Element::LineBreak],
-                    AttributeMap::new(),
-                )),
+        } else {
+            elements.splice(
+                0..0,
+                (!elements.is_empty()).then(|| {
+                    Element::Container(Container::new(
+                        ContainerType::Paragraph,
+                        vec![Element::LineBreak],
+                        AttributeMap::new(),
+                    ))
+                }),
             );
         }
     }

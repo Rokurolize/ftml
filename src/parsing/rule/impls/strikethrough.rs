@@ -475,9 +475,8 @@ fn try_consume_wikidot_strike_across_scored_list<'r, 't>(
     )
     .ok()?;
     let (open_elements, mut errors, _) = open_collected.into();
-    let open_strike = match open_elements {
-        Elements::Single(element) => element,
-        _ => return None,
+    let Elements::Single(open_strike) = open_elements else {
+        unreachable!("open strike collect_container returns Single");
     };
     if let Element::Container(ref container) = open_strike
         && container.elements().is_empty()
@@ -542,9 +541,8 @@ fn try_consume_wikidot_strike_across_scored_list<'r, 't>(
     .ok()?;
     let (close_elements, close_errors, _) = close_collected.into();
     errors.extend(close_errors);
-    let close_strike = match close_elements {
-        Elements::Single(element) => element,
-        _ => return None,
+    let Elements::Single(close_strike) = close_elements else {
+        unreachable!("close strike collect_container returns Single");
     };
 
     let Element::List { items, .. } = &mut list_el else {

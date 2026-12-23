@@ -446,11 +446,7 @@ where
                                 return Some(straddle);
                             }
                             let last = complete_fused_bracket_close(parser, close_text)?;
-                            Some(if *token == straddle.token {
-                                straddle
-                            } else {
-                                last
-                            })
+                            Some(select_fused_close_token(*token, straddle, last))
                         }
                         ParseCondition::TokenPair(..) => None,
                         ParseCondition::CurrentTokenAtSourceLineStart(_)
@@ -503,6 +499,18 @@ where
             in_quote = !in_quote;
         }
         parser.step()?;
+    }
+}
+
+fn select_fused_close_token<'r, 't>(
+    expected: Token,
+    straddle: &'r ExtractedToken<'t>,
+    last: &'r ExtractedToken<'t>,
+) -> &'r ExtractedToken<'t> {
+    if expected == straddle.token {
+        straddle
+    } else {
+        last
     }
 }
 
@@ -786,6 +794,17 @@ mod targeted_tests {
         assert_eq!(
             finish_resolved_text(Some("x".to_owned()), "abcdef", 0, 5, 2),
             "x"
+        );
+        let tokens = crate::tokenize("]]").tokens().to_vec();
+        let right_block = &tokens[0];
+        let input_end = &tokens[1];
+        assert_eq!(
+            select_fused_close_token(right_block.token, right_block, input_end).token,
+            right_block.token
+        );
+        assert_eq!(
+            select_fused_close_token(Token::RightLink, right_block, input_end).token,
+            input_end.token
         );
     }
 }

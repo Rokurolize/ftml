@@ -5354,7 +5354,7 @@ where
         }
         let mut probe = self.clone();
         if probe.get_end_block().is_err() {
-            return false;
+            unreachable!("exact_wikidot_li_close_end succeeded");
         }
         self.update(&probe);
         // L85: the redundant closer absorbs its line break (cross drops
@@ -12783,14 +12783,13 @@ where
         let parsed = super::blocks::parse_footnote_ref(
             &mut probe, "footnote", start, false, false, in_head,
         );
-        let Ok(parsed) = parsed else {
-            self.truncate_footnotes(before);
-            return Ok(None);
+        let parsed = match parsed {
+            Ok(parsed) if self.footnote_count() != before => parsed,
+            _ => {
+                self.truncate_footnotes(before);
+                return Ok(None);
+            }
         };
-        if self.footnote_count() == before {
-            self.truncate_footnotes(before);
-            return Ok(None);
-        }
         let fused = matches!(
             &parsed.item,
             Elements::Multiple(elements)

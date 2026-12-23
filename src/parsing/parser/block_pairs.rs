@@ -5143,10 +5143,9 @@ fn pair_nest(evs: &[&Event]) -> Vec<(usize, usize)> {
                     continue;
                 }
             }
-            let Some(p) = tree.balance(h, hi) else {
-                tree.kill(h);
-                continue;
-            };
+            let p = tree
+                .balance(h, hi)
+                .expect("live head with heads <= closers always balances");
             out.push((h, p));
             if p + 1 < hi {
                 stack.push((p + 1, hi));

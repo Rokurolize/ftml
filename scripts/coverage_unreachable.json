@@ -1419,6 +1419,12 @@
       "parse_fn",
       "81dc92fae858057f",
       "close_start points at the 6-byte ASCII anchor closer."
+    ],
+    [
+      751,
+      "parse_fn",
+      "b57fcfb53524ffdf",
+      "Anchor separator match only constructs Elements::Single or Elements::Multiple."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/anchor/scored_split.rs": [
@@ -1671,12 +1677,6 @@
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
-      2667,
-      "parse_fn",
-      "9aed56442f014b77",
-      "Inside while parser.current().token != Token::InputEnd, so parser.step() cannot fail."
-    ],
-    [
       2975,
       "parse_fn",
       "550c1d57fb6400e5",
@@ -1689,27 +1689,27 @@
       "Preceding match guaranteed Elements::Multiple starting with Element::Container(Div)."
     ],
     [
-      3859,
-      "try_parse_self_contained_wikidot_scored_flat_div",
-      "73cdbc6be2af7f03",
+      3771,
+      "advance_exhibited_div_head_without_body_start",
+      "e5fb102e014a691b",
+      "Inside while parser.current().token != Token::InputEnd, so parser.step() cannot fail."
+    ],
+    [
+      3790,
+      "advance_flat_div_closer_gap",
+      "3e322f27bc5aa642",
       "sub.step() is only reached on Whitespace/LineBreak/ParagraphBreak before closer_byte."
     ],
     [
-      3869,
+      3903,
       "try_parse_self_contained_wikidot_scored_flat_div",
-      "be236cf115d08620",
+      "51d5dc78d8412d68",
       "ScoredConstruct::Div.match_closer_at matched at closer_byte immediately above."
     ],
     [
-      3987,
+      4022,
       "try_parse_self_contained_wikidot_unscored_flat_div",
-      "20c07394afd02447",
-      "sub.step() is only reached on Whitespace/LineBreak/ParagraphBreak before closer_byte."
-    ],
-    [
-      3997,
-      "try_parse_self_contained_wikidot_unscored_flat_div",
-      "b8c394554c6bdeb6",
+      "333f320782631996",
       "ScoredConstruct::Div.match_closer_at matched at closer_byte immediately above."
     ]
   ],
@@ -2475,6 +2475,12 @@
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
+      5357,
+      "wikidot_li_cross_skip_redundant_here",
+      "059deab2f535e382",
+      "exact_wikidot_li_close_end already succeeded immediately above."
+    ],
+    [
       5468,
       "wikidot_nested_list_opener_ahead",
       "cc4480055d139e92",
@@ -3145,9 +3151,21 @@
       "collect_container always returns Elements::Single(Element::Container(...))."
     ],
     [
-      557,
+      479,
       "try_consume_wikidot_strike_across_scored_list",
-      "1be6ff402f97c083",
+      "79e7241948a24023",
+      "collect_container always returns Elements::Single for open strike."
+    ],
+    [
+      545,
+      "try_consume_wikidot_strike_across_scored_list",
+      "20237c555d10473f",
+      "collect_container always returns Elements::Single for close strike."
+    ],
+    [
+      549,
+      "try_consume_wikidot_strike_across_scored_list",
+      "b96f870e5efdf19f",
       "Lines 520-523 already matched Elements::Single(Element::List)."
     ]
   ],

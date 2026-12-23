@@ -692,9 +692,8 @@ where
             trailing_after_dl.extend(tail);
             should_break = true;
         }
-        if split_scored_anchor_bq_into(&mut value_elements, trailing_after_dl) {
-            should_break = true;
-        }
+        should_break |=
+            split_scored_anchor_bq_into(&mut value_elements, trailing_after_dl);
     }
     let mut consumed_trailing_scored_anchor_close = false;
     if parser.settings().layout.legacy()
@@ -791,11 +790,8 @@ where
         should_break = true;
     }
 
-    if parser.settings().layout.legacy()
-        && pop_trailing_deflist_void(&mut value_elements, trailing_after_dl)
-    {
-        should_break = true;
-    }
+    should_break |= parser.settings().layout.legacy()
+        && pop_trailing_deflist_void(&mut value_elements, trailing_after_dl);
 
     let item = DefinitionListItem {
         key_string,

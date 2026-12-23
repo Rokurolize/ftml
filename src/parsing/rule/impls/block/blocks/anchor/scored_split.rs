@@ -253,6 +253,21 @@ pub(super) fn parse_wikidot_unscored_anchor_native_list_scored_split<'r, 't>(
     ok!(false; Elements::Multiple(out), errors)
 }
 
+fn pop_trailing_anchor_breaks(elements: &mut Vec<Element<'_>>) {
+    while matches!(
+        elements.last(),
+        Some(Element::LineBreak | Element::LineBreaks(_))
+    ) {
+        elements.pop();
+    }
+}
+
+fn strip_leading_line_break(elements: &mut Vec<Element<'_>>) {
+    if matches!(elements.first(), Some(Element::LineBreak)) {
+        elements.remove(0);
+    }
+}
+
 fn trim_trailing_anchor_spaces(elements: &mut Vec<Element<'_>>) -> bool {
     let Some(Element::Text(last)) = elements.last_mut() else {
         return false;
@@ -1440,12 +1455,7 @@ pub(super) fn parse_wikidot_unscored_anchor_nested_scored_split<'r, 't>(
         if openers.len() == 1
             && let Some(Element::Anchor { elements, .. }) = out.first_mut()
         {
-            while matches!(
-                elements.last(),
-                Some(Element::LineBreak | Element::LineBreaks(_))
-            ) {
-                elements.pop();
-            }
+            pop_trailing_anchor_breaks(elements);
         }
         if let Some(Element::Anchor { elements, .. }) = out.last_mut()
             && !matches!(elements.last(), Some(Element::LineBreak))
@@ -1497,9 +1507,7 @@ pub(super) fn parse_wikidot_unscored_anchor_nested_scored_split<'r, 't>(
         return ok!(false; Elements::Multiple(result), errors);
     }
     if !innermost_scored && first_non_break.is_some_and(is_tail_block) {
-        if matches!(tail_elements.first(), Some(Element::LineBreak)) {
-            tail_elements.remove(0);
-        }
+        strip_leading_line_break(&mut tail_elements);
         let mut result = vec![Element::Container(Container::new(
             ContainerType::Paragraph,
             out,
@@ -4129,5 +4137,15 @@ mod targeted_scored_split_tests {
         let mut part = vec![Element::Text(Cow::Borrowed(" \tc"))];
         trim_leading_anchor_space(&mut part);
         assert_eq!(part, vec![Element::Text(Cow::Borrowed("c"))]);
+
+        let mut breaks = vec![Element::Text(Cow::Borrowed("x")), Element::LineBreak];
+        pop_trailing_anchor_breaks(&mut breaks);
+        assert_eq!(breaks, vec![Element::Text(Cow::Borrowed("x"))]);
+
+        let mut lead = vec![Element::LineBreak, Element::Text(Cow::Borrowed("x"))];
+        strip_leading_line_break(&mut lead);
+        assert_eq!(lead, vec![Element::Text(Cow::Borrowed("x"))]);
+        strip_leading_line_break(&mut lead);
+        assert_eq!(lead, vec![Element::Text(Cow::Borrowed("x"))]);
     }
 }

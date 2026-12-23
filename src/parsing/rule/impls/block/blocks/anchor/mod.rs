@@ -747,7 +747,9 @@ fn parse_fn<'r, 't>(
                 elements.push(text!("]"));
                 Elements::Multiple(elements)
             }
-            Elements::None => Elements::Multiple(vec![text!("]")]),
+            Elements::None => {
+                unreachable!("anchor separator match never produces Elements::None")
+            }
         }
     } else {
         output

@@ -1300,17 +1300,18 @@ where
         let absorb_after_anchor = absorbed_scored_anchor_close
             && !wikidot_scored_anchor_trailer_is_block_stop(&sub_parser);
         let mut absorbed_escaped = Vec::new();
-        if absorb_lead || absorb_close || absorb_after_anchor {
-            ends_run |= absorb_wikidot_scored_alias_line(
-                &mut sub_parser,
-                &mut elements,
-                &mut item_errors,
-                &mut item_paragraph_safe,
-                absorb_lead,
-                absorb_after_anchor || line_ends_scored_anchor_close,
-                Some(&mut absorbed_escaped),
-            )?;
-        }
+        maybe_absorb_wikidot_scored_alias_line(
+            &mut sub_parser,
+            &mut elements,
+            &mut item_errors,
+            &mut item_paragraph_safe,
+            &mut ends_run,
+            absorb_lead,
+            absorb_close,
+            absorb_after_anchor,
+            line_ends_scored_anchor_close,
+            &mut absorbed_escaped,
+        )?;
         if !absorbed_escaped.is_empty() {
             errors.append(&mut item_errors);
             *paragraph_safe &= item_paragraph_safe;
@@ -2806,6 +2807,36 @@ where
         _ => {}
     }
     Ok(None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn maybe_absorb_wikidot_scored_alias_line<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    elements: &mut Vec<Element<'t>>,
+    errors: &mut Vec<ParseError>,
+    paragraph_safe: &mut bool,
+    ends_run: &mut bool,
+    absorb_lead: bool,
+    absorb_close: bool,
+    absorb_after_anchor: bool,
+    line_ends_scored_anchor_close: bool,
+    absorbed_escaped: &mut Vec<Element<'t>>,
+) -> Result<(), ParseError>
+where
+    'r: 't,
+{
+    if absorb_lead || absorb_close || absorb_after_anchor {
+        *ends_run |= absorb_wikidot_scored_alias_line(
+            parser,
+            elements,
+            errors,
+            paragraph_safe,
+            absorb_lead,
+            absorb_after_anchor || line_ends_scored_anchor_close,
+            Some(absorbed_escaped),
+        )?;
+    }
+    Ok(())
 }
 
 pub(crate) fn absorb_wikidot_scored_alias_line<'r, 't>(
@@ -5666,6 +5697,41 @@ mod tests {
         parser.set_rule(RULE_LIST);
         let res = RULE_LIST.try_consume(&mut parser);
         assert!(res.is_ok());
+    }
+
+    #[test]
+    fn maybe_absorb_wikidot_scored_alias_line_propagates_eof_b55() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let base = crate::tokenize(" ");
+        let tokens: Vec<_> = base
+            .tokens()
+            .iter()
+            .filter(|tok| tok.token != Token::InputEnd)
+            .cloned()
+            .collect();
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        let mut elements = Vec::new();
+        let mut errors = Vec::new();
+        let mut paragraph_safe = true;
+        let mut ends_run = false;
+        let mut escaped = Vec::new();
+        let err = maybe_absorb_wikidot_scored_alias_line(
+            &mut parser,
+            &mut elements,
+            &mut errors,
+            &mut paragraph_safe,
+            &mut ends_run,
+            true,
+            false,
+            false,
+            false,
+            &mut escaped,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ParseErrorKind::EndOfInput);
     }
 }
 

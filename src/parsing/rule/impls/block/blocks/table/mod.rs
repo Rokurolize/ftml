@@ -527,35 +527,15 @@ fn extract_table_rows<'r, 't>(
                         let gap_start = foster.len();
                         foster.append(&mut straddle_tail);
                         foster_has_inter_row = true;
-                        if pending_nested_row_closes == 0
-                            && post_table_ejected.is_some()
-                            && let Some(split_at) = foster[gap_start..]
-                                .iter()
-                                .position(|el| matches!(el, Element::Table(_)))
-                        {
-                            let mut mid: Vec<Element<'t>> =
-                                foster.drain(gap_start + split_at..).collect();
-                            if split_at == 0
-                                && gap_source.is_some_and(|gap| {
-                                    find_table_opener_in_cell(gap) == Some(0)
-                                })
-                                && let [
-                                    Element::Table(_),
-                                    Element::LineBreak,
-                                    Element::Text(_),
-                                    tail @ ..,
-                                ] = mid.as_slice()
-                                && tail.iter().all(|element| {
-                                    matches!(
-                                        element,
-                                        Element::Text(_) | Element::LineBreak
-                                    )
-                                })
-                            {
-                                foster.push(mid.remove(1));
-                            }
-                            breaks.push((rows.len(), mid));
-                        }
+                        append_foster_table_break(
+                            &mut foster,
+                            &mut breaks,
+                            gap_start,
+                            rows.len(),
+                            gap_source,
+                            pending_nested_row_closes,
+                            post_table_ejected.is_some(),
+                        );
                     }
                 }
                 foster_has_splice = false;
@@ -1577,6 +1557,59 @@ fn wikidot_flat_table_suppresses_nested(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn append_foster_table_break<'t>(
+    foster: &mut Vec<Element<'t>>,
+    breaks: &mut Vec<(usize, Vec<Element<'t>>)>,
+    gap_start: usize,
+    row_index: usize,
+    gap_source: Option<&str>,
+    pending_nested_row_closes: usize,
+    has_post_table_ejected: bool,
+) {
+    if pending_nested_row_closes == 0
+        && has_post_table_ejected
+        && let Some(split_at) = foster[gap_start..]
+            .iter()
+            .position(|el| matches!(el, Element::Table(_)))
+    {
+        let mut mid: Vec<Element<'t>> = foster.drain(gap_start + split_at..).collect();
+        if split_at == 0
+            && gap_source.is_some_and(|gap| find_table_opener_in_cell(gap) == Some(0))
+            && let [
+                Element::Table(_),
+                Element::LineBreak,
+                Element::Text(_),
+                tail @ ..,
+            ] = mid.as_slice()
+            && tail
+                .iter()
+                .all(|element| matches!(element, Element::Text(_) | Element::LineBreak))
+        {
+            foster.push(mid.remove(1));
+        }
+        breaks.push((row_index, mid));
+    }
+}
+
+fn try_recover_empty_legacy_table_rows<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    rows: &mut Vec<TableRow<'t>>,
+    errors: &mut Vec<ParseError>,
+    has_arguments: bool,
+) where
+    'r: 't,
+{
+    if rows.is_empty()
+        && has_arguments
+        && parser.settings().layout.legacy()
+        && let Some((recovered_rows, mut recovered_errors)) =
+            recover_legacy_attributed_table(parser)
+    {
+        *rows = recovered_rows;
+        errors.append(&mut recovered_errors);
+    }
+}
+
 fn try_recover_legacy_table_flat_to_first_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
     probe: &Parser<'r, 't>,
@@ -2170,15 +2203,12 @@ fn parse_table_inner<'r, 't>(
         ejected: mut post_table_ejected,
         breaks,
     } = placement;
-    if rows.is_empty()
-        && parsed.has_arguments
-        && parser.settings().layout.legacy()
-        && let Some((recovered_rows, mut recovered_errors)) =
-            recover_legacy_attributed_table(parser)
-    {
-        rows = recovered_rows;
-        errors.append(&mut recovered_errors);
-    }
+    try_recover_empty_legacy_table_rows(
+        parser,
+        &mut rows,
+        &mut errors,
+        parsed.has_arguments,
+    );
     if rows.is_empty() && parser.settings().layout.legacy() {
         if let Some(result) = try_recover_legacy_table_flat_to_first_close(
             parser,
@@ -4797,6 +4827,80 @@ mod coverage_tests {
             let _ = parser.get_block_name(false).expect("table head");
             let result = parse_table_inner(parser, "table", 8, false, false, false);
             assert!(result.is_ok());
+        });
+    }
+
+    #[test]
+    fn table_b55_helpers_cover_all_branches() {
+        let empty_table = || {
+            Element::Table(Table {
+                rows: Vec::new(),
+                attributes: AttributeMap::new(),
+                table_type: TableType::Advanced,
+            })
+        };
+
+        let mut foster = vec![empty_table()];
+        let mut breaks = Vec::new();
+        append_foster_table_break(&mut foster, &mut breaks, 0, 1, None, 1, true);
+        assert!(breaks.is_empty());
+
+        append_foster_table_break(&mut foster, &mut breaks, 0, 1, None, 0, false);
+        assert!(breaks.is_empty());
+
+        let mut foster_no_table = vec![text!("a")];
+        append_foster_table_break(&mut foster_no_table, &mut breaks, 0, 1, None, 0, true);
+        assert!(breaks.is_empty());
+
+        let mut foster_split0 = vec![
+            empty_table(),
+            Element::LineBreak,
+            text!("t"),
+            Element::LineBreak,
+        ];
+        append_foster_table_break(
+            &mut foster_split0,
+            &mut breaks,
+            0,
+            2,
+            Some("[[table]]"),
+            0,
+            true,
+        );
+        assert_eq!(foster_split0, vec![Element::LineBreak]);
+        assert_eq!(breaks.len(), 1);
+        assert_eq!(breaks[0].0, 2);
+
+        let mut foster_split1 = vec![text!("p"), empty_table()];
+        append_foster_table_break(
+            &mut foster_split1,
+            &mut breaks,
+            0,
+            3,
+            Some("x[[table]]"),
+            0,
+            true,
+        );
+        assert_eq!(foster_split1, vec![text!("p")]);
+        assert_eq!(breaks.len(), 2);
+
+        with_parser_mut("[[row]][[cell]]x[[/cell]][[/row]][[/table]]", |parser| {
+            let mut wrap = ParserWrap::new(parser, AcceptsPartial::TableRow);
+            let mut rows = Vec::new();
+            let mut errors = Vec::new();
+            try_recover_empty_legacy_table_rows(&mut wrap, &mut rows, &mut errors, false);
+            assert!(rows.is_empty());
+            try_recover_empty_legacy_table_rows(&mut wrap, &mut rows, &mut errors, true);
+            assert_eq!(rows.len(), 1);
+            try_recover_empty_legacy_table_rows(&mut wrap, &mut rows, &mut errors, true);
+            assert_eq!(rows.len(), 1);
+        });
+        with_parser_mut("plain", |parser| {
+            let mut wrap = ParserWrap::new(parser, AcceptsPartial::TableRow);
+            let mut rows = Vec::new();
+            let mut errors = Vec::new();
+            try_recover_empty_legacy_table_rows(&mut wrap, &mut rows, &mut errors, true);
+            assert!(rows.is_empty());
         });
     }
 }

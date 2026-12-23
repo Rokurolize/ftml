@@ -438,58 +438,14 @@ where
                 });
                 if head_close {
                     fused_close = Some((segment.range.end + 1, segment.range.end));
-                } else if let Some(straddle) = straddle {
-                    let fused = closes.iter().find_map(|close| match close {
-                        ParseCondition::CurrentToken(token) => {
-                            let close_text = bracket_close_text(*token)?;
-                            if close_text.len() == 1 {
-                                return Some(straddle);
-                            }
-                            let last = complete_fused_bracket_close(parser, close_text)?;
-                            Some(select_fused_close_token(*token, straddle, last))
-                        }
-                        ParseCondition::TokenPair(..) => None,
-                        ParseCondition::CurrentTokenAtSourceLineStart(_)
-                        | ParseCondition::AtSourceByte(_)
-                        | ParseCondition::QuotePreparedListMarker
-                        | ParseCondition::SplitClose(_)
-                        | ParseCondition::PaddedSplitClose(_)
-                        | ParseCondition::TripleRunClose { .. } => None,
+                } else if let Some(last) = straddle.and_then(|straddle| {
+                    try_resolve_fused_straddle_close(parser, closes, straddle)
+                }) {
+                    return Ok(ResolvedText {
+                        text: Cow::Owned(output.take().unwrap()),
+                        last,
+                        had_segment: segment_consumed,
                     });
-                    if let Some(last) = fused {
-                        return Ok(ResolvedText {
-                            text: Cow::Owned(output.take().unwrap()),
-                            last,
-                            had_segment: segment_consumed,
-                        });
-                    }
-
-                    let only_brackets_left = std::iter::once(parser.current())
-                        .chain(parser.remaining())
-                        .all(|token| {
-                            matches!(
-                                token.token,
-                                Token::RightBracket
-                                    | Token::RightBlock
-                                    | Token::RightLink
-                                    | Token::InputEnd
-                            )
-                        });
-                    if only_brackets_left
-                        && closes.iter().any(|close| {
-                            matches!(
-                                close,
-                                ParseCondition::CurrentToken(token)
-                                    if *token == straddle.token
-                            )
-                        })
-                    {
-                        return Ok(ResolvedText {
-                            text: Cow::Owned(output.take().unwrap()),
-                            last: straddle,
-                            had_segment: segment_consumed,
-                        });
-                    }
                 }
             }
             continue;
@@ -500,6 +456,52 @@ where
         }
         parser.step()?;
     }
+}
+
+fn try_resolve_fused_straddle_close<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    closes: &[ParseCondition],
+    straddle: &'r ExtractedToken<'t>,
+) -> Option<&'r ExtractedToken<'t>>
+where
+    'r: 't,
+{
+    let fused = closes.iter().find_map(|close| match close {
+        ParseCondition::CurrentToken(token) => {
+            let close_text = bracket_close_text(*token)?;
+            if close_text.len() == 1 {
+                return Some(straddle);
+            }
+            let last = complete_fused_bracket_close(parser, close_text)?;
+            Some(select_fused_close_token(*token, straddle, last))
+        }
+        ParseCondition::TokenPair(..) => None,
+        ParseCondition::CurrentTokenAtSourceLineStart(_)
+        | ParseCondition::AtSourceByte(_)
+        | ParseCondition::QuotePreparedListMarker
+        | ParseCondition::SplitClose(_)
+        | ParseCondition::PaddedSplitClose(_)
+        | ParseCondition::TripleRunClose { .. } => None,
+    });
+    if fused.is_some() {
+        return fused;
+    }
+    let only_brackets_left = std::iter::once(parser.current())
+        .chain(parser.remaining())
+        .all(|token| {
+            matches!(
+                token.token,
+                Token::RightBracket
+                    | Token::RightBlock
+                    | Token::RightLink
+                    | Token::InputEnd
+            )
+        });
+    (only_brackets_left
+        && closes.iter().any(|close| {
+            matches!(close, ParseCondition::CurrentToken(token) if *token == straddle.token)
+        }))
+    .then_some(straddle)
 }
 
 fn select_fused_close_token<'r, 't>(
@@ -805,6 +807,57 @@ mod targeted_tests {
         assert_eq!(
             select_fused_close_token(Token::RightLink, right_block, input_end).token,
             input_end.token
+        );
+    }
+
+    #[test]
+    fn try_resolve_fused_straddle_close_returns_none_without_matching_close_b55() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("plain");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("identifier");
+        let straddle = &tokenization.tokens()[1];
+        assert!(
+            try_resolve_fused_straddle_close(
+                &mut parser,
+                &[ParseCondition::current(Token::RightLink)],
+                straddle,
+            )
+            .is_none()
+        );
+        assert!(
+            try_resolve_fused_straddle_close(
+                &mut parser,
+                &[ParseCondition::current(Token::RightBracket)],
+                straddle,
+            )
+            .is_some()
+        );
+        let tok_rb = crate::tokenize("]]");
+        let base_rb = tok_rb.tokens();
+        let synthetic_rb = tok_rb.with_tokens(vec![
+            ExtractedToken {
+                token: Token::RightBracket,
+                slice: "]",
+                span: 0..1,
+            },
+            ExtractedToken {
+                token: Token::RightBracket,
+                slice: "]",
+                span: 1..2,
+            },
+            base_rb.last().expect("input end").clone(),
+        ]);
+        let mut p_rb = Parser::new(&synthetic_rb, &page_info, &settings);
+        p_rb.step().expect("first bracket");
+        assert!(
+            try_resolve_fused_straddle_close(
+                &mut p_rb,
+                &[ParseCondition::current(Token::RightBlock)],
+                &synthetic_rb.tokens()[0],
+            )
+            .is_some()
         );
     }
 }

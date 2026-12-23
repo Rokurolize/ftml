@@ -25,6 +25,12 @@
       "find_css_selector",
       "63a18b10b7709187",
       "ASCII regex match at EOF satisfies both guard1 and guard2 and returns Some above."
+    ],
+    [
+      896,
+      "tokenize",
+      "d28bcb612cc7b752",
+      "syntax stack is non-empty on region end."
     ]
   ],
   "src/delayed/seam.rs": [
@@ -695,6 +701,12 @@
       "Immediately guarded by active.has_anchor_scope()."
     ],
     [
+      8543,
+      "lower_sequence",
+      "b991f1dd6feb13c8",
+      "lowered bitmap length matches bibliographies.slice().len() checked above."
+    ],
+    [
       9034,
       "scope_children_mut",
       "5b3ea66670348775",
@@ -1357,6 +1369,12 @@
       "align_slot",
       "2dd78f942e5b1d03",
       "The sole pair_align_events input filters to center, right, left and justify. Recursion passes only those event kinds."
+    ],
+    [
+      5720,
+      "measure_table_inner",
+      "789d382be8f414de",
+      "scan_table_block_depth ensures body_open_end_byte <= close_table_byte."
     ]
   ],
   "src/parsing/rule/impls/block/argument_value.rs": [
@@ -1493,14 +1511,6 @@
       "lower_wikidot_button_error_blocks",
       "2f270551dbcea08b",
       "The button error predicate tests the children of the same matched container."
-    ]
-  ],
-  "src/parsing/rule/impls/block/blocks/collapsible.rs": [
-    [
-      720,
-      "parse_fn",
-      "27258f546395f4d5",
-      "Loop condition excludes Token::InputEnd, so probe.step() cannot fail."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/div/empty_inline.rs": [
@@ -1677,12 +1687,6 @@
       "Inside while scan.current().token != Token::InputEnd, so step() cannot fail."
     ],
     [
-      2629,
-      "parse_fn",
-      "6e57176b67e729ec",
-      "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
-    ],
-    [
       2658,
       "parse_fn",
       "96fa07363c5c87f5",
@@ -1723,6 +1727,14 @@
       "try_parse_self_contained_wikidot_unscored_flat_div",
       "333f320782631996",
       "ScoredConstruct::Div.match_closer_at matched at closer_byte immediately above."
+    ]
+  ],
+  "src/parsing/rule/impls/block/blocks/embed.rs": [
+    [
+      337,
+      "wikidot_embed_body",
+      "b795221635875b4f",
+      "body.trim() guarantees a non-whitespace token before EOF."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/footnote.rs": [
@@ -2095,12 +2107,6 @@
       "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
     ],
     [
-      5707,
-      "wikidot_single_nl_followed_by_tabview",
-      "034b3c52e9885785",
-      "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
-    ],
-    [
       5726,
       "wikidot_blank_separated_from_explicit_table_or_div",
       "afda477b5f1f5bde",
@@ -2143,15 +2149,15 @@
       "elements.truncate(1) followed matching split_first as Element::List, so last_mut is always Element::List."
     ],
     [
-      6850,
+      6793,
       "splice_dissolved_formation_run",
-      "84a9b2e2f180a064",
+      "7fe20ffc7d3d93b6",
       "elements.last() matched Element::List immediately before pop()."
     ],
     [
-      6858,
+      6800,
       "splice_dissolved_formation_run",
-      "4e7816add98c9841",
+      "372e024765e50505",
       "spliceable required every item in items to match ListItem::Elements."
     ],
     [
@@ -2689,6 +2695,12 @@
       "native_list_element only returns Some when current_list starts with Element::List."
     ],
     [
+      4695,
+      "insert_native_list_item",
+      "2687f6688901bbd5",
+      "Fresh Element::List always accepts nested item insertion."
+    ],
+    [
       4738,
       "merge_native_definition_list_rows",
       "e8666ecdf856e192",
@@ -3013,33 +3025,15 @@
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],
     [
-      1562,
+      1630,
       "absorb_empty_span_close_line",
-      "e84c3848e0d58281",
+      "ebb9aad2427c53ce",
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],
     [
-      1567,
-      "absorb_empty_span_close_line",
-      "3f40971f2b4a2490",
-      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
-    ],
-    [
-      1577,
-      "absorb_empty_span_close_line",
-      "8a61d2d721c38f0f",
-      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
-    ],
-    [
-      1794,
+      1858,
       "absorb_scored_anchor_close_line",
-      "ccbdfffb164464d6",
-      "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
-    ],
-    [
-      1798,
-      "absorb_scored_anchor_close_line",
-      "c09d7675c3e2056a",
+      "4f8f008ef084f2f2",
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],
     [

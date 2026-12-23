@@ -1621,9 +1621,8 @@ where
     if matches!(
         probe.current().token,
         Token::LineBreak | Token::ParagraphBreak
-    ) && probe.step().is_err()
-    {
-        unreachable!();
+    ) {
+        probe.step().expect("step past break token");
     }
     loop {
         while probe.current().token == Token::Whitespace {
@@ -1637,9 +1636,7 @@ where
         ) {
             break;
         }
-        if probe.step().is_err() {
-            unreachable!();
-        }
+        probe.step().expect("step past extra break token");
     }
     if probe.current().token != Token::LeftBlockEnd {
         return Ok(false);
@@ -1853,9 +1850,8 @@ where
     if matches!(
         probe.current().token,
         Token::LineBreak | Token::ParagraphBreak
-    ) && probe.step().is_err()
-    {
-        unreachable!();
+    ) {
+        probe.step().expect("step past break token");
     }
     while probe.current().token == Token::Whitespace {
         if probe.step().is_err() {
@@ -2355,9 +2351,7 @@ fn collect_wikidot_quoted_list_item_elements<'r, 't>(
         elements.extend(step_elements);
         errors.extend(step_errors);
         paragraph_safe &= step_safe;
-        if escape.is_none() {
-            escape = step_escape;
-        }
+        escape = escape.or(step_escape);
 
         if parser.current().span.start >= line_end {
             if line_end_token == Token::LineBreak

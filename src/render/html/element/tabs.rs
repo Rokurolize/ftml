@@ -2462,5 +2462,18 @@ mod tests {
         assert!(output.body.contains("block"), "{}", output.body);
     }
 
+    #[test]
+    fn simulate_tabview_navs_breaks_at_already_consumed_tab_open() {
+        let events = vec![
+            NavMarker::ViewOpen(0),
+            NavMarker::ViewOpen(1),
+            NavMarker::TabOpen(0),
+            NavMarker::TabClose,
+            NavMarker::ViewClose,
+            NavMarker::ViewClose,
+        ];
+        assert!(simulate_tabview_navs(&events, 2).is_none());
+    }
+
     include!("../../../../verification/render/walk/tab_nav.rs");
 }

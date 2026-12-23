@@ -211,10 +211,10 @@ pub(super) fn with_day_period_names<R>(
             || {
                 let mut names: FixedCalendarDateTimeNames<Gregorian, TimeFieldSet> =
                     FixedCalendarDateTimeNames::try_new(formatter_preferences(locale))
-                        .map_err(|error| error.to_string())?;
+                        .map_err(format_cache_error)?;
                 names
                     .include_day_period_names(DayPeriodNameLength::Abbreviated)
-                    .map_err(|error| error.to_string())?;
+                    .map_err(format_cache_error)?;
                 Ok::<_, String>(names)
             },
             format,
@@ -356,6 +356,10 @@ fn formatter_preferences(locale: &Locale) -> DateTimeFormatterPreferences {
     locale.clone().into()
 }
 
+fn format_cache_error<E: std::fmt::Display>(error: E) -> String {
+    error.to_string()
+}
+
 #[cfg(test)]
 mod targeted_tests {
     use super::*;
@@ -420,6 +424,7 @@ mod targeted_tests {
             ok_zero,
         )
         .unwrap_err();
+        assert_eq!(format_cache_error("boom"), "boom");
         assert!(error.to_string().contains("synthetic formatter failure"));
 
         let cache = RefCell::new(HashMap::<u8, Cached<u8>>::new());

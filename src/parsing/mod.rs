@@ -178,7 +178,7 @@ where
 {
     crate::work::observe_input(tokenization.full_text().len());
     std::thread::scope(|scope| {
-        let handle = match std::thread::Builder::new()
+        let spawn_result = std::thread::Builder::new()
             .name("ftml-parse".to_owned())
             .stack_size(DEEP_PARSE_STACK_BYTES)
             .spawn_scoped(scope, || {
@@ -208,28 +208,50 @@ where
                     outcome,
                     crate::work::work_units().saturating_sub(started_work),
                 )
-            }) {
-            Ok(handle) => handle,
-            Err(error) => {
-                warn!("Unable to start bounded parser worker: {error}");
-                return parse_on_current_stack(
-                    tokenization,
-                    page_info,
-                    settings,
-                    user_info,
-                    DEFAULT_MAX_RECURSION_DEPTH,
-                );
-            }
-        };
-
-        match handle.join() {
-            Ok((outcome, worker_work)) => {
-                crate::work::record_work(worker_work);
-                outcome
-            }
-            Err(payload) => std::panic::resume_unwind(payload),
-        }
+            });
+        finish_worker_or_fallback(
+            spawn_result,
+            tokenization,
+            page_info,
+            settings,
+            user_info,
+        )
     })
+}
+
+fn finish_worker_or_fallback<'r, 't>(
+    spawn_result: std::io::Result<
+        std::thread::ScopedJoinHandle<'_, (ParseOutcome<SyntaxTree<'t>>, usize)>,
+    >,
+    tokenization: &'r Tokenization<'t>,
+    page_info: &'r PageInfo<'t>,
+    settings: &'r WikitextSettings,
+    user_info: &'r dyn UserInfoResolver,
+) -> ParseOutcome<SyntaxTree<'t>>
+where
+    'r: 't,
+{
+    let handle = match spawn_result {
+        Ok(handle) => handle,
+        Err(error) => {
+            warn!("Unable to start bounded parser worker: {error}");
+            return parse_on_current_stack(
+                tokenization,
+                page_info,
+                settings,
+                user_info,
+                DEFAULT_MAX_RECURSION_DEPTH,
+            );
+        }
+    };
+
+    match handle.join() {
+        Ok((outcome, worker_work)) => {
+            crate::work::record_work(worker_work);
+            outcome
+        }
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
 }
 
 #[cfg(test)]
@@ -7899,5 +7921,34 @@ mod targeted_batch3d_tests {
                 crate::parse(&tokenization, &page_info, &settings).into();
             assert!(!tree.bibliographies.is_empty());
         }
+    }
+
+    #[test]
+    fn finish_worker_or_fallback_covers_spawn_err_and_worker_panic() {
+        let page_info = PageInfo::dummy();
+        let settings = legacy_settings();
+        let tokenization = crate::tokenize("x");
+        let outcome = finish_worker_or_fallback(
+            Err(std::io::Error::other("simulated")),
+            &tokenization,
+            &page_info,
+            &settings,
+            &SHARED_HANDLE,
+        );
+        assert!(outcome.errors().is_empty());
+
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::thread::scope(|scope| {
+                let handle = scope.spawn(|| panic!("boom"));
+                let _ = finish_worker_or_fallback(
+                    Ok(handle),
+                    &tokenization,
+                    &page_info,
+                    &settings,
+                    &SHARED_HANDLE,
+                );
+            });
+        }));
+        assert!(panicked.is_err());
     }
 }

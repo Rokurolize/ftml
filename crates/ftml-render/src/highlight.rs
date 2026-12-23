@@ -893,7 +893,7 @@ fn tokenize(compiled: &CompiledLang, table: &HlLang, text: &str) -> Vec<RawToken
                     end = frame.end;
                 }
                 None => {
-                    end = EndState::Top;
+                    unreachable!("syntax stack non-empty on region end");
                 }
             }
             pos = endpos + endlen;

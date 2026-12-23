@@ -5717,7 +5717,9 @@ impl<'a, 't> Scanner<'a, 't> {
         let body_open_end_byte = matched.head_close + 2;
         let close_table_byte = matched.end.checked_sub("[[/table]]".len())?;
         if body_open_end_byte > close_table_byte {
-            return None;
+            unreachable!(
+                "scan_table_block ensures body_open_end_byte <= close_table_byte"
+            );
         }
         let table_head_end_tok = self.token_at_or_after(body_open_end_byte);
         let table_closer_tok = self.token_at_or_after(close_table_byte);

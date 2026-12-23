@@ -5672,9 +5672,7 @@ pub(super) fn wikidot_single_nl_followed_by_tabview<'r: 't, 't>(
     }
     if in_head {
         while probe.current().token == Token::Whitespace {
-            if probe.step().is_err() {
-                unreachable!();
-            }
+            probe.step().expect("step past head whitespace");
         }
         if probe.current().token != Token::RightBlock {
             return false;
@@ -6790,9 +6788,7 @@ pub(super) fn splice_dissolved_formation_run<'t>(
         if !spliceable {
             return splice_from;
         }
-        if splice_from.is_none() {
-            splice_from = Some(elements.len() - 1);
-        }
+        splice_from.get_or_insert(elements.len() - 1);
         let Some(Element::List { items, .. }) = elements.pop() else {
             unreachable!();
         };

@@ -403,9 +403,7 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
     while bytes.get(pos).is_some_and(u8::is_ascii_whitespace) {
         pos += 1;
     }
-    let Some(closer) = text.get(pos..) else {
-        return WikidotEmbedBody::NoMatch;
-    };
+    let closer = text.get(pos..).expect("ASCII whitespace boundary");
     if !closer
         .get(..9)
         .is_some_and(|head| head.eq_ignore_ascii_case("</iframe>"))
@@ -1194,6 +1192,10 @@ mod targeted_batch4_tests {
     fn embed_body_without_attributes_is_rejected() {
         assert!(matches!(
             wikidot_embed_body("<iframe ></iframe>"),
+            WikidotEmbedBody::NoMatch
+        ));
+        assert!(matches!(
+            wikidot_embed_body("<iframe src=\"x\""),
             WikidotEmbedBody::NoMatch
         ));
     }

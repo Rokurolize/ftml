@@ -1351,12 +1351,11 @@ where
         return Ok(ListItemStep::Fallback(fallback));
     }
 
-    if parser.in_note()
-        && sub_parser.pending_wikidot_collapsible_closer()
-        && elements
-            .iter()
-            .any(|element| matches!(element, Element::Collapsible { .. }))
-    {
+    if should_end_note_collapsible_list_run(
+        parser.in_note(),
+        sub_parser.pending_wikidot_collapsible_closer(),
+        &elements,
+    ) {
         ends_run = true;
     }
 
@@ -1429,6 +1428,18 @@ fn split_list_item<'t>(
         escaped_safe: false,
         run_leaf: None,
     }
+}
+
+fn should_end_note_collapsible_list_run(
+    in_note: bool,
+    pending_collapsible_closer: bool,
+    elements: &[Element<'_>],
+) -> bool {
+    in_note
+        && pending_collapsible_closer
+        && elements
+            .iter()
+            .any(|element| matches!(element, Element::Collapsible { .. }))
 }
 
 #[inline(never)]
@@ -5327,6 +5338,31 @@ mod tests {
                 escaped_safe: false,
                 run_leaf: None,
             } if escaped == [text!("b")]
+        ));
+    }
+
+    #[test]
+    fn note_collapsible_list_run_helper_checks_all_flags() {
+        let with_collapsible = vec![scored_collapsible_element()];
+        assert!(should_end_note_collapsible_list_run(
+            true,
+            true,
+            &with_collapsible,
+        ));
+        assert!(!should_end_note_collapsible_list_run(
+            false,
+            true,
+            &with_collapsible,
+        ));
+        assert!(!should_end_note_collapsible_list_run(
+            true,
+            false,
+            &with_collapsible,
+        ));
+        assert!(!should_end_note_collapsible_list_run(
+            true,
+            true,
+            &[text!("plain")],
         ));
     }
 }

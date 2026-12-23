@@ -1710,21 +1710,7 @@ where
         let mut out = Vec::with_capacity(foster.len() + residuals.len() * 2 + 2);
         out.extend(foster);
         if !residuals.is_empty() {
-            let count = residuals.len();
-            let mut fostered = Vec::with_capacity(count * 2);
-            for (index, residual) in residuals.into_iter().enumerate() {
-                if index > 0 {
-                    fostered.push(Element::LineBreak);
-                }
-                if index + 1 == count {
-                    fostered.push(Element::Text(std::borrow::Cow::Owned(format!(
-                        "{residual}\n"
-                    ))));
-                } else {
-                    fostered.push(Element::Text(residual));
-                }
-            }
-            out.push(Element::Partial(PartialElement::WikidotFoster(fostered)));
+            out.push(foster_flat_table_residuals(residuals));
         }
         out.push(element);
         Some(ok!(false; out, errors))
@@ -2140,13 +2126,13 @@ fn parse_table_inner<'r, 't>(
             && pre_close_gap_non_empty
             && let Some(outer_close_end) =
                 match_outer_nested_failed_table_close_end(full_text, source_end)
-            && (!parser.in_wikidot_advanced_table_cell_body()
-                || row_has_literal_table
-                || has_enclosing_table_closers_after(
-                    full_text,
-                    outer_close_end,
-                    cell_depth,
-                ))
+            && should_expand_nested_failed_table_close(
+                parser.in_wikidot_advanced_table_cell_body(),
+                row_has_literal_table,
+                full_text,
+                outer_close_end,
+                cell_depth,
+            )
         {
             while parser.current().span.start < outer_close_end
                 && parser.current().token != Token::InputEnd
@@ -3451,17 +3437,7 @@ where
         format!("[[table]][[row]][[cell]]{raw_body}\n[[/cell]][[/row]][[/table]]");
     let tokens = crate::tokenize(&synthetic);
     let (tree, _) = crate::parse(&tokens, probe.page_info(), probe.settings()).into();
-    let mut elements = tree.elements;
-    if elements.len() != 1 {
-        return None;
-    }
-    let Element::Table(table) = elements.remove(0) else {
-        return None;
-    };
-    if table.rows.len() != 1 || table.rows[0].cells.len() != 1 {
-        return None;
-    }
-    let recovered_elements = table.rows[0].cells[0].to_owned().elements;
+    let recovered_elements = unwrap_synthetic_single_cell_table(tree.elements)?;
     let header = &source[closer_byte..closer_end] == "[[/hcell]]";
 
     let mut end_scan = head_scan;
@@ -3778,6 +3754,49 @@ fn make_break_only_paragraph<'t>() -> Element<'t> {
         vec![Element::LineBreak],
         AttributeMap::new(),
     ))
+}
+
+fn foster_flat_table_residuals<'t>(residuals: Vec<Cow<'t, str>>) -> Element<'t> {
+    let count = residuals.len();
+    let mut fostered = Vec::with_capacity(count * 2);
+    for (index, residual) in residuals.into_iter().enumerate() {
+        if index > 0 {
+            fostered.push(Element::LineBreak);
+        }
+        if index + 1 == count {
+            fostered.push(Element::Text(Cow::Owned(format!("{residual}\n"))));
+        } else {
+            fostered.push(Element::Text(residual));
+        }
+    }
+    Element::Partial(PartialElement::WikidotFoster(fostered))
+}
+
+fn should_expand_nested_failed_table_close(
+    in_cell: bool,
+    row_has_literal_table: bool,
+    full_text: &str,
+    outer_close_end: usize,
+    cell_depth: usize,
+) -> bool {
+    !in_cell
+        || row_has_literal_table
+        || has_enclosing_table_closers_after(full_text, outer_close_end, cell_depth)
+}
+
+fn unwrap_synthetic_single_cell_table(
+    mut elements: Vec<Element<'_>>,
+) -> Option<Vec<Element<'static>>> {
+    if elements.len() != 1 {
+        return None;
+    }
+    let Element::Table(table) = elements.remove(0) else {
+        return None;
+    };
+    if table.rows.len() != 1 || table.rows[0].cells.len() != 1 {
+        return None;
+    }
+    Some(table.rows[0].cells[0].to_owned().elements)
 }
 
 #[cfg(test)]
@@ -4448,5 +4467,69 @@ mod coverage_tests {
             );
             assert!(result.is_some());
         });
+    }
+
+    #[test]
+    fn foster_flat_table_residuals_joins_multiple_with_breaks() {
+        let element =
+            foster_flat_table_residuals(vec![Cow::Borrowed("a"), Cow::Borrowed("b")]);
+        assert!(matches!(
+            element,
+            Element::Partial(PartialElement::WikidotFoster(ref items))
+                if items.len() == 3
+                    && matches!(&items[0], Element::Text(t) if t == "a")
+                    && matches!(items[1], Element::LineBreak)
+                    && matches!(&items[2], Element::Text(t) if t == "b\n")
+        ));
+    }
+
+    #[test]
+    fn should_expand_nested_failed_table_close_covers_all_branches() {
+        assert!(should_expand_nested_failed_table_close(
+            false, false, "", 0, 1
+        ));
+        assert!(should_expand_nested_failed_table_close(
+            true, true, "", 0, 1
+        ));
+        assert!(!should_expand_nested_failed_table_close(
+            true, false, "", 0, 1
+        ));
+        assert!(should_expand_nested_failed_table_close(
+            true,
+            false,
+            "[[/cell]][[/row]][[/table]]",
+            0,
+            1,
+        ));
+    }
+
+    #[test]
+    fn unwrap_synthetic_single_cell_table_validates_shape() {
+        assert!(unwrap_synthetic_single_cell_table(vec![]).is_none());
+        assert!(unwrap_synthetic_single_cell_table(vec![Element::LineBreak]).is_none());
+        let empty_table = Element::Table(Table {
+            rows: vec![],
+            attributes: AttributeMap::new(),
+            table_type: TableType::Advanced,
+        });
+        assert!(unwrap_synthetic_single_cell_table(vec![empty_table]).is_none());
+        let valid = Element::Table(Table {
+            rows: vec![TableRow {
+                cells: vec![TableCell {
+                    header: false,
+                    align: None,
+                    column_span: NonZeroU32::new(1).unwrap(),
+                    attributes: AttributeMap::new(),
+                    elements: vec![Element::Text(Cow::Borrowed("ok"))],
+                }],
+                attributes: AttributeMap::new(),
+            }],
+            attributes: AttributeMap::new(),
+            table_type: TableType::Advanced,
+        });
+        assert_eq!(
+            unwrap_synthetic_single_cell_table(vec![valid]),
+            Some(vec![Element::Text(Cow::Borrowed("ok"))])
+        );
     }
 }

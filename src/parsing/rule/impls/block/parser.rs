@@ -11562,12 +11562,7 @@ where
                     Some((Some(HeadlessCloseFollower::List), _))
                 );
             if headless_list_follow {
-                if matches!(
-                    combined.last(),
-                    Some(Element::LineBreak | Element::LineBreaks(_))
-                ) {
-                    combined.pop();
-                }
+                pop_trailing_line_break(&mut combined);
                 self.push_quote_escaped_unit(QuoteEscapedUnit::Elements(combined, true));
             } else if (terminator == UnquotedCloseTerminator::OlList
                 || (terminator == UnquotedCloseTerminator::UlList
@@ -11576,21 +11571,11 @@ where
             {
                 // Ordered unpaired, no merge: drop the extra `<br>` but keep
                 // the line separation before the unclosed shell (live: `x\n<ul>`).
-                if matches!(
-                    combined.last(),
-                    Some(Element::LineBreak | Element::LineBreaks(_))
-                ) {
-                    combined.pop();
-                }
+                pop_trailing_line_break(&mut combined);
                 combined.push(text!("\n"));
                 self.push_quote_escaped_unit(QuoteEscapedUnit::Elements(combined, merge));
             } else if is_list_close_term && merge && !crossed_blank {
-                if matches!(
-                    combined.last(),
-                    Some(Element::LineBreak | Element::LineBreaks(_))
-                ) {
-                    combined.pop();
-                }
+                pop_trailing_line_break(&mut combined);
                 combined.push(text!(" "));
                 self.push_quote_escaped_unit(QuoteEscapedUnit::Elements(combined, merge));
             } else if merge
@@ -11613,12 +11598,7 @@ where
                 // in a paragraph (live: `<p>x<br /></p>`). The run's
                 // own trailing break stands in for the boundary break
                 // the blank produces, so neither is doubled.
-                if matches!(
-                    combined.last(),
-                    Some(Element::LineBreak | Element::LineBreaks(_))
-                ) {
-                    combined.pop();
-                }
+                pop_trailing_line_break(&mut combined);
                 self.push_quote_escaped_unit(QuoteEscapedUnit::Elements(combined, true));
             } else {
                 self.push_quote_escaped_unit(QuoteEscapedUnit::Elements(combined, merge));
@@ -13506,6 +13486,15 @@ where
     #[inline]
     pub fn set_block(&mut self, block_rule: &BlockRule) {
         self.set_rule(block_rule.rule());
+    }
+}
+
+fn pop_trailing_line_break(elements: &mut Vec<Element<'_>>) {
+    if matches!(
+        elements.last(),
+        Some(Element::LineBreak | Element::LineBreaks(_))
+    ) {
+        elements.pop();
     }
 }
 
@@ -18548,5 +18537,23 @@ mod residual_batch4_tests {
             head.in_head,
         );
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn pop_trailing_line_break_removes_only_trailing_breaks() {
+        let mut with_break = vec![text!("a"), Element::LineBreak];
+        pop_trailing_line_break(&mut with_break);
+        assert_eq!(with_break, vec![text!("a")]);
+
+        let mut with_breaks = vec![
+            text!("a"),
+            Element::LineBreaks(std::num::NonZeroU32::new(2).expect("non-zero")),
+        ];
+        pop_trailing_line_break(&mut with_breaks);
+        assert_eq!(with_breaks, vec![text!("a")]);
+
+        let mut with_text = vec![text!("a")];
+        pop_trailing_line_break(&mut with_text);
+        assert_eq!(with_text, vec![text!("a")]);
     }
 }

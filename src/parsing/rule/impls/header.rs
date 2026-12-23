@@ -272,13 +272,7 @@ pub(super) fn consume_header_once<'r, 't>(
         let Elements::Single(Element::Container(container)) = &mut elements else {
             unreachable!();
         };
-        container.elements_mut().retain(|element| {
-            !matches!(
-                element,
-                Element::Text(text) | Element::Raw(text)
-                    if text.chars().all(char::is_whitespace)
-            )
-        });
+        retain_non_whitespace_elements(container.elements_mut());
     }
 
     if parser.settings().layout.legacy()
@@ -295,13 +289,7 @@ pub(super) fn consume_header_once<'r, 't>(
             if control_owned_footnote
                 && let Elements::Single(Element::Container(container)) = &mut elements
             {
-                container.elements_mut().retain(|element| {
-                    !matches!(
-                        element,
-                        Element::Text(text) | Element::Raw(text)
-                            if text.chars().all(char::is_whitespace)
-                    )
-                });
+                retain_non_whitespace_elements(container.elements_mut());
                 container.elements_mut().push(Element::Footnote(index));
                 all_errors.extend(footnote.errors);
                 parser.update(&candidate);
@@ -574,6 +562,39 @@ fn collect_deleting_list_closers<'r, 't>(
     ))
 }
 
+fn retain_non_whitespace_elements(elements: &mut Vec<Element<'_>>) {
+    elements.retain(|element| {
+        !matches!(
+            element,
+            Element::Text(text) | Element::Raw(text)
+                if text.chars().all(char::is_whitespace)
+        )
+    });
+}
+
+fn apply_collapsible_heading_toc<'t>(
+    toc: &mut Vec<Element<'t>>,
+    source: &'t str,
+    head: usize,
+    label_empty: bool,
+    label_had_trailing_space: bool,
+    same_line_closer: Option<usize>,
+    collapsible_toc: Option<Vec<Element<'t>>>,
+) {
+    if let Some(collapsible_toc) = collapsible_toc {
+        if label_empty && same_line_closer.is_some() {
+            toc.clear();
+        }
+        if label_had_trailing_space {
+            toc.push(Element::Text(Cow::Borrowed(" ")));
+        }
+        toc.extend(collapsible_toc);
+    } else if label_empty && let Some(closer) = same_line_closer {
+        toc.clear();
+        toc.push(Element::Text(Cow::Borrowed(&source[head..closer])));
+    }
+}
+
 fn collect_collapsible_toc<'r, 't>(
     parser: &Parser<'r, 't>,
     closer: Option<usize>,
@@ -706,18 +727,15 @@ fn collect_split_wikidot_heading<'r, 't>(
                 .last()
                 .is_some_and(|byte| matches!(byte, b' ' | b'\t'));
         let same_line_closer = parser.wikidot_heading_pair_same_line_closer(head);
-        if let Some(collapsible_toc) = collect_collapsible_toc(parser, same_line_closer) {
-            if label_empty && same_line_closer.is_some() {
-                toc.clear();
-            }
-            if label_had_trailing_space {
-                toc.push(Element::Text(Cow::Borrowed(" ")));
-            }
-            toc.extend(collapsible_toc);
-        } else if label_empty && let Some(closer) = same_line_closer {
-            toc.clear();
-            toc.push(Element::Text(Cow::Borrowed(&source[head..closer])));
-        }
+        apply_collapsible_heading_toc(
+            &mut toc,
+            source,
+            head,
+            label_empty,
+            label_had_trailing_space,
+            same_line_closer,
+            collect_collapsible_toc(parser, same_line_closer),
+        );
         let id = heading
             .has_toc
             .then(|| Cow::Owned(format!("toc{}", parser.table_of_contents_len())));
@@ -2020,5 +2038,26 @@ mod targeted_header_batch5_tests {
                 crate::parse(&tokenization, &page_info, &settings).into();
             assert!(!tree.elements.is_empty(), "{source:?}");
         }
+    }
+
+    #[test]
+    fn apply_collapsible_heading_toc_falls_back_to_source_slice_when_empty() {
+        let source = "+ \u{5b}\u{5b}collapsible]]\u{5b}\u{5b}/collapsible]]";
+        let head = source.find("\u{5b}\u{5b}collapsible").expect("head");
+        let closer = source.find("\u{5b}\u{5b}/collapsible]]").expect("closer");
+        let mut toc = vec![Element::Text(Cow::Borrowed("stale"))];
+        apply_collapsible_heading_toc(
+            &mut toc,
+            source,
+            head,
+            true,
+            false,
+            Some(closer),
+            None,
+        );
+        assert_eq!(
+            toc,
+            vec![Element::Text(Cow::Borrowed("\u{5b}\u{5b}collapsible]]"))]
+        );
     }
 }

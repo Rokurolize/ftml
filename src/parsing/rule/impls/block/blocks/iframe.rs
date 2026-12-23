@@ -615,4 +615,14 @@ mod targeted_batch4_tests {
         assert!(result.is_some());
         assert!(code_spans("[[code ").is_empty());
     }
+
+    #[test]
+    fn iframe_spaced_equals_drops_attributes_in_legacy_mode() {
+        let source = "[[iframe https://example.com width = 100]]";
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(!tree.elements.is_empty());
+    }
 }

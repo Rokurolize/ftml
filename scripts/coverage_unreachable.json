@@ -3291,18 +3291,6 @@
   ],
   "src/preproc/parser_functions/expression.rs": [
     [
-      174,
-      "evaluate",
-      "6d8fb68366adb046",
-      "parse_primary returns Invalid only when offset + 1 < input.len()."
-    ],
-    [
-      194,
-      "evaluate",
-      "eefa47120f6ca454",
-      "parse_primary returns Invalid only when offset + 1 < input.len()."
-    ],
-    [
       923,
       "compare_values",
       "9411ef75bb2c3c75",
@@ -3313,6 +3301,12 @@
       "compare_values",
       "7cd1515ac4937d08",
       "parse_comparison selects one of six fixed operators. Both numeric and string comparisons cover the full set."
+    ],
+    [
+      985,
+      "invalid_expression_error",
+      "e0cb223122cd82a0",
+      "parse_primary returns Invalid only when offset + 1 < input.len(), so syntax tail is non-empty."
     ]
   ],
   "src/preproc/parser_functions/mod.rs": [

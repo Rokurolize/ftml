@@ -797,18 +797,8 @@ where
     }
 
     if parser.settings().layout.legacy()
-        && value_elements.len() >= 2
-        && matches!(
-            value_elements.as_slice(),
-            [.., Element::HorizontalRule | Element::ClearFloat(_), _]
-        )
-        && matches!(
-            value_elements.last(),
-            Some(Element::HorizontalRule | Element::ClearFloat(_))
-        )
-        && let Some(extra_void) = value_elements.pop()
+        && pop_trailing_deflist_void(&mut value_elements, trailing_after_dl)
     {
-        trailing_after_dl.push(extra_void);
         should_break = true;
     }
 
@@ -1930,19 +1920,48 @@ where
         parser.update(&probe);
         let (heading_elements, heading_errors, _) = heading_success.into();
         errors.extend(heading_errors);
-        match heading_elements {
-            Elements::None => {}
-            Elements::Single(el) => value_elements.push(el),
-            Elements::Multiple(mut list) => {
-                if !list.is_empty() {
-                    value_elements.push(list.remove(0));
-                    trailing_after_dl.extend(list);
-                }
-            }
-        }
+        push_heading_elements(heading_elements, value_elements, trailing_after_dl);
         return true;
     }
     false
+}
+
+fn pop_trailing_deflist_void<'t>(
+    value_elements: &mut Vec<Element<'t>>,
+    trailing_after_dl: &mut Vec<Element<'t>>,
+) -> bool {
+    if value_elements.len() >= 2
+        && matches!(
+            value_elements.as_slice(),
+            [.., Element::HorizontalRule | Element::ClearFloat(_), _]
+        )
+        && matches!(
+            value_elements.last(),
+            Some(Element::HorizontalRule | Element::ClearFloat(_))
+        )
+        && let Some(extra_void) = value_elements.pop()
+    {
+        trailing_after_dl.push(extra_void);
+        return true;
+    }
+    false
+}
+
+fn push_heading_elements<'t>(
+    heading_elements: Elements<'t>,
+    value_elements: &mut Vec<Element<'t>>,
+    trailing_after_dl: &mut Vec<Element<'t>>,
+) {
+    match heading_elements {
+        Elements::None => {}
+        Elements::Single(el) => value_elements.push(el),
+        Elements::Multiple(mut list) => {
+            if !list.is_empty() {
+                value_elements.push(list.remove(0));
+                trailing_after_dl.extend(list);
+            }
+        }
+    }
 }
 
 fn wikidot_starts_swallowed_deflist_block(source: &str, pos: usize) -> bool {
@@ -4034,5 +4053,34 @@ mod targeted_definition_batch5_tests {
         );
         assert!(swallowed, "heading");
         assert!(!vals.is_empty(), "heading");
+    }
+
+    #[test]
+    fn definition_batch23_trailing_void_and_heading_elements() {
+        let mut vals = vec![
+            Element::HorizontalRule,
+            Element::ClearFloat(crate::tree::ClearFloat::Both),
+        ];
+        let mut trail = Vec::new();
+        assert!(pop_trailing_deflist_void(&mut vals, &mut trail));
+        assert_eq!(vals.len(), 1);
+        assert_eq!(trail.len(), 1);
+        assert!(!pop_trailing_deflist_void(&mut vals, &mut trail));
+
+        let mut hvals = Vec::new();
+        let mut htrail = Vec::new();
+        push_heading_elements(Elements::None, &mut hvals, &mut htrail);
+        push_heading_elements(
+            Elements::Single(Element::HorizontalRule),
+            &mut hvals,
+            &mut htrail,
+        );
+        push_heading_elements(
+            Elements::Multiple(vec![Element::HorizontalRule, Element::LineBreak]),
+            &mut hvals,
+            &mut htrail,
+        );
+        assert_eq!(hvals.len(), 2);
+        assert_eq!(htrail.len(), 1);
     }
 }

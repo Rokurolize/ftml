@@ -250,18 +250,7 @@ pub fn parse_alignment_block<'r, 't>(
     }
 
     if escaped_owner {
-        let _ = parser.get_body_text(block_rule)?;
-        let owner_end = parser.current().span.start;
-        let generated = parser.generated_in_range(opener_start..owner_end);
-        return if generated.is_empty() {
-            ok!(true; literal_elements(&source[opener_start..owner_end]))
-        } else {
-            ok!(true; Element::Delayed(DelayedElement::shell(
-                source,
-                opener_start..owner_end,
-                &generated,
-            )))
-        };
+        return parse_escaped_align_owner(parser, block_rule, source, opener_start);
     }
 
     let wikidot_center =
@@ -319,7 +308,6 @@ pub fn parse_alignment_block<'r, 't>(
                 .expect("align closer literal");
             append_align_closer_to_last_heading(&mut elements, literal);
         }
-        let mut formed = false;
         let first_ended_on_heading = align_last_consumed_closer(
             parser,
             alignment,
@@ -327,94 +315,19 @@ pub fn parse_alignment_block<'r, 't>(
             parser.current().span.start,
         )
         .is_none_or(|(_, on_heading)| on_heading);
-        if first_ended_on_heading {
-            loop {
-                let segment_start = parser.current().span.start;
-                let mut probe = parser.clone();
-                if probe.current().token == Token::LineBreak && probe.step().is_err() {
-                    break;
-                }
-                if probe.current().token == Token::InputEnd {
-                    break;
-                }
-                let mut segment_probe_start = probe.clone();
-                if wikidot_center {
-                    probe.enter_wikidot_center_body();
-                }
-                let segment = probe.get_body_elements_with_context(
-                    block_rule,
-                    true,
-                    BlockBodyStart::NextPhysicalLine,
-                    None,
-                );
-                if wikidot_center {
-                    probe.leave_wikidot_center_body();
-                }
-                let Ok(segment) = segment else {
-                    let Some(segment_closer) =
-                        align_next_line_end_closer(parser, alignment, segment_start)
-                    else {
-                        break;
-                    };
-                    let Some((mut salvaged, salvage_errors)) = align_salvage_segment(
-                        &mut segment_probe_start,
-                        block_rule,
-                        segment_closer,
-                        wikidot_center,
-                    ) else {
-                        break;
-                    };
-                    errors.extend(salvage_errors);
-                    let segment_closer_on_heading =
-                        parser.wikidot_byte_on_heading_line(segment_closer);
-                    if segment_closer_on_heading {
-                        let source_inner = parser.full_text().inner();
-                        let segment_end = segment_closer + closer_text.len();
-                        if let Some(literal) =
-                            source_inner.get(segment_closer..segment_end)
-                        {
-                            append_align_closer_to_last_heading(&mut salvaged, literal);
-                        }
-                    }
-                    elements.append(&mut salvaged);
-                    parser.update(&segment_probe_start);
-                    if !segment_closer_on_heading {
-                        formed = true;
-                        break;
-                    }
-                    continue;
-                };
-                let (mut segment_elements, segment_errors, _) = segment.into();
-                errors.extend(segment_errors);
-                let seg_from = segment_probe_start.current().span.start;
-                let Some((segment_closer, segment_closer_on_heading)) =
-                    align_last_consumed_closer(
-                        parser,
-                        alignment,
-                        seg_from,
-                        probe.current().span.start,
-                    )
-                else {
-                    break;
-                };
-                if segment_closer_on_heading {
-                    let source_inner = parser.full_text().inner();
-                    let segment_end = segment_closer + closer_text.len();
-                    if let Some(literal) = source_inner.get(segment_closer..segment_end) {
-                        append_align_closer_to_last_heading(
-                            &mut segment_elements,
-                            literal,
-                        );
-                    }
-                }
-                elements.append(&mut segment_elements);
-                parser.update(&probe);
-                if !segment_closer_on_heading {
-                    formed = true;
-                    break;
-                }
-            }
-        }
+        let formed = if first_ended_on_heading {
+            consume_heading_align_segments(
+                parser,
+                block_rule,
+                alignment,
+                wikidot_center,
+                &closer_text,
+                &mut elements,
+                &mut errors,
+            )
+        } else {
+            false
+        };
         heading_unwrap = !formed && first_ended_on_heading;
     }
     if parser.settings().layout.legacy() {
@@ -478,6 +391,128 @@ pub fn parse_alignment_block<'r, 't>(
         output.extend(row_suffix);
         ok!(false; output, errors)
     }
+}
+
+fn parse_escaped_align_owner<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    block_rule: &BlockRule,
+    source: &'t str,
+    opener_start: usize,
+) -> ParseResult<'r, 't, Elements<'t>>
+where
+    'r: 't,
+{
+    let _ = parser.get_body_text(block_rule)?;
+    let owner_end = parser.current().span.start;
+    let generated = parser.generated_in_range(opener_start..owner_end);
+    if generated.is_empty() {
+        ok!(true; literal_elements(&source[opener_start..owner_end]))
+    } else {
+        ok!(true; Element::Delayed(DelayedElement::shell(
+            source,
+            opener_start..owner_end,
+            &generated,
+        )))
+    }
+}
+
+fn consume_heading_align_segments<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    block_rule: &BlockRule,
+    alignment: Alignment,
+    wikidot_center: bool,
+    closer_text: &str,
+    elements: &mut Vec<Element<'t>>,
+    errors: &mut Vec<ParseError>,
+) -> bool
+where
+    'r: 't,
+{
+    let mut formed = false;
+    loop {
+        let segment_start = parser.current().span.start;
+        let mut probe = parser.clone();
+        if probe.current().token == Token::LineBreak {
+            probe.step().expect("LineBreak is not InputEnd");
+        }
+        if probe.current().token == Token::InputEnd {
+            break;
+        }
+        let mut segment_probe_start = probe.clone();
+        if wikidot_center {
+            probe.enter_wikidot_center_body();
+        }
+        let segment = probe.get_body_elements_with_context(
+            block_rule,
+            true,
+            BlockBodyStart::NextPhysicalLine,
+            None,
+        );
+        if wikidot_center {
+            probe.leave_wikidot_center_body();
+        }
+        let Ok(segment) = segment else {
+            let Some(segment_closer) =
+                align_next_line_end_closer(parser, alignment, segment_start)
+            else {
+                break;
+            };
+            let Some((mut salvaged, salvage_errors)) = align_salvage_segment(
+                &mut segment_probe_start,
+                block_rule,
+                segment_closer,
+                wikidot_center,
+            ) else {
+                break;
+            };
+            errors.extend(salvage_errors);
+            let segment_closer_on_heading =
+                parser.wikidot_byte_on_heading_line(segment_closer);
+            if segment_closer_on_heading {
+                let source_inner = parser.full_text().inner();
+                let segment_end = segment_closer + closer_text.len();
+                let literal = source_inner
+                    .get(segment_closer..segment_end)
+                    .expect("align closer literal");
+                append_align_closer_to_last_heading(&mut salvaged, literal);
+            }
+            elements.append(&mut salvaged);
+            parser.update(&segment_probe_start);
+            if !segment_closer_on_heading {
+                formed = true;
+                break;
+            }
+            continue;
+        };
+        let (mut segment_elements, segment_errors, _) = segment.into();
+        errors.extend(segment_errors);
+        let seg_from = segment_probe_start.current().span.start;
+        let Some((segment_closer, segment_closer_on_heading)) =
+            align_last_consumed_closer(
+                parser,
+                alignment,
+                seg_from,
+                probe.current().span.start,
+            )
+        else {
+            break;
+        };
+        if segment_closer_on_heading {
+            let source_inner = parser.full_text().inner();
+            let segment_end = segment_closer + closer_text.len();
+            let literal = source_inner
+                .get(segment_closer..segment_end)
+                .expect("align closer literal");
+            append_align_closer_to_last_heading(&mut segment_elements, literal);
+        }
+        elements.append(&mut segment_elements);
+        parser.update(&probe);
+        if !segment_closer_on_heading {
+            formed = true;
+            break;
+        }
+    }
+    formed
 }
 
 fn align_salvage_segment<'r, 't>(
@@ -1605,5 +1640,113 @@ mod targeted_align_batch5_tests {
                 crate::parse(&tokenization, &page_info, &settings).into();
             assert!(tree.elements.len() < 1000, "{source:?}");
         }
+    }
+
+    #[test]
+    fn parse_escaped_align_owner_literal_and_delayed_shell() {
+        use crate::delayed::{
+            GeneratedInput, GeneratedKind, InputSegment, SlotId, TextOrigin,
+        };
+        use crate::tokenizer::tokenize_delayed_segments;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let block_rule = &crate::parsing::rule::impls::block::blocks::BLOCK_ALIGN_CENTER;
+
+        let plain = "\u{5b}\u{5b}=]]\nA\n\u{5b}\u{5b}/=]]";
+        let tokenization = crate::tokenize(plain);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 6 {
+            parser.step().expect("advance to body");
+        }
+        let result = parse_escaped_align_owner(&mut parser, block_rule, plain, 0)
+            .expect("escaped owner literal");
+        assert!(matches!(result.item, Elements::Multiple(_)));
+
+        let delayed = "\u{5b}\u{5b}=]]\nA\n\u{5b}\u{5b}/=]]";
+        let tokenization = tokenize_delayed_segments(
+            delayed,
+            &[
+                InputSegment::text(0..6, TextOrigin::Authored),
+                InputSegment::generated(GeneratedInput {
+                    source_range: 6..7,
+                    id: SlotId::new(1),
+                    kind: GeneratedKind::PageLink,
+                    occurrence: 0,
+                }),
+                InputSegment::text(7..delayed.len(), TextOrigin::Authored),
+            ],
+        );
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 6 {
+            parser.step().expect("advance to delayed body");
+        }
+        let result = parse_escaped_align_owner(&mut parser, block_rule, delayed, 0)
+            .expect("escaped owner delayed");
+        assert!(matches!(result.item, Elements::Single(Element::Delayed(_))));
+    }
+
+    #[test]
+    fn consume_heading_align_segments_covers_loop_salvage_and_normal_paths() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let block_rule = &crate::parsing::rule::impls::block::blocks::BLOCK_ALIGN_CENTER;
+
+        for (source, wikidot_center) in [
+            ("", true),
+            ("\nplain", true),
+            ("\nline\n\u{5b}\u{5b}/=]]", true),
+            ("\nline\n\u{5b}\u{5b}/=]]", false),
+            ("\n+ h \u{5b}\u{5b}/=]]\nline\n\u{5b}\u{5b}/=]]", true),
+            ("\n+ h \u{5b}\u{5b}/=]]\n+ h2 \u{5b}\u{5b}/=]]", true),
+            (
+                "\n\u{5b}\u{5b}code]]\n\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/code]]",
+                true,
+            ),
+            ("\n@@x\n\u{5b}\u{5b}/=]]", true),
+            ("\n+ h \u{5b}\u{5b}/=]]\n", true),
+            ("\n+ h \u{5b}\u{5b}/=]]\n", false),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            assert_eq!(parser.current().token, Token::InputStart);
+            let _ = parser.step();
+            let mut elements = Vec::new();
+            let mut errors = Vec::new();
+            let _ = consume_heading_align_segments(
+                &mut parser,
+                block_rule,
+                Alignment::Center,
+                wikidot_center,
+                "\u{5b}\u{5b}/=]]",
+                &mut elements,
+                &mut errors,
+            );
+            assert!(elements.len() < 1000, "{source:?}");
+        }
+
+        let salvage_fail = "\n+ h \u{5b}\u{5b}/=]]\n";
+        let tokenization = crate::tokenize(salvage_fail);
+        let mut parser = Parser::new_with_recursion_limit_and_user_info(
+            &tokenization,
+            &page_info,
+            &settings,
+            0,
+            &crate::render::SHARED_HANDLE,
+        );
+        assert_eq!(parser.current().token, Token::InputStart);
+        let _ = parser.step();
+        let mut elements = Vec::new();
+        let mut errors = Vec::new();
+        let _ = consume_heading_align_segments(
+            &mut parser,
+            block_rule,
+            Alignment::Center,
+            true,
+            "\u{5b}\u{5b}/=]]",
+            &mut elements,
+            &mut errors,
+        );
+        assert!(elements.is_empty());
     }
 }

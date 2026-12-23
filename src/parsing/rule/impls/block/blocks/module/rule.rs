@@ -1110,4 +1110,19 @@ mod targeted_batch6_tests {
             let _ = tree;
         }
     }
+
+    #[test]
+    fn module_direct_same_line_close_hits_empty_body_marker() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}module Rate ]]body\u{5b}\u{5b}/module]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 9 {
+            parser.step().unwrap();
+        }
+        parser.set_block(&BLOCK_MODULE);
+        let result = parse_fn(&mut parser, "module", 0, false, false, true);
+        assert!(result.is_ok(), "{result:?}");
+    }
 }

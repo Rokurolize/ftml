@@ -4189,59 +4189,6 @@ fn try_consume_inner_with<'r, 't>(
                     (Token::LineBreak | Token::ParagraphBreak | Token::InputEnd, _)
                         if cells.is_empty() =>
                     {
-                        if parser.current().token == Token::LineBreak
-                            && parser
-                                .look_ahead(0)
-                                .is_some_and(|token| is_table_column_token(token.token))
-                        {
-                            if saw_open {
-                                parser.set_wikidot_table_cut_boundary();
-                                rollback_discarded_cell_scopes(
-                                    parser,
-                                    &elements,
-                                    &mut span_open_heads,
-                                    &mut size_open_heads,
-                                    &mut anchor_open_heads,
-                                );
-                                elements.clear();
-                                let empty_cell_start = TableCellStart {
-                                    align: None,
-                                    header: false,
-                                    column_span: NonZeroU32::new(1).unwrap(),
-                                    literal_prefix: None,
-                                };
-                                push_cell(
-                                    &mut cells,
-                                    &mut elements,
-                                    empty_cell_start,
-                                    &mut pending_inline_scopes,
-                                );
-                                push_row(&mut rows, &mut cells);
-                                return finish_simple_table(rows, errors);
-                            }
-                            rollback_discarded_cell_scopes(
-                                parser,
-                                &elements,
-                                &mut span_open_heads,
-                                &mut size_open_heads,
-                                &mut anchor_open_heads,
-                            );
-                            elements.clear();
-                            let empty_cell_start = TableCellStart {
-                                align: None,
-                                header: false,
-                                column_span: NonZeroU32::new(1).unwrap(),
-                                literal_prefix: None,
-                            };
-                            push_cell(
-                                &mut cells,
-                                &mut elements,
-                                empty_cell_start,
-                                &mut pending_inline_scopes,
-                            );
-                            parser.step()?;
-                            break 'row;
-                        }
                         if saw_open {
                             parser.set_wikidot_table_cut_boundary();
                         }
@@ -4265,6 +4212,15 @@ fn try_consume_inner_with<'r, 't>(
                             empty_cell_start,
                             &mut pending_inline_scopes,
                         );
+                        if !saw_open
+                            && parser.current().token == Token::LineBreak
+                            && parser
+                                .look_ahead(0)
+                                .is_some_and(|token| is_table_column_token(token.token))
+                        {
+                            parser.step()?;
+                            break 'row;
+                        }
                         push_row(&mut rows, &mut cells);
                         return finish_simple_table(rows, errors);
                     }

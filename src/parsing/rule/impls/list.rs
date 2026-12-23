@@ -633,24 +633,9 @@ fn try_consume_fn<'r, 't>(
         mark_wikidot_control_only_list_items(&mut elements);
     }
     if elements.is_empty() && control_only_marker_line {
-        let ltype =
-            get_list_type(entry_parser.current().token).unwrap_or(ListType::Bullet);
-        let mut attributes = AttributeMap::new();
-        attributes.insert(
-            crate::tree::WIKIDOT_CONTROL_ONLY_LIST_ITEM_MARKER,
-            std::borrow::Cow::Borrowed(""),
-        );
-        elements.push(Element::List {
-            ltype,
-            attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
-                attributes,
-                elements: Vec::new(),
-            }],
-            wikidot_explicit_block: false,
-            wikidot_unclosed: false,
-            wikidot_marker_head_spawn: false,
-        });
+        elements.push(control_only_empty_list_element(
+            entry_parser.current().token,
+        ));
     }
     if elements.is_empty() && parser.settings().layout.legacy() {
         paragraph_safe = true;
@@ -1394,22 +1379,10 @@ where
             if escaped.last().is_some_and(is_wikidot_void_or_clear_div) {
                 parser.record_wikidot_crossed_ol_anchor_bare();
             }
-            return Ok(ListItemStep::Split {
-                control: Some((depth, list_type, elements)),
-                escaped,
-                escaped_split: None,
-                escaped_safe: false,
-                run_leaf: None,
-            });
+            return Ok(split_list_item(depth, list_type, elements, escaped));
         }
         if let Some(escaped) = wikidot_split_scored_anchor_blockquote(&mut elements) {
-            return Ok(ListItemStep::Split {
-                control: Some((depth, list_type, elements)),
-                escaped,
-                escaped_split: None,
-                escaped_safe: false,
-                run_leaf: None,
-            });
+            return Ok(split_list_item(depth, list_type, elements, escaped));
         }
         if let Some(escaped) = wikidot_split_trailing_unscored_div(
             &mut elements,
@@ -1417,16 +1390,45 @@ where
             content_start,
             sub_parser.current().span.start,
         ) {
-            return Ok(ListItemStep::Split {
-                control: Some((depth, list_type, elements)),
-                escaped,
-                escaped_split: None,
-                escaped_safe: false,
-                run_leaf: None,
-            });
+            return Ok(split_list_item(depth, list_type, elements, escaped));
         }
     }
     Ok(ListItemStep::Item((depth, list_type, elements), ends_run))
+}
+
+fn control_only_empty_list_element<'t>(token: Token) -> Element<'t> {
+    let ltype = get_list_type(token).unwrap_or(ListType::Bullet);
+    let mut attributes = AttributeMap::new();
+    attributes.insert(
+        crate::tree::WIKIDOT_CONTROL_ONLY_LIST_ITEM_MARKER,
+        std::borrow::Cow::Borrowed(""),
+    );
+    Element::List {
+        ltype,
+        attributes: AttributeMap::new(),
+        items: vec![ListItem::Elements {
+            attributes,
+            elements: Vec::new(),
+        }],
+        wikidot_explicit_block: false,
+        wikidot_unclosed: false,
+        wikidot_marker_head_spawn: false,
+    }
+}
+
+fn split_list_item<'t>(
+    depth: usize,
+    list_type: ListType,
+    elements: Vec<Element<'t>>,
+    escaped: Vec<Element<'t>>,
+) -> ListItemStep<'t> {
+    ListItemStep::Split {
+        control: Some((depth, list_type, elements)),
+        escaped,
+        escaped_split: None,
+        escaped_safe: false,
+        run_leaf: None,
+    }
 }
 
 #[inline(never)]
@@ -5283,6 +5285,49 @@ mod tests {
         split_parser.set_rule(RULE_LIST);
         let split = RULE_LIST.try_consume(&mut split_parser);
         assert!(split.is_ok());
+    }
+
+    #[test]
+    fn control_only_empty_and_split_item_helpers() {
+        let bullet = control_only_empty_list_element(Token::BulletItem);
+        assert!(matches!(
+            bullet,
+            Element::List {
+                ltype: ListType::Bullet,
+                items,
+                wikidot_explicit_block: false,
+                wikidot_unclosed: false,
+                wikidot_marker_head_spawn: false,
+                ..
+            } if matches!(
+                items.as_slice(),
+                [ListItem::Elements { attributes, elements }]
+                    if elements.is_empty()
+                        && attributes
+                            .get()
+                            .contains_key(crate::tree::WIKIDOT_CONTROL_ONLY_LIST_ITEM_MARKER)
+            )
+        ));
+        let numbered = control_only_empty_list_element(Token::NumberedItem);
+        assert!(matches!(
+            numbered,
+            Element::List {
+                ltype: ListType::Numbered,
+                ..
+            }
+        ));
+        let step =
+            split_list_item(1, ListType::Bullet, vec![text!("a")], vec![text!("b")]);
+        assert!(matches!(
+            step,
+            ListItemStep::Split {
+                control: Some((1, ListType::Bullet, _)),
+                escaped,
+                escaped_split: None,
+                escaped_safe: false,
+                run_leaf: None,
+            } if escaped == [text!("b")]
+        ));
     }
 }
 

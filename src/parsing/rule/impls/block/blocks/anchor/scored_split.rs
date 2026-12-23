@@ -4004,14 +4004,60 @@ mod targeted_scored_split_tests {
         let info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
 
+        let merge_pair = |source: &'static str, first_start: usize| {
+            let base = crate::tokenize(source);
+            let tokens = base.tokens();
+            let mut out = Vec::with_capacity(tokens.len());
+            let mut i = 0usize;
+            while i < tokens.len() {
+                let token = &tokens[i];
+                if token.span.start == first_start
+                    && let Some(next) = tokens.get(i + 1)
+                {
+                    out.push(crate::parsing::ExtractedToken {
+                        token: Token::Other,
+                        slice: &source[token.span.start..next.span.end],
+                        span: token.span.start..next.span.end,
+                    });
+                    i += 2;
+                    continue;
+                }
+                out.push(token.clone());
+                i += 1;
+            }
+            base.with_tokens(out)
+        };
+
         let source = "\u{5b}\u{5b}a href=\"1\"]]a \u{5b}\u{5b}a href=\"2\"]]b\u{5b}\u{5b}/a]] c\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]";
         let o1 = source.find("\u{5b}\u{5b}a href=\"1\"]]").unwrap();
         let o2 = source.find("\u{5b}\u{5b}a href=\"2\"]]").unwrap();
+        let a_start = source.find("a ").unwrap();
+        let c_ws_start = source.find(" c").unwrap();
         let closers: Vec<(usize, usize)> = source
             .match_indices("\u{5b}\u{5b}/a]]")
             .map(|(start, slice)| (start, start + slice.len()))
             .collect();
-        let tokenization = crate::tokenize(source);
+        let base = merge_pair(source, a_start);
+        let tokens = base.tokens().to_vec();
+        let mut merged = Vec::with_capacity(tokens.len());
+        let mut i = 0usize;
+        while i < tokens.len() {
+            let token = &tokens[i];
+            if token.span.start == c_ws_start
+                && let Some(next) = tokens.get(i + 1)
+            {
+                merged.push(crate::parsing::ExtractedToken {
+                    token: Token::Other,
+                    slice: &source[token.span.start..next.span.end],
+                    span: token.span.start..next.span.end,
+                });
+                i += 2;
+                continue;
+            }
+            merged.push(token.clone());
+            i += 1;
+        }
+        let tokenization = base.with_tokens(merged);
         let mut parser = Parser::new(&tokenization, &info, &settings);
         while parser.current().token == Token::InputStart {
             parser.step().unwrap();
@@ -4030,11 +4076,12 @@ mod targeted_scored_split_tests {
         let source = "\u{5b}\u{5b}a_ href=\"1\"]]a \u{5b}\u{5b}a_ href=\"2\"]]b\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]\u{5b}\u{5b}/a]]";
         let o1 = source.find("\u{5b}\u{5b}a_ href=\"1\"]]").unwrap();
         let o2 = source.find("\u{5b}\u{5b}a_ href=\"2\"]]").unwrap();
+        let a_start = source.find("a ").unwrap();
         let closers: Vec<(usize, usize)> = source
             .match_indices("\u{5b}\u{5b}/a]]")
             .map(|(start, slice)| (start, start + slice.len()))
             .collect();
-        let tokenization = crate::tokenize(source);
+        let tokenization = merge_pair(source, a_start);
         let mut parser = Parser::new(&tokenization, &info, &settings);
         while parser.current().token == Token::InputStart {
             parser.step().unwrap();

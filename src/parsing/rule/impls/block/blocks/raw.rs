@@ -89,12 +89,17 @@ fn parse_fn<'r, 't>(
         )));
     }
 
-    let mut content = parser.get_body_text(&BLOCK_RAW)?;
+    let content = trim_raw_block_newlines(parser.get_body_text(&BLOCK_RAW)?);
 
+    let element = Element::Raw(content);
+    success_elements(element)
+}
+
+fn trim_raw_block_newlines(content: Cow<'_, str>) -> Cow<'_, str> {
     if content == "\n" {
-        content = Cow::Borrowed("");
+        Cow::Borrowed("")
     } else if content.starts_with('\n') && content.ends_with('\n') {
-        content = match content {
+        match content {
             Cow::Borrowed(content) => {
                 Cow::Borrowed(content.trim_start_matches('\n').trim_end_matches('\n'))
             }
@@ -104,11 +109,10 @@ fn parse_fn<'r, 't>(
                     .trim_end_matches('\n')
                     .to_owned(),
             ),
-        };
+        }
+    } else {
+        content
     }
-
-    let element = Element::Raw(content);
-    success_elements(element)
 }
 
 fn strip_internal_sentinel(elements: &mut Elements<'_>) {
@@ -239,5 +243,16 @@ mod targeted_raw_block_tests {
                 crate::parse(&tokenization, &page_info, &settings).into();
             assert!(format!("{tree:?}").contains("Raw("), "{input:?}: {tree:#?}");
         }
+    }
+
+    #[test]
+    fn trim_raw_block_newlines_handles_borrowed_and_owned() {
+        assert_eq!(trim_raw_block_newlines(Cow::Borrowed("\n")), "");
+        assert_eq!(trim_raw_block_newlines(Cow::Borrowed("\nhi\n")), "hi");
+        assert_eq!(
+            trim_raw_block_newlines(Cow::Owned("\n\nhi\n\n".to_owned())),
+            "hi"
+        );
+        assert_eq!(trim_raw_block_newlines(Cow::Borrowed("hi")), "hi");
     }
 }

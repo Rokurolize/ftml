@@ -18533,4 +18533,20 @@ mod residual_batch4_tests {
         let result = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
         assert!(result.is_ok());
     }
+
+    #[test]
+    fn module_head_terminator_consumes_trailing_right_bracket() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}module CSS a=1]]]\n";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("left block token");
+        let head = parser.get_block_name(false).expect("module head");
+        let result = parser.get_module_head_name_map_with_body_start_wikidot(
+            &BLOCK_MODULE,
+            head.in_head,
+        );
+        assert!(result.is_ok());
+    }
 }

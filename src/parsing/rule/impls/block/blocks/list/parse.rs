@@ -3485,15 +3485,7 @@ pub(super) fn parse_list_block_impl<'r, 't>(
 
     if assembled.items.is_empty() {
         if let Some(escaped) = b5_escaped {
-            let count = escaped.len();
-            let mut success = crate::parsing::ParseSuccess::new(
-                escaped.into(),
-                collected.errors,
-                false,
-            );
-            success.paragraph_split =
-                Some(vec![(count, false, ParagraphSplitKind::Paragraph)]);
-            return Ok(success);
+            return Ok(b5_escaped_parse_success(escaped, collected.errors));
         }
         return build_empty_explicit_list_result(
             parser,
@@ -6205,31 +6197,13 @@ pub(super) fn parse_list_item<'r, 't>(
                             || el.is_whitespace()
                     }))
             {
-                if let Some(Element::Partial(PartialElement::ListItem(
-                    ListItem::Elements {
-                        elements: last_item_elements,
-                        ..
-                    },
-                ))) = result.last_mut()
-                {
-                    while matches!(
-                        current.first(),
-                        Some(Element::LineBreak | Element::LineBreaks(_))
-                    ) {
-                        current.remove(0);
-                    }
-                    if !flattened_scored && flattened_blank_after {
-                        last_item_elements.push(Element::LineBreak);
-                    }
-                    last_item_elements.append(&mut current);
-                } else {
-                    result.push(Element::Partial(PartialElement::ListItem(
-                        ListItem::Elements {
-                            elements: current,
-                            attributes: first_attrs.take().unwrap_or_default(),
-                        },
-                    )));
-                }
+                push_li_residual_item(
+                    &mut result,
+                    current,
+                    &mut first_attrs,
+                    flattened_scored,
+                    flattened_blank_after,
+                );
             }
             return success_elements_with_paragraph_safety(
                 false,
@@ -9073,6 +9047,51 @@ pub(super) fn multi_formation_escaped_tail<'t>(
     out
 }
 
+fn b5_escaped_parse_success<'r, 't>(
+    escaped: Vec<Element<'t>>,
+    errors: Vec<ParseError>,
+) -> crate::parsing::ParseSuccess<'r, 't, Elements<'t>>
+where
+    'r: 't,
+{
+    let count = escaped.len();
+    let mut success = crate::parsing::ParseSuccess::new(escaped.into(), errors, false);
+    success.paragraph_split = Some(vec![(count, false, ParagraphSplitKind::Paragraph)]);
+    success
+}
+
+fn push_li_residual_item<'t>(
+    result: &mut Vec<Element<'t>>,
+    mut current: Vec<Element<'t>>,
+    first_attrs: &mut Option<AttributeMap<'t>>,
+    flattened_scored: bool,
+    flattened_blank_after: bool,
+) {
+    if let Some(Element::Partial(PartialElement::ListItem(ListItem::Elements {
+        elements: last_item_elements,
+        ..
+    }))) = result.last_mut()
+    {
+        while matches!(
+            current.first(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) {
+            current.remove(0);
+        }
+        if !flattened_scored && flattened_blank_after {
+            last_item_elements.push(Element::LineBreak);
+        }
+        last_item_elements.append(&mut current);
+    } else {
+        result.push(Element::Partial(PartialElement::ListItem(
+            ListItem::Elements {
+                elements: current,
+                attributes: first_attrs.take().unwrap_or_default(),
+            },
+        )));
+    }
+}
+
 #[cfg(test)]
 mod crossed_pipe_follower_tests {
     use super::*;
@@ -11043,5 +11062,44 @@ mod crossed_pipe_follower_tests {
             wikidot_unclosed: false,
         };
         assert!(split_mixed_deep_marker_list(deep).is_some());
+    }
+
+    #[test]
+    fn b5_escaped_and_li_residual_helpers() {
+        let success = b5_escaped_parse_success(vec![text!("x"), text!("y")], Vec::new());
+        assert!(!success.paragraph_safe);
+        assert_eq!(
+            success.paragraph_split,
+            Some(vec![(2, false, ParagraphSplitKind::Paragraph)])
+        );
+        assert_eq!(success.item.as_ref(), &[text!("x"), text!("y")]);
+
+        let mut result = Vec::new();
+        let mut attrs = Some(AttributeMap::new());
+        push_li_residual_item(&mut result, vec![text!("tail")], &mut attrs, false, false);
+        assert!(attrs.is_none());
+        assert_eq!(result.len(), 1);
+        assert!(matches!(
+            &result[0],
+            Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                elements,
+                ..
+            })) if elements == &[text!("tail")]
+        ));
+
+        push_li_residual_item(
+            &mut result,
+            vec![Element::LineBreak, text!("more")],
+            &mut attrs,
+            false,
+            true,
+        );
+        assert!(matches!(
+            &result[0],
+            Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                elements,
+                ..
+            })) if elements == &[text!("tail"), Element::LineBreak, text!("more")]
+        ));
     }
 }

@@ -3894,39 +3894,20 @@ impl<'a, 't> Scanner<'a, 't> {
                     }
                 }
             }
-            let mut spent_closer: Option<usize> = None;
-            let mut body_start_byte: Option<usize> = None;
-            let mut terminator_index: Option<usize> = None;
-            for (index, event) in modified.iter().enumerate().skip(insert_at + 1) {
-                if !event.is_close {
-                    if m2_path
-                        && event.kind == WikidotBlockKind::Div
-                        && inner_div_heads.contains(&event.head)
-                    {
-                        continue;
-                    }
-                    terminator_index = Some(index);
-                    body_start_byte = Some(self.tokens[event.head_end - 1].span.end);
-                    break;
-                }
-                if event.kind == WikidotBlockKind::Div {
-                    if cx_token.is_none()
-                        && (outer_closers.contains(&event.closer)
-                            || (m2_path && inner_div_closers.contains(&event.closer)))
-                    {
-                        continue;
-                    }
-                    spent_closer = Some(index);
-                    terminator_index = Some(index);
-                    body_start_byte = Some(self.tokens[event.closer_end - 1].span.end);
-                    break;
-                }
-            }
-            let Some(body_start_byte) = body_start_byte else {
+            let Some((spent_closer, terminator_index, body_start_byte)) =
+                find_exhibited_div_terminator(
+                    self.tokens,
+                    &modified,
+                    insert_at,
+                    cx_token,
+                    m2_path,
+                    &outer_closers,
+                    &inner_div_heads,
+                    &inner_div_closers,
+                )
+            else {
                 continue;
             };
-            // An inner pair's closer is not a promoted-closer candidate: it
-            // is consumed with the promoted head on live.
             let search_from = spent_closer.map_or(insert_at + 1, |index| index + 1);
             let Some(promoted_closer) = (search_from..modified.len()).find(|&index| {
                 modified[index].kind == WikidotBlockKind::Div
@@ -3943,8 +3924,7 @@ impl<'a, 't> Scanner<'a, 't> {
             let mut flattened_tokens: std::collections::HashSet<usize> =
                 std::collections::HashSet::new();
             if m2_path {
-                let stop = terminator_index.unwrap_or(insert_at);
-                for event in modified.iter().take(stop).skip(insert_at + 1) {
+                for event in modified.iter().take(terminator_index).skip(insert_at + 1) {
                     let token = if event.is_close {
                         event.closer
                     } else {
@@ -3957,17 +3937,13 @@ impl<'a, 't> Scanner<'a, 't> {
                     }
                 }
             }
-            // A non-div block opener taken as the promoted head's
-            // terminator never forms on live: it is consumed with the head
-            // and its closer leaks as literal body text. Drop both events
-            // so the scan does not predict a pair the descent never forms.
-            let consumed_block = terminator_index.and_then(|index| {
-                let event = &modified[index];
+            let consumed_block = {
+                let event = &modified[terminator_index];
                 (!event.is_close && event.kind != WikidotBlockKind::Div)
                     .then_some((event.kind, event.head))
-            });
+            };
             let consumed_block_closer = consumed_block.and_then(|(kind, head_token)| {
-                (terminator_index.unwrap() + 1..promoted_closer).find_map(|index| {
+                (terminator_index + 1..promoted_closer).find_map(|index| {
                     let event = &modified[index];
                     (event.kind == kind && event.is_close && event.closer > head_token)
                         .then_some(event.closer)
@@ -3978,7 +3954,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 if Some(index) == spent_closer {
                     continue;
                 }
-                if Some(index) == terminator_index && consumed_block.is_some() {
+                if index == terminator_index && consumed_block.is_some() {
                     continue;
                 }
                 let token = if event.is_close {
@@ -6458,6 +6434,40 @@ impl<'a, 't> Scanner<'a, 't> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn find_exhibited_div_terminator<'t>(
+    tokens: &[ExtractedToken<'t>],
+    modified: &[Event],
+    insert_at: usize,
+    cx_token: Option<usize>,
+    m2_path: bool,
+    outer_closers: &std::collections::HashSet<usize>,
+    inner_div_heads: &std::collections::HashSet<usize>,
+    inner_div_closers: &std::collections::HashSet<usize>,
+) -> Option<(Option<usize>, usize, usize)> {
+    for (index, event) in modified.iter().enumerate().skip(insert_at + 1) {
+        if !event.is_close {
+            if m2_path
+                && event.kind == WikidotBlockKind::Div
+                && inner_div_heads.contains(&event.head)
+            {
+                continue;
+            }
+            return Some((None, index, tokens[event.head_end - 1].span.end));
+        }
+        if event.kind == WikidotBlockKind::Div {
+            if cx_token.is_none()
+                && (outer_closers.contains(&event.closer)
+                    || (m2_path && inner_div_closers.contains(&event.closer)))
+            {
+                continue;
+            }
+            return Some((Some(index), index, tokens[event.closer_end - 1].span.end));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -8877,5 +8887,35 @@ mod tests {
                 &PageInfo::dummy(),
             );
         }
+    }
+
+    #[test]
+    fn find_exhibited_div_terminator_returns_none_when_only_skipped_events_b55() {
+        let tokenization = crate::tokenize("[[div]]");
+        let empty = std::collections::HashSet::new();
+        let non_div_close = Event {
+            kind: WikidotBlockKind::Note,
+            scored: false,
+            head: 0,
+            head_end: 0,
+            closer: 0,
+            closer_end: 0,
+            is_close: true,
+            exhibited: false,
+            body_start_byte: 0,
+        };
+        assert!(
+            find_exhibited_div_terminator(
+                tokenization.tokens(),
+                &[non_div_close.clone(), non_div_close],
+                0,
+                None,
+                false,
+                &empty,
+                &empty,
+                &empty,
+            )
+            .is_none()
+        );
     }
 }

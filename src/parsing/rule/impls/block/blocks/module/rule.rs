@@ -103,6 +103,38 @@ where
     }
 }
 
+fn resolve_nested_module_body<'r, 't>(
+    nested_kind: WikidotNestedModuleKind,
+    probe: &mut Parser<'r, 't>,
+    body: Cow<'t, str>,
+) -> Option<Cow<'t, str>>
+where
+    'r: 't,
+{
+    if should_emit_empty_nested_module(nested_kind, probe) {
+        return None;
+    }
+    match nested_kind {
+        WikidotNestedModuleKind::None
+        | WikidotNestedModuleKind::EmptyInnerWhitespace
+        | WikidotNestedModuleKind::EmptyInnerZeroBytes => Some(body),
+        WikidotNestedModuleKind::NonEmptyInner => {
+            let mut extra = Cow::Borrowed("");
+            let mut consumed_extra = false;
+            while wikidot_module_extra_closer_ahead(probe) {
+                let mut next_probe = probe.clone();
+                let Ok(next) = next_probe.get_body_text(&BLOCK_MODULE) else {
+                    break;
+                };
+                *probe = next_probe;
+                extra = Cow::Owned(format!("{extra}{next}"));
+                consumed_extra = true;
+            }
+            consumed_extra.then(|| Cow::Owned(format!("{body}{extra}")))
+        }
+    }
+}
+
 fn should_emit_empty_nested_module(
     nested_kind: WikidotNestedModuleKind,
     probe: &Parser<'_, '_>,
@@ -309,42 +341,16 @@ fn parse_fn<'r, 't>(
                 if wikidot_module_body_blank(&body) {
                     return ok!(false; empty_runtime_module_element(subname, arguments));
                 }
-                let mut body = body;
                 let nested_kind = if wikidot_boundary.is_some() {
                     WikidotNestedModuleKind::None
                 } else {
                     classify_wikidot_nested_module(&body)
                 };
-                if should_emit_empty_nested_module(nested_kind, &probe) {
+                let Some(body) =
+                    resolve_nested_module_body(nested_kind, &mut probe, body)
+                else {
                     return ok!(false; empty_runtime_module_element(subname, arguments));
-                }
-                match nested_kind {
-                    WikidotNestedModuleKind::None
-                    | WikidotNestedModuleKind::EmptyInnerWhitespace
-                    | WikidotNestedModuleKind::EmptyInnerZeroBytes => {}
-                    WikidotNestedModuleKind::NonEmptyInner => {
-                        let mut extra = Cow::Borrowed("");
-                        let mut consumed_extra = false;
-                        while wikidot_module_extra_closer_ahead(&probe) {
-                            let mut next_probe = probe.clone();
-                            let next = match next_probe.get_body_text(&BLOCK_MODULE) {
-                                Ok(next) => next,
-                                Err(_) => break,
-                            };
-                            probe = next_probe;
-                            extra = Cow::Owned(format!("{extra}{next}"));
-                            consumed_extra = true;
-                        }
-                        if !consumed_extra {
-                            return ok!(false; Element::Module(Module::Runtime {
-                                name: cow!(subname),
-                                arguments: arguments.into_raw_vec(),
-                                body: Cow::Borrowed(""),
-                            }));
-                        }
-                        body = Cow::Owned(format!("{body}{extra}"));
-                    }
-                }
+                };
                 parser.update(&probe);
                 parser.record_wikidot_module_end(parser.current().span.start);
                 return ok!(false; Element::Module(Module::Runtime {
@@ -1276,5 +1282,60 @@ mod targeted_batch6_tests {
         parser.set_block(&BLOCK_MODULE);
         let result = parse_fn(&mut parser, "module", 0, false, false, true);
         assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn module_b55_resolve_nested_module_body_edges() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let src_empty = "[[/module]]\n";
+        let tok_empty = crate::tokenize(src_empty);
+        let mut p_empty = Parser::new(&tok_empty, &page_info, &settings);
+        p_empty.step().unwrap();
+        assert!(
+            resolve_nested_module_body(
+                WikidotNestedModuleKind::EmptyInnerZeroBytes,
+                &mut p_empty,
+                Cow::Borrowed("inner"),
+            )
+            .is_none()
+        );
+
+        let mut p_none = Parser::new(&tok_empty, &page_info, &settings);
+        p_none.step().unwrap();
+        assert_eq!(
+            resolve_nested_module_body(
+                WikidotNestedModuleKind::None,
+                &mut p_none,
+                Cow::Borrowed("body"),
+            )
+            .as_deref(),
+            Some("body")
+        );
+
+        let base_err = crate::tokenize("x[[/module]]");
+        let mut p_err = Parser::new(&base_err, &page_info, &settings);
+        p_err.step().unwrap();
+        p_err.module_line_start_closer = true;
+        assert!(
+            resolve_nested_module_body(
+                WikidotNestedModuleKind::NonEmptyInner,
+                &mut p_err,
+                Cow::Borrowed("body"),
+            )
+            .is_none()
+        );
+
+        let src_ok = "[[/module]]\n";
+        let tok_ok = crate::tokenize(src_ok);
+        let mut p_ok = Parser::new(&tok_ok, &page_info, &settings);
+        p_ok.step().unwrap();
+        let res_ok = resolve_nested_module_body(
+            WikidotNestedModuleKind::NonEmptyInner,
+            &mut p_ok,
+            Cow::Borrowed("body"),
+        );
+        assert_eq!(res_ok.as_deref(), Some("body"));
     }
 }

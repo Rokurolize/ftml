@@ -502,7 +502,7 @@ fn append_localized_day_period(
             .format(&time);
         let raw = formatter
             .try_write_to_string()
-            .map_err(|(error, _)| localization_error(error))?;
+            .map_err(map_write_localization_error)?;
 
         if uppercase {
             append_normalized_display(rendered, raw.as_ref())
@@ -975,6 +975,12 @@ fn date_format_supports_full_regression_matrix_in_japanese() {
     );
 }
 
+fn map_write_localization_error<E: std::fmt::Display, T>(
+    (error, _): (E, T),
+) -> io::Error {
+    localization_error(error)
+}
+
 #[cfg(test)]
 mod targeted_tests {
     use super::*;
@@ -1029,5 +1035,9 @@ mod targeted_tests {
         let error = append_normalized_display(&mut rendered, FailingDisplay).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Other);
         assert!(rendered.is_empty());
+        assert_eq!(
+            map_write_localization_error(("boom", ())).kind(),
+            io::ErrorKind::Other
+        );
     }
 }

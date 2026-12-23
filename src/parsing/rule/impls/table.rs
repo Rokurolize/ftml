@@ -3502,9 +3502,7 @@ fn try_consume_fn<'r, 't>(
                     }
                     let (table_item, errors, flag) = success.into();
                     let mut combined: Vec<Element<'t>> = table_item.into_iter().collect();
-                    if let Some(para) = bq_para {
-                        combined.push(para);
-                    }
+                    combined.extend(bq_para);
                     if let Some(txt) = trailing_str {
                         combined.push(Element::Text(Cow::Borrowed(txt)));
                     }
@@ -3784,9 +3782,10 @@ fn try_consume_inner_with<'r, 't>(
                     early_closed_sizes += sizes;
                     early_closed_anchors += anchors;
                     let run_len = parser.current().slice.len();
-                    if run_len > 2 {
-                        elements.push(Element::Text(Cow::Owned("-".repeat(run_len - 2))));
-                    }
+                    elements.extend(
+                        (run_len > 2)
+                            .then(|| Element::Text(Cow::Owned("-".repeat(run_len - 2)))),
+                    );
                     parser.step()?;
                     pending_inline_closers &=
                         !Parser::wikidot_simple_table_closer_bit(Token::DoubleDash);
@@ -3861,12 +3860,14 @@ fn try_consume_inner_with<'r, 't>(
                     {
                         parser.step()?;
                     }
-                    if let Some(leftover) = &split_match.leftover {
-                        let text = &parser.full_text().inner()[leftover.clone()];
-                        if !text.is_empty() {
-                            elements.push(text!(text));
-                        }
-                    }
+                    elements.extend(
+                        split_match
+                            .leftover
+                            .as_ref()
+                            .map(|range| &parser.full_text().inner()[range.clone()])
+                            .filter(|text| !text.is_empty())
+                            .map(|text| text!(text)),
+                    );
                     pending_inline_closers &= !bit;
                     swallowed_split = true;
                     break;

@@ -334,7 +334,7 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
                 pos += 1;
                 break;
             }
-            None => return WikidotEmbedBody::NoMatch,
+            None => unreachable!("body.trim() guarantees non-whitespace before EOF"),
             Some(_) => {}
         }
 

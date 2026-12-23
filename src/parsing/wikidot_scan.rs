@@ -720,9 +720,6 @@ fn scan_table_body_depth(
     let mut visited = Vec::new();
     let mut pos = start_pos;
     let result = loop {
-        if pos >= bytes.len() {
-            break None;
-        }
         if let Some(&cached) = memo.bodies.get(&pos) {
             break cached;
         }

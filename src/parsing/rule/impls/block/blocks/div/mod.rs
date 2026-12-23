@@ -2638,9 +2638,7 @@ fn parse_fn<'r, 't>(
             probe.current().token,
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
         ) {
-            if probe.step().is_err() {
-                unreachable!();
-            }
+            probe.step().expect("div probe step before InputEnd");
         }
         parser.update(&probe);
         let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);

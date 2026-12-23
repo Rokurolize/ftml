@@ -4691,11 +4691,12 @@ fn insert_native_list_item<'t>(
             };
             let inserted =
                 insert_native_list_item(&mut sublist, depth - 1, ltype, elements);
-            if inserted {
-                items.push(ListItem::SubList {
-                    element: Box::new(sublist),
-                });
+            if !inserted {
+                unreachable!("fresh Element::List always accepts nested item");
             }
+            items.push(ListItem::SubList {
+                element: Box::new(sublist),
+            });
             inserted
         }
     }

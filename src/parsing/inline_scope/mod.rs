@@ -8537,11 +8537,12 @@ fn lower_sequence<'t>(
                     &mut state.last_run_outer_scope,
                 );
                 let ghosts = active.nested_empty_copies();
-                if let Some(bibliography) =
+                let Some(bibliography) =
                     context.bibliographies.slice_mut().get_mut(*index)
-                {
-                    bibliography.set_wikidot_block_open_elements(ghosts);
-                }
+                else {
+                    unreachable!("bibliography index checked against lowered bitmap");
+                };
+                bibliography.set_wikidot_block_open_elements(ghosts);
                 active.drop_anchor_scopes();
                 active.enter_block();
             }

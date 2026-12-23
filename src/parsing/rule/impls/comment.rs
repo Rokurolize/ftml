@@ -890,6 +890,23 @@ mod targeted_comment_batch4_more_tests {
                 truncated.push(tok(Token::InputEnd, "", source.len()..source.len()));
                 truncated
             },
+            {
+                let mut wrong_closer = base.tokens()[head_start..=closer_right].to_vec();
+                let rel = close_block - head_start;
+                let span = wrong_closer[rel].span.clone();
+                wrong_closer[rel] = tok(Token::Other, "x", span);
+                wrong_closer
+            },
+            {
+                let mut unclosed_closer =
+                    base.tokens()[head_start..closer_right].to_vec();
+                unclosed_closer.push(tok(
+                    Token::InputEnd,
+                    "",
+                    source.len()..source.len(),
+                ));
+                unclosed_closer
+            },
         ] {
             let custom = base.with_tokens(tokens);
             let parser = Parser::new(&custom, &page_info, &settings);

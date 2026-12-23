@@ -1710,6 +1710,7 @@ mod targeted_align_batch5_tests {
             ("", true),
             ("\nplain", true),
             ("\nline\n\u{5b}\u{5b}/=]]", true),
+            ("\nline\n\u{5b}\u{5b}/=]] ", true),
             ("\nline\n\u{5b}\u{5b}/=]]", false),
             ("\n+ h \u{5b}\u{5b}/=]]\nline\n\u{5b}\u{5b}/=]]", true),
             ("\n+ h \u{5b}\u{5b}/=]]\n+ h2 \u{5b}\u{5b}/=]]", true),

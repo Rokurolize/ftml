@@ -144,8 +144,7 @@ fn parse_fn<'r, 't>(
         match arguments.get("link") {
             None => (None, None),
             Some(value) => {
-                let (value, target) = split_wikidot_image_link_target(value)
-                    .ok_or_else(|| parser.make_err(ParseErrorKind::RuleFailed))?;
+                let (value, target) = split_wikidot_image_link_target(value);
                 if value.starts_with(['\r', '\n']) {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
@@ -392,9 +391,7 @@ fn parse_raw_image_attributes<'t>(text: &'t str, arguments: &mut Arguments<'t>) 
             probe += 1;
         }
         if probe >= bytes.len() || bytes[probe] != b'=' {
-            if !key.is_empty() {
-                arguments.insert_bare(key, Cow::Borrowed(""));
-            }
+            arguments.insert_bare(key, Cow::Borrowed(""));
             index = probe;
             continue;
         }
@@ -696,18 +693,18 @@ fn discard_wikidot_image_link_controls_keep_vt_ff<'t>(
 
 fn split_wikidot_image_link_target<'t>(
     value: Cow<'t, str>,
-) -> Option<(Cow<'t, str>, Option<AnchorTarget>)> {
+) -> (Cow<'t, str>, Option<AnchorTarget>) {
     let starred = value.starts_with('*');
     let start = usize::from(starred);
     let target = starred.then_some(AnchorTarget::NewTab);
     if start == 0 {
-        return Some((value, target));
+        return (value, target);
     }
     let value = match value {
         Cow::Borrowed(text) => Cow::Borrowed(&text[start..]),
         Cow::Owned(text) => Cow::Owned(text[start..].to_owned()),
     };
-    Some((value, target))
+    (value, target)
 }
 
 fn split_image_link_target(value: Cow<'_, str>) -> (Cow<'_, str>, Option<AnchorTarget>) {
@@ -1080,6 +1077,9 @@ mod targeted_batch4_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.enter_wikidot_span_body(false);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().unwrap();
+        }
         assert!(raw_image_head(&mut parser).is_none());
     }
 

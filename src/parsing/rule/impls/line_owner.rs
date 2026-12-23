@@ -1087,8 +1087,8 @@ fn absorb_post_close_lazy_lines<'r, 't>(
         errors.extend(line_errors);
         body.push(Element::LineBreak);
         body.extend(elements);
-        if parser.current().token == Token::LineBreak && parser.step().is_err() {
-            return;
+        if parser.current().token == Token::LineBreak {
+            parser.step().expect("step past LineBreak");
         }
     }
 }

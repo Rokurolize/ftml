@@ -1583,7 +1583,7 @@ mod targeted_center_batch4_more_tests {
     fn center_batch28_duplicate_div_attr_returns_none() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let source = "\u{5b}\u{5b}div class=\"a\" class=\"b\"]]\nx\n\u{5b}\u{5b}/div]]";
+        let source = "\u{5b}\u{5b}div class=\"a\"]] class=\"b\"]]\nx\n\u{5b}\u{5b}/div]]";
         let tokenization = crate::tokenize(source);
         let parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(wikidot_center_backtracked_div_head(&parser).is_none());

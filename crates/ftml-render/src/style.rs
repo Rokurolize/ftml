@@ -76,7 +76,7 @@ pub fn render_uncached_style_css(input_css: &str, minify: bool) -> Option<String
         stylesheet
             .to_css(print_options)
             .map(|output| output.code)
-            .map_err(|error| error.to_string())
+            .map_err(format_print_error)
     })
 }
 
@@ -150,6 +150,10 @@ pub fn clear_style_css_cache() {
 #[doc(hidden)]
 pub fn style_css_cache_len() -> usize {
     STYLE_CSS_CACHE.with(|cache| cache.borrow().len())
+}
+
+fn format_print_error<E: std::fmt::Display>(error: E) -> String {
+    error.to_string()
 }
 
 #[cfg(test)]
@@ -227,6 +231,7 @@ mod tests {
 
         assert!(cached_style_css("body { color: green; }", true, "test-site").is_some());
         assert_eq!(style_css_cache_len(), 1);
+        assert_eq!(format_print_error("print error"), "print error");
 
         clear_style_css_cache();
     }

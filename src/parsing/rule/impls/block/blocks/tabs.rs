@@ -1648,9 +1648,7 @@ where
                             parser.step()?;
                             parser.get_optional_space()?;
                         }
-                        if parser.current().token != Token::Quote {
-                            parser.mark_virtual_start_of_line();
-                        }
+                        parser.mark_virtual_start_of_line();
                         parser.install_quote_body_cursor_at_current_line(depth);
                         parser.set_native_blockquote_depth(Some(depth));
                         let collected = collect_quote_scan_line(parser, errors);

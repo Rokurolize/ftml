@@ -1068,17 +1068,18 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
                 None,
             )
         };
-        if let Some(attrs) = find_color_stop_at_list_attrs_mut(&mut elements) {
-            attrs.insert(
-                crate::tree::WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER,
-                Cow::Borrowed(""),
-            );
-            if let Some(marker) = tail_marker {
-                stamp_tail_marker(parser, attrs, marker);
-            }
-            if let Some(marker) = blank_companion {
-                attrs.insert(marker, Cow::Borrowed(""));
-            }
+        let Some(attrs) = find_color_stop_at_list_attrs_mut(&mut elements) else {
+            unreachable!("color stop-at-list attrs matched above");
+        };
+        attrs.insert(
+            crate::tree::WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER,
+            Cow::Borrowed(""),
+        );
+        if let Some(marker) = tail_marker {
+            stamp_tail_marker(parser, attrs, marker);
+        }
+        if let Some(marker) = blank_companion {
+            attrs.insert(marker, Cow::Borrowed(""));
         }
         return elements;
     }

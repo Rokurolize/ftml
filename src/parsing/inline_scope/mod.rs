@@ -14403,24 +14403,17 @@ fn form_wikidot_frame_paragraphs<'t>(children: &mut Vec<Element<'t>>) {
         while run.last().is_some_and(is_break) {
             run.pop();
         }
-        if !run.is_empty() {
-            // Live Wikidot keeps runs containing an unaligned `[[image ...]]`
-            // unwrapped inside `[[=]]`, `[[>]]`, `[[<]]`, `[[==]]`, and `[[div]]`
-            // even when followed by a heading (pinned on live sandbox
-            // `ftml-2408-align-img-20261208-115236-28b7dcb2`, rev 0 / 1548880107).
-            if run.iter().any(
-                crate::parsing::paragraph::ParagraphStack::wikidot_element_contains_unaligned_image,
-            ) {
-                out.append(run);
-            } else {
-                out.push(Element::Container(Container::new(
-                    ContainerType::Paragraph,
-                    mem::take(run),
-                    AttributeMap::new(),
-                )));
-            }
+        if run.iter().any(
+            crate::parsing::paragraph::ParagraphStack::wikidot_element_contains_unaligned_image,
+        ) {
+            out.append(run);
+        } else {
+            out.push(Element::Container(Container::new(
+                ContainerType::Paragraph,
+                mem::take(run),
+                AttributeMap::new(),
+            )));
         }
-        run.clear();
     }
     let rest: Vec<Element<'t>> = children.split_off(stretch_end);
     let stretch: Vec<Element<'t>> = mem::take(children);

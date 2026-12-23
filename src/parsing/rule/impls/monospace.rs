@@ -221,12 +221,8 @@ fn try_consume_fn<'r, 't>(
     }
 
     if parser.settings().layout.legacy() && terminator.token == Token::RightMonospace {
-        if strip_seam_edge_spaces(&mut elements, true) {
-            leading_padding = true;
-        }
-        if strip_seam_edge_spaces(&mut elements, false) {
-            trailing_padding = true;
-        }
+        leading_padding |= strip_seam_edge_spaces(&mut elements, true);
+        trailing_padding |= strip_seam_edge_spaces(&mut elements, false);
     }
 
     if parser.settings().layout.legacy()

@@ -448,10 +448,6 @@ impl<'r, 't> Parser<'r, 't> {
             return false;
         }
 
-        if footnote_enclosing {
-            return true;
-        }
-
         let ahead = self.full_text().inner().get(start..).unwrap_or("");
         let cache = self.shared.store.cursor.borrow();
         let boundaries = footnote_shadowed_boundaries(considered_boundaries(

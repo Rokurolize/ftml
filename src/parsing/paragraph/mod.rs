@@ -1053,12 +1053,14 @@ where
                 )
             {
                 let after_start = parser.current().span.start;
-                if let Some(raw) = parser.full_text().inner().get(rule_start..after_start)
-                {
-                    elements =
-                        Elements::Single(Element::Text(std::borrow::Cow::Borrowed(raw)));
-                    paragraph_safe = true;
-                }
+                let raw = parser
+                    .full_text()
+                    .inner()
+                    .get(rule_start..after_start)
+                    .expect("token span offsets stay within source");
+                elements =
+                    Elements::Single(Element::Text(std::borrow::Cow::Borrowed(raw)));
+                paragraph_safe = true;
             }
             // fr73: a stamped crossed-pair tail keeps the gap break before
             // the next explicit list (live renders one bare break before a

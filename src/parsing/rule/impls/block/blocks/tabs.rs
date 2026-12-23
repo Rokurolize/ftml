@@ -5721,14 +5721,38 @@ mod targeted_tabs_batch5_tests {
     fn tab_title_double_elided_footnoteblock_fails_degraded() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        for source in [
-            "[[tabview]]\n[[tab [[footnoteblock]][[footnoteblock]]]]\nbody\n[[/tab]]\n[[/tabview]]",
-            "[[tabview]]\n[[tab [[footnoteblock]][[footnoteblock]] ]]\nbody\n[[/tab]]\n[[/tabview]]",
-        ] {
-            let tokenization = crate::tokenize(source);
-            let (tree, _errors) =
-                crate::parse(&tokenization, &page_info, &settings).into();
-            let _ = tree;
+        let source = "[[tabview]]\n[[tab [[footnoteblock]][[footnoteblock]]]]\nbody\n[[/tab]]\n[[/tabview]]";
+        let end_brackets = source.find("]]]]").unwrap();
+        let base = crate::tokenize(source);
+        let mut tokens = Vec::new();
+        for tok in base.tokens() {
+            if tok.span.start >= end_brackets && tok.span.end <= end_brackets + 4 {
+                if tok.span.start == end_brackets {
+                    tokens.push(crate::parsing::ExtractedToken {
+                        token: Token::RightLink,
+                        slice: &source[end_brackets..end_brackets + 3],
+                        span: end_brackets..end_brackets + 3,
+                    });
+                    tokens.push(crate::parsing::ExtractedToken {
+                        token: Token::RightBracket,
+                        slice: &source[end_brackets + 3..end_brackets + 4],
+                        span: end_brackets + 3..end_brackets + 4,
+                    });
+                }
+                continue;
+            }
+            tokens.push(tok.clone());
         }
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let title_start = source.find("[[footnoteblock]]").unwrap();
+        while parser.current().span.start < title_start {
+            parser.step().unwrap();
+        }
+        let result = collect_tab_label(&mut parser);
+        assert_eq!(
+            result.err().map(|e| e.kind()),
+            Some(ParseErrorKind::RuleFailed)
+        );
     }
 }

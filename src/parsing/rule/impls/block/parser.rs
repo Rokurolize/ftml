@@ -7853,12 +7853,11 @@ where
                 return Err(self.make_err(ParseErrorKind::EndOfInput));
             }
 
-            let result = self.verify_end_block(first, block_rule, false, false);
-            if result.is_some() {
-                break;
-            }
-
-            if self.terminate_at_wikidot_list_close(block_rule, first) {
+            if self
+                .verify_end_block(first, block_rule, false, false)
+                .is_some()
+                || self.terminate_at_wikidot_list_close(block_rule, first)
+            {
                 break;
             }
 

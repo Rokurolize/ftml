@@ -1235,11 +1235,29 @@ mod targeted_batch6_tests {
         for source in [
             "\u{5b}\u{5b}module UnknownOuter]]\n\u{5b}\u{5b}module UnknownInner]]x\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module]]\n",
             "\u{5b}\u{5b}module UnknownOuter]]\n\u{5b}\u{5b}module UnknownInner]]x\u{5b}\u{5b}/module]]\n",
+            "\u{5b}\u{5b}module UnknownOuter]]\n\u{5b}\u{5b}module UnknownInner]]\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module]]\n",
+            "x \u{5b}\u{5b}module Rate ]]body\u{5b}\u{5b}/module]]\n",
+            "x \u{5b}\u{5b}module Rate ]]\u{5b}\u{5b}/module]]\n",
         ] {
             let tokenization = crate::tokenize(source);
             let (tree, _errors) =
                 crate::parse(&tokenization, &page_info, &settings).into();
             let _ = tree;
         }
+    }
+
+    #[test]
+    fn module_batch41_same_line_close_with_separator() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "x \u{5b}\u{5b}module Rate ]]\u{5b}\u{5b}/module]]\n";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlock {
+            parser.step().expect("left block");
+        }
+        let opener = parser.current().span.start;
+        parser.step().expect("module identifier");
+        let _ = parse_fn(&mut parser, "module", opener, false, false, true);
     }
 }

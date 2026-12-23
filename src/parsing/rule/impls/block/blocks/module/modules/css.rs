@@ -177,7 +177,7 @@ fn parse_with_wikidot_boundary<'r, 't>(
                                         false,
                                     );
                                 }
-                                None => {}
+                                None => unreachable!("nested CSS module has boundary"),
                             }
                         }
                     }

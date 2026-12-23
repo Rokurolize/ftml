@@ -15521,6 +15521,7 @@ mod targeted_batch5_tests {
         for source in [
             "[\u{0001}wikipedia:Page]",
             "[wikipedia::Page]",
+            "[wikipedia::Page label]",
             "[Wikipedia:Page label]",
         ] {
             let tokenization = crate::tokenize(source);

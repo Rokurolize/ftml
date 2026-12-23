@@ -273,23 +273,33 @@ impl DateItem {
         let locale = cache::locale_from_language(language);
         let mut rendered = String::new();
 
-        if append_localized_datetime_full_year(&mut rendered, &datetime, &locale).is_err()
-            && datetime.year().unsigned_abs() >= 10_000
-        {
-            rendered = format!(
-                "{:02} {} {} {:02}:{:02}",
-                datetime.day(),
-                wikidot_month_abbreviation(datetime.month()),
-                datetime.year(),
-                datetime.hour(),
-                datetime.minute(),
-            );
-        } else if rendered.is_empty() {
-            append_localized_datetime_full_year(&mut rendered, &datetime, &locale)?;
-        }
+        let localized =
+            append_localized_datetime_full_year(&mut rendered, &datetime, &locale);
+        resolve_default_datetime_format(localized, &mut rendered, datetime)?;
 
         Ok(rendered)
     }
+}
+
+fn resolve_default_datetime_format(
+    localized: io::Result<()>,
+    rendered: &mut String,
+    datetime: OffsetDateTime,
+) -> io::Result<()> {
+    if let Err(err) = localized {
+        if datetime.year().unsigned_abs() < 10_000 {
+            return Err(err);
+        }
+        *rendered = format!(
+            "{:02} {} {} {:02}:{:02}",
+            datetime.day(),
+            wikidot_month_abbreviation(datetime.month()),
+            datetime.year(),
+            datetime.hour(),
+            datetime.minute(),
+        );
+    }
+    Ok(())
 }
 
 fn wikidot_month_abbreviation(month: time::Month) -> &'static str {
@@ -1039,5 +1049,33 @@ mod targeted_tests {
             map_write_localization_error(("boom", ())).kind(),
             io::ErrorKind::Other
         );
+    }
+
+    #[test]
+    fn resolve_default_datetime_format_covers_ok_fallback_and_err() {
+        let mut rendered = String::from("ok");
+        let normal = OffsetDateTime::from_unix_timestamp(0).expect("valid timestamp");
+        resolve_default_datetime_format(Ok(()), &mut rendered, normal)
+            .expect("Ok branch");
+        assert_eq!(rendered, "ok");
+
+        let mut err_rendered = String::new();
+        let err = resolve_default_datetime_format(
+            Err(io::Error::other("icu")),
+            &mut err_rendered,
+            normal,
+        )
+        .expect_err("year < 10_000 propagates error");
+        assert_eq!(err.kind(), io::ErrorKind::Other);
+
+        let far = normal
+            .replace_date(time::Date::from_ordinal_date(10_000, 1).expect("year 10000"));
+        resolve_default_datetime_format(
+            Err(io::Error::other("icu")),
+            &mut err_rendered,
+            far,
+        )
+        .expect("year >= 10_000 uses fallback");
+        assert_eq!(err_rendered, "01 Jan 10000 00:00");
     }
 }

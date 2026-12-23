@@ -553,21 +553,13 @@ impl ExpressionParser<'_> {
                     self.parentheses -= 1;
                     ExpressionError::EmptyParens
                 }
-                ExpressionError::MissingOperand if self.at_eof() => {
-                    ExpressionError::UnclosedParenthesis
-                }
                 error => error,
             })?;
             while self.consume(",") {
                 if self.at_eof() {
                     return Err(ExpressionError::UnclosedParenthesis);
                 }
-                value = self.parse_or().map_err(|error| match error {
-                    ExpressionError::MissingOperand if self.at_eof() => {
-                        ExpressionError::UnclosedParenthesis
-                    }
-                    error => error,
-                })?;
+                value = self.parse_or()?;
                 self.extra_stack_values += 1;
             }
             if !self.consume(")") {

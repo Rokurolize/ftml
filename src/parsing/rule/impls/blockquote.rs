@@ -585,11 +585,7 @@ where
         if let Some(Element::Text(text)) = prefix.last_mut() {
             let trimmed = text.trim_end_matches([' ', '\t']);
             if trimmed.len() < text.len() {
-                if trimmed.is_empty() {
-                    prefix.pop();
-                } else {
-                    *text = trimmed.to_owned().into();
-                }
+                *text = trimmed.to_owned().into();
             }
         }
         if prefix.is_empty()

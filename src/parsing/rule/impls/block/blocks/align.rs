@@ -1831,4 +1831,36 @@ mod targeted_align_batch5_tests {
                 )
         ));
     }
+
+    #[test]
+    fn parse_alignment_block_reaches_escaped_owner_with_heading_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\\\u{5b}\u{5b}=]]\n+ h \u{5b}\u{5b}/=]]";
+        let opener_start = 1;
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::RightBlock {
+            parser.step().expect("advance to right block");
+        }
+        let result = parse_alignment_block(
+            (
+                &crate::parsing::rule::impls::block::blocks::BLOCK_ALIGN_CENTER,
+                Alignment::Center,
+            ),
+            &mut parser,
+            "=",
+            opener_start,
+            false,
+            false,
+            true,
+        );
+        assert_eq!(
+            result
+                .expect_err("heading closer cannot close raw body text")
+                .span()
+                .start,
+            7,
+        );
+    }
 }

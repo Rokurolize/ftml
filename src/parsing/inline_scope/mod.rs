@@ -5013,7 +5013,10 @@ fn strip_redundant_align_head_breaks(
     };
     let drop_breaks = if !surviving_span_or_size {
         true
-    } else if let Some(top_pos) = active.active_tail {
+    } else {
+        let Some(top_pos) = active.active_tail else {
+            unreachable!("surviving span or size implies active_tail is Some");
+        };
         let top = &active.scopes[top_pos];
         !top.scored
             && matches!(top.kind, ScopeKind::Span | ScopeKind::Size)
@@ -5022,8 +5025,6 @@ fn strip_redundant_align_head_breaks(
             && !top.loose.had_horiz
             && !top.loose.had_nested_block
             && !top.loose.post_center_segment
-    } else {
-        false
     };
     if drop_breaks {
         container.elements_mut().remove(0);
@@ -7633,26 +7634,23 @@ fn lower_block_or_container_in_sequence<'t, I>(
     let list_legacy = matches!(element, Element::List { .. });
     let mut blank_anchor_reopen = false;
     let mut vanished_empty_explicit_list = false;
-    let stopped_pair_ends_at_list = if list_legacy {
-        if let Element::List { attributes, .. } = &mut element {
-            blank_anchor_reopen = attributes
-                .remove(WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER)
-                .is_some();
-            vanished_empty_explicit_list = attributes
-                .remove(WIKIDOT_QUOTE_EMPTY_EXPLICIT_LIST_MARKER)
-                .is_some();
-            let stopped = attributes
-                .remove(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER)
-                .is_some();
-            if stopped {
-                strip_span_list_close_tail_markers(attributes);
-                strip_understrike_list_close_tail_markers(attributes);
-                strip_format_label_list_close_tail_markers(attributes);
-            }
-            stopped
-        } else {
-            false
+    let stopped_pair_ends_at_list = if let Element::List { attributes, .. } = &mut element
+    {
+        blank_anchor_reopen = attributes
+            .remove(WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER)
+            .is_some();
+        vanished_empty_explicit_list = attributes
+            .remove(WIKIDOT_QUOTE_EMPTY_EXPLICIT_LIST_MARKER)
+            .is_some();
+        let stopped = attributes
+            .remove(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER)
+            .is_some();
+        if stopped {
+            strip_span_list_close_tail_markers(attributes);
+            strip_understrike_list_close_tail_markers(attributes);
+            strip_format_label_list_close_tail_markers(attributes);
         }
+        stopped
     } else {
         false
     };

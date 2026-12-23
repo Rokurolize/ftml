@@ -5900,7 +5900,8 @@ where
             if let Some(disposition) = self.wikidot_li_non_ending_close_here() {
                 match disposition {
                     WikidotLiCloseDisposition::Silent => {
-                        let _ = consume_end_block_or_step(self)?;
+                        self.get_end_block()
+                            .expect("exact_wikidot_li_close_end validated end block");
                         first = false;
                         continue;
                     }
@@ -5909,10 +5910,8 @@ where
                         let Some(end) = self.exact_wikidot_li_close_end() else {
                             unreachable!("exact_wikidot_li_close_end already succeeded");
                         };
-                        if !consume_end_block_or_step(self)? {
-                            first = false;
-                            continue;
-                        }
+                        self.get_end_block()
+                            .expect("exact_wikidot_li_close_end validated end block");
                         first = false;
                         segments
                             .last_mut()
@@ -13510,19 +13509,6 @@ where
         && !parser.has_pending_iftags_end_ahead()
 }
 
-fn consume_end_block_or_step<'r, 't>(
-    parser: &mut Parser<'r, 't>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
-    if parser.get_end_block().is_err() {
-        parser.step()?;
-        return Ok(false);
-    }
-    Ok(true)
-}
-
 fn strip_leading_newline(text: &mut Cow<'_, str>) {
     if let Some(stripped) = text.strip_prefix('\n') {
         *text = Cow::Owned(stripped.to_owned());
@@ -18677,27 +18663,6 @@ mod residual_batch4_tests {
     }
 
     #[test]
-    fn consume_end_block_or_step_handles_valid_and_invalid_tokens() {
-        let page_info = PageInfo::dummy();
-        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-
-        let end_tokens = crate::tokenize("\u{5b}\u{5b}/li]]x");
-        let mut end_parser = Parser::new(&end_tokens, &page_info, &settings);
-        end_parser.step().expect("left block end");
-        assert_eq!(consume_end_block_or_step(&mut end_parser).ok(), Some(true));
-        assert_eq!(end_parser.current().slice, "x");
-
-        let plain_tokens = crate::tokenize("xy");
-        let mut plain_parser = Parser::new(&plain_tokens, &page_info, &settings);
-        plain_parser.step().expect("first token");
-        assert_eq!(
-            consume_end_block_or_step(&mut plain_parser).ok(),
-            Some(false)
-        );
-        assert_eq!(plain_parser.current().token, Token::InputEnd);
-    }
-
-    #[test]
     fn strip_leading_newline_handles_present_and_absent() {
         let mut with_nl = Cow::Borrowed("\nhello");
         strip_leading_newline(&mut with_nl);
@@ -18706,5 +18671,16 @@ mod residual_batch4_tests {
         let mut without_nl = Cow::Borrowed("hello");
         strip_leading_newline(&mut without_nl);
         assert_eq!(without_nl.as_ref(), "hello");
+    }
+
+    #[test]
+    fn wikidot_image_head_at_enclosing_inline_close_returns_false_on_malformed_end() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("\u{5b}\u{5b}/");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("left block end");
+        parser.enter_wikidot_span_body(false);
+        assert!(!wikidot_image_head_at_enclosing_inline_close(&parser));
     }
 }

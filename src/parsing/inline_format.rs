@@ -1119,7 +1119,10 @@ fn normalize_sequence_children<'t>(elements: &mut Vec<Element<'t>>) {
         is_segment_container(element)
             || matches!(
                 element,
-                Element::Table(table) if table.table_type == TableType::Advanced
+                Element::Table(crate::tree::Table {
+                    table_type: TableType::Advanced,
+                    ..
+                })
             )
     }) {
         for element in elements.iter_mut() {

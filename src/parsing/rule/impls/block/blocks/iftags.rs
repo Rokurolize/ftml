@@ -2372,4 +2372,33 @@ mod targeted_iftags_tests {
         );
         assert_eq!(units.len(), 3);
     }
+
+    #[test]
+    fn iftags_batch31_direct_quote_empty_in_run_and_unclosed_closer() {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tagged = PageInfo {
+            tags: vec![cow!("x")],
+            ..PageInfo::dummy()
+        };
+
+        let source = "> \u{5b}\u{5b}iftags +x]]\n";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &tagged, &settings);
+        while parser.current().token != Token::InputEnd {
+            parser.step().expect("advance to end");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        parser.set_wikidot_iftags_body_end(Some(source.len()));
+        let result = gather_iftags_body_in_quote(&mut parser, 1, BlockBodyStart::Inline);
+        assert!(result.is_ok());
+
+        for source in [
+            "> \u{5b}\u{5b}iftags +x]]\n> body\n> \u{5b}\u{5b}/iftags",
+            "\u{5b}\u{5b}iftags +x]]body\u{5b}\u{5b}/iftags]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) = crate::parse(&tokenization, &tagged, &settings).into();
+            let _ = tree;
+        }
+    }
 }

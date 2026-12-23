@@ -7427,7 +7427,7 @@ fn lower_self_contained_inline_scope_element<'t, I>(
                 let children = match &mut element {
                     Element::Container(data) => std::mem::take(data.elements_mut()),
                     Element::Color { elements, .. } => std::mem::take(elements),
-                    _ => Vec::new(),
+                    _ => unreachable!("lowered inline scope is container or color"),
                 };
                 state.run.extend(children);
                 state.run_has_content = true;

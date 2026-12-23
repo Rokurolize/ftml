@@ -1970,4 +1970,22 @@ mod targeted_batch5_tests {
         parser.step().unwrap();
         assert!(!probe_matches_outer_closer(&mut parser, "note"));
     }
+
+    #[test]
+    fn note_crossed_li_body_tail_rejects_nested_li_opener() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let body = explicit_list_body();
+        let source = "\n\nx\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}li]]y\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/note]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let result = try_consume_wikidot_crossed_li_body_tail(
+            &mut parser,
+            "note",
+            "\u{5b}\u{5b}/note]]",
+            &body,
+        )
+        .unwrap();
+        assert!(result.is_none());
+    }
 }

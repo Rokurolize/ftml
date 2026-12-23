@@ -11209,5 +11209,54 @@ mod crossed_pipe_follower_tests {
             parser.step().unwrap();
         }
         assert!(wikidot_single_nl_followed_by_tabview(&parser));
+
+        let page_info = PageInfo::dummy();
+        let settings = settings();
+        let source = "\n[[tabview  ]]\n";
+        let tokenization = crate::tokenize(source).with_tokens(vec![
+            crate::parsing::ExtractedToken {
+                token: Token::LineBreak,
+                slice: "\n",
+                span: 0..1,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::LeftBlock,
+                slice: "[[",
+                span: 1..3,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::Identifier,
+                slice: "tabview",
+                span: 3..10,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::Whitespace,
+                slice: " ",
+                span: 10..11,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::Whitespace,
+                slice: " ",
+                span: 11..12,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 12..14,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::LineBreak,
+                slice: "\n",
+                span: 14..15,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 15..15,
+            },
+        ]);
+        let mut two_ws = Parser::new(&tokenization, &page_info, &settings);
+        assert!(wikidot_single_nl_followed_by_tabview(&two_ws));
+        let _ = two_ws.step();
     }
 }

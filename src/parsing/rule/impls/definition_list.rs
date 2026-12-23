@@ -4188,4 +4188,15 @@ mod targeted_definition_batch5_tests {
         assert_eq!(vals.len(), 1);
         assert_eq!(trail.len(), 1);
     }
+
+    #[test]
+    fn definition_batch31_extra_escape_and_trailing_break() {
+        for source in [
+            ": t : \u{5b}\u{5b}span]]x\n\u{5b}\u{5b}/span]]\n\ny",
+            ": t : \u{5b}\u{5b}a_]]x\n\u{5b}\u{5b}/a]]\n",
+            ": t : \u{5b}\u{5b}span]]x\n\u{5b}\u{5b}/span]]\n\n",
+        ] {
+            parse_wikidot(source);
+        }
+    }
 }

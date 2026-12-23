@@ -1227,4 +1227,19 @@ mod targeted_batch6_tests {
         let body = consume_module_body_or_closer(&mut parser, None).expect("body text");
         assert_eq!(body.as_ref(), "body");
     }
+
+    #[test]
+    fn module_batch31_nested_unknown_extra_closer_break() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}module UnknownOuter]]\n\u{5b}\u{5b}module UnknownInner]]x\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module]]\n",
+            "\u{5b}\u{5b}module UnknownOuter]]\n\u{5b}\u{5b}module UnknownInner]]x\u{5b}\u{5b}/module]]\n",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = tree;
+        }
+    }
 }

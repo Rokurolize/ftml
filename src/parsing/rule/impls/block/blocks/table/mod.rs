@@ -2721,7 +2721,7 @@ where
     }
 
     if rows.is_empty() {
-        return None;
+        unreachable!("last_row_end is only set after rows.push");
     }
     clip_wikidot_table_anchor_scopes(&mut rows);
 
@@ -4673,14 +4673,27 @@ mod coverage_tests {
 
     #[test]
     fn try_parse_table_with_list_line_close_rejects_multiline_gap() {
-        with_parser_mut(
-            "* [[table]]\n[[row]][[cell]]x[[/cell]][[/row]]\n* [[/table]]",
-            |parser| {
+        for source in [
+            "* [[table]][[row]][[cell]]x[[/cell]][[/row]]\r[[/table]]",
+            "* [[table]][[row]][[cell]]x[[/cell]][[/row]]\u{000b}[[/table]]",
+        ] {
+            with_parser_mut(source, |parser| {
                 parser.step().expect("step past bullet");
                 parser.step().expect("step past space");
                 let _ = parser.get_block_name(false).expect("table head");
                 assert!(try_parse_table_with_list_line_close(parser, false).is_none());
-            },
-        );
+            });
+        }
+    }
+
+    #[test]
+    fn parse_legacy_paired_table_body_fails_when_closer_not_reached() {
+        with_parser_mut("[[table]]x", |parser| {
+            let _ = parser.get_block_name(false).expect("table head");
+            assert!(
+                parse_legacy_paired_table_body(parser, 0, "table".len(), 9, 999, false)
+                    .is_err()
+            );
+        });
     }
 }

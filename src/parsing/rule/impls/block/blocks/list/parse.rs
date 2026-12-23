@@ -1805,11 +1805,10 @@ fn apply_post_item_list_passes<'r, 't>(
                     return (b5_escaped, None, true);
                 }
             }
-        } else if matches!(
-            items.last(),
-            Some(ListItem::Elements { elements, .. }) if elements.is_empty()
-        ) {
-            items.pop();
+        } else {
+            items.pop_if(|item| {
+                matches!(item, ListItem::Elements { elements, .. } if elements.is_empty())
+            });
         }
     }
 
@@ -6152,14 +6151,16 @@ pub(super) fn parse_list_item<'r, 't>(
                     {
                         current.pop();
                     }
-                    if !current.is_empty() || first_attrs.is_some() {
-                        result.push(Element::Partial(PartialElement::ListItem(
-                            ListItem::Elements {
-                                elements: std::mem::take(&mut current),
-                                attributes: first_attrs.take().unwrap_or_default(),
-                            },
-                        )));
-                    }
+                    result.extend((!current.is_empty() || first_attrs.is_some()).then(
+                        || {
+                            Element::Partial(PartialElement::ListItem(
+                                ListItem::Elements {
+                                    elements: std::mem::take(&mut current),
+                                    attributes: first_attrs.take().unwrap_or_default(),
+                                },
+                            ))
+                        },
+                    ));
                     result.push(element);
                 } else {
                     current.push(element);

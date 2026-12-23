@@ -2287,7 +2287,7 @@ mod targeted_batch5_tests {
     fn bibliography_footnote_zone_underscore_closer_hits_none_branch() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let source = "\u{5b}\u{5b}footnote]]\n\u{5b}\u{5b}bibliography]]\nx\n\u{5b}\u{5b}/bibliography_]]\n\u{5b}\u{5b}/footnote]]";
+        let source = "\u{5b}\u{5b}footnote]]\n\u{5b}\u{5b}bibliography]]\nx\n\u{5b}\u{5b}/bib[!--c--]liography]]\n\u{5b}\u{5b}/footnote]]";
         let tokenization = crate::tokenize(source);
         let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
         let _ = HtmlRender.render(&tree, &page_info, &settings);

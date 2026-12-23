@@ -1485,6 +1485,12 @@
       "find matched ASCII \"[[/\" at start, so start + 3 is a valid UTF-8 boundary."
     ],
     [
+      1389,
+      "wikidot_simulate_anchor_opener",
+      "cc20fcb901568d51",
+      "By induction on pass, no Claimed(_) token can exist strictly inside a Free island on pass > 0."
+    ],
+    [
       1491,
       "wikidot_simulate_anchor_opener",
       "3c5b719688aa492b",
@@ -2531,6 +2537,12 @@
       "Preceding guard matched Blockquote Container at elements.last()."
     ],
     [
+      1714,
+      "scan_tab_close_after_soft_end",
+      "8cb25dd9370da3b5",
+      "end_block_tag_at (tabs.rs:1252-1264) only returns Some(\"tab\"), Some(\"tabview\"), or None."
+    ],
+    [
       1879,
       "tab_title_scoped_block_unit",
       "07e40660aa97187c",
@@ -3091,6 +3103,12 @@
       "legacy_anchor_body_has_literalized_opener",
       "2300e235b8701e61",
       "find matched ASCII \"[[\" at head_start, so head_start + 2 is a valid boundary."
+    ],
+    [
+      10304,
+      "wikidot_link_from_target",
+      "582df35ddffc7cbf",
+      "disposition == LabelOnly and !wikidot_interwiki_path_starts_with_colon(&url) make wikidot_interwiki_url identically equal to interwiki.build_ignore_ascii_case(&url)."
     ],
     [
       10408,

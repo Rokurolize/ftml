@@ -18677,7 +18677,7 @@ mod residual_batch4_tests {
     fn consume_wikidot_li_body_segments_skips_blank_after_explicit_list() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let source = "\u{5b}\u{5b}li]]\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]y\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\n----\n\u{5b}\u{5b}/li]]";
+        let source = "\u{5b}\u{5b}li]]\n\u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]y\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\n----\n\u{5b}\u{5b}/li]]";
         let base = crate::tokenize(source);
         let nested = source.find("\u{5b}\u{5b}ul]]").expect("nested list");
         let mut parser = Parser::new(&base, &page_info, &settings);

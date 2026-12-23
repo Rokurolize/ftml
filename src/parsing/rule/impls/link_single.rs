@@ -10301,7 +10301,7 @@ where
             .build_ignore_ascii_case(&url)
             .is_some()
     {
-        return Err(parser.make_err(ParseErrorKind::InvalidUrl));
+        unreachable!("LabelOnly interwiki validity already checked above");
     }
 
     if disposition == WikidotLinkDisposition::LabelOnly

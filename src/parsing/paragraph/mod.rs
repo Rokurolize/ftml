@@ -287,14 +287,11 @@ where
                     stack.push_element(Element::Text(Cow::Borrowed(text)), false);
                     first_line = false;
                     saw_post_head_hoisted_row = true;
-                    if matches!(
+                    debug_assert!(matches!(
                         parser.current().token,
                         Token::LineBreak | Token::ParagraphBreak
-                    ) {
-                        parser.step()?;
-                    } else {
-                        break;
-                    }
+                    ));
+                    parser.step()?;
                 }
                 line_prefix_whitespace_only = true;
                 continue;

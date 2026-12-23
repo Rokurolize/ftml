@@ -1711,7 +1711,7 @@ where
                             flush_quote_scan_segment(&mut units, &mut pending_segment);
                             break;
                         }
-                        _ => {}
+                        _ => unreachable!("end_block_tag_at only returns tab or tabview"),
                     }
                 }
                 saw_content = true;

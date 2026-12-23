@@ -8681,9 +8681,6 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
         if parser.current().token == Token::InputEnd {
             break;
         }
-        if parser.wikidot_li_cross_foreign_stop_here(&BLOCK_LI) {
-            break;
-        }
         if parser.current().token == Token::LeftBlockEnd {
             break;
         }

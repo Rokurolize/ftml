@@ -1497,9 +1497,7 @@ fn substitute_number_unit_spaces<'t>(elements: &mut [Element<'t>]) {
                         break;
                     }
                     position_iter.next();
-                    if position >= base {
-                        local.push(position - base);
-                    }
+                    local.extend(position.checked_sub(base));
                 }
                 if !local.is_empty() {
                     let mut substituted = String::with_capacity(text.len() + local.len());

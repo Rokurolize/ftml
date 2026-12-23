@@ -621,9 +621,7 @@ where
                 }
                 return match visible_label {
                     Some(mut label) => {
-                        if end >= segment_start {
-                            label.push_str(&source[segment_start..end]);
-                        }
+                        label.push_str(source.get(segment_start..end).unwrap_or(""));
                         Ok(WikidotLabelCandidate::Label(Cow::Owned(label)))
                     }
                     None => Ok(WikidotLabelCandidate::Label(Cow::Borrowed(

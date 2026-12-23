@@ -2672,17 +2672,7 @@ fn parse_fn<'r, 't>(
                 }
             }
         } else {
-            while parser.current().token != Token::InputEnd
-                && parser.current().span.start != closer_byte
-            {
-                let paragraph_break = parser.current().token == Token::ParagraphBreak;
-                if parser.step().is_err() {
-                    unreachable!("exhibited div head walk before InputEnd");
-                }
-                if paragraph_break {
-                    break;
-                }
-            }
+            advance_exhibited_div_head_without_body_start(parser, closer_byte);
         }
         let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);
         arguments.insert_explicit_empty_marker(&mut attributes);
@@ -3767,6 +3757,41 @@ where
     result
 }
 
+fn advance_exhibited_div_head_without_body_start<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    closer_byte: usize,
+) where
+    'r: 't,
+{
+    while parser.current().token != Token::InputEnd
+        && parser.current().span.start != closer_byte
+    {
+        let paragraph_break = parser.current().token == Token::ParagraphBreak;
+        if parser.step().is_err() {
+            unreachable!("exhibited div head walk before InputEnd");
+        }
+        if paragraph_break {
+            break;
+        }
+    }
+}
+
+fn advance_flat_div_closer_gap<'r, 't>(sub: &mut Parser<'r, 't>, closer_byte: usize)
+where
+    'r: 't,
+{
+    while sub.current().span.start < closer_byte
+        && matches!(
+            sub.current().token,
+            Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+        )
+    {
+        if sub.step().is_err() {
+            unreachable!("flat div closer gap before closer_byte");
+        }
+    }
+}
+
 fn flatten_wikidot_scored_div_items<'t>(
     item: Elements<'t>,
     output: &mut Vec<Element<'t>>,
@@ -3867,16 +3892,7 @@ where
     let Ok(body) = collected else {
         return Ok(None);
     };
-    while sub.current().span.start < closer_byte
-        && matches!(
-            sub.current().token,
-            Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
-        )
-    {
-        if sub.step().is_err() {
-            unreachable!();
-        }
-    }
+    advance_flat_div_closer_gap(&mut sub, closer_byte);
     if sub.current().span.start != closer_byte {
         return Ok(None);
     }
@@ -3995,16 +4011,7 @@ where
     let Ok(body) = collected else {
         return Ok(None);
     };
-    while sub.current().span.start < closer_byte
-        && matches!(
-            sub.current().token,
-            Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
-        )
-    {
-        if sub.step().is_err() {
-            unreachable!();
-        }
-    }
+    advance_flat_div_closer_gap(&mut sub, closer_byte);
     if sub.current().span.start != closer_byte {
         return Ok(None);
     }
@@ -5853,5 +5860,34 @@ mod targeted_div_tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn advance_exhibited_div_head_without_body_start_stops_on_closer_and_blank() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokens_closer = crate::tokenize("a b");
+        let mut p_closer = Parser::new(&tokens_closer, &info, &settings);
+        p_closer.step().expect("a");
+        advance_exhibited_div_head_without_body_start(&mut p_closer, 2);
+        assert_eq!(p_closer.current().slice, "b");
+
+        let tokens_blank = crate::tokenize("a\n\nb");
+        let mut p_blank = Parser::new(&tokens_blank, &info, &settings);
+        p_blank.step().expect("a");
+        advance_exhibited_div_head_without_body_start(&mut p_blank, 10);
+        assert_eq!(p_blank.current().slice, "b");
+    }
+
+    #[test]
+    fn advance_flat_div_closer_gap_skips_whitespace_and_breaks() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokens = crate::tokenize(" \n x");
+        let mut parser = Parser::new(&tokens, &info, &settings);
+        parser.step().expect("space");
+        advance_flat_div_closer_gap(&mut parser, 3);
+        assert_eq!(parser.current().slice, "x");
     }
 }

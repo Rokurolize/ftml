@@ -774,10 +774,7 @@ where
         {
             prefix.remove(0);
         }
-        if !prefix.is_empty() && !suffix.is_empty() {
-            prefix.push(text!(" "));
-        }
-        prefix.extend(suffix);
+        join_wrapped_li_blank_para(&mut prefix, suffix);
         return Ok(Some(vec![Element::Container(Container::new(
             ContainerType::Paragraph,
             prefix,
@@ -1081,6 +1078,16 @@ where
         ));
     }
     Ok(Some(tail))
+}
+
+fn join_wrapped_li_blank_para<'t>(
+    prefix: &mut Vec<Element<'t>>,
+    suffix: Vec<Element<'t>>,
+) {
+    if !prefix.is_empty() && !suffix.is_empty() {
+        prefix.push(text!(" "));
+    }
+    prefix.extend(suffix);
 }
 
 #[cfg(test)]
@@ -1666,5 +1673,20 @@ mod targeted_list_crossing_tests {
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn join_wrapped_li_blank_para_inserts_space_only_between_non_empty() {
+        let mut both = vec![text!("a")];
+        super::join_wrapped_li_blank_para(&mut both, vec![text!("b")]);
+        assert_eq!(both, vec![text!("a"), text!(" "), text!("b")]);
+
+        let mut empty_prefix = Vec::new();
+        super::join_wrapped_li_blank_para(&mut empty_prefix, vec![text!("b")]);
+        assert_eq!(empty_prefix, vec![text!("b")]);
+
+        let mut empty_suffix = vec![text!("a")];
+        super::join_wrapped_li_blank_para(&mut empty_suffix, Vec::new());
+        assert_eq!(empty_suffix, vec![text!("a")]);
     }
 }

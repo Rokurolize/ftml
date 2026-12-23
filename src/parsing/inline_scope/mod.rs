@@ -7467,8 +7467,8 @@ fn lower_self_contained_inline_scope_element<'t, I>(
                 state.run.push(text!(" "));
                 state.preserve_space_before_footnote |=
                     matches!(source.peek(), Some(Element::Footnote(_)));
-            } else if active.hoist_trailing_space_at_end {
-                active.hoisted_trailing_space_out = true;
+            } else {
+                active.hoisted_trailing_space_out |= active.hoist_trailing_space_at_end;
             }
         }
         state.stopped_anchor_commit = stopped_carries_anchor_close;
@@ -8159,8 +8159,8 @@ fn lower_block_or_container_in_sequence<'t, I>(
                 state.run_has_content = true;
                 state.preserve_space_before_footnote |=
                     matches!(source.peek(), Some(Element::Footnote(_)));
-            } else if active.hoist_trailing_space_at_end {
-                active.hoisted_trailing_space_out = true;
+            } else {
+                active.hoisted_trailing_space_out |= active.hoist_trailing_space_at_end;
             }
         }
     } else if vanished_empty_explicit_list || is_vanished_empty_div(&element) {

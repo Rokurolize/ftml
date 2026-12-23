@@ -1969,16 +1969,8 @@ fn parse_table_inner<'r, 't>(
             if let Some(result) = try_parse_table_with_list_line_close(parser, in_head) {
                 return result;
             }
-            let kind = if find_ignore_ascii_case(
-                &parser.full_text().inner()[opener_start..],
-                "[[/table]]",
-            )
-            .is_some()
-            {
-                ParseErrorKind::TableContainsNonRow
-            } else {
-                ParseErrorKind::RuleFailed
-            };
+            let kind =
+                missing_table_closer_error_kind(parser.full_text().inner(), opener_start);
             return Err(parser.make_err(kind));
         }
     }
@@ -3718,6 +3710,14 @@ fn make_break_only_paragraph<'t>() -> Element<'t> {
     ))
 }
 
+fn missing_table_closer_error_kind(source: &str, opener_start: usize) -> ParseErrorKind {
+    if find_ignore_ascii_case(&source[opener_start..], "[[/table]]").is_some() {
+        ParseErrorKind::TableContainsNonRow
+    } else {
+        ParseErrorKind::RuleFailed
+    }
+}
+
 fn prepare_legacy_cell_body<'r, 't>(
     parser: &mut Parser<'r, 't>,
     probe: &Parser<'r, 't>,
@@ -4657,5 +4657,17 @@ mod coverage_tests {
             let probe = parser.clone();
             assert!(prepare_legacy_cell_body(parser, &probe, true).is_ok());
         });
+    }
+
+    #[test]
+    fn missing_table_closer_error_kind_checks_closer_presence() {
+        assert_eq!(
+            missing_table_closer_error_kind("[[table]]x[[/table]]", 0),
+            ParseErrorKind::TableContainsNonRow
+        );
+        assert_eq!(
+            missing_table_closer_error_kind("[[table]]x", 0),
+            ParseErrorKind::RuleFailed
+        );
     }
 }

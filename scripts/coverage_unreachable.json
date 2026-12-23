@@ -2531,9 +2531,9 @@
       "The item matches Tab immediately before replacement."
     ],
     [
-      1489,
+      1463,
       "append_blockquote_tail",
-      "953ac542887cdc44",
+      "caa34ebcc9cea407",
       "Preceding guard matched Blockquote Container at elements.last()."
     ],
     [

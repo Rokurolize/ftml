@@ -8835,8 +8835,12 @@ mod targeted_blockquote_batch5_tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         for source in [
-            "> a\n> \u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]",
-            "> \u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]\n> b",
+            ">\n\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]",
+            "> \n\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]",
+            "> a\n>\n\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]",
+            "> a\n> \n\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]",
+            "> \u{5b}\u{5b}/footnote]]\n\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]",
+            "> a\n> \u{5b}\u{5b}/footnote]]\n\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]",
         ] {
             let tokenization = crate::tokenize(source);
             let _ = crate::parse(&tokenization, &page_info, &settings);

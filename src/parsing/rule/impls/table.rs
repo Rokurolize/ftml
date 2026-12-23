@@ -5992,6 +5992,54 @@ mod coverage_tests {
     }
 
     #[test]
+    fn probe_table_rs_b49() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let embed_list_src = "||a||\n[[ul_]][[li]]x[[/li]][[/ul]]\n||b||";
+        let next_pipe = embed_list_src.rfind("||b||").expect("second pipe row");
+        let base_list = crate::tokenize(embed_list_src);
+        let mut toks_list = base_list.tokens().to_vec();
+        for tok in &mut toks_list {
+            if tok.span.start == next_pipe {
+                tok.token = Token::Identifier;
+            }
+        }
+        let custom_list = base_list.with_tokens(toks_list);
+        let mut p1 = Parser::new(&custom_list, &page_info, &settings);
+        p1.step().expect("advance past InputStart");
+        let r1 = try_consume_fn(&mut p1);
+        assert!(r1.is_ok());
+
+        let embed_anchor_src = "||a||\n[[a_]]\n+ h\n[[/a]]\n||b||";
+        let anchor_pipe = embed_anchor_src.rfind("||b||").expect("second pipe row");
+        let base_a = crate::tokenize(embed_anchor_src);
+        let mut toks_a_pipe = base_a.tokens().to_vec();
+        for tok in &mut toks_a_pipe {
+            if tok.span.start == anchor_pipe {
+                tok.token = Token::Identifier;
+            }
+        }
+        let custom_a_pipe = base_a.with_tokens(toks_a_pipe);
+        let mut p2 = Parser::new(&custom_a_pipe, &page_info, &settings);
+        p2.step().expect("advance past InputStart");
+        let r2 = try_consume_fn(&mut p2);
+        assert!(r2.is_ok());
+
+        let mut toks_a_bad = base_a.tokens().to_vec();
+        for tok in &mut toks_a_bad {
+            if tok.span == (6..8) {
+                tok.token = Token::Identifier;
+            }
+        }
+        let custom_a_bad = base_a.with_tokens(toks_a_bad);
+        let mut p3 = Parser::new(&custom_a_bad, &page_info, &settings);
+        p3.step().expect("advance past InputStart");
+        let r3 = try_consume_fn(&mut p3);
+        assert!(r3.is_ok());
+    }
+
+    #[test]
     fn simple_table_saw_open_linebreak_branches() {
         for source in [
             "|| \u{5b}\u{5b}div_]]\rX\r\u{5b}\u{5b}/div]]\n|| b ||",

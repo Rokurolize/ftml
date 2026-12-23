@@ -338,12 +338,11 @@ where
                     if next_is_want {
                         parser.get_end_block()?;
                         parser.get_optional_space()?;
-                        if matches!(
+                        debug_assert!(matches!(
                             parser.current().token,
                             Token::LineBreak | Token::ParagraphBreak
-                        ) {
-                            parser.step()?;
-                        }
+                        ));
+                        parser.step()?;
                         if saw_post_head_hoisted_row {
                             stack.push_element(Element::LineBreak, false);
                         }

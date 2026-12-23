@@ -1158,6 +1158,17 @@ where
     Ok(())
 }
 
+pub(super) fn advance_probe_to_physical_line_end<'r, 't>(probe: &mut Parser<'r, 't>) {
+    while !matches!(
+        probe.current().token,
+        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+    ) {
+        if probe.step().is_err() {
+            unreachable!("probe step before InputEnd");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::element_source_offset;
@@ -1707,5 +1718,15 @@ mod targeted_batch5_tests {
             parser.step().unwrap();
         }
         assert!(scan_single_block_head(&mut parser, |_, _| true).is_err());
+    }
+
+    #[test]
+    fn advance_probe_to_physical_line_end_steps_to_linebreak() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x\n");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        advance_probe_to_physical_line_end(&mut parser);
+        assert_eq!(parser.current().token, Token::LineBreak);
     }
 }

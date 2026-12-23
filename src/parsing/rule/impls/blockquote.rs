@@ -2763,14 +2763,14 @@ where
         && wikidot_row_starts_with_upper_explicit_list(
             &parser.full_text().inner()[content_start..line_text_end],
         );
-    if degraded_upper_list_break
-        && !matches!(
-            elements.last(),
-            Some(Element::LineBreak | Element::LineBreaks(_))
-        )
-    {
-        elements.push(Element::LineBreak);
-    }
+    elements.extend(
+        (degraded_upper_list_break
+            && !matches!(
+                elements.last(),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            ))
+        .then_some(Element::LineBreak),
+    );
     let keep_trailing_break = quote_end_list_break
         || degraded_upper_list_break
         || marker_flags.marker_deeper_quote

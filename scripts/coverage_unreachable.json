@@ -2919,6 +2919,20 @@
       "Preceding match requires ContainerType::Strikethrough at end of here."
     ]
   ],
+  "src/parsing/rule/impls/comment.rs": [
+    [
+      292,
+      "match_wikidot_iftags_in_comment",
+      "e3445174cb57ce22",
+      "iftags closer matched by pairing scan."
+    ],
+    [
+      304,
+      "match_wikidot_iftags_in_comment",
+      "31f061ccc691cd88",
+      "iftags closer terminated by pairing scan."
+    ]
+  ],
   "src/parsing/rule/impls/definition_list.rs": [
     [
       313,

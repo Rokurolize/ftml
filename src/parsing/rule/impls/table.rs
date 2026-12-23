@@ -4199,50 +4199,45 @@ fn try_consume_inner_with<'r, 't>(
                     }
 
                     (Token::LineBreak | Token::ParagraphBreak | Token::InputEnd, _) => {
-                        if !cells.is_empty() {
-                            if parser.current().token == Token::LineBreak
-                                && parser.look_ahead(0).is_some_and(|token| {
-                                    is_table_column_token(token.token)
-                                })
-                            {
-                                if saw_open {
-                                    return finish_saw_open_row(
-                                        parser, rows, cells, errors,
-                                    );
-                                }
-                                if join_tail_list_close_row {
-                                    push_cell(
-                                        &mut cells,
-                                        &mut elements,
-                                        TableCellStart {
-                                            align: None,
-                                            header: false,
-                                            column_span: NonZeroU32::new(1).unwrap(),
-                                            literal_prefix: None,
-                                        },
-                                        &mut pending_inline_scopes,
-                                    );
-                                    parser.step()?;
-                                    join_tail_list_close_row = false;
-                                    continue 'row;
-                                }
-                                parser.step()?;
-                                break 'row;
-                            }
+                        if parser.current().token == Token::LineBreak
+                            && parser
+                                .look_ahead(0)
+                                .is_some_and(|token| is_table_column_token(token.token))
+                        {
                             if saw_open {
-                                parser.set_wikidot_table_cut_boundary();
+                                return finish_saw_open_row(parser, rows, cells, errors);
                             }
-                            rollback_discarded_cell_scopes(
-                                parser,
-                                &elements,
-                                &mut span_open_heads,
-                                &mut size_open_heads,
-                                &mut anchor_open_heads,
-                            );
-                            push_row(&mut rows, &mut cells);
-                            return finish_simple_table(rows, errors);
+                            if join_tail_list_close_row {
+                                push_cell(
+                                    &mut cells,
+                                    &mut elements,
+                                    TableCellStart {
+                                        align: None,
+                                        header: false,
+                                        column_span: NonZeroU32::new(1).unwrap(),
+                                        literal_prefix: None,
+                                    },
+                                    &mut pending_inline_scopes,
+                                );
+                                parser.step()?;
+                                join_tail_list_close_row = false;
+                                continue 'row;
+                            }
+                            parser.step()?;
+                            break 'row;
                         }
-                        return finish_table_or_fail(parser, rows, errors);
+                        if saw_open {
+                            parser.set_wikidot_table_cut_boundary();
+                        }
+                        rollback_discarded_cell_scopes(
+                            parser,
+                            &elements,
+                            &mut span_open_heads,
+                            &mut size_open_heads,
+                            &mut anchor_open_heads,
+                        );
+                        push_row(&mut rows, &mut cells);
+                        return finish_simple_table(rows, errors);
                     }
 
                     _ => {

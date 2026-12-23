@@ -289,7 +289,7 @@ where
     if probe.current().span.start != closer_start
         || probe.current().token != Token::LeftBlockEnd
     {
-        return None;
+        unreachable!("iftags closer matched by pairing scan");
     }
     probe.step().ok()?;
     let closer_end = loop {
@@ -301,7 +301,7 @@ where
                     Err(_) => token_end,
                 };
             }
-            Token::InputEnd => return None,
+            Token::InputEnd => unreachable!("iftags closer terminated by pairing scan"),
             _ => {
                 probe.step().ok()?;
             }

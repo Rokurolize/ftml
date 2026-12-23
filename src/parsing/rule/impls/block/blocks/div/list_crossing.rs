@@ -1689,4 +1689,32 @@ mod targeted_list_crossing_tests {
         super::join_wrapped_li_blank_para(&mut empty_suffix, Vec::new());
         assert_eq!(empty_suffix, vec![text!("a")]);
     }
+
+    #[test]
+    fn crossed_scored_list_nested_div_tail_returns_none_for_non_end_token() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]\u{5b}\u{5b}div]]x\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]";
+        let start = source.find("\u{5b}\u{5b}/li]]").expect("li closer");
+        let base = crate::tokenize(source);
+        let synthetic = base.with_tokens(vec![
+            crate::parsing::ExtractedToken {
+                token: Token::Identifier,
+                slice: "\u{5b}\u{5b}/li]]",
+                span: start..start + 7,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: source.len()..source.len(),
+            },
+        ]);
+        let mut parser = Parser::new(&synthetic, &page_info, &settings);
+        let result = consume_wikidot_crossed_scored_list_nested_div_tail(
+            &mut parser,
+            0,
+            source.len(),
+        );
+        assert!(matches!(result, Ok(None)));
+    }
 }

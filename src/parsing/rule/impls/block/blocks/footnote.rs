@@ -4154,4 +4154,23 @@ mod targeted_footnote_batch5_tests {
         let result = parse_footnote_ref(&mut parser, "footnote", 0, false, false, false);
         assert!(result.is_err());
     }
+
+    #[test]
+    fn footnote_leave_enclosing_closer_rejects_non_yielding_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[footnote]][[div]][[/div]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let close_start = source.find("[[/div]]").unwrap();
+        while parser.current().span.start < close_start {
+            parser.step().unwrap();
+        }
+        let mut wrap = ParserWrap::new(&mut parser);
+        wrap.set_wikidot_footnote_body_head_byte(Some(0));
+        wrap.push_body_end_boundary(&["div"], false);
+        let result = wikidot_leave_enclosing_closer_for_parent(&mut wrap);
+        assert!(matches!(result, Ok(None)));
+        wrap.pop_body_end_boundary();
+    }
 }

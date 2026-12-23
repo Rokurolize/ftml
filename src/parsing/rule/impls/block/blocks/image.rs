@@ -1058,6 +1058,7 @@ mod targeted_batch4_tests {
         for source in [
             "[[image foo@[!--c--]@\n@@bar]]",
             "[[image foo@[!--c--]@x\n@@bar]]",
+            "[[image foo@\x01@x\n@@bar]]",
             "[[image foo alt=\"@[!--c--]@\n@@\"]]",
         ] {
             let tokenization = crate::tokenize(source);

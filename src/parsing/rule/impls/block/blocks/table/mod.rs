@@ -4683,6 +4683,7 @@ mod coverage_tests {
         for source in [
             "* [[table]][[row]][[cell]]x[[/cell]][[/row]]\r[[/table]]",
             "* [[table]][[row]][[cell]]x[[/cell]][[/row]]\u{000b}[[/table]]",
+            "* [[table]][[row]][[cell]]x[[/cell]][[/row]] * [[/table]]",
         ] {
             with_parser_mut(source, |parser| {
                 parser.step().expect("step past bullet");

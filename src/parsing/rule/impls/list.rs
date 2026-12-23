@@ -496,9 +496,7 @@ fn try_consume_fn<'r, 't>(
         if parser.settings().layout.legacy()
             && parser.current().span.start > entry_parser.current().span.start
         {
-            if empty_marker_line {
-                parser.mark_wikidot_empty_list_marker_boundary();
-            }
+            debug_assert!(!empty_marker_line);
             return Ok(ParseSuccess::new(Vec::new().into(), errors, true));
         }
         return Err(parser.make_err(ParseErrorKind::RuleFailed));

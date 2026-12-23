@@ -170,7 +170,7 @@ pub(super) fn extract_table_cells<'r, 't>(
                         );
                     }
                     trim_inter_row_gap(&mut straddle_tail);
-                    if !straddle_tail.is_empty() {
+                    foster.extend((!straddle_tail.is_empty()).then(|| {
                         let gap_source = if cells.len() < cell_spans.len() {
                             let start = cell_spans
                                 .get(cells.len().saturating_sub(1))
@@ -185,10 +185,8 @@ pub(super) fn extract_table_cells<'r, 't>(
                         let mut fostered = std::mem::take(&mut straddle_tail);
                         collapse_wikidot_tableadv_blank_lines(&mut fostered, gap_source);
                         fostered.push(Element::Text(Cow::Borrowed("\n")));
-                        foster.push(Element::Partial(PartialElement::WikidotFoster(
-                            fostered,
-                        )));
-                    }
+                        Element::Partial(PartialElement::WikidotFoster(fostered))
+                    }));
                 }
                 cells.push(cell);
                 absorb_item_close_breaks = false;

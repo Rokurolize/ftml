@@ -1679,9 +1679,9 @@ where
                             parser.set_quote_body_cursor(saved_cursor);
                             let (_elements, close_errors, _) = close_result?.into();
                             errors.extend(close_errors);
-                            if parser.current().token == Token::LineBreak {
-                                parser.step()?;
-                            }
+                            (parser.current().token == Token::LineBreak)
+                                .then(|| parser.step())
+                                .transpose()?;
                             flush_quote_scan_segment(&mut units, &mut pending_segment);
                             break;
                         }
@@ -3026,9 +3026,9 @@ fn parse_tab<'r, 't>(
                         .set(true);
                     Ok(success)
                 } else {
-                    if wikidot_at_block_closer_named(parser, BLOCK_TAB.accepts_names) {
-                        parser.get_end_block()?;
-                    }
+                    wikidot_at_block_closer_named(parser, BLOCK_TAB.accepts_names)
+                        .then(|| parser.get_end_block())
+                        .transpose()?;
                     Ok(success)
                 }
             }

@@ -49,6 +49,63 @@ pub const BLOCK_FOOTNOTE_BLOCK: BlockRule = BlockRule {
     parse_fn: parse_footnote_block,
 };
 
+fn apply_wikidot_footnote_body_source_adjustments<'t>(
+    body: &'t str,
+    elements: &mut Vec<Element<'t>>,
+) {
+    if wikidot_footnote_has_trimmed_leading_break(body) {
+        while matches!(elements.first(), Some(Element::LineBreak)) {
+            elements.remove(0);
+        }
+    }
+    if !wikidot_footnote_has_single_break_witness(body)
+        && wikidot_footnote_visible_body_empty(body)
+    {
+        elements.clear();
+    } else if wikidot_footnote_apply_trailing_underscore_break(body, elements) {
+    } else if !elements.is_empty()
+        && !matches!(elements.last(), Some(Element::LineBreak))
+        && wikidot_footnote_has_trailing_control_witness(body)
+    {
+        elements.push(Element::LineBreak);
+    }
+    if !elements.is_empty()
+        && matches!(elements.first(), Some(Element::LineBreak))
+        && wikidot_footnote_separator_visible(body)
+    {
+        elements.insert(0, Element::LiteralText(Cow::Borrowed(" ")));
+    }
+    if let Some((line, blank_before)) =
+        wikidot_footnote_malformed_trailing_colon_line(body)
+    {
+        wikidot_footnote_strip_trailing_text(elements, line);
+        wikidot_footnote_strip_malformed_empty_definition(elements, line);
+        if !blank_before
+            && !elements.is_empty()
+            && !matches!(elements.last(), Some(Element::LineBreak))
+        {
+            elements.push(Element::LineBreak);
+        }
+    }
+    if let Some((line, text)) = wikidot_footnote_trailing_center_line(body)
+        && wikidot_footnote_strip_trailing_text(elements, line)
+    {
+        if matches!(elements.last(), Some(Element::LineBreak)) {
+            elements.pop();
+        }
+        let mut attributes = AttributeMap::new();
+        assert!(attributes.insert(
+            "style",
+            cow!(crate::tree::Alignment::Center.wd_html_style())
+        ));
+        elements.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(cow!(text))],
+            attributes,
+        )));
+    }
+}
+
 pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -220,60 +277,7 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
         if let Some(body) =
             wikidot_footnote_body_source(parser.full_text().inner(), opener_start)
         {
-            if wikidot_footnote_has_trimmed_leading_break(body) {
-                while matches!(elements.first(), Some(Element::LineBreak)) {
-                    elements.remove(0);
-                }
-            }
-            if !wikidot_footnote_has_single_break_witness(body)
-                && wikidot_footnote_visible_body_empty(body)
-            {
-                elements.clear();
-            } else if wikidot_footnote_apply_trailing_underscore_break(
-                body,
-                &mut elements,
-            ) {
-            } else if !elements.is_empty()
-                && !matches!(elements.last(), Some(Element::LineBreak))
-                && wikidot_footnote_has_trailing_control_witness(body)
-            {
-                elements.push(Element::LineBreak);
-            }
-            if !elements.is_empty()
-                && matches!(elements.first(), Some(Element::LineBreak))
-                && wikidot_footnote_separator_visible(body)
-            {
-                elements.insert(0, Element::LiteralText(Cow::Borrowed(" ")));
-            }
-            if let Some((line, blank_before)) =
-                wikidot_footnote_malformed_trailing_colon_line(body)
-            {
-                wikidot_footnote_strip_trailing_text(&mut elements, line);
-                wikidot_footnote_strip_malformed_empty_definition(&mut elements, line);
-                if !blank_before
-                    && !elements.is_empty()
-                    && !matches!(elements.last(), Some(Element::LineBreak))
-                {
-                    elements.push(Element::LineBreak);
-                }
-            }
-            if let Some((line, text)) = wikidot_footnote_trailing_center_line(body)
-                && wikidot_footnote_strip_trailing_text(&mut elements, line)
-            {
-                if matches!(elements.last(), Some(Element::LineBreak)) {
-                    elements.pop();
-                }
-                let mut attributes = AttributeMap::new();
-                assert!(attributes.insert(
-                    "style",
-                    cow!(crate::tree::Alignment::Center.wd_html_style())
-                ));
-                elements.push(Element::Container(Container::new(
-                    ContainerType::Paragraph,
-                    vec![Element::Text(cow!(text))],
-                    attributes,
-                )));
-            }
+            apply_wikidot_footnote_body_source_adjustments(body, &mut elements);
         }
     }
     if parser.settings().layout.legacy() {

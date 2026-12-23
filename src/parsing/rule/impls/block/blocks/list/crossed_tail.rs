@@ -3287,4 +3287,71 @@ mod tests {
         assert!(!outcome.had_post_close_tail);
         assert_eq!(elements.len(), 1);
     }
+
+    #[test]
+    fn never_close_tail_breaks_on_zero_progress_consume_b51() {
+        let source = "\n\n[[ul]]x[[/ul]][[/=]]";
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let base = crate::tokenize(source);
+        let tokens = vec![
+            crate::parsing::ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::ParagraphBreak,
+                slice: "\n\n",
+                span: 0..2,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::Identifier,
+                slice: "",
+                span: 2..2,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::LeftBlockEnd,
+                slice: "[[/",
+                span: 2..5,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::Identifier,
+                slice: "=",
+                span: 5..6,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 6..8,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 8..8,
+            },
+        ];
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.push_body_end_boundary(&["="], true);
+        parser.step().unwrap();
+        let mut elements = vec![partial_item_element()];
+        let mut errors = Vec::new();
+        let mut outcome = never_close_outcome(0);
+        let result = apply_wikidot_never_close_tail(
+            &mut parser,
+            &BLOCK_UL,
+            0,
+            false,
+            false,
+            false,
+            false,
+            &mut outcome,
+            &mut elements,
+            &mut errors,
+        );
+        assert!(result.is_ok());
+        assert!(!outcome.had_post_close_tail);
+        assert_eq!(elements.len(), 2);
+    }
 }

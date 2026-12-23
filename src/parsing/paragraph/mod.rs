@@ -1429,12 +1429,6 @@ where
                     {
                         stack.clear_wikidot_explicit_pre_suppression();
                         stack.mark_current_unwrapped();
-                    } else if wikidot_unscored_explicit_list_has_internal_blank_at_eof(
-                        full_text,
-                        rule_start,
-                        after_start,
-                    ) {
-                        stack.suppress_wikidot_explicit_pre_dissolve();
                     }
                 }
                 if let Some(mut counts) = split_batch {
@@ -1650,9 +1644,7 @@ where
                 && !stack.wikidot_anchor_capture_armed()
             {
                 stack.mark_wikidot_scored_post_list_break();
-                if !paragraph_safe {
-                    stack.mark_wikidot_bare_after_explicit_list();
-                }
+                (!paragraph_safe).then(|| stack.mark_wikidot_bare_after_explicit_list());
             }
             if div_has_same_line_residual {
                 if vanished_empty_div || (div_in_span_source && inline_div_opener) {

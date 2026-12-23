@@ -2537,9 +2537,9 @@
       "Preceding guard matched Blockquote Container at elements.last()."
     ],
     [
-      1714,
+      1688,
       "scan_tab_close_after_soft_end",
-      "8cb25dd9370da3b5",
+      "088454b162fb2f63",
       "end_block_tag_at (tabs.rs:1252-1264) only returns Some(\"tab\"), Some(\"tabview\"), or None."
     ],
     [
@@ -2613,13 +2613,13 @@
     [
       4547,
       "compute_wikidot_li_cross_scan",
-      "2cf32596176384bb",
+      "999ec91d3cc0a99f",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
       4550,
       "compute_wikidot_li_cross_scan",
-      "8e676c5c81f0a852",
+      "f05f59c035c44c91",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [

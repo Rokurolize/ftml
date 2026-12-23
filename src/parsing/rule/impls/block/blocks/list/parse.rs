@@ -8870,23 +8870,16 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
             },
         );
         if parser.take_wikidot_li_swallowed_block_at(body_start, source_end) {
-            if elements.is_empty() {
-                elements.push(Element::LineBreak);
-            } else {
-                elements.insert(0, Element::LineBreak);
-            }
+            prepend_wikidot_swallowed_block_break(&mut elements);
         }
         if consumed.is_some() {
             parser.clear_wikidot_consumed_li_close();
         }
-        if parser.wikidot_li_closed_at_shallower_quote_line()
-            && matches!(elements.last(), Some(Element::LineBreak))
-        {
-            elements.pop();
-        }
-        if fused_close {
-            elements.push(text!("]"));
-        }
+        trim_wikidot_li_tail_and_fused_close(
+            &mut elements,
+            parser.wikidot_li_closed_at_shallower_quote_line(),
+            fused_close,
+        );
         items.push(ListItem::Elements {
             elements,
             attributes,
@@ -9089,6 +9082,29 @@ fn push_li_residual_item<'t>(
                 attributes: first_attrs.take().unwrap_or_default(),
             },
         )));
+    }
+}
+
+fn prepend_wikidot_swallowed_block_break(elements: &mut Vec<Element<'_>>) {
+    if elements.is_empty() {
+        elements.push(Element::LineBreak);
+    } else {
+        elements.insert(0, Element::LineBreak);
+    }
+}
+
+fn trim_wikidot_li_tail_and_fused_close(
+    elements: &mut Vec<Element<'_>>,
+    closed_at_shallower_quote_line: bool,
+    fused_close: bool,
+) {
+    if closed_at_shallower_quote_line
+        && matches!(elements.last(), Some(Element::LineBreak))
+    {
+        elements.pop();
+    }
+    if fused_close {
+        elements.push(text!("]"));
     }
 }
 
@@ -11101,5 +11117,24 @@ mod crossed_pipe_follower_tests {
                 ..
             })) if elements == &[text!("tail"), Element::LineBreak, text!("more")]
         ));
+    }
+
+    #[test]
+    fn wikidot_li_swallowed_and_tail_helpers() {
+        let mut empty = Vec::new();
+        prepend_wikidot_swallowed_block_break(&mut empty);
+        assert_eq!(empty, vec![Element::LineBreak]);
+
+        let mut nonempty = vec![text!("x")];
+        prepend_wikidot_swallowed_block_break(&mut nonempty);
+        assert_eq!(nonempty, vec![Element::LineBreak, text!("x")]);
+
+        let mut tail = vec![text!("x"), Element::LineBreak];
+        trim_wikidot_li_tail_and_fused_close(&mut tail, true, true);
+        assert_eq!(tail, vec![text!("x"), text!("]")]);
+
+        let mut unchanged = vec![text!("x"), Element::LineBreak];
+        trim_wikidot_li_tail_and_fused_close(&mut unchanged, false, false);
+        assert_eq!(unchanged, vec![text!("x"), Element::LineBreak]);
     }
 }

@@ -468,14 +468,13 @@ where
             errors.extend(salvage_errors);
             let segment_closer_on_heading =
                 parser.wikidot_byte_on_heading_line(segment_closer);
-            if segment_closer_on_heading {
-                let source_inner = parser.full_text().inner();
-                let segment_end = segment_closer + closer_text.len();
-                let literal = source_inner
-                    .get(segment_closer..segment_end)
-                    .expect("align closer literal");
-                append_align_closer_to_last_heading(&mut salvaged, literal);
-            }
+            append_heading_closer_if_needed(
+                &mut salvaged,
+                parser.full_text().inner(),
+                closer_text,
+                segment_closer,
+                segment_closer_on_heading,
+            );
             elements.append(&mut salvaged);
             parser.update(&segment_probe_start);
             if !segment_closer_on_heading {
@@ -497,14 +496,13 @@ where
         else {
             break;
         };
-        if segment_closer_on_heading {
-            let source_inner = parser.full_text().inner();
-            let segment_end = segment_closer + closer_text.len();
-            let literal = source_inner
-                .get(segment_closer..segment_end)
-                .expect("align closer literal");
-            append_align_closer_to_last_heading(&mut segment_elements, literal);
-        }
+        append_heading_closer_if_needed(
+            &mut segment_elements,
+            parser.full_text().inner(),
+            closer_text,
+            segment_closer,
+            segment_closer_on_heading,
+        );
         elements.append(&mut segment_elements);
         parser.update(&probe);
         if !segment_closer_on_heading {
@@ -513,6 +511,22 @@ where
         }
     }
     formed
+}
+
+fn append_heading_closer_if_needed<'t>(
+    segment_elements: &mut Vec<Element<'t>>,
+    source_inner: &'t str,
+    closer_text: &str,
+    segment_closer: usize,
+    segment_closer_on_heading: bool,
+) {
+    if segment_closer_on_heading {
+        let segment_end = segment_closer + closer_text.len();
+        let literal = source_inner
+            .get(segment_closer..segment_end)
+            .expect("align closer literal");
+        append_align_closer_to_last_heading(segment_elements, literal);
+    }
 }
 
 fn align_salvage_segment<'r, 't>(
@@ -1748,5 +1762,50 @@ mod targeted_align_batch5_tests {
             &mut errors,
         );
         assert!(elements.is_empty());
+    }
+
+    #[test]
+    fn append_heading_closer_if_needed_handles_heading_and_plain_closers() {
+        let source = "+ h \u{5b}\u{5b}/=]]";
+        let closer = source.find("\u{5b}\u{5b}/=]]").expect("closer");
+        let mut elements = vec![Element::Container(Container::new(
+            ContainerType::Header(crate::tree::Heading {
+                level: crate::tree::HeadingLevel::One,
+                has_toc: false,
+            }),
+            vec![Element::Container(Container::new(
+                ContainerType::HeadingLabel,
+                vec![text!("h")],
+                AttributeMap::new(),
+            ))],
+            AttributeMap::new(),
+        ))];
+        append_heading_closer_if_needed(
+            &mut elements,
+            source,
+            "\u{5b}\u{5b}/=]]",
+            closer,
+            false,
+        );
+        append_heading_closer_if_needed(
+            &mut elements,
+            source,
+            "\u{5b}\u{5b}/=]]",
+            closer,
+            true,
+        );
+        assert!(matches!(
+            elements.as_slice(),
+            [Element::Container(header)]
+                if matches!(
+                    header.elements(),
+                    [Element::Container(label)]
+                        if label.ctype() == ContainerType::HeadingLabel
+                            && matches!(
+                                label.elements().last(),
+                                Some(Element::Text(text)) if text.as_ref() == "\u{5b}\u{5b}/=]]"
+                            )
+                )
+        ));
     }
 }

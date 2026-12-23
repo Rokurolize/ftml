@@ -4316,21 +4316,12 @@ fn try_consume_inner_with<'r, 't>(
                                 consumed?.chain(&mut errors, &mut paragraph_break);
                             let (abandoned_spans, abandoned_sizes, abandoned_anchors) =
                                 count_inline_scope_opens(&abandoned);
-                            let mut abandoned_span_heads = if abandoned_spans > 0 {
-                                vec![head_byte]
-                            } else {
-                                Vec::new()
-                            };
-                            let mut abandoned_size_heads = if abandoned_sizes > 0 {
-                                vec![head_byte]
-                            } else {
-                                Vec::new()
-                            };
-                            let mut abandoned_anchor_heads = if abandoned_anchors > 0 {
-                                vec![head_byte]
-                            } else {
-                                Vec::new()
-                            };
+                            let mut abandoned_span_heads =
+                                abandoned_scope_heads(abandoned_spans, head_byte);
+                            let mut abandoned_size_heads =
+                                abandoned_scope_heads(abandoned_sizes, head_byte);
+                            let mut abandoned_anchor_heads =
+                                abandoned_scope_heads(abandoned_anchors, head_byte);
                             let abandoned_items: Vec<Element> =
                                 abandoned.into_iter().collect();
                             rollback_discarded_cell_scopes(
@@ -5027,6 +5018,14 @@ fn take_repeated_cell_marker<'r, 't>(
     }
 }
 
+fn abandoned_scope_heads(count: usize, head_byte: usize) -> Vec<usize> {
+    if count > 0 {
+        vec![head_byte]
+    } else {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5230,6 +5229,12 @@ mod tests {
 
         assert_eq!(all_elements, vec![text!("a"), text!("b"), text!("c")]);
         assert!(all_elements.capacity() >= capacity);
+    }
+
+    #[test]
+    fn abandoned_scope_heads_returns_head_only_when_nonzero() {
+        assert!(abandoned_scope_heads(0, 42).is_empty());
+        assert_eq!(abandoned_scope_heads(2, 42), vec![42]);
     }
 }
 

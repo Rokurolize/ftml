@@ -1712,6 +1712,16 @@ where
     Ok((false, absorbed_unquoted_footnote))
 }
 
+fn skip_break_before_quote(parser: &mut Parser<'_, '_>) {
+    if parser.current().token == Token::LineBreak
+        && parser
+            .look_ahead(0)
+            .is_some_and(|token| token.token == Token::Quote)
+    {
+        let _ = parser.step();
+    }
+}
+
 fn merge_tail_paragraph_split(
     paragraph_split: &mut Option<Vec<ParagraphSplitEntry>>,
     tail_split: Option<Vec<ParagraphSplitEntry>>,
@@ -2744,13 +2754,7 @@ where
     {
         paragraph_safe = false;
         state.quote_run_active = false;
-        if parser.current().token == Token::LineBreak
-            && parser
-                .look_ahead(0)
-                .is_some_and(|token| token.token == Token::Quote)
-        {
-            let _ = parser.step();
-        }
+        skip_break_before_quote(parser);
     }
     let mut row = NativeQuoteRow {
         elements,
@@ -8618,5 +8622,45 @@ mod targeted_blockquote_batch5_tests {
         let mut none_split = None;
         merge_tail_paragraph_split(&mut none_split, None, 1, true);
         assert!(none_split.is_none());
+    }
+
+    #[test]
+    fn blockquote_batch23_skip_break_before_quote_direct() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let src = "\n> x";
+        let base = crate::tokenize(src);
+        let custom = base.with_tokens(vec![
+            ExtractedToken {
+                token: Token::LineBreak,
+                slice: &src[0..1],
+                span: 0..1,
+            },
+            ExtractedToken {
+                token: Token::Quote,
+                slice: &src[1..2],
+                span: 1..2,
+            },
+            ExtractedToken {
+                token: Token::Whitespace,
+                slice: &src[2..3],
+                span: 2..3,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: &src[3..4],
+                span: 3..4,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 4..4,
+            },
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        skip_break_before_quote(&mut parser);
+        assert_eq!(parser.current().token, Token::Quote);
+        skip_break_before_quote(&mut parser);
+        assert_eq!(parser.current().token, Token::Quote);
     }
 }

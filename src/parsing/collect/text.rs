@@ -313,13 +313,13 @@ where
             let current = parser.current();
             if current.token == Token::RightBracket && current.span.start == bracket_start
             {
-                let text = match output {
-                    Some(mut output) => {
-                        output.push_str(&source[copied_until..segment_end]);
-                        Cow::Owned(output)
-                    }
-                    None => Cow::Borrowed(&source[start..segment_end]),
-                };
+                let text = finish_resolved_text(
+                    output,
+                    source,
+                    start,
+                    copied_until,
+                    segment_end,
+                );
 
                 parser.step()?;
                 return Ok(ResolvedText {
@@ -340,15 +340,7 @@ where
         if !quoted && parser.evaluate_any(closes) {
             let last = parser.current();
             let end = last.span.start;
-            let text = match output {
-                Some(mut output) => {
-                    if end >= copied_until {
-                        output.push_str(&source[copied_until..end]);
-                    }
-                    Cow::Owned(output)
-                }
-                None => Cow::Borrowed(&source[start..end]),
-            };
+            let text = finish_resolved_text(output, source, start, copied_until, end);
 
             if last.token != Token::InputEnd {
                 parser.step()?;
@@ -381,15 +373,7 @@ where
         {
             let last = parser.current();
             let end = last.span.start;
-            let text = match output {
-                Some(mut output) => {
-                    if end >= copied_until {
-                        output.push_str(&source[copied_until..end]);
-                    }
-                    Cow::Owned(output)
-                }
-                None => Cow::Borrowed(&source[start..end]),
-            };
+            let text = finish_resolved_text(output, source, start, copied_until, end);
 
             parser.note_fused_name_residual(last.span.end);
             parser.step()?;
@@ -519,6 +503,24 @@ where
             in_quote = !in_quote;
         }
         parser.step()?;
+    }
+}
+
+fn finish_resolved_text<'t>(
+    output: Option<String>,
+    source: &'t str,
+    start: usize,
+    copied_until: usize,
+    end: usize,
+) -> Cow<'t, str> {
+    match output {
+        Some(mut output) => {
+            if end >= copied_until {
+                output.push_str(&source[copied_until..end]);
+            }
+            Cow::Owned(output)
+        }
+        None => Cow::Borrowed(&source[start..end]),
     }
 }
 
@@ -772,5 +774,18 @@ mod targeted_tests {
         )
         .expect("fused close");
         assert_eq!(text, "alphabeta");
+    }
+
+    #[test]
+    fn finish_resolved_text_handles_borrowed_and_owned_outputs() {
+        assert_eq!(finish_resolved_text(None, "abcdef", 1, 0, 4), "bcd");
+        assert_eq!(
+            finish_resolved_text(Some("x".to_owned()), "abcdef", 0, 2, 5),
+            "xcde"
+        );
+        assert_eq!(
+            finish_resolved_text(Some("x".to_owned()), "abcdef", 0, 5, 2),
+            "x"
+        );
     }
 }

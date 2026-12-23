@@ -253,6 +253,35 @@ pub(super) fn parse_wikidot_unscored_anchor_native_list_scored_split<'r, 't>(
     ok!(false; Elements::Multiple(out), errors)
 }
 
+fn trim_trailing_anchor_spaces(elements: &mut Vec<Element<'_>>) -> bool {
+    let Some(Element::Text(last)) = elements.last_mut() else {
+        return false;
+    };
+    let trimmed = last.trim_end_matches(' ');
+    if trimmed.len() == last.len() {
+        return false;
+    }
+    if trimmed.is_empty() {
+        elements.pop();
+    } else {
+        let len = trimmed.len();
+        last.to_mut().truncate(len);
+    }
+    true
+}
+
+fn trim_leading_anchor_space(part: &mut Vec<Element<'_>>) {
+    let Some(Element::Text(first)) = part.first_mut() else {
+        return;
+    };
+    let trimmed = first.trim_start_matches([' ', '\t']);
+    if trimmed.is_empty() {
+        part.remove(0);
+    } else if trimmed.len() != first.len() {
+        *first = Cow::Owned(trimmed.to_owned());
+    }
+}
+
 pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
     parser: &mut Parser<'r, 't>,
     outer_attributes: AttributeMap<'t>,
@@ -371,17 +400,8 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
             } else if matches!(seg_elements.last(), Some(Element::LineBreak)) {
                 seg_hoisted = true;
             }
-            if !seg_hoisted && let Some(Element::Text(last)) = seg_elements.last_mut() {
-                let trimmed = last.trim_end_matches(' ');
-                if trimmed.len() != last.len() {
-                    seg_hoisted = true;
-                    if trimmed.is_empty() {
-                        seg_elements.pop();
-                    } else {
-                        let len = trimmed.len();
-                        last.to_mut().truncate(len);
-                    }
-                }
+            if !seg_hoisted && trim_trailing_anchor_spaces(&mut seg_elements) {
+                seg_hoisted = true;
             }
         } else if matches!(seg_elements.last(), Some(Element::LineBreak)) {
             seg_elements.pop();
@@ -428,14 +448,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
         }
         let _ = parser.get_end_block()?;
         if trim_next_leading_space {
-            if let Some(Element::Text(first)) = part.first_mut() {
-                let trimmed = first.trim_start_matches([' ', '\t']);
-                if trimmed.is_empty() {
-                    part.remove(0);
-                } else if trimmed.len() != first.len() {
-                    *first = Cow::Owned(trimmed.to_owned());
-                }
-            }
+            trim_leading_anchor_space(&mut part);
             trim_next_leading_space = false;
         }
         let is_last = ci + 1 == openers.len();
@@ -1930,19 +1943,7 @@ pub(super) fn parse_wikidot_scored_anchor_sibling_native_list_split<'r, 't>(
     };
 
     let mut outer_elems = consume_until(parser, spec.first_inner_open)?;
-    let mut hoisted_space = false;
-    if let Some(Element::Text(last)) = outer_elems.last_mut() {
-        let trimmed = last.trim_end_matches(' ');
-        if trimmed.len() != last.len() {
-            hoisted_space = true;
-            if trimmed.is_empty() {
-                outer_elems.pop();
-            } else {
-                let len = trimmed.len();
-                last.to_mut().truncate(len);
-            }
-        }
-    }
+    let hoisted_space = trim_trailing_anchor_spaces(&mut outer_elems);
     para_elems.push(Element::Anchor {
         elements: outer_elems,
         attributes: outer_attributes,
@@ -4095,5 +4096,38 @@ mod targeted_scored_split_tests {
             &closers,
             false,
         );
+    }
+
+    #[test]
+    fn anchor_space_trim_helpers_cover_all_branches() {
+        let mut elems = vec![Element::LineBreak];
+        assert!(!trim_trailing_anchor_spaces(&mut elems));
+
+        let mut elems = vec![Element::Text(Cow::Borrowed("a"))];
+        assert!(!trim_trailing_anchor_spaces(&mut elems));
+
+        let mut elems = vec![Element::Text(Cow::Borrowed("   "))];
+        assert!(trim_trailing_anchor_spaces(&mut elems));
+        assert!(elems.is_empty());
+
+        let mut elems = vec![Element::Text(Cow::Borrowed("a  "))];
+        assert!(trim_trailing_anchor_spaces(&mut elems));
+        assert_eq!(elems, vec![Element::Text(Cow::Borrowed("a"))]);
+
+        let mut part = vec![Element::LineBreak];
+        trim_leading_anchor_space(&mut part);
+        assert_eq!(part, vec![Element::LineBreak]);
+
+        let mut part = vec![Element::Text(Cow::Borrowed("c"))];
+        trim_leading_anchor_space(&mut part);
+        assert_eq!(part, vec![Element::Text(Cow::Borrowed("c"))]);
+
+        let mut part = vec![Element::Text(Cow::Borrowed(" \t"))];
+        trim_leading_anchor_space(&mut part);
+        assert!(part.is_empty());
+
+        let mut part = vec![Element::Text(Cow::Borrowed(" \tc"))];
+        trim_leading_anchor_space(&mut part);
+        assert_eq!(part, vec![Element::Text(Cow::Borrowed("c"))]);
     }
 }

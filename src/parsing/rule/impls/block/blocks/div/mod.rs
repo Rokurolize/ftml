@@ -3717,17 +3717,7 @@ where
         }
         errors.extend(consumed.errors);
         let mut output = vec![element];
-        match consumed.item {
-            Elements::Single(el) => {
-                flatten_wikidot_scored_div_breached_list(el, &mut output);
-            }
-            Elements::Multiple(els) => {
-                for el in els {
-                    flatten_wikidot_scored_div_breached_list(el, &mut output);
-                }
-            }
-            Elements::None => {}
-        }
+        flatten_wikidot_scored_div_items(consumed.item, &mut output);
         ok!(false; output, errors)
     } else {
         ok!(element, errors)
@@ -3762,6 +3752,21 @@ where
         }
     }
     result
+}
+
+fn flatten_wikidot_scored_div_items<'t>(
+    item: Elements<'t>,
+    output: &mut Vec<Element<'t>>,
+) {
+    match item {
+        Elements::Single(el) => flatten_wikidot_scored_div_breached_list(el, output),
+        Elements::Multiple(els) => {
+            for el in els {
+                flatten_wikidot_scored_div_breached_list(el, output);
+            }
+        }
+        Elements::None => {}
+    }
 }
 
 fn try_parse_self_contained_wikidot_scored_flat_div<'r, 't>(
@@ -5788,5 +5793,21 @@ mod targeted_div_tests {
                     && items.last() == Some(&text!("\u{5b}\u{5b}/div]]"))
                     && items.contains(&text!("trimmed"))
         ));
+    }
+
+    #[test]
+    fn flatten_wikidot_scored_div_items_handles_all_variants() {
+        let mut output = Vec::new();
+        flatten_wikidot_scored_div_items(Elements::None, &mut output);
+        assert!(output.is_empty());
+
+        flatten_wikidot_scored_div_items(Elements::Single(text!("one")), &mut output);
+        assert_eq!(output, vec![text!("one")]);
+
+        flatten_wikidot_scored_div_items(
+            Elements::Multiple(vec![text!("two"), text!("three")]),
+            &mut output,
+        );
+        assert_eq!(output, vec![text!("one"), text!("two"), text!("three")]);
     }
 }

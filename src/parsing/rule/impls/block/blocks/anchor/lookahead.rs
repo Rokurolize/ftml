@@ -1364,7 +1364,6 @@ pub(super) fn wikidot_simulate_anchor_opener(
         Free,
         Claimed(usize),
         LiteralWithUrls,
-        LiteralPlain,
     }
     let mut state = vec![TagState::Free; tags.len()];
     let mut close_end_for = vec![0usize; tags.len()];
@@ -1489,7 +1488,7 @@ pub(super) fn wikidot_simulate_anchor_opener(
                 } else if has_unclosed {
                     state[in_k] = TagState::LiteralWithUrls;
                 } else {
-                    state[in_k] = TagState::LiteralPlain;
+                    unreachable!("idx >= close_count implies close_count < num_inner");
                 }
             }
             changed = true;
@@ -1511,7 +1510,7 @@ pub(super) fn wikidot_simulate_anchor_opener(
                 inner_scored_before_distant_blank_close[target_idx],
         }),
         TagState::LiteralWithUrls => Some(WikidotAnchorOpenerSim::LiteralWithUrls),
-        TagState::Free | TagState::LiteralPlain => None,
+        TagState::Free => None,
     }
 }
 
@@ -2304,5 +2303,28 @@ mod targeted_lookahead_tests {
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(!wikidot_next_line_starts_native_list(&parser));
         let _ = parser.step();
+    }
+
+    #[test]
+    fn wikidot_skip_scored_anchor_blank_leading_ws_breaks_on_unclosed_comment() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "a\n\n[[a_]][!--";
+        let tokenization = crate::tokenize(source).with_tokens(vec![
+            crate::parsing::ExtractedToken {
+                token: Token::LeftComment,
+                slice: "[!--",
+                span: 9..13,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 13..13,
+            },
+        ]);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let before = parser.current().span.start;
+        wikidot_skip_scored_anchor_blank_leading_ws(&mut parser, 3);
+        assert_eq!(parser.current().span.start, before);
     }
 }

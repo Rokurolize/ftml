@@ -1332,5 +1332,8 @@ mod targeted_arguments_tests {
             attributes.get().get("title").map(Cow::as_ref),
             Some("value")
         );
+        assert!(!arguments.has_spaced_equals());
+        arguments.mark_spaced_equals();
+        assert!(arguments.has_spaced_equals());
     }
 }

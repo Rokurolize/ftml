@@ -7739,6 +7739,23 @@ mod tests {
             );
         });
 
+        let nl_source = "\nx";
+        let nl_tokens = vec![
+            ExtractedToken {
+                token: Token::Other,
+                slice: nl_source,
+                span: 0..2,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 2..2,
+            },
+        ];
+        with_scanner_tokens(nl_source, nl_tokens, &info, |scanner| {
+            assert_eq!(scanner.footnote_zone_end_from(0), usize::MAX);
+        });
+
         let empty_cell_source = "[[table]][[row]][[/row]][[/table]]";
         with_scanner(empty_cell_source, &info, |scanner| {
             let head = scanner.read_head(1, false).expect("table head should read");

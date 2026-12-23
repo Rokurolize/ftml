@@ -881,7 +881,7 @@ where
             crossed_li_tail: parser
                 .wikidot_li_paired_close_between(pair.head_byte, closer_byte),
         },
-        _ => return None,
+        _ => unreachable!("emits_flat only allows Div, Collapsible, Note, and Align"),
     })
 }
 

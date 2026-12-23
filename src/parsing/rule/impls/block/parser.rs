@@ -4339,10 +4339,7 @@ where
                             }
                         };
                     let Some((raw_name, clean)) = recovered else {
-                        if scan.step().is_err() {
-                            break;
-                        }
-                        continue;
+                        break;
                     };
                     let scored_close = raw_name.ends_with('_');
                     let name = raw_name.strip_suffix('_').unwrap_or(&raw_name);

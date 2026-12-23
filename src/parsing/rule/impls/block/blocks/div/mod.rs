@@ -5974,4 +5974,63 @@ mod targeted_div_tests {
         );
         assert!(matches!(result, Ok(None)));
     }
+
+    #[test]
+    fn probe_div_mod_b51() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let fn_src = "x\n[[div x]][[footnote]]\n [[/footnote]]";
+        let fn_base = crate::tokenize(fn_src);
+        let mut fn_toks = Vec::new();
+        let merge_start = fn_src.find("[[footnote]]").expect("footnote open");
+        let merge_end = merge_start + "[[footnote]]".len();
+        for tok in fn_base.tokens() {
+            if tok.token != Token::InputEnd && tok.span.start == merge_start {
+                fn_toks.push(ExtractedToken {
+                    token: Token::Whitespace,
+                    slice: &fn_src[merge_start..merge_end],
+                    span: merge_start..merge_end,
+                });
+            } else if tok.token != Token::InputEnd
+                && tok.span.start > merge_start
+                && tok.span.end <= merge_end
+            {
+                continue;
+            } else {
+                fn_toks.push(tok.clone());
+            }
+        }
+        let fn_custom = fn_base.with_tokens(fn_toks);
+        let mut p_fn = Parser::new(&fn_custom, &info, &settings);
+        while p_fn.current().span.start < 2 && p_fn.current().token != Token::InputEnd {
+            p_fn.step().expect("advance to div");
+        }
+        let _ = p_fn.get_block_name(false);
+        assert!(parse_fn(&mut p_fn, "div", 2, false, false, true).is_err());
+
+        let at4_src = "[[span]]\n[[div]]\n@@@@\n[[/div]]\n[[/span]]";
+        let at4_base = crate::tokenize(at4_src);
+        let mut at4_toks = at4_base.tokens().to_vec();
+        for tok in &mut at4_toks {
+            if tok.slice == "div" && tok.span.start == 25 {
+                tok.slice = "span";
+            }
+        }
+        let at4_custom = at4_base.with_tokens(at4_toks);
+        let (tree, _) =
+            crate::parsing::parse_for_test(&at4_custom, &info, &settings).into();
+        assert!(!tree.elements.is_empty());
+
+        for src in [
+            "[[div x]]\n[[span_]]\n[[/div]]\n[[div]]\ny\n[[/span]]\n",
+            "[[div x]]\n[[span_]]\n[[/div]]\n[[div]]\ny\n[[/span]]",
+            "[[div x]]\n[[a_]]\n[[/div]]\n[[div]]\ny\n[[/a]]",
+        ] {
+            let toks = crate::tokenize(src);
+            let (tree, _) =
+                crate::parsing::parse_for_test(&toks, &info, &settings).into();
+            assert!(!tree.elements.is_empty(), "{src}");
+        }
+    }
 }

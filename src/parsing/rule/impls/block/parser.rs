@@ -4531,14 +4531,14 @@ where
                                     }
                                 }
                                 pairs.insert(close_pos, (kind, true));
-                                if tail_breach.is_none() {
+                                tail_breach = tail_breach.or_else(|| {
                                     tail_pending_li =
                                         sat.iter().any(|kind| *kind == CrossFrame::Li);
                                     tail_pending_list =
                                         sat.iter().any(|kind| *kind == CrossFrame::List);
-                                    tail_breach = (tail_pending_li || tail_pending_list)
-                                        .then_some(close_pos);
-                                }
+                                    (tail_pending_li || tail_pending_list)
+                                        .then_some(close_pos)
+                                });
                             }
                         }
                         if clean {

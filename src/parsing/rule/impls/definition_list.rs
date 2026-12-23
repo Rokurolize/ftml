@@ -425,21 +425,23 @@ where
             if value_elements
                 .iter()
                 .any(|element| matches!(element, Element::Table(_)))
-            {
-                let mut trial = block_parser.clone();
-                if let Some(tail) = take_same_line_definition(&mut trial, errors)? {
-                    errors.extend(block_errors);
-                    parser.update(&trial);
-                    parser.set_in_wikidot_definition_list_line(false);
-                    return Ok(Some(WikidotDefinitionBlock::Items(vec![
-                        DefinitionListItem {
-                            key_string: std::borrow::Cow::Borrowed(""),
-                            key_elements: Vec::new(),
-                            value_elements,
-                        },
-                        tail,
-                    ])));
+                && let Some((trial, tail)) = {
+                    let mut trial = block_parser.clone();
+                    take_same_line_definition(&mut trial, errors)?
+                        .map(|tail| (trial, tail))
                 }
+            {
+                errors.extend(block_errors);
+                parser.update(&trial);
+                parser.set_in_wikidot_definition_list_line(false);
+                return Ok(Some(WikidotDefinitionBlock::Items(vec![
+                    DefinitionListItem {
+                        key_string: std::borrow::Cow::Borrowed(""),
+                        key_elements: Vec::new(),
+                        value_elements,
+                    },
+                    tail,
+                ])));
             }
         }
 

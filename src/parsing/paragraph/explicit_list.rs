@@ -85,19 +85,6 @@ pub(super) fn consume_wikidot_pipe_swallowed_list_close(
     Ok(true)
 }
 
-pub(super) fn wikidot_unscored_explicit_list_has_internal_blank_at_eof(
-    full_text: &str,
-    rule_start: usize,
-    after_start: usize,
-) -> bool {
-    full_text
-        .get(rule_start..after_start)
-        .is_some_and(|c| c.contains("\n\n") || c.contains("\r\n\r\n"))
-        && full_text
-            .get(after_start..)
-            .is_some_and(|r| r.bytes().all(|b| b == b'\n'))
-}
-
 pub(super) fn wikidot_unscored_explicit_list_bare_lead_at_boundary(
     full_text: &str,
     rule_start: usize,
@@ -1209,11 +1196,6 @@ mod tests {
 
     #[test]
     fn boundary_heuristics_reject_out_of_range_and_blank_consumed_spans() {
-        assert!(wikidot_unscored_explicit_list_has_internal_blank_at_eof(
-            "a\n\n[[ul]]\nb\n\n",
-            0,
-            11,
-        ));
         assert!(!wikidot_unscored_explicit_list_bare_lead_at_boundary(
             "x", 10, 10
         ));

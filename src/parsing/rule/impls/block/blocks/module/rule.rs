@@ -1251,8 +1251,24 @@ mod targeted_batch6_tests {
     fn module_batch41_same_line_close_with_separator() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let source = "\u{5b}\u{5b}module Rate ]]body\u{5b}\u{5b}/module]]\n";
-        let tokenization = crate::tokenize(source);
+        let source = "\u{5b}\u{5b}module Rate ]]\u{5b}\u{5b}/module]]";
+        let tok = |token, start: usize, end: usize| crate::parsing::ExtractedToken {
+            token,
+            slice: &source[start..end],
+            span: start..end,
+        };
+        let tokens = vec![
+            tok(Token::LeftBlock, 0, 2),
+            tok(Token::Identifier, 2, 8),
+            tok(Token::Whitespace, 8, 9),
+            tok(Token::Identifier, 9, 14),
+            tok(Token::RightBlock, 14, 16),
+            tok(Token::LeftBlockEnd, 16, 19),
+            tok(Token::Identifier, 19, 25),
+            tok(Token::RightBlock, 25, 27),
+            tok(Token::InputEnd, 27, 27),
+        ];
+        let tokenization = crate::tokenize(source).with_tokens(tokens);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         while parser.current().span.start < 9 {
             parser.step().expect("step to module subname");

@@ -2974,6 +2974,22 @@ mod targeted_line_owner_batch5_tests {
         let mut errors = Vec::new();
         absorb_post_close_lazy_lines(&mut parser, &mut body, &mut errors);
         assert!(!body.is_empty());
+
+        let source = "abc\n\n";
+        let tok =
+            |token, slice: &'static str, span| ExtractedToken { token, slice, span };
+        let custom = crate::tokenize(source).with_tokens(vec![
+            tok(Token::Identifier, "abc", 0..3),
+            tok(Token::LineBreak, "\n", 3..4),
+            tok(Token::LineBreak, "\n", 4..5),
+            tok(Token::InputEnd, "", 5..5),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let mut body = Vec::new();
+        let mut errors = Vec::new();
+        absorb_post_close_lazy_lines(&mut parser, &mut body, &mut errors);
+        assert!(!body.is_empty());
+        assert_eq!(parser.current().token, Token::InputEnd);
     }
 
     #[test]

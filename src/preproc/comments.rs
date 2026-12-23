@@ -797,9 +797,7 @@ fn push_copied_range(
         if drop.start > cursor {
             push_slice_with_barriers(output, text, cursor..drop.start, barriers);
         }
-        if !replacement.is_empty() {
-            output.push_str(replacement);
-        }
+        output.push_str(replacement);
         cursor = cursor.max(drop.end);
     }
     if cursor < range.end {

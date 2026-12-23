@@ -4195,5 +4195,17 @@ mod targeted_footnote_batch5_tests {
             parser.set_block(&BLOCK_FOOTNOTE);
             let _ = parse_footnote_ref(&mut parser, "footnote", 0, false, false, false);
         }
+        for source in [
+            "\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote_]]",
+            "\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote ]]",
+            "\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote\t]]",
+            "\u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote[!--c--]]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            parser.step().unwrap();
+            parser.set_block(&BLOCK_FOOTNOTE);
+            let _ = parse_footnote_ref(&mut parser, "footnote", 0, false, false, false);
+        }
     }
 }

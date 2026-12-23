@@ -492,7 +492,7 @@ where
         loop {
             match probe.current().token {
                 Token::RightBlock | Token::RightLink => break,
-                Token::InputEnd => return false,
+                Token::InputEnd => unreachable!("pairing_end verified closer"),
                 _ => {
                     if probe.step().is_err() {
                         unreachable!();
@@ -2392,6 +2392,18 @@ mod targeted_iftags_tests {
         ] {
             let tokenization = crate::tokenize(source);
             let (tree, _errors) = crate::parse(&tokenization, &tagged, &settings).into();
+            let _ = tree;
+        }
+        let ftml_settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        for source in [
+            "\u{5b}\u{5b}iftags +x]]\na\n \u{5b}\u{5b}/iftags]]\n\n",
+            "\u{5b}\u{5b}iftags +x]]\na\n \u{5b}\u{5b}/iftags]]",
+            "\u{5b}\u{5b}iftags +x]]\na\n \u{5b}\u{5b}/iftags]]\u{5b}\u{5b}/div]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &tagged, &ftml_settings).into();
             let _ = tree;
         }
     }

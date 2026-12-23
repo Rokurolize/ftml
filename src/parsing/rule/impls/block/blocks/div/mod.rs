@@ -2662,17 +2662,17 @@ fn parse_fn<'r, 't>(
         // the opener's paragraph as part of the head, then renders the
         // remaining body flattened inside the promoted div.
         let closer_byte = pair.closer_byte;
-        if pair.body_start_byte > 0 {
-            while parser.current().token != Token::InputEnd
-                && parser.current().span.start < pair.body_start_byte
-                && parser.current().span.start != closer_byte
-            {
-                if parser.step().is_err() {
-                    unreachable!();
-                }
+        assert!(
+            pair.body_start_byte > 0,
+            "exhibited div pair always records body_start_byte"
+        );
+        while parser.current().token != Token::InputEnd
+            && parser.current().span.start < pair.body_start_byte
+            && parser.current().span.start != closer_byte
+        {
+            if parser.step().is_err() {
+                unreachable!();
             }
-        } else {
-            advance_exhibited_div_head_without_body_start(parser, closer_byte);
         }
         let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);
         arguments.insert_explicit_empty_marker(&mut attributes);
@@ -3753,25 +3753,6 @@ where
         }
     }
     result
-}
-
-fn advance_exhibited_div_head_without_body_start<'r, 't>(
-    parser: &mut Parser<'r, 't>,
-    closer_byte: usize,
-) where
-    'r: 't,
-{
-    while parser.current().token != Token::InputEnd
-        && parser.current().span.start != closer_byte
-    {
-        let paragraph_break = parser.current().token == Token::ParagraphBreak;
-        if parser.step().is_err() {
-            unreachable!("exhibited div head walk before InputEnd");
-        }
-        if paragraph_break {
-            break;
-        }
-    }
 }
 
 fn advance_flat_div_closer_gap<'r, 't>(sub: &mut Parser<'r, 't>, closer_byte: usize)
@@ -5911,24 +5892,6 @@ mod targeted_div_tests {
             )
             .is_none()
         );
-    }
-
-    #[test]
-    fn advance_exhibited_div_head_without_body_start_stops_on_closer_and_blank() {
-        let info = PageInfo::dummy();
-        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-
-        let tokens_closer = crate::tokenize("a b");
-        let mut p_closer = Parser::new(&tokens_closer, &info, &settings);
-        p_closer.step().expect("a");
-        advance_exhibited_div_head_without_body_start(&mut p_closer, 2);
-        assert_eq!(p_closer.current().slice, "b");
-
-        let tokens_blank = crate::tokenize("a\n\nb");
-        let mut p_blank = Parser::new(&tokens_blank, &info, &settings);
-        p_blank.step().expect("a");
-        advance_exhibited_div_head_without_body_start(&mut p_blank, 10);
-        assert_eq!(p_blank.current().slice, "b");
     }
 
     #[test]

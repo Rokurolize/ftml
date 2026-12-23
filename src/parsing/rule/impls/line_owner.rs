@@ -2966,6 +2966,13 @@ mod targeted_line_owner_batch5_tests {
         let mut errors = Vec::new();
         absorb_post_close_lazy_lines(&mut parser, &mut body, &mut errors);
         assert!(body.is_empty());
+
+        let tokenization = crate::tokenize("abc\n");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let mut body = Vec::new();
+        let mut errors = Vec::new();
+        absorb_post_close_lazy_lines(&mut parser, &mut body, &mut errors);
+        assert!(!body.is_empty());
     }
 
     #[test]

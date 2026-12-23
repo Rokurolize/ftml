@@ -533,7 +533,7 @@ fn wikidot_center_backtracked_div_head<'r, 't>(
             value.clone()
         };
         if !attributes.insert(key, std::borrow::Cow::Owned(normalized)) {
-            return None;
+            unreachable!("php_div_get_attrs deduplicates attribute keys");
         }
     }
     if attributes.get().is_empty() {

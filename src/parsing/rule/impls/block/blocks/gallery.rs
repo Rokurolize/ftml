@@ -208,7 +208,7 @@ fn parse_segmented_arg_gallery<'r, 't>(
         }
     };
     if !matches!(last.token, Token::RightBlock | Token::RightBracket) {
-        return None;
+        unreachable!("gallery closes only accepts RightBlock");
     }
     let head_end = last.span.end;
     let source = parser.full_text().inner();

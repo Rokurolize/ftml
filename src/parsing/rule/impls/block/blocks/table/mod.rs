@@ -4670,4 +4670,17 @@ mod coverage_tests {
             ParseErrorKind::RuleFailed
         );
     }
+
+    #[test]
+    fn try_parse_table_with_list_line_close_rejects_multiline_gap() {
+        with_parser_mut(
+            "* [[table]]\n[[row]][[cell]]x[[/cell]][[/row]]\n* [[/table]]",
+            |parser| {
+                parser.step().expect("step past bullet");
+                parser.step().expect("step past space");
+                let _ = parser.get_block_name(false).expect("table head");
+                assert!(try_parse_table_with_list_line_close(parser, false).is_none());
+            },
+        );
+    }
 }

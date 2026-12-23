@@ -1073,13 +1073,10 @@ mod targeted_batch4_tests {
     fn raw_image_head_rejects_enclosing_inline_close() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let source = "foo\n[[/span]]";
+        let source = "foo\n[[/span]]\n]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.enter_wikidot_span_body(false);
-        while parser.current().token != Token::LeftBlockEnd {
-            parser.step().unwrap();
-        }
         assert!(raw_image_head(&mut parser).is_none());
     }
 

@@ -43,15 +43,27 @@
   ],
   "src/parsing/body_end.rs": [
     [
-      723,
+      717,
       "wikidot_row_absorb_stray_break_run",
-      "e9a6a3f925981bcd",
+      "c1c8767f9bbc1273",
+      "at_wikidot_row_absorb_div_close already verified RightBlock."
+    ],
+    [
+      721,
+      "wikidot_row_absorb_stray_break_run",
+      "24d2109f44a351ec",
       "probe.step() is in a match arm where Token::InputEnd returns None."
     ],
     [
-      778,
+      772,
       "wikidot_row_absorb_break_before_closer_line",
-      "bb71709775e22e6e",
+      "428e46dd6cdad748",
+      "at_wikidot_row_absorb_div_close already verified RightBlock."
+    ],
+    [
+      776,
+      "wikidot_row_absorb_break_before_closer_line",
+      "e072afabb020680f",
       "probe.step() is in a match arm where Token::InputEnd returns false."
     ]
   ],
@@ -1513,6 +1525,14 @@
       "The button error predicate tests the children of the same matched container."
     ]
   ],
+  "src/parsing/rule/impls/block/blocks/collapsible.rs": [
+    [
+      726,
+      "parse_fn",
+      "27258f546395f4d5",
+      "Loop condition excludes Token::InputEnd, so probe.step() cannot fail."
+    ]
+  ],
   "src/parsing/rule/impls/block/blocks/div/empty_inline.rs": [
     [
       133,
@@ -1687,6 +1707,12 @@
       "Inside while scan.current().token != Token::InputEnd, so step() cannot fail."
     ],
     [
+      2642,
+      "parse_fn",
+      "d6fdb9b94d23aa8d",
+      "Loop condition excludes Token::InputEnd, so probe.step() cannot fail."
+    ],
+    [
       2658,
       "parse_fn",
       "96fa07363c5c87f5",
@@ -1829,6 +1855,12 @@
       "parse_segmented_arg_gallery",
       "684bfe957cffd42b",
       "Lines 154-160 ran the same loop from a fresh parser.clone() and returned None on InputEnd or step error."
+    ],
+    [
+      211,
+      "parse_segmented_arg_gallery",
+      "9fbadda1c83d1da1",
+      "gallery closes only accepts RightBlock."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/iftags.rs": [
@@ -2770,6 +2802,12 @@
     ]
   ],
   "src/parsing/rule/impls/center.rs": [
+    [
+      536,
+      "wikidot_center_backtracked_div_head",
+      "3bcf0e70fa98f5f9",
+      "php_div_get_attrs deduplicates attribute keys."
+    ],
     [
       800,
       "try_consume_fn",

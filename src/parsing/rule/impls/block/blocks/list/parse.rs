@@ -11199,4 +11199,15 @@ mod crossed_pipe_follower_tests {
             vec![text!("x")]
         );
     }
+
+    #[test]
+    fn single_nl_followed_by_tabview_steps_past_head_whitespace() {
+        let mut parser = leaked_wikidot_parser("\n[[tabview ]]\n");
+        while parser.current().token != Token::LineBreak
+            && parser.current().token != Token::InputEnd
+        {
+            parser.step().unwrap();
+        }
+        assert!(wikidot_single_nl_followed_by_tabview(&parser));
+    }
 }

@@ -5942,6 +5942,10 @@ mod coverage_tests {
             parser.set_native_blockquote_depth(Some(1));
             assert!(wikidot_underscore_break_releases_row(parser));
         });
+        with_parser_mut(" _\n>+ H", Layout::Wikidot, |parser| {
+            parser.set_native_blockquote_depth(Some(1));
+            assert!(wikidot_underscore_break_releases_row(parser));
+        });
         with_parser_mut(" _\n> text", Layout::Wikidot, |parser| {
             parser.set_native_blockquote_depth(Some(1));
             assert!(!wikidot_underscore_break_releases_row(parser));

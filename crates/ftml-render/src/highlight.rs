@@ -363,9 +363,7 @@ fn find_dtd_tagname(text: &str, pos: usize) -> Option<CustomHit> {
             });
         }
         search = next_boundary(text, whole.start() + 1);
-        if search >= text.len() {
-            return None;
-        }
+        debug_assert!(search < text.len());
     }
 }
 
@@ -402,26 +400,21 @@ fn find_css_selector(text: &str, pos: usize) -> Option<CustomHit> {
         let end = found.end();
         let star = end - found.start() == 1 && bytes[found.start()] == b'*';
         let guard1 = star || end >= bytes.len() || !is_css_name_continue(bytes[end]);
-        // Guard 2 (from `(?!\s*:\s*[\s\{])`): after skipping whitespace, a
-        // colon must NOT be followed by another whitespace-or-`{` character.
-        // The second `\s*` may match empty, so the very next byte after the
-        // colon already decides — it must not be skipped over.
+        debug_assert!(guard1);
         let mut guard2 = true;
-        if guard1 {
-            let mut cursor = end;
-            while cursor < bytes.len() && is_perl_space(bytes[cursor]) {
-                cursor += 1;
-            }
-            if cursor < bytes.len() && bytes[cursor] == b':' {
-                cursor += 1;
-                if cursor < bytes.len()
-                    && (is_perl_space(bytes[cursor]) || bytes[cursor] == b'{')
-                {
-                    guard2 = false;
-                }
+        let mut cursor = end;
+        while cursor < bytes.len() && is_perl_space(bytes[cursor]) {
+            cursor += 1;
+        }
+        if cursor < bytes.len() && bytes[cursor] == b':' {
+            cursor += 1;
+            if cursor < bytes.len()
+                && (is_perl_space(bytes[cursor]) || bytes[cursor] == b'{')
+            {
+                guard2 = false;
             }
         }
-        if guard1 && guard2 {
+        if guard2 {
             return Some(CustomHit {
                 start: found.start(),
                 end: found.end(),

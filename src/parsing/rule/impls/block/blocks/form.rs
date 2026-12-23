@@ -222,18 +222,7 @@ fn parse_fn<'r, 't>(
                 }
             }
         } else {
-            let mut rewritten = String::with_capacity(block.len());
-            let mut cursor = 0usize;
-            for range in embedded_codes {
-                if range.start > cursor {
-                    rewritten.push_str(&block[cursor..range.start]);
-                }
-                rewritten.push_str("\n\n");
-                cursor = range.end;
-            }
-            if cursor < block.len() {
-                rewritten.push_str(&block[cursor..]);
-            }
+            let rewritten = rewrite_form_embedded_codes(block, &embedded_codes);
             for (index, line) in rewritten.split('\n').enumerate() {
                 let line = line.strip_suffix('\r').unwrap_or(line);
                 if index > 0 {
@@ -288,6 +277,25 @@ fn parse_fn<'r, 't>(
 
     parser.update(&owner);
     success_elements(Elements::Multiple(elements))
+}
+
+fn rewrite_form_embedded_codes(
+    block: &str,
+    embedded_codes: &[std::ops::Range<usize>],
+) -> String {
+    let mut rewritten = String::with_capacity(block.len());
+    let mut cursor = 0usize;
+    for range in embedded_codes {
+        if range.start > cursor {
+            rewritten.push_str(&block[cursor..range.start]);
+        }
+        rewritten.push_str("\n\n");
+        cursor = range.end;
+    }
+    if cursor < block.len() {
+        rewritten.push_str(&block[cursor..]);
+    }
+    rewritten
 }
 
 #[cfg(all(test, feature = "html"))]
@@ -567,5 +575,21 @@ mod targeted_batch4_tests {
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
         assert!(!html.is_empty());
         assert!(!errors.is_empty() || html.contains("[[form]]"));
+    }
+
+    #[test]
+    fn rewrite_form_embedded_codes_covers_edge_and_interior_ranges() {
+        assert_eq!(
+            rewrite_form_embedded_codes("abcd", std::slice::from_ref(&(0..4))),
+            "\n\n"
+        );
+        assert_eq!(
+            rewrite_form_embedded_codes("abcd", std::slice::from_ref(&(1..3))),
+            "a\n\nd"
+        );
+        assert_eq!(
+            rewrite_form_embedded_codes("abcd", &[0..2, 2..4]),
+            "\n\n\n\n"
+        );
     }
 }

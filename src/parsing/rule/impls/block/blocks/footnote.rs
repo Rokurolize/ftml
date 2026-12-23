@@ -305,9 +305,7 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
                 if blank_before {
                     if !(body_ends_with_marker && body_ends_with_paragraph) {
                         wikidot_footnote_strip_trailing_marker(&mut elements, marker);
-                        if matches!(elements.last(), Some(Element::LineBreak)) {
-                            elements.pop();
-                        }
+                        pop_trailing_line_break(&mut elements);
                         elements.push(wikidot_footnote_marker_paragraph(marker));
                     }
                 } else if matches!(elements.last(), Some(Element::List { .. })) {
@@ -358,15 +356,11 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
                     );
                     if !(body_ends_with_marker && body_ends_with_paragraph) {
                         wikidot_footnote_strip_trailing_marker(&mut elements, &marker);
-                        if matches!(elements.last(), Some(Element::LineBreak)) {
-                            elements.pop();
-                        }
+                        pop_trailing_line_break(&mut elements);
                         elements.push(wikidot_footnote_marker_paragraph(&marker));
                     }
                 } else if separated || !body_ends_with_marker {
-                    if matches!(elements.as_slice(), [Element::LineBreak]) {
-                        elements.clear();
-                    }
+                    clear_sole_line_break(&mut elements);
                     if !elements.is_empty()
                         && !matches!(elements.last(), Some(Element::LineBreak))
                     {
@@ -393,9 +387,7 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
                 }
             }
             Some(WikidotFootnoteCloserLine::DefinitionTerm(text)) => {
-                if matches!(elements.as_slice(), [Element::LineBreak]) {
-                    elements.clear();
-                }
+                clear_sole_line_break(&mut elements);
                 if elements.is_empty()
                     && !wikidot_joined_definition_term_swallows_footnote(
                         parser.full_text().inner(),
@@ -1595,6 +1587,18 @@ fn wikidot_footnote_literal_text(marker: &str) -> String {
     let mut text = marker.to_owned();
     crate::preproc::typography::substitute_wikidot(&mut text);
     text
+}
+
+fn pop_trailing_line_break(elements: &mut Vec<Element<'_>>) {
+    if matches!(elements.last(), Some(Element::LineBreak)) {
+        elements.pop();
+    }
+}
+
+fn clear_sole_line_break(elements: &mut Vec<Element<'_>>) {
+    if matches!(elements.as_slice(), [Element::LineBreak]) {
+        elements.clear();
+    }
 }
 
 fn wikidot_footnote_strip_trailing_marker(
@@ -4115,5 +4119,21 @@ mod targeted_footnote_batch5_tests {
         ))];
         bare_wikidot_footnote_spent_quote_tail(&mut elements);
         assert_eq!(elements.len(), 1);
+    }
+
+    #[test]
+    fn footnote_line_break_helpers_cover_both_branches() {
+        let mut elems = vec![Element::Text(Cow::Borrowed("a")), Element::LineBreak];
+        pop_trailing_line_break(&mut elems);
+        assert_eq!(elems, vec![Element::Text(Cow::Borrowed("a"))]);
+        pop_trailing_line_break(&mut elems);
+        assert_eq!(elems, vec![Element::Text(Cow::Borrowed("a"))]);
+
+        let mut sole = vec![Element::LineBreak];
+        clear_sole_line_break(&mut sole);
+        assert!(sole.is_empty());
+        let mut multi = vec![Element::Text(Cow::Borrowed("a")), Element::LineBreak];
+        clear_sole_line_break(&mut multi);
+        assert_eq!(multi.len(), 2);
     }
 }

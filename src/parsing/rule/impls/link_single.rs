@@ -143,14 +143,18 @@ where
         return Ok(None);
     };
     parser.update(&attempt);
-    let mut elements = Vec::new();
-    elements.push(text!("["));
-    match success.item {
-        Elements::None => {}
-        Elements::Single(element) => elements.push(element),
-        Elements::Multiple(list) => elements.extend(list),
-    }
+    let elements = elements_into_vec_with_open_bracket(success.item);
     Ok(Some(Elements::Multiple(elements)))
+}
+
+fn elements_into_vec_with_open_bracket<'t>(item: Elements<'t>) -> Vec<Element<'t>> {
+    let mut elements = match item {
+        Elements::Multiple(elements) => elements,
+        Elements::Single(element) => vec![element],
+        Elements::None => Vec::new(),
+    };
+    elements.insert(0, text!("["));
+    elements
 }
 
 pub(super) fn wikidot_single_link_matches<'r, 't>(parser: &mut Parser<'r, 't>) -> bool
@@ -9771,12 +9775,7 @@ where
         return Ok(None);
     }
     let (elements, _, _) = parsed.into();
-    let mut elements = match elements {
-        Elements::Multiple(elements) => elements,
-        Elements::Single(element) => vec![element],
-        Elements::None => Vec::new(),
-    };
-    elements.insert(0, text!("["));
+    let mut elements = elements_into_vec_with_open_bracket(elements);
     if wide_separator {
         elements.insert(1, text!(" "));
     }
@@ -10094,12 +10093,7 @@ fn link_end_block<'r, 't>(
 
     Ok((
         parsed.map(move |elements| {
-            let mut elements = match elements {
-                Elements::Multiple(elements) => elements,
-                Elements::Single(element) => vec![element],
-                Elements::None => Vec::new(),
-            };
-            elements.insert(0, text!("["));
+            let mut elements = elements_into_vec_with_open_bracket(elements);
             if wide_separator {
                 elements.insert(1, text!(" "));
             }
@@ -15533,5 +15527,24 @@ mod targeted_batch5_tests {
                 crate::parse(&tokenization, &page_info, &settings).into();
             let _ = tree;
         }
+    }
+
+    #[test]
+    fn elements_into_vec_with_open_bracket_handles_all_variants() {
+        assert_eq!(
+            elements_into_vec_with_open_bracket(Elements::None),
+            vec![text!("[")]
+        );
+        assert_eq!(
+            elements_into_vec_with_open_bracket(Elements::Single(text!("a"))),
+            vec![text!("["), text!("a")]
+        );
+        assert_eq!(
+            elements_into_vec_with_open_bracket(Elements::Multiple(vec![
+                text!("a"),
+                text!("b"),
+            ])),
+            vec![text!("["), text!("a"), text!("b")]
+        );
     }
 }

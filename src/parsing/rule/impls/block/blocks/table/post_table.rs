@@ -1399,6 +1399,16 @@ pub(super) fn wikidot_skip_blank_line_prefix(s: &str) -> Option<usize> {
     Some(i)
 }
 
+fn advance_probe_to_byte(probe: &mut Parser<'_, '_>, target: usize) -> Option<()> {
+    while probe.current().span.start < target {
+        if probe.current().token == Token::InputEnd {
+            return None;
+        }
+        probe.step().ok()?;
+    }
+    (probe.current().span.start == target).then_some(())
+}
+
 pub(super) fn consume_wikidot_post_table_crossed_explicit_list_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
     is_ol: bool,
@@ -1427,15 +1437,7 @@ where
     let para_start = list_close_end + para_rel;
 
     let mut probe = parser.clone();
-    while probe.current().span.start < tail_start {
-        if probe.current().token == Token::InputEnd {
-            return None;
-        }
-        probe.step().ok()?;
-    }
-    if probe.current().span.start != tail_start {
-        return None;
-    }
+    advance_probe_to_byte(&mut probe, tail_start)?;
 
     let mut elements = Vec::new();
     let mut errors = Vec::new();
@@ -1470,15 +1472,7 @@ where
     if !saw_tail || probe.current().span.start != li_close_start {
         return None;
     }
-    while probe.current().span.start < para_start {
-        if probe.current().token == Token::InputEnd {
-            return None;
-        }
-        probe.step().ok()?;
-    }
-    if probe.current().span.start != para_start {
-        return None;
-    }
+    advance_probe_to_byte(&mut probe, para_start)?;
 
     if is_scored {
         elements.push(Element::Text(Cow::Borrowed(" ")));
@@ -1957,5 +1951,17 @@ mod coverage_tests {
                 );
             },
         );
+    }
+
+    #[test]
+    fn advance_probe_to_byte_covers_exact_misaligned_and_eof() {
+        with_parser_mut("hello world", |parser| {
+            let mut exact = parser.clone();
+            assert_eq!(advance_probe_to_byte(&mut exact, 6), Some(()));
+            let mut misaligned = parser.clone();
+            assert_eq!(advance_probe_to_byte(&mut misaligned, 2), None);
+            let mut past_eof = parser.clone();
+            assert_eq!(advance_probe_to_byte(&mut past_eof, 99), None);
+        });
     }
 }

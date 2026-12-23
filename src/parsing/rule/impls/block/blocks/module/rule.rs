@@ -48,6 +48,32 @@ pub const BLOCK_MODULE: BlockRule = BlockRule {
     parse_fn,
 };
 
+fn consume_module_same_line_close<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    opener_start: usize,
+    name: &str,
+    subname: &str,
+) -> Result<bool, ParseError>
+where
+    'r: 't,
+{
+    let has_separator =
+        parser.wikidot_module_head_has_separator(opener_start, name, subname);
+    if has_separator && parser.consume_wikidot_module_same_line_close(&BLOCK_MODULE)? {
+        return Ok(true);
+    }
+    let _ = parser.take_wikidot_module_empty_body();
+    Err(parser.make_err(ParseErrorKind::RuleFailed))
+}
+
+fn should_emit_empty_nested_module(
+    nested_kind: WikidotNestedModuleKind,
+    probe: &Parser<'_, '_>,
+) -> bool {
+    matches!(nested_kind, WikidotNestedModuleKind::EmptyInnerZeroBytes)
+        && wikidot_has_later_line_start_module_closer(probe)
+}
+
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -205,16 +231,8 @@ fn parse_fn<'r, 't>(
         && body_start == BlockBodyStart::Inline
         && !parser.wikidot_module_head_rest_is_line_end()?
     {
-        let has_separator =
-            parser.wikidot_module_head_has_separator(opener_start, name, subname);
-        if has_separator
-            && parser.consume_wikidot_module_same_line_close(&BLOCK_MODULE)?
-        {
-            same_line_close_consumed = true;
-        } else {
-            let _ = parser.take_wikidot_module_empty_body();
-            return Err(parser.make_err(ParseErrorKind::RuleFailed));
-        }
+        same_line_close_consumed =
+            consume_module_same_line_close(parser, opener_start, name, subname)?;
     }
 
     let module_rule = match resolved_module {
@@ -280,18 +298,17 @@ fn parse_fn<'r, 't>(
                 } else {
                     classify_wikidot_nested_module(&body)
                 };
+                if should_emit_empty_nested_module(nested_kind, &probe) {
+                    return ok!(false; Element::Module(Module::Runtime {
+                        name: cow!(subname),
+                        arguments: arguments.into_raw_vec(),
+                        body: Cow::Borrowed(""),
+                    }));
+                }
                 match nested_kind {
                     WikidotNestedModuleKind::None
-                    | WikidotNestedModuleKind::EmptyInnerWhitespace => {}
-                    WikidotNestedModuleKind::EmptyInnerZeroBytes
-                        if !wikidot_has_later_line_start_module_closer(&probe) => {}
-                    WikidotNestedModuleKind::EmptyInnerZeroBytes => {
-                        return ok!(false; Element::Module(Module::Runtime {
-                            name: cow!(subname),
-                            arguments: arguments.into_raw_vec(),
-                            body: Cow::Borrowed(""),
-                        }));
-                    }
+                    | WikidotNestedModuleKind::EmptyInnerWhitespace
+                    | WikidotNestedModuleKind::EmptyInnerZeroBytes => {}
                     WikidotNestedModuleKind::NonEmptyInner => {
                         let mut extra = Cow::Borrowed("");
                         let mut consumed_extra = false;
@@ -1124,5 +1141,52 @@ mod targeted_batch6_tests {
         parser.set_block(&BLOCK_MODULE);
         let result = parse_fn(&mut parser, "module", 0, false, false, true);
         assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn module_same_line_close_and_empty_nested_helpers_cover_all_branches() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "\u{5b}\u{5b}module Rate ]]body\u{5b}\u{5b}/module]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 16 {
+            parser.step().unwrap();
+        }
+        assert!(matches!(
+            consume_module_same_line_close(&mut parser, 0, "module", "Rate"),
+            Ok(true)
+        ));
+
+        let source = "\u{5b}\u{5b}module Rate]]body";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 15 {
+            parser.step().unwrap();
+        }
+        assert!(
+            consume_module_same_line_close(&mut parser, 0, "module", "Rate").is_err()
+        );
+
+        let source = "\n\u{5b}\u{5b}/module]]";
+        let tokenization = crate::tokenize(source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(should_emit_empty_nested_module(
+            WikidotNestedModuleKind::EmptyInnerZeroBytes,
+            &parser
+        ));
+        assert!(!should_emit_empty_nested_module(
+            WikidotNestedModuleKind::None,
+            &parser
+        ));
+
+        let empty_source = "plain";
+        let tokenization = crate::tokenize(empty_source);
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!should_emit_empty_nested_module(
+            WikidotNestedModuleKind::EmptyInnerZeroBytes,
+            &parser
+        ));
     }
 }

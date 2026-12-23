@@ -796,14 +796,10 @@ fn extract_table_rows<'r, 't>(
                             &mut foster_has_inter_row,
                             None,
                         );
-                        let tail_trimmed = post_tail.trim_matches(['\n', '\r']);
-                        if !tail_trimmed.is_empty()
-                            && let Some(ejected) = post_table_ejected.as_deref_mut()
-                        {
-                            ejected.push(Element::Text(Cow::Owned(format!(
-                                "\n{tail_trimmed}"
-                            ))));
-                        }
+                        push_ejected_closer_tail(
+                            post_tail,
+                            post_table_ejected.as_deref_mut(),
+                        );
                     } else if let Some(gap) = gap_source
                         && let Some((leading_gap, closer_tail)) =
                             split_trailing_text_before_cell_row_closer(gap)
@@ -835,19 +831,15 @@ fn extract_table_rows<'r, 't>(
                                 post_table_ejected.as_deref_mut(),
                             );
                         } else {
-                            if !leading_elements.is_empty() {
-                                foster.append(&mut leading_elements);
-                                foster.push(Element::Text(Cow::Borrowed("\n")));
-                                foster_has_inter_row = true;
-                            }
-                            let tail_trimmed = closer_tail.trim_matches(['\n', '\r']);
-                            if !tail_trimmed.is_empty()
-                                && let Some(ejected) = post_table_ejected.as_deref_mut()
-                            {
-                                ejected.push(Element::Text(Cow::Owned(format!(
-                                    "\n{tail_trimmed}"
-                                ))));
-                            }
+                            foster_leading_elements_with_newline(
+                                &mut leading_elements,
+                                &mut foster,
+                                &mut foster_has_inter_row,
+                            );
+                            push_ejected_closer_tail(
+                                closer_tail,
+                                post_table_ejected.as_deref_mut(),
+                            );
                         }
                     } else if !straddle_tail.is_empty()
                         && is_trailing_invalid_row_tail(&straddle_tail)
@@ -3756,6 +3748,30 @@ fn make_break_only_paragraph<'t>() -> Element<'t> {
     ))
 }
 
+fn push_ejected_closer_tail<'t>(
+    tail: &str,
+    post_table_ejected: Option<&mut Vec<Element<'t>>>,
+) {
+    let tail_trimmed = tail.trim_matches(['\n', '\r']);
+    if !tail_trimmed.is_empty()
+        && let Some(ejected) = post_table_ejected
+    {
+        ejected.push(Element::Text(Cow::Owned(format!("\n{tail_trimmed}"))));
+    }
+}
+
+fn foster_leading_elements_with_newline<'t>(
+    leading_elements: &mut Vec<Element<'t>>,
+    foster: &mut Vec<Element<'t>>,
+    foster_has_inter_row: &mut bool,
+) {
+    if !leading_elements.is_empty() {
+        foster.append(leading_elements);
+        foster.push(Element::Text(Cow::Borrowed("\n")));
+        *foster_has_inter_row = true;
+    }
+}
+
 fn foster_flat_table_residuals<'t>(residuals: Vec<Cow<'t, str>>) -> Element<'t> {
     let count = residuals.len();
     let mut fostered = Vec::with_capacity(count * 2);
@@ -4530,6 +4546,46 @@ mod coverage_tests {
         assert_eq!(
             unwrap_synthetic_single_cell_table(vec![valid]),
             Some(vec![Element::Text(Cow::Borrowed("ok"))])
+        );
+    }
+
+    #[test]
+    fn push_ejected_closer_tail_and_foster_leading_cover_all_branches() {
+        let mut ejected = Vec::new();
+        push_ejected_closer_tail("\n\r", Some(&mut ejected));
+        assert!(ejected.is_empty());
+        push_ejected_closer_tail("tail", None);
+        push_ejected_closer_tail("\ntail\r", Some(&mut ejected));
+        assert_eq!(
+            ejected,
+            vec![Element::Text(Cow::Owned("\ntail".to_owned()))]
+        );
+
+        let mut leading = Vec::new();
+        let mut foster = Vec::new();
+        let mut has_inter_row = false;
+        foster_leading_elements_with_newline(
+            &mut leading,
+            &mut foster,
+            &mut has_inter_row,
+        );
+        assert!(!has_inter_row);
+        assert!(foster.is_empty());
+
+        leading.push(Element::Text(Cow::Borrowed("lead")));
+        foster_leading_elements_with_newline(
+            &mut leading,
+            &mut foster,
+            &mut has_inter_row,
+        );
+        assert!(has_inter_row);
+        assert!(leading.is_empty());
+        assert_eq!(
+            foster,
+            vec![
+                Element::Text(Cow::Borrowed("lead")),
+                Element::Text(Cow::Borrowed("\n")),
+            ]
         );
     }
 }

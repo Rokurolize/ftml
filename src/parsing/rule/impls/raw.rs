@@ -288,17 +288,35 @@ where
     {
         parser.step_n(3)?;
         let raw_result = finish_double_at_raw(parser, Element::Raw(Cow::Borrowed("@")))?;
-        match wikidot_fold_crossed_break_at_residue(raw_result.item) {
-            Elements::None => {
-                unreachable!("finish_double_at_raw never returns Elements::None")
-            }
-            Elements::Single(el) => elements.push(el),
-            Elements::Multiple(els) => elements.extend(els),
-        }
+        append_folded_double_at_raw(elements, raw_result.item);
         return Ok(());
     }
     elements.push(Element::Text(Cow::Owned("@".repeat(trailing_at))));
     Ok(())
+}
+
+fn append_folded_double_at_raw<'t>(elements: &mut Vec<Element<'t>>, item: Elements<'t>) {
+    match wikidot_fold_crossed_break_at_residue(item) {
+        Elements::None => {
+            unreachable!("finish_double_at_raw never returns Elements::None")
+        }
+        Elements::Single(el) => elements.push(el),
+        Elements::Multiple(els) => elements.extend(els),
+    }
+}
+
+fn maybe_fold_crossed_break_at_residue<'r, 't>(
+    result: ParseResult<'r, 't, Elements<'t>>,
+    crossed_break: bool,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    if crossed_break {
+        result.map(|mut success| {
+            success.item = wikidot_fold_crossed_break_at_residue(success.item);
+            success
+        })
+    } else {
+        result
+    }
 }
 
 fn finish_wikidot_discarded_double_at_close<'r, 't>(
@@ -1028,14 +1046,7 @@ fn try_consume_fn<'r, 't>(
 
             let element = Element::Raw(Cow::Owned(content));
             let result = finish_double_at_raw(parser, element);
-            return if crossed_break {
-                result.map(|mut success| {
-                    success.item = wikidot_fold_crossed_break_at_residue(success.item);
-                    success
-                })
-            } else {
-                result
-            };
+            return maybe_fold_crossed_break_at_residue(result, crossed_break);
         }
 
         if parser.settings().layout.legacy()
@@ -2993,5 +3004,41 @@ mod targeted_batch4_tests {
         let mut elements = Vec::new();
         push_wikidot_angle_trailing_at(&mut parser, &mut elements, 0, 1).unwrap();
         assert_eq!(elements, vec![raw!("@"), text!(" ")]);
+    }
+
+    #[test]
+    fn double_at_raw_helpers_cover_single_and_crossed_break_paths() {
+        let mut elements = Vec::new();
+        append_folded_double_at_raw(&mut elements, Elements::Single(raw!("x")));
+        append_folded_double_at_raw(
+            &mut elements,
+            Elements::Multiple(vec![raw!("y"), text!("z")]),
+        );
+        assert_eq!(
+            elements,
+            vec![raw!("x"), text!(" "), raw!("y"), text!(" "), text!("z")]
+        );
+
+        let folded = maybe_fold_crossed_break_at_residue(
+            Ok(crate::parsing::ParseSuccess::new(
+                Elements::Single(raw!("a")),
+                Vec::new(),
+                true,
+            )),
+            true,
+        )
+        .unwrap();
+        assert_eq!(folded.item, Elements::Multiple(vec![raw!("a"), text!(" ")]));
+
+        let plain = maybe_fold_crossed_break_at_residue(
+            Ok(crate::parsing::ParseSuccess::new(
+                Elements::Single(raw!("b")),
+                Vec::new(),
+                true,
+            )),
+            false,
+        )
+        .unwrap();
+        assert_eq!(plain.item, Elements::Single(raw!("b")));
     }
 }

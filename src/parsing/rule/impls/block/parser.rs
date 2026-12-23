@@ -6098,13 +6098,11 @@ where
                 }
                 Err(_error)
                     if self.discarding_hidden_body()
-                        && self.wikidot_iftags_body_end().is_some_and(|designated| {
-                            self.at_designated_iftags_end(designated)
-                                && offset_inside_comment(
-                                    self.full_text().inner(),
-                                    designated,
-                                )
-                        }) => {}
+                        && hidden_body_iftags_end_in_comment(
+                            self.full_text().inner(),
+                            self.wikidot_iftags_body_end(),
+                            |designated| self.at_designated_iftags_end(designated),
+                        ) => {}
                 Err(_error)
                     if self.discarding_hidden_body()
                         && self.at_hidden_body_boundary() => {}
@@ -7051,9 +7049,9 @@ where
                         let (pairing, _) = past_head.wikidot_iftags_pairing_end();
                         if let Some(designated) = pairing {
                             removals.push((head_start, head_end));
-                            if designated < body_end {
+                            let end_span_end = if designated < body_end {
                                 let mut end_probe = past_head.clone();
-                                let mut end_span_end = None;
+                                let mut found = None;
                                 while end_probe.current().span.start < designated {
                                     if end_probe.step().is_err() {
                                         unreachable!();
@@ -7062,20 +7060,22 @@ where
                                 if end_probe.current().span.start == designated {
                                     let mut close = end_probe.clone();
                                     if close.get_end_block().is_ok() {
-                                        end_span_end = Some(close.current().span.start);
+                                        found = Some(close.current().span.start);
                                     }
                                 }
-                                if let Some(end_span_end) = end_span_end {
-                                    removals.push((designated, end_span_end));
-                                    gated.push((head_start, end_span_end));
-                                } else {
-                                    gated.push((head_start, designated));
-                                }
-                            } else if designated > body_end {
-                                self.push_pending_iftags_end_swallow(designated);
-                                gated.push((head_start, designated));
+                                found
                             } else {
-                                gated.push((head_start, designated));
+                                None
+                            };
+                            if record_math_iftags_gate(
+                                head_start,
+                                designated,
+                                body_end,
+                                end_span_end,
+                                &mut removals,
+                                &mut gated,
+                            ) {
+                                self.push_pending_iftags_end_swallow(designated);
                             }
                         }
                     }
@@ -9163,13 +9163,11 @@ where
                 }
                 Err(_error)
                     if self.discarding_hidden_body()
-                        && self.wikidot_iftags_body_end().is_some_and(|designated| {
-                            self.at_designated_iftags_end(designated)
-                                && offset_inside_comment(
-                                    self.full_text().inner(),
-                                    designated,
-                                )
-                        }) => {}
+                        && hidden_body_iftags_end_in_comment(
+                            self.full_text().inner(),
+                            self.wikidot_iftags_body_end(),
+                            |designated| self.at_designated_iftags_end(designated),
+                        ) => {}
                 Err(_error)
                     if self.discarding_hidden_body()
                         && self.at_hidden_body_boundary() => {}
@@ -13495,6 +13493,38 @@ fn pop_trailing_line_break(elements: &mut Vec<Element<'_>>) {
         Some(Element::LineBreak | Element::LineBreaks(_))
     ) {
         elements.pop();
+    }
+}
+
+fn hidden_body_iftags_end_in_comment(
+    source: &str,
+    designated: Option<usize>,
+    at_designated: impl FnOnce(usize) -> bool,
+) -> bool {
+    designated.is_some_and(|offset| {
+        at_designated(offset) && offset_inside_comment(source, offset)
+    })
+}
+
+fn record_math_iftags_gate(
+    head_start: usize,
+    designated: usize,
+    body_end: usize,
+    end_span_end: Option<usize>,
+    removals: &mut Vec<(usize, usize)>,
+    gated: &mut Vec<(usize, usize)>,
+) -> bool {
+    if designated < body_end {
+        if let Some(end_span_end) = end_span_end {
+            removals.push((designated, end_span_end));
+            gated.push((head_start, end_span_end));
+        } else {
+            gated.push((head_start, designated));
+        }
+        false
+    } else {
+        gated.push((head_start, designated));
+        designated > body_end
     }
 }
 
@@ -18555,5 +18585,71 @@ mod residual_batch4_tests {
         let mut with_text = vec![text!("a")];
         pop_trailing_line_break(&mut with_text);
         assert_eq!(with_text, vec![text!("a")]);
+    }
+
+    #[test]
+    fn hidden_body_iftags_end_in_comment_checks_offset() {
+        let source = "a [!-- [[/iftags]] --] b";
+        let inside = source.find("[[/iftags]]").expect("comment close");
+        assert!(!hidden_body_iftags_end_in_comment(source, None, |_| true));
+        assert!(!hidden_body_iftags_end_in_comment(
+            source,
+            Some(inside),
+            |_| false,
+        ));
+        assert!(!hidden_body_iftags_end_in_comment(source, Some(0), |_| {
+            true
+        },));
+        assert!(hidden_body_iftags_end_in_comment(
+            source,
+            Some(inside),
+            |offset| offset == inside,
+        ));
+    }
+
+    #[test]
+    fn record_math_iftags_gate_handles_all_positions() {
+        let mut removals = Vec::new();
+        let mut gated = Vec::new();
+        assert!(!record_math_iftags_gate(
+            2,
+            10,
+            20,
+            Some(18),
+            &mut removals,
+            &mut gated,
+        ));
+        assert_eq!(removals, vec![(10, 18)]);
+        assert_eq!(gated, vec![(2, 18)]);
+
+        assert!(!record_math_iftags_gate(
+            2,
+            10,
+            20,
+            None,
+            &mut removals,
+            &mut gated,
+        ));
+        assert_eq!(gated.last(), Some(&(2, 10)));
+
+        assert!(!record_math_iftags_gate(
+            2,
+            20,
+            20,
+            None,
+            &mut removals,
+            &mut gated,
+        ));
+        assert_eq!(gated.last(), Some(&(2, 20)));
+
+        assert!(record_math_iftags_gate(
+            2,
+            25,
+            20,
+            None,
+            &mut removals,
+            &mut gated,
+        ));
+        assert_eq!(gated.last(), Some(&(2, 25)));
     }
 }

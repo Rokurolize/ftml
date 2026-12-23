@@ -792,12 +792,6 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
                 }
             }
         }
-        if probe.current().token == Token::LeftBlock {
-            let mut li_open = probe.clone();
-            if consume_wikidot_li_open_head(&mut li_open) {
-                return Ok(None);
-            }
-        }
         if matches!(
             probe.current().token,
             Token::LineBreak | Token::ParagraphBreak

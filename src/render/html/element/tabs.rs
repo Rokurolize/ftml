@@ -459,9 +459,7 @@ fn simulate_tabview_navs(
             while let NavMarker::TabOpen(_) =
                 events.get(pos).copied().unwrap_or(NavMarker::ViewClose)
             {
-                if consumed[pos] {
-                    break;
-                }
+                debug_assert!(!consumed[pos]);
                 let mut close = pos + 1;
                 while close < events.len()
                     && !(events[close] == NavMarker::TabClose && !consumed[close])

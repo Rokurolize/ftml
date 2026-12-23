@@ -1165,6 +1165,11 @@ impl<'t> ActiveScopes<'t> {
     /// Whether a span or size scope is open (sptail: post-list blank tails
     /// keep their breaks inside those scopes; other scope kinds alone do
     /// not take the blank-tail path).
+    fn has_scored_span_scope(&self) -> bool {
+        self.iter_active_rev()
+            .any(|scope| scope.kind == ScopeKind::Span && scope.scored)
+    }
+
     fn has_span_or_size_scope(&self) -> bool {
         let mut position = self.active_tail;
         while let Some(current) = position {
@@ -4590,9 +4595,7 @@ fn lower_root_sequence<'t>(
             state.previous_scored_close = false;
             state.bare_scored_span_close_after_list =
                 (pending_closes_scored_span_after_list
-                    && !active
-                        .iter_active_rev()
-                        .any(|scope| scope.kind == ScopeKind::Span && scope.scored))
+                    && !active.has_scored_span_scope())
                     || ((pending_closes_scored_anchor_after_blockquote
                         || pending_closes_scored_anchor_after_footnote)
                         && !active.has_anchor_scope());
@@ -11772,9 +11775,7 @@ fn lower_children<'t>(
         active.enclosing_block_depth += 1;
     }
     let had_span_or_size_scope = active.has_span_or_size_scope();
-    let has_scored_span_scope = active
-        .iter_active_rev()
-        .any(|scope| scope.kind == ScopeKind::Span && scope.scored);
+    let has_scored_span_scope = active.has_scored_span_scope();
     let mut retained_empty_children = Vec::new();
     let mut allocation_children = Vec::new();
     let mut visit = |children: &mut Vec<Element<'t>>| {
@@ -18939,5 +18940,15 @@ mod coverage_batch5_inline_scope_tests {
         assert_eq!(seq.len(), 1);
         strip_anchor_if_marker_run(&mut seq, true);
         assert_eq!(seq.len(), 1);
+    }
+
+    #[test]
+    fn inline_scope_batch36_has_scored_span_scope_direct() {
+        let mut active = ActiveScopes::default();
+        assert!(!active.has_scored_span_scope());
+        active.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), false);
+        assert!(!active.has_scored_span_scope());
+        active.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), true);
+        assert!(active.has_scored_span_scope());
     }
 }

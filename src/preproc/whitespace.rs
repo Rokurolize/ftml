@@ -4609,5 +4609,6 @@ mod targeted_whitespace_tests {
         let mut iframe = "[[iframe https://example.com/a\\\nb\\\nc]]".to_owned();
         wikidot_truncate_iframe_url_continuations(&mut iframe);
         assert_eq!(iframe, "[[iframe https://example.com/a\\]]");
+        assert!(!wikidot_line_end_required_closer("[!-- unclosed"));
     }
 }

@@ -6185,6 +6185,9 @@ mod corpus_coverage_tests {
             "||[[div]] [[span]]x || b||",
             "||[[div]] [[size 120%]]x || b||",
             "||[[div]] [[a href=\"x\"]]x || b||",
+            "||a||[[div]][[span]]x[[/div]][[/span]]\n||b||",
+            "||a||[[div]]x[[span]]y[[/div]][[/span]]\n||b||",
+            "||a||[[div]][[=]]x[[/div]][[/=]]\n||b||",
             "||--a--||",
         ] {
             let mut input = source.to_owned();

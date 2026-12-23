@@ -553,7 +553,7 @@ where
     }
     let owner_opener_before = parser
         .cached_owner_opener_before(source, start, name)
-        .unwrap_or_else(|| line_has_unmatched_wikidot_owner_opener(source, start, name));
+        .expect("div, span, and footnote always have an owner slot");
     if owner_opener_before
         && !(name.eq_ignore_ascii_case("div")
             && !wikidot_owner_opener_at(source, label_start))

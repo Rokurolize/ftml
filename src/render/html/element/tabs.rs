@@ -291,9 +291,7 @@ fn preregister_one_tabview<'t>(
             .iter()
             .filter_map(|tab_index| collector.labels.get(*tab_index).cloned())
             .collect();
-        if nav.len() != tab_indices.len() {
-            return;
-        }
+        debug_assert_eq!(nav.len(), tab_indices.len());
         ctx.assign_wikidot_tabview_nav(view_ptr, nav);
     }
 }

@@ -201,9 +201,7 @@ fn wikidot_size_empty_raw_units(body: &str) -> Option<usize> {
         } else if wikidot_size_aligned_image_line(line) {
             in_para = false;
             units_seen += 1;
-            if empty_raw_after_visible {
-                visible_after_empty_raw = true;
-            }
+            visible_after_empty_raw |= empty_raw_after_visible;
             seen_visible = true;
         } else if line.starts_with("= ")
             || wikidot_size_horiz_line(line)
@@ -215,9 +213,7 @@ fn wikidot_size_empty_raw_units(body: &str) -> Option<usize> {
                 units_seen += 1;
                 in_para = true;
             }
-            if empty_raw_after_visible {
-                visible_after_empty_raw = true;
-            }
+            visible_after_empty_raw |= empty_raw_after_visible;
             seen_visible = true;
         }
         idx += 1;

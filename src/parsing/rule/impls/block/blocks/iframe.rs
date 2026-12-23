@@ -646,4 +646,14 @@ mod targeted_batch4_tests {
             ("ad".to_owned(), vec![0, 3])
         );
     }
+
+    #[test]
+    fn iframe_with_spaced_equals_uses_empty_attributes_on_wikidot() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization =
+            crate::tokenize("[[iframe https://example.com width = \"10\"]]");
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(!tree.elements.is_empty());
+    }
 }

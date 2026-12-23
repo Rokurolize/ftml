@@ -212,11 +212,7 @@ fn parse_fn<'r, 't>(
         ) {
             parser.update(&table_probe);
             let mut items = vec![element];
-            match table.item {
-                Elements::None => {}
-                Elements::Single(item) => items.push(item),
-                Elements::Multiple(more) => items.extend(more),
-            }
+            items.extend(table.item);
             return Ok(ParseSuccess::new(
                 Elements::Multiple(items),
                 table.errors,

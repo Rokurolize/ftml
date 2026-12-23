@@ -1381,6 +1381,7 @@ mod tests {
         assert_eq!(scan_table_cells("[[cell]]", 0..5, &[], &[]), Vec::new());
         let mut memo = TableScanMemo::default();
         assert_eq!(scan_table_body_depth("[[table]]", 9, &mut memo, 0), None);
+        assert_eq!(scan_table_body_depth("[[table]]a", 9, &mut memo, 0), None);
         assert_eq!(scan_table_body_depth("x", 1, &mut memo, 0), None);
         assert_eq!(scan_table_body_depth("x[[", 0, &mut memo, 0), None);
         assert_eq!(scan_table_body_depth("x[[table]]", 0, &mut memo, 0), None);

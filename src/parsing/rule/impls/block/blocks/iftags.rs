@@ -1151,16 +1151,76 @@ fn flush_quote_gate_block<'t>(
     }
 }
 
-fn gather_iftags_body_in_quote<'r, 't>(
-    parser: &mut Parser<'r, 't>,
+fn fold_escaped_quote_gate_segments<'t>(
+    escaped: Vec<crate::parsing::rule::impls::block::parser::QuoteGateSegment<'t>>,
     required_depth: usize,
-    body_start: BlockBodyStart,
-) -> ParseResult<'r, 't, Elements<'t>> {
+) -> Vec<crate::parsing::parser::QuoteEscapedUnit<'t>> {
     use crate::parsing::paragraph::ParagraphStack;
     use crate::parsing::parser::QuoteEscapedUnit;
     use crate::parsing::rule::impls::block::parser::{
         QuoteGateBoundary, QuoteGateSegmentKind,
     };
+
+    let mut units: Vec<QuoteEscapedUnit<'t>> = Vec::new();
+    let mut open: Option<(usize, bool, Box<ParagraphStack<'t>>)> = None;
+    for segment in escaped {
+        match segment.kind {
+            QuoteGateSegmentKind::EscapedPlain => {
+                flush_quote_gate_block(&mut units, &mut open, required_depth);
+                let mut elements = segment.elements;
+                while matches!(elements.last(), Some(Element::LineBreak)) {
+                    elements.pop();
+                }
+                if !elements.is_empty() {
+                    units.push(QuoteEscapedUnit::Elements(
+                        elements,
+                        segment.paragraph_safe,
+                    ));
+                }
+            }
+            QuoteGateSegmentKind::EscapedQuote { depth, stripped } => {
+                let continues = segment.boundary == QuoteGateBoundary::SameRun
+                    && matches!(
+                        &open,
+                        Some((open_depth, open_stripped, _))
+                            if *open_depth == depth && *open_stripped == stripped
+                    );
+                if !continues {
+                    flush_quote_gate_block(&mut units, &mut open, required_depth);
+                    open =
+                        Some((depth, stripped, Box::new(ParagraphStack::new_wikidot())));
+                }
+                let stack = &mut open.as_mut().expect("open quote block present").2;
+                let safe = segment.paragraph_safe;
+                for element in segment.elements {
+                    stack.push_element(element, safe);
+                }
+            }
+            QuoteGateSegmentKind::QuoteRow(depth) => {
+                flush_quote_gate_block(&mut units, &mut open, required_depth);
+                if !segment.elements.is_empty() {
+                    units.push(QuoteEscapedUnit::Row(
+                        depth,
+                        segment.elements,
+                        segment.paragraph_safe,
+                    ));
+                }
+            }
+            QuoteGateSegmentKind::InRun => {
+                flush_quote_gate_block(&mut units, &mut open, required_depth);
+            }
+        }
+    }
+    flush_quote_gate_block(&mut units, &mut open, required_depth);
+    units
+}
+
+fn gather_iftags_body_in_quote<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    required_depth: usize,
+    body_start: BlockBodyStart,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    use crate::parsing::rule::impls::block::parser::QuoteGateSegmentKind;
 
     let previous_cursor = parser.quote_body_cursor();
     match body_start {
@@ -1195,62 +1255,7 @@ fn gather_iftags_body_in_quote<'r, 't>(
 
     let escaped_present = !escaped.is_empty();
     if escaped_present {
-        let mut units: Vec<QuoteEscapedUnit<'t>> = Vec::new();
-        let mut open: Option<(usize, bool, Box<ParagraphStack<'t>>)> = None;
-        for segment in escaped {
-            match segment.kind {
-                QuoteGateSegmentKind::EscapedPlain => {
-                    flush_quote_gate_block(&mut units, &mut open, required_depth);
-                    let mut elements = segment.elements;
-                    while matches!(elements.last(), Some(Element::LineBreak)) {
-                        elements.pop();
-                    }
-                    if !elements.is_empty() {
-                        units.push(QuoteEscapedUnit::Elements(
-                            elements,
-                            segment.paragraph_safe,
-                        ));
-                    }
-                }
-                QuoteGateSegmentKind::EscapedQuote { depth, stripped } => {
-                    let continues = segment.boundary == QuoteGateBoundary::SameRun
-                        && matches!(
-                            &open,
-                            Some((open_depth, open_stripped, _))
-                                if *open_depth == depth
-                                    && *open_stripped == stripped
-                        );
-                    if !continues {
-                        flush_quote_gate_block(&mut units, &mut open, required_depth);
-                        open = Some((
-                            depth,
-                            stripped,
-                            Box::new(ParagraphStack::new_wikidot()),
-                        ));
-                    }
-                    let stack = &mut open.as_mut().expect("open quote block present").2;
-                    let safe = segment.paragraph_safe;
-                    for element in segment.elements {
-                        stack.push_element(element, safe);
-                    }
-                }
-                QuoteGateSegmentKind::QuoteRow(depth) => {
-                    flush_quote_gate_block(&mut units, &mut open, required_depth);
-                    if !segment.elements.is_empty() {
-                        units.push(QuoteEscapedUnit::Row(
-                            depth,
-                            segment.elements,
-                            segment.paragraph_safe,
-                        ));
-                    }
-                }
-                QuoteGateSegmentKind::InRun => {
-                    flush_quote_gate_block(&mut units, &mut open, required_depth);
-                }
-            }
-        }
-        flush_quote_gate_block(&mut units, &mut open, required_depth);
-        for unit in units {
+        for unit in fold_escaped_quote_gate_segments(escaped, required_depth) {
             parser.push_quote_escaped_unit(unit);
         }
     }
@@ -2321,5 +2326,50 @@ mod targeted_iftags_tests {
             let (tree, _errors) = crate::parse(&tokenization, &tagged, &settings).into();
             let _ = tree;
         }
+    }
+
+    #[test]
+    fn iftags_fold_escaped_quote_gate_segments_flushes_on_in_run() {
+        use crate::parsing::rule::impls::block::parser::{
+            QuoteGateBoundary, QuoteGateSegment, QuoteGateSegmentKind,
+        };
+
+        let units = fold_escaped_quote_gate_segments(
+            vec![
+                QuoteGateSegment {
+                    elements: vec![Element::Text(Cow::Borrowed("q"))],
+                    paragraph_safe: true,
+                    kind: QuoteGateSegmentKind::EscapedQuote {
+                        depth: 2,
+                        stripped: false,
+                    },
+                    boundary: QuoteGateBoundary::Start,
+                    split_kind: ParagraphSplitKind::Paragraph,
+                },
+                QuoteGateSegment {
+                    elements: vec![Element::Text(Cow::Borrowed("ignored"))],
+                    paragraph_safe: true,
+                    kind: QuoteGateSegmentKind::InRun,
+                    boundary: QuoteGateBoundary::NewRun,
+                    split_kind: ParagraphSplitKind::Paragraph,
+                },
+                QuoteGateSegment {
+                    elements: vec![Element::Text(Cow::Borrowed("p")), Element::LineBreak],
+                    paragraph_safe: true,
+                    kind: QuoteGateSegmentKind::EscapedPlain,
+                    boundary: QuoteGateBoundary::NewRun,
+                    split_kind: ParagraphSplitKind::Paragraph,
+                },
+                QuoteGateSegment {
+                    elements: vec![Element::Text(Cow::Borrowed("r"))],
+                    paragraph_safe: true,
+                    kind: QuoteGateSegmentKind::QuoteRow(1),
+                    boundary: QuoteGateBoundary::NewRun,
+                    split_kind: ParagraphSplitKind::Paragraph,
+                },
+            ],
+            1,
+        );
+        assert_eq!(units.len(), 3);
     }
 }

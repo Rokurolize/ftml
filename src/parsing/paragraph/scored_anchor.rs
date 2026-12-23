@@ -536,10 +536,13 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                             ..
                         } if *lt2 == ltype
                     )
-                    && let Element::List {
+                {
+                    let Element::List {
                         items: more_items, ..
                     } = elements.remove(i + 1)
-                {
+                    else {
+                        unreachable!("following list variant verified before remove");
+                    };
                     let Element::List { items, .. } = &mut elements[i] else {
                         unreachable!();
                     };

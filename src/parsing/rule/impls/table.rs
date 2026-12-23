@@ -6193,4 +6193,21 @@ mod corpus_coverage_tests {
             assert!(tree.elements.len() < 1000);
         }
     }
+
+    #[test]
+    fn simple_table_whitespace_without_lookahead_errors_at_eof() {
+        use crate::parsing::{ExtractedToken, Parser, Token};
+
+        let source = "|| ";
+        let tok =
+            |token, slice: &'static str, span| ExtractedToken { token, slice, span };
+        let custom = crate::tokenize(source).with_tokens(vec![
+            tok(Token::TableColumn, "||", 0..2),
+            tok(Token::Whitespace, " ", 2..3),
+        ]);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let _ = super::try_consume_inner_with(&mut parser, false);
+    }
 }

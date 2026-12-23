@@ -4704,4 +4704,35 @@ mod coverage_tests {
             );
         });
     }
+
+    #[test]
+    fn try_recover_line_block_cell_close_rejects_unaligned_closer_end() {
+        let source = "[[cell]]x\n* [[/cell]][[/row]][[/table]]";
+        let tok =
+            |token, slice: &'static str, span| ExtractedToken { token, slice, span };
+        let custom = crate::tokenize(source).with_tokens(vec![
+            tok(Token::LeftBlock, "[[", 0..2),
+            tok(Token::Identifier, "cell", 2..6),
+            tok(Token::RightBlock, "]]", 6..8),
+            tok(Token::Identifier, "x", 8..9),
+            tok(Token::LineBreak, "\n", 9..10),
+            tok(Token::Identifier, "* [[/cell]][[/row]][[/table]]", 10..39),
+            tok(Token::InputEnd, "", 39..39),
+        ]);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let _ = parser.get_block_name(false).expect("cell head");
+        let probe = parser.clone();
+        assert!(
+            try_recover_line_block_cell_close(
+                &mut parser,
+                &probe,
+                0,
+                false,
+                &BLOCK_TABLE_CELL_BODY,
+            )
+            .is_none()
+        );
+    }
 }

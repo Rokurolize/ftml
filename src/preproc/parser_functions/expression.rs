@@ -548,31 +548,27 @@ impl ExpressionParser<'_> {
             if self.at_eof() {
                 return Err(ExpressionError::UnclosedParenthesis);
             }
-            let mut value = match self.parse_or() {
-                Ok(value) => value,
-                Err(ExpressionError::EmptyParens) if self.consume(")") => {
+            let mut value = self.parse_or().map_err(|error| match error {
+                ExpressionError::EmptyParens if self.consume(")") => {
                     self.parentheses -= 1;
-                    return Err(ExpressionError::EmptyParens);
+                    ExpressionError::EmptyParens
                 }
-                Err(ExpressionError::MissingOperand) if self.at_eof() => {
-                    return Err(ExpressionError::UnclosedParenthesis);
+                ExpressionError::MissingOperand if self.at_eof() => {
+                    ExpressionError::UnclosedParenthesis
                 }
-                Err(error) => return Err(error),
-            };
+                error => error,
+            })?;
             while self.consume(",") {
                 if self.at_eof() {
                     return Err(ExpressionError::UnclosedParenthesis);
                 }
-                value = match self.parse_or() {
-                    Ok(next) => {
-                        self.extra_stack_values += 1;
-                        next
+                value = self.parse_or().map_err(|error| match error {
+                    ExpressionError::MissingOperand if self.at_eof() => {
+                        ExpressionError::UnclosedParenthesis
                     }
-                    Err(ExpressionError::MissingOperand) if self.at_eof() => {
-                        return Err(ExpressionError::UnclosedParenthesis);
-                    }
-                    Err(error) => return Err(error),
-                };
+                    error => error,
+                })?;
+                self.extra_stack_values += 1;
             }
             if !self.consume(")") {
                 return Err(self.unclosed_paren_error());

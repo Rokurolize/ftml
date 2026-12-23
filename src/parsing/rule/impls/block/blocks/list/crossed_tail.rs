@@ -3252,4 +3252,39 @@ mod tests {
         );
         assert_eq!(elements.len(), len_with_break);
     }
+
+    #[test]
+    fn never_close_tail_breaks_when_consume_exceeds_recursion_limit() {
+        let source = "\n\n\u{5b}\u{5b}ul\u{5d}\u{5d}x\u{5b}\u{5b}/ul\u{5d}\u{5d}\u{5b}\u{5b}/=\u{5d}\u{5d}";
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new_with_recursion_limit_and_user_info(
+            &tokenization,
+            &page_info,
+            &settings,
+            0,
+            &crate::render::SHARED_HANDLE,
+        );
+        parser.push_body_end_boundary(&["="], true);
+        parser.step().unwrap();
+        let mut elements = vec![partial_item_element()];
+        let mut errors = Vec::new();
+        let mut outcome = never_close_outcome(0);
+        let result = apply_wikidot_never_close_tail(
+            &mut parser,
+            &BLOCK_UL,
+            0,
+            false,
+            false,
+            false,
+            false,
+            &mut outcome,
+            &mut elements,
+            &mut errors,
+        );
+        assert!(result.is_ok());
+        assert!(!outcome.had_post_close_tail);
+        assert_eq!(elements.len(), 1);
+    }
 }

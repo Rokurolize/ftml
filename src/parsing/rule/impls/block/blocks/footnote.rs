@@ -4141,7 +4141,7 @@ mod targeted_footnote_batch5_tests {
     fn footnote_unclosed_before_bibliography_closer_fails() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let source = "\u{5b}\u{5b}footnote]]x\n\u{5b}\u{5b}/bibliography]]";
+        let source = "\u{5b}\u{5b}footnote]]x\n\u{5b}\u{5b}/bibliography]]\n\u{5b}\u{5b}/footnote ]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.step().unwrap();

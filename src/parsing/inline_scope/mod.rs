@@ -10691,19 +10691,21 @@ fn flush_run_wrapped<'t>(
     }
     if active.wrap_suppression != ScopeWrapSuppression::Inactive {
         let mut wrapped = mem::take(run);
-        if let ScopeWrapSuppression::BeforeOrdinal(watermark) = active.wrap_suppression {
-            let mut position = active.active_tail;
-            while let Some(current) = position {
-                if current < watermark {
-                    break;
-                }
-                let scope = &mut active.scopes[current];
-                wrapped = vec![scope.wrapper.wrap(wrapped)];
-                scope.content.has_content = true;
-                scope.lifecycle.state = ScopeMaterialization::Materialized;
-                scope.lifecycle.ever_materialized = true;
-                position = scope.previous_active;
+        let ScopeWrapSuppression::BeforeOrdinal(watermark) = active.wrap_suppression
+        else {
+            unreachable!("non-inactive wrap suppression is BeforeOrdinal");
+        };
+        let mut position = active.active_tail;
+        while let Some(current) = position {
+            if current < watermark {
+                break;
             }
+            let scope = &mut active.scopes[current];
+            wrapped = vec![scope.wrapper.wrap(wrapped)];
+            scope.content.has_content = true;
+            scope.lifecycle.state = ScopeMaterialization::Materialized;
+            scope.lifecycle.ever_materialized = true;
+            position = scope.previous_active;
         }
         output.extend(wrapped);
         last_run_outer_scope.reset();

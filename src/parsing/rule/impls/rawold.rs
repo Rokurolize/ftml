@@ -239,8 +239,11 @@ fn try_consume_fn<'r, 't>(
             parser.step()?;
             if matches!(straddling_token, Token::Url | Token::UrlStar) {
                 tail_elements = wikidot_rawold_tail_elements(parser, tail);
-            } else if !tail.is_empty() {
-                tail_elements.push(Element::Text(Cow::Owned(tail.to_owned())));
+            } else {
+                tail_elements.extend(
+                    (!tail.is_empty())
+                        .then(|| Element::Text(Cow::Owned(tail.to_owned()))),
+                );
             }
             break;
         }

@@ -749,6 +749,12 @@
       "Guarded by next_starts_space matching Element::Text starting with space."
     ],
     [
+      10696,
+      "flush_run_wrapped",
+      "3ef4e1c68fcb7b21",
+      "ScopeWrapSuppression has only Inactive and BeforeOrdinal; Inactive was excluded above."
+    ],
+    [
       10708,
       "flush_run_wrapped",
       "bb03cfd71c121b6e",

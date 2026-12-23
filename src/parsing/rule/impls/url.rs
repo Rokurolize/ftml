@@ -329,9 +329,8 @@ where
                 after.push(character);
             }
             after.push_str(body);
-            if !after.is_empty() {
-                elements.push(Element::Text(Cow::Owned(after)));
-            }
+            elements
+                .extend((!after.is_empty()).then_some(Element::Text(Cow::Owned(after))));
         } else {
             let mut literal = String::with_capacity(end - start);
             literal.push_str(&source[start..url_start + code_start]);

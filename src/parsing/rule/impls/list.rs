@@ -5624,6 +5624,31 @@ mod tests {
         assert!(matches!(handled, Ok(Some(true))));
         assert_eq!(heading_parser.current().token, Token::InputEnd);
     }
+
+    #[test]
+    fn batch47_list_trailing_unscored_div_split() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "* a\\\n[[div]]\np1\n\np2\n[[/div]]\n";
+        let base = crate::tokenize(source);
+        let tokens: Vec<_> = base
+            .tokens()
+            .iter()
+            .cloned()
+            .map(|mut tok| {
+                if tok.token == Token::LineBreak && tok.slice == "\\\n" {
+                    tok.token = Token::Whitespace;
+                }
+                tok
+            })
+            .collect();
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        parser.set_rule(RULE_LIST);
+        let res = RULE_LIST.try_consume(&mut parser);
+        assert!(res.is_ok());
+    }
 }
 
 #[test]

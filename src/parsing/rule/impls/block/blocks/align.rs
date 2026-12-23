@@ -1833,13 +1833,16 @@ mod targeted_align_batch5_tests {
     }
 
     #[test]
-    fn parse_alignment_block_reaches_escaped_owner_with_heading_closer() {
+    fn parse_alignment_block_reaches_escaped_owner_on_scan_blind_head() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let source = "\\\u{5b}\u{5b}=]]\n+ h \u{5b}\u{5b}/=]]";
+        let source = "\\\u{5b}\u{5b}=x]]\nfoo\n\u{5b}\u{5b}/=]]";
         let opener_start = 1;
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < opener_start {
+            parser.step().expect("advance to opener");
+        }
         while parser.current().token != Token::RightBlock {
             parser.step().expect("advance to right block");
         }
@@ -1854,13 +1857,13 @@ mod targeted_align_batch5_tests {
             false,
             false,
             true,
-        );
-        assert_eq!(
-            result
-                .expect_err("heading closer cannot close raw body text")
-                .span()
-                .start,
-            7,
-        );
+        )
+        .expect("escaped scan-blind align owner succeeds");
+        assert!(matches!(
+            result.item,
+            Elements::Multiple(ref elems)
+                if elems.len() == 5
+                    && matches!(&elems[0], Element::Text(t) if t.as_ref() == "\u{5b}\u{5b}=x]]")
+        ));
     }
 }

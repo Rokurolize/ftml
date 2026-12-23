@@ -4414,17 +4414,22 @@ mod coverage_tests {
                 assert!(result.is_err(), "{source}");
             });
         }
-        let attributed = "\u{5b}\u{5b}table class=\"x\"]]\n\u{5b}\u{5b}/table]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]";
-        with_parser_mut(attributed, |parser| {
-            let _ = parser.get_block_name(false).expect("table head");
-            let result = parse_table_inner(parser, "table", 0, false, false, false)
-                .expect("attributed recovery should succeed");
-            let (items, _, _) = result.into();
-            assert!(matches!(
-                items,
-                Elements::Single(Element::Table(ref table)) if table.rows.len() == 1
-            ));
-        });
+        for attributed in [
+            "[[table class=\"x\"]][[/table]][[row]][[cell]]x[[/cell]][[/row]][[/table]]",
+            "[[table class=\"x\"]][[/table]]\n[[row]][[cell]]x[[/cell]][[/row]][[/table]]",
+            "\u{5b}\u{5b}table class=\"x\"]]\n\u{5b}\u{5b}/table]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]",
+        ] {
+            with_parser_mut(attributed, |parser| {
+                let _ = parser.get_block_name(false).expect("table head");
+                let result = parse_table_inner(parser, "table", 0, false, false, false)
+                    .expect("attributed recovery should succeed");
+                let (items, _, _) = result.into();
+                assert!(matches!(
+                    items,
+                    Elements::Single(Element::Table(ref table)) if table.rows.len() == 1
+                ));
+            });
+        }
     }
 
     #[test]

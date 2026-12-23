@@ -10659,6 +10659,33 @@ mod crossed_pipe_follower_tests {
             &element,
             Element::List { items, .. } if items.len() == 1
         ));
+
+        let mut mixed_parser = leaked_wikidot_parser("* a\n# b");
+        mixed_parser.step().unwrap();
+        let mut mixed_wrap = ParserWrap::new(&mut mixed_parser, AcceptsPartial::None);
+        let mut mixed_element = Element::List {
+            ltype: ListType::Bullet,
+            items: Vec::new(),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let mut mixed_errors = Vec::new();
+        try_rejoin_following_native_list(
+            &mut mixed_wrap,
+            &mut mixed_element,
+            &mut mixed_errors,
+            &ctx,
+            Some('*'),
+            false,
+            false,
+            false,
+        );
+        assert!(matches!(
+            &mixed_element,
+            Element::List { items, .. } if items.len() == 1
+        ));
     }
 
     #[test]

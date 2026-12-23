@@ -4020,18 +4020,13 @@ fn try_consume_inner_with<'r, 't>(
                         match block_kind {
                             WikidotUnderscoreSwallowedBlock::Collapsible => {
                                 let mut probe = parser.clone();
-                                if let Ok(consumed) = consume(&mut probe) {
-                                    let mut dummy_pb = false;
-                                    let items =
-                                        consumed.chain(&mut errors, &mut dummy_pb);
-                                    if let Ok(body) =
-                                        simple_table_row_block_interior(items)
-                                    {
-                                        parser.update(&probe);
-                                        return finish_simple_table_then(
-                                            rows, body, errors,
-                                        );
-                                    }
+                                if let Ok(consumed) = consume(&mut probe)
+                                    && let Ok(body) = simple_table_row_block_interior(
+                                        consumed.chain(&mut errors, &mut false),
+                                    )
+                                {
+                                    parser.update(&probe);
+                                    return finish_simple_table_then(rows, body, errors);
                                 }
                                 while !matches!(
                                     parser.current().token,
@@ -5935,6 +5930,65 @@ mod coverage_tests {
                 assert!(result.is_ok(), "{source}: {result:?}");
             });
         }
+    }
+
+    #[test]
+    fn batch48_table_closer_cuts_with_non_empty_cells() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "||a||[[div_]]\r||b||[[/div]]",
+            "||a||[[div]]\n||b||[[/div]]",
+            "||a||[[div]]\n||b||x[[/div]]",
+            "||a||[[div_]]x[[/div]]",
+            "||a||[[div_]]\n||b[[/div]]",
+        ] {
+            let mut input = source.to_owned();
+            crate::preprocess_for_layout(&mut input, settings.layout);
+            let tokens = crate::tokenize(&input);
+            let (tree, _) =
+                crate::parsing::parse_for_test(&tokens, &page_info, &settings).into();
+            assert!(!tree.elements.is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn probe_table_rs_batch48() {
+        let embed_list_src = "||a||\n[[ul_]][[li]]x[[/li]][[/ul]]\n||b||";
+        let next_pipe = embed_list_src.rfind("||b||").expect("second pipe row");
+        with_parser_mut(embed_list_src, Layout::Wikidot, |parser| {
+            let saved = parser.enter_wikidot_scored_div_direct_body(next_pipe, 0);
+            let res = try_consume_fn(parser);
+            parser.leave_wikidot_scored_div_direct_body(saved);
+            assert!(res.is_ok());
+        });
+
+        let embed_anchor_src = "||a||\n[[a_]]\n+ h\n[[/a]]\n||b||";
+        with_parser_mut(embed_anchor_src, Layout::Wikidot, |parser| {
+            let res = try_consume_fn(parser);
+            assert!(res.is_ok());
+        });
+
+        let embed_anchor_pipe = embed_anchor_src.rfind("||b||").expect("second pipe row");
+        with_parser_mut(embed_anchor_src, Layout::Wikidot, |parser| {
+            let saved = parser.enter_wikidot_scored_div_direct_body(embed_anchor_pipe, 0);
+            let res = try_consume_fn(parser);
+            parser.leave_wikidot_scored_div_direct_body(saved);
+            assert!(res.is_ok());
+        });
+
+        let base = crate::tokenize(embed_anchor_src);
+        let mut tokens = base.tokens().to_vec();
+        for tok in &mut tokens {
+            if tok.span == (6..8) {
+                tok.token = Token::Identifier;
+            }
+        }
+        let custom = base.with_tokens(tokens);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let _ = try_consume_fn(&mut parser);
     }
 
     #[test]

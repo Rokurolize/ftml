@@ -4173,4 +4173,23 @@ mod targeted_footnote_batch5_tests {
         assert!(matches!(result, Ok(None)));
         wrap.pop_body_end_boundary();
     }
+
+    #[test]
+    fn footnote_batch48_unclosed_before_bibliography_closer_variants() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}footnote]]x\n\u{5b}\u{5b}/bibliography]]\n\u{5b}\u{5b}/footnote_]]",
+            "\u{5b}\u{5b}footnote]]x\n\u{5b}\u{5b}/bibliography]]\n\u{5b}\u{5b}/footnote ]]",
+            "\u{5b}\u{5b}footnote]]x\n\u{5b}\u{5b}/bibliography]]\n\u{5b}\u{5b}/footnote\t]]",
+            "\u{5b}\u{5b}footnote]]x\n\u{5b}\u{5b}/bibliography]]\n\u{5b}\u{5b}/footnote[!--c--]]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            parser.step().unwrap();
+            parser.enter_wikidot_bibliography_body();
+            parser.set_block(&BLOCK_FOOTNOTE);
+            let _ = parse_footnote_ref(&mut parser, "footnote", 0, false, false, false);
+        }
+    }
 }

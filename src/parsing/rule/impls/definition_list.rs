@@ -282,6 +282,15 @@ fn parse_definition_list<'r, 't>(
     }
 }
 
+fn extend_with_extra_escape<'t>(
+    value_elements: &mut Vec<Element<'t>>,
+    extra_escape: Option<CollectSplitEscape<'t>>,
+) {
+    if let Some(extra_escape) = extra_escape {
+        value_elements.extend(split_escape_layout(extra_escape).elements);
+    }
+}
+
 fn split_escape_layout<'t>(escape: CollectSplitEscape<'t>) -> SplitEscapeLayout<'t> {
     let first_item = escape
         .segments
@@ -2365,9 +2374,7 @@ where
                 )?;
                 let (extra, next_last, extra_escape) = step.chain(errors, paragraph_safe);
                 value_elements.extend(extra);
-                if let Some(extra_escape) = extra_escape {
-                    value_elements.extend(split_escape_layout(extra_escape).elements);
-                }
+                extend_with_extra_escape(value_elements, extra_escape);
                 last = next_last;
                 span_body_lines += 1;
             }
@@ -2406,9 +2413,7 @@ where
             collect_consume_keep_split(parser, RULE_DEFINITION_LIST, &close, &[], None)?;
         let (extra, next_last, extra_escape) = step.chain(errors, paragraph_safe);
         value_elements.extend(extra);
-        if let Some(extra_escape) = extra_escape {
-            value_elements.extend(split_escape_layout(extra_escape).elements);
-        }
+        extend_with_extra_escape(value_elements, extra_escape);
         last = next_last;
     }
     while last.token == Token::LineBreak
@@ -2438,9 +2443,7 @@ where
             collect_consume_keep_split(parser, RULE_DEFINITION_LIST, &close, &[], None)?;
         let (extra, next_last, extra_escape) = step.chain(errors, paragraph_safe);
         value_elements.extend(extra);
-        if let Some(extra_escape) = extra_escape {
-            value_elements.extend(split_escape_layout(extra_escape).elements);
-        }
+        extend_with_extra_escape(value_elements, extra_escape);
         last = next_last;
     }
     Ok(last)
@@ -4199,6 +4202,34 @@ mod targeted_definition_batch5_tests {
             ": t : a\n\u{5b}\u{5b}ul_]]\n\u{5b}\u{5b}li]][!-- \u{5b}\u{5b}/ul]] --]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n",
             ": t : a\n\u{5b}\u{5b}ul_]]\n\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]] y",
             ": t : a\n\u{5b}\u{5b}ul_]]\n\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\ny",
+        ] {
+            parse_wikidot(source);
+        }
+    }
+
+    #[test]
+    fn definition_batch48_extend_with_extra_escape_direct() {
+        let mut elements = Vec::new();
+        extend_with_extra_escape(&mut elements, None);
+        assert!(elements.is_empty());
+        extend_with_extra_escape(
+            &mut elements,
+            Some(CollectSplitEscape {
+                segments: vec![crate::parsing::collect::CollectSplitSegment {
+                    elements: vec![Element::LineBreak],
+                    paragraph_safe: true,
+                    kind: ParagraphSplitKind::Paragraph,
+                }],
+            }),
+        );
+        assert_eq!(elements.len(), 1);
+    }
+
+    #[test]
+    fn definition_batch48_single_line_table_without_tail() {
+        for source in [
+            ": t : a\n\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]",
+            "\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]\n: t : a",
         ] {
             parse_wikidot(source);
         }

@@ -484,6 +484,15 @@ struct MidlineHoist<'r, 't> {
 /// keeps it as a bare row) or a bare native list marker (live drops both
 /// shells). Returns the collected prefix and the parser state after the
 /// hoisted list, or None when the line is not this shape.
+fn trim_trailing_horizontal_ws(elements: &mut [Element<'_>]) {
+    if let Some(Element::Text(text)) = elements.last_mut() {
+        let trimmed = text.trim_end_matches([' ', '\t']);
+        if trimmed.len() < text.len() {
+            *text = trimmed.to_owned().into();
+        }
+    }
+}
+
 fn try_midline_lost_owner_list<'r, 't>(
     parser: &Parser<'r, 't>,
     absolute_depth: usize,
@@ -582,12 +591,7 @@ where
         {
             prefix.pop();
         }
-        if let Some(Element::Text(text)) = prefix.last_mut() {
-            let trimmed = text.trim_end_matches([' ', '\t']);
-            if trimmed.len() < text.len() {
-                *text = trimmed.to_owned().into();
-            }
-        }
+        trim_trailing_horizontal_ws(&mut prefix);
         if prefix.is_empty()
             || prefix.iter().any(|element| {
                 !element.paragraph_safe() || matches!(element, Element::LineBreak)
@@ -2524,8 +2528,11 @@ where
             .span
             .start
             .min(parser.full_text().inner().len());
-        if let Some(tabview_source) =
-            parser.full_text().inner().get(content_start..tabview_end)
+        for tabview_source in parser
+            .full_text()
+            .inner()
+            .get(content_start..tabview_end)
+            .into_iter()
         {
             for element in &mut elements {
                 if let Element::TabView(tabs) = element {
@@ -8812,5 +8819,27 @@ mod targeted_blockquote_batch5_tests {
         );
         let _ = parser.step();
         assert!(try_midline_lost_owner_list(&parser, 1, 1).is_none());
+    }
+
+    #[test]
+    fn blockquote_batch48_trim_trailing_horizontal_ws_direct() {
+        let mut elems = vec![Element::Text(std::borrow::Cow::Owned("abc \t".into()))];
+        trim_trailing_horizontal_ws(&mut elems);
+        assert!(matches!(&elems[0], Element::Text(t) if t == "abc"));
+        trim_trailing_horizontal_ws(&mut elems);
+        assert!(matches!(&elems[0], Element::Text(t) if t == "abc"));
+    }
+
+    #[test]
+    fn blockquote_batch48_pruned_unquoted_footnote_row() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "> a\n> \u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]",
+            "> \u{5b}\u{5b}footnote]]x\u{5b}\u{5b}/footnote]]\n> b",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+        }
     }
 }

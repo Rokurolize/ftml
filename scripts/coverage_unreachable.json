@@ -133,9 +133,15 @@
       "The replacement suffix comes only from the last text node and the output vector is unchanged before last_mut."
     ],
     [
-      1621,
+      1614,
       "trim_hoisted_before",
-      "d4a8a50724d8e157",
+      "0384388847bbad79",
+      "hoist_trim_kind TrimSpace only matches when the trailing element is Element::Text."
+    ],
+    [
+      1622,
+      "trim_hoisted_before",
+      "9d182fb0eb078e47",
       "hoist_trim_kind reports Paragraph only after matching a paragraph container at the end."
     ]
   ],
@@ -909,7 +915,13 @@
     [
       544,
       "lower_wikidot_blockquote_scored_anchor_joins",
-      "96283465845d3e8a",
+      "580ba94bfecae627",
+      "Following Element::List variant was verified before remove."
+    ],
+    [
+      547,
+      "lower_wikidot_blockquote_scored_anchor_joins",
+      "b2a45426c5cfde1a",
       "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
     ],
     [
@@ -2853,6 +2865,12 @@
   ],
   "src/parsing/rule/impls/inline_delimiter.rs": [
     [
+      383,
+      "paragraph_break_after_list_close",
+      "808d4eeca404d9be",
+      "cursor >= 3 and cursor <= index <= tokens.len() verified above."
+    ],
+    [
       1330,
       "validate_and_clean_inline_format",
       "9f885e4984b1e93c",
@@ -3123,6 +3141,12 @@
       "push_wikidot_angle_trailing_at",
       "4fe955311c8cdd7f",
       "finish_double_at_raw returns only Elements::Single or Elements::Multiple."
+    ],
+    [
+      304,
+      "append_folded_double_at_raw",
+      "de77e16e3c61d38b",
+      "wikidot_fold_crossed_break_at_residue never returns Elements::Single."
     ],
     [
       1136,

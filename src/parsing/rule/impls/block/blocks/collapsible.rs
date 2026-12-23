@@ -263,18 +263,24 @@ fn collect_wikidot_heading_line_tail<'r, 't>(
     parser.set_wikidot_heading_line_tail(false);
     let ((mut tail, _last), errors, _) = collected?.into();
     if closer.is_some() {
-        if !tail.is_empty() {
-            tail = vec![Element::Container(Container::new(
-                ContainerType::Paragraph,
-                tail,
-                AttributeMap::new(),
-            ))];
-        }
+        tail = wrap_collapsible_heading_tail(tail);
     } else if parser.current().token == Token::LineBreak {
         parser.step()?;
     }
     elements.extend(tail);
     Ok(crate::parsing::ParseSuccess::new(elements, errors, false))
+}
+
+fn wrap_collapsible_heading_tail<'t>(tail: Vec<Element<'t>>) -> Vec<Element<'t>> {
+    if tail.is_empty() {
+        tail
+    } else {
+        vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            tail,
+            AttributeMap::new(),
+        ))]
+    }
 }
 
 /// Live renders an empty label when the head value evaluated to empty through
@@ -1361,5 +1367,17 @@ mod targeted_batch6_tests {
             format!("{tree:?}").contains("CollapsibleElement { elements: []"),
             "{tree:?}"
         );
+    }
+
+    #[test]
+    fn wrap_collapsible_heading_tail_wraps_only_non_empty() {
+        assert!(wrap_collapsible_heading_tail(Vec::new()).is_empty());
+        let wrapped = wrap_collapsible_heading_tail(vec![text!("x")]);
+        assert!(matches!(
+            wrapped.as_slice(),
+            [Element::Container(container)]
+                if container.ctype() == ContainerType::Paragraph
+                    && container.elements() == [text!("x")]
+        ));
     }
 }

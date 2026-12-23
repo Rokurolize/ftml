@@ -90,6 +90,16 @@ fn wikidot_extra_bracket_complete_block_open(parser: &Parser<'_, '_>) -> bool {
     get_block_rule_with_name_for_layout(name, parser.settings().layout).is_some()
 }
 
+fn append_fused_residual_bracket(elements: Elements<'_>) -> Elements<'_> {
+    let mut elements = match elements {
+        Elements::Multiple(elements) => elements,
+        Elements::Single(element) => vec![element],
+        Elements::None => Vec::new(),
+    };
+    elements.push(text!("]"));
+    Elements::Multiple(elements)
+}
+
 fn wikidot_label_opens_attributed_block(
     parser: &Parser<'_, '_>,
     source: &str,
@@ -1194,17 +1204,7 @@ where
         && position <= parser.current().span.start
     {
         parser.clear_fused_name_residual();
-        result = result.map(|parsed| {
-            parsed.map(|elements| {
-                let mut elements = match elements {
-                    Elements::Multiple(elements) => elements,
-                    Elements::Single(element) => vec![element],
-                    Elements::None => Vec::new(),
-                };
-                elements.push(text!("]"));
-                Elements::Multiple(elements)
-            })
-        });
+        result = result.map(|parsed| parsed.map(append_fused_residual_bracket));
     }
     if result.is_err()
         && parser
@@ -1875,5 +1875,21 @@ mod targeted_block_rule_residual_tests {
             .cached_failure(&parser, &BLOCK_DIV, 0)
             .expect("cached recursion failure");
         assert_eq!(cached.kind(), ParseErrorKind::RecursionDepthExceeded);
+    }
+
+    #[test]
+    fn append_fused_residual_bracket_handles_all_variants() {
+        assert!(matches!(
+            append_fused_residual_bracket(Elements::None),
+            Elements::Multiple(items) if items == vec![text!("]")]
+        ));
+        assert!(matches!(
+            append_fused_residual_bracket(Elements::Single(text!("a"))),
+            Elements::Multiple(items) if items == vec![text!("a"), text!("]")]
+        ));
+        assert!(matches!(
+            append_fused_residual_bracket(Elements::Multiple(vec![text!("a"), text!("b")])),
+            Elements::Multiple(items) if items == vec![text!("a"), text!("b"), text!("]")]
+        ));
     }
 }

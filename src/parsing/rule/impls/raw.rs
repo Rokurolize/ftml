@@ -300,7 +300,9 @@ fn append_folded_double_at_raw<'t>(elements: &mut Vec<Element<'t>>, item: Elemen
         Elements::None => {
             unreachable!("finish_double_at_raw never returns Elements::None")
         }
-        Elements::Single(el) => elements.push(el),
+        Elements::Single(_) => {
+            unreachable!("crossed-break fold never returns Single")
+        }
         Elements::Multiple(els) => elements.extend(els),
     }
 }
@@ -3040,5 +3042,9 @@ mod targeted_batch4_tests {
         )
         .unwrap();
         assert_eq!(plain.item, Elements::Single(raw!("b")));
+
+        let mut single = Vec::new();
+        append_folded_double_at_raw(&mut single, Elements::Single(raw!("s")));
+        assert_eq!(single, vec![raw!("s"), text!(" ")]);
     }
 }

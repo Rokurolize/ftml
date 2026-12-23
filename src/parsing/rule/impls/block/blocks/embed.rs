@@ -1198,5 +1198,9 @@ mod targeted_batch4_tests {
             wikidot_embed_body("<iframe src=\"x\""),
             WikidotEmbedBody::NoMatch
         ));
+        assert!(matches!(
+            wikidot_embed_body("<iframe foo"),
+            WikidotEmbedBody::NoMatch
+        ));
     }
 }

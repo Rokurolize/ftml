@@ -1610,10 +1610,11 @@ fn trim_hoisted_before(elements: &mut Vec<Element<'_>>) {
                 elements.pop();
             }
             HoistTrim::TrimSpace => {
-                if let Some(Element::Text(text)) = elements.last_mut() {
-                    let trimmed = text.trim_end_matches([' ', '\t']).to_owned();
-                    *text = Cow::Owned(trimmed);
-                }
+                let Some(Element::Text(text)) = elements.last_mut() else {
+                    unreachable!("hoist_trim_kind TrimSpace matches Element::Text");
+                };
+                let trimmed = text.trim_end_matches([' ', '\t']).to_owned();
+                *text = Cow::Owned(trimmed);
                 break;
             }
             HoistTrim::Paragraph => {

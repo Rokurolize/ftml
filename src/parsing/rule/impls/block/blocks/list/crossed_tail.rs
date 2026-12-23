@@ -2234,19 +2234,12 @@ pub(super) fn apply_wikidot_never_close_tail<'r, 't>(
                 outcome.had_tail = true;
                 outcome.had_post_close_tail = true;
                 if blank_after_swallowed_close && !flag_score {
-                    if had_loose_after_last_item {
-                        if !matches!(
-                            elements.last(),
-                            Some(Element::LineBreak | Element::LineBreaks(_))
-                        ) && !matches!(
-                            segment_elements.first(),
-                            Some(Element::LineBreak | Element::LineBreaks(_))
-                        ) {
-                            elements.push(Element::LineBreak);
-                        }
-                    } else {
-                        outcome.swallowed_break = true;
-                    }
+                    maybe_push_swallowed_close_break(
+                        elements,
+                        &segment_elements,
+                        had_loose_after_last_item,
+                        &mut outcome.swallowed_break,
+                    );
                 }
             }
             let moved = parser.current().span.start != before;
@@ -2382,6 +2375,27 @@ pub(super) fn apply_wikidot_crossed_tail_flags<'r: 't, 't>(
         crossed_blockquote_ul_unclosed,
         opener_on_list_item_line,
     })
+}
+
+fn maybe_push_swallowed_close_break<'t>(
+    elements: &mut Vec<Element<'t>>,
+    segment_elements: &[Element<'t>],
+    had_loose_after_last_item: bool,
+    swallowed_break: &mut bool,
+) {
+    if had_loose_after_last_item {
+        if !matches!(
+            elements.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) && !matches!(
+            segment_elements.first(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) {
+            elements.push(Element::LineBreak);
+        }
+    } else {
+        *swallowed_break = true;
+    }
 }
 
 #[cfg(test)]
@@ -3204,5 +3218,38 @@ mod tests {
             .position(|el| matches!(el, Element::Text(t) if &**t == "loose"))
             .unwrap();
         assert!(matches!(elements[loose + 1], Element::LineBreak));
+    }
+
+    #[test]
+    fn maybe_push_swallowed_close_break_covers_all_branches() {
+        let mut elements = vec![Element::Text(Cow::Borrowed("a"))];
+        let mut swallowed = false;
+        maybe_push_swallowed_close_break(
+            &mut elements,
+            &[Element::Text(Cow::Borrowed("b"))],
+            false,
+            &mut swallowed,
+        );
+        assert!(swallowed);
+        assert_eq!(elements.len(), 1);
+
+        swallowed = false;
+        maybe_push_swallowed_close_break(
+            &mut elements,
+            &[Element::Text(Cow::Borrowed("b"))],
+            true,
+            &mut swallowed,
+        );
+        assert!(!swallowed);
+        assert!(matches!(elements.last(), Some(Element::LineBreak)));
+
+        let len_with_break = elements.len();
+        maybe_push_swallowed_close_break(
+            &mut elements,
+            &[Element::Text(Cow::Borrowed("b"))],
+            true,
+            &mut swallowed,
+        );
+        assert_eq!(elements.len(), len_with_break);
     }
 }

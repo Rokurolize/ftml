@@ -380,7 +380,7 @@ fn paragraph_break_after_list_close(tokens: &[ExtractedToken<'_>], index: usize)
         tokens.get(cursor - 2),
         tokens.get(cursor - 3),
     ) else {
-        return false;
+        unreachable!("cursor bounds checked above");
     };
     close.token == Token::RightBlock
         && open.token == Token::LeftBlockEnd

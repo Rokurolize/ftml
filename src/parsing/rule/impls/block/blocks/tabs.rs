@@ -1119,8 +1119,7 @@ fn parse_tabview<'r, 't>(
         && parser.body_end_boundary_accepts("tab")
         && !scan_paired
     {
-        restore_wikidot_tabview_split_state(parser, previous_split);
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        return Err(restore_and_fail_tabview(parser, previous_split));
     }
 
     // A failed tab head (one whose title is an elided footnoteblock) leaves its
@@ -1462,6 +1461,22 @@ fn ensure_leading_break_for_tab_foster(tail: &mut Vec<Element<'_>>) {
     ) {
         tail.insert(0, Element::LineBreak);
     }
+}
+
+fn restore_and_fail_tabview<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    previous_split: Option<(bool, usize, Vec<usize>)>,
+) -> ParseError
+where
+    'r: 't,
+{
+    restore_wikidot_tabview_split_state(parser, previous_split);
+    parser.make_err(ParseErrorKind::RuleFailed)
+}
+
+fn fail_degraded_tab_title(parser: &mut Parser<'_, '_>, start: usize) -> ParseError {
+    parser.record_degraded_title(start);
+    parser.make_err(ParseErrorKind::RuleFailed)
 }
 
 fn append_blockquote_tail<'t>(elements: &mut Vec<Element<'t>>, nesting: usize) {
@@ -2377,8 +2392,10 @@ where
                                 parser.current().span.start,
                             );
                             if elided_footnoteblock && !saw_unit && text.is_empty() {
-                                parser.record_degraded_title(current.span.start);
-                                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                                return Err(fail_degraded_tab_title(
+                                    parser,
+                                    current.span.start,
+                                ));
                             }
                             parser.step()?;
                             return Ok(TabLabel {
@@ -3036,10 +3053,10 @@ fn parse_tab<'r, 't>(
                         .tabview_yielded_on_table_cell
                         .set(true);
                     Ok(success)
-                } else if wikidot_at_block_closer_named(parser, BLOCK_TAB.accepts_names) {
-                    parser.get_end_block()?;
-                    Ok(success)
                 } else {
+                    if wikidot_at_block_closer_named(parser, BLOCK_TAB.accepts_names) {
+                        parser.get_end_block()?;
+                    }
                     Ok(success)
                 }
             }
@@ -5685,5 +5702,18 @@ mod targeted_tabs_batch5_tests {
         );
         ensure_leading_break_for_tab_foster(&mut foster);
         assert_eq!(foster.len(), 2);
+    }
+
+    #[test]
+    fn tabs_failure_helpers_restore_and_record_degraded_title() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let err = restore_and_fail_tabview(&mut parser, None);
+        assert_eq!(err.kind(), ParseErrorKind::RuleFailed);
+
+        let err = fail_degraded_tab_title(&mut parser, 0);
+        assert_eq!(err.kind(), ParseErrorKind::RuleFailed);
     }
 }

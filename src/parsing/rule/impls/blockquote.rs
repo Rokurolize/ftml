@@ -1712,6 +1712,35 @@ where
     Ok((false, absorbed_unquoted_footnote))
 }
 
+fn insert_bare_row_if_non_empty<'t>(
+    depths: &mut Vec<(usize, (), NativeQuoteRow<'t>)>,
+    index: usize,
+    depth: usize,
+    bare_elements: Vec<Element<'t>>,
+) {
+    if !bare_elements.is_empty() {
+        depths.insert(
+            index,
+            (depth, (), NativeQuoteRow::content(bare_elements, false)),
+        );
+    }
+}
+
+fn unwrap_blockquote_containers<'t>(elements: Vec<Element<'t>>) -> Vec<Element<'t>> {
+    let mut unwrapped = Vec::with_capacity(elements.len());
+    for element in elements {
+        match element {
+            Element::Container(mut container)
+                if container.ctype() == ContainerType::Blockquote =>
+            {
+                unwrapped.extend(std::mem::take(container.elements_mut()));
+            }
+            other => unwrapped.push(other),
+        }
+    }
+    unwrapped
+}
+
 fn drop_leading_element_decrementing_split(
     elements: &mut Vec<Element<'_>>,
     paragraph_split: &mut Option<Vec<ParagraphSplitEntry>>,
@@ -3010,18 +3039,7 @@ fn finalize_quote_run<'r, 't>(
         .filter_map(|(_, depth_list)| build_blockquote_element(depth_list, wikidot))
         .collect();
     if unwrap_list_scored_inline_blockquote {
-        let mut unwrapped = Vec::with_capacity(elements.len());
-        for element in elements {
-            match element {
-                Element::Container(mut container)
-                    if container.ctype() == ContainerType::Blockquote =>
-                {
-                    unwrapped.extend(std::mem::take(container.elements_mut()));
-                }
-                other => unwrapped.push(other),
-            }
-        }
-        elements = unwrapped;
+        elements = unwrap_blockquote_containers(elements);
     }
     if !state.escaped_rows.is_empty() {
         elements.extend(build_flattened_quote_rows(
@@ -4971,12 +4989,7 @@ fn normalize_wikidot_pipe_table_scored_inline_rows<'t>(
                             }
                             bare_elements.extend(row_elems);
                         }
-                        if !bare_elements.is_empty() {
-                            depths.insert(
-                                i + 1,
-                                (d, (), NativeQuoteRow::content(bare_elements, false)),
-                            );
-                        }
+                        insert_bare_row_if_non_empty(depths, i + 1, d, bare_elements);
                         i += 1;
                         continue;
                     }
@@ -8763,5 +8776,27 @@ mod targeted_blockquote_batch5_tests {
             &mut keep_split
         ));
         assert!(keep_split.is_some());
+    }
+
+    #[test]
+    fn blockquote_batch26_unwrap_blockquote_containers_direct() {
+        let bq = Element::Container(Container::new(
+            ContainerType::Blockquote,
+            vec![Element::LineBreak],
+            AttributeMap::new(),
+        ));
+        let out = unwrap_blockquote_containers(vec![bq, Element::HorizontalRule]);
+        assert_eq!(out.len(), 2);
+        assert!(matches!(out[0], Element::LineBreak));
+        assert!(matches!(out[1], Element::HorizontalRule));
+    }
+
+    #[test]
+    fn blockquote_batch26_insert_bare_row_if_non_empty_direct() {
+        let mut depths = Vec::new();
+        insert_bare_row_if_non_empty(&mut depths, 0, 1, Vec::new());
+        assert!(depths.is_empty());
+        insert_bare_row_if_non_empty(&mut depths, 0, 1, vec![Element::LineBreak]);
+        assert_eq!(depths.len(), 1);
     }
 }

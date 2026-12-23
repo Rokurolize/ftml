@@ -77,6 +77,32 @@ where
     Err(parser.make_err(ParseErrorKind::RuleFailed))
 }
 
+fn resolve_inline_unknown_module_owner_end<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    has_body_end: bool,
+) -> Result<usize, ParseError>
+where
+    'r: 't,
+{
+    if has_body_end {
+        let _ = parser.get_body_text(&BLOCK_MODULE)?;
+    }
+    Ok(parser.current().span.start)
+}
+
+fn consume_module_body_or_closer<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    closer: Option<WikidotModuleCloser>,
+) -> Result<Cow<'t, str>, ParseError>
+where
+    'r: 't,
+{
+    match closer {
+        Some(closer) => consume_wikidot_module_body_at(parser, closer),
+        None => parser.get_body_text(&BLOCK_MODULE),
+    }
+}
+
 fn should_emit_empty_nested_module(
     nested_kind: WikidotNestedModuleKind,
     probe: &Parser<'_, '_>,
@@ -262,12 +288,8 @@ fn parse_fn<'r, 't>(
                 && parser.current().token != Token::InputEnd
             {
                 let source = parser.full_text().inner();
-                let owner_end = if has_body_end {
-                    let _ = parser.get_body_text(&BLOCK_MODULE)?;
-                    parser.current().span.start
-                } else {
-                    parser.current().span.start
-                };
+                let owner_end =
+                    resolve_inline_unknown_module_owner_end(parser, has_body_end)?;
                 return ok!(true; text!(&source[opener_start..owner_end]));
             }
             if has_body_end && body_start == BlockBodyStart::NextPhysicalLine {
@@ -332,10 +354,10 @@ fn parse_fn<'r, 't>(
                 }));
             }
             let body = if !same_line_close_consumed && has_body_end {
-                match wikidot_boundary.as_ref().and_then(|scan| scan.closer) {
-                    Some(closer) => consume_wikidot_module_body_at(parser, closer)?,
-                    None => parser.get_body_text(&BLOCK_MODULE)?,
-                }
+                consume_module_body_or_closer(
+                    parser,
+                    wikidot_boundary.as_ref().and_then(|scan| scan.closer),
+                )?
             } else {
                 Cow::Borrowed("")
             };
@@ -1179,5 +1201,30 @@ mod targeted_batch6_tests {
             WikidotNestedModuleKind::EmptyInnerZeroBytes,
             &parser
         ));
+    }
+
+    #[test]
+    fn module_body_and_owner_end_helpers_cover_both_branches() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "body\n\u{5b}\u{5b}/module]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        let end = resolve_inline_unknown_module_owner_end(&mut parser, true)
+            .expect("owner end with body");
+        assert_eq!(end, source.len());
+
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        let end = resolve_inline_unknown_module_owner_end(&mut parser, false)
+            .expect("owner end without body");
+        assert_eq!(end, 0);
+
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        let body = consume_module_body_or_closer(&mut parser, None).expect("body text");
+        assert_eq!(body.as_ref(), "body");
     }
 }

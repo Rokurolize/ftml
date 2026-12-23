@@ -448,13 +448,7 @@ fn try_consume_strikethrough<'r, 't>(
     let elements =
         append_wikidot_line_close_space(elements, parser.settings().layout.legacy());
     let elements = match vtff_run {
-        Some(run) => match elements {
-            Elements::Single(element) => Elements::Multiple(vec![
-                element,
-                Element::Text(std::borrow::Cow::Owned("-".repeat(run.dash_count - 3))),
-            ]),
-            other => other,
-        },
+        Some(run) => append_vtff_trailing_dashes(elements, run.dash_count),
         None => elements,
     };
     ok!(paragraph_safe; elements, errors)
@@ -579,6 +573,19 @@ fn try_consume_wikidot_strike_across_scored_list<'r, 't>(
         errors,
         false,
     ))
+}
+
+fn append_vtff_trailing_dashes<'t>(
+    elements: Elements<'t>,
+    dash_count: usize,
+) -> Elements<'t> {
+    match elements {
+        Elements::Single(element) => Elements::Multiple(vec![
+            element,
+            Element::Text(std::borrow::Cow::Owned("-".repeat(dash_count - 3))),
+        ]),
+        other => other,
+    }
 }
 
 #[cfg(all(test, feature = "html"))]
@@ -857,5 +864,24 @@ mod targeted_batch4_tests {
             }
             let _ = try_consume_wikidot_strike_across_scored_list(&mut parser);
         }
+    }
+
+    #[test]
+    fn append_vtff_trailing_dashes_preserves_non_single_variants() {
+        assert!(matches!(
+            append_vtff_trailing_dashes(Elements::None, 5),
+            Elements::None
+        ));
+        assert!(matches!(
+            append_vtff_trailing_dashes(Elements::Single(text!("x")), 5),
+            Elements::Multiple(items) if items.len() == 2
+        ));
+        assert!(matches!(
+            append_vtff_trailing_dashes(
+                Elements::Multiple(vec![text!("a"), text!("b")]),
+                5,
+            ),
+            Elements::Multiple(items) if items.len() == 2
+        ));
     }
 }

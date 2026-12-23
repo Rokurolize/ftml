@@ -4156,9 +4156,7 @@ where
                         {
                             scan.update(&probe);
                         } else {
-                            if tail_terminator.is_none() {
-                                tail_terminator = Some(pos);
-                            }
+                            tail_terminator.get_or_insert(pos);
                             break;
                         }
                     }
@@ -5910,9 +5908,7 @@ where
             if let Some(disposition) = self.wikidot_li_non_ending_close_here() {
                 match disposition {
                     WikidotLiCloseDisposition::Silent => {
-                        if self.get_end_block().is_err() {
-                            self.step()?;
-                        }
+                        let _ = consume_end_block_or_step(self)?;
                         first = false;
                         continue;
                     }
@@ -5921,8 +5917,7 @@ where
                         let Some(end) = self.exact_wikidot_li_close_end() else {
                             unreachable!("exact_wikidot_li_close_end already succeeded");
                         };
-                        if self.get_end_block().is_err() {
-                            self.step()?;
+                        if !consume_end_block_or_step(self)? {
                             first = false;
                             continue;
                         }
@@ -7032,9 +7027,10 @@ where
                                 }
                                 if end_probe.current().span.start == designated {
                                     let mut close = end_probe.clone();
-                                    if close.get_end_block().is_ok() {
-                                        found = Some(close.current().span.start);
-                                    }
+                                    found = close
+                                        .get_end_block()
+                                        .ok()
+                                        .map(|_| close.current().span.start);
                                 }
                                 found
                             } else {
@@ -8197,9 +8193,7 @@ where
                             if segment.len() == 1
                                 && let Some(Element::Text(text)) = segment.first_mut()
                             {
-                                if let Some(stripped) = text.strip_prefix('\n') {
-                                    *text = Cow::Owned(stripped.to_owned());
-                                }
+                                strip_leading_newline(text);
                                 let current = segment_safe
                                     .last_mut()
                                     .expect("segment_safe always has a current segment");
@@ -8524,9 +8518,7 @@ where
                     Elements::None => Vec::new(),
                 };
                 let steps = before.len() - self.remaining().len();
-                if steps > 0 || !elements.is_empty() {
-                    consumed_any = true;
-                }
+                consumed_any |= steps > 0 || !elements.is_empty();
                 let absorbed_trailing_break = paragraph_split.is_none()
                     && match steps {
                         0 => false,
@@ -8557,9 +8549,7 @@ where
                                 && let Some(Element::Text(text)) =
                                     segment.elements.first_mut()
                             {
-                                if let Some(stripped) = text.strip_prefix('\n') {
-                                    *text = Cow::Owned(stripped.to_owned());
-                                }
+                                strip_leading_newline(text);
                                 segment.paragraph_safe = true;
                             }
                         }
@@ -13527,6 +13517,25 @@ where
         && parser.wikidot_next_line_opens_list_break_block()
         && !parser.body_end_boundary_accepts("iftags")
         && !parser.has_pending_iftags_end_ahead()
+}
+
+fn consume_end_block_or_step<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Result<bool, ParseError>
+where
+    'r: 't,
+{
+    if parser.get_end_block().is_err() {
+        parser.step()?;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn strip_leading_newline(text: &mut Cow<'_, str>) {
+    if let Some(stripped) = text.strip_prefix('\n') {
+        *text = Cow::Owned(stripped.to_owned());
+    }
 }
 
 #[cfg(test)]
@@ -18674,5 +18683,37 @@ mod residual_batch4_tests {
             &explicit_list
         ));
         assert!(!should_skip_blank_after_explicit_list(&parser, &[]));
+    }
+
+    #[test]
+    fn consume_end_block_or_step_handles_valid_and_invalid_tokens() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let end_tokens = crate::tokenize("\u{5b}\u{5b}/li]]x");
+        let mut end_parser = Parser::new(&end_tokens, &page_info, &settings);
+        end_parser.step().expect("left block end");
+        assert_eq!(consume_end_block_or_step(&mut end_parser).ok(), Some(true));
+        assert_eq!(end_parser.current().slice, "x");
+
+        let plain_tokens = crate::tokenize("xy");
+        let mut plain_parser = Parser::new(&plain_tokens, &page_info, &settings);
+        plain_parser.step().expect("first token");
+        assert_eq!(
+            consume_end_block_or_step(&mut plain_parser).ok(),
+            Some(false)
+        );
+        assert_eq!(plain_parser.current().token, Token::InputEnd);
+    }
+
+    #[test]
+    fn strip_leading_newline_handles_present_and_absent() {
+        let mut with_nl = Cow::Borrowed("\nhello");
+        strip_leading_newline(&mut with_nl);
+        assert_eq!(with_nl.as_ref(), "hello");
+
+        let mut without_nl = Cow::Borrowed("hello");
+        strip_leading_newline(&mut without_nl);
+        assert_eq!(without_nl.as_ref(), "hello");
     }
 }

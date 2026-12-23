@@ -831,18 +831,18 @@ fn nested_tabview_lift<'a, 't>(
     let panels = &later[..panels_len];
     let trailing_tail = later
         .get(panels_len)
-        .and_then(|item| match item {
+        .map(|item| match item {
             TabViewItem::Content(elements) => {
-                Some(row_tail_elements(wikidot_tabview_row_tail_run(elements)))
+                row_tail_elements(wikidot_tabview_row_tail_run(elements))
             }
-            _ => None,
+            _ => unreachable!("later past panels is content"),
         })
         .filter(|elements| !elements.is_empty());
     let literals = items.get(tail_index).and_then(|item| match item {
         TabViewItem::Content(elements) => wikidot_tabview_stray_split(elements)
             .map(|(_, post_start)| &elements[post_start..])
             .filter(|rest| !rest.is_empty()),
-        _ => None,
+        _ => unreachable!("tail index is content item"),
     });
     if stray_index.is_some() && cut == Some(WikidotRowCut::Collapsible) {
         return Some(NestedTabviewLift::PanelsToNavset {

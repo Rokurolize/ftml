@@ -2661,7 +2661,7 @@ fn defer_suppression_seams<'t>(
                 _ => Elements::Multiple(retained),
             }
         }
-        other => other,
+        _other => unreachable!("non-seam elements returned early"),
     };
     deferred
 }

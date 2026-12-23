@@ -3098,13 +3098,7 @@ fn parse_cell_regular<'r, 't>(
     };
     let source_start = parser.current().span.start;
     let probe = parser.clone();
-    if legacy {
-        parser.clear_wikidot_cell_div_li_opener();
-        parser.clear_wikidot_cell_list_count();
-    }
-    if legacy && !wikidot_table_body_end_ahead(&probe, &BLOCK_TABLE_CELL_BODY) {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
+    prepare_legacy_cell_body(parser, &probe, legacy)?;
 
     let parsed = match parse_block(
         parser,
@@ -3232,13 +3226,7 @@ fn parse_cell_header<'r, 't>(
     let block = (&BLOCK_TABLE_CELL_BODY, "table cell (header)");
     let source_start = parser.current().span.start;
     let probe = parser.clone();
-    if legacy {
-        parser.clear_wikidot_cell_div_li_opener();
-        parser.clear_wikidot_cell_list_count();
-    }
-    if legacy && !wikidot_table_body_end_ahead(&probe, &BLOCK_TABLE_CELL_BODY) {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
+    prepare_legacy_cell_body(parser, &probe, legacy)?;
 
     let parsed = match parse_block(
         parser,
@@ -3728,6 +3716,24 @@ fn make_break_only_paragraph<'t>() -> Element<'t> {
         vec![Element::LineBreak],
         AttributeMap::new(),
     ))
+}
+
+fn prepare_legacy_cell_body<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    probe: &Parser<'r, 't>,
+    legacy: bool,
+) -> Result<(), ParseError>
+where
+    'r: 't,
+{
+    if legacy {
+        parser.clear_wikidot_cell_div_li_opener();
+        parser.clear_wikidot_cell_list_count();
+    }
+    if legacy && !wikidot_table_body_end_ahead(probe, &BLOCK_TABLE_CELL_BODY) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    Ok(())
 }
 
 fn cache_underclosed_table_failure(
@@ -4637,6 +4643,19 @@ mod coverage_tests {
                 &BLOCK_TABLE_CELL_BODY,
             );
             assert!(ok.is_ok());
+        });
+    }
+
+    #[test]
+    fn prepare_legacy_cell_body_checks_body_end_when_legacy() {
+        with_parser_mut("x", |parser| {
+            let probe = parser.clone();
+            assert!(prepare_legacy_cell_body(parser, &probe, false).is_ok());
+            assert!(prepare_legacy_cell_body(parser, &probe, true).is_err());
+        });
+        with_parser_mut("x[[/cell]]", |parser| {
+            let probe = parser.clone();
+            assert!(prepare_legacy_cell_body(parser, &probe, true).is_ok());
         });
     }
 }

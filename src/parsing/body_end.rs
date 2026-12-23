@@ -928,4 +928,15 @@ mod targeted_body_end_tests {
         };
         assert!(!wikidot_pair_accepts_close_name(&pair, "div"));
     }
+
+    #[test]
+    fn row_absorb_returns_none_and_false_on_unclosed_div_close() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("\n[[/div\n\n");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.set_wikidot_row_absorb_div_close(true);
+        assert!(parser.wikidot_row_absorb_stray_break_run().is_none());
+        assert!(!parser.wikidot_row_absorb_break_before_closer_line());
+    }
 }

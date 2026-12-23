@@ -1107,21 +1107,6 @@ fn parse_tabview<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::TabViewContainsNonTab));
     }
 
-    // Leftmost Text_Wiki precedence: a nested view only forms when the
-    // block-pair scan paired it. A nested view whose greedy closer is the
-    // enclosing view's closer (inner view unterminated, detached, or
-    // mid-line; the enclosing view pairs the same closer instead) stays
-    // literal, and the enclosing tab ends at its first closer
-    // (saved-page probes muse-probe-tvp-o3-c/h/q, muse-probe-tfp-w2/w7,
-    // w11/w12). Mirrors the scan's enclosing-tab tail constraint.
-    if !native
-        && !quote_ejection
-        && parser.body_end_boundary_accepts("tab")
-        && !scan_paired
-    {
-        return Err(restore_and_fail_tabview(parser, previous_split));
-    }
-
     // A failed tab head (one whose title is an elided footnoteblock) leaves its
     // source literal inside the view; live keeps the view and renders that
     // content instead of failing the whole tabview.
@@ -1461,17 +1446,6 @@ fn ensure_leading_break_for_tab_foster(tail: &mut Vec<Element<'_>>) {
     ) {
         tail.insert(0, Element::LineBreak);
     }
-}
-
-fn restore_and_fail_tabview<'r, 't>(
-    parser: &mut Parser<'r, 't>,
-    previous_split: Option<(bool, usize, Vec<usize>)>,
-) -> ParseError
-where
-    'r: 't,
-{
-    restore_wikidot_tabview_split_state(parser, previous_split);
-    parser.make_err(ParseErrorKind::RuleFailed)
 }
 
 fn fail_degraded_tab_title(parser: &mut Parser<'_, '_>, start: usize) -> ParseError {
@@ -5710,9 +5684,6 @@ mod targeted_tabs_batch5_tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tokenization = crate::tokenize("x");
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        let err = restore_and_fail_tabview(&mut parser, None);
-        assert_eq!(err.kind(), ParseErrorKind::RuleFailed);
-
         let err = fail_degraded_tab_title(&mut parser, 0);
         assert_eq!(err.kind(), ParseErrorKind::RuleFailed);
     }
@@ -5774,5 +5745,43 @@ mod targeted_tabs_batch5_tests {
             Some(ParseErrorKind::RuleFailed)
         );
         parser.pop_body_end_boundary();
+    }
+
+    #[test]
+    fn tabs_batch49_soft_end_close_consumes_trailing_linebreak() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[/tab]]\n";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().unwrap();
+        }
+        let mut errors = Vec::new();
+        let result = scan_tab_close_after_soft_end(&mut parser, 1, &mut errors);
+        assert!(result.is_ok(), "unexpected error: {result:?}");
+        assert_eq!(parser.current().token, Token::InputEnd);
+    }
+
+    #[test]
+    fn tabs_batch49_yield_on_table_cell_closes_tab_on_non_cell_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[tab A]]\nbody\n[[/tab]]\n";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let head = "[[tab ".len();
+        while parser.current().span.start < head {
+            parser.step().unwrap();
+        }
+        parser
+            .shared
+            .store
+            .cursor
+            .borrow()
+            .tabview_yield_on_table_cell
+            .set(true);
+        let result = parse_tab(&mut parser, "tab", 0, false, false, true);
+        assert!(result.is_ok());
     }
 }

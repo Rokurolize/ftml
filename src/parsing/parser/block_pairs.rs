@@ -3906,7 +3906,7 @@ impl<'a, 't> Scanner<'a, 't> {
                     &inner_div_closers,
                 )
             else {
-                continue;
+                unreachable!("activated exhibited div has a following div closer");
             };
             let search_from = spent_closer.map_or(insert_at + 1, |index| index + 1);
             let Some(promoted_closer) = (search_from..modified.len()).find(|&index| {

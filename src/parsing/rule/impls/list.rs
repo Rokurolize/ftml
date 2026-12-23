@@ -2700,14 +2700,13 @@ where
             if let Ok(cf_success) =
                 super::clear_float::RULE_CLEAR_FLOAT.try_consume(&mut probe)
             {
-                if matches!(
+                debug_assert!(matches!(
                     probe.current().token,
                     Token::ClearFloatBoth
                         | Token::ClearFloatLeft
                         | Token::ClearFloatRight
-                ) {
-                    let _ = probe.step();
-                }
+                ));
+                let _ = probe.step();
                 if probe.current().token == Token::LineBreak {
                     let _ = probe.step();
                 }

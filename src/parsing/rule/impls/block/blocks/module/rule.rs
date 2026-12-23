@@ -48,6 +48,17 @@ pub const BLOCK_MODULE: BlockRule = BlockRule {
     parse_fn,
 };
 
+fn empty_runtime_module_element<'t>(
+    subname: &'t str,
+    arguments: Arguments<'t>,
+) -> Element<'t> {
+    Element::Module(Module::Runtime {
+        name: cow!(subname),
+        arguments: arguments.into_raw_vec(),
+        body: Cow::Borrowed(""),
+    })
+}
+
 fn consume_module_same_line_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
     opener_start: usize,
@@ -207,11 +218,7 @@ fn parse_fn<'r, 't>(
                     arguments,
                     opener_start,
                 ),
-                None => ok!(false; Element::Module(Module::Runtime {
-                    name: cow!(subname),
-                    arguments: arguments.into_raw_vec(),
-                    body: Cow::Borrowed(""),
-                })),
+                None => ok!(false; empty_runtime_module_element(subname, arguments)),
             }
         })();
         let _ = parser.take_wikidot_module_empty_body();
@@ -241,11 +248,7 @@ fn parse_fn<'r, 't>(
             let is_standard_runtime = Module::is_wikidot_standard_runtime_name(subname);
             if reemit_code_or_html {
                 if is_standard_runtime {
-                    return ok!(false; Element::Module(Module::Runtime {
-                        name: cow!(subname),
-                        arguments: arguments.into_raw_vec(),
-                        body: Cow::Borrowed(""),
-                    }));
+                    return ok!(false; empty_runtime_module_element(subname, arguments));
                 }
                 return ok!(false; wikidot_unknown_module_error(subname));
             }
@@ -277,20 +280,12 @@ fn parse_fn<'r, 't>(
                 let body = match body {
                     Ok(body) => body,
                     Err(error) if error.kind() == ParseErrorKind::EndOfInput => {
-                        return ok!(false; Element::Module(Module::Runtime {
-                            name: cow!(subname),
-                            arguments: arguments.into_raw_vec(),
-                            body: Cow::Borrowed(""),
-                        }));
+                        return ok!(false; empty_runtime_module_element(subname, arguments));
                     }
                     Err(error) => return Err(error),
                 };
                 if wikidot_module_body_blank(&body) {
-                    return ok!(false; Element::Module(Module::Runtime {
-                        name: cow!(subname),
-                        arguments: arguments.into_raw_vec(),
-                        body: Cow::Borrowed(""),
-                    }));
+                    return ok!(false; empty_runtime_module_element(subname, arguments));
                 }
                 let mut body = body;
                 let nested_kind = if wikidot_boundary.is_some() {
@@ -299,11 +294,7 @@ fn parse_fn<'r, 't>(
                     classify_wikidot_nested_module(&body)
                 };
                 if should_emit_empty_nested_module(nested_kind, &probe) {
-                    return ok!(false; Element::Module(Module::Runtime {
-                        name: cow!(subname),
-                        arguments: arguments.into_raw_vec(),
-                        body: Cow::Borrowed(""),
-                    }));
+                    return ok!(false; empty_runtime_module_element(subname, arguments));
                 }
                 match nested_kind {
                     WikidotNestedModuleKind::None

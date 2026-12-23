@@ -1770,6 +1770,21 @@ enum ScoredAliasDivHead {
     AbsorbFlatSwallowedAliasBody(&'static str, usize),
 }
 
+fn select_scored_alias_div_head(
+    pair_flat: bool,
+    has_body_end: impl FnOnce() -> bool,
+    flat: ScoredAliasDivHead,
+    nested: ScoredAliasDivHead,
+) -> Option<ScoredAliasDivHead> {
+    if pair_flat {
+        Some(flat)
+    } else if has_body_end() {
+        Some(nested)
+    } else {
+        None
+    }
+}
+
 fn try_consume_wikidot_div_scored_alias_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
     opener_start: usize,
@@ -1803,15 +1818,16 @@ where
                         unreachable!();
                     }
                 }
-                if close_tail.current().span.start == pair.body_start_byte {
-                    if pair.flat {
-                        parser.update(&close_tail);
-                        return Ok(Some(ScoredAliasDivHead::AbsorbFlatDiv));
-                    }
-                    if wikidot_div_body_end_ahead(&close_tail, &BLOCK_DIV) {
-                        parser.update(&close_tail);
-                        return Ok(Some(ScoredAliasDivHead::AbsorbSiblingDiv));
-                    }
+                if close_tail.current().span.start == pair.body_start_byte
+                    && let Some(selected) = select_scored_alias_div_head(
+                        pair.flat,
+                        || wikidot_div_body_end_ahead(&close_tail, &BLOCK_DIV),
+                        ScoredAliasDivHead::AbsorbFlatDiv,
+                        ScoredAliasDivHead::AbsorbSiblingDiv,
+                    )
+                {
+                    parser.update(&close_tail);
+                    return Ok(Some(selected));
                 }
             } else if pair.body_start_byte > alias_body_start
                 && pair.body_start_byte < alias_end_byte
@@ -1830,20 +1846,17 @@ where
                     } else {
                         "[[/span]]"
                     };
-                    if pair.flat {
-                        parser.update(&close_tail);
-                        return Ok(Some(
-                            ScoredAliasDivHead::AbsorbFlatSwallowedAliasBody(
-                                orphan_closer,
-                                pair.closer_byte,
-                            ),
-                        ));
-                    }
-                    if wikidot_div_body_end_ahead(&close_tail, &BLOCK_DIV) {
-                        parser.update(&close_tail);
-                        return Ok(Some(ScoredAliasDivHead::AbsorbSwallowedAliasBody(
+                    if let Some(selected) = select_scored_alias_div_head(
+                        pair.flat,
+                        || wikidot_div_body_end_ahead(&close_tail, &BLOCK_DIV),
+                        ScoredAliasDivHead::AbsorbFlatSwallowedAliasBody(
                             orphan_closer,
-                        )));
+                            pair.closer_byte,
+                        ),
+                        ScoredAliasDivHead::AbsorbSwallowedAliasBody(orphan_closer),
+                    ) {
+                        parser.update(&close_tail);
+                        return Ok(Some(selected));
                     }
                 }
             }
@@ -5809,5 +5822,36 @@ mod targeted_div_tests {
             &mut output,
         );
         assert_eq!(output, vec![text!("one"), text!("two"), text!("three")]);
+    }
+
+    #[test]
+    fn select_scored_alias_div_head_covers_all_outcomes() {
+        assert!(matches!(
+            select_scored_alias_div_head(
+                true,
+                || false,
+                ScoredAliasDivHead::AbsorbFlatDiv,
+                ScoredAliasDivHead::AbsorbSiblingDiv,
+            ),
+            Some(ScoredAliasDivHead::AbsorbFlatDiv)
+        ));
+        assert!(matches!(
+            select_scored_alias_div_head(
+                false,
+                || true,
+                ScoredAliasDivHead::AbsorbFlatDiv,
+                ScoredAliasDivHead::AbsorbSiblingDiv,
+            ),
+            Some(ScoredAliasDivHead::AbsorbSiblingDiv)
+        ));
+        assert!(
+            select_scored_alias_div_head(
+                false,
+                || false,
+                ScoredAliasDivHead::AbsorbFlatDiv,
+                ScoredAliasDivHead::AbsorbSiblingDiv,
+            )
+            .is_none()
+        );
     }
 }

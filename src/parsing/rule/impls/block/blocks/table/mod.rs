@@ -2061,9 +2061,7 @@ fn parse_table_inner<'r, 't>(
     };
     let mut source_end = parser.current().span.start;
     if legacy && !has_explicit_closer(&probe, source_end, &["table"]) {
-        if let Some(owner_start) = owner_start {
-            parser.cache_underclosed_block_failure(BLOCK_TABLE.name, owner_start);
-        }
+        cache_underclosed_table_failure(parser, BLOCK_TABLE.name, owner_start);
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     if legacy
@@ -2199,9 +2197,7 @@ fn parse_table_inner<'r, 't>(
         ) {
             return result;
         }
-        if let Some(owner_start) = owner_start {
-            parser.cache_underclosed_block_failure(BLOCK_TABLE.name, owner_start);
-        }
+        cache_underclosed_table_failure(parser, BLOCK_TABLE.name, owner_start);
         return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
     }
     if legacy {
@@ -2865,9 +2861,7 @@ fn parse_row<'r, 't>(
     };
     let source_end = parser.current().span.start;
     if legacy && !has_explicit_closer(&probe, source_end, &["row"]) {
-        if let Some(owner_start) = owner_start {
-            parser.cache_underclosed_block_failure(BLOCK_TABLE_ROW.name, owner_start);
-        }
+        cache_underclosed_table_failure(parser, BLOCK_TABLE_ROW.name, owner_start);
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -3141,20 +3135,14 @@ fn parse_cell_regular<'r, 't>(
     let source_end = parser.current().span.start;
     let source = &parser.full_text().inner()[source_start..source_end];
     if legacy && !has_explicit_closer(&probe, source_end, &["cell", "hcell"]) {
-        if let Some(recovered) = try_recover_line_block_cell_close(
+        return recover_or_fail_unclosed_cell(
             parser,
             &probe,
             opener_start,
+            owner_start,
             in_head,
             block.0,
-        ) {
-            return Ok(recovered);
-        }
-        if let Some(owner_start) = owner_start {
-            parser
-                .cache_underclosed_block_failure(BLOCK_TABLE_CELL_BODY.name, owner_start);
-        }
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        );
     }
     let (mut cell_elements, foster, had_foster) =
         split_wikidot_foster(parser, parsed.elements);
@@ -3281,20 +3269,14 @@ fn parse_cell_header<'r, 't>(
     let source_end = parser.current().span.start;
     let source = &parser.full_text().inner()[source_start..source_end];
     if legacy && !has_explicit_closer(&probe, source_end, &["cell", "hcell"]) {
-        if let Some(recovered) = try_recover_line_block_cell_close(
+        return recover_or_fail_unclosed_cell(
             parser,
             &probe,
             opener_start,
+            owner_start,
             in_head,
             block.0,
-        ) {
-            return Ok(recovered);
-        }
-        if let Some(owner_start) = owner_start {
-            parser
-                .cache_underclosed_block_failure(BLOCK_TABLE_CELL_BODY.name, owner_start);
-        }
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        );
     }
     let (mut cell_elements, foster, had_foster) =
         split_wikidot_foster(parser, parsed.elements);
@@ -3746,6 +3728,40 @@ fn make_break_only_paragraph<'t>() -> Element<'t> {
         vec![Element::LineBreak],
         AttributeMap::new(),
     ))
+}
+
+fn cache_underclosed_table_failure(
+    parser: &Parser<'_, '_>,
+    block_name: &'static str,
+    owner_start: Option<usize>,
+) {
+    if let Some(owner_start) = owner_start {
+        parser.cache_underclosed_block_failure(block_name, owner_start);
+    }
+}
+
+fn recover_or_fail_unclosed_cell<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    probe: &Parser<'r, 't>,
+    opener_start: usize,
+    owner_start: Option<usize>,
+    in_head: bool,
+    block_rule: &BlockRule,
+) -> ParseResult<'r, 't, Elements<'t>>
+where
+    'r: 't,
+{
+    if let Some(recovered) = try_recover_line_block_cell_close(
+        parser,
+        probe,
+        opener_start,
+        in_head,
+        block_rule,
+    ) {
+        return Ok(recovered);
+    }
+    cache_underclosed_table_failure(parser, BLOCK_TABLE_CELL_BODY.name, owner_start);
+    Err(parser.make_err(ParseErrorKind::RuleFailed))
 }
 
 fn push_ejected_closer_tail<'t>(
@@ -4587,5 +4603,40 @@ mod coverage_tests {
                 Element::Text(Cow::Borrowed("\n")),
             ]
         );
+    }
+
+    #[test]
+    fn cache_underclosed_and_unclosed_cell_helpers_cover_branches() {
+        with_parser_mut("[[cell]]x", |parser| {
+            cache_underclosed_table_failure(parser, BLOCK_TABLE.name, None);
+            cache_underclosed_table_failure(parser, BLOCK_TABLE.name, Some(0));
+            let _ = parser.get_block_name(false).expect("cell head");
+            let probe = parser.clone();
+            let err = recover_or_fail_unclosed_cell(
+                parser,
+                &probe,
+                0,
+                Some(0),
+                false,
+                &BLOCK_TABLE_CELL_BODY,
+            );
+            assert!(err.is_err());
+        });
+        with_parser_mut("* [[cell]]a[[/table]][[/cell]][[/row]]", |parser| {
+            parser.step().expect("step past bullet");
+            parser.step().expect("step past space");
+            let opener_start = parser.current().span.start;
+            let _ = parser.get_block_name(false).expect("cell head");
+            let probe = parser.clone();
+            let ok = recover_or_fail_unclosed_cell(
+                parser,
+                &probe,
+                opener_start,
+                None,
+                false,
+                &BLOCK_TABLE_CELL_BODY,
+            );
+            assert!(ok.is_ok());
+        });
     }
 }

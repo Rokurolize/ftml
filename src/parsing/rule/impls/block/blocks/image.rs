@@ -131,14 +131,9 @@ fn parse_fn<'r, 't>(
                 }
             }
         }
-        match scan_wikidot_crossline_raws(&source) {
-            CrosslineRawScan::Unchanged => {}
-            CrosslineRawScan::Flattened(flattened) => {
-                source = Cow::Owned(flattened);
-            }
-            CrosslineRawScan::NonEmptyRaw => {
-                return Err(parser.make_err(ParseErrorKind::RuleFailed));
-            }
+        let scan = scan_wikidot_crossline_raws(&source);
+        if !apply_crossline_raw_scan(&mut source, scan) {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
         arguments.map_values(|value| match scan_wikidot_crossline_raws(value) {
             CrosslineRawScan::Flattened(flattened) => Some(flattened),
@@ -239,6 +234,17 @@ enum CrosslineRawScan {
     Unchanged,
     Flattened(String),
     NonEmptyRaw,
+}
+
+fn apply_crossline_raw_scan(source: &mut Cow<'_, str>, scan: CrosslineRawScan) -> bool {
+    match scan {
+        CrosslineRawScan::Unchanged => true,
+        CrosslineRawScan::Flattened(flattened) => {
+            *source = Cow::Owned(flattened);
+            true
+        }
+        CrosslineRawScan::NonEmptyRaw => false,
+    }
 }
 
 fn scan_wikidot_crossline_raws(text: &str) -> CrosslineRawScan {
@@ -1075,5 +1081,24 @@ mod targeted_batch4_tests {
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.enter_wikidot_span_body(false);
         assert!(raw_image_head(&mut parser).is_none());
+    }
+
+    #[test]
+    fn apply_crossline_raw_scan_covers_all_variants() {
+        let mut source = Cow::Borrowed("orig");
+        assert!(apply_crossline_raw_scan(
+            &mut source,
+            CrosslineRawScan::Unchanged
+        ));
+        assert_eq!(source, "orig");
+        assert!(apply_crossline_raw_scan(
+            &mut source,
+            CrosslineRawScan::Flattened("flat".to_owned()),
+        ));
+        assert_eq!(source, "flat");
+        assert!(!apply_crossline_raw_scan(
+            &mut source,
+            CrosslineRawScan::NonEmptyRaw
+        ));
     }
 }

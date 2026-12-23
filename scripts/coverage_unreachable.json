@@ -1575,9 +1575,9 @@
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
-      1824,
+      1840,
       "try_consume_wikidot_div_scored_alias_head",
-      "3061018d8be15080",
+      "cf3918804208246b",
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
@@ -2383,9 +2383,9 @@
       "The item matches Tab immediately before replacement."
     ],
     [
-      1463,
+      1474,
       "append_blockquote_tail",
-      "079ffeb5afcfad59",
+      "07736ab576892492",
       "Preceding guard matched Blockquote Container at elements.last()."
     ],
     [

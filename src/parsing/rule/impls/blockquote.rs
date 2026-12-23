@@ -1712,6 +1712,28 @@ where
     Ok((false, absorbed_unquoted_footnote))
 }
 
+fn drop_leading_element_decrementing_split(
+    elements: &mut Vec<Element<'_>>,
+    paragraph_split: &mut Option<Vec<ParagraphSplitEntry>>,
+) {
+    elements.remove(0);
+    if let Some(counts) = paragraph_split {
+        counts[0].0 -= 1;
+    }
+}
+
+fn remove_first_footnote_clearing_split(
+    elements: &mut Vec<Element<'_>>,
+    paragraph_split: &mut Option<Vec<ParagraphSplitEntry>>,
+) -> bool {
+    let len_before = elements.len();
+    let removed = remove_first_footnote(elements);
+    if elements.len() != len_before {
+        *paragraph_split = None;
+    }
+    removed
+}
+
 fn finish_native_quote_row(
     parser: &mut Parser<'_, '_>,
     quote_run_active: &mut bool,
@@ -2438,19 +2460,13 @@ where
         && matches!(elements.first(), Some(Element::Text(text)) if text.chars().all(|c| c.is_ascii_whitespace()))
         && !matches!(elements.get(1), Some(Element::Text(_)))
     {
-        elements.remove(0);
-        if let Some(counts) = &mut paragraph_split {
-            counts[0].0 -= 1;
-        }
+        drop_leading_element_decrementing_split(&mut elements, &mut paragraph_split);
     }
     if parser.settings().layout.legacy()
         && unowned_footnote_first(parser, content_start, physical_line_end, &elements)
     {
-        let len_before_footnote_removal = elements.len();
-        let removed = remove_first_footnote(&mut elements);
-        if elements.len() != len_before_footnote_removal {
-            paragraph_split = None;
-        }
+        let removed =
+            remove_first_footnote_clearing_split(&mut elements, &mut paragraph_split);
         debug_assert!(removed, "footnote-first classification found no footnote");
         if removed
             && !elements.is_empty()
@@ -8715,5 +8731,37 @@ mod targeted_blockquote_batch5_tests {
         let mut active = true;
         finish_native_quote_row(&mut parser, &mut active).expect("line break");
         assert!(active);
+    }
+
+    #[test]
+    fn blockquote_batch25_split_helpers_direct() {
+        use crate::parsing::ParagraphSplitKind;
+
+        let mut elements = vec![Element::LineBreak, Element::HorizontalRule];
+        let mut split = Some(vec![(2, true, ParagraphSplitKind::Paragraph)]);
+        drop_leading_element_decrementing_split(&mut elements, &mut split);
+        assert_eq!(elements.len(), 1);
+        assert_eq!(split, Some(vec![(1, true, ParagraphSplitKind::Paragraph)]));
+
+        let mut no_split = None;
+        drop_leading_element_decrementing_split(&mut elements, &mut no_split);
+        assert!(elements.is_empty());
+        assert!(no_split.is_none());
+
+        let mut with_fn = vec![Element::Footnote(0.into())];
+        let mut fn_split = Some(vec![(1, true, ParagraphSplitKind::Paragraph)]);
+        assert!(remove_first_footnote_clearing_split(
+            &mut with_fn,
+            &mut fn_split
+        ));
+        assert!(fn_split.is_none());
+
+        let mut without_fn = vec![Element::HorizontalRule];
+        let mut keep_split = Some(vec![(1, true, ParagraphSplitKind::Paragraph)]);
+        assert!(!remove_first_footnote_clearing_split(
+            &mut without_fn,
+            &mut keep_split
+        ));
+        assert!(keep_split.is_some());
     }
 }

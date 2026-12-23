@@ -147,6 +147,22 @@ where
     Ok(Some(Elements::Multiple(elements)))
 }
 
+fn normalize_wikidot_interwiki_url<'t>(raw_url: Cow<'t, str>) -> Option<Cow<'t, str>> {
+    if wikidot_target_has_discarded_control_in_scheme_prefix(raw_url.as_ref()) {
+        return None;
+    }
+    let url = discard_wikidot_controls(raw_url);
+    if url.is_empty()
+        || url.len() > MAX_WIKIDOT_SINGLE_LINK_TARGET_BYTES
+        || wikidot_link_disposition(&url) != WikidotLinkDisposition::LabelOnly
+        || !wikidot_interwiki_source_valid(&url)
+        || wikidot_interwiki_path_starts_with_colon(&url)
+    {
+        return None;
+    }
+    Some(url)
+}
+
 fn elements_into_vec_with_open_bracket<'t>(item: Elements<'t>) -> Vec<Element<'t>> {
     let mut elements = match item {
         Elements::Multiple(elements) => elements,
@@ -9686,22 +9702,7 @@ where
         unreachable!("comment-elided close matched above");
     }
 
-    let raw_url = field.into_cow();
-    if wikidot_target_has_discarded_control_in_scheme_prefix(raw_url.as_ref()) {
-        return None;
-    }
-    let url = discard_wikidot_controls(raw_url);
-    if url.is_empty()
-        || url.len() > MAX_WIKIDOT_SINGLE_LINK_TARGET_BYTES
-        || wikidot_link_disposition(&url) != WikidotLinkDisposition::LabelOnly
-        || !wikidot_interwiki_source_valid(&url)
-    {
-        return None;
-    }
-
-    if wikidot_interwiki_path_starts_with_colon(&url) {
-        return None;
-    }
+    let url = normalize_wikidot_interwiki_url(field.into_cow())?;
     let expanded = attempt.settings().interwiki.build(&url)?;
     let label = wikidot_interwiki_path_label(&url);
     parser.update(&attempt);
@@ -15545,6 +15546,21 @@ mod targeted_batch5_tests {
                 text!("b"),
             ])),
             vec![text!("["), text!("a"), text!("b")]
+        );
+    }
+
+    #[test]
+    fn normalize_wikidot_interwiki_url_rejects_controls_and_leading_colon() {
+        assert!(
+            normalize_wikidot_interwiki_url(Cow::Borrowed("\u{0001}wikipedia:Page"))
+                .is_none()
+        );
+        assert!(
+            normalize_wikidot_interwiki_url(Cow::Borrowed("wikipedia::Page")).is_none()
+        );
+        assert_eq!(
+            normalize_wikidot_interwiki_url(Cow::Borrowed("wikipedia:Page")),
+            Some(Cow::Borrowed("wikipedia:Page"))
         );
     }
 }

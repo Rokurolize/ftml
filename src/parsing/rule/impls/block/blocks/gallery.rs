@@ -144,6 +144,13 @@ fn parse_fn<'r, 't>(
     )
 }
 
+fn collect_resolved_gallery_arguments(
+    resolved_head: &str,
+) -> Option<Vec<GalleryArgument<'static>>> {
+    parse_gallery_head_arguments(resolved_head, true)
+        .map(|arguments| arguments.iter().map(GalleryArgument::to_owned).collect())
+}
+
 fn parse_segmented_arg_gallery<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -220,15 +227,12 @@ fn parse_segmented_arg_gallery<'r, 't>(
     if gallery_head_end(&resolved_head) != Some(resolved_head.len()) {
         return Some(Err(parser.make_err(ParseErrorKind::RuleFailed)));
     }
-    let arguments: Vec<GalleryArgument<'static>> =
-        match parse_gallery_head_arguments(&resolved_head, true) {
-            Some(arguments) => arguments.iter().map(GalleryArgument::to_owned).collect(),
-            None => {
-                return Some(Err(
-                    parser.make_err(ParseErrorKind::BlockMalformedArguments)
-                ));
-            }
-        };
+    let arguments = match collect_resolved_gallery_arguments(&resolved_head) {
+        Some(arguments) => arguments,
+        None => {
+            return Some(Err(parser.make_err(ParseErrorKind::BlockMalformedArguments)));
+        }
+    };
     Some(finish_gallery(
         parser,
         opener_start,
@@ -1627,5 +1631,13 @@ mod targeted_batch5_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let _ = parse_segmented_arg_gallery(&mut parser, "gallery", 0, 9, false);
+    }
+
+    #[test]
+    fn collect_resolved_gallery_arguments_handles_valid_and_malformed() {
+        assert!(
+            collect_resolved_gallery_arguments("[[gallery size=\"small\"]]").is_some()
+        );
+        assert!(collect_resolved_gallery_arguments("[[notgallery]]").is_none());
     }
 }

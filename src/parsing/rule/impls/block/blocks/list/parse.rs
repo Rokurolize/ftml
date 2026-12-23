@@ -848,12 +848,7 @@ fn assemble_explicit_list_items<'r, 't>(
                     && partial_count == 0
                     && literal_elements.iter().any(|el| !el.is_whitespace())
                 {
-                    while literal_elements.first().is_some_and(Element::is_whitespace) {
-                        literal_elements.remove(0);
-                    }
-                    while literal_elements.last().is_some_and(Element::is_whitespace) {
-                        literal_elements.pop();
-                    }
+                    trim_literal_prefix_whitespace(&mut literal_elements);
                     never_close_loose_prefix.append(&mut literal_elements);
                 } else {
                     let after_list =
@@ -872,13 +867,7 @@ fn assemble_explicit_list_items<'r, 't>(
                                     Some(Element::List { wikidot_explicit_block: false, .. })
                                 )
                         )
-                        && literal_elements.iter().all(|el| {
-                            el.paragraph_safe()
-                                || matches!(
-                                    el,
-                                    Element::LineBreak | Element::LineBreaks(_)
-                                )
-                        })
+                        && literal_elements.iter().all(element_is_safe_or_break)
                         && literal_elements.iter().any(|el| {
                             !el.is_whitespace()
                                 && !matches!(
@@ -1586,10 +1575,9 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
             .iter()
             .rposition(|el| matches!(el, Element::DefinitionList(_)))
         && dl_idx + 1 < literal_elements.len()
-        && literal_elements[dl_idx + 1..].iter().all(|el| {
-            el.paragraph_safe()
-                || matches!(el, Element::LineBreak | Element::LineBreaks(_))
-        })
+        && literal_elements[dl_idx + 1..]
+            .iter()
+            .all(element_is_safe_or_break)
         && literal_elements[dl_idx + 1..].iter().any(|el| {
             !el.is_whitespace()
                 && !matches!(el, Element::LineBreak | Element::LineBreaks(_))
@@ -6271,15 +6259,7 @@ pub(super) fn parse_list_item<'r, 't>(
                     ListItem::SubList { .. } => unreachable!("checked deep items"),
                 })
                 .collect();
-            if deep_formation {
-                elements = vec![Element::Container(Container::new(
-                    ContainerType::Paragraph,
-                    inner,
-                    AttributeMap::new(),
-                ))];
-            } else {
-                elements = inner;
-            }
+            elements = unwrap_deep_marker_run_list(inner, deep_formation);
         }
         // lihoist p23-early (LT46): an explicit-list body item that is a
         // depth-2+ marker line (a `(none)`-styled literal item starting at
@@ -9120,6 +9100,34 @@ fn wikidot_li_trailing_blank_wraps(
             && wikidot_scored_li_has_trailing_space_blank_after_list_close(remainder))
 }
 
+fn trim_literal_prefix_whitespace(elements: &mut Vec<Element<'_>>) {
+    while elements.first().is_some_and(Element::is_whitespace) {
+        elements.remove(0);
+    }
+    while elements.last().is_some_and(Element::is_whitespace) {
+        elements.pop();
+    }
+}
+
+fn element_is_safe_or_break(el: &Element<'_>) -> bool {
+    el.paragraph_safe() || matches!(el, Element::LineBreak | Element::LineBreaks(_))
+}
+
+fn unwrap_deep_marker_run_list<'t>(
+    inner: Vec<Element<'t>>,
+    deep_formation: bool,
+) -> Vec<Element<'t>> {
+    if deep_formation {
+        vec![Element::Container(Container::new(
+            ContainerType::Paragraph,
+            inner,
+            AttributeMap::new(),
+        ))]
+    } else {
+        inner
+    }
+}
+
 #[cfg(test)]
 mod crossed_pipe_follower_tests {
     use super::*;
@@ -11172,5 +11180,27 @@ mod crossed_pipe_follower_tests {
             false,
             "[[/ul]] \n\nmore"
         ));
+    }
+
+    #[test]
+    fn literal_prefix_safe_or_break_and_deep_marker_helpers() {
+        let mut elements = vec![text!(" "), text!("a"), text!(" ")];
+        trim_literal_prefix_whitespace(&mut elements);
+        assert_eq!(elements, vec![text!("a")]);
+
+        assert!(element_is_safe_or_break(&text!("a")));
+        assert!(element_is_safe_or_break(&Element::LineBreak));
+        assert!(!element_is_safe_or_break(&Element::HorizontalRule));
+
+        let wrapped = unwrap_deep_marker_run_list(vec![text!("x")], true);
+        assert!(matches!(
+            wrapped.as_slice(),
+            [Element::Container(c)]
+                if c.ctype() == ContainerType::Paragraph && c.elements() == [text!("x")]
+        ));
+        assert_eq!(
+            unwrap_deep_marker_run_list(vec![text!("x")], false),
+            vec![text!("x")]
+        );
     }
 }

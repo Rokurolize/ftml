@@ -150,9 +150,8 @@ fn try_consume_fn<'r, 't>(
                     if parser.current().token == Token::Whitespace {
                         parser.step()?;
                     }
-                    if parser.current().token == Token::LineBreak {
-                        parser.step()?;
-                    }
+                    debug_assert_eq!(parser.current().token, Token::LineBreak);
+                    parser.step()?;
                     return ok!(false; Element::LineBreak);
                 }
                 return if generated.is_empty() && parser.settings().layout.legacy() {

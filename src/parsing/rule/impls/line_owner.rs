@@ -1881,23 +1881,24 @@ where
             elements.pop();
             popped_trailing_break = true;
         }
-        if let Some(Element::List {
+        let Some(Element::List {
             ltype,
             items,
             wikidot_unclosed,
             ..
         }) = elements.first_mut()
-        {
-            *ltype = ListType::Bullet;
-            *wikidot_unclosed = true;
-            if popped_trailing_break {
-                let mut item_attributes = AttributeMap::new();
-                item_attributes.insert("style", cow!("list-style: none"));
-                items.push(ListItem::Elements {
-                    elements: vec![Element::LineBreak],
-                    attributes: item_attributes,
-                });
-            }
+        else {
+            unreachable!("flipped numbered list remains first");
+        };
+        *ltype = ListType::Bullet;
+        *wikidot_unclosed = true;
+        if popped_trailing_break {
+            let mut item_attributes = AttributeMap::new();
+            item_attributes.insert("style", cow!("list-style: none"));
+            items.push(ListItem::Elements {
+                elements: vec![Element::LineBreak],
+                attributes: item_attributes,
+            });
         }
     }
     parser.update(&candidate);

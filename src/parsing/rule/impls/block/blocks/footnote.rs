@@ -4135,6 +4135,10 @@ mod targeted_footnote_batch5_tests {
         let mut multi = vec![Element::Text(Cow::Borrowed("a")), Element::LineBreak];
         clear_sole_line_break(&mut multi);
         assert_eq!(multi.len(), 2);
+
+        assert!(!wikidot_ends_with_closed_scored_inline(
+            "[[spanfoo[[/span]]"
+        ));
     }
 
     #[test]

@@ -791,6 +791,18 @@
       "The edge test matches the indexed container before taking its children."
     ],
     [
+      13220,
+      "close_kind",
+      "8eed6cd1a63b4202",
+      "push_shell_link pushed WikidotBlockFrame."
+    ],
+    [
+      13223,
+      "close_kind",
+      "073dfdfd4be70255",
+      "push_shell_link sets collapsible_link."
+    ],
+    [
       13343,
       "unwrap_paragraph_before_close",
       "b9a86621116b183a",
@@ -2043,6 +2055,12 @@
   ],
   "src/parsing/rule/impls/block/blocks/list/parse.rs": [
     [
+      823,
+      "assemble_explicit_list_items",
+      "f098051aee6d86e0",
+      "pre-li inline left Elements tail."
+    ],
+    [
       993,
       "assemble_explicit_list_items",
       "3d37dda19822e4ef",
@@ -2549,15 +2567,15 @@
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
-      4557,
+      4547,
       "compute_wikidot_li_cross_scan",
-      "026d0a8f078bd85f",
+      "2cf32596176384bb",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
-      4560,
+      4550,
       "compute_wikidot_li_cross_scan",
-      "e1fc916ef598baa0",
+      "8e676c5c81f0a852",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
@@ -3007,6 +3025,12 @@
       "collect_hoisted_leaf_items",
       "0f133aa78515fcdc",
       "partition_hoisted_elements only pushes Element::List into lists."
+    ],
+    [
+      1891,
+      "parse_lost_owner_list_block",
+      "b6a9fd1936deebd8",
+      "flipped numbered list remains first."
     ]
   ],
   "src/parsing/rule/impls/link_single.rs": [
@@ -3291,6 +3315,12 @@
       "pipes_before_list_closer",
       "10d05c369d2472ed",
       "Lowercased line matched list opener and \"[[\" is ASCII, so find(\"[[\") is always Some."
+    ],
+    [
+      3458,
+      "try_consume_fn",
+      "897164faa6bb364a",
+      "success.item verified as Element::Table at entry."
     ]
   ],
   "src/parsing/rule/impls/url.rs": [

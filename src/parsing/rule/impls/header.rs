@@ -2059,5 +2059,18 @@ mod targeted_header_batch5_tests {
             toc,
             vec![Element::Text(Cow::Borrowed("\u{5b}\u{5b}collapsible]]"))]
         );
+        apply_collapsible_heading_toc(
+            &mut toc,
+            source,
+            head,
+            false,
+            false,
+            Some(closer),
+            None,
+        );
+        assert_eq!(
+            toc,
+            vec![Element::Text(Cow::Borrowed("\u{5b}\u{5b}collapsible]]"))]
+        );
     }
 }

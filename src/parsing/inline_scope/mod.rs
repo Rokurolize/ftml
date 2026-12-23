@@ -8708,8 +8708,10 @@ fn lower_sequence<'t>(
                     active.nested_empty_copies(),
                     attrs,
                 )));
-            } else if !is_vanished_empty_div(&element) {
-                state.output.push(element);
+            } else {
+                state
+                    .output
+                    .extend((!is_vanished_empty_div(&element)).then_some(element));
             }
             state.last_run_outer_scope.reset();
         }
@@ -10282,9 +10284,10 @@ fn emit_heading_inline_closure<'t>(
         // (trimming and merging as usual), and live ends that closed copy with
         // the two block-edge breaks.
         flush_run(output, run, active, last_run_outer_scope);
-        if let Some(last) = output.last_mut() {
-            top_up_closed_copy_breaks(last, 2);
-        }
+        output
+            .last_mut()
+            .into_iter()
+            .for_each(|last| top_up_closed_copy_breaks(last, 2));
         return;
     }
     let mut closed: Vec<Element<'t>> = vec![Element::LineBreak, Element::LineBreak];
@@ -13211,12 +13214,15 @@ impl<'t> WikidotFrameAssembly<'t> {
                             false,
                             None,
                         );
-                        if let Some(Element::WikidotBlockFrame(frame)) =
+                        let Some(Element::WikidotBlockFrame(frame)) =
                             self.top().last_mut()
-                            && let Some(link) = &mut frame.collapsible_link
-                        {
-                            link.spans.push(AttributeMap::new());
-                        }
+                        else {
+                            unreachable!("push_shell_link pushed WikidotBlockFrame");
+                        };
+                        let Some(link) = &mut frame.collapsible_link else {
+                            unreachable!("push_shell_link sets collapsible_link");
+                        };
+                        link.spans.push(AttributeMap::new());
                     }
                     self.force_close_stray_divs(2);
                     return;

@@ -3454,12 +3454,13 @@ fn try_consume_fn<'r, 't>(
             }
             if unclosed_levels > 0 {
                 let (mut table_item, errors, flag) = success.into();
-                if let Elements::Single(Element::Table(ref mut table)) = table_item {
-                    table.attributes.insert(
-                        crate::tree::WIKIDOT_UNCLOSED_BLOCKQUOTE_MARKER,
-                        Cow::Owned(unclosed_levels.to_string()),
-                    );
-                }
+                let Elements::Single(Element::Table(ref mut table)) = table_item else {
+                    unreachable!("success.item verified as Element::Table at entry");
+                };
+                table.attributes.insert(
+                    crate::tree::WIKIDOT_UNCLOSED_BLOCKQUOTE_MARKER,
+                    Cow::Owned(unclosed_levels.to_string()),
+                );
                 success = crate::parsing::ParseSuccess::new(table_item, errors, flag);
             }
         }
@@ -3514,11 +3515,11 @@ fn try_consume_fn<'r, 't>(
                     None
                 }
                 WikidotPipeAnchorSwallow::RejectTableEof => {
-                    if let Some(ref saved) = saved_for_scored_list {
-                        parser.update(saved);
-                        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-                    }
-                    None
+                    let saved = saved_for_scored_list
+                        .as_ref()
+                        .expect("saved_for_scored_list present under legacy guard");
+                    parser.update(saved);
+                    return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
                 WikidotPipeAnchorSwallow::EmbedAnchorsAndJoinPipeRow {
                     anchor_starts,

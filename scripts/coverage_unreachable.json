@@ -2633,6 +2633,12 @@
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
+      10624,
+      "has_deeper_blank_row_before_content",
+      "5e8090f428e9830a",
+      "probe already stopped on same LineBreak."
+    ],
+    [
       10652,
       "has_deeper_blank_row_before_content",
       "5a948e9dd00efbfd",
@@ -2823,6 +2829,12 @@
       "stampable_container_mut",
       "6312cd8fb5949e42",
       "stampable_container_index accepts a single container or locates a container in Multiple. Consumers preserve its slot and variant."
+    ],
+    [
+      1072,
+      "mark_format_stop_at_list",
+      "cf02cd7b03e5fb11",
+      "color stop-at-list attrs matched above."
     ],
     [
       1173,

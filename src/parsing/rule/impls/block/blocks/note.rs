@@ -1979,6 +1979,7 @@ mod targeted_batch5_tests {
         let source = "\n\nx\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}li]]y\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\u{5b}\u{5b}/note]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
         let result = try_consume_wikidot_crossed_li_body_tail(
             &mut parser,
             "note",

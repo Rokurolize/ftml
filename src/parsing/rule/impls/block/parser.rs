@@ -10621,7 +10621,7 @@ where
                     return false;
                 }
             } else {
-                return false;
+                unreachable!("probe already stopped on same LineBreak");
             }
         }
     }

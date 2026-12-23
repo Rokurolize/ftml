@@ -2322,7 +2322,13 @@ mod targeted_lookahead_tests {
                 span: 13..13,
             },
         ]);
-        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let mut parser = Parser::new_with_recursion_limit_and_user_info(
+            &tokenization,
+            &page_info,
+            &settings,
+            0,
+            &crate::render::SHARED_HANDLE,
+        );
         let before = parser.current().span.start;
         wikidot_skip_scored_anchor_blank_leading_ws(&mut parser, 3);
         assert_eq!(parser.current().span.start, before);

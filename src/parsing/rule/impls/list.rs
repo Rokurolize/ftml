@@ -1346,13 +1346,11 @@ where
         return Ok(ListItemStep::Fallback(fallback));
     }
 
-    if should_end_note_collapsible_list_run(
+    ends_run |= should_end_note_collapsible_list_run(
         parser.in_note(),
         sub_parser.pending_wikidot_collapsible_closer(),
         &elements,
-    ) {
-        ends_run = true;
-    }
+    );
 
     if leading_underscore_break && wikidot_native_item_has_no_visible_body(&elements) {
         elements.push(Element::Partial(PartialElement::WikidotEmptyInlineOwner));

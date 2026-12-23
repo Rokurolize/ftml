@@ -3026,9 +3026,11 @@ fn parse_tab<'r, 't>(
                         .set(true);
                     Ok(success)
                 } else {
-                    wikidot_at_block_closer_named(parser, BLOCK_TAB.accepts_names)
-                        .then(|| parser.get_end_block())
-                        .transpose()?;
+                    let _ =
+                        wikidot_at_block_closer_named(parser, BLOCK_TAB.accepts_names)
+                            .then(|| {
+                                parser.get_end_block().expect("verified tab closer")
+                            });
                     Ok(success)
                 }
             }
@@ -5783,5 +5785,28 @@ mod targeted_tabs_batch5_tests {
             .set(true);
         let result = parse_tab(&mut parser, "tab", 0, false, false, true);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn tabs_batch52_soft_end_close_without_linebreak_and_yield_eof() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "[[/tab]]\n";
+        let base = crate::tokenize(source);
+        let tokens: Vec<_> = base
+            .tokens()
+            .iter()
+            .filter(|tok| tok.token != Token::InputEnd)
+            .cloned()
+            .collect();
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LeftBlockEnd {
+            parser.step().unwrap();
+        }
+        let mut errors = Vec::new();
+        let result = scan_tab_close_after_soft_end(&mut parser, 1, &mut errors);
+        assert!(result.is_err(), "expected EndOfInput: {result:?}");
     }
 }

@@ -1761,9 +1761,9 @@
       "Loop condition excludes Token::InputEnd, so probe.step() cannot fail."
     ],
     [
-      2658,
+      2674,
       "parse_fn",
-      "96fa07363c5c87f5",
+      "2eca708ea851eca0",
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
@@ -1785,15 +1785,9 @@
       "Preceding match guaranteed Elements::Multiple starting with Element::Container(Div)."
     ],
     [
-      3771,
-      "advance_exhibited_div_head_without_body_start",
-      "e5fb102e014a691b",
-      "Inside while parser.current().token != Token::InputEnd, so parser.step() cannot fail."
-    ],
-    [
-      3790,
+      3769,
       "advance_flat_div_closer_gap",
-      "3e322f27bc5aa642",
+      "9b2a83f83d0f0af7",
       "sub.step() is only reached on Whitespace/LineBreak/ParagraphBreak before closer_byte."
     ],
     [
@@ -1961,9 +1955,15 @@
       "Preceding check ensured probe.current().token == Token::LeftBlockEnd."
     ],
     [
+      495,
+      "skip_discarded_iftags_segment",
+      "6f32bc76ed1c0e2b",
+      "lazy_iftags_end_head_end (src/parsing/rule/impls/block/parser.rs:274-301) requires LeftBlockEnd, Identifier(\"iftags\"), and RightBlock | RightLink before returning Some(pairing_end)."
+    ],
+    [
       498,
       "skip_discarded_iftags_segment",
-      "df3180dfc37b7e75",
+      "7c24fb5677c70253",
       "In _ arm of match where Token::InputEnd returns false."
     ]
   ],

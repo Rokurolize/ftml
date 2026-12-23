@@ -880,7 +880,7 @@ fn wikidot_replacement_construct_shielded_ranges(
                 pos = head_start + rel_close + 2;
                 continue;
             }
-        } else if !line.starts_with("[[") {
+        } else {
             let rest = line[1..].strip_prefix('*').unwrap_or(&line[1..]);
             let looks_like_url = rest.starts_with('/')
                 || rest

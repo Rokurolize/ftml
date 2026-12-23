@@ -1251,17 +1251,14 @@ mod targeted_batch6_tests {
     fn module_batch41_same_line_close_with_separator() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let source = "x \u{5b}\u{5b}module Rate ]]\u{5b}\u{5b}/module]]\n";
+        let source = "\u{5b}\u{5b}module Rate ]]body\u{5b}\u{5b}/module]]\n";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().token != Token::LeftBlock {
-            parser.step().expect("left block");
-        }
-        let opener = parser.current().span.start;
-        while parser.current().span.start < opener + 9 {
+        while parser.current().span.start < 9 {
             parser.step().expect("step to module subname");
         }
         parser.set_block(&BLOCK_MODULE);
-        let _ = parse_fn(&mut parser, "module", opener, false, false, true);
+        let result = parse_fn(&mut parser, "module", 0, false, false, true);
+        assert!(result.is_ok(), "{result:?}");
     }
 }

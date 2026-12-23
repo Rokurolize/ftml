@@ -1386,8 +1386,7 @@ pub(super) fn wikidot_simulate_anchor_opener(
             };
             if pass > 0 && ((i + 1)..j).any(|k| matches!(state[k], TagState::Claimed(_)))
             {
-                i += 1;
-                continue;
+                unreachable!("later pass cannot straddle claimed tag");
             }
             let inner: Vec<usize> = ((i + 1)..j)
                 .filter(|&k| tags[k].2 && state[k] == TagState::Free)

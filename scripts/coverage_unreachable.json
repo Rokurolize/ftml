@@ -647,6 +647,12 @@
       "The taken node has already matched a paragraph container."
     ],
     [
+      5018,
+      "strip_redundant_align_head_breaks",
+      "cf71735ed39584dc",
+      "surviving span or size implies active_tail is Some."
+    ],
+    [
       5074,
       "append_loose_breaks_for_active_scopes",
       "374d9fdb2feff8df",
@@ -1289,7 +1295,7 @@
     [
       229,
       "wikidot_dissolve_explicit_pre_candidate",
-      "26fd31876726efc2",
+      "ba1befdd113091db",
       "paragraph_index matched ContainerType::Paragraph immediately above."
     ],
     [
@@ -2597,15 +2603,15 @@
       "take_literal_quote_prefix only pushes Element::Text(Cow::Borrowed(...))."
     ],
     [
-      5918,
+      5911,
       "consume_wikidot_li_body_segments",
-      "6e27ad5c5a9c7aea",
+      "e555b80ccb78ef52",
       "wikidot_li_non_ending_close_here already ran exact_wikidot_li_close_end()? without mutating self."
     ],
     [
-      5933,
+      5924,
       "consume_wikidot_li_body_segments",
-      "10516932ac9d4836",
+      "8caf402c2663b92f",
       "wikidot_li_non_ending_close_here maps WikidotLiCloseDisposition::End to None."
     ],
     [

@@ -1173,12 +1173,11 @@ pub(super) fn remove_wikidot_space_before_footnote(text: &mut String) {
             }
             continue;
         }
-        if removals
-            .last()
-            .is_some_and(|previous| previous.end >= space_start)
-        {
-            continue;
-        }
+        debug_assert!(
+            !removals
+                .last()
+                .is_some_and(|previous| previous.end >= space_start)
+        );
         if let Some(newline) = text[space_start..start].find('\n') {
             let line_start = text[..space_start + newline]
                 .rfind('\n')

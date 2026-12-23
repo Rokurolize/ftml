@@ -165,63 +165,63 @@ impl<'t> ParagraphStack<'t> {
         // heading/code/collapsible/rule, live keeps the pre-list paragraph
         // even at stream end (w3-w6/w8/w12/w13); only plain, nested-list,
         // table, and tabview lists dissolve it at end (w1/w2/w7/w14).
-        if let Some(list) = self.finished.get(paragraph_index + 1) {
-            if Self::wikidot_list_holds_nondissolving_block(list) {
-                return;
-            }
-            let is_plain_text_lead = matches!(
-                self.finished.get(paragraph_index),
-                Some(Element::Container(container))
-                    if !container.elements().is_empty()
-                        && container.elements().iter().all(|el| {
-                            match el {
-                                Element::Text(t) => {
-                                    !t.starts_with('[')
-                                        && !t.contains("**")
-                                        && !t.contains("//")
-                                        && !t.contains("__")
-                                        && !t.contains("--")
-                                        && !t.contains("{{")
-                                        && !t.contains("^^")
-                                        && !t.contains(",,")
-                                }
-                                Element::LineBreak => true,
-                                _ => false,
+        let list = self
+            .finished
+            .get(paragraph_index + 1)
+            .expect("explicit list verified above");
+        if Self::wikidot_list_holds_nondissolving_block(list) {
+            return;
+        }
+        let is_plain_text_lead = matches!(
+            self.finished.get(paragraph_index),
+            Some(Element::Container(container))
+                if !container.elements().is_empty()
+                    && container.elements().iter().all(|el| {
+                        match el {
+                            Element::Text(t) => {
+                                !t.starts_with('[')
+                                    && !t.contains("**")
+                                    && !t.contains("//")
+                                    && !t.contains("__")
+                                    && !t.contains("--")
+                                    && !t.contains("{{")
+                                    && !t.contains("^^")
+                                    && !t.contains(",,")
                             }
-                        })
-                        && container
-                            .elements()
-                            .iter()
-                            .any(|el| matches!(el, Element::Text(t) if !t.trim().is_empty()))
-            );
-            // Body gathers keep a plain prose lead before a plain bullet
-            // list at stream end; the page-root gather dissolves it
-            // (refcorr352 v01/v05/x07/x14/z04 vs the blockquote-body pin
-            // in refcorr173).
-            if !self.explicit_pre.page_root
-                && !from_block_follower
-                && let Element::List { ltype, items, .. } = list
-                && *ltype == ListType::Bullet
-                && is_plain_text_lead
-                && !items.is_empty()
-                && items.iter().all(|item| match item {
-                    ListItem::Elements {
-                        elements,
-                        attributes,
-                    } => {
-                        attributes
-                            .get()
-                            .get("style")
-                            .is_none_or(|v| !v.as_ref().starts_with("list-style: none"))
-                            && !elements
-                                .iter()
-                                .any(|el| matches!(el, Element::List { .. }))
-                    }
-                    ListItem::SubList { .. } => false,
-                })
-            {
-                return;
-            }
+                            Element::LineBreak => true,
+                            _ => false,
+                        }
+                    })
+                    && container
+                        .elements()
+                        .iter()
+                        .any(|el| matches!(el, Element::Text(t) if !t.trim().is_empty()))
+        );
+        // Body gathers keep a plain prose lead before a plain bullet
+        // list at stream end; the page-root gather dissolves it
+        // (refcorr352 v01/v05/x07/x14/z04 vs the blockquote-body pin
+        // in refcorr173).
+        if !self.explicit_pre.page_root
+            && !from_block_follower
+            && let Element::List { ltype, items, .. } = list
+            && *ltype == ListType::Bullet
+            && is_plain_text_lead
+            && !items.is_empty()
+            && items.iter().all(|item| match item {
+                ListItem::Elements {
+                    elements,
+                    attributes,
+                } => {
+                    attributes
+                        .get()
+                        .get("style")
+                        .is_none_or(|v| !v.as_ref().starts_with("list-style: none"))
+                        && !elements.iter().any(|el| matches!(el, Element::List { .. }))
+                }
+                ListItem::SubList { .. } => false,
+            })
+        {
+            return;
         }
         let paragraph = self.finished.remove(paragraph_index);
         self.shift_wikidot_div_literal_run_before(paragraph_index);

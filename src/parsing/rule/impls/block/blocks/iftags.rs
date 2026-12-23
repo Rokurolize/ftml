@@ -2394,6 +2394,7 @@ mod targeted_iftags_tests {
 
         for source in [
             "> \u{5b}\u{5b}iftags +x]]\n> body\n> \u{5b}\u{5b}/iftags",
+            "\u{5b}\u{5b}iftags +x]]\nbody\n\u{5b}\u{5b}/iftags",
             "\u{5b}\u{5b}iftags +x]]body\u{5b}\u{5b}/iftags]]",
         ] {
             let tokenization = crate::tokenize(source);

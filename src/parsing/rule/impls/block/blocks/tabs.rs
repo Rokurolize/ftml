@@ -5716,4 +5716,19 @@ mod targeted_tabs_batch5_tests {
         let err = fail_degraded_tab_title(&mut parser, 0);
         assert_eq!(err.kind(), ParseErrorKind::RuleFailed);
     }
+
+    #[test]
+    fn tab_title_double_elided_footnoteblock_fails_degraded() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[tabview]]\n[[tab [[footnoteblock]][[footnoteblock]]]]\nbody\n[[/tab]]\n[[/tabview]]",
+            "[[tabview]]\n[[tab [[footnoteblock]][[footnoteblock]] ]]\nbody\n[[/tab]]\n[[/tabview]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let _ = tree;
+        }
+    }
 }

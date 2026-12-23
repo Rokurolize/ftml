@@ -4431,6 +4431,7 @@ mod coverage_tests {
     fn table_block_exercises_additional_recovery_and_failure_shapes() {
         for source in [
             "[[table]][[footnote]]x[[/footnote]][[/table]]",
+            "[[table]]\n[[footnote]]x[[/footnote]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[/table]]",
             "[[table]]\n[[footnote]]x[[/footnote]]\n[[/table]]",
             "[[table]]\n[[row]]\n[[cell]]a[[/cell]]\n[[/row]]\n[[/table]]",
             "[[table]]\n[[row]][[cell]]a[[/cell]][[/row]]x\n[[/cell]][[/row]]y\n[[/table]]",
@@ -4459,6 +4460,7 @@ mod coverage_tests {
         }
         for source in [
             "[[table]][[footnote]]x[[/footnote]][[/table]]",
+            "[[table]]\n[[footnote]]x[[/footnote]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[/table]]",
             "[[table]]\n[[footnote]]x[[/footnote]]\n[[/table]]",
             "[[table]]\nno closer here",
         ] {

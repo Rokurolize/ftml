@@ -9350,8 +9350,10 @@ mod crossed_pipe_follower_tests {
     #[test]
     fn implicit_list_parsing_handles_li_and_rejects_other_heads() {
         let mut parser = leaked_wikidot_parser("[[li]]x[[/li]]");
+        parser.note_wikidot_li_swallowed_block(6);
         parser.step().unwrap();
         assert!(parse_wikidot_implicit_list_block(&mut parser).is_ok());
+        assert!(!parser.take_wikidot_li_swallowed_block_at(0, 20));
 
         let mut parser = leaked_wikidot_parser("[[div]]x[[/div]]");
         parser.step().unwrap();

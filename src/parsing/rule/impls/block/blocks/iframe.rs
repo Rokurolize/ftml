@@ -23,7 +23,6 @@ use crate::parsing::discard_wikidot_controls;
 use crate::parsing::rule::impls::prelude::{
     ParseCondition, ResolvedText, collect_text_resolved_fused_tracked,
 };
-use crate::tree::AttributeMap;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -72,11 +71,7 @@ fn parse_fn<'r, 't>(
     }
 
     let attributes = if parser.settings().layout.legacy() {
-        if arguments.has_spaced_equals() {
-            AttributeMap::default()
-        } else {
-            arguments.to_wikidot_iframe_attribute_map(parser.settings())
-        }
+        arguments.to_wikidot_iframe_attribute_map(parser.settings())
     } else {
         arguments.to_attribute_map(parser.settings())
     };

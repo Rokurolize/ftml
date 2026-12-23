@@ -722,9 +722,9 @@ fn parse_fn<'r, 't>(
             probe.current().token,
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
         ) {
-            probe
-                .step()
-                .expect("collapsible probe step before InputEnd");
+            if probe.step().is_err() {
+                unreachable!("collapsible probe step before InputEnd");
+            }
         }
         parser.update(&probe);
         parser.set_pending_wikidot_collapsible_closer(true);

@@ -714,7 +714,7 @@ impl<'r, 't> Parser<'r, 't> {
                     break;
                 }
                 Token::InputEnd | Token::ParagraphBreak | Token::RightLink => {
-                    return None;
+                    unreachable!("row-absorb div close already verified RightBlock");
                 }
                 _ => {
                     if probe.step().is_err() {
@@ -769,7 +769,7 @@ impl<'r, 't> Parser<'r, 't> {
                     break;
                 }
                 Token::InputEnd | Token::ParagraphBreak | Token::RightLink => {
-                    return false;
+                    unreachable!("break row-absorb close already verified RightBlock");
                 }
                 _ => {
                     if probe.step().is_err() {

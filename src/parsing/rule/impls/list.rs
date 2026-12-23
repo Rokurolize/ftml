@@ -5464,6 +5464,26 @@ mod tests {
             Some((flat, entries, false)) if flat == [text!("r")] && entries == [entry]
         ));
     }
+
+    #[test]
+    fn absorb_close_line_helpers_step_past_breaks() {
+        let mut span_parser =
+            leaked_parser_with_layout("\n \n[[/span]]", Layout::Wikidot);
+        span_parser.step().unwrap();
+        let mut span_elements = Vec::new();
+        assert!(matches!(
+            absorb_empty_span_close_line(&mut span_parser, &mut span_elements),
+            Ok(true)
+        ));
+
+        let mut anchor_parser = leaked_parser_with_layout("\n[[/a]]", Layout::Wikidot);
+        anchor_parser.step().unwrap();
+        let mut anchor_elements = Vec::new();
+        assert!(matches!(
+            absorb_scored_anchor_close_line(&mut anchor_parser, &mut anchor_elements),
+            Ok(true)
+        ));
+    }
 }
 
 #[test]

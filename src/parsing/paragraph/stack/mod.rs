@@ -1099,7 +1099,7 @@ impl<'t> ParagraphStack<'t> {
                     if scored_kind == 0 =>
                 {
                     if depth == 0 {
-                        return false;
+                        unreachable!("span depth positive before scored span open");
                     }
                     depth -= 1;
                     if depth == 0 {
@@ -1110,7 +1110,7 @@ impl<'t> ParagraphStack<'t> {
                     if scored_kind == 1 =>
                 {
                     if depth == 0 {
-                        return false;
+                        unreachable!("anchor depth positive before scored anchor open");
                     }
                     depth -= 1;
                     if depth == 0 {
@@ -1455,7 +1455,7 @@ impl<'t> ParagraphStack<'t> {
                     if scored_kind == 0 =>
                 {
                     if depth == 0 {
-                        return false;
+                        unreachable!("span depth positive before plain span open");
                     }
                     depth -= 1;
                     if depth == 0 {
@@ -1466,7 +1466,7 @@ impl<'t> ParagraphStack<'t> {
                     if scored_kind == 1 =>
                 {
                     if depth == 0 {
-                        return false;
+                        unreachable!("anchor depth positive before plain anchor open");
                     }
                     depth -= 1;
                     if depth == 0 {
@@ -1477,7 +1477,7 @@ impl<'t> ParagraphStack<'t> {
             }
         }
         if depth == 0 {
-            return false;
+            unreachable!("depth remains positive after unbalanced inline scan");
         }
         fn find_scored_open_in_elements(
             elements: &[Element<'_>],
@@ -1499,26 +1499,24 @@ impl<'t> ParagraphStack<'t> {
                     Element::Partial(PartialElement::InlineSpanOpen(attributes, ..))
                         if scored_kind == 0 =>
                     {
-                        if *depth > 0 {
-                            *depth -= 1;
-                            if *depth == 0 {
-                                return Some(
-                                    attributes.get().contains_key("data-ftml-score-span"),
-                                );
-                            }
+                        debug_assert!(*depth > 0);
+                        *depth -= 1;
+                        if *depth == 0 {
+                            return Some(
+                                attributes.get().contains_key("data-ftml-score-span"),
+                            );
                         }
                     }
                     Element::Partial(PartialElement::InlineAnchorOpen(
                         attributes,
                         ..,
                     )) if scored_kind == 1 => {
-                        if *depth > 0 {
-                            *depth -= 1;
-                            if *depth == 0 {
-                                return Some(attributes.get().contains_key(
-                                    crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
-                                ));
-                            }
+                        debug_assert!(*depth > 0);
+                        *depth -= 1;
+                        if *depth == 0 {
+                            return Some(attributes.get().contains_key(
+                                crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
+                            ));
                         }
                     }
                     Element::Container(container) => {

@@ -1483,14 +1483,7 @@ fn collect_hoisted_chunk_item<'t>(
                                     collect_hoisted_leaf_items(sub, current);
                                 }
                             }
-                            other => {
-                                collect_hoisted_leaf_items(
-                                    ListItem::SubList {
-                                        element: Box::new(other),
-                                    },
-                                    current,
-                                );
-                            }
+                            _ => unreachable!("HoistedSeq::List wraps List"),
                         }
                     }
                     HoistedSeq::Rest(run) => rest_run.extend(run),

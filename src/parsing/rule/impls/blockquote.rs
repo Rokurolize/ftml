@@ -1712,6 +1712,30 @@ where
     Ok((false, absorbed_unquoted_footnote))
 }
 
+fn merge_tail_paragraph_split(
+    paragraph_split: &mut Option<Vec<ParagraphSplitEntry>>,
+    tail_split: Option<Vec<ParagraphSplitEntry>>,
+    tail_len: usize,
+    tail_safe: bool,
+) {
+    match (&mut *paragraph_split, tail_split) {
+        (None, Some(counts)) => *paragraph_split = Some(counts),
+        (Some(counts), Some(mut tail_counts)) => {
+            let last = counts.last_mut().expect("split is non-empty");
+            let joined = tail_counts.remove(0);
+            last.0 += joined.0;
+            last.1 &= joined.1;
+            counts.extend(tail_counts);
+        }
+        (Some(counts), None) => {
+            let last = counts.last_mut().expect("split is non-empty");
+            last.0 += tail_len;
+            last.1 &= tail_safe;
+        }
+        (None, None) => {}
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_tail_row_content<'r, 't>(
     parser: &mut Parser<'r, 't>,
@@ -1740,22 +1764,12 @@ where
     *paragraph_safe &= tail_safe;
     let tail_len = tail_line.elements.len();
     if tail_len > 0 {
-        match (&mut *paragraph_split, tail_line.paragraph_split) {
-            (None, Some(counts)) => *paragraph_split = Some(counts),
-            (Some(counts), Some(mut tail_counts)) => {
-                let last = counts.last_mut().expect("split is non-empty");
-                let joined = tail_counts.remove(0);
-                last.0 += joined.0;
-                last.1 &= joined.1;
-                counts.extend(tail_counts);
-            }
-            (Some(counts), None) => {
-                let last = counts.last_mut().expect("split is non-empty");
-                last.0 += tail_len;
-                last.1 &= tail_safe;
-            }
-            (None, None) => {}
-        }
+        merge_tail_paragraph_split(
+            paragraph_split,
+            tail_line.paragraph_split,
+            tail_len,
+            tail_safe,
+        );
     }
     for unit in tail_line.escaped_units {
         match unit {
@@ -8560,5 +8574,49 @@ mod targeted_blockquote_batch5_tests {
                 crate::parse(&tokenization, &page_info, &settings).into();
             assert!(tree.elements.len() < 1000);
         }
+    }
+
+    #[test]
+    fn blockquote_batch22_merge_tail_paragraph_split_all_arms() {
+        use crate::parsing::ParagraphSplitKind;
+
+        let mut split = None;
+        merge_tail_paragraph_split(
+            &mut split,
+            Some(vec![(2, true, ParagraphSplitKind::Paragraph)]),
+            2,
+            true,
+        );
+        assert_eq!(split, Some(vec![(2, true, ParagraphSplitKind::Paragraph)]));
+
+        merge_tail_paragraph_split(
+            &mut split,
+            Some(vec![
+                (1, false, ParagraphSplitKind::Paragraph),
+                (3, true, ParagraphSplitKind::Paragraph),
+            ]),
+            4,
+            false,
+        );
+        assert_eq!(
+            split,
+            Some(vec![
+                (3, false, ParagraphSplitKind::Paragraph),
+                (3, true, ParagraphSplitKind::Paragraph),
+            ])
+        );
+
+        merge_tail_paragraph_split(&mut split, None, 5, false);
+        assert_eq!(
+            split,
+            Some(vec![
+                (3, false, ParagraphSplitKind::Paragraph),
+                (8, false, ParagraphSplitKind::Paragraph),
+            ])
+        );
+
+        let mut none_split = None;
+        merge_tail_paragraph_split(&mut none_split, None, 1, true);
+        assert!(none_split.is_none());
     }
 }

@@ -785,77 +785,15 @@ where
                             .trim_end_matches([' ', '\t', '\r', '\n'])
                             .ends_with("[[/a]]")
                     })))
+        && try_swallow_deflist_post_anchor_block(
+            parser,
+            &mut value_elements,
+            &mut errors,
+            trailing_after_dl,
+            ends_with_scored_alias,
+        )
     {
-        let mut probe = parser.clone();
-        while matches!(
-            probe.current().token,
-            Token::LineBreak | Token::ParagraphBreak
-        ) {
-            probe.step().expect("non-InputEnd token");
-        }
-        if wikidot_starts_swallowed_deflist_block(
-            probe.full_text().inner(),
-            probe.current().span.start,
-        ) && let Ok(block_success) = super::block::RULE_BLOCK.try_consume(&mut probe)
-        {
-            parser.update(&probe);
-            let (block_elements, block_errors, _) = block_success.into();
-            errors.extend(block_errors);
-            value_elements.extend(block_elements);
-            should_break = true;
-        } else if matches!(
-            probe.current().token,
-            Token::ClearFloatBoth | Token::ClearFloatLeft | Token::ClearFloatRight
-        ) && let Ok(cf_success) =
-            super::clear_float::RULE_CLEAR_FLOAT.try_consume(&mut probe)
-        {
-            if matches!(
-                probe.current().token,
-                Token::ClearFloatBoth | Token::ClearFloatLeft | Token::ClearFloatRight
-            ) {
-                let _ = probe.step();
-            }
-            if probe.current().token == Token::LineBreak {
-                let _ = probe.step();
-            }
-            parser.update(&probe);
-            let (cf_elements, cf_errors, _) = cf_success.into();
-            errors.extend(cf_errors);
-            value_elements.extend(cf_elements);
-            should_break = true;
-        } else if probe.current().token == Token::TripleDash
-            && let Ok(hr_success) =
-                super::horizontal_rule::RULE_HORIZONTAL_RULE.try_consume(&mut probe)
-        {
-            parser.update(&probe);
-            let (hr_elements, hr_errors, _) = hr_success.into();
-            errors.extend(hr_errors);
-            value_elements.extend(hr_elements);
-            should_break = true;
-        } else if ends_with_scored_alias
-            && !has_unclosed_inline_anchor_open(&value_elements)
-            && probe.current().token == Token::Heading
-            && let Ok(heading_success) =
-                super::header::RULE_HEADER.try_consume(&mut probe)
-        {
-            if probe.current().token == Token::LineBreak {
-                let _ = probe.step();
-            }
-            parser.update(&probe);
-            let (heading_elements, heading_errors, _) = heading_success.into();
-            errors.extend(heading_errors);
-            match heading_elements {
-                Elements::None => {}
-                Elements::Single(el) => value_elements.push(el),
-                Elements::Multiple(mut list) => {
-                    if !list.is_empty() {
-                        value_elements.push(list.remove(0));
-                        trailing_after_dl.extend(list);
-                    }
-                }
-            }
-            should_break = true;
-        }
+        should_break = true;
     }
 
     if parser.settings().layout.legacy()
@@ -1920,6 +1858,91 @@ fn take_swallowed_span_close<'t>(elements: &[Element<'t>]) -> Option<Element<'t>
         }
     }
     None
+}
+
+fn try_swallow_deflist_post_anchor_block<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    value_elements: &mut Vec<Element<'t>>,
+    errors: &mut Vec<ParseError>,
+    trailing_after_dl: &mut Vec<Element<'t>>,
+    ends_with_scored_alias: bool,
+) -> bool
+where
+    'r: 't,
+{
+    let mut probe = parser.clone();
+    while matches!(
+        probe.current().token,
+        Token::LineBreak | Token::ParagraphBreak
+    ) {
+        probe.step().expect("non-InputEnd token");
+    }
+    if wikidot_starts_swallowed_deflist_block(
+        probe.full_text().inner(),
+        probe.current().span.start,
+    ) && let Ok(block_success) = super::block::RULE_BLOCK.try_consume(&mut probe)
+    {
+        parser.update(&probe);
+        let (block_elements, block_errors, _) = block_success.into();
+        errors.extend(block_errors);
+        value_elements.extend(block_elements);
+        return true;
+    }
+    if matches!(
+        probe.current().token,
+        Token::ClearFloatBoth | Token::ClearFloatLeft | Token::ClearFloatRight
+    ) && let Ok(cf_success) =
+        super::clear_float::RULE_CLEAR_FLOAT.try_consume(&mut probe)
+    {
+        if matches!(
+            probe.current().token,
+            Token::ClearFloatBoth | Token::ClearFloatLeft | Token::ClearFloatRight
+        ) {
+            let _ = probe.step();
+        }
+        if probe.current().token == Token::LineBreak {
+            let _ = probe.step();
+        }
+        parser.update(&probe);
+        let (cf_elements, cf_errors, _) = cf_success.into();
+        errors.extend(cf_errors);
+        value_elements.extend(cf_elements);
+        return true;
+    }
+    if probe.current().token == Token::TripleDash
+        && let Ok(hr_success) =
+            super::horizontal_rule::RULE_HORIZONTAL_RULE.try_consume(&mut probe)
+    {
+        parser.update(&probe);
+        let (hr_elements, hr_errors, _) = hr_success.into();
+        errors.extend(hr_errors);
+        value_elements.extend(hr_elements);
+        return true;
+    }
+    if ends_with_scored_alias
+        && !has_unclosed_inline_anchor_open(value_elements)
+        && probe.current().token == Token::Heading
+        && let Ok(heading_success) = super::header::RULE_HEADER.try_consume(&mut probe)
+    {
+        if probe.current().token == Token::LineBreak {
+            let _ = probe.step();
+        }
+        parser.update(&probe);
+        let (heading_elements, heading_errors, _) = heading_success.into();
+        errors.extend(heading_errors);
+        match heading_elements {
+            Elements::None => {}
+            Elements::Single(el) => value_elements.push(el),
+            Elements::Multiple(mut list) => {
+                if !list.is_empty() {
+                    value_elements.push(list.remove(0));
+                    trailing_after_dl.extend(list);
+                }
+            }
+        }
+        return true;
+    }
+    false
 }
 
 fn wikidot_starts_swallowed_deflist_block(source: &str, pos: usize) -> bool {
@@ -3946,5 +3969,70 @@ mod targeted_definition_batch5_tests {
             );
             assert!(trailing_after_dl.len() < 100);
         }
+    }
+
+    #[test]
+    fn definition_batch22_try_swallow_post_anchor_block_direct() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let cf_src = "~~~~\n";
+        let cf_base = crate::tokenize(cf_src);
+        let cf_tok = cf_base.with_tokens(vec![
+            tok(Token::ClearFloatBoth, &cf_src[0..4], 0..4),
+            tok(Token::LineBreak, &cf_src[4..5], 4..5),
+            tok(Token::InputEnd, "", 5..5),
+        ]);
+        let mut parser = Parser::new(&cf_tok, &page_info, &settings);
+        let (mut vals, mut errs, mut trail) = (Vec::new(), Vec::new(), Vec::new());
+        let swallowed = try_swallow_deflist_post_anchor_block(
+            &mut parser,
+            &mut vals,
+            &mut errs,
+            &mut trail,
+            false,
+        );
+        assert!(swallowed, "clear-float");
+        assert!(!vals.is_empty(), "clear-float");
+
+        let hr_src = "----\n";
+        let hr_base = crate::tokenize(hr_src);
+        let hr_tok = hr_base.with_tokens(vec![
+            tok(Token::TripleDash, &hr_src[0..4], 0..4),
+            tok(Token::LineBreak, &hr_src[4..5], 4..5),
+            tok(Token::InputEnd, "", 5..5),
+        ]);
+        let mut parser = Parser::new(&hr_tok, &page_info, &settings);
+        let (mut vals, mut errs, mut trail) = (Vec::new(), Vec::new(), Vec::new());
+        let swallowed = try_swallow_deflist_post_anchor_block(
+            &mut parser,
+            &mut vals,
+            &mut errs,
+            &mut trail,
+            false,
+        );
+        assert!(swallowed, "hr");
+        assert!(!vals.is_empty(), "hr");
+
+        let hd_src = "+ H\n";
+        let hd_base = crate::tokenize(hd_src);
+        let hd_tok = hd_base.with_tokens(vec![
+            tok(Token::Heading, &hd_src[0..1], 0..1),
+            tok(Token::Whitespace, &hd_src[1..2], 1..2),
+            tok(Token::Identifier, &hd_src[2..3], 2..3),
+            tok(Token::LineBreak, &hd_src[3..4], 3..4),
+            tok(Token::InputEnd, "", 4..4),
+        ]);
+        let mut parser = Parser::new(&hd_tok, &page_info, &settings);
+        let (mut vals, mut errs, mut trail) = (Vec::new(), Vec::new(), Vec::new());
+        let swallowed = try_swallow_deflist_post_anchor_block(
+            &mut parser,
+            &mut vals,
+            &mut errs,
+            &mut trail,
+            true,
+        );
+        assert!(swallowed, "heading");
+        assert!(!vals.is_empty(), "heading");
     }
 }

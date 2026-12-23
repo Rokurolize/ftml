@@ -227,12 +227,8 @@ fn parse_segmented_arg_gallery<'r, 't>(
     if gallery_head_end(&resolved_head) != Some(resolved_head.len()) {
         return Some(Err(parser.make_err(ParseErrorKind::RuleFailed)));
     }
-    let arguments = match collect_resolved_gallery_arguments(&resolved_head) {
-        Some(arguments) => arguments,
-        None => {
-            return Some(Err(parser.make_err(ParseErrorKind::BlockMalformedArguments)));
-        }
-    };
+    let arguments = collect_resolved_gallery_arguments(&resolved_head)
+        .expect("resolved gallery head already validated");
     Some(finish_gallery(
         parser,
         opener_start,

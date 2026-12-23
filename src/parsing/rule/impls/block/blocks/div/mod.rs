@@ -5890,4 +5890,37 @@ mod targeted_div_tests {
         advance_flat_div_closer_gap(&mut parser, 3);
         assert_eq!(parser.current().slice, "x");
     }
+
+    #[test]
+    fn unscored_flat_div_returns_none_when_closer_precedes_cursor() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}div]]\nx\n\u{5b}\u{5b}/div]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        parser.step().expect("advance");
+        parser.step().expect("past start");
+        let pair = crate::parsing::parser::block_pairs::WikidotBlockPair {
+            kind: crate::parsing::parser::block_pairs::WikidotBlockKind::Div,
+            scored: false,
+            head: 0,
+            head_end: 0,
+            head_byte: 0,
+            closer: 0,
+            closer_end: 0,
+            closer_byte: 0,
+            flat: true,
+            exhibited: false,
+            body_start_byte: 0,
+        };
+        let mut arguments = Arguments::new_case_sensitive();
+        let result = try_parse_self_contained_wikidot_unscored_flat_div(
+            &mut parser,
+            0,
+            BlockBodyStart::NextPhysicalLine,
+            pair,
+            &mut arguments,
+        );
+        assert!(matches!(result, Ok(None)));
+    }
 }

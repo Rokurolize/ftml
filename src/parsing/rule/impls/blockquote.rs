@@ -8796,4 +8796,21 @@ mod targeted_blockquote_batch5_tests {
         insert_bare_row_if_non_empty(&mut depths, 0, 1, vec![Element::LineBreak]);
         assert_eq!(depths.len(), 1);
     }
+
+    #[test]
+    fn blockquote_batch40_try_midline_lost_owner_list_recursion_limit_returns_none() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "hello \u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new_with_recursion_limit_and_user_info(
+            &tokenization,
+            &page_info,
+            &settings,
+            0,
+            &crate::render::SHARED_HANDLE,
+        );
+        let _ = parser.step();
+        assert!(try_midline_lost_owner_list(&parser, 1, 1).is_none());
+    }
 }

@@ -1065,28 +1065,24 @@ fn parse_fn<'r, 't>(
     };
 
     let result = if parser.wikidot_body_closed_with_fused_close(&BLOCK_IFTAGS) {
-        match result {
-            Ok(mut success) => {
-                if let Some(counts) = &mut success.paragraph_split
-                    && let Some(last) = counts.last_mut()
-                {
-                    last.0 += 1;
-                }
-                success.item = match success.item {
-                    Elements::Multiple(mut elements) => {
-                        elements.push(Element::Text(Cow::Borrowed("]")));
-                        Elements::Multiple(elements)
-                    }
-                    Elements::Single(element) => Elements::Multiple(vec![
-                        element,
-                        Element::Text(Cow::Borrowed("]")),
-                    ]),
-                    Elements::None => Elements::Single(Element::Text(Cow::Borrowed("]"))),
-                };
-                Ok(success)
+        result.map(|mut success| {
+            if let Some(counts) = &mut success.paragraph_split
+                && let Some(last) = counts.last_mut()
+            {
+                last.0 += 1;
             }
-            Err(error) => Err(error),
-        }
+            success.item = match success.item {
+                Elements::Multiple(mut elements) => {
+                    elements.push(Element::Text(Cow::Borrowed("]")));
+                    Elements::Multiple(elements)
+                }
+                Elements::Single(element) => {
+                    Elements::Multiple(vec![element, Element::Text(Cow::Borrowed("]"))])
+                }
+                Elements::None => Elements::Single(Element::Text(Cow::Borrowed("]"))),
+            };
+            success
+        })
     } else {
         result
     };

@@ -4517,6 +4517,8 @@ mod targeted_whitespace_tests {
         assert!(ranges.is_empty());
         let mut url_ranges = Vec::new();
         wikidot_replacement_construct_shielded_ranges("[http://x", &mut url_ranges);
+        wikidot_replacement_construct_shielded_ranges("[[unclosed", &mut url_ranges);
+        assert_eq!(url_ranges, vec![1..9]);
         assert!(wikidot_replacement_bib_ranges("[[bibliography").is_empty());
         assert!(wikidot_replacement_bib_ranges("[[bibliography]]\nbody").is_empty());
         assert!(!wikidot_exact_marker("abc", 10, "[[x]]"));

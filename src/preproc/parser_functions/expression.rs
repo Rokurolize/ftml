@@ -169,7 +169,7 @@ pub(super) fn evaluate(
                         ExpressionError::MissingOperand | ExpressionError::EmptyParens,
                     ) => Err(ExpressionError::TooFewParameters(operator, 2, 0)),
                     Err(ExpressionError::Invalid) => {
-                        Err(invalid_expression_error(expression, parser.offset))
+                        unreachable!("lexical pre-check prevents Invalid after operator")
                     }
                     Err(error) => Err(error),
                 };
@@ -184,7 +184,7 @@ pub(super) fn evaluate(
             return Err(ExpressionError::SyntaxNear(tail));
         }
         Err(ExpressionError::Invalid) => {
-            return Err(invalid_expression_error(expression, parser.offset));
+            unreachable!("lexical pre-check prevents Invalid in evaluate")
         }
         Err(error) => return Err(error),
     };
@@ -965,14 +965,6 @@ fn format_number(value: f64) -> String {
         }
     }
     output
-}
-
-fn invalid_expression_error(expression: &str, offset: usize) -> ExpressionError {
-    let tail = syntax_tail(expression, offset);
-    if tail.is_empty() {
-        unreachable!("invalid expression error always has a non-empty syntax tail");
-    }
-    ExpressionError::SyntaxNear(tail)
 }
 
 #[cfg(test)]
@@ -1875,10 +1867,6 @@ mod targeted_expression_tests {
         assert!(new_parser(b"(").starts_valid_token());
         assert!(new_parser(b"*").starts_valid_token());
         assert!(!new_parser(b"@").starts_valid_token());
-        assert_eq!(
-            invalid_expression_error(".x", 0),
-            ExpressionError::SyntaxNear(".x".to_owned()),
-        );
     }
 
     #[test]

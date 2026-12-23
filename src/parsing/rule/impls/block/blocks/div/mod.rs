@@ -3749,10 +3749,7 @@ where
                 }
                 out.paragraph_safe = false;
             }
-            other => {
-                let _ = other;
-                unreachable!("finalize_wikidot_div_output always starts with div");
-            }
+            _ => unreachable!("finalize_wikidot_div_output always starts with div"),
         }
     }
     result
@@ -5740,6 +5737,59 @@ mod targeted_div_tests {
         parser.get_block_name(false).expect("head");
         parser.enter_exhibited_body();
         let parsed = parse_fn(&mut parser, "div", opener_start, false, false, false)
+            .expect("exhibited div should succeed");
+        assert!(matches!(parsed.item, Elements::None));
+        assert_eq!(parser.current().slice, "x");
+    }
+
+    #[test]
+    fn parse_fn_in_exhibited_body_consumes_trailing_line_break_token() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}div]]\n\nx";
+        let base = crate::tokenize(source);
+        let synthetic = base.with_tokens(vec![
+            crate::parsing::ExtractedToken {
+                token: Token::LeftBlock,
+                slice: "\u{5b}\u{5b}",
+                span: 0..2,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::Identifier,
+                slice: "div",
+                span: 2..5,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::RightBlock,
+                slice: "]]",
+                span: 5..7,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::LineBreak,
+                slice: "\n",
+                span: 7..8,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::LineBreak,
+                slice: "\n",
+                span: 8..9,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::Identifier,
+                slice: "x",
+                span: 9..10,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 10..10,
+            },
+        ]);
+        let mut parser = Parser::new(&synthetic, &info, &settings);
+        parser.set_rule(crate::parsing::rule::impls::block::RULE_BLOCK);
+        parser.get_block_name(false).expect("head");
+        parser.enter_exhibited_body();
+        let parsed = parse_fn(&mut parser, "div", 0, false, false, false)
             .expect("exhibited div should succeed");
         assert!(matches!(parsed.item, Elements::None));
         assert_eq!(parser.current().slice, "x");

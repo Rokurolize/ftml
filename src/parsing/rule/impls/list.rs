@@ -5516,6 +5516,116 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn batch42_list_control_only_empty_and_heading_double_break() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let control_source = "* \x01\n";
+        let control_tokens = crate::tokenize(control_source).with_tokens(vec![
+            crate::parsing::ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::BulletItem,
+                slice: "*",
+                span: 0..1,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::Whitespace,
+                slice: " ",
+                span: 1..2,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::LineBreak,
+                slice: "\n",
+                span: 3..4,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 4..4,
+            },
+        ]);
+        let mut control_parser = Parser::new(&control_tokens, &page_info, &settings);
+        control_parser.step().unwrap();
+        control_parser.set_rule(RULE_LIST);
+        let control = RULE_LIST.try_consume(&mut control_parser).unwrap();
+        assert!(matches!(
+            control.item.as_ref(),
+            [Element::List { items, .. }]
+                if matches!(
+                    items.as_slice(),
+                    [ListItem::Elements { attributes, elements }]
+                        if elements.is_empty()
+                            && attributes
+                                .get()
+                                .contains_key(crate::tree::WIKIDOT_CONTROL_ONLY_LIST_ITEM_MARKER)
+                )
+        ));
+
+        let heading_source = "\n+ h\n\n";
+        let heading_tokens = crate::tokenize(heading_source).with_tokens(vec![
+            crate::parsing::ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::LineBreak,
+                slice: "\n",
+                span: 0..1,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::Heading,
+                slice: "+",
+                span: 1..2,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::Whitespace,
+                slice: " ",
+                span: 2..3,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::Identifier,
+                slice: "h",
+                span: 3..4,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::LineBreak,
+                slice: "\n",
+                span: 4..5,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::LineBreak,
+                slice: "\n",
+                span: 5..6,
+            },
+            crate::parsing::ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 6..6,
+            },
+        ]);
+        let mut heading_parser = Parser::new(&heading_tokens, &page_info, &settings);
+        heading_parser.step().unwrap();
+        let mut elements = Vec::new();
+        let mut errors = Vec::new();
+        let mut paragraph_safe = true;
+        let mut escaped_out: Option<&mut Vec<Element<'_>>> = None;
+        let handled = absorb_wikidot_scored_prespan_block(
+            &mut heading_parser,
+            &mut elements,
+            &mut errors,
+            &mut paragraph_safe,
+            &mut escaped_out,
+        );
+        assert!(matches!(handled, Ok(Some(true))));
+        assert_eq!(heading_parser.current().token, Token::InputEnd);
+    }
 }
 
 #[test]

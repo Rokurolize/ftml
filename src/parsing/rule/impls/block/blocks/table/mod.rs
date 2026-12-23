@@ -4739,34 +4739,21 @@ mod coverage_tests {
     #[test]
     fn try_parse_table_with_list_line_close_rejects_non_whitespace_gap() {
         let source = "* [[table]][[row]][[cell]]x[[/cell]][[/row]]x[[/table]]";
-        let tok =
-            |token, slice: &'static str, span| ExtractedToken { token, slice, span };
-        let custom = crate::tokenize(source).with_tokens(vec![
-            tok(Token::LeftBlock, "[[", 2..4),
-            tok(Token::Identifier, "table", 4..9),
-            tok(Token::RightBlock, "]]", 9..11),
-            tok(Token::LeftBlock, "[[", 11..13),
-            tok(Token::Identifier, "row", 13..16),
-            tok(Token::RightBlock, "]]", 16..18),
-            tok(Token::LeftBlock, "[[", 18..20),
-            tok(Token::Identifier, "cell", 20..24),
-            tok(Token::RightBlock, "]]", 24..26),
-            tok(Token::Identifier, "x", 26..27),
-            tok(Token::LeftBlockEnd, "[[/", 27..30),
-            tok(Token::Identifier, "cell", 30..34),
-            tok(Token::RightBlock, "]]", 34..36),
-            tok(Token::LeftBlockEnd, "[[/", 36..39),
-            tok(Token::Identifier, "row", 39..42),
-            tok(Token::RightBlock, "]]", 42..44),
-            tok(Token::Whitespace, "x", 44..45),
-            tok(Token::LeftBlockEnd, "[[/", 45..48),
-            tok(Token::Identifier, "table", 48..53),
-            tok(Token::RightBlock, "]]", 53..55),
-            tok(Token::InputEnd, "", 55..55),
-        ]);
+        let base = crate::tokenize(source);
+        let mut tokens = base.tokens().to_vec();
+        let gap = tokens
+            .iter_mut()
+            .find(|tok| tok.span == (44..45))
+            .expect("gap token at byte 44");
+        gap.token = Token::Whitespace;
+        let custom = base.with_tokens(tokens);
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let mut parser = Parser::new(&custom, &page_info, &settings);
+        while parser.current().span.start < 2 && parser.current().token != Token::InputEnd
+        {
+            parser.step().expect("advance to table opener");
+        }
         let _ = parser.get_block_name(false).expect("table head");
         assert!(try_parse_table_with_list_line_close(&mut parser, false).is_none());
     }

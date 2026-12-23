@@ -1767,9 +1767,9 @@
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
-      3754,
+      3752,
       "finalize_wikidot_div_output",
-      "6a8b996c72e25aec",
+      "10368405f4b3256a",
       "element is unconditionally Container(Div) at index 0 of result."
     ],
     [
@@ -3501,6 +3501,18 @@
   ],
   "src/preproc/parser_functions/expression.rs": [
     [
+      174,
+      "evaluate",
+      "75c57c367d25bae7",
+      "find_lexical_error_offset rejects invalid dot tokens before parse_or, so parse_number cannot return ExpressionError::Invalid."
+    ],
+    [
+      189,
+      "evaluate",
+      "c4650c84c340a879",
+      "find_lexical_error_offset rejects invalid dot tokens before parse_or, so parse_number cannot return ExpressionError::Invalid."
+    ],
+    [
       923,
       "compare_values",
       "9411ef75bb2c3c75",
@@ -3511,12 +3523,6 @@
       "compare_values",
       "7cd1515ac4937d08",
       "parse_comparison selects one of six fixed operators. Both numeric and string comparisons cover the full set."
-    ],
-    [
-      985,
-      "invalid_expression_error",
-      "e0cb223122cd82a0",
-      "parse_primary returns Invalid only when offset + 1 < input.len(), so syntax tail is non-empty."
     ]
   ],
   "src/preproc/parser_functions/mod.rs": [

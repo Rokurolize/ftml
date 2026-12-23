@@ -11290,4 +11290,38 @@ mod crossed_pipe_follower_tests {
         assert!(wikidot_single_nl_followed_by_tabview(&two_ws));
         let _ = two_ws.step();
     }
+
+    #[test]
+    fn list_parse_batch50_zero_progress_colon_tail() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[ul_]]\n[[li]]a[[/li]]\n[[/ul]]\n\n:k : v";
+        let base = crate::tokenize(source);
+        let colon_pos = source.find(":k").unwrap();
+        let mut tokens = Vec::new();
+        for tok in base.tokens() {
+            if tok.span.start == colon_pos + 1 {
+                tokens.push(crate::parsing::ExtractedToken {
+                    token: Token::Whitespace,
+                    slice: "",
+                    span: (colon_pos + 1)..(colon_pos + 1),
+                });
+            }
+            tokens.push(tok.clone());
+        }
+        let tokenization = base.with_tokens(tokens);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(matches!(
+            tree.elements.as_slice(),
+            [
+                Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                },
+                Element::Text(nl),
+                Element::Text(colon),
+                Element::Container(_),
+            ] if nl.as_ref() == "\n" && colon.as_ref() == ":"
+        ));
+    }
 }

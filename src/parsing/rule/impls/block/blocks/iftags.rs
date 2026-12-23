@@ -1258,7 +1258,7 @@ fn gather_iftags_body_in_quote<'r, 't>(
 
     let paragraph_safe = in_run.iter().all(|segment| segment.paragraph_safe);
     let in_run_all_empty = in_run.iter().all(|segment| segment.elements.is_empty());
-    if in_run_all_empty && escaped_present {
+    if in_run.is_empty() || (in_run_all_empty && escaped_present) {
         return ok!(paragraph_safe; Elements::None, errors);
     }
     if in_run.len() == 1 {
@@ -1268,9 +1268,6 @@ fn gather_iftags_body_in_quote<'r, 't>(
         bounded.extend(segment.elements);
         bounded.push(Element::Delayed(DelayedElement::typography_boundary()));
         return ok!(paragraph_safe; Elements::Multiple(bounded), errors);
-    }
-    if in_run.is_empty() {
-        return ok!(paragraph_safe; Elements::None, errors);
     }
     let last_index = in_run.len() - 1;
     let mut batch = Vec::new();

@@ -2024,4 +2024,56 @@ mod targeted_batch5_tests {
             &body,
         );
     }
+
+    #[test]
+    fn note_batch50_zero_progress_guards() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let body = explicit_list_body();
+        fn inject_zw_ws<'t>(
+            source: &'t str,
+            marker: char,
+        ) -> crate::tokenizer::Tokenization<'t> {
+            let base = crate::tokenize(source);
+            let pos = source.find(marker).unwrap();
+            let mut tokens = Vec::new();
+            for tok in base.tokens() {
+                if tok.span.start == pos {
+                    tokens.push(crate::parsing::ExtractedToken {
+                        token: Token::Whitespace,
+                        slice: "",
+                        span: pos..pos,
+                    });
+                }
+                tokens.push(tok.clone());
+            }
+            base.with_tokens(tokens)
+        }
+
+        let s807 = "\n\nx[[/li]]z[[/ul]]\n[[/note]]";
+        let t807 = inject_zw_ws(s807, 'z');
+        let mut p807 = Parser::new(&t807, &page_info, &settings);
+        p807.step().unwrap();
+        let r807 = try_consume_wikidot_crossed_li_body_tail(
+            &mut p807,
+            "note",
+            "[[/note]]",
+            &body,
+        );
+        assert!(r807.unwrap().is_none());
+
+        let s940 = "[[/li]]\n[[li]]z[[/li]]\n[[/ul]]\n[[/note]]";
+        let t940 = inject_zw_ws(s940, 'z');
+        let mut p940 = Parser::new(&t940, &page_info, &settings);
+        p940.step().unwrap();
+        let r940 = try_consume_wikidot_crossed_ol_sibling_li(&mut p940, "note", &body);
+        assert!(r940.unwrap().is_none());
+
+        let s987 = "[[/li]]\n[[li]]a[[/li]]z[[/ul]]\n[[/note]]";
+        let t987 = inject_zw_ws(s987, 'z');
+        let mut p987 = Parser::new(&t987, &page_info, &settings);
+        p987.step().unwrap();
+        let r987 = try_consume_wikidot_crossed_ol_sibling_li(&mut p987, "note", &body);
+        assert!(r987.unwrap().is_none());
+    }
 }

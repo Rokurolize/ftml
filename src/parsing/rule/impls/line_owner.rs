@@ -1811,15 +1811,7 @@ where
                         && list_closer_in_range(&entry, end, source.len())
                     {
                         parser.update(&candidate);
-                        let body = match elements.into_iter().next() {
-                            Some(Element::List { items, .. }) => items
-                                .into_iter()
-                                .map(|item| {
-                                    Element::Partial(PartialElement::ListItem(item))
-                                })
-                                .collect(),
-                            _ => Vec::new(),
-                        };
+                        let body = list_items_as_partials(elements.into_iter().next());
                         return Ok(Some(LostOwnerBlock {
                             control: None,
                             body,
@@ -1983,32 +1975,7 @@ where
     if let Some((run_depth, run_ltype)) = dissolve_run
         && decompose_siblings.is_none()
     {
-        let mut items = match elements.into_iter().next() {
-            Some(Element::List { mut items, .. }) => {
-                if flipped_numbered
-                    && matches!(
-                        items.last(),
-                        Some(ListItem::Elements { elements, attributes })
-                            if elements.len() == 1
-                                && matches!(elements[0], Element::LineBreak)
-                                && attributes.get().get("style").is_some_and(|s| s == "list-style: none")
-                    )
-                {
-                    items.pop();
-                }
-                items
-            }
-            _ => Vec::new(),
-        };
-        items.retain(|item| match item {
-            ListItem::Elements { elements, .. } => {
-                !elements.iter().all(|e| matches!(e, Element::LineBreak))
-            }
-            ListItem::SubList { element } => match &**element {
-                Element::List { items, .. } => !items.is_empty(),
-                _ => true,
-            },
-        });
+        let items = dissolve_list_items(elements.into_iter().next(), flipped_numbered);
         let dissolve_head = entry.current().span.start;
         let dissolved_run_items: Vec<(usize, ListType, Vec<Element<'t>>)> = items
             .into_iter()
@@ -2029,11 +1996,7 @@ where
         }));
     }
     let body = if let Some(sibling_ltype) = decompose_siblings {
-        let mut elements = elements.into_iter();
-        match elements.next() {
-            Some(list) => hoisted_split_lists(list, sibling_ltype),
-            None => Vec::new(),
-        }
+        hoist_first_split_list(elements, sibling_ltype)
     } else {
         elements
     };
@@ -2046,6 +2009,59 @@ where
         sibling_hoisted: decompose_siblings.is_some(),
         dissolved_run_items: None,
     }))
+}
+
+fn list_items_as_partials<'t>(first: Option<Element<'t>>) -> Vec<Element<'t>> {
+    match first {
+        Some(Element::List { items, .. }) => items
+            .into_iter()
+            .map(|item| Element::Partial(PartialElement::ListItem(item)))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn dissolve_list_items<'t>(
+    first: Option<Element<'t>>,
+    flipped_numbered: bool,
+) -> Vec<ListItem<'t>> {
+    let mut items = match first {
+        Some(Element::List { mut items, .. }) => {
+            if flipped_numbered
+                && matches!(
+                    items.last(),
+                    Some(ListItem::Elements { elements, attributes })
+                        if elements.len() == 1
+                            && matches!(elements[0], Element::LineBreak)
+                            && attributes.get().get("style").is_some_and(|s| s == "list-style: none")
+                )
+            {
+                items.pop();
+            }
+            items
+        }
+        _ => Vec::new(),
+    };
+    items.retain(|item| match item {
+        ListItem::Elements { elements, .. } => {
+            !elements.iter().all(|e| matches!(e, Element::LineBreak))
+        }
+        ListItem::SubList { element } => match &**element {
+            Element::List { items, .. } => !items.is_empty(),
+            _ => true,
+        },
+    });
+    items
+}
+
+fn hoist_first_split_list<'t>(
+    elements: Vec<Element<'t>>,
+    sibling_ltype: ListType,
+) -> Vec<Element<'t>> {
+    match elements.into_iter().next() {
+        Some(list) => hoisted_split_lists(list, sibling_ltype),
+        None => Vec::new(),
+    }
 }
 
 fn has_matching_close<'r, 't>(
@@ -2979,5 +2995,24 @@ mod targeted_line_owner_batch5_tests {
             );
             let _ = Element::LineBreak;
         }
+    }
+
+    #[test]
+    fn line_owner_list_fallback_helpers_cover_non_list_and_empty() {
+        assert!(list_items_as_partials(None).is_empty());
+        assert!(list_items_as_partials(Some(Element::LineBreak)).is_empty());
+        assert!(dissolve_list_items(None, false).is_empty());
+        let non_list_sub = Element::List {
+            ltype: ListType::Bullet,
+            items: vec![ListItem::SubList {
+                element: Box::new(Element::LineBreak),
+            }],
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        assert_eq!(dissolve_list_items(Some(non_list_sub), false).len(), 1);
+        assert!(hoist_first_split_list(Vec::new(), ListType::Bullet).is_empty());
     }
 }

@@ -827,6 +827,12 @@
       "split batch counts are non-empty; line 1479 computes counts.len() - 1 unconditionally."
     ],
     [
+      2664,
+      "defer_suppression_seams",
+      "3c8830963a8fcfb2",
+      "Lines 2591-2607 already returned early for Elements::None and non-seam Elements::Single."
+    ],
+    [
       2805,
       "prepare_wikidot_unwrapped_deflist_div",
       "fc9678d110863086",
@@ -2383,9 +2389,9 @@
       "The item matches Tab immediately before replacement."
     ],
     [
-      1474,
+      1489,
       "append_blockquote_tail",
-      "07736ab576892492",
+      "953ac542887cdc44",
       "Preceding guard matched Blockquote Container at elements.last()."
     ],
     [
@@ -2481,15 +2487,15 @@
       "take_literal_quote_prefix only pushes Element::Text(Cow::Borrowed(...))."
     ],
     [
-      5949,
+      5918,
       "consume_wikidot_li_body_segments",
-      "96da162a2c1a6a5a",
+      "6e27ad5c5a9c7aea",
       "wikidot_li_non_ending_close_here already ran exact_wikidot_li_close_end()? without mutating self."
     ],
     [
-      5965,
+      5933,
       "consume_wikidot_li_body_segments",
-      "e0d142fb10354e2a",
+      "10516932ac9d4836",
       "wikidot_li_non_ending_close_here maps WikidotLiCloseDisposition::End to None."
     ],
     [
@@ -3147,6 +3153,12 @@
   ],
   "src/parsing/rule/impls/table.rs": [
     [
+      1801,
+      "interior",
+      "106906e43df24db9",
+      "is_row_block only matches Container or Collapsible."
+    ],
+    [
       2176,
       "wikidot_simple_table_markers_are_literal",
       "86a9eb123daec0f8",
@@ -3387,6 +3399,18 @@
       "simulate_tabview_navs",
       "649a259cba46cfd2",
       "flat only records indices matched by while let NavMarker::TabOpen(_)."
+    ],
+    [
+      838,
+      "nested_tabview_lift",
+      "25e5f1d9ed2479da",
+      "Items past panels are guaranteed content items."
+    ],
+    [
+      845,
+      "nested_tabview_lift",
+      "5111991663dea121",
+      "tail index points at a content item."
     ]
   ]
 }

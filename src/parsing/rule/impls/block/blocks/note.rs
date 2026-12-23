@@ -638,6 +638,18 @@ fn note_closer_aborts_list(end: &str, block_name: &str) -> bool {
         || end.eq_ignore_ascii_case(block_name)
 }
 
+fn probe_matches_outer_closer<'r, 't>(
+    probe: &mut Parser<'r, 't>,
+    block_name: &str,
+) -> bool
+where
+    'r: 't,
+{
+    probe
+        .get_end_block()
+        .is_ok_and(|end| end.eq_ignore_ascii_case(block_name))
+}
+
 fn note_consume_made_progress(before: usize, after: usize) -> bool {
     after > before
 }
@@ -811,10 +823,7 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
         had_nl_before_outer_close = true;
         probe.step()?;
     }
-    if !probe
-        .get_end_block()
-        .is_ok_and(|end| end.eq_ignore_ascii_case(block_name))
-    {
+    if !probe_matches_outer_closer(&mut probe, block_name) {
         return Ok(None);
     }
 
@@ -1943,5 +1952,22 @@ mod targeted_batch5_tests {
         assert!(note_consume_made_progress(5, 6));
         assert!(!note_consume_made_progress(5, 5));
         assert!(!note_consume_made_progress(5, 4));
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("\u{5b}\u{5b}/note]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        assert!(probe_matches_outer_closer(&mut parser, "note"));
+
+        let tokenization = crate::tokenize("\u{5b}\u{5b}/div]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        assert!(!probe_matches_outer_closer(&mut parser, "note"));
+
+        let tokenization = crate::tokenize("plain");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        assert!(!probe_matches_outer_closer(&mut parser, "note"));
     }
 }

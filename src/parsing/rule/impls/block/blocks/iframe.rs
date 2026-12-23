@@ -225,20 +225,7 @@ pub(crate) fn wikidot_greedy_tail(
             _ => merged.push(range),
         }
     }
-    let mut view = String::with_capacity(rest.len());
-    let mut orig: Vec<usize> = Vec::with_capacity(rest.len());
-    let mut pos = 0usize;
-    for range in &merged {
-        if range.start > pos {
-            view.push_str(&rest[pos..range.start]);
-            orig.extend(pos..range.start);
-        }
-        pos = range.end;
-    }
-    if pos < rest.len() {
-        view.push_str(&rest[pos..]);
-        orig.extend(pos..rest.len());
-    }
+    let (view, orig) = strip_elided_ranges(rest, &merged);
     let (tail, match_end) = greedy_tail(&view)?;
     let last = orig.get(match_end - 1).copied()?;
     Some((tail, head_close_start + last + 1))
@@ -436,6 +423,24 @@ fn wikidot_iframe_url(url: &str) -> bool {
     })
 }
 
+fn strip_elided_ranges(rest: &str, merged: &[Range<usize>]) -> (String, Vec<usize>) {
+    let mut view = String::with_capacity(rest.len());
+    let mut orig: Vec<usize> = Vec::with_capacity(rest.len());
+    let mut pos = 0usize;
+    for range in merged {
+        if range.start > pos {
+            view.push_str(&rest[pos..range.start]);
+            orig.extend(pos..range.start);
+        }
+        pos = range.end;
+    }
+    if pos < rest.len() {
+        view.push_str(&rest[pos..]);
+        orig.extend(pos..rest.len());
+    }
+    (view, orig)
+}
+
 #[cfg(all(test, feature = "html"))]
 mod tests {
     use crate::data::PageInfo;
@@ -624,5 +629,21 @@ mod targeted_batch4_tests {
         let tokenization = crate::tokenize(source);
         let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
         assert!(!tree.elements.is_empty());
+    }
+
+    #[test]
+    fn strip_elided_ranges_covers_leading_interior_and_full_elision() {
+        assert_eq!(
+            strip_elided_ranges("abcd", std::slice::from_ref(&(0..4))),
+            (String::new(), vec![])
+        );
+        assert_eq!(
+            strip_elided_ranges("abcd", &[0..2, 2..3]),
+            ("d".to_owned(), vec![3])
+        );
+        assert_eq!(
+            strip_elided_ranges("abcd", std::slice::from_ref(&(1..3))),
+            ("ad".to_owned(), vec![0, 3])
+        );
     }
 }

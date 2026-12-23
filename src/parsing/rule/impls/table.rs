@@ -1798,7 +1798,7 @@ fn simple_table_row_block_interior<'t>(
         match element {
             Element::Container(container) => container.into(),
             Element::Collapsible(collapsible) => collapsible.elements,
-            other => vec![other],
+            _ => unreachable!("is_row_block only matches Container or Collapsible"),
         }
     }
     match elements {
@@ -4204,9 +4204,9 @@ fn try_consume_inner_with<'r, 't>(
                                 })
                             {
                                 if saw_open {
-                                    parser.set_wikidot_table_cut_boundary();
-                                    push_row(&mut rows, &mut cells);
-                                    return finish_simple_table(rows, errors);
+                                    return finish_saw_open_row(
+                                        parser, rows, cells, errors,
+                                    );
                                 }
                                 if join_tail_list_close_row {
                                     push_cell(
@@ -4989,6 +4989,20 @@ fn take_repeated_cell_marker<'r, 't>(
     }
 }
 
+fn finish_saw_open_row<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    mut rows: Vec<TableRow<'t>>,
+    mut cells: Vec<TableCell<'t>>,
+    errors: Vec<ParseError>,
+) -> ParseResult<'r, 't, Elements<'t>>
+where
+    'r: 't,
+{
+    parser.set_wikidot_table_cut_boundary();
+    push_row(&mut rows, &mut cells);
+    finish_simple_table(rows, errors)
+}
+
 fn push_joined_anchor_elements<'t>(
     anchor_item: Elements<'t>,
     cell_elements: &mut Vec<Element<'t>>,
@@ -5248,6 +5262,31 @@ mod tests {
         assert_eq!(out, vec![text!("one")]);
         push_joined_anchor_elements(Elements::Multiple(vec![text!("two")]), &mut out);
         assert_eq!(out, vec![text!("one"), text!("two")]);
+    }
+
+    #[test]
+    fn finish_saw_open_row_sets_cut_boundary_and_pushes_row() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let cells = vec![TableCell {
+            header: false,
+            align: None,
+            column_span: NonZeroU32::new(1).unwrap(),
+            attributes: AttributeMap::new(),
+            elements: vec![text!("cell")],
+        }];
+        let parsed = finish_saw_open_row(&mut parser, Vec::new(), cells, Vec::new())
+            .expect("saw-open row should finish");
+        assert!(parser.take_wikidot_table_cut_boundary());
+        let (elements, errors, paragraph_safe) = parsed.into();
+        assert!(errors.is_empty());
+        assert!(!paragraph_safe);
+        assert!(matches!(
+            elements,
+            Elements::Single(Element::Table(ref table)) if table.rows.len() == 1
+        ));
     }
 }
 

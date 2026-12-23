@@ -5629,9 +5629,7 @@ fn flush_root_pending<'t>(
         ))];
         // fw92: live never styles a bare-marker head with the anchor scope
         // (`a-table-cross-align` is `<p>**<br></p>`); span/size stay applied.
-        if pending_is_marker_run {
-            strip_anchor_containers(&mut sequence);
-        }
+        strip_anchor_if_marker_run(&mut sequence, pending_is_marker_run);
     }
     let fostered_note_segment = fostered_note_segment_before_div(output, next, &sequence);
     if scope_open_at_start
@@ -5802,6 +5800,15 @@ fn sequence_has_inline_content(elements: &[Element<'_>]) -> bool {
         Element::Color { elements, .. } => !elements.is_empty(),
         _ => true,
     })
+}
+
+fn strip_anchor_if_marker_run(
+    sequence: &mut Vec<Element<'_>>,
+    pending_is_marker_run: bool,
+) {
+    if pending_is_marker_run {
+        strip_anchor_containers(sequence);
+    }
 }
 
 fn append_root_sequence<'t>(
@@ -18923,5 +18930,14 @@ mod coverage_batch5_inline_scope_tests {
             container.elements(),
             [Element::Anchor { elements, .. }] if elements.is_empty()
         ));
+    }
+
+    #[test]
+    fn inline_scope_batch26_strip_anchor_if_marker_run_direct() {
+        let mut seq = vec![Element::LineBreak];
+        strip_anchor_if_marker_run(&mut seq, false);
+        assert_eq!(seq.len(), 1);
+        strip_anchor_if_marker_run(&mut seq, true);
+        assert_eq!(seq.len(), 1);
     }
 }

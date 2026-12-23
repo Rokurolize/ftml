@@ -196,11 +196,7 @@ fn classify_block(
         let paired = pairs.pair_at_head_byte(byte).is_some();
         let div_or_collapsible =
             name.eq_ignore_ascii_case("div") || name.eq_ignore_ascii_case("collapsible");
-        if div_or_collapsible {
-            if paired {
-                return TokenClass::Barrier(end);
-            }
-        } else if get_block_rule_with_name(name).is_some() || paired {
+        if paired || (!div_or_collapsible && get_block_rule_with_name(name).is_some()) {
             return TokenClass::Barrier(end);
         }
         return TokenClass::Opaque;
@@ -209,11 +205,7 @@ fn classify_block(
     if tokens[index].token == Token::LeftBlockEnd {
         let div_or_collapsible =
             name.eq_ignore_ascii_case("div") || name.eq_ignore_ascii_case("collapsible");
-        if div_or_collapsible {
-            if paired {
-                return TokenClass::Barrier(end);
-            }
-        } else if get_block_rule_with_name(name).is_some() || paired {
+        if paired || (!div_or_collapsible && get_block_rule_with_name(name).is_some()) {
             return TokenClass::Barrier(end);
         }
         return TokenClass::Opaque;

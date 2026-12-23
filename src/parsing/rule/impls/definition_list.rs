@@ -692,10 +692,7 @@ where
             trailing_after_dl.extend(tail);
             should_break = true;
         }
-        if let Some(bq_escaped) =
-            super::list::wikidot_split_scored_anchor_blockquote(&mut value_elements)
-        {
-            trailing_after_dl.extend(bq_escaped);
+        if split_scored_anchor_bq_into(&mut value_elements, trailing_after_dl) {
             should_break = true;
         }
     }
@@ -1194,9 +1191,7 @@ where
         let before = parser.remaining();
         let elements = consume(parser)?.chain(errors, paragraph_safe);
         push_elements_into(elements, &mut value_elements);
-        if parser.same_pointer(before) {
-            parser.step()?;
-        }
+        step_if_same_pointer(parser, before)?;
     }
     if matches!(last.token, Token::LineBreak | Token::ParagraphBreak) {
         parser.step()?;
@@ -1476,9 +1471,7 @@ where
             &mut key_elements,
             collected.chain(errors, paragraph_safe),
         );
-        if parser.same_pointer(old_remaining) {
-            parser.step()?;
-        }
+        step_if_same_pointer(parser, old_remaining)?;
     }
 }
 
@@ -1910,6 +1903,19 @@ where
     false
 }
 
+fn step_if_same_pointer<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    old_remaining: &'r [ExtractedToken<'t>],
+) -> Result<(), ParseError>
+where
+    'r: 't,
+{
+    if parser.same_pointer(old_remaining) {
+        parser.step()?;
+    }
+    Ok(())
+}
+
 fn advance_past_optional_line_break(probe: &mut Parser<'_, '_>) {
     if probe.current().token == Token::LineBreak {
         let _ = probe.step();
@@ -1924,6 +1930,19 @@ fn advance_past_clear_float_and_break(probe: &mut Parser<'_, '_>) {
         let _ = probe.step();
     }
     advance_past_optional_line_break(probe);
+}
+
+fn split_scored_anchor_bq_into<'t>(
+    value_elements: &mut Vec<Element<'t>>,
+    trailing_after_dl: &mut Vec<Element<'t>>,
+) -> bool {
+    if let Some(bq_escaped) =
+        super::list::wikidot_split_scored_anchor_blockquote(value_elements)
+    {
+        trailing_after_dl.extend(bq_escaped);
+        return true;
+    }
+    false
 }
 
 fn pop_trailing_deflist_void<'t>(
@@ -4129,5 +4148,48 @@ mod targeted_definition_batch5_tests {
         assert_eq!(parser.current().token, Token::Identifier);
         advance_past_clear_float_and_break(&mut parser);
         assert_eq!(parser.current().token, Token::Identifier);
+    }
+
+    #[test]
+    fn definition_batch26_step_if_same_pointer_direct() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let src = "a b";
+        let base = crate::tokenize(src);
+        let custom = base.with_tokens(vec![
+            tok(Token::Identifier, &src[0..1], 0..1),
+            tok(Token::Whitespace, &src[1..2], 1..2),
+            tok(Token::Identifier, &src[2..3], 2..3),
+            tok(Token::InputEnd, "", 3..3),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let before = parser.remaining();
+        step_if_same_pointer(&mut parser, before).expect("steps on same pointer");
+        assert_eq!(parser.current().token, Token::Whitespace);
+        step_if_same_pointer(&mut parser, before).expect("no-op after advance");
+        assert_eq!(parser.current().token, Token::Whitespace);
+    }
+
+    #[test]
+    fn definition_batch26_split_scored_anchor_bq_into_direct() {
+        let mut empty = Vec::new();
+        let mut trail = Vec::new();
+        assert!(!split_scored_anchor_bq_into(&mut empty, &mut trail));
+        assert!(trail.is_empty());
+
+        let anchor = Element::Anchor {
+            elements: Vec::new(),
+            attributes: AttributeMap::new(),
+            target: None,
+        };
+        let bq = Element::Container(crate::tree::Container::new(
+            ContainerType::Blockquote,
+            vec![Element::LineBreak],
+            AttributeMap::new(),
+        ));
+        let mut vals = vec![anchor, bq];
+        assert!(split_scored_anchor_bq_into(&mut vals, &mut trail));
+        assert_eq!(vals.len(), 1);
+        assert_eq!(trail.len(), 1);
     }
 }

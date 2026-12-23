@@ -2136,4 +2136,11 @@ mod targeted_comment_edge_tests {
         let unclosed = "[[module CSS";
         assert!(module_head_comment_starts(unclosed).is_empty());
     }
+
+    #[test]
+    fn push_copied_range_drop_at_cursor_skips_prefix_slice() {
+        let mut output = String::new();
+        push_copied_range(&mut output, "abcde", 0..5, &[(0..2, "X")], &[]);
+        assert_eq!(output, "Xcde");
+    }
 }

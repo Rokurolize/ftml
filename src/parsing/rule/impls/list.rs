@@ -552,17 +552,14 @@ fn try_consume_fn<'r, 't>(
     elements.extend(hoisted_footnote_blocks);
     elements.extend(escaped_elements);
     if parser.settings().layout.legacy() {
-        if gate_escape.is_none() {
-            fuse_run_leaf_list(
-                &mut elements,
-                list_count,
-                footnote_block_count,
-                last_depth_entry,
-                run_leaf_body,
-            );
-        } else if let Some((_, _, body)) = run_leaf_body {
-            splice_run_leaf_body(&mut elements, list_count + footnote_block_count, body);
-        }
+        apply_run_leaf_list(
+            &mut elements,
+            list_count,
+            footnote_block_count,
+            last_depth_entry,
+            gate_escape.is_some(),
+            run_leaf_body,
+        );
         if preserve_top_level_explicit {
             for element in &mut elements {
                 if let Element::List {
@@ -3011,6 +3008,27 @@ fn footnote_block_in<'t>(elements: &[Element<'t>]) -> Option<Element<'t>> {
         }
     }
     None
+}
+
+fn apply_run_leaf_list<'t>(
+    elements: &mut Vec<Element<'t>>,
+    list_count: usize,
+    footnote_block_count: usize,
+    last_depth_entry: Option<(usize, ListType)>,
+    has_gate_escape: bool,
+    run_leaf: Option<(usize, ListType, Vec<Element<'t>>)>,
+) {
+    if !has_gate_escape {
+        fuse_run_leaf_list(
+            elements,
+            list_count,
+            footnote_block_count,
+            last_depth_entry,
+            run_leaf,
+        );
+    } else if let Some((_, _, body)) = run_leaf {
+        splice_run_leaf_body(elements, list_count + footnote_block_count, body);
+    }
 }
 
 fn fuse_run_leaf_list<'t>(
@@ -5649,6 +5667,28 @@ mod tests {
         let res = RULE_LIST.try_consume(&mut parser);
         assert!(res.is_ok());
     }
+}
+
+#[test]
+fn apply_run_leaf_list_covers_gate_escape_and_none() {
+    let mut elements = Vec::new();
+    apply_run_leaf_list(&mut elements, 0, 0, None, false, None);
+    assert!(elements.is_empty());
+
+    let mut elements = Vec::new();
+    apply_run_leaf_list(&mut elements, 0, 0, None, true, None);
+    assert!(elements.is_empty());
+
+    let mut elements = Vec::new();
+    apply_run_leaf_list(
+        &mut elements,
+        0,
+        0,
+        None,
+        true,
+        Some((1, ListType::Bullet, vec![text!("x")])),
+    );
+    assert_eq!(elements.len(), 1);
 }
 
 #[test]

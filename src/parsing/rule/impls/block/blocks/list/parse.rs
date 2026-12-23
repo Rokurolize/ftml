@@ -3462,10 +3462,8 @@ pub(super) fn parse_list_block_impl<'r, 't>(
     }
 
     if assembled.items.is_empty() {
-        if let Some(escaped) = b5_escaped {
-            return Ok(b5_escaped_parse_success(escaped, collected.errors));
-        }
-        return build_empty_explicit_list_result(
+        return finish_empty_explicit_list(
+            b5_escaped,
             parser,
             &ctx,
             &attributes,
@@ -3473,7 +3471,6 @@ pub(super) fn parse_list_block_impl<'r, 't>(
             fused_close,
             closer_has_same_line_residual,
             collected.errors,
-            true,
         );
     }
 
@@ -8997,6 +8994,35 @@ pub(super) fn multi_formation_escaped_tail<'t>(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
+fn finish_empty_explicit_list<'r, 't>(
+    b5_escaped: Option<Vec<Element<'t>>>,
+    parser: &mut ParserWrap<'_, 'r, 't>,
+    ctx: &ExplicitListContext<'_>,
+    attributes: &AttributeMap<'t>,
+    list_end: usize,
+    fused_close: bool,
+    closer_has_same_line_residual: bool,
+    errors: Vec<ParseError>,
+) -> ParseResult<'r, 't, Elements<'t>>
+where
+    'r: 't,
+{
+    match b5_escaped {
+        Some(escaped) => Ok(b5_escaped_parse_success(escaped, errors)),
+        None => build_empty_explicit_list_result(
+            parser,
+            ctx,
+            attributes,
+            list_end,
+            fused_close,
+            closer_has_same_line_residual,
+            errors,
+            true,
+        ),
+    }
+}
+
 fn b5_escaped_parse_success<'r, 't>(
     escaped: Vec<Element<'t>>,
     errors: Vec<ParseError>,
@@ -11323,5 +11349,35 @@ mod crossed_pipe_follower_tests {
                 Element::Container(_),
             ] if nl.as_ref() == "\n" && colon.as_ref() == ":"
         ));
+    }
+
+    #[test]
+    fn finish_empty_explicit_list_handles_b5_escaped() {
+        let mut parser = leaked_wikidot_parser("x");
+        let mut wrap = ParserWrap::new(&mut parser, AcceptsPartial::None);
+        let ctx = ExplicitListContext {
+            block_rule: &crate::parsing::rule::impls::block::blocks::BLOCK_UL,
+            list_type: ListType::Bullet,
+            name: "ul",
+            opener_start: 0,
+            flag_score: false,
+            in_head: false,
+            nested: false,
+            wikidot: true,
+            never_close: false,
+            is_list_container: true,
+        };
+        let attrs = AttributeMap::new();
+        let result = finish_empty_explicit_list(
+            Some(vec![text!("escaped")]),
+            &mut wrap,
+            &ctx,
+            &attrs,
+            0,
+            false,
+            false,
+            Vec::new(),
+        );
+        assert!(result.is_ok());
     }
 }

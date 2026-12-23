@@ -1983,4 +1983,45 @@ mod targeted_batch5_tests {
         .unwrap();
         assert!(result.is_none());
     }
+
+    #[test]
+    fn note_batch46_non_aborting_closer_hits_false_branch() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let body = explicit_list_body();
+        let source = "\n\nx y[[/li]]\n[[/ul]]\n[[/note]]";
+        let base = crate::tokenize(source);
+        let y_start = source.find('y').unwrap();
+        let mut tokens = Vec::new();
+        for tok in base.tokens() {
+            if tok.span.start == y_start {
+                tokens.push(crate::parsing::ExtractedToken {
+                    token: Token::LeftBlockEnd,
+                    slice: "[[/",
+                    span: y_start..y_start,
+                });
+                tokens.push(crate::parsing::ExtractedToken {
+                    token: Token::Identifier,
+                    slice: "div",
+                    span: y_start..y_start,
+                });
+                tokens.push(crate::parsing::ExtractedToken {
+                    token: Token::RightBlock,
+                    slice: "]]",
+                    span: y_start..y_start + 1,
+                });
+                continue;
+            }
+            tokens.push(tok.clone());
+        }
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().unwrap();
+        let _ = try_consume_wikidot_crossed_li_body_tail(
+            &mut parser,
+            "note",
+            "\u{5b}\u{5b}/note]]",
+            &body,
+        );
+    }
 }

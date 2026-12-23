@@ -5951,6 +5951,29 @@ mod coverage_tests {
                 assert!(parser.take_wikidot_table_cut_boundary(), "{source}");
             });
         }
+        let source = "|| a || \u{5b}\u{5b}div_]]\rX\r\u{5b}\u{5b}/div]]\n|| b ||";
+        let base = crate::tokenize(source);
+        let mut tokens = base.tokens().to_vec();
+        let x_tok = tokens
+            .iter_mut()
+            .find(|tok| tok.slice == "X")
+            .expect("X token");
+        x_tok.token = Token::LineBreak;
+        let col_tok = tokens
+            .iter_mut()
+            .find(|tok| tok.span.start == 18)
+            .expect("second break token");
+        col_tok.token = Token::TableColumn;
+        let custom = base.with_tokens(tokens);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        parser
+            .step()
+            .expect("first token should follow input start");
+        let result = try_consume_fn(&mut parser);
+        assert!(result.is_ok(), "{result:?}");
+        assert!(parser.take_wikidot_table_cut_boundary());
         for source in [
             "|| \u{5b}\u{5b}div_]]\rX\n|| b ||",
             "|| a || \u{5b}\u{5b}div_]]\rX\n|| b ||",

@@ -4755,7 +4755,8 @@ mod coverage_tests {
             parser.step().expect("advance to table opener");
         }
         let _ = parser.get_block_name(false).expect("table head");
-        assert!(try_parse_table_with_list_line_close(&mut parser, false).is_none());
+        let mut wrap = ParserWrap::new(&mut parser, AcceptsPartial::TableRow);
+        assert!(try_parse_table_with_list_line_close(&mut wrap, false).is_none());
     }
 
     #[test]

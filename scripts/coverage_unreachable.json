@@ -2665,21 +2665,21 @@
       "Every stack.pop() immediately returns when stack.is_empty(), and the loop has no break."
     ],
     [
+      7012,
+      "get_math_body_text",
+      "8325971fdddbc21a",
+      "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
+    ],
+    [
       7018,
       "get_math_body_text",
       "12296f23e9e0e0f9",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
-      7057,
+      7041,
       "get_math_body_text",
-      "44fb2efdc82e1f4f",
-      "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
-    ],
-    [
-      7085,
-      "get_math_body_text",
-      "c60180b6dec27a3c",
+      "52003f011e1bb50e",
       "Loop top breaks on Token::InputEnd or span.start >= body_end, so walk.step() cannot fail."
     ],
     [

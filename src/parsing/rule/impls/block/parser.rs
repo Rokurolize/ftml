@@ -6993,50 +6993,46 @@ where
                 };
                 if is_iftags {
                     let mut past_head = walk.clone();
-                    let mut head_end = None;
-                    loop {
+                    let head_end = loop {
                         let current = past_head.current();
-                        if past_head.step().is_err() {
-                            break;
-                        }
+                        past_head
+                            .step()
+                            .expect("math closer RightBlock precedes InputEnd");
                         if current.token == Token::RightBlock {
-                            head_end = Some(past_head.current().span.start);
-                            break;
+                            break past_head.current().span.start;
                         }
-                    }
-                    if let Some(head_end) = head_end {
-                        let (pairing, _) = past_head.wikidot_iftags_pairing_end();
-                        if let Some(designated) = pairing {
-                            removals.push((head_start, head_end));
-                            let end_span_end = if designated < body_end {
-                                let mut end_probe = past_head.clone();
-                                let mut found = None;
-                                while end_probe.current().span.start < designated {
-                                    if end_probe.step().is_err() {
-                                        unreachable!();
-                                    }
+                    };
+                    let (pairing, _) = past_head.wikidot_iftags_pairing_end();
+                    if let Some(designated) = pairing {
+                        removals.push((head_start, head_end));
+                        let end_span_end = if designated < body_end {
+                            let mut end_probe = past_head.clone();
+                            while end_probe.current().span.start < designated {
+                                if end_probe.step().is_err() {
+                                    unreachable!();
                                 }
-                                if end_probe.current().span.start == designated {
+                            }
+                            (end_probe.current().span.start == designated)
+                                .then(|| {
                                     let mut close = end_probe.clone();
-                                    found = close
+                                    close
                                         .get_end_block()
                                         .ok()
-                                        .map(|_| close.current().span.start);
-                                }
-                                found
-                            } else {
-                                None
-                            };
-                            if record_math_iftags_gate(
-                                head_start,
-                                designated,
-                                body_end,
-                                end_span_end,
-                                &mut removals,
-                                &mut gated,
-                            ) {
-                                self.push_pending_iftags_end_swallow(designated);
-                            }
+                                        .map(|_| close.current().span.start)
+                                })
+                                .flatten()
+                        } else {
+                            None
+                        };
+                        if record_math_iftags_gate(
+                            head_start,
+                            designated,
+                            body_end,
+                            end_span_end,
+                            &mut removals,
+                            &mut gated,
+                        ) {
+                            self.push_pending_iftags_end_swallow(designated);
                         }
                     }
                 }
@@ -18687,5 +18683,36 @@ mod residual_batch4_tests {
         parser.enter_wikidot_scored_div_body();
         let result = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn quoted_code_unclosed_and_paragraph_break() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "> \u{5b}\u{5b}code]]\n> unclosed",
+            "> \u{5b}\u{5b}code]]\n> x\n\n",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+        }
+    }
+
+    #[test]
+    fn hidden_iftags_body_with_closer_in_comment() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "\u{5b}\u{5b}iftags +missing]]\n\u{5b}\u{5b}div]]\n[!-- \u{5b}\u{5b}/iftags]] --]";
+        let tokenization = crate::tokenize(source);
+        let _ = crate::parse(&tokenization, &page_info, &settings);
+    }
+
+    #[test]
+    fn quoted_list_item_closed_by_unquoted_ul_close() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "> \u{5b}\u{5b}ul]]\n> \u{5b}\u{5b}li]]\n> x\n\u{5b}\u{5b}/ul]]";
+        let tokenization = crate::tokenize(source);
+        let _ = crate::parse(&tokenization, &page_info, &settings);
     }
 }

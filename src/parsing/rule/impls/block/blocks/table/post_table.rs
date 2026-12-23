@@ -1964,4 +1964,46 @@ mod coverage_tests {
             assert_eq!(advance_probe_to_byte(&mut past_eof, 99), None);
         });
     }
+
+    #[test]
+    fn spaced_paragraph_returns_none_on_zero_width_consume_b50() {
+        let base = crate::tokenize("  x");
+        let tokens = base.with_tokens(vec![
+            ExtractedToken {
+                token: Token::InputStart,
+                slice: "",
+                span: 0..0,
+            },
+            ExtractedToken {
+                token: Token::Whitespace,
+                slice: " ",
+                span: 0..1,
+            },
+            ExtractedToken {
+                token: Token::LineBreak,
+                slice: " ",
+                span: 1..2,
+            },
+            ExtractedToken {
+                token: Token::Whitespace,
+                slice: "",
+                span: 2..2,
+            },
+            ExtractedToken {
+                token: Token::Identifier,
+                slice: "x",
+                span: 2..3,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 3..3,
+            },
+        ]);
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&tokens, &info, &settings);
+        parser.step().expect("advance past InputStart");
+        assert!(consume_wikidot_post_table_spaced_paragraph(&mut parser).is_none());
+    }
 }

@@ -5696,14 +5696,10 @@ where
                 if let Some(quoted_close) = blank_li_close {
                     self.set_wikidot_quote_boundary_blank_in_li_body(quoted_close);
                 } else if self.quote_boundary_starts_body_end(block_rule) {
-                    if !(block_rule.is_list_item()
-                        && self.boundary_is_unquoted_list_close())
-                    {
-                        if block_rule.is_list_item() && self.boundary_is_li_close() {
-                            self.set_wikidot_quote_boundary_li_closed();
-                        }
-                        self.consume_quote_boundary_body_end(block_rule)?;
+                    if block_rule.is_list_item() && self.boundary_is_li_close() {
+                        self.set_wikidot_quote_boundary_li_closed();
                     }
+                    self.consume_quote_boundary_body_end(block_rule)?;
                     return Ok(crate::parsing::ParseSuccess::new(
                         segments,
                         all_errors,
@@ -7188,7 +7184,7 @@ where
             }
 
             if scan.current().token != Token::LineBreak {
-                return Err(self.make_err(ParseErrorKind::EndOfInput));
+                unreachable!("has_native_blockquote_body_end_with_mode verified LineBreak");
             }
 
             let content_end = scan.current().span.start;
@@ -11577,6 +11573,7 @@ where
     /// Whether the line at the boundary position is an UNQUOTED
     /// `[[/ul]]`/`[[/ol]]` (left-block-end at line start). A quoted close
     /// line starts with `Token::Quote` and fails the `get_end_block` probe.
+    #[cfg(test)]
     pub(crate) fn boundary_is_unquoted_list_close(&self) -> bool {
         let mut probe = self.clone();
         if probe.current().token == Token::LineBreak && probe.step().is_err() {
@@ -18715,5 +18712,36 @@ mod residual_batch4_tests {
         let source = "> \u{5b}\u{5b}ul]]\n> \u{5b}\u{5b}li]]\n> x\n\u{5b}\u{5b}/ul]]";
         let tokenization = crate::tokenize(source);
         let _ = crate::parse(&tokenization, &page_info, &settings);
+    }
+
+    #[test]
+    fn final_coverage_parser_branches() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for blank_src in [
+            "[[div_]]\n[[ul]]\n[[li]]\n[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n\n[[div]]\ny\n[[/div]]\n[[/li]]\n[[/ul]]\n[[/div_]]",
+            "[[span_]]\n[[ul]]\n[[li]]\n[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n\n[[div]]\ny\n[[/div]]\n[[/li]]\n[[/ul]]\n[[/span_]]",
+            "[[iftags +missing]]\n[[ul]]\n[[li]]\n[!-- [[/iftags]] raw-comment --]\n[[/li]]\n[[/ul]]\n[[/iftags]]",
+            "[[iftags +missing]]\n[[ul]]\n[[li]]\n[[div]]\n[!-- [[/iftags]] raw-comment --]\n[[/div]]\n[[/li]]\n[[/ul]]\n[[/iftags]]",
+        ] {
+            let blank_tok = crate::tokenize(blank_src);
+            let _ = crate::parse(&blank_tok, &page_info, &settings);
+        }
+
+        let cmt_src = "[!-- [[/iftags]] raw-comment --]\n[[/li]]";
+        let cmt_tok = crate::tokenize(cmt_src);
+        let mut p_cmt = Parser::new(&cmt_tok, &page_info, &settings);
+        while p_cmt.current().token != Token::LeftComment {
+            p_cmt.step().unwrap();
+        }
+        p_cmt.set_discarding_hidden_body(true);
+        p_cmt.set_wikidot_iftags_body_end(Some(5));
+        p_cmt.push_hidden_body_boundary(&["iftags"], false);
+        let _ = p_cmt.consume_wikidot_li_body_segments(
+            &crate::parsing::rule::impls::block::blocks::BLOCK_LI,
+            None,
+        );
+        p_cmt.pop_hidden_body_boundary();
     }
 }

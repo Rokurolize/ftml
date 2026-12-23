@@ -1407,6 +1407,12 @@
       "Every paired block satisfies pair.head_end <= pair.closer < self.tokens.len()."
     ],
     [
+      3909,
+      "promote_exhibited_div_heads",
+      "4e97cddade8c2ecc",
+      "activated guarantees an unpaired orphan div closer after insert_at that is neither in outer_closers nor inner_div_closers, so find_exhibited_div_terminator returns Some."
+    ],
+    [
       4039,
       "walk_range",
       "6b35afe6aa4369ab",
@@ -1670,9 +1676,9 @@
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
-      1840,
+      1839,
       "try_consume_wikidot_div_scored_alias_head",
-      "cf3918804208246b",
+      "e76c1bc3b4094126",
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
@@ -2466,9 +2472,9 @@
       "last_row_end is only set after rows.push."
     ],
     [
-      2860,
+      2839,
       "parse_row",
-      "0451ec574b4ec704",
+      "825c1f73ca525e48",
       "row_pair matched WikidotBlockKind::Row, so get_end_block() at closer_byte is always row."
     ],
     [
@@ -2674,6 +2680,12 @@
       "get_math_body_text",
       "52003f011e1bb50e",
       "Loop top breaks on Token::InputEnd or span.start >= body_end, so walk.step() cannot fail."
+    ],
+    [
+      7187,
+      "get_native_blockquote_body_text",
+      "ba213808d2f97eee",
+      "has_native_blockquote_body_end_with_mode already verified every non-closing line up to the closing line ends with Token::LineBreak."
     ],
     [
       9324,

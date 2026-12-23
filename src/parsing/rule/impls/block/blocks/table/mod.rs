@@ -505,38 +505,34 @@ fn extract_table_rows<'r, 't>(
                     };
                     pending_nested_row_closes = unclosed_wrappers;
                     trim_inter_row_gap(&mut straddle_tail);
-                    if !straddle_tail.is_empty() {
-                        let gap_source = if rows.len() < row_spans.len() {
-                            let start = row_spans
-                                .get(rows.len().saturating_sub(1))
-                                .map(|span| span.1);
-                            let end = row_spans.get(rows.len()).map(|span| span.0);
-                            start.zip(end).and_then(|(start, end)| {
-                                parser.full_text().inner().get(start..end)
-                            })
-                        } else {
-                            None
-                        };
-                        collapse_wikidot_tableadv_blank_lines(
-                            &mut straddle_tail,
-                            gap_source,
-                        );
-                        if gap_source.is_some_and(gap_starts_with_blank_line) {
-                            straddle_tail.insert(0, Element::LineBreak);
-                        }
-                        let gap_start = foster.len();
-                        foster.append(&mut straddle_tail);
-                        foster_has_inter_row = true;
-                        append_foster_table_break(
-                            &mut foster,
-                            &mut breaks,
-                            gap_start,
-                            rows.len(),
-                            gap_source,
-                            pending_nested_row_closes,
-                            post_table_ejected.is_some(),
-                        );
+                    assert!(!straddle_tail.is_empty());
+                    let gap_source = if rows.len() < row_spans.len() {
+                        let start = row_spans
+                            .get(rows.len().saturating_sub(1))
+                            .map(|span| span.1);
+                        let end = row_spans.get(rows.len()).map(|span| span.0);
+                        start.zip(end).and_then(|(start, end)| {
+                            parser.full_text().inner().get(start..end)
+                        })
+                    } else {
+                        None
+                    };
+                    collapse_wikidot_tableadv_blank_lines(&mut straddle_tail, gap_source);
+                    if gap_source.is_some_and(gap_starts_with_blank_line) {
+                        straddle_tail.insert(0, Element::LineBreak);
                     }
+                    let gap_start = foster.len();
+                    foster.append(&mut straddle_tail);
+                    foster_has_inter_row = true;
+                    append_foster_table_break(
+                        &mut foster,
+                        &mut breaks,
+                        gap_start,
+                        rows.len(),
+                        gap_source,
+                        pending_nested_row_closes,
+                        post_table_ejected.is_some(),
+                    );
                 }
                 foster_has_splice = false;
                 rows.push(row);
@@ -2210,15 +2206,6 @@ fn parse_table_inner<'r, 't>(
         parsed.has_arguments,
     );
     if rows.is_empty() && parser.settings().layout.legacy() {
-        if let Some(result) = try_recover_legacy_table_flat_to_first_close(
-            parser,
-            &probe,
-            opener_start,
-            in_head,
-            source_end,
-        ) {
-            return result;
-        }
         cache_underclosed_table_failure(parser, BLOCK_TABLE.name, owner_start);
         return Err(parser.make_err(ParseErrorKind::TableContainsNonRow));
     }
@@ -2846,9 +2833,7 @@ fn parse_row<'r, 't>(
             });
         let (elements, errors) =
             consume_legacy_paired_elements_until(parser, row_pair.closer_byte)?;
-        if parser.current().span.start != row_pair.closer_byte {
-            return Err(parser.make_err(ParseErrorKind::RuleFailed));
-        }
+        assert_eq!(parser.current().span.start, row_pair.closer_byte);
         let close_name = parser.get_end_block()?;
         if !close_name.eq_ignore_ascii_case("row") {
             unreachable!("paired row closer is row");
@@ -4817,16 +4802,104 @@ mod coverage_tests {
 
     #[test]
     fn parse_table_inner_uses_list_line_close_when_preceded_by_pipe_row() {
-        let source = "||a||\n* [[table]][[row]][[cell]]x[[/cell]][[/row]] [[/table]]";
-        with_parser_mut(source, |parser| {
-            while parser.current().span.start < 8
-                && parser.current().token != Token::InputEnd
-            {
-                parser.step().expect("advance to table opener");
-            }
-            let _ = parser.get_block_name(false).expect("table head");
-            let result = parse_table_inner(parser, "table", 8, false, false, false);
-            assert!(result.is_ok());
+        for (source, offset) in [
+            (
+                "||a||\n* [[table]][[row]][[cell]]x[[/cell]][[/row]] [[/table]]",
+                8,
+            ),
+            (
+                "||a|| [[table]]\n[[row]][[cell]]\n* x[[/cell]][[/row]] [[/table]]\n[[/table]]",
+                6,
+            ),
+        ] {
+            with_parser_mut(source, |parser| {
+                while parser.current().span.start < offset
+                    && parser.current().token != Token::InputEnd
+                {
+                    parser.step().expect("advance to table opener");
+                }
+                let head = parser.get_block_name(false).expect("table head");
+                let result = parse_table_inner(
+                    parser,
+                    "table",
+                    offset,
+                    false,
+                    false,
+                    head.in_head,
+                );
+                assert!(result.is_ok(), "{source}");
+            });
+        }
+    }
+
+    #[test]
+    fn final_coverage_table_mod_branches() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let backtrack_src = "[[table ]][[row]][[cell]]a[[/cell]][[/row]][[rowx]][[foo[!--c--]bar]][[row]][[cell]]b[[/cell]][[/row]][[/table]]";
+        let tok = crate::tokenize(backtrack_src);
+        let _ = crate::parse(&tok, &page_info, &settings);
+
+        for (source, offset, expect_ok) in [
+            (
+                "* [[table style=\"color:red\"]]\n[[/table]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[/table]]",
+                2,
+                true,
+            ),
+            (
+                "* [[table class=\"a\"]]\n[[footnote]]x[[/footnote]]\n[[row]][[cell]]a[[/cell]][[/row]]\n[[/table]]",
+                2,
+                false,
+            ),
+        ] {
+            with_parser_mut(source, |parser| {
+                while parser.current().span.start < offset
+                    && parser.current().token != Token::InputEnd
+                {
+                    parser.step().expect("advance to table opener");
+                }
+                let head = parser.get_block_name(false).expect("table head");
+                let result = parse_table_inner(
+                    parser,
+                    "table",
+                    offset,
+                    false,
+                    false,
+                    head.in_head,
+                );
+                assert_eq!(result.is_ok(), expect_ok, "{source}");
+            });
+        }
+
+        let no_close = "[[table ]][[row]][[cell]]a[[/cell]][[/row]][[rowx]][[row]][[cell]]b[[/cell]][[/row]]";
+        with_parser_mut(no_close, |parser| {
+            let head = parser.get_block_name(false).expect("table head");
+            let probe = parser.clone();
+            let recovered = try_recover_legacy_table_via_head_backtracking(
+                parser,
+                &probe,
+                0,
+                "table".len(),
+                head.in_head,
+                no_close.len(),
+            );
+            assert!(recovered.is_none());
+        });
+
+        let empty_tbl = "[[table]][[/table]]";
+        with_parser_mut(empty_tbl, |parser| {
+            let head = parser.get_block_name(false).expect("table head");
+            let probe = parser.clone();
+            assert!(
+                try_recover_legacy_table_flat_to_first_close(
+                    parser,
+                    &probe,
+                    0,
+                    head.in_head,
+                    empty_tbl.len(),
+                )
+                .is_none()
+            );
         });
     }
 

@@ -1818,14 +1818,13 @@ where
                         unreachable!();
                     }
                 }
-                if close_tail.current().span.start == pair.body_start_byte
-                    && let Some(selected) = select_scored_alias_div_head(
-                        pair.flat,
-                        || wikidot_div_body_end_ahead(&close_tail, &BLOCK_DIV),
-                        ScoredAliasDivHead::AbsorbFlatDiv,
-                        ScoredAliasDivHead::AbsorbSiblingDiv,
-                    )
-                {
+                assert_eq!(close_tail.current().span.start, pair.body_start_byte);
+                if let Some(selected) = select_scored_alias_div_head(
+                    pair.flat,
+                    || wikidot_div_body_end_ahead(&close_tail, &BLOCK_DIV),
+                    ScoredAliasDivHead::AbsorbFlatDiv,
+                    ScoredAliasDivHead::AbsorbSiblingDiv,
+                ) {
                     parser.update(&close_tail);
                     return Ok(Some(selected));
                 }
@@ -1840,24 +1839,23 @@ where
                         unreachable!();
                     }
                 }
-                if close_tail.current().span.start == pair.body_start_byte {
-                    let orphan_closer = if block.name == BLOCK_ANCHOR.name {
-                        "[[/a]]"
-                    } else {
-                        "[[/span]]"
-                    };
-                    if let Some(selected) = select_scored_alias_div_head(
-                        pair.flat,
-                        || wikidot_div_body_end_ahead(&close_tail, &BLOCK_DIV),
-                        ScoredAliasDivHead::AbsorbFlatSwallowedAliasBody(
-                            orphan_closer,
-                            pair.closer_byte,
-                        ),
-                        ScoredAliasDivHead::AbsorbSwallowedAliasBody(orphan_closer),
-                    ) {
-                        parser.update(&close_tail);
-                        return Ok(Some(selected));
-                    }
+                assert_eq!(close_tail.current().span.start, pair.body_start_byte);
+                let orphan_closer = if block.name == BLOCK_ANCHOR.name {
+                    "[[/a]]"
+                } else {
+                    "[[/span]]"
+                };
+                if let Some(selected) = select_scored_alias_div_head(
+                    pair.flat,
+                    || wikidot_div_body_end_ahead(&close_tail, &BLOCK_DIV),
+                    ScoredAliasDivHead::AbsorbFlatSwallowedAliasBody(
+                        orphan_closer,
+                        pair.closer_byte,
+                    ),
+                    ScoredAliasDivHead::AbsorbSwallowedAliasBody(orphan_closer),
+                ) {
+                    parser.update(&close_tail);
+                    return Ok(Some(selected));
                 }
             }
         }
@@ -2751,25 +2749,25 @@ fn parse_fn<'r, 't>(
             {
                 parser.step()?;
             }
-            if parser
-                .get_end_block()
-                .is_ok_and(|name| name.eq_ignore_ascii_case("div"))
-            {
-                let div = Element::Container(Container::new(
-                    ContainerType::Div,
+            assert!(
+                parser
+                    .get_end_block()
+                    .is_ok_and(|name| name.eq_ignore_ascii_case("div"))
+            );
+            let div = Element::Container(Container::new(
+                ContainerType::Div,
+                vec![Element::Container(Container::new(
+                    ContainerType::Paragraph,
                     vec![Element::Container(Container::new(
-                        ContainerType::Paragraph,
-                        vec![Element::Container(Container::new(
-                            ContainerType::Span,
-                            Vec::new(),
-                            AttributeMap::new(),
-                        ))],
+                        ContainerType::Span,
+                        Vec::new(),
                         AttributeMap::new(),
                     ))],
                     AttributeMap::new(),
-                ));
-                return ok!(false; div);
-            }
+                ))],
+                AttributeMap::new(),
+            ));
+            return ok!(false; div);
         }
         if parser.wikidot_span_body_depth() > 0
             && attributes.get().is_empty()
@@ -5987,6 +5985,20 @@ mod targeted_div_tests {
             let (tree, _) =
                 crate::parsing::parse_for_test(&toks, &info, &settings).into();
             assert!(!tree.elements.is_empty(), "{src}");
+        }
+
+        for bound_src in [
+            "[[div class=\"a\"]]\n[[span_]]\n[[note]]\n[[/note]]\n[[/span]]\n[[/cell]]\n[[/div]]",
+            "[[div class=\"a\"]]\n[[span_]]\n[[/div]]\n[[/span]]\n[[/tab]]\n[[/cell]]\n[[/div]]",
+            "[[div class=\"x\"]] [[span_]]a[[/span]] [[/div]][[div]]\n[[/cell]]\n[[/div]]",
+        ] {
+            let toks = crate::tokenize(bound_src);
+            let mut p = Parser::new(&toks, &info, &settings);
+            p.step().expect("advance past input start");
+            let head = p.get_block_name(false).expect("div head");
+            p.push_body_end_boundary(&["cell"], true);
+            let _ = parse_fn(&mut p, "div", 0, false, false, head.in_head);
+            p.pop_body_end_boundary();
         }
     }
 }

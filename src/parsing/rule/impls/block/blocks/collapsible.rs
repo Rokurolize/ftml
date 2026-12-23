@@ -1380,4 +1380,14 @@ mod targeted_batch6_tests {
                     && container.elements() == [text!("x")]
         ));
     }
+
+    #[test]
+    fn quoted_list_collapsible_with_trailing_ws_steps_probe() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "> * [[collapsible]]   \n> * x\n> * [[/collapsible]]\n";
+        let tokenization = crate::tokenize(source);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        let _ = HtmlRender.render(&tree, &page_info, &settings);
+    }
 }

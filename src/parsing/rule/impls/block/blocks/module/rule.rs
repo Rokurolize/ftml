@@ -1236,6 +1236,7 @@ mod targeted_batch6_tests {
             "\u{5b}\u{5b}module UnknownOuter]]\n\u{5b}\u{5b}module UnknownInner]]x\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module]]\n",
             "\u{5b}\u{5b}module UnknownOuter]]\n\u{5b}\u{5b}module UnknownInner]]x\u{5b}\u{5b}/module]]\n",
             "\u{5b}\u{5b}module UnknownOuter]]\n\u{5b}\u{5b}module UnknownInner]]\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module]]\n",
+            "\u{5b}\u{5b}module UnknownOuter]]\n\u{5b}\u{5b}module UnknownInner]]x\u{5b}\u{5b}/module]]\nfoo \u{5b}\u{5b}/module]]\n",
             "x \u{5b}\u{5b}module Rate ]]body\u{5b}\u{5b}/module]]\n",
             "x \u{5b}\u{5b}module Rate ]]\u{5b}\u{5b}/module]]\n",
         ] {
@@ -1257,7 +1258,10 @@ mod targeted_batch6_tests {
             parser.step().expect("left block");
         }
         let opener = parser.current().span.start;
-        parser.step().expect("module identifier");
+        while parser.current().span.start < opener + 9 {
+            parser.step().expect("step to module subname");
+        }
+        parser.set_block(&BLOCK_MODULE);
         let _ = parse_fn(&mut parser, "module", opener, false, false, true);
     }
 }

@@ -448,23 +448,21 @@ fn collect_wikidot_heading_with_barriers<'r, 't>(
                 &closers,
             );
         }
-        if collapsible_head.is_none() {
-            let list_closers = parser.wikidot_heading_list_closers(from);
-            if !list_closers.is_empty() {
-                let collected =
-                    collect_deleting_list_closers(parser, heading, close, &list_closers)?;
-                let ((elements, errors), _, _) = collected.into();
-                let content = Elements::Single(Element::Container(Container::new(
-                    ctype,
-                    elements,
-                    AttributeMap::new(),
-                )));
-                return Ok(crate::parsing::ParseSuccess::new(
-                    (content, None),
-                    errors,
-                    false,
-                ));
-            }
+        let list_closers = parser.wikidot_heading_list_closers(from);
+        if !list_closers.is_empty() {
+            let collected =
+                collect_deleting_list_closers(parser, heading, close, &list_closers)?;
+            let ((elements, errors), _, _) = collected.into();
+            let content = Elements::Single(Element::Container(Container::new(
+                ctype,
+                elements,
+                AttributeMap::new(),
+            )));
+            return Ok(crate::parsing::ParseSuccess::new(
+                (content, None),
+                errors,
+                false,
+            ));
         }
     }
 

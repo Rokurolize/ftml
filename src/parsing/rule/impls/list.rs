@@ -1442,6 +1442,42 @@ fn should_end_note_collapsible_list_run(
             .any(|element| matches!(element, Element::Collapsible { .. }))
 }
 
+fn append_absorbed_heading_elements<'t>(
+    heading_elements: Elements<'t>,
+    elements: &mut Vec<Element<'t>>,
+    escaped_out: &mut Option<&mut Vec<Element<'t>>>,
+) {
+    match heading_elements {
+        Elements::None => {}
+        Elements::Single(el) => elements.push(el),
+        Elements::Multiple(mut list) => {
+            if !list.is_empty() {
+                elements.push(list.remove(0));
+                if let Some(escaped) = escaped_out.as_deref_mut() {
+                    escaped.extend(list);
+                } else {
+                    elements.extend(list);
+                }
+            }
+        }
+    }
+}
+
+fn append_crossed_container_elements<'t>(
+    list: Vec<Element<'t>>,
+    elements: &mut Vec<Element<'t>>,
+    escaped: &mut Vec<Element<'t>>,
+) {
+    let mut iter = list.into_iter();
+    if let Some(first_el) = iter.next() {
+        if wikidot_split_crossed_container_element(first_el, elements, escaped) {
+            escaped.extend(iter);
+        } else {
+            elements.extend(iter);
+        }
+    }
+}
+
 #[inline(never)]
 fn wikidot_line_ends_with_scored_anchor_close(
     source: &str,
@@ -2711,20 +2747,7 @@ where
                     heading_success.into();
                 errors.extend(heading_errors);
                 *paragraph_safe &= heading_safe;
-                match heading_elements {
-                    Elements::None => {}
-                    Elements::Single(el) => elements.push(el),
-                    Elements::Multiple(mut list) => {
-                        if !list.is_empty() {
-                            elements.push(list.remove(0));
-                            if let Some(escaped) = escaped_out.as_deref_mut() {
-                                escaped.extend(list);
-                            } else {
-                                elements.extend(list);
-                            }
-                        }
-                    }
-                }
+                append_absorbed_heading_elements(heading_elements, elements, escaped_out);
                 return Ok(Some(true));
             }
         }
@@ -2773,16 +2796,7 @@ where
                         }
                     }
                     Elements::Multiple(list) => {
-                        let mut iter = list.into_iter();
-                        if let Some(first_el) = iter.next() {
-                            if wikidot_split_crossed_container_element(
-                                first_el, elements, escaped,
-                            ) {
-                                escaped.extend(iter);
-                            } else {
-                                elements.extend(iter);
-                            }
-                        }
+                        append_crossed_container_elements(list, elements, escaped);
                     }
                 }
                 return Ok(Some(true));
@@ -5364,6 +5378,65 @@ mod tests {
             true,
             &[text!("plain")],
         ));
+    }
+
+    #[test]
+    fn append_heading_and_crossed_container_helpers() {
+        let mut elements = Vec::new();
+        let mut escaped = Vec::new();
+        let mut escaped_out = Some(&mut escaped);
+        append_absorbed_heading_elements(Elements::None, &mut elements, &mut escaped_out);
+        assert!(elements.is_empty());
+
+        append_absorbed_heading_elements(
+            Elements::Single(text!("h")),
+            &mut elements,
+            &mut escaped_out,
+        );
+        assert_eq!(elements, vec![text!("h")]);
+
+        append_absorbed_heading_elements(
+            Elements::Multiple(Vec::new()),
+            &mut elements,
+            &mut escaped_out,
+        );
+        assert_eq!(elements, vec![text!("h")]);
+
+        append_absorbed_heading_elements(
+            Elements::Multiple(vec![text!("a"), text!("b")]),
+            &mut elements,
+            &mut escaped_out,
+        );
+        assert_eq!(elements, vec![text!("h"), text!("a")]);
+        assert_eq!(escaped, vec![text!("b")]);
+
+        let mut no_escape: Option<&mut Vec<Element<'static>>> = None;
+        append_absorbed_heading_elements(
+            Elements::Multiple(vec![text!("c"), text!("d")]),
+            &mut elements,
+            &mut no_escape,
+        );
+        assert_eq!(
+            elements,
+            vec![text!("h"), text!("a"), text!("c"), text!("d")]
+        );
+
+        let mut crossed_elements = Vec::new();
+        let mut crossed_escaped = Vec::new();
+        append_crossed_container_elements(
+            Vec::new(),
+            &mut crossed_elements,
+            &mut crossed_escaped,
+        );
+        assert!(crossed_elements.is_empty());
+
+        append_crossed_container_elements(
+            vec![text!("x"), text!("y")],
+            &mut crossed_elements,
+            &mut crossed_escaped,
+        );
+        assert_eq!(crossed_elements, vec![text!("x"), text!("y")]);
+        assert!(crossed_escaped.is_empty());
     }
 }
 

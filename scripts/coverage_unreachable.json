@@ -21,9 +21,9 @@
   ],
   "crates/ftml-render/src/highlight.rs": [
     [
-      433,
+      426,
       "find_css_selector",
-      "fabf592fce652d5d",
+      "63a18b10b7709187",
       "ASCII regex match at EOF satisfies both guard1 and guard2 and returns Some above."
     ]
   ],
@@ -2511,15 +2511,15 @@
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
-      7059,
+      7057,
       "get_math_body_text",
-      "ae5eed4425bced94",
+      "44fb2efdc82e1f4f",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
       7085,
       "get_math_body_text",
-      "bfaf90c575134673",
+      "c60180b6dec27a3c",
       "Loop top breaks on Token::InputEnd or span.start >= body_end, so walk.step() cannot fail."
     ],
     [
@@ -3107,9 +3107,9 @@
   ],
   "src/parsing/rule/impls/raw.rs": [
     [
-      293,
+      301,
       "push_wikidot_angle_trailing_at",
-      "cca4c246c0857761",
+      "4fe955311c8cdd7f",
       "finish_double_at_raw returns only Elements::Single or Elements::Multiple."
     ],
     [

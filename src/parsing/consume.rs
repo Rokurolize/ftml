@@ -2309,11 +2309,7 @@ where
         return Ok(None);
     }
 
-    let url = if url_extra.is_empty() {
-        cow!(&first[2..])
-    } else {
-        Cow::Owned(format!("{}{}", &first[2..], url_extra))
-    };
+    let url = join_close_link_url(first, &url_extra);
     let label_end = first_label_end.unwrap_or(second_end - 2);
     let label = source[label_from..label_end].trim();
     if label_end != second_end - 2
@@ -4495,12 +4491,7 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
         if preserve_space {
             parser.step()?;
         }
-        if let Some(error) = all_errors.last()
-            && error.kind() == ParseErrorKind::RecursionDepthExceeded
-        {
-            error!("Found recursion depth error, failing");
-            return Err(error.clone());
-        }
+        propagate_recursion_depth_error(&all_errors)?;
         let error = ParseError::new(ParseErrorKind::NoRulesMatch, RULE_FALLBACK, current);
         all_errors.push(error);
         parser.depth_decrement();
@@ -4530,12 +4521,7 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
     };
     parser.step()?;
 
-    if let Some(error) = all_errors.last()
-        && error.kind() == ParseErrorKind::RecursionDepthExceeded
-    {
-        error!("Found recursion depth error, failing");
-        return Err(error.clone());
-    }
+    propagate_recursion_depth_error(&all_errors)?;
 
     let error = ParseError::new(ParseErrorKind::NoRulesMatch, RULE_FALLBACK, current);
     all_errors.push(error);
@@ -4543,6 +4529,24 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
     parser.depth_decrement();
 
     ok!(element, all_errors)
+}
+
+fn join_close_link_url<'t>(first: &'t str, url_extra: &str) -> Cow<'t, str> {
+    if url_extra.is_empty() {
+        cow!(&first[2..])
+    } else {
+        Cow::Owned(format!("{}{}", &first[2..], url_extra))
+    }
+}
+
+fn propagate_recursion_depth_error(all_errors: &[ParseError]) -> Result<(), ParseError> {
+    if let Some(error) = all_errors.last()
+        && error.kind() == ParseErrorKind::RecursionDepthExceeded
+    {
+        error!("Found recursion depth error, failing");
+        return Err(error.clone());
+    }
+    Ok(())
 }
 
 #[cfg(all(test, feature = "html"))]
@@ -6304,6 +6308,24 @@ mod refcorr157_i300_tests {
         assert_eq!(
             render_wikidot("|| ,,|| ,,, ||"),
             "<table class=\"wiki-content-table\">\n<tr>\n<td></td>\n<td>,</td>\n</tr>\n</table>"
+        );
+    }
+
+    #[test]
+    fn join_close_link_url_and_recursion_depth_propagation() {
+        assert_eq!(super::join_close_link_url("[[/div]]", ""), "/div]]");
+        assert_eq!(super::join_close_link_url("[[/div]]", "/x"), "/div]]/x");
+        assert!(super::propagate_recursion_depth_error(&[]).is_ok());
+        let tokenization = crate::tokenize("x");
+        let error = super::ParseError::new(
+            super::ParseErrorKind::RecursionDepthExceeded,
+            super::RULE_FALLBACK,
+            &tokenization.tokens()[0],
+        );
+        assert_eq!(
+            super::propagate_recursion_depth_error(std::slice::from_ref(&error))
+                .map_err(|e| e.kind()),
+            Err(super::ParseErrorKind::RecursionDepthExceeded),
         );
     }
 }

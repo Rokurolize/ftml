@@ -412,9 +412,7 @@ where
         {
             let (elements, block_errors, _) = parsed.into();
             let mut value_elements: Vec<Element<'t>> = elements.into_iter().collect();
-            while matches!(value_elements.last(), Some(Element::LineBreak)) {
-                value_elements.pop();
-            }
+            trim_trailing_line_breaks(&mut value_elements);
             if value_elements
                 .iter()
                 .any(|element| matches!(element, Element::Table(_)))
@@ -1195,11 +1193,7 @@ where
         }
         let before = parser.remaining();
         let elements = consume(parser)?.chain(errors, paragraph_safe);
-        match elements {
-            Elements::None => {}
-            Elements::Single(element) => value_elements.push(element),
-            Elements::Multiple(mut elements) => value_elements.append(&mut elements),
-        }
+        push_elements_into(elements, &mut value_elements);
         if parser.same_pointer(before) {
             parser.step()?;
         }
@@ -1947,6 +1941,20 @@ fn pop_trailing_deflist_void<'t>(
     false
 }
 
+fn trim_trailing_line_breaks(elements: &mut Vec<Element<'_>>) {
+    while matches!(elements.last(), Some(Element::LineBreak)) {
+        elements.pop();
+    }
+}
+
+fn push_elements_into<'t>(elements: Elements<'t>, target: &mut Vec<Element<'t>>) {
+    match elements {
+        Elements::None => {}
+        Elements::Single(element) => target.push(element),
+        Elements::Multiple(elements) => target.extend(elements),
+    }
+}
+
 fn push_heading_elements<'t>(
     heading_elements: Elements<'t>,
     value_elements: &mut Vec<Element<'t>>,
@@ -2394,11 +2402,7 @@ where
         };
         let (list_elements, list_errors, _) = list_success.into();
         errors.extend(list_errors);
-        match list_elements {
-            Elements::None => {}
-            Elements::Single(element) => value_elements.push(element),
-            Elements::Multiple(elements) => value_elements.extend(elements),
-        }
+        push_elements_into(list_elements, value_elements);
         if parser.current().token == Token::LineBreak {
             last = parser.current();
             parser.step()?;
@@ -4080,7 +4084,24 @@ mod targeted_definition_batch5_tests {
             &mut hvals,
             &mut htrail,
         );
+        push_heading_elements(Elements::Multiple(Vec::new()), &mut hvals, &mut htrail);
         assert_eq!(hvals.len(), 2);
         assert_eq!(htrail.len(), 1);
+    }
+
+    #[test]
+    fn definition_batch24_trim_and_push_helpers() {
+        let mut elems = vec![Element::HorizontalRule, Element::LineBreak];
+        trim_trailing_line_breaks(&mut elems);
+        assert_eq!(elems.len(), 1);
+
+        let mut target = Vec::new();
+        push_elements_into(Elements::None, &mut target);
+        push_elements_into(Elements::Single(Element::HorizontalRule), &mut target);
+        push_elements_into(
+            Elements::Multiple(vec![Element::LineBreak, Element::HorizontalRule]),
+            &mut target,
+        );
+        assert_eq!(target.len(), 3);
     }
 }

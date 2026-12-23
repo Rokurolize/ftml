@@ -1797,17 +1797,7 @@ fn apply_post_item_list_passes<'r, 't>(
             match heads.iter().position(|head| *head == div_opener) {
                 Some(div_index) if div_index + 1 < items.len() => {
                     let ejected = items.split_off(div_index + 1);
-                    let mut eject_vec: Vec<Element<'t>> = Vec::new();
-                    for item in ejected {
-                        match item {
-                            ListItem::Elements { elements, .. } => {
-                                eject_vec.extend(elements);
-                            }
-                            ListItem::SubList { element } => {
-                                eject_vec.push(*element);
-                            }
-                        }
-                    }
+                    let eject_vec = flatten_cross_li_eject_items(ejected);
                     parser.extend_wikidot_cross_li_eject(eject_vec);
                     parser.set_wikidot_cross_li_fired();
                 }
@@ -8823,15 +8813,11 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
                     || parser.in_wikidot_advanced_table_cell_body()
                     || parser.in_wikidot_span_body()
                     || parser.in_wikidot_size_body()
-                    || wikidot_li_has_trailing_blank_line_content(
-                        remainder,
+                    || wikidot_li_trailing_blank_wraps(
                         in_scored_list,
-                    )
-                    || (in_scored_list
-                        && !parser.in_wikidot_span_body()
-                        && wikidot_scored_li_has_trailing_space_blank_after_list_close(
-                            remainder,
-                        )),
+                        parser.in_wikidot_span_body(),
+                        remainder,
+                    ),
                 in_flow_container: parser.body_end_boundary_accepts("div")
                     || parser.body_end_boundary_accepts("note")
                     || parser.body_end_boundary_accepts("collapsible"),
@@ -9106,6 +9092,32 @@ fn trim_wikidot_li_tail_and_fused_close(
     if fused_close {
         elements.push(text!("]"));
     }
+}
+
+fn flatten_cross_li_eject_items<'t>(items: Vec<ListItem<'t>>) -> Vec<Element<'t>> {
+    let mut eject_vec = Vec::new();
+    for item in items {
+        match item {
+            ListItem::Elements { elements, .. } => {
+                eject_vec.extend(elements);
+            }
+            ListItem::SubList { element } => {
+                eject_vec.push(*element);
+            }
+        }
+    }
+    eject_vec
+}
+
+fn wikidot_li_trailing_blank_wraps(
+    in_scored_list: bool,
+    in_span_body: bool,
+    remainder: &str,
+) -> bool {
+    wikidot_li_has_trailing_blank_line_content(remainder, in_scored_list)
+        || (in_scored_list
+            && !in_span_body
+            && wikidot_scored_li_has_trailing_space_blank_after_list_close(remainder))
 }
 
 #[cfg(test)]
@@ -11136,5 +11148,29 @@ mod crossed_pipe_follower_tests {
         let mut unchanged = vec![text!("x"), Element::LineBreak];
         trim_wikidot_li_tail_and_fused_close(&mut unchanged, false, false);
         assert_eq!(unchanged, vec![text!("x"), Element::LineBreak]);
+    }
+
+    #[test]
+    fn flatten_cross_li_and_trailing_blank_wrap_helpers() {
+        let items = vec![
+            ListItem::Elements {
+                elements: vec![text!("a")],
+                attributes: AttributeMap::new(),
+            },
+            ListItem::SubList {
+                element: Box::new(text!("b")),
+            },
+        ];
+        assert_eq!(
+            flatten_cross_li_eject_items(items),
+            vec![text!("a"), text!("b")]
+        );
+        assert!(!wikidot_li_trailing_blank_wraps(true, false, "[[/li]]"));
+        assert!(!wikidot_li_trailing_blank_wraps(true, true, "[[/li]]"));
+        assert!(wikidot_li_trailing_blank_wraps(
+            true,
+            false,
+            "[[/ul]] \n\nmore"
+        ));
     }
 }

@@ -1712,6 +1712,20 @@ where
     Ok((false, absorbed_unquoted_footnote))
 }
 
+fn finish_native_quote_row(
+    parser: &mut Parser<'_, '_>,
+    quote_run_active: &mut bool,
+) -> Result<(), ParseError> {
+    let ended_at_para = parser.current().token == Token::ParagraphBreak;
+    if parser.current().token != Token::InputEnd {
+        parser.step()?;
+    }
+    if ended_at_para {
+        *quote_run_active = false;
+    }
+    Ok(())
+}
+
 fn skip_break_before_quote(parser: &mut Parser<'_, '_>) {
     if parser.current().token == Token::LineBreak
         && parser
@@ -5065,13 +5079,7 @@ fn try_consume_wikidot_scored_anchor_literal_row<'r, 't>(
         ) {
             parser.step()?;
         }
-        let ended_at_para = parser.current().token == Token::ParagraphBreak;
-        if parser.current().token != Token::InputEnd {
-            parser.step()?;
-        }
-        if ended_at_para {
-            *quote_run_active = false;
-        }
+        finish_native_quote_row(parser, quote_run_active)?;
         depths.push((
             depth - 1,
             (),
@@ -8662,5 +8670,50 @@ mod targeted_blockquote_batch5_tests {
         assert_eq!(parser.current().token, Token::Quote);
         skip_break_before_quote(&mut parser);
         assert_eq!(parser.current().token, Token::Quote);
+    }
+
+    #[test]
+    fn blockquote_batch24_finish_native_quote_row_direct() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let src = "\n\n";
+        let base = crate::tokenize(src);
+        let para = base.with_tokens(vec![
+            ExtractedToken {
+                token: Token::ParagraphBreak,
+                slice: src,
+                span: 0..2,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 2..2,
+            },
+        ]);
+        let mut parser = Parser::new(&para, &page_info, &settings);
+        let mut active = true;
+        finish_native_quote_row(&mut parser, &mut active).expect("para break");
+        assert!(!active);
+        finish_native_quote_row(&mut parser, &mut active).expect("input end");
+        assert_eq!(parser.current().token, Token::InputEnd);
+
+        let lb_src = "\n";
+        let lb_base = crate::tokenize(lb_src);
+        let lb = lb_base.with_tokens(vec![
+            ExtractedToken {
+                token: Token::LineBreak,
+                slice: lb_src,
+                span: 0..1,
+            },
+            ExtractedToken {
+                token: Token::InputEnd,
+                slice: "",
+                span: 1..1,
+            },
+        ]);
+        let mut parser = Parser::new(&lb, &page_info, &settings);
+        let mut active = true;
+        finish_native_quote_row(&mut parser, &mut active).expect("line break");
+        assert!(active);
     }
 }

@@ -1900,9 +1900,8 @@ fn trapped_opener_at(elements: &[Element<'_>], index: usize) -> bool {
     if !attributes.get().is_empty() {
         return false;
     }
-    let Some(children) = formatter_children(&elements[index]) else {
-        return false;
-    };
+    let children = formatter_children(&elements[index])
+        .expect("FormatShell::Container always has formatter children");
     if children
         .iter()
         .any(|child| pairing_barrier(child) || element_contains_link(child))

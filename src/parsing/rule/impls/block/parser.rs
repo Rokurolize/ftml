@@ -12456,16 +12456,6 @@ where
                                                 self,
                                             ) =>
                                     {
-                                        while matches!(
-                                            self.look_ahead(0).map(|token| token.token),
-                                            Some(
-                                                Token::RightBracket
-                                                    | Token::RightBlock
-                                                    | Token::RightLink
-                                            )
-                                        ) {
-                                            self.step()?;
-                                        }
                                         break;
                                     }
                                     Token::RightBlock | Token::RightLink => break,

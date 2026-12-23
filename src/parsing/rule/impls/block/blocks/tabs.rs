@@ -5755,4 +5755,24 @@ mod targeted_tabs_batch5_tests {
             Some(ParseErrorKind::RuleFailed)
         );
     }
+
+    #[test]
+    fn parse_tabview_unpaired_inside_tab_boundary_fails_and_restores() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[tabview]]\n[[tab A]]x[[/tab]]\n";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let body = "[[tabview]]".len();
+        while parser.current().span.start < body {
+            parser.step().unwrap();
+        }
+        parser.push_body_end_boundary(&["tab"], false);
+        let result = parse_tabview(&mut parser, "tabview", 0, false, false, false);
+        assert_eq!(
+            result.err().map(|e| e.kind()),
+            Some(ParseErrorKind::RuleFailed)
+        );
+        parser.pop_body_end_boundary();
+    }
 }

@@ -1866,4 +1866,34 @@ mod targeted_align_batch5_tests {
                     && matches!(&elems[0], Element::Text(t) if t.as_ref() == "\u{5b}\u{5b}=x]]")
         ));
     }
+
+    #[test]
+    fn parse_alignment_block_continues_heading_segments_after_backslash_closer() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "\u{5b}\u{5b}=]]\n+ h \u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/=]]\\",
+            "\u{5b}\u{5b}=]]\n+ h \u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/=]]\\\nx",
+            "\u{5b}\u{5b}=]]\n+ h \u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/=]]\\\nbody\n\u{5b}\u{5b}/=]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::RightBlock {
+                parser.step().expect("advance to right block");
+            }
+            let result = parse_alignment_block(
+                (
+                    &crate::parsing::rule::impls::block::blocks::BLOCK_ALIGN_CENTER,
+                    Alignment::Center,
+                ),
+                &mut parser,
+                "=",
+                0,
+                false,
+                false,
+                true,
+            );
+            assert!(result.is_ok(), "{source:?} => {result:?}");
+        }
+    }
 }

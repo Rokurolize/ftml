@@ -563,8 +563,7 @@ fn try_consume_fn<'r, 't>(
                 run_leaf_body,
             );
         } else if let Some((_, _, body)) = run_leaf_body {
-            let at = list_count + footnote_block_count;
-            elements.splice(at..at, body);
+            splice_run_leaf_body(&mut elements, list_count + footnote_block_count, body);
         }
         if preserve_top_level_explicit {
             for element in &mut elements {
@@ -1214,11 +1213,7 @@ where
         let rest_flat: Vec<Element<'t>> = rest.collect();
         let rest_entries: Vec<ParagraphSplitEntry> =
             entries.into_iter().skip(skip + item_count).collect();
-        let trailing = if rest_entries.is_empty() {
-            None
-        } else {
-            Some((rest_flat, rest_entries, escape_safe))
-        };
+        let trailing = split_items_trailing(rest_flat, rest_entries, escape_safe);
         return Ok(ListItemStep::SplitItems {
             control,
             items,
@@ -1475,6 +1470,26 @@ fn append_crossed_container_elements<'t>(
         } else {
             elements.extend(iter);
         }
+    }
+}
+
+fn splice_run_leaf_body<'t>(
+    elements: &mut Vec<Element<'t>>,
+    at: usize,
+    body: Vec<Element<'t>>,
+) {
+    elements.splice(at..at, body);
+}
+
+fn split_items_trailing<'t>(
+    rest_flat: Vec<Element<'t>>,
+    rest_entries: Vec<ParagraphSplitEntry>,
+    escape_safe: bool,
+) -> Option<(Vec<Element<'t>>, Vec<ParagraphSplitEntry>, bool)> {
+    if rest_entries.is_empty() {
+        None
+    } else {
+        Some((rest_flat, rest_entries, escape_safe))
     }
 }
 
@@ -5437,6 +5452,23 @@ mod tests {
         );
         assert_eq!(crossed_elements, vec![text!("x"), text!("y")]);
         assert!(crossed_escaped.is_empty());
+    }
+
+    #[test]
+    fn splice_run_leaf_and_split_items_trailing_helpers() {
+        let mut elements = vec![text!("a"), text!("d")];
+        splice_run_leaf_body(&mut elements, 1, vec![text!("b"), text!("c")]);
+        assert_eq!(
+            elements,
+            vec![text!("a"), text!("b"), text!("c"), text!("d")]
+        );
+        assert!(split_items_trailing(vec![text!("r")], Vec::new(), true).is_none());
+        let entry = (1, true, ParagraphSplitKind::Paragraph);
+        let trailing = split_items_trailing(vec![text!("r")], vec![entry], false);
+        assert!(matches!(
+            trailing,
+            Some((flat, entries, false)) if flat == [text!("r")] && entries == [entry]
+        ));
     }
 }
 

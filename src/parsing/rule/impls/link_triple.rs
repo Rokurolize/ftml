@@ -263,13 +263,7 @@ fn try_consume_link<'r, 't>(
     }
     let mut success = result?;
     let built = std::mem::replace(&mut success.item, Elements::None);
-    let mut elements = vec![Element::Text(Cow::Owned("[".repeat(spare_openers)))];
-    match built {
-        Elements::None => {}
-        Elements::Single(element) => elements.push(element),
-        Elements::Multiple(mut rest) => elements.append(&mut rest),
-    }
-    success.item = Elements::Multiple(elements);
+    success.item = prepend_spare_openers(spare_openers, built);
     Ok(success)
 }
 
@@ -1593,6 +1587,16 @@ fn test_transliterate_triple_target() {
     test!("pa\u{2060}ge", "pa ge");
 }
 
+fn prepend_spare_openers<'t>(spare_openers: usize, built: Elements<'t>) -> Elements<'t> {
+    let mut elements = vec![Element::Text(Cow::Owned("[".repeat(spare_openers)))];
+    match built {
+        Elements::None => {}
+        Elements::Single(element) => elements.push(element),
+        Elements::Multiple(mut rest) => elements.append(&mut rest),
+    }
+    Elements::Multiple(elements)
+}
+
 #[cfg(test)]
 mod targeted_tests {
     use super::*;
@@ -1767,5 +1771,21 @@ mod targeted_batch4_tests {
     #[test]
     fn slug_trailing_trim_non_alnum_after_interior_colon_underscore() {
         assert_eq!(slug_trailing_trim("foo:_!:_"), "foo:_!");
+    }
+
+    #[test]
+    fn prepend_spare_openers_covers_all_elements_variants() {
+        assert!(matches!(
+            prepend_spare_openers(2, Elements::None),
+            Elements::Multiple(items) if items.len() == 1
+        ));
+        assert!(matches!(
+            prepend_spare_openers(1, Elements::Single(text!("a"))),
+            Elements::Multiple(items) if items.len() == 2
+        ));
+        assert!(matches!(
+            prepend_spare_openers(1, Elements::Multiple(vec![text!("a"), text!("b")])),
+            Elements::Multiple(items) if items.len() == 3
+        ));
     }
 }

@@ -7724,6 +7724,20 @@ mod tests {
             assert_eq!(scanner.memos.measure_guard_trips.get(), 1);
         });
 
+        let code_source = "[[code]]\nx\n[[/code]]";
+        with_scanner(code_source, &info, |scanner| {
+            scanner.index.zones.clear();
+            let pos = scanner
+                .tokens
+                .iter()
+                .position(|token| token.token == Token::LeftBlock)
+                .expect("code opener token");
+            assert_eq!(
+                scanner.skip_tabview_content(pos, scanner.tokens.len()),
+                Some(scanner.token_at_or_after(code_source.len()))
+            );
+        });
+
         let empty_cell_source = "[[table]][[row]][[/row]][[/table]]";
         with_scanner(empty_cell_source, &info, |scanner| {
             let head = scanner.read_head(1, false).expect("table head should read");

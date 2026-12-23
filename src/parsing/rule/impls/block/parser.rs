@@ -5706,22 +5706,14 @@ where
                 if let Some(quoted_close) = blank_li_close {
                     self.set_wikidot_quote_boundary_blank_in_li_body(quoted_close);
                 } else if self.quote_boundary_starts_body_end(block_rule) {
-                    if block_rule.is_list_item() && self.boundary_is_unquoted_list_close()
+                    if !(block_rule.is_list_item()
+                        && self.boundary_is_unquoted_list_close())
                     {
-                        // BRIEF-UQ57d: an unquoted `[[/ul]]`/`[[/ol]]`
-                        // closes the enclosing LIST, not this item body;
-                        // soft-end without consuming so the UL consumes it
-                        // as its own close (the no-shallow-text path).
-                        return Ok(crate::parsing::ParseSuccess::new(
-                            segments,
-                            all_errors,
-                            paragraph_safe,
-                        ));
+                        if block_rule.is_list_item() && self.boundary_is_li_close() {
+                            self.set_wikidot_quote_boundary_li_closed();
+                        }
+                        self.consume_quote_boundary_body_end(block_rule)?;
                     }
-                    if block_rule.is_list_item() && self.boundary_is_li_close() {
-                        self.set_wikidot_quote_boundary_li_closed();
-                    }
-                    self.consume_quote_boundary_body_end(block_rule)?;
                     return Ok(crate::parsing::ParseSuccess::new(
                         segments,
                         all_errors,
@@ -5854,26 +5846,7 @@ where
             // list carries no break on live before a following block
             // either (probes muse-probe-colmod-*), so consume it
             // without pushing an element.
-            if self.settings().layout.legacy()
-                && !self.discarding_hidden_body()
-                && matches!(
-                    self.current().token,
-                    Token::LineBreak | Token::ParagraphBreak
-                )
-                && self.wikidot_current_break_spans_blank()
-                && segments.last().is_some_and(|segment| {
-                    matches!(
-                        segment.last(),
-                        Some(Element::List {
-                            wikidot_explicit_block: true,
-                            ..
-                        })
-                    )
-                })
-                && self.wikidot_next_line_opens_list_break_block()
-                && !self.body_end_boundary_accepts("iftags")
-                && !self.has_pending_iftags_end_ahead()
-            {
+            if should_skip_blank_after_explicit_list(self, &segments) {
                 self.step()?;
                 first = false;
                 continue;
@@ -13528,6 +13501,34 @@ fn record_math_iftags_gate(
     }
 }
 
+fn should_skip_blank_after_explicit_list<'r, 't>(
+    parser: &Parser<'r, 't>,
+    segments: &[Vec<Element<'_>>],
+) -> bool
+where
+    'r: 't,
+{
+    parser.settings().layout.legacy()
+        && !parser.discarding_hidden_body()
+        && matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak
+        )
+        && parser.wikidot_current_break_spans_blank()
+        && segments.last().is_some_and(|segment| {
+            matches!(
+                segment.last(),
+                Some(Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                })
+            )
+        })
+        && parser.wikidot_next_line_opens_list_break_block()
+        && !parser.body_end_boundary_accepts("iftags")
+        && !parser.has_pending_iftags_end_ahead()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -18651,5 +18652,27 @@ mod residual_batch4_tests {
             &mut gated,
         ));
         assert_eq!(gated.last(), Some(&(2, 25)));
+    }
+
+    #[test]
+    fn should_skip_blank_after_explicit_list_checks_preconditions() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("\n\n----\n");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("paragraph break");
+        let explicit_list = vec![vec![Element::List {
+            ltype: crate::tree::ListType::Bullet,
+            items: Vec::new(),
+            attributes: crate::tree::AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }]];
+        assert!(should_skip_blank_after_explicit_list(
+            &parser,
+            &explicit_list
+        ));
+        assert!(!should_skip_blank_after_explicit_list(&parser, &[]));
     }
 }

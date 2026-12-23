@@ -1081,9 +1081,7 @@ fn parse_tabview<'r, 't>(
                 unreachable!("suffix index was taken from the last content item");
             };
             let mut tail = content.split_off(index);
-            if matches!(tail.last(), Some(Element::LineBreak)) {
-                tail.pop();
-            }
+            pop_trailing_tab_tail_break(&mut tail);
             if !content.is_empty() {
                 items.push(TabViewItem::Content(content));
             }
@@ -1449,6 +1447,21 @@ fn empty_blockquote_nest<'t>(nesting: usize) -> Vec<Element<'t>> {
         ))];
     }
     inner
+}
+
+fn pop_trailing_tab_tail_break(tail: &mut Vec<Element<'_>>) {
+    if matches!(tail.last(), Some(Element::LineBreak)) {
+        tail.pop();
+    }
+}
+
+fn ensure_leading_break_for_tab_foster(tail: &mut Vec<Element<'_>>) {
+    if !matches!(
+        tail.first(),
+        Some(Element::LineBreak | Element::LineBreaks(_))
+    ) {
+        tail.insert(0, Element::LineBreak);
+    }
 }
 
 fn append_blockquote_tail<'t>(elements: &mut Vec<Element<'t>>, nesting: usize) {
@@ -3158,12 +3171,7 @@ fn parse_tab<'r, 't>(
         && let Some(mut tail) =
             crate::parsing::rule::impls::eject_wikidot_row_cut_marker(&mut elements)
     {
-        if !matches!(
-            tail.first(),
-            Some(Element::LineBreak | Element::LineBreaks(_))
-        ) {
-            tail.insert(0, Element::LineBreak);
-        }
+        ensure_leading_break_for_tab_foster(&mut tail);
         tail.insert(
             0,
             Element::Partial(PartialElement::WikidotFoster(Vec::new())),
@@ -5653,5 +5661,29 @@ mod targeted_tabs_batch5_tests {
         ))];
         append_blockquote_tail(&mut elements, 1);
         assert_eq!(elements.len(), 1);
+    }
+
+    #[test]
+    fn tabs_tail_break_helpers_cover_all_branches() {
+        let mut tail = vec![
+            Element::Text(std::borrow::Cow::Borrowed("a")),
+            Element::LineBreak,
+        ];
+        pop_trailing_tab_tail_break(&mut tail);
+        assert_eq!(tail, vec![Element::Text(std::borrow::Cow::Borrowed("a"))]);
+        pop_trailing_tab_tail_break(&mut tail);
+        assert_eq!(tail, vec![Element::Text(std::borrow::Cow::Borrowed("a"))]);
+
+        let mut foster = vec![Element::Text(std::borrow::Cow::Borrowed("x"))];
+        ensure_leading_break_for_tab_foster(&mut foster);
+        assert_eq!(
+            foster,
+            vec![
+                Element::LineBreak,
+                Element::Text(std::borrow::Cow::Borrowed("x")),
+            ]
+        );
+        ensure_leading_break_for_tab_foster(&mut foster);
+        assert_eq!(foster.len(), 2);
     }
 }

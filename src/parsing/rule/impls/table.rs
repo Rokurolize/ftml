@@ -3541,36 +3541,7 @@ fn try_consume_fn<'r, 't>(
                         {
                             let (anchor_item, anchor_errors, _) = anchor_success.into();
                             cell_errors.extend(anchor_errors);
-                            match anchor_item {
-                                Elements::None => {}
-                                Elements::Single(el) => cell_elements.push(el),
-                                Elements::Multiple(mut els) => {
-                                    // Inside a joined pipe-table cell, a scored anchor wrapping a
-                                    // heading already places the anchor inside the heading; drop
-                                    // the redundant empty leading `<a></a>` before `Element::Header`.
-                                    if let Some(hdr_idx) = els.iter().position(|e| {
-                                        matches!(
-                                            e,
-                                            Element::Container(c)
-                                                if matches!(c.ctype(), ContainerType::Header(_))
-                                        )
-                                    }) && els[..hdr_idx].iter().all(|e| {
-                                        matches!(
-                                            e,
-                                            Element::LineBreak
-                                                | Element::LineBreaks(_)
-                                                | Element::Delayed(_)
-                                        ) || matches!(e, Element::Text(t) if t.trim().is_empty())
-                                            || matches!(
-                                                e,
-                                                Element::Anchor { elements, .. } if elements.is_empty()
-                                            )
-                                    }) {
-                                        els.drain(..hdr_idx);
-                                    }
-                                    cell_elements.extend(els);
-                                }
-                            }
+                            push_joined_anchor_elements(anchor_item, &mut cell_elements);
                         } else {
                             all_ok = false;
                             break;
@@ -5018,6 +4989,37 @@ fn take_repeated_cell_marker<'r, 't>(
     }
 }
 
+fn push_joined_anchor_elements<'t>(
+    anchor_item: Elements<'t>,
+    cell_elements: &mut Vec<Element<'t>>,
+) {
+    match anchor_item {
+        Elements::None => {}
+        Elements::Single(el) => cell_elements.push(el),
+        Elements::Multiple(mut els) => {
+            if let Some(hdr_idx) = els.iter().position(|e| {
+                matches!(
+                    e,
+                    Element::Container(c)
+                        if matches!(c.ctype(), ContainerType::Header(_))
+                )
+            }) && els[..hdr_idx].iter().all(|e| {
+                matches!(
+                    e,
+                    Element::LineBreak | Element::LineBreaks(_) | Element::Delayed(_)
+                ) || matches!(e, Element::Text(t) if t.trim().is_empty())
+                    || matches!(
+                        e,
+                        Element::Anchor { elements, .. } if elements.is_empty()
+                    )
+            }) {
+                els.drain(..hdr_idx);
+            }
+            cell_elements.extend(els);
+        }
+    }
+}
+
 fn abandoned_scope_heads(count: usize, head_byte: usize) -> Vec<usize> {
     if count > 0 {
         vec![head_byte]
@@ -5235,6 +5237,17 @@ mod tests {
     fn abandoned_scope_heads_returns_head_only_when_nonzero() {
         assert!(abandoned_scope_heads(0, 42).is_empty());
         assert_eq!(abandoned_scope_heads(2, 42), vec![42]);
+    }
+
+    #[test]
+    fn push_joined_anchor_elements_handles_none_single_and_multiple() {
+        let mut out = Vec::new();
+        push_joined_anchor_elements(Elements::None, &mut out);
+        assert!(out.is_empty());
+        push_joined_anchor_elements(Elements::Single(text!("one")), &mut out);
+        assert_eq!(out, vec![text!("one")]);
+        push_joined_anchor_elements(Elements::Multiple(vec![text!("two")]), &mut out);
+        assert_eq!(out, vec![text!("one"), text!("two")]);
     }
 }
 

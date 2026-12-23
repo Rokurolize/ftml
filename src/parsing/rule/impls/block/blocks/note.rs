@@ -632,6 +632,16 @@ fn wikidot_crossed_item_has_literal_block_opener(
     })
 }
 
+fn note_closer_aborts_list(end: &str, block_name: &str) -> bool {
+    end.eq_ignore_ascii_case("ul")
+        || end.eq_ignore_ascii_case("ol")
+        || end.eq_ignore_ascii_case(block_name)
+}
+
+fn note_consume_made_progress(before: usize, after: usize) -> bool {
+    after > before
+}
+
 pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
     parser: &mut Parser<'r, 't>,
     block_name: &'static str,
@@ -736,10 +746,7 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
                     saw_li_close = true;
                     break;
                 }
-                if end.eq_ignore_ascii_case("ul")
-                    || end.eq_ignore_ascii_case("ol")
-                    || end.eq_ignore_ascii_case(block_name)
-                {
+                if note_closer_aborts_list(&end, block_name) {
                     return Ok(None);
                 }
             }
@@ -748,7 +755,7 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
         let consumed = crate::parsing::consume::consume(&mut probe)?;
         errors.extend(consumed.errors);
         current.extend(consumed.item);
-        if probe.current().span.start <= before {
+        if !note_consume_made_progress(before, probe.current().span.start) {
             return Ok(None);
         }
     }
@@ -790,7 +797,7 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
         let consumed = crate::parsing::consume::consume(&mut probe)?;
         errors.extend(consumed.errors);
         tail_elements.extend(consumed.item);
-        if probe.current().span.start <= before {
+        if !note_consume_made_progress(before, probe.current().span.start) {
             return Ok(None);
         }
     }
@@ -926,7 +933,7 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
             let consumed = crate::parsing::consume::consume(&mut probe)?;
             errors.extend(consumed.errors);
             item_elements.extend(consumed.item);
-            if probe.current().span.start == before {
+            if !note_consume_made_progress(before, probe.current().span.start) {
                 break;
             }
         }
@@ -973,7 +980,7 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
         let consumed = crate::parsing::consume::consume(&mut probe)?;
         errors.extend(consumed.errors);
         tail_elements.extend(consumed.item);
-        if probe.current().span.start == before {
+        if !note_consume_made_progress(before, probe.current().span.start) {
             break;
         }
     }
@@ -1924,5 +1931,17 @@ mod targeted_batch5_tests {
                 crate::parse(&tokenization, &page_info, &settings).into();
             let _ = HtmlRender.render(&tree, &page_info, &settings);
         }
+    }
+
+    #[test]
+    fn note_list_abort_and_progress_helpers_cover_all_branches() {
+        assert!(note_closer_aborts_list("UL", "note"));
+        assert!(note_closer_aborts_list("ol", "note"));
+        assert!(note_closer_aborts_list("NOTE", "note"));
+        assert!(!note_closer_aborts_list("div", "note"));
+
+        assert!(note_consume_made_progress(5, 6));
+        assert!(!note_consume_made_progress(5, 5));
+        assert!(!note_consume_made_progress(5, 4));
     }
 }

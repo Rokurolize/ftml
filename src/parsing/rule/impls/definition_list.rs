@@ -1878,15 +1878,7 @@ where
     ) && let Ok(cf_success) =
         super::clear_float::RULE_CLEAR_FLOAT.try_consume(&mut probe)
     {
-        if matches!(
-            probe.current().token,
-            Token::ClearFloatBoth | Token::ClearFloatLeft | Token::ClearFloatRight
-        ) {
-            let _ = probe.step();
-        }
-        if probe.current().token == Token::LineBreak {
-            let _ = probe.step();
-        }
+        advance_past_clear_float_and_break(&mut probe);
         parser.update(&probe);
         let (cf_elements, cf_errors, _) = cf_success.into();
         errors.extend(cf_errors);
@@ -1908,9 +1900,7 @@ where
         && probe.current().token == Token::Heading
         && let Ok(heading_success) = super::header::RULE_HEADER.try_consume(&mut probe)
     {
-        if probe.current().token == Token::LineBreak {
-            let _ = probe.step();
-        }
+        advance_past_optional_line_break(&mut probe);
         parser.update(&probe);
         let (heading_elements, heading_errors, _) = heading_success.into();
         errors.extend(heading_errors);
@@ -1918,6 +1908,22 @@ where
         return true;
     }
     false
+}
+
+fn advance_past_optional_line_break(probe: &mut Parser<'_, '_>) {
+    if probe.current().token == Token::LineBreak {
+        let _ = probe.step();
+    }
+}
+
+fn advance_past_clear_float_and_break(probe: &mut Parser<'_, '_>) {
+    if matches!(
+        probe.current().token,
+        Token::ClearFloatBoth | Token::ClearFloatLeft | Token::ClearFloatRight
+    ) {
+        let _ = probe.step();
+    }
+    advance_past_optional_line_break(probe);
 }
 
 fn pop_trailing_deflist_void<'t>(
@@ -4103,5 +4109,25 @@ mod targeted_definition_batch5_tests {
             &mut target,
         );
         assert_eq!(target.len(), 3);
+    }
+
+    #[test]
+    fn definition_batch25_advance_past_clear_float_and_break() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let src = "~~~~\nx";
+        let base = crate::tokenize(src);
+        let custom = base.with_tokens(vec![
+            tok(Token::ClearFloatBoth, &src[0..4], 0..4),
+            tok(Token::LineBreak, &src[4..5], 4..5),
+            tok(Token::Identifier, &src[5..6], 5..6),
+            tok(Token::InputEnd, "", 6..6),
+        ]);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        advance_past_clear_float_and_break(&mut parser);
+        assert_eq!(parser.current().token, Token::Identifier);
+        advance_past_clear_float_and_break(&mut parser);
+        assert_eq!(parser.current().token, Token::Identifier);
     }
 }

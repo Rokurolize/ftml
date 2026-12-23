@@ -1346,10 +1346,8 @@ where
             parser.step()?;
             let mut errors = Vec::new();
             let mut output = vec![close_element, Element::LineBreak];
-            match consume_render_interior_chain(parser, &mut errors) {
-                Ok(chain) => output.extend(chain),
-                Err(error) => errors.push(error),
-            }
+            let result = consume_render_interior_chain(parser, &mut errors);
+            append_render_interior_chain_result(&mut output, &mut errors, result);
             Ok(Some(ok!(false; Elements::Multiple(output), errors)))
         }
     }
@@ -4531,6 +4529,17 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
     ok!(element, all_errors)
 }
 
+fn append_render_interior_chain_result<'t>(
+    output: &mut Vec<Element<'t>>,
+    errors: &mut Vec<ParseError>,
+    result: Result<Vec<Element<'t>>, ParseError>,
+) {
+    match result {
+        Ok(chain) => output.extend(chain),
+        Err(error) => errors.push(error),
+    }
+}
+
 fn join_close_link_url<'t>(first: &'t str, url_extra: &str) -> Cow<'t, str> {
     if url_extra.is_empty() {
         cow!(&first[2..])
@@ -6327,5 +6336,15 @@ mod refcorr157_i300_tests {
                 .map_err(|e| e.kind()),
             Err(super::ParseErrorKind::RecursionDepthExceeded),
         );
+        let mut output = Vec::new();
+        let mut errors = Vec::new();
+        super::append_render_interior_chain_result(
+            &mut output,
+            &mut errors,
+            Ok(vec![super::Element::LineBreak]),
+        );
+        super::append_render_interior_chain_result(&mut output, &mut errors, Err(error));
+        assert_eq!(output.len(), 1);
+        assert_eq!(errors.len(), 1);
     }
 }

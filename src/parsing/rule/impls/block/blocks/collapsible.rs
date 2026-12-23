@@ -718,14 +718,7 @@ fn parse_fn<'r, 't>(
         && quoted_list_item_holds_only_this_collapsible(parser, opener_start)
     {
         let mut probe = before_head_break;
-        while !matches!(
-            probe.current().token,
-            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-        ) {
-            if probe.step().is_err() {
-                unreachable!("collapsible probe step before InputEnd");
-            }
-        }
+        super::advance_probe_to_physical_line_end(&mut probe);
         parser.update(&probe);
         parser.set_pending_wikidot_collapsible_closer(true);
         parser.set_in_wikidot_collapsible(previous_collapsible_context);

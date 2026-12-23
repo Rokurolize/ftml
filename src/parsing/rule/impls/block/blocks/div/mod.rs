@@ -2634,14 +2634,7 @@ fn parse_fn<'r, 't>(
         && quoted_list_item_holds_only_this_div(parser, opener_start)
     {
         let mut probe = before_head_break;
-        while !matches!(
-            probe.current().token,
-            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-        ) {
-            if probe.step().is_err() {
-                unreachable!("div probe step before InputEnd");
-            }
-        }
+        super::advance_probe_to_physical_line_end(&mut probe);
         parser.update(&probe);
         let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);
         arguments.insert_explicit_empty_marker(&mut attributes);

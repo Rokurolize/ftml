@@ -4195,6 +4195,8 @@ mod targeted_definition_batch5_tests {
             ": t : \u{5b}\u{5b}span]]x\n\u{5b}\u{5b}/span]]\n\ny",
             ": t : \u{5b}\u{5b}a_]]x\n\u{5b}\u{5b}/a]]\n",
             ": t : \u{5b}\u{5b}span]]x\n\u{5b}\u{5b}/span]]\n\n",
+            ": t : a\n\u{5b}\u{5b}ul_]]\n\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]",
+            ": t : a\n\u{5b}\u{5b}ul_]]\n\u{5b}\u{5b}li]]x\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]\n\ny",
         ] {
             parse_wikidot(source);
         }

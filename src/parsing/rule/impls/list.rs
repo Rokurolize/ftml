@@ -5481,6 +5481,41 @@ mod tests {
             Ok(true)
         ));
     }
+
+    #[test]
+    fn batch41_list_trailing_div_split_and_control_only() {
+        for source in [
+            "* a\\\nb\n[[div]]\np1\n\np2\n[[/div]]",
+            "* a\\\n[[div]]\n\np1\n\np2\n\n[[/div]]",
+            "* \x01\n",
+            "* \x01",
+        ] {
+            let mut parser = leaked_parser_with_layout(source, Layout::Wikidot);
+            parser.step().unwrap();
+            parser.set_rule(RULE_LIST);
+            let _ = RULE_LIST.try_consume(&mut parser);
+        }
+
+        for source in ["\n+ h\n+ h2\n", "\n+ h\n"] {
+            let mut parser = leaked_parser_with_layout(source, Layout::Wikidot);
+            while parser.current().token != Token::LineBreak
+                && parser.current().token != Token::InputEnd
+            {
+                parser.step().unwrap();
+            }
+            let mut elements = Vec::new();
+            let mut errors = Vec::new();
+            let mut paragraph_safe = true;
+            let mut escaped_out: Option<&mut Vec<Element<'static>>> = None;
+            let _ = absorb_wikidot_scored_prespan_block(
+                &mut parser,
+                &mut elements,
+                &mut errors,
+                &mut paragraph_safe,
+                &mut escaped_out,
+            );
+        }
+    }
 }
 
 #[test]

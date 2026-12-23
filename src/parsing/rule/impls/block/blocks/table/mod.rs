@@ -4735,4 +4735,80 @@ mod coverage_tests {
             .is_none()
         );
     }
+
+    #[test]
+    fn try_parse_table_with_list_line_close_rejects_non_whitespace_gap() {
+        let source = "* [[table]][[row]][[cell]]x[[/cell]][[/row]]x[[/table]]";
+        let tok =
+            |token, slice: &'static str, span| ExtractedToken { token, slice, span };
+        let custom = crate::tokenize(source).with_tokens(vec![
+            tok(Token::LeftBlock, "[[", 2..4),
+            tok(Token::Identifier, "table", 4..9),
+            tok(Token::RightBlock, "]]", 9..11),
+            tok(Token::LeftBlock, "[[", 11..13),
+            tok(Token::Identifier, "row", 13..16),
+            tok(Token::RightBlock, "]]", 16..18),
+            tok(Token::LeftBlock, "[[", 18..20),
+            tok(Token::Identifier, "cell", 20..24),
+            tok(Token::RightBlock, "]]", 24..26),
+            tok(Token::Identifier, "x", 26..27),
+            tok(Token::LeftBlockEnd, "[[/", 27..30),
+            tok(Token::Identifier, "cell", 30..34),
+            tok(Token::RightBlock, "]]", 34..36),
+            tok(Token::LeftBlockEnd, "[[/", 36..39),
+            tok(Token::Identifier, "row", 39..42),
+            tok(Token::RightBlock, "]]", 42..44),
+            tok(Token::Whitespace, "x", 44..45),
+            tok(Token::LeftBlockEnd, "[[/", 45..48),
+            tok(Token::Identifier, "table", 48..53),
+            tok(Token::RightBlock, "]]", 53..55),
+            tok(Token::InputEnd, "", 55..55),
+        ]);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let _ = parser.get_block_name(false).expect("table head");
+        assert!(try_parse_table_with_list_line_close(&mut parser, false).is_none());
+    }
+
+    #[test]
+    fn parse_row_fails_when_paired_closer_byte_not_reached() {
+        let source = "[[row]][[cell]]x[[/cell]][[/row]][[/row]]";
+        let tok =
+            |token, slice: &'static str, span| ExtractedToken { token, slice, span };
+        let custom = crate::tokenize(source).with_tokens(vec![
+            tok(Token::LeftBlock, "[[", 0..2),
+            tok(Token::Identifier, "row", 2..5),
+            tok(Token::RightBlock, "]]", 5..7),
+            tok(Token::LeftBlock, "[[", 7..9),
+            tok(Token::Identifier, "cell", 9..13),
+            tok(Token::RightBlock, "]]", 13..15),
+            tok(Token::Identifier, "x", 15..16),
+            tok(Token::LeftBlockEnd, "[[/", 16..19),
+            tok(Token::Identifier, "cell", 19..23),
+            tok(Token::RightBlock, "]]", 23..25),
+            tok(Token::Identifier, "[[/row]][[/row]]", 25..41),
+            tok(Token::InputEnd, "", 41..41),
+        ]);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = Parser::new(&custom, &page_info, &settings);
+        let _ = parser.get_block_name(false).expect("row head");
+        assert!(parse_row(&mut parser, "row", 0, false, false, false).is_err());
+    }
+
+    #[test]
+    fn parse_table_inner_uses_list_line_close_when_preceded_by_pipe_row() {
+        let source = "||a||\n* [[table]][[row]][[cell]]x[[/cell]][[/row]] [[/table]]";
+        with_parser_mut(source, |parser| {
+            while parser.current().span.start < 8
+                && parser.current().token != Token::InputEnd
+            {
+                parser.step().expect("advance to table opener");
+            }
+            let _ = parser.get_block_name(false).expect("table head");
+            let result = parse_table_inner(parser, "table", 8, false, false, false);
+            assert!(result.is_ok());
+        });
+    }
 }

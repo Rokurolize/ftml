@@ -3750,7 +3750,8 @@ where
                 out.paragraph_safe = false;
             }
             other => {
-                out.item = other;
+                let _ = other;
+                unreachable!("finalize_wikidot_div_output always starts with div");
             }
         }
     }

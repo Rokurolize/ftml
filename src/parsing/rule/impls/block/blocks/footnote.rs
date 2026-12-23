@@ -1474,7 +1474,7 @@ where
         unreachable!("wikidot_footnote_at_enclosing_closer already validated end block");
     };
     if !wikidot_footnote_yields_enclosing_closer(parser, close_start, &name) {
-        return Ok(None);
+        unreachable!("wikidot_footnote_at_enclosing_closer already confirmed yield");
     }
     let bare = name.strip_suffix('_').unwrap_or(name.as_ref()).to_owned();
     if bare.eq_ignore_ascii_case("span") {

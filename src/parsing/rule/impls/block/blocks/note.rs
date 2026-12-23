@@ -818,7 +818,7 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
         probe.step()?;
     }
     if !probe_matches_outer_closer(&mut probe, block_name) {
-        return Ok(None);
+        unreachable!("after_list_nl pre-check already confirmed outer closer");
     }
 
     parser.update(&probe);

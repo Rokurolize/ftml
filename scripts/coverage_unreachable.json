@@ -1767,6 +1767,12 @@
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
+      3754,
+      "finalize_wikidot_div_output",
+      "6a8b996c72e25aec",
+      "element is unconditionally Container(Div) at index 0 of result."
+    ],
+    [
       3755,
       "finalize_wikidot_div_output",
       "544ed399548176c2",
@@ -1841,6 +1847,12 @@
       "wikidot_leave_enclosing_closer_for_parent",
       "1f493e734d8ca8d6",
       "wikidot_footnote_at_enclosing_closer already validated end block."
+    ],
+    [
+      1477,
+      "wikidot_leave_enclosing_closer_for_parent",
+      "dca0d1f0050de057",
+      "wikidot_footnote_at_enclosing_closer already confirmed yield via wikidot_footnote_yields_enclosing_closer."
     ],
     [
       1851,
@@ -2337,7 +2349,21 @@
       "The explicit list match guards the same list before item extraction."
     ]
   ],
+  "src/parsing/rule/impls/block/blocks/module/modules/css.rs": [
+    [
+      180,
+      "parse_with_wikidot_boundary",
+      "6f8a15601749a5b2",
+      "Inside WikidotNestedModuleKind::NonEmptyInner, get_body_text(&BLOCK_MODULE) already matched an inner closer so wikidot_css_module_boundary returns Some(Unclosed) or Some(Closed)."
+    ]
+  ],
   "src/parsing/rule/impls/block/blocks/note.rs": [
+    [
+      821,
+      "try_consume_wikidot_crossed_li_body_tail",
+      "eeacb0481a4bea95",
+      "Line 718 already confirmed after_list_nl starts with outer closer."
+    ],
     [
       906,
       "try_consume_wikidot_crossed_ol_sibling_li",

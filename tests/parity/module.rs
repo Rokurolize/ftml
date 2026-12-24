@@ -505,6 +505,50 @@ fn wikidot_standard_runtime_modules_are_recognized_without_error_block() {
 }
 
 #[test]
+fn wikidot_refcorr380_recognizes_runtime_modules_alongside_an_unknown_call() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let heads = [
+        "Pages limit=\"0\"",
+        "PagesByTag tag=\"dh26b7f9absent\"",
+        "RatedPages category=\"dh26b7f9absent\"",
+        "PreviousPage tags=\"+dh26b7f9absent\"",
+        "NextPage tags=\"+dh26b7f9absent\"",
+        "SearchUsers",
+        "SearchAll",
+        "SendInvitations",
+        "AdSenseUnit",
+        "MembershipByPassword",
+        "Clone",
+        "ForumMiniRecentThreads limit=\"2.5\"",
+        "ForumMiniRecentPosts limit=\"2.5\"",
+        "ForumMiniActiveThreads limit=\"2.5\"",
+    ];
+    let source = heads
+        .iter()
+        .map(|head| format!("[[module {head}]]\n\n"))
+        .collect::<String>()
+        + "[[module Dh26Nonexistent]]";
+    let tokens = ftml::tokenize(&source);
+    let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+    let names: Vec<_> = tree
+        .elements
+        .iter()
+        .filter_map(|element| match element {
+            Element::Module(Module::Runtime { name, .. }) => Some(name.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        names,
+        heads.map(|head| head.split_ascii_whitespace().next().unwrap())
+    );
+    let html = HtmlRender.render(&tree, &page_info, &settings).body;
+    assert_eq!(html.matches("No such module").count(), 1);
+    assert!(html.contains("<em>Dh26Nonexistent</em>]] No such module"));
+}
+
+#[test]
 fn wikidot_unknown_module_control_still_renders_no_such_module() {
     // Live-verified on sandbox-for-codex.wikidot.com:
     // ftml-m2-modules-20261208-105513-16386831 (rev 0, revision_id 1548877449).

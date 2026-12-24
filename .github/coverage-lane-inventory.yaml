@@ -14,7 +14,7 @@ policy:
   project_status: { target: auto, informational: true }
   patch_status: { target: "100%", informational: false, only_pulls: true }
   required_status_check: codecov/patch (per 2026-12-19 audit of branch protection on main; recheck before relying on it)
-  uploader: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 (v7.1.1), token-gated, fail_ci_if_error false
+  uploader: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 (v7.2.0), token-gated, fail_ci_if_error false
 
 path_classes:
   production:
@@ -55,9 +55,9 @@ lanes:
     features: workspace default features (root default = [html, mathml]); ftml-render built with default-features = false from the root crate
     runner: ubuntu-latest
     target: x86_64-unknown-linux-gnu (host default)
-    toolchain: rust-toolchain.toml channel stable, profile minimal plus llvm-tools-preview; cargo-llvm-cov and cargo-nextest installed via taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b (v2.91.7)
+    toolchain: rust-toolchain.toml channel stable, profile minimal plus llvm-tools-preview; cargo-llvm-cov and cargo-nextest installed via taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 (v2.91.8)
     instrumentation: { tool: cargo-llvm-cov (LLVM source-based coverage), metrics: [line], branch_records: none observed in the 2026-12-19 audit report }
-    report: { format: LCOV, path: lcov.info, upload: codecov-action v7.1.1 with files pinned to lcov.info, token_gated: true }
+    report: { format: LCOV, path: lcov.info, upload: codecov-action v7.2.0 with files pinned to lcov.info, token_gated: true }
     flags: []
     exclusions:
       - { what: test(super_linear_families) family, reason: adversarial superlinear performance family excluded from the coverage run by the workflow selector; the tests still run in the nightly full suite }

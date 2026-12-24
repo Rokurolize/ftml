@@ -60,7 +60,7 @@ jobs:
           save-if: ${{ matrix.shard == 'unit' }}
 
       - name: Install mold, cargo-llvm-cov, and cargo-nextest
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: mold,cargo-llvm-cov,cargo-nextest
 
@@ -239,7 +239,7 @@ jobs:
       - name: Upload coverage to Codecov
         id: codecov-upload
         if: ${{ steps.codecov-payload.outputs.payload_state == 'verified' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         continue-on-error: true
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

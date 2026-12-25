@@ -68,6 +68,8 @@ jobs:
 
       - name: Compare current FTML against fresh Wikidot observations
         shell: bash
+        env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: |
           cargo build --example render_html_jsonl
           node wikijump/install/local/wikidot-verification/scripts/run-syntax-differential.mjs \

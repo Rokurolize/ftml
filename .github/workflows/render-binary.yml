@@ -32,6 +32,7 @@ jobs:
 
       - name: Build render_html_jsonl (probe profile)
         env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
           CARGO_INCREMENTAL: "0"
         run: cargo build --profile probe --example render_html_jsonl
 

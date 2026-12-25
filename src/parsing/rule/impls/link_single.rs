@@ -5707,7 +5707,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                     comment_space: text.trim().is_empty() && has_comment,
                 });
                 start = idx + 1;
-                text = String::new();
+                text.clear();
                 first_content = None;
                 has_comment = false;
                 continue;

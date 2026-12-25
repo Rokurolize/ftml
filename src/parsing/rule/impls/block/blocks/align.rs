@@ -1366,7 +1366,7 @@ mod targeted_align_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod targeted_align_batch4_tests {
     use super::*;
     use crate::data::PageInfo;

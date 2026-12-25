@@ -381,7 +381,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod targeted_toc_tests {
     use super::*;
     use crate::data::PageInfo;

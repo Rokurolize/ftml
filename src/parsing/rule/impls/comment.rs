@@ -696,7 +696,7 @@ mod targeted_comment_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod targeted_comment_batch4_tests {
     use super::*;
     use crate::data::PageInfo;

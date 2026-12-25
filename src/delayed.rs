@@ -1734,21 +1734,25 @@ mod targeted_delayed_tests {
             Vec::new(),
         );
         assert!(matches!(bound, Err(DelayedError::UnresolvedGeneratedOwner)));
-        let bound = BoundDelayedSyntaxTree {
-            tree: SyntaxTree {
-                elements: vec![Element::Text(Cow::Borrowed("resolved"))],
-                ..SyntaxTree::default()
-            },
-            delayed_toc_entries: Vec::new(),
-        };
-        let page = PageInfo::dummy();
-        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
-        let fragment = bound.render_html_with_user_info(
-            &page,
-            &settings,
-            &crate::render::SHARED_HANDLE,
-        );
-        assert!(fragment.output.body.contains("resolved"));
+        #[cfg(feature = "html")]
+        {
+            let bound = BoundDelayedSyntaxTree {
+                tree: SyntaxTree {
+                    elements: vec![Element::Text(Cow::Borrowed("resolved"))],
+                    ..SyntaxTree::default()
+                },
+                delayed_toc_entries: Vec::new(),
+            };
+            let page = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+            let fragment = bound.render_html_with_user_info(
+                &page,
+                &settings,
+                &crate::render::SHARED_HANDLE,
+            );
+            assert!(fragment.output.body.contains("resolved"));
+        }
     }
 }
 

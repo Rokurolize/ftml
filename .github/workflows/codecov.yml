@@ -59,10 +59,16 @@ jobs:
           shared-key: coverage
           save-if: ${{ matrix.shard == 'unit' }}
 
-      - name: Install mold, cargo-llvm-cov, and cargo-nextest
+      - name: Install mold linker
+        uses: rui314/setup-mold@v1
+        with:
+          mold-version: "3.1.0"
+          make-default: false
+
+      - name: Install cargo-llvm-cov and cargo-nextest
         uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
-          tool: mold,cargo-llvm-cov,cargo-nextest
+          tool: cargo-llvm-cov,cargo-nextest
 
       - name: Verify workspace test-target partition completeness
         if: ${{ matrix.shard == 'unit' }}

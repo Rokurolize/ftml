@@ -67,9 +67,10 @@ jobs:
           rustup show active-toolchain
 
       - name: Install mold linker
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes mold
+        uses: rui314/setup-mold@v1
+        with:
+          mold-version: "3.1.0"
+          make-default: false
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2

@@ -1319,7 +1319,7 @@ mod targeted_center_extra_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod targeted_center_batch4_tests {
     use super::*;
     use crate::data::PageInfo;

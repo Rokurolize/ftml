@@ -1599,7 +1599,7 @@ mod targeted_header_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod targeted_header_batch4_tests {
     use super::*;
     use crate::data::PageInfo;
@@ -1710,7 +1710,7 @@ mod targeted_header_batch4_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod targeted_header_batch4_extra_tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;

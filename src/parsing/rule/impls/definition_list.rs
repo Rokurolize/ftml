@@ -3568,7 +3568,7 @@ mod targeted_definition_batch4_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod targeted_definition_batch4_extra_tests {
     use super::*;
     use crate::data::PageInfo;
@@ -3663,7 +3663,7 @@ mod targeted_definition_batch4_extra_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod targeted_definition_batch4_more_tests {
     use super::*;
     use crate::data::PageInfo;

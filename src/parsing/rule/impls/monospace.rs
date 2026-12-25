@@ -741,7 +741,7 @@ mod targeted_monospace_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod targeted_batch4_tests {
     use super::*;
     use crate::data::PageInfo;

@@ -3,14 +3,16 @@
  *
  * ftml - Library to parse Wikidot text
  * Copyright (C) 2019-2026 Wikijump Team
- *
- * Streaming JSONL corpus analyzer for translation & corpus pipelines:
- * - Ingest-time extraction of [[include]], [[module ListPages]] / Redirect / PageTree,
- *   attachments ([[image]], [[file]], [[gallery]], audio/video), and internal links.
- * - Language-agnostic structural AST skeleton for EN-vs-JP parity validation.
- * - Reader-visible plain text + translatable labels for 3-tier semantic drift diffing.
  */
 
+#[path = "support/corpus_extract.rs"]
+mod corpus_extract;
+
+use self::corpus_extract::{
+    CREDIT_END_SENTINEL, CREDIT_START_SENTINEL, CreditMarker, StructuredBlock,
+    classify_credit_marker, explicit_link_label, extract_blocks, extract_credit_blocks,
+    extract_leading_bold, relative_url_target_page, render_prose,
+};
 use ftml::data::{PageInfo, PageRef, ScoreValue};
 use ftml::layout::Layout;
 use ftml::parsing::ParseError;
@@ -49,21 +51,21 @@ fn default_page() -> String {
     "page".to_owned()
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq, Eq)]
 struct RecordedInclude {
     target_site: Option<String>,
     target_page: String,
     variables: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq, Eq)]
 struct RecordedModule {
     name: String,
     arguments: BTreeMap<String, String>,
     has_content_var: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq, Eq)]
 struct RecordedAttachment {
     owner_site: Option<String>,
     owner_page: Option<String>,
@@ -71,7 +73,15 @@ struct RecordedAttachment {
     element_kind: &'static str,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq, Eq)]
+struct RecordedRichLink {
+    target_site: Option<String>,
+    target_page: String,
+    label: Option<String>,
+    ltype: &'static str,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
 struct RecordedError {
     kind: String,
     rule: String,
@@ -110,14 +120,20 @@ struct AnalyzeOutput {
     modules: Vec<RecordedModule>,
     attachments: Vec<RecordedAttachment>,
     links: Vec<String>,
+    rich_links: Vec<RecordedRichLink>,
     errors: Vec<RecordedError>,
     skeleton: StructuralSkeleton,
     plain_text: String,
+    prose_text: String,
+    credit_blocks: Vec<String>,
+    footnotes: Vec<String>,
+    blocks: Vec<StructuredBlock>,
     translatable_labels: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
 
+#[derive(Debug)]
 struct RecordingIncluder<'a> {
     recorded: &'a mut Vec<RecordedInclude>,
 }
@@ -136,6 +152,11 @@ impl<'a, 't> Includer<'t> for RecordingIncluder<'a> {
             for (k, v) in inc.variables().iter() {
                 variables.insert(k.to_string(), v.to_string());
             }
+            let replacement = match classify_credit_marker(page_ref.page()) {
+                Some(CreditMarker::Start) => CREDIT_START_SENTINEL,
+                Some(CreditMarker::End) => CREDIT_END_SENTINEL,
+                None => "",
+            };
             self.recorded.push(RecordedInclude {
                 target_site: page_ref.site().map(|s| s.to_owned()),
                 target_page: page_ref.page().to_owned(),
@@ -143,7 +164,7 @@ impl<'a, 't> Includer<'t> for RecordingIncluder<'a> {
             });
             fetched.push(FetchedPage {
                 page_ref: page_ref.clone(),
-                content: Some(Cow::Borrowed("")),
+                content: Some(Cow::Borrowed(replacement)),
             });
         }
         Ok(fetched)
@@ -201,6 +222,7 @@ fn walk_elements(
     modules: &mut Vec<RecordedModule>,
     attachments: &mut Vec<RecordedAttachment>,
     links: &mut Vec<String>,
+    rich_links: &mut Vec<RecordedRichLink>,
     skeleton: &mut StructuralSkeleton,
     labels: &mut Vec<String>,
 ) {
@@ -214,6 +236,7 @@ fn walk_elements(
                     modules,
                     attachments,
                     links,
+                    rich_links,
                     skeleton,
                     labels,
                 );
@@ -292,6 +315,7 @@ fn walk_elements(
                     modules,
                     attachments,
                     links,
+                    rich_links,
                     skeleton,
                     labels,
                 );
@@ -308,6 +332,7 @@ fn walk_elements(
                         modules,
                         attachments,
                         links,
+                        rich_links,
                         skeleton,
                         labels,
                     );
@@ -323,6 +348,7 @@ fn walk_elements(
                             modules,
                             attachments,
                             links,
+                            rich_links,
                             skeleton,
                             labels,
                         );
@@ -339,6 +365,7 @@ fn walk_elements(
                                 modules,
                                 attachments,
                                 links,
+                                rich_links,
                                 skeleton,
                                 labels,
                             );
@@ -349,6 +376,7 @@ fn walk_elements(
                                 modules,
                                 attachments,
                                 links,
+                                rich_links,
                                 skeleton,
                                 labels,
                             );
@@ -363,6 +391,7 @@ fn walk_elements(
                         modules,
                         attachments,
                         links,
+                        rich_links,
                         skeleton,
                         labels,
                     );
@@ -371,18 +400,65 @@ fn walk_elements(
                         modules,
                         attachments,
                         links,
+                        rich_links,
                         skeleton,
                         labels,
                     );
                 }
             }
-            Element::Link { link, label, .. } => {
-                if let LinkLocation::Page(page_ref) = link {
-                    links.push(page_ref.page().to_owned());
+            Element::Link {
+                ltype, link, label, ..
+            } => {
+                let explicit_label = explicit_link_label(label);
+                match link {
+                    LinkLocation::Page(page_ref) => {
+                        let target_page = page_ref.page().to_owned();
+                        links.push(target_page.clone());
+                        rich_links.push(RecordedRichLink {
+                            target_site: page_ref.site().map(|s| s.to_owned()),
+                            target_page,
+                            label: explicit_label,
+                            ltype: ltype.name(),
+                        });
+                    }
+                    LinkLocation::Url(url) => {
+                        if let Some((target_site, target_page)) =
+                            relative_url_target_page(url)
+                        {
+                            rich_links.push(RecordedRichLink {
+                                target_site,
+                                target_page,
+                                label: explicit_label,
+                                ltype: ltype.name(),
+                            });
+                        }
+                    }
                 }
                 if let LinkLabel::Text(text) = label {
                     labels.push(text.to_string());
                 }
+            }
+            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+                walk_elements(
+                    elements,
+                    modules,
+                    attachments,
+                    links,
+                    rich_links,
+                    skeleton,
+                    labels,
+                );
+            }
+            Element::WikidotBlockFrame(frame) => {
+                walk_elements(
+                    &frame.children,
+                    modules,
+                    attachments,
+                    links,
+                    rich_links,
+                    skeleton,
+                    labels,
+                );
             }
             Element::Image(img) => {
                 match &img.source {
@@ -483,14 +559,19 @@ fn analyze_one(input: AnalyzeInput) -> AnalyzeOutput {
 
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let mut recorded_includes = Vec::new();
-    let _ = ftml::include(
+    let expanded = match ftml::include(
         &input.source,
         &settings,
         RecordingIncluder {
             recorded: &mut recorded_includes,
         },
         || unreachable!(),
-    );
+    ) {
+        Ok((expanded_text, _)) => expanded_text,
+        Err(never) => match never {},
+    };
+
+    let (mut text, credit_blocks) = extract_credit_blocks(&expanded);
 
     let mut attachments = Vec::new();
     for inc in &recorded_includes {
@@ -510,7 +591,6 @@ fn analyze_one(input: AnalyzeInput) -> AnalyzeOutput {
         }
     }
 
-    let mut text = input.source;
     ftml::preprocess_for_layout(&mut text, settings.layout);
     let tokens = ftml::tokenize(&text);
     let (tree, parse_errors): (SyntaxTree<'_>, Vec<ParseError>) =
@@ -518,6 +598,7 @@ fn analyze_one(input: AnalyzeInput) -> AnalyzeOutput {
 
     let mut modules = Vec::new();
     let mut links = Vec::new();
+    let mut rich_links = Vec::new();
     let mut skeleton = StructuralSkeleton::default();
     let mut labels = Vec::new();
 
@@ -526,6 +607,7 @@ fn analyze_one(input: AnalyzeInput) -> AnalyzeOutput {
         &mut modules,
         &mut attachments,
         &mut links,
+        &mut rich_links,
         &mut skeleton,
         &mut labels,
     );
@@ -535,12 +617,35 @@ fn analyze_one(input: AnalyzeInput) -> AnalyzeOutput {
             &mut modules,
             &mut attachments,
             &mut links,
+            &mut rich_links,
             &mut skeleton,
             &mut labels,
         );
     }
 
     let plain_text = TextRender.render(&tree, &page_info, &settings);
+    let prose_text = render_prose(&tree.elements);
+    let footnotes: Vec<String> = tree
+        .footnotes
+        .iter()
+        .map(|fn_elems| render_prose(fn_elems))
+        .collect();
+
+    let mut blocks = Vec::new();
+    extract_blocks(&tree.elements, 0, 0, &mut blocks);
+    for (idx, fn_elems) in tree.footnotes.iter().enumerate() {
+        let fn_text = render_prose(fn_elems);
+        if !fn_text.is_empty() {
+            blocks.push(StructuredBlock {
+                kind: "footnote",
+                depth: 0,
+                title_or_label: Some((idx + 1).to_string()),
+                leading_bold: extract_leading_bold(fn_elems),
+                text: fn_text,
+            });
+        }
+    }
+
     let errors = parse_errors
         .into_iter()
         .map(|err| RecordedError {
@@ -558,9 +663,14 @@ fn analyze_one(input: AnalyzeInput) -> AnalyzeOutput {
         modules,
         attachments,
         links,
+        rich_links,
         errors,
         skeleton,
         plain_text,
+        prose_text,
+        credit_blocks,
+        footnotes,
+        blocks,
         translatable_labels: labels,
         error: None,
     }
@@ -586,9 +696,14 @@ fn main() -> io::Result<()> {
                 modules: Vec::new(),
                 attachments: Vec::new(),
                 links: Vec::new(),
+                rich_links: Vec::new(),
                 errors: Vec::new(),
                 skeleton: StructuralSkeleton::default(),
                 plain_text: String::new(),
+                prose_text: String::new(),
+                credit_blocks: Vec::new(),
+                footnotes: Vec::new(),
+                blocks: Vec::new(),
                 translatable_labels: Vec::new(),
                 error: Some(err.to_string()),
             },
@@ -597,4 +712,190 @@ fn main() -> io::Result<()> {
         writer.write_all(b"\n")?;
     }
     writer.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_sample(source: &str) -> AnalyzeOutput {
+        analyze_one(AnalyzeInput {
+            id: "sample".to_owned(),
+            site: "scp-wiki".to_owned(),
+            page: "scp-test".to_owned(),
+            title: Some("SCP-TEST".to_owned()),
+            tags: vec!["scp".to_owned()],
+            source: source.to_owned(),
+        })
+    }
+
+    #[test]
+    fn strips_includes_and_separates_credit_and_info_blocks() {
+        let src = "\
+[[include :scp-jp:theme:black-highlighter-theme]]
+[[include :scp-jp:credit:start]]
+**タイトル:** SCP-173
+**原記事:** https://scp-wiki.wikidot.com/scp-173
+[[include :scp-jp:credit:otherwise]]
+補足
+[[include :scp-jp:credit:end]]
+[[include :scp-wiki:info:start]]
+Author notes here.
+[[include :scp-wiki:info:end]]
+
+**特別収容プロトコル:** 施錠保管します。";
+        let out = run_sample(src);
+        assert!(out.ok);
+        assert!(!out.plain_text.contains("[[include"));
+        assert!(!out.plain_text.contains("原記事"));
+        assert!(!out.plain_text.contains("Author notes"));
+        assert!(!out.prose_text.contains("原記事"));
+        assert!(out.prose_text.contains("施錠保管します。"));
+        assert_eq!(out.credit_blocks.len(), 2);
+        assert!(out.credit_blocks[0].contains("https://scp-wiki.wikidot.com/scp-173"));
+        assert!(out.credit_blocks[1].contains("Author notes here."));
+        assert!(out.includes.iter().any(|i| i.target_page == "credit:start"));
+        assert!(out.includes.iter().any(|i| i.target_page == "info:start"));
+    }
+
+    #[test]
+    fn unclosed_credit_start_does_not_swallow_body() {
+        let src = "[[include credit:start]]\nImportant body text remains.";
+        let out = run_sample(src);
+        assert!(out.ok);
+        assert!(out.credit_blocks.is_empty());
+        assert!(out.prose_text.contains("Important body text remains."));
+    }
+
+    #[test]
+    fn extracts_footnotes_and_excludes_code_from_prose() {
+        let src = "\
+Visible sentence.[[footnote]]重要な脚注テキスト[[/footnote]]
+
+[[code type=\"css\"]]
+.secret-code-class { color: red; }
+[[/code]]
+
+[[module css]]
+.secret-style-class { display: none; }
+[[/module]]";
+        let out = run_sample(src);
+        assert!(out.ok);
+        assert_eq!(out.footnotes, vec!["重要な脚注テキスト".to_owned()]);
+        assert!(out.prose_text.contains("Visible sentence."));
+        assert!(!out.prose_text.contains("secret-code-class"));
+        assert!(!out.prose_text.contains("secret-style-class"));
+        assert_eq!(out.skeleton.code_blocks.len(), 1);
+        assert_eq!(out.skeleton.styles.len(), 1);
+        assert!(
+            out.blocks
+                .iter()
+                .any(|b| b.kind == "footnote" && b.text == "重要な脚注テキスト")
+        );
+    }
+
+    #[test]
+    fn extracts_rich_links_preserving_labelled_and_unlabelled_forms() {
+        let src = "\
+See [[[Three Portlands]]] and [[[three-portlands|スリー・ポートランド]]]
+plus [https://scp-wiki.wikidot.com/on-guard-43-hub On Guard 43] and [/site-43 Site-43].";
+        let out = run_sample(src);
+        assert!(out.ok);
+        assert!(out.links.contains(&"three-portlands".to_owned()));
+        assert!(out.rich_links.iter().any(|l| {
+            l.target_page == "three-portlands"
+                && l.target_site.is_none()
+                && l.label.is_none()
+                && l.ltype == "page"
+        }));
+        assert!(out.rich_links.iter().any(|l| {
+            l.target_page == "three-portlands"
+                && l.label.as_deref() == Some("スリー・ポートランド")
+        }));
+        assert!(out.rich_links.iter().any(|l| {
+            l.target_site.as_deref() == Some("scp-wiki")
+                && l.target_page == "on-guard-43-hub"
+                && l.label.as_deref() == Some("On Guard 43")
+        }));
+        assert!(out.rich_links.iter().any(|l| {
+            l.target_page == "site-43" && l.label.as_deref() == Some("Site-43")
+        }));
+    }
+
+    #[test]
+    fn extracts_structured_blocks_including_dialogue_speakers_tabs_collapsibles_and_tables()
+     {
+        let src = concat!(
+            "+",
+            "+ Interview Log\n\n",
+            "> **Dr. Clef:** Good morning.\n",
+            "> **Dr. Gears:** Proceed.\n\n",
+            "[[collapsible show=\"+ Addendum\" hide=\"- Close\"]]\n",
+            "**Note:** Hidden addendum prose.\n",
+            "[[/collapsible]]\n\n",
+            "[[tabview]]\n",
+            "[[tab Alpha]]\n",
+            "Alpha tab body.\n",
+            "[[/tab]]\n",
+            "[[/tabview]]\n\n",
+            "||~ Header || Value ||"
+        );
+        let out = run_sample(src);
+        assert!(out.ok);
+        assert!(
+            out.blocks.iter().any(|b| b.kind == "heading"
+                && b.depth == 2
+                && b.text == "Interview Log")
+        );
+        assert!(out.blocks.iter().any(|b| {
+            b.kind == "blockquote"
+                && b.depth == 1
+                && b.leading_bold.as_deref() == Some("Dr. Clef:")
+                && b.text.contains("Good morning.")
+        }));
+        assert!(out.blocks.iter().any(|b| {
+            b.kind == "blockquote"
+                && b.depth == 1
+                && b.leading_bold.as_deref() == Some("Dr. Gears:")
+                && b.text.contains("Proceed.")
+        }));
+        assert!(out.blocks.iter().any(|b| {
+            b.kind == "collapsible" && b.title_or_label.as_deref() == Some("+ Addendum")
+        }));
+        assert!(
+            out.blocks
+                .iter()
+                .any(|b| b.kind == "tab" && b.title_or_label.as_deref() == Some("Alpha"))
+        );
+        assert!(
+            out.blocks
+                .iter()
+                .any(|b| b.kind == "table_cell" && b.text == "Value")
+        );
+    }
+
+    #[test]
+    fn preserves_legacy_json_contract_fields() {
+        let out = run_sample("Hello **world**.");
+        let value = serde_json::to_value(&out).expect("serialize");
+        for key in [
+            "id",
+            "ok",
+            "includes",
+            "modules",
+            "attachments",
+            "links",
+            "rich_links",
+            "errors",
+            "skeleton",
+            "plain_text",
+            "prose_text",
+            "credit_blocks",
+            "footnotes",
+            "blocks",
+            "translatable_labels",
+        ] {
+            assert!(value.get(key).is_some(), "missing field {key}");
+        }
+    }
 }

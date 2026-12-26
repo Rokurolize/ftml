@@ -55,7 +55,7 @@ lanes:
     features: workspace default features (root default = [html, mathml]); ftml-render built with default-features = false from the root crate
     runner: ubuntu-latest
     target: x86_64-unknown-linux-gnu (host default)
-    toolchain: rust-toolchain.toml channel stable, profile minimal plus llvm-tools-preview; cargo-llvm-cov and cargo-nextest installed via taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 (v2.91.8)
+    toolchain: rust-toolchain.toml channel stable, profile minimal plus llvm-tools-preview; cargo-llvm-cov and cargo-nextest installed via taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 (v2.91.10)
     instrumentation: { tool: cargo-llvm-cov (LLVM source-based coverage), metrics: [line], branch_records: none observed in the 2026-12-19 audit report }
     report: { format: LCOV, path: lcov.info, upload: codecov-action v7.2.0 with files pinned to lcov.info, token_gated: true }
     flags: []

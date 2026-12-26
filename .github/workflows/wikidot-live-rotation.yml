@@ -44,7 +44,7 @@ jobs:
       - name: Install Wikijump differential dependencies
         shell: bash
         run: |
-          npx --yes pnpm@12.30.1 \
+          npx --yes pnpm@12.31.0 \
             --dir wikijump/install/local/wikidot-verification \
             install --frozen-lockfile
 

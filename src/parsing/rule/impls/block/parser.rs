@@ -2684,6 +2684,9 @@ where
             if self.current().token == Token::Whitespace {
                 return Err(self.make_err(ParseErrorKind::BlockExpectedEnd));
             }
+            if let Some(name) = self.take_wikidot_fused_table_end()? {
+                return Ok(Cow::Borrowed(name));
+            }
         } else {
             self.get_optional_space()?;
         }
@@ -2713,6 +2716,19 @@ where
         }
 
         Ok(name)
+    }
+
+    fn take_wikidot_fused_table_end(&mut self) -> Result<Option<&'t str>, ParseError> {
+        let name = self.current().slice;
+        if !name.eq_ignore_ascii_case("table")
+            || self
+                .look_ahead(0)
+                .is_none_or(|next| next.token != Token::RightLink)
+        {
+            return Ok(None);
+        }
+        self.step_n(2)?;
+        Ok(Some(name))
     }
 
     /// Whether the byte directly after the just-parsed close marker is ASCII

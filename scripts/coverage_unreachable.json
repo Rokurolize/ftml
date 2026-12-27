@@ -2363,12 +2363,6 @@
   ],
   "src/parsing/rule/impls/block/blocks/note.rs": [
     [
-      821,
-      "try_consume_wikidot_crossed_li_body_tail",
-      "eeacb0481a4bea95",
-      "Line 718 already confirmed after_list_nl starts with outer closer."
-    ],
-    [
       906,
       "try_consume_wikidot_crossed_ol_sibling_li",
       "b99e6f81c898d3fb",

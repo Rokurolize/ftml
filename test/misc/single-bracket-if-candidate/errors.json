@@ -1,0 +1,20 @@
+[
+    {
+        "token": "identifier",
+        "rule": "anchor",
+        "span": [
+            4,
+            6
+        ],
+        "kind": "rule-failed"
+    },
+    {
+        "token": "left-block-anchor",
+        "rule": "fallback",
+        "span": [
+            1,
+            4
+        ],
+        "kind": "no-rules-match"
+    }
+]

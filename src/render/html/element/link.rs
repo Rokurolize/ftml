@@ -93,7 +93,7 @@ pub(super) fn render_wikidot_paragraph_anchor_iframe(
         write_wikidot_anchor_attributes(&mut anchor, attributes, target);
         anchor.omit_close();
         anchor.inner(|ctx| {
-            super::iframe::render_legacy_iframe(ctx, url, iframe_attributes, true);
+            super::iframe::render_legacy_iframe(ctx, url, iframe_attributes, true, &[]);
             render_wikidot_anchor(ctx, &[], attributes, target);
         });
     });

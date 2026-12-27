@@ -188,23 +188,19 @@ fn substitute_wikidot_impl(text: &mut String, after_iftags: bool) {
             scan = close;
             continue;
         }
-        let (remove_start, remove_end) =
-            comment_only_subscript(text, open, close).unwrap_or((span_start, span_end));
         push_copied_range(
             &mut output,
             text,
-            copied_until..remove_start,
+            copied_until..span_start,
             &break_drops,
             &literal_regions.invalidated_openers,
         );
         seams.push(output.len());
-        if remove_start == span_start
-            && comment_elision_needs_raw_barrier(&output, text, span_start, span_end)
-        {
+        if comment_elision_needs_raw_barrier(&output, text, span_start, span_end) {
             output.push('\0');
         }
-        copied_until = remove_end;
-        scan = remove_end;
+        copied_until = span_end;
+        scan = span_end;
         removed = true;
     }
 
@@ -555,29 +551,6 @@ fn has_raw_escape(comment: &str) -> bool {
         return true;
     }
     !crate::wikidot_raw_escape::rawold_escapes(comment).is_empty()
-}
-
-/// `,,[!-- c --],,` is a subscript whose body is only a comment. Live drops
-/// the markers and the comment. A bare `,,,,` run is not that shape and stays.
-fn comment_only_subscript(
-    text: &str,
-    open: usize,
-    close: usize,
-) -> Option<(usize, usize)> {
-    let bytes = text.as_bytes();
-    if open < 2 || close + 2 > bytes.len() {
-        return None;
-    }
-    if &bytes[open - 2..open] != b",," || &bytes[close..close + 2] != b",," {
-        return None;
-    }
-    if open >= 3 && bytes[open - 3] == b',' {
-        return None;
-    }
-    if bytes.get(close + 2) == Some(&b',') {
-        return None;
-    }
-    Some((open - 2, close + 2))
 }
 
 fn previous_line_is_blank(text: &str, line_start: usize) -> bool {
@@ -2026,25 +1999,7 @@ mod targeted_comment_edge_tests {
     }
 
     #[test]
-    fn subscript_and_chained_comment_helpers_cover_guard_branches() {
-        let text = ",,,[!--x--],,";
-        let open = text.find("[!--").unwrap();
-        let close = text.find("--]").unwrap() + 3;
-        assert_eq!(comment_only_subscript(text, open, close), None);
-
-        let text = ",,[!--x--],,,";
-        let open = text.find("[!--").unwrap();
-        let close = text.find("--]").unwrap() + 3;
-        assert_eq!(comment_only_subscript(text, open, close), None);
-
-        let text = ",,[!--x--],,";
-        let open = text.find("[!--").unwrap();
-        let close = text.find("--]").unwrap() + 3;
-        assert_eq!(
-            comment_only_subscript(text, open, close),
-            Some((open - 2, close + 2)),
-        );
-
+    fn chained_comment_helpers_cover_guard_branches() {
         let source = "[!--a--]\r\n[!--b--]\nx";
         let literal = CommentLiteralRegions::new(source);
         assert!(!line_remainder_splices(

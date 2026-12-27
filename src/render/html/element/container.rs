@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::iframe::render_wikidot_inline_html_run;
+use super::iframe::{render_wikidot_heading_contents, render_wikidot_inline_html_run};
 use super::prelude::*;
 use crate::tree::{
     Container, ContainerType, Embed, HtmlTag, WIKIDOT_EMPTY_QUOTE_MARKER,
@@ -380,7 +380,9 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
             tag.contents(container.elements());
         } else {
             tag.inner(|ctx| {
-                ctx.html().span().contents(container.elements());
+                ctx.html().span().inner(|ctx| {
+                    render_wikidot_heading_contents(ctx, container.elements());
+                });
             });
         }
     } else if layout.legacy()

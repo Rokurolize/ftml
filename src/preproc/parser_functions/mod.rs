@@ -497,14 +497,7 @@ fn resolve_conditional_candidate(
         scan_budget,
     ) {
         ScanResult::Found(parts) => parts,
-        ScanResult::NotFound => {
-            return resolve_single_bracket_candidate(
-                source,
-                candidate,
-                literal_regions,
-                scan_budget,
-            );
-        }
+        ScanResult::NotFound => return ScanResult::NotFound,
         ScanResult::Exhausted => return ScanResult::Exhausted,
     };
 
@@ -863,14 +856,7 @@ fn resolve_expression_candidate(
     let close_start =
         match find_closer(source, candidate.body_start, literal_regions, scan_budget) {
             ScanResult::Found(close_start) => close_start,
-            ScanResult::NotFound => {
-                return resolve_single_bracket_candidate(
-                    source,
-                    candidate,
-                    literal_regions,
-                    scan_budget,
-                );
-            }
+            ScanResult::NotFound => return ScanResult::NotFound,
             ScanResult::Exhausted => return ScanResult::Exhausted,
         };
     let raw = &source[candidate.body_start..close_start];
@@ -932,41 +918,6 @@ fn resolve_empty_candidate(
         ScanResult::NotFound => ScanResult::NotFound,
         ScanResult::Exhausted => ScanResult::Exhausted,
     }
-}
-
-fn in_closed_wikidot_comment(source: &str, pos: usize) -> bool {
-    let prefix = &source[..pos];
-    let Some(last_open) = prefix.rfind("[!--") else {
-        return false;
-    };
-    prefix[last_open + "[!--".len()..].rfind("--]").is_none()
-        && source[pos..].contains("--]")
-}
-
-fn resolve_single_bracket_candidate(
-    source: &str,
-    candidate: ParserFunctionCandidate,
-    literal_regions: &LiteralRegionIndex,
-    scan_budget: &mut ConditionalScanBudget,
-) -> ScanResult<(usize, String)> {
-    if in_closed_wikidot_comment(source, candidate.body_start) {
-        return ScanResult::NotFound;
-    }
-    let bytes = source.as_bytes();
-    let mut cursor = candidate.body_start;
-    while cursor < bytes.len() {
-        if !scan_budget.take() {
-            return ScanResult::Exhausted;
-        }
-        if bytes[cursor] == b']' && !literal_regions.contains(cursor) {
-            return ScanResult::Found((
-                cursor + 1,
-                format!("[{}", &source[candidate.body_start..cursor]),
-            ));
-        }
-        cursor += 1;
-    }
-    ScanResult::NotFound
 }
 
 fn find_closer(
@@ -2181,11 +2132,6 @@ mod targeted_parser_function_edge_tests {
         let mut scan = ConditionalScanBudget { remaining: 0 };
         assert!(matches!(
             resolve_empty_candidate("abc]]", candidate, &literal, &mut scan),
-            ScanResult::Exhausted,
-        ));
-        let mut scan = ConditionalScanBudget { remaining: 0 };
-        assert!(matches!(
-            resolve_single_bracket_candidate("abc", candidate, &literal, &mut scan),
             ScanResult::Exhausted,
         ));
         let mut scan = ConditionalScanBudget { remaining: 0 };

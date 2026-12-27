@@ -1369,7 +1369,9 @@ fn wikidot_block_has_physical_line_ownership(
             && prefix
                 .strip_suffix("]]")
                 .is_some_and(|inner| !inner.contains("]]"));
-        if after_math_close || after_footnoteblock {
+        let after_line_start_comments = block.kind == BlockKind::TableOfContents
+            && wikidot_only_comments_precede(prefix);
+        if after_math_close || after_footnoteblock || after_line_start_comments {
             return true;
         }
     }
@@ -1403,6 +1405,20 @@ fn wikidot_block_has_physical_line_ownership(
     }
 
     false
+}
+
+pub(super) fn wikidot_only_comments_precede(prefix: &str) -> bool {
+    let mut rest = prefix;
+    while !rest.is_empty() {
+        let Some((_, after)) = rest
+            .strip_prefix("[!--")
+            .and_then(|body| body.split_once("--]"))
+        else {
+            return false;
+        };
+        rest = after;
+    }
+    true
 }
 
 fn wikidot_tabview_follows_collapsible_or_tab_head(

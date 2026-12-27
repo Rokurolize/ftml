@@ -86,6 +86,11 @@ fn try_consume_anchor<'r, 't>(
 where
     'r: 't,
 {
+    let before_name = &parser.full_text().inner()[..parser.current().span.start];
+    let follows_text = before_name
+        .rsplit_once('[')
+        .is_some_and(|(before, _)| before.ends_with(|ch: char| !ch.is_whitespace()));
+
     if parser.settings().layout.legacy() && single_link_raw_forbids_link(parser)? {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -158,6 +163,9 @@ where
     if parser.settings().layout.legacy() && label.contains("[[$") {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
+    let trailing_space = parser.settings().layout.legacy()
+        && label.trim_end_matches([' ', '\t']).len() != label.len()
+        && !label.trim().is_empty();
     let label = if parser.settings().layout.legacy() {
         collapse_wikidot_described_label_whitespace(trim_wikidot_ascii_cow(
             discard_wikidot_controls(label),
@@ -175,8 +183,14 @@ where
         label: LinkLabel::Text(label),
         target,
     };
-    let mut output = Vec::with_capacity(2 + delayed.len());
+    let mut output = Vec::with_capacity(4 + delayed.len());
+    if separator_width > 1 && follows_text {
+        output.push(text!(" "));
+    }
     output.push(element);
+    if trailing_space {
+        output.push(text!(" "));
+    }
     if residual_brackets > 0 {
         output.push(Element::Text(Cow::Owned("]".repeat(residual_brackets))));
     }
@@ -213,7 +227,7 @@ where
         match parser.current().token {
             Token::Whitespace => {
                 let end = parser.current().span.start;
-                let separator_width = parser.current().slice.len();
+                let separator_width = parser.current().slice.replace('\t', "    ").len();
                 parser.step()?;
                 return Ok((finish!(end), separator_width));
             }

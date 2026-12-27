@@ -2235,11 +2235,7 @@ fn preserve_wikidot_tab_empty_label_link_spacing(text: &mut String) {
         }
 
         let target = &text[target_start..target_end];
-        if target.is_empty()
-            || !(target.starts_with('/')
-                || target.starts_with('#')
-                || target.contains(':'))
-        {
+        if target.is_empty() || !(target.starts_with('/') || target.contains(':')) {
             continue;
         }
 
@@ -2306,7 +2302,9 @@ fn append_wikidot_prose_tabs(output: &mut String, input: &str) {
         };
         let close = open + 1 + close_offset;
         output.push('[');
-        let mut saw_separator = false;
+        let mut saw_separator = input[open + 1..close]
+            .trim_start_matches(['[', '*'])
+            .starts_with('#');
         for ch in input[open + 1..close].chars() {
             crate::work::record_work(1);
             if ch == '\t' {
@@ -2341,7 +2339,7 @@ fn append_wikidot_prose_text_tabs(output: &mut String, input: &str) {
 }
 
 fn append_wikidot_block_head_tabs(output: &mut String, head: &str) {
-    if head.starts_with("[[#") {
+    if head.trim_start_matches('[').starts_with('#') {
         append_replaced_tabs(output, head, 4);
         return;
     }

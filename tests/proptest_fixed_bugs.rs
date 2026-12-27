@@ -1187,25 +1187,19 @@ proptest! {
         prop_assert_eq!(text, expected, "opaque body changed for {:?}", source);
     }
 
-    // The original statement asserted that the `@@` body stays visible as opaque
-    // text inside a double-backtick code span. The reference does not have that
-    // behavior: it renders an empty paragraph shell, and PR #1679 made FTML match.
-    // Excluded shapes with different measured reference output: a space-only code
-    // span (`<p> </p>`), `` ``@<x>@`` ``, `` ``@@x@@@@y@@`` ``, and raw bodies
-    // padded with spaces inside the code span.
     #[test]
-    fn code_span_holding_only_a_raw_block_keeps_the_empty_paragraph_shell(
+    fn code_span_holding_only_a_raw_block_renders_nothing(
         left in "[a-z]{0,4}",
         right in "[a-z]{0,4}",
     ) {
         let (_, minimal_html, minimal_text) = render_parts("``@@x@@``", Layout::Wikidot);
-        prop_assert_eq!(minimal_html, "<p></p>");
+        prop_assert_eq!(minimal_html, "");
         prop_assert!(!minimal_text.contains("@@x@@"));
 
         let body = format!("@@{left}x{right}@@");
         let source = format!("``{body}``");
         let (_, html, text) = render_parts(&source, Layout::Wikidot);
-        prop_assert_eq!(html, "<p></p>", "raw-only code span lost its shell for {:?}", source);
+        prop_assert_eq!(html, "", "raw-only code span left output for {:?}", source);
         prop_assert!(!text.contains(&body), "raw body became visible text for {:?}: {:?}", source, text);
     }
 

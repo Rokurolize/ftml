@@ -526,7 +526,6 @@ struct GatherBoundarySignals {
     line_follows_block: Cell<bool>,
     math_closer_line_br_prefix: Cell<bool>,
     bare_div_literal: Cell<bool>,
-    rawold_empty_owner: Cell<bool>,
     vanished_pair_line: Cell<bool>,
     comma_run_body: Cell<bool>,
     crossed_ol_anchor_bare: Cell<bool>,
@@ -586,6 +585,7 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_anchor_literal_region_index: Option<crate::preproc::LiteralRegionIndex>,
     comment_literal_region_index: Option<crate::preproc::LiteralRegionIndex>,
     raw_escapes_cache: Option<Vec<crate::wikidot_raw_escape::RawEscape>>,
+    raw_spans: Option<Vec<crate::wikidot_raw_escape::RawSpan>>,
     wikidot_email_pair_token_totals: Option<(usize, usize)>,
     wikidot_collapsible_outer_div_memo: BTreeMap<(usize, usize), (bool, bool)>,
     wikidot_div_bounded_span: BTreeMap<usize, bool>,
@@ -1149,6 +1149,7 @@ impl<'r, 't> Parser<'r, 't> {
                 };
                 let wikidot_inline_markers = if settings.layout.legacy() {
                     inline_pairs::compute_wikidot_inline_markers(
+                        tokenization.full_text().inner(),
                         tokenization.tokens(),
                         &wikidot_block_pairs,
                     )
@@ -5230,6 +5231,22 @@ impl<'r, 't> Parser<'r, 't> {
         let escapes = crate::wikidot_raw_escape::raw_escapes(source);
         self.shared.store.memos.borrow_mut().raw_escapes_cache = Some(escapes.clone());
         escapes
+    }
+
+    pub(crate) fn wikidot_raw_span_from(
+        &self,
+        offset: usize,
+    ) -> Option<crate::wikidot_raw_escape::RawSpan> {
+        let source = self.full_text().inner();
+        let mut memos = self.shared.store.memos.borrow_mut();
+        let spans = memos.raw_spans.get_or_insert_with(|| {
+            crate::wikidot_raw_escape::raw_spans(
+                source,
+                &crate::wikidot_code::active_ranges(source),
+            )
+        });
+        let next = spans.partition_point(|span| span.start < offset);
+        spans.get(next).copied()
     }
 
     pub(crate) fn wikidot_email_pair_token_totals(&self) -> Option<(usize, usize)> {

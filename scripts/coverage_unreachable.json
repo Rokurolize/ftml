@@ -1579,7 +1579,6 @@
       "The button error predicate tests the children of the same matched container."
     ]
   ],
-  "src/parsing/rule/impls/block/blocks/collapsible.rs": [],
   "src/parsing/rule/impls/block/blocks/div/empty_inline.rs": [
     [
       133,
@@ -3306,26 +3305,6 @@
       "unform_strike_ate_close",
       "912fc5f47948f529",
       "elements.last() just matched Some(Element::Container(_)) without mutation."
-    ]
-  ],
-  "src/parsing/rule/impls/raw.rs": [
-    [
-      301,
-      "push_wikidot_angle_trailing_at",
-      "4fe955311c8cdd7f",
-      "finish_double_at_raw returns only Elements::Single or Elements::Multiple."
-    ],
-    [
-      304,
-      "append_folded_double_at_raw",
-      "de77e16e3c61d38b",
-      "wikidot_fold_crossed_break_at_residue never returns Elements::Single."
-    ],
-    [
-      1136,
-      "try_consume_fn",
-      "5c855884dc0aba31",
-      "The opener match assigns only Raw or RightRaw to ending_token."
     ]
   ],
   "src/parsing/rule/impls/strikethrough.rs": [

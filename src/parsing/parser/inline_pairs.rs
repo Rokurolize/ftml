@@ -305,59 +305,18 @@ fn mark_opaque_range(
 }
 
 fn mark_raw_opaque_ranges(
+    source: &str,
     tokens: &[ExtractedToken<'_>],
     opaque_tokens: &mut [bool],
     opaque_representatives: &mut [bool],
 ) {
-    let mut index = 0;
-    while index < tokens.len() {
-        if tokens[index].token == Token::Raw {
-            let mut close = index + 1;
-            let mut line_breaks = 0;
-            while close < tokens.len() {
-                match tokens[close].token {
-                    Token::Raw => break,
-                    Token::ParagraphBreak | Token::InputEnd => break,
-                    Token::LineBreak => line_breaks += 1,
-                    _ => {}
-                }
-                close += 1;
-            }
-            if close < tokens.len() && tokens[close].token == Token::Raw {
-                let line_break = (index + 1..close)
-                    .find(|&index| tokens[index].token == Token::LineBreak);
-                let cross_line_valid = line_break.is_none_or(|line_break| {
-                    (line_break + 1..close)
-                        .all(|index| tokens[index].token == Token::Whitespace)
-                });
-                if line_breaks <= 1 && cross_line_valid {
-                    mark_opaque_range(
-                        opaque_tokens,
-                        opaque_representatives,
-                        index,
-                        close,
-                    );
-                    index = close + 1;
-                    continue;
-                }
-            }
-        } else if tokens[index].token == Token::LeftRaw
-            && let Some(close) = (index + 1..tokens.len()).find(|&index| {
-                matches!(
-                    tokens[index].token,
-                    Token::RightRaw
-                        | Token::LineBreak
-                        | Token::ParagraphBreak
-                        | Token::InputEnd
-                )
-            })
-            && tokens[close].token == Token::RightRaw
-        {
-            mark_opaque_range(opaque_tokens, opaque_representatives, index, close);
-            index = close + 1;
-            continue;
+    let code_ranges = crate::wikidot_code::active_ranges(source);
+    for span in crate::wikidot_raw_escape::raw_spans(source, &code_ranges) {
+        let open = tokens.partition_point(|token| token.span.end <= span.start);
+        let after = tokens.partition_point(|token| token.span.start < span.end);
+        if open < after {
+            mark_opaque_range(opaque_tokens, opaque_representatives, open, after - 1);
         }
-        index += 1;
     }
     mark_rawold_opaque_ranges(tokens, opaque_tokens, opaque_representatives);
 }
@@ -640,10 +599,18 @@ fn mark_link_like_opaque_ranges(
     }
 }
 
-fn opaque_inline_tokens(tokens: &[ExtractedToken<'_>]) -> (Vec<bool>, Vec<bool>) {
+fn opaque_inline_tokens(
+    source: &str,
+    tokens: &[ExtractedToken<'_>],
+) -> (Vec<bool>, Vec<bool>) {
     let mut opaque_tokens = vec![false; tokens.len()];
     let mut opaque_representatives = vec![false; tokens.len()];
-    mark_raw_opaque_ranges(tokens, &mut opaque_tokens, &mut opaque_representatives);
+    mark_raw_opaque_ranges(
+        source,
+        tokens,
+        &mut opaque_tokens,
+        &mut opaque_representatives,
+    );
     mark_link_like_opaque_ranges(tokens, &mut opaque_tokens, &mut opaque_representatives);
     mark_empty_footnote_opaque_ranges(
         tokens,
@@ -750,11 +717,12 @@ fn clean_list_barrier(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
 }
 
 pub(crate) fn compute_wikidot_inline_markers(
+    source: &str,
     tokens: &[ExtractedToken<'_>],
     pairs: &WikidotBlockPairs,
 ) -> WikidotInlineMarkers {
     let mut markers = WikidotInlineMarkers::default();
-    let (opaque_tokens, opaque_representatives) = opaque_inline_tokens(tokens);
+    let (opaque_tokens, opaque_representatives) = opaque_inline_tokens(source, tokens);
     let mut start = 0;
     let mut opaque = false;
     let mut after_image = false;
@@ -1667,7 +1635,11 @@ mod tests {
             source,
             &PageInfo::dummy(),
         );
-        let mut markers = compute_wikidot_inline_markers(tokenization.tokens(), &pairs);
+        let mut markers = compute_wikidot_inline_markers(
+            tokenization.full_text().inner(),
+            tokenization.tokens(),
+            &pairs,
+        );
         markers.roles.insert(3, InlineMarkerRole::Literal);
         let mut roles: Vec<(usize, InlineMarkerRole)> = markers
             .roles
@@ -1702,7 +1674,11 @@ mod tests {
             source,
             &PageInfo::dummy(),
         );
-        let markers = compute_wikidot_inline_markers(tokenization.tokens(), &pairs);
+        let markers = compute_wikidot_inline_markers(
+            tokenization.full_text().inner(),
+            tokenization.tokens(),
+            &pairs,
+        );
         let bold_bytes: Vec<usize> = tokenization
             .tokens()
             .iter()
@@ -1728,7 +1704,11 @@ mod tests {
             source,
             &PageInfo::dummy(),
         );
-        let markers = compute_wikidot_inline_markers(tokenization.tokens(), &pairs);
+        let markers = compute_wikidot_inline_markers(
+            tokenization.full_text().inner(),
+            tokenization.tokens(),
+            &pairs,
+        );
         let tail = source.rfind("**").expect("tail bold marker");
         assert!(!matches!(
             markers.role_at_byte(tail),
@@ -1745,7 +1725,11 @@ mod tests {
             source,
             &PageInfo::dummy(),
         );
-        let markers = compute_wikidot_inline_markers(tokenization.tokens(), &pairs);
+        let markers = compute_wikidot_inline_markers(
+            tokenization.full_text().inner(),
+            tokenization.tokens(),
+            &pairs,
+        );
         let bold_bytes: Vec<usize> = tokenization
             .tokens()
             .iter()
@@ -1888,7 +1872,11 @@ mod tests {
             source,
             &PageInfo::dummy(),
         );
-        let markers = compute_wikidot_inline_markers(tokenization.tokens(), &pairs);
+        let markers = compute_wikidot_inline_markers(
+            tokenization.full_text().inner(),
+            tokenization.tokens(),
+            &pairs,
+        );
         assert!(markers.role_at_byte(1).is_none());
         assert!(markers.role_at_byte(3).is_none());
     }
@@ -1990,7 +1978,11 @@ mod tests {
             source,
             &PageInfo::dummy(),
         );
-        let markers = compute_wikidot_inline_markers(tokenization.tokens(), &pairs);
+        let markers = compute_wikidot_inline_markers(
+            tokenization.full_text().inner(),
+            tokenization.tokens(),
+            &pairs,
+        );
         let mut roles: Vec<(usize, InlineMarkerRole)> = markers
             .roles
             .iter()
@@ -2028,7 +2020,11 @@ mod tests {
                 source,
                 &PageInfo::dummy(),
             );
-            let _ = compute_wikidot_inline_markers(tokenization.tokens(), &pairs);
+            let _ = compute_wikidot_inline_markers(
+                tokenization.full_text().inner(),
+                tokenization.tokens(),
+                &pairs,
+            );
         }
     }
 }

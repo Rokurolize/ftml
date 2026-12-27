@@ -47,11 +47,32 @@ struct WikidotMathSource<'t> {
     closed_outer_anchor: bool,
 }
 
+fn wikidot_line_rule_ends_before_math_closer(
+    parser: &Parser<'_, '_>,
+    math_start: usize,
+) -> bool {
+    if !(parser.in_wikidot_single_line_content()
+        || parser.in_wikidot_definition_list_line()
+        || parser.in_wikidot_center_line()
+        || parser.in_wikidot_simple_table_cell())
+    {
+        return false;
+    }
+    let source = &parser.full_text().inner()[math_start..];
+    let closer = source.find("$]]").unwrap_or(source.len());
+    source[..closer].match_indices('\n').any(|(newline, _)| {
+        parser.in_wikidot_heading_line() || !source[..newline].ends_with(" _")
+    })
+}
+
 fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create inline math equation");
     let math_start = parser.current().span.start;
+    if wikidot_line_rule_ends_before_math_closer(parser, math_start) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     assert_step(parser, Token::LeftMath)?;
     let WikidotMathSource {
         latex_source,

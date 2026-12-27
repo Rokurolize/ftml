@@ -1,0 +1,29 @@
+[
+    {
+        "token": "line-break",
+        "rule": "math",
+        "span": [
+            7,
+            8
+        ],
+        "kind": "rule-failed"
+    },
+    {
+        "token": "left-math",
+        "rule": "fallback",
+        "span": [
+            2,
+            5
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "right-math",
+        "rule": "fallback",
+        "span": [
+            8,
+            11
+        ],
+        "kind": "no-rules-match"
+    }
+]

@@ -214,6 +214,33 @@ fn normalize_wikidot_rawold_newlines(body: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+fn trim_at_wikidot_line_item_edges<'a>(
+    parser: &Parser<'_, '_>,
+    body: &'a str,
+    opener: usize,
+    end: usize,
+) -> &'a str {
+    if !parser.in_wikidot_single_line_content() {
+        return body;
+    }
+    let source = parser.full_text().inner();
+    let marker = &source[parser.source_line_start_at(opener)..opener];
+    let after = source[end..].trim_start_matches(' ');
+    let body = if marker
+        .bytes()
+        .all(|byte| matches!(byte, b'>' | b' ' | b'*' | b'#' | b'+'))
+    {
+        body.trim_start_matches(' ')
+    } else {
+        body
+    };
+    if after.is_empty() || after.starts_with('\n') {
+        body.trim_end_matches(' ')
+    } else {
+        body
+    }
+}
+
 fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
@@ -222,8 +249,9 @@ fn try_consume_fn<'r, 't>(
     }
 
     let source = parser.full_text().inner();
-    let body_start = parser.current().span.start + 2;
-    let body_end = wikidot_code_token_body_end(source, parser.current().span.start)
+    let opener = parser.current().span.start;
+    let body_start = opener + 2;
+    let body_end = wikidot_code_token_body_end(source, opener)
         .expect("rawold opener check found a closing token");
     let body = &source[body_start..body_end];
     let end = body_end + 2;
@@ -264,6 +292,7 @@ fn try_consume_fn<'r, 't>(
         return ok!(Element::Partial(PartialElement::WikidotEmptyInlineOwner));
     }
     let normalized = normalize_wikidot_rawold_newlines(body);
+    let normalized = trim_at_wikidot_line_item_edges(parser, &normalized, opener, end);
     let trimmed = normalized.trim_end_matches(' ');
     let trailing_spaces = normalized.len() - trimmed.len();
     let opaque_body = matches!(trimmed, "**" | "//" | "__" | "^^" | ",," | "{{")

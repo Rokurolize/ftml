@@ -13652,6 +13652,20 @@ mod tests {
     }
 
     #[test]
+    fn wikidot_attribute_key_trims_owned_elided_fragment() {
+        let source = "xx  class =\"value\"";
+        let field = CommentElidedText::new(source, 0..source.len(), Vec::new())
+            .with_segments(vec![0..2]);
+        let mut arguments = parse_wikidot_attribute_field(&field);
+
+        assert_eq!(arguments.get("class").as_deref(), Some("value"));
+        assert!(
+            arguments.is_empty(),
+            "untrimmed owned bytes leaked into a key: {arguments:?}"
+        );
+    }
+
+    #[test]
     fn wikijump_block_head_rejects_invalid_argument_key_token() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);

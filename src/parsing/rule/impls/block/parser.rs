@@ -7234,6 +7234,14 @@ where
         }
 
         let previous_format_body = self.set_wikidot_format_collection_body(false);
+        let previous_center_line = self.in_wikidot_center_line();
+        self.set_in_wikidot_center_line(
+            previous_center_line
+                && matches!(
+                    block_rule.kind,
+                    BlockKind::Span | BlockKind::Size | BlockKind::Anchor
+                ),
+        );
 
         let track_boundary = self.discarding_hidden_body();
         if track_boundary {
@@ -7269,6 +7277,7 @@ where
         }
 
         self.set_wikidot_format_collection_body(previous_format_body);
+        self.set_in_wikidot_center_line(previous_center_line);
 
         result
     }

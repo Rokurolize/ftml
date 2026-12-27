@@ -2921,12 +2921,16 @@ impl<'t> ParagraphStack<'t> {
                             container.ctype(),
                             ContainerType::Header(_) | ContainerType::Blockquote
                         )
-                ) || matches!(&element, Element::HorizontalRule))
+                ) || matches!(
+                    &element,
+                    Element::HorizontalRule | Element::ContentSeparator
+                ))
             {
                 if matches!(self.current.last(), Some(Element::LineBreak)) {
                     self.current.push(Element::LineBreak);
                 }
-                self.current_run.unwrapped = true;
+                self.current_run.unwrapped =
+                    !matches!(&element, Element::ContentSeparator);
                 self.current_run.trim_unwrapped_trailing_line_break = false;
             }
             if self.wikidot

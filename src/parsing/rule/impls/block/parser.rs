@@ -13655,7 +13655,7 @@ mod tests {
     fn wikidot_attribute_key_trims_owned_elided_fragment() {
         let source = "xx  class =\"value\"";
         let field = CommentElidedText::new(source, 0..source.len(), Vec::new())
-            .with_segments(vec![0..2]);
+            .with_segments(std::iter::once(0..2).collect());
         let mut arguments = parse_wikidot_attribute_field(&field);
 
         assert_eq!(arguments.get("class").as_deref(), Some("value"));

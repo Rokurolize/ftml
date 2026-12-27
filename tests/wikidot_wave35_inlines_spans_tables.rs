@@ -135,10 +135,10 @@ fn inline_containers_hoist_spaces_across_breaks_and_crossed_bold_anchor() {
 }
 
 #[test]
-fn bare_empty_subscript_and_raw_emit_empty_while_rawold_keeps_empty_paragraph() {
+fn bare_empty_subscript_raw_and_raw_only_rawold_emit_nothing() {
     assert_eq!(render_wikidot(",,,,"), "");
     assert_eq!(render_wikidot("@@@@"), "");
-    assert_eq!(render_wikidot("``@@x@@``"), "<p></p>");
-    assert_eq!(render_wikidot("``@<x>@``"), "<p></p>");
-    assert_eq!(render_wikidot("``@@x@@@@y@@``"), "<p></p>");
+    assert_eq!(render_wikidot("``@@x@@``"), "");
+    assert_eq!(render_wikidot("``@<x>@``"), "");
+    assert_eq!(render_wikidot("``@@x@@@@y@@``"), "");
 }

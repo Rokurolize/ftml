@@ -1460,13 +1460,12 @@ fn delayed_raw_adjacency_does_not_flatten_generated_or_runtime_values() {
     let generated = render("@@A@@@@%%title_linked%%@@");
     assert_eq!(
         generated.matches("white-space: pre-wrap;").count(),
-        2,
+        1,
         "{generated}",
     );
     assert!(
-        generated.contains(
-            "[[[component:image-block&#32;|&#32;Standard&#32;Image&#32;Block]]]"
-        ),
+        generated
+            .contains(r#"@@<a href="/component:image-block">Standard Image Block</a>@@"#),
         "{generated}",
     );
 

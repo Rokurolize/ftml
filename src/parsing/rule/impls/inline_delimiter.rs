@@ -707,7 +707,17 @@ pub(super) fn validate_reachable_close(
             }
             continue;
         }
-        if tokens[index].token == Token::Raw
+        if parser.settings().layout.legacy() {
+            if matches!(tokens[index].token, Token::Raw | Token::LeftRaw)
+                && let Some(span) = parser.wikidot_raw_span_from(tokens[index].span.start)
+                && span.start == tokens[index].span.start
+            {
+                while index < tokens.len() && tokens[index].span.start < span.end {
+                    index += 1;
+                }
+                continue;
+            }
+        } else if tokens[index].token == Token::Raw
             && let Some(close) = (index + 1..tokens.len()).find(|&candidate| {
                 matches!(
                     tokens[candidate].token,

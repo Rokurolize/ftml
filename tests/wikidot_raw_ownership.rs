@@ -58,7 +58,7 @@ fn evidenced_raw_delimiter_and_owner_matrix_matches_wikidot() {
             "@@A@@@@B@@",
             r#"<p><span style="white-space: pre-wrap;">A</span>@@B@@</p>"#,
             "A@@B@@",
-            false,
+            true,
         ),
         (
             "@@<b>A&B</b>@@",
@@ -244,7 +244,7 @@ fn long_closed_runs_and_unclosed_candidates_remain_bounded() {
     assert!(
         errors
             .iter()
-            .any(|error| error.kind() == ParseErrorKind::EndOfInput)
+            .any(|error| error.kind() == ParseErrorKind::RuleFailed)
     );
 }
 

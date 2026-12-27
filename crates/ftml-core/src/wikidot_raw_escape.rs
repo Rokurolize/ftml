@@ -31,6 +31,8 @@
 //! are represented with private-use sentinels here and rendered to the live
 //! byte spelling only where live exposes it.
 
+use std::ops::Range;
+
 /// Opening sentinel of an escaped raw placeholder (`0xFF` in live).
 pub const PLACEHOLDER_OPEN: char = '\u{E000}';
 
@@ -42,6 +44,160 @@ pub const PLACEHOLDER_CLOSE: char = '\u{E001}';
 pub struct RawEscape {
     pub start: usize,
     pub end: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RawSpanKind {
+    Angle,
+    DoubledAt { nests_angle: bool },
+}
+
+/// A raw construct as live's two ordered passes delimit it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RawSpan {
+    pub start: usize,
+    pub end: usize,
+    pub kind: RawSpanKind,
+}
+
+const CONTINUATION_MARKER: u8 = 0x1f;
+
+/// Private-use stand-in for a `<<` that typography already folded.
+pub const LEFT_GUILLEMET_SENTINEL_STR: &str = "\u{fdd0}";
+
+/// Private-use stand-in for a `>>` that typography already folded.
+pub const RIGHT_GUILLEMET_SENTINEL_STR: &str = "\u{fdd1}";
+
+fn angle_opener_len(rest: &[u8]) -> Option<usize> {
+    let rest = rest.strip_prefix(b"@")?;
+    if rest.starts_with(b"<") {
+        Some(2)
+    } else if rest.starts_with(LEFT_GUILLEMET_SENTINEL_STR.as_bytes()) {
+        Some(1 + LEFT_GUILLEMET_SENTINEL_STR.len())
+    } else {
+        None
+    }
+}
+
+fn angle_closer_len(rest: &[u8]) -> Option<usize> {
+    let bracket = if rest.starts_with(b">") {
+        1
+    } else if rest.starts_with(RIGHT_GUILLEMET_SENTINEL_STR.as_bytes()) {
+        RIGHT_GUILLEMET_SENTINEL_STR.len()
+    } else {
+        return None;
+    };
+    (rest.get(bracket) == Some(&b'@')).then_some(bracket + 1)
+}
+
+fn ends_raw_line(bytes: &[u8], index: usize) -> bool {
+    match bytes[index] {
+        b'\n' | b'\r' => true,
+        CONTINUATION_MARKER => bytes.get(index + 1) != Some(&b'\n'),
+        _ => false,
+    }
+}
+
+fn scan_angle_spans(source: &str, opaque: &[Range<usize>]) -> Vec<RawSpan> {
+    let bytes = source.as_bytes();
+    let mut spans = Vec::new();
+    let mut opaque = opaque.iter().peekable();
+    let mut open = None;
+    let mut index = 0;
+    while index < bytes.len() {
+        while opaque.next_if(|range| range.end <= index).is_some() {}
+        if let Some(range) = opaque.peek().filter(|range| range.start <= index) {
+            open = None;
+            index = range.end;
+            continue;
+        }
+        if let Some(start) = open {
+            if let Some(len) = angle_closer_len(&bytes[index..]) {
+                index += len;
+                spans.push(RawSpan {
+                    start,
+                    end: index,
+                    kind: RawSpanKind::Angle,
+                });
+                open = None;
+                continue;
+            }
+            if matches!(bytes[index], b'\n' | b'\r' | CONTINUATION_MARKER) {
+                open = None;
+            }
+        } else if let Some(len) = angle_opener_len(&bytes[index..]) {
+            open = Some(index);
+            index += len;
+            continue;
+        }
+        index += 1;
+    }
+    spans
+}
+
+/// Delimit every raw construct in `source` exactly as live does: the
+/// `@<...>@` pass claims its single-line pairs first, then the `@@...@@` pass
+/// runs over what is left, where a body may end with one line break when the
+/// closer starts the next line. `opaque` ranges belong to earlier passes.
+pub fn raw_spans(source: &str, opaque: &[Range<usize>]) -> Vec<RawSpan> {
+    let bytes = source.as_bytes();
+    let mut spans = scan_angle_spans(source, opaque);
+    let mut claimed: Vec<(Range<usize>, bool)> = spans
+        .iter()
+        .map(|span| (span.start..span.end, true))
+        .chain(opaque.iter().map(|range| (range.clone(), false)))
+        .collect();
+    claimed.sort_unstable_by_key(|(range, _)| range.start);
+    let mut claimed = claimed.into_iter().peekable();
+    let mut open: Option<(usize, bool)> = None;
+    let mut index = 0;
+    let mut after_at = false;
+    while index < bytes.len() {
+        while claimed.next_if(|(range, _)| range.end <= index).is_some() {}
+        if let Some((range, is_angle)) =
+            claimed.peek().filter(|(range, _)| range.start <= index)
+        {
+            open = open.filter(|_| *is_angle).map(|(start, _)| (start, true));
+            index = range.end;
+            after_at = false;
+            continue;
+        }
+        let next_claimed = claimed
+            .peek()
+            .map_or(bytes.len(), |(range, _)| range.start.min(bytes.len()));
+        let pair_at = |at: usize| at + 2 <= next_claimed && &bytes[at..at + 2] == b"@@";
+        if let Some((start, nests_angle)) = open {
+            let crosses_line = bytes[index] == b'\n' && pair_at(index + 1);
+            if crosses_line || pair_at(index) {
+                index += if crosses_line { 3 } else { 2 };
+                spans.push(RawSpan {
+                    start,
+                    end: index,
+                    kind: RawSpanKind::DoubledAt { nests_angle },
+                });
+                open = None;
+                after_at = true;
+                continue;
+            }
+            if ends_raw_line(bytes, index) {
+                open = None;
+            }
+        } else if !after_at && pair_at(index) {
+            open = Some((index, false));
+            index += 2;
+            continue;
+        }
+        after_at = bytes[index] == b'@';
+        index += 1;
+    }
+    spans.sort_unstable_by_key(|span| (span.start, std::cmp::Reverse(span.end)));
+    let mut covered = 0;
+    spans.retain(|span| {
+        let outermost = span.end > covered;
+        covered = covered.max(span.end);
+        outermost
+    });
+    spans
 }
 
 /// Scan `source` for the complete `@<...>@` raw constructs live escapes.

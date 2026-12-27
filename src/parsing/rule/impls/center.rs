@@ -782,9 +782,11 @@ fn try_consume_fn<'r, 't>(
             ));
             return ok!(false; Elements::Multiple(vec![shell, div_element]), div_errors);
         }
+        let nested_in_center_line = parser.in_wikidot_center_line();
+        parser.set_in_wikidot_center_line(true);
         let collected = match legacy_inline_div_close {
             Some(close_byte) => {
-                collect_legacy_center_paragraph_before(parser, close_byte)?
+                collect_legacy_center_paragraph_before(parser, close_byte)
             }
             None => collect_container(
                 parser,
@@ -793,9 +795,10 @@ fn try_consume_fn<'r, 't>(
                 &close,
                 &[],
                 None,
-            )?,
+            ),
         };
-        let (mut elements, errors, _) = collected.into();
+        parser.set_in_wikidot_center_line(nested_in_center_line);
+        let (mut elements, errors, _) = collected?.into();
         let Elements::Single(Element::Container(paragraph)) = &mut elements else {
             unreachable!("center rule always creates one container");
         };

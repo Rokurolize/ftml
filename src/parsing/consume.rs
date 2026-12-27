@@ -2411,6 +2411,7 @@ fn can_consume_as_text_token<'r, 't>(parser: &Parser<'r, 't>) -> bool {
         Token::Underscore => {
             if parser.settings().layout.legacy() {
                 !wikidot_underscore_after_consumed_block_space(parser)
+                    && !wikidot_underscore_after_center_marker(parser)
             } else {
                 !(parser.start_of_line()
                     && matches!(
@@ -4215,6 +4216,13 @@ pub(crate) fn wikidot_underscore_after_consumed_block_space(
         || head.eq_ignore_ascii_case("f<toc")
         || head.eq_ignore_ascii_case("f>toc")
         || head.eq_ignore_ascii_case("footnoteblock")
+}
+
+pub(crate) fn wikidot_underscore_after_center_marker(parser: &Parser<'_, '_>) -> bool {
+    let start = parser.current().span.start;
+    let prefix = &parser.full_text().inner()[..start];
+    let marker = prefix.trim_end_matches(' ');
+    parser.in_wikidot_center_line() && start - marker.len() >= 2 && marker.ends_with('=')
 }
 
 pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {

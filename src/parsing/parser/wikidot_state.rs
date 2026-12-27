@@ -62,7 +62,7 @@ const QUOTE_BOUNDARY_BREAK_LEADS_PARAGRAPH: u16 = 1 << 12;
 /// An explicit UL/OL soft-ended before any `[[li]]` head in its body
 /// (BRIEF-UE57b): the list rule returns `Elements::None` so the head
 /// line emits nothing at all (live's evaporation). Bit 13 belongs to
-/// CROSS_LIST_TERMINATED_BODY (PR #1242); 14 and 15 are free on main.
+/// CROSS_LIST_TERMINATED_BODY (PR #1242).
 const EVAPORATED_LIST: u16 = 1 << 14;
 
 const SIMPLE_TABLE_CROSS_CLOSERS_MASK: u16 = (1 << 10) - 1;
@@ -141,6 +141,7 @@ pub(super) struct WikidotState {
     literal_triple_link_depth: u8,
     simple_table_crossed_closers: u16,
     center_body_depth: u16,
+    center_line: bool,
     flags: u16,
     /// List-cross closers that ended an outer body early. A separate field
     /// because the high bits of `flags` are MODULE_EMPTY_BODY, HEADING_LINE,
@@ -175,6 +176,7 @@ impl Default for WikidotState {
             literal_triple_link_depth: 0,
             simple_table_crossed_closers: 0,
             center_body_depth: 0,
+            center_line: false,
             flags: 0,
             crossed_closes: 0,
             list_depth_at_footnote: LIST_DEPTH_AT_FOOTNOTE_NONE,
@@ -823,6 +825,14 @@ impl Parser<'_, '_> {
 
     pub(crate) fn set_in_wikidot_single_line_content(&mut self, value: bool) {
         set_flag(&mut self.wikidot.flags, SINGLE_LINE_CONTENT, value);
+    }
+
+    pub(crate) fn in_wikidot_center_line(&self) -> bool {
+        self.wikidot.center_line
+    }
+
+    pub(crate) fn set_in_wikidot_center_line(&mut self, value: bool) {
+        self.wikidot.center_line = value;
     }
 
     pub(crate) fn in_wikidot_heading_line(&self) -> bool {

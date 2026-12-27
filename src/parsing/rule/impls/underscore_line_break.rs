@@ -57,12 +57,17 @@ fn try_consume_fn<'r, 't>(
         {
             after_consumed_block_space = true;
         }
+        (Token::Underscore, Some(_))
+            if crate::parsing::consume::wikidot_underscore_after_center_marker(
+                parser,
+            ) => {}
         _ => return Err(parser.make_err(ParseErrorKind::RuleFailed)),
     }
 
-    let list_item_context = parser.settings().layout.legacy()
+    let single_line_context = parser.settings().layout.legacy()
         && (parser.in_wikidot_single_line_content()
-            || parser.in_wikidot_definition_list_line())
+            || parser.in_wikidot_definition_list_line()
+            || parser.in_wikidot_center_line())
         && !parser.in_wikidot_heading_line();
     let (current, next) = parser.next_two_tokens();
     let terminal = parser.settings().layout.legacy()
@@ -70,7 +75,7 @@ fn try_consume_fn<'r, 't>(
         && next == Some(Token::InputEnd);
     if terminal {
         parser.step()?;
-        if list_item_context {
+        if single_line_context {
             return ok!(Element::LineBreak);
         }
         return ok!(Element::LineBreaks(NonZeroU32::new(2).unwrap()));
@@ -83,7 +88,7 @@ fn try_consume_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    if list_item_context && paragraph_break {
+    if single_line_context && paragraph_break {
         parser.step()?;
         return ok!(Element::LineBreak);
     }
@@ -96,20 +101,26 @@ fn try_consume_fn<'r, 't>(
         return ok!(Element::LineBreaks(NonZeroU32::new(2).unwrap()));
     }
 
-    if list_item_context
+    if single_line_context
         && parser.native_blockquote_depth().is_none()
         && next == Some(Token::LineBreak)
-        && list_next_line_is_pre_break_rule(parser)
+        && pre_break_line_rule_at_next_line(parser)
     {
         parser.step()?;
         return ok!(Element::LineBreak);
     }
 
+    let break_only_quote_row = parser.native_blockquote_depth().is_some() && {
+        let source = parser.full_text().inner();
+        let row = &source[parser.source_line_start_at(start_pos)..start_pos];
+        row.bytes().all(|byte| matches!(byte, b'>' | b' ' | b'\t'))
+    };
+
     parser.step_n(2)?;
 
     let mut strip_outcome = QuotePrefixStrip::None;
     let quoted_list_continuation =
-        list_item_context && parser.current().token == Token::Quote;
+        single_line_context && parser.current().token == Token::Quote;
     if parser.settings().layout.legacy() && !quoted_list_continuation {
         strip_outcome = strip_same_depth_quote_prefix(parser)?;
         let stripped_quote = strip_outcome == QuotePrefixStrip::Stripped;
@@ -123,6 +134,9 @@ fn try_consume_fn<'r, 't>(
                     | QuotePrefixStrip::BeforeUnwrappedPreBreak
                     | QuotePrefixStrip::BeforeClearFloat
             );
+        if exited_quote && !paragraph_break && break_only_quote_row {
+            return ok!(Element::LineBreaks(NonZeroU32::new(2).unwrap()));
+        }
         let line_start = parser.source_line_start_at(parser.current().span.start);
         if !paragraph_break {
             parser.mark_wikidot_break_join_head(line_start);
@@ -143,20 +157,20 @@ fn try_consume_fn<'r, 't>(
 
     let next_is_bibliography = parser.settings().layout.legacy()
         && !paragraph_break
-        && !list_item_context
+        && !single_line_context
         && wikidot_next_is_bibliography_block(parser);
 
     let bof_or_empty_fnb_before_bib = next_is_bibliography
         && !after_consumed_block_space
         && !paragraph_break
-        && !list_item_context
+        && !single_line_context
         && (at_bof_ws_only
             || wikidot_preceded_only_by_empty_footnoteblock(parser, start_pos));
 
     let bof_before_pre_break = at_bof_ws_only
         && !after_consumed_block_space
         && !paragraph_break
-        && !list_item_context
+        && !single_line_context
         && (parser.current().token == Token::Quote
             || wikidot_current_is_valid_heading(parser)
             || wikidot_current_is_valid_hr(parser));
@@ -176,7 +190,7 @@ fn try_consume_fn<'r, 't>(
     } else if parser.settings().layout.legacy()
         && (strip_outcome == QuotePrefixStrip::BeforeClearFloat
             || after_consumed_block_space
-            || (!list_item_context && wikidot_next_is_aligned_image_block(parser)))
+            || (!single_line_context && wikidot_next_is_aligned_image_block(parser)))
     {
         ok!(Element::LineBreaks(NonZeroU32::new(1).unwrap()))
     } else {
@@ -376,22 +390,6 @@ fn quoted_pre_break_line_rule(parser: &Parser<'_, '_>) -> Option<QuotePrefixStri
     }
 }
 
-fn list_next_line_is_pre_break_rule(parser: &Parser<'_, '_>) -> bool {
-    let Some(token) = parser.look_ahead(1).map(|token| token.token) else {
-        return false;
-    };
-    match token {
-        Token::Quote | Token::Heading | Token::TripleDash => true,
-        Token::ClearFloatBoth | Token::ClearFloatLeft | Token::ClearFloatRight => {
-            matches!(
-                parser.look_ahead(2).map(|token| token.token),
-                Some(Token::LineBreak | Token::ParagraphBreak | Token::InputEnd)
-            )
-        }
-        _ => false,
-    }
-}
-
 #[inline(never)]
 fn wikidot_preceded_only_by_empty_footnoteblock(
     parser: &Parser<'_, '_>,
@@ -446,13 +444,39 @@ fn wikidot_current_is_valid_hr(parser: &Parser<'_, '_>) -> bool {
 }
 
 fn pre_break_line_rule_at_current(parser: &Parser<'_, '_>) -> bool {
-    match parser.current().token {
+    pre_break_line_rule_starts_with(parser.current().token, |offset| {
+        parser.look_ahead(offset).map(|token| token.token)
+    })
+}
+
+fn pre_break_line_rule_at_next_line(parser: &Parser<'_, '_>) -> bool {
+    parser.look_ahead(1).is_some_and(|first| {
+        pre_break_line_rule_starts_with(first.token, |offset| {
+            parser.look_ahead(offset + 2).map(|token| token.token)
+        })
+    })
+}
+
+fn pre_break_line_rule_starts_with(
+    first: Token,
+    following: impl Fn(usize) -> Option<Token>,
+) -> bool {
+    let ends_line = |offset| {
+        matches!(
+            following(offset),
+            Some(Token::LineBreak | Token::ParagraphBreak | Token::InputEnd)
+        )
+    };
+    match first {
         Token::Quote | Token::Heading | Token::TripleDash => true,
         Token::ClearFloatBoth | Token::ClearFloatLeft | Token::ClearFloatRight => {
-            matches!(
-                parser.look_ahead(0).map(|token| token.token),
-                Some(Token::LineBreak | Token::ParagraphBreak | Token::InputEnd)
-            )
+            ends_line(0)
+        }
+        Token::Equals => {
+            let run = (0..)
+                .take_while(|&offset| following(offset) == Some(Token::Equals))
+                .count();
+            run >= 3 && ends_line(run)
         }
         _ => false,
     }
@@ -1147,7 +1171,7 @@ mod targeted_underscore_break_tests {
             token(Token::Underscore, "_", 1..2),
         ]);
         let parser = Parser::new(&tokenization, &page_info, &settings);
-        assert!(!list_next_line_is_pre_break_rule(&parser));
+        assert!(!pre_break_line_rule_at_next_line(&parser));
 
         let source = "[[footnoteblock ]] _";
         let tokenization = crate::tokenize(source);

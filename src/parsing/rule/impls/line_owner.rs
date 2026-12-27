@@ -786,6 +786,9 @@ where
             &entry_parser,
             matches!(owner, LineOwner::Quote { .. }),
         )
+        && !(matches!(owner, LineOwner::List { .. })
+            && parser.wikidot_li_pairing_depth() == 0
+            && list_head_line_has_text(&entry_parser))
     {
         // BRIEF-UE57b: a quoted explicit list head whose first body
         // line is shallower than the required quote depth dissolves in
@@ -1239,6 +1242,16 @@ pub(crate) fn consumed_closer_line_marker(
         }
     }
     closer_head.and_then(|head_byte| list_item_line_marker(source, head_byte))
+}
+
+fn list_head_line_has_text(parser: &Parser<'_, '_>) -> bool {
+    let source = parser.full_text().inner();
+    let line = source[parser.current().span.start..]
+        .split('\n')
+        .next()
+        .unwrap_or_default();
+    line.split_once("]]")
+        .is_some_and(|(_, text)| !text.trim().is_empty() && !text.contains("[["))
 }
 
 fn lost_owner_list_body_is_unowned(
@@ -1867,6 +1880,9 @@ where
             });
         }
     }
+    let scored_head = entry.full_text().inner()[entry.current().span.start..]
+        .get(..5)
+        .is_some_and(|head| head.eq_ignore_ascii_case("[[ol_"));
     let flipped_numbered = matches!(
         elements.first(),
         Some(Element::List {
@@ -1892,7 +1908,7 @@ where
         };
         *ltype = ListType::Bullet;
         *wikidot_unclosed = true;
-        if popped_trailing_break {
+        if popped_trailing_break && !scored_head {
             let mut item_attributes = AttributeMap::new();
             item_attributes.insert("style", cow!("list-style: none"));
             items.push(ListItem::Elements {

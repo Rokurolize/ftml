@@ -1051,14 +1051,12 @@ where
             }
             if !ends_run
                 && ends_at_break
-                && absorb_scored_div_close_line_before_list(
-                    parser,
-                    &mut elements,
-                    errors,
-                )?
+                && absorb_scored_div_close_line(parser, &mut elements, errors)?
             {
+                trim_space_after_scored_div_close(&mut elements);
                 return Ok(ListItemStep::Item((depth, list_type, elements), false));
             }
+            trim_space_after_scored_div_close(&mut elements);
             return Ok(ListItemStep::Item((depth, list_type, elements), ends_run));
         }
         let flat_collapsible_open = matches!(
@@ -1538,7 +1536,23 @@ fn item_has_unclosed_span_open(elements: &[Element]) -> bool {
 }
 
 #[inline(never)]
-fn absorb_scored_div_close_line_before_list<'r, 't>(
+fn trim_space_after_scored_div_close(elements: &mut Vec<Element<'_>>) {
+    let Some(close) = elements.iter().position(|element| {
+        matches!(
+            element,
+            Element::Partial(PartialElement::WikidotBlockClose(
+                crate::tree::WikidotBlockCloseKind::Div { scored: true, .. }
+            ))
+        )
+    }) else {
+        return;
+    };
+    if matches!(elements.get(close + 1), Some(Element::Text(text)) if text == " ") {
+        elements.remove(close + 1);
+    }
+}
+
+fn absorb_scored_div_close_line<'r, 't>(
     parser: &mut Parser<'r, 't>,
     elements: &mut Vec<Element<'t>>,
     errors: &mut Vec<ParseError>,
@@ -1565,12 +1579,18 @@ where
             unreachable!();
         }
     }
-    if close.current().token != Token::LineBreak {
-        return Ok(false);
-    }
-    let mut after = close.clone();
-    if after.step().is_err() || !next_line_opens_list(&after) {
-        return Ok(false);
+    match close.current().token {
+        Token::LineBreak => {
+            let mut after = close.clone();
+            if after.step().is_err() || !next_line_opens_list(&after) {
+                return Ok(false);
+            }
+        }
+        Token::ParagraphBreak
+        | Token::InputEnd
+        | Token::LeftBlock
+        | Token::LeftBlockEnd => return Ok(false),
+        _ => {}
     }
     let close_conditions = [
         ParseCondition::current(Token::LineBreak),
@@ -1585,7 +1605,11 @@ where
     if escape.is_some()
         || !matches!(
             last.token,
-            Token::LineBreak | Token::BulletItem | Token::NumberedItem
+            Token::LineBreak
+                | Token::ParagraphBreak
+                | Token::InputEnd
+                | Token::BulletItem
+                | Token::NumberedItem
         )
         || !extra.iter().any(|el| {
             matches!(
@@ -4667,12 +4691,8 @@ mod tests {
         let mut elements = Vec::new();
         let mut errors = Vec::new();
         assert!(
-            !absorb_scored_div_close_line_before_list(
-                &mut parser,
-                &mut elements,
-                &mut errors
-            )
-            .unwrap()
+            !absorb_scored_div_close_line(&mut parser, &mut elements, &mut errors)
+                .unwrap()
         );
 
         let mut parser = leaked_parser_with_layout("[[/div]]", Layout::Wikidot);
@@ -4981,12 +5001,8 @@ mod tests {
         let mut elements = Vec::new();
         let mut errors = Vec::new();
         assert!(
-            !absorb_scored_div_close_line_before_list(
-                &mut parser,
-                &mut elements,
-                &mut errors
-            )
-            .unwrap()
+            !absorb_scored_div_close_line(&mut parser, &mut elements, &mut errors)
+                .unwrap()
         );
 
         let mut parser = leaked_parser_with_layout("[[/span]]\\\r\nx", Layout::Wikidot);
@@ -5040,11 +5056,8 @@ mod tests {
             }
             let mut elements = Vec::new();
             let mut errors = Vec::new();
-            let result = absorb_scored_div_close_line_before_list(
-                &mut parser,
-                &mut elements,
-                &mut errors,
-            );
+            let result =
+                absorb_scored_div_close_line(&mut parser, &mut elements, &mut errors);
             assert!(matches!(result, Ok(false)));
         }
     }
@@ -5289,11 +5302,8 @@ mod tests {
         }
         let mut elements = Vec::new();
         let mut errors = Vec::new();
-        let result = absorb_scored_div_close_line_before_list(
-            &mut parser,
-            &mut elements,
-            &mut errors,
-        );
+        let result =
+            absorb_scored_div_close_line(&mut parser, &mut elements, &mut errors);
         assert!(matches!(result, Ok(false)));
 
         let mut heading_parser =

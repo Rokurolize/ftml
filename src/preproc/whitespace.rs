@@ -1340,11 +1340,12 @@ fn wikidot_definition_term_comment(
     literal: &LiteralRegionIndex,
 ) -> Option<usize> {
     let open = text[..end].rfind("[!--")?;
-    if !text[open..end].ends_with("--]") || literal.contains(open) {
-        return None;
-    }
-    let body = &text[open + "[!--".len()..end - "--]".len()];
-    if body.contains('[') || body.contains('@') || body.contains("--]") {
+    let body = text[open + "[!--".len()..end].strip_suffix("--]")?;
+    if literal.contains(open)
+        || body.contains('[')
+        || body.contains('@')
+        || body.contains("--]")
+    {
         return None;
     }
     let before = &text[..open];

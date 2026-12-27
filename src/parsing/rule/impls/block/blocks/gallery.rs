@@ -874,6 +874,9 @@ fn resolved_gallery_closer<'r: 't, 't>(
         return None;
     }
     let closer_end = probe.current().span.start;
+    if closer_end > line_end {
+        return None;
+    }
     let lower = line.trim_start_matches([' ', '\t']).to_ascii_lowercase();
     if let Some(rest) = lower.strip_prefix("[[/gallery") {
         let inside = rest.trim_start_matches([' ', '\t']);
@@ -1206,6 +1209,14 @@ mod targeted_gallery_tests {
         assert!(
             resolved_gallery_closer(&parser, source, 12, "[[/gallery  ]]", 26).is_none()
         );
+
+        let source = "[[gallery]]\n[[/gallery\n]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 12 {
+            parser.step().expect("advance to gallery closer");
+        }
+        assert!(resolved_gallery_closer(&parser, source, 12, "[[/gallery", 22).is_none());
 
         let empty_source = "";
         let tokenization = crate::tokenize(empty_source);

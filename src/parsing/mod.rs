@@ -2006,11 +2006,57 @@ fn hoist_wikidot_native_item_loose_explicit_list(
         elements.splice(at..at, hoisted.into_iter().chain([trailing]));
         return;
     }
+    let scored = matches!(
+        wikidot_loose_list_opener(source, &body.loose),
+        Some((_, "ol_"))
+    );
+    if body.kept.is_empty()
+        && let Some(split) = wikidot_list_head_line_text_len(source, &body.loose)
+    {
+        let mut rest = body.loose[split..].to_vec();
+        while rest.first().is_some_and(|element| {
+            element.is_whitespace()
+                || matches!(element, Element::LineBreak | Element::LineBreaks(_))
+        }) {
+            rest.remove(0);
+        }
+        let hoisted = if rest.is_empty() {
+            Vec::new()
+        } else if let Some(hoisted) = wikidot_hoisted_loose_segments(source, rest) {
+            hoisted
+        } else {
+            wikidot_loose_decline_fallback(elements, &body);
+            return;
+        };
+        let trailing_items = if scored {
+            Vec::new()
+        } else {
+            vec![wikidot_loose_placeholder_item()]
+        };
+        if let Some(items) = wikidot_native_item_inner_items(elements) {
+            items.truncate(1);
+            if let Some(ListItem::Elements { elements: text, .. }) = items.first_mut() {
+                text.truncate(split);
+            }
+        }
+        elements.extend(hoisted);
+        elements.push(Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::default(),
+            items: trailing_items,
+            wikidot_explicit_block: false,
+            wikidot_unclosed: true,
+            wikidot_marker_head_spawn: false,
+        });
+        return;
+    }
     let Some(hoisted) = wikidot_hoisted_loose_segments(source, body.loose.clone()) else {
         wikidot_loose_decline_fallback(elements, &body);
         return;
     };
-    let rewritten = if body.kept.is_empty() {
+    let rewritten = if body.kept.is_empty() && scored {
+        wikidot_replace_last_list_items(elements, Vec::new())
+    } else if body.kept.is_empty() {
         wikidot_replace_last_list_with_loose_placeholder(elements)
     } else {
         let mut items = body.kept;
@@ -2020,6 +2066,37 @@ fn hoist_wikidot_native_item_loose_explicit_list(
     debug_assert!(rewritten);
     let at = elements.len() - 1;
     elements.splice(at..at, hoisted);
+}
+
+fn wikidot_loose_list_opener(
+    source: &str,
+    loose: &[Element<'_>],
+) -> Option<(usize, &'static str)> {
+    let offset =
+        rule::impls::block::blocks::element_source_offset(source, loose.first()?)?;
+    let (opener, inner) = wikidot_bracket_token_before(source.as_bytes(), offset)?;
+    let name = ["ol", "ol_"]
+        .into_iter()
+        .find(|name| name.eq_ignore_ascii_case(inner.trim_end()))?;
+    Some((opener, name))
+}
+
+fn wikidot_list_head_line_text_len(source: &str, loose: &[Element<'_>]) -> Option<usize> {
+    let offset_of =
+        |element| rule::impls::block::blocks::element_source_offset(source, element);
+    let (opener, _) = wikidot_loose_list_opener(source, loose)?;
+    let start = offset_of(loose.first()?)?;
+    if source[opener..start].contains('\n') {
+        return None;
+    }
+    let line_end = source[start..]
+        .find('\n')
+        .map_or(source.len(), |index| start + index);
+    let split = loose.iter().position(|element| {
+        matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            || offset_of(element).is_some_and(|offset| offset >= line_end)
+    });
+    Some(split.unwrap_or(loose.len()))
 }
 
 fn wikidot_loose_placeholder_item<'t>() -> ListItem<'t> {

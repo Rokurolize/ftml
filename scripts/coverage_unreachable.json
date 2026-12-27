@@ -3155,9 +3155,9 @@
       "Preceding all whitespace check guarantees trim_end_matches is never empty."
     ],
     [
-      1093,
+      1070,
       "parse_next_list_item",
-      "0a067184508a1410",
+      "2c817144dc5e11fe",
       "split_off(boundary + 1) leaves at least one element before pop()."
     ],
     [
@@ -3185,14 +3185,14 @@
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],
     [
-      1493,
-      "absorb_scored_div_close_line_before_list",
-      "954df5e81a2b4962",
+      1565,
+      "absorb_scored_div_close_line",
+      "3f6696e00021bf72",
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],
     [
       1507,
-      "absorb_scored_div_close_line_before_list",
+      "absorb_scored_div_close_line",
       "38eeed54f02a9f05",
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],

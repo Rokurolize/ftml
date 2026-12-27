@@ -1858,7 +1858,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_inline<'t>(
             bare_root: false,
             after_collapsible: false,
             after_table: false,
-            after_blockquote: false,
+            after_closed_block: false,
         },
     );
     eject_segment_trailing_space(elements);
@@ -1904,7 +1904,7 @@ pub(crate) fn lower_wikidot_bibliography_scopes<'t>(bibliography: &mut Bibliogra
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
-                after_blockquote: false,
+                after_closed_block: false,
             },
         );
         eject_segment_trailing_space(elements);
@@ -3891,7 +3891,10 @@ fn lower_root_paragraph_element<'t>(
                 Some(Element::Collapsible { .. })
             ),
             after_table: matches!(state.output.last(), Some(Element::Table(_))),
-            after_blockquote: matches!(state.output.last(), Some(Element::Container(c)) if c.ctype() == ContainerType::Blockquote),
+            after_closed_block: state
+                .output
+                .last()
+                .is_some_and(wikidot_scored_anchor_ends_at_block),
         },
     );
     active.pend_all();
@@ -4340,7 +4343,10 @@ fn lower_root_block_element<'t>(
                 Some(Element::Collapsible { .. })
             ),
             after_table: matches!(state.output.last(), Some(Element::Table(_))),
-            after_blockquote: matches!(state.output.last(), Some(Element::Container(c)) if c.ctype() == ContainerType::Blockquote),
+            after_closed_block: state
+                .output
+                .last()
+                .is_some_and(wikidot_scored_anchor_ends_at_block),
         },
     );
     active.heading.next_is_reopen_collapsible = previous_next_reopen;
@@ -5587,7 +5593,9 @@ fn flush_root_pending<'t>(
             bare_root: !table_foster_precedes,
             after_collapsible: matches!(output.last(), Some(Element::Collapsible { .. })),
             after_table: matches!(output.last(), Some(Element::Table(_))),
-            after_blockquote: matches!(output.last(), Some(Element::Container(c)) if c.ctype() == ContainerType::Blockquote),
+            after_closed_block: output
+                .last()
+                .is_some_and(wikidot_scored_anchor_ends_at_block),
         },
     );
     active.pending_loose_lead = previous_pending_loose_lead;
@@ -6266,7 +6274,7 @@ struct LowerSeqFlags {
     bare_root: bool,
     after_collapsible: bool,
     after_table: bool,
-    after_blockquote: bool,
+    after_closed_block: bool,
 }
 
 fn paragraph_ends_with_unmatched_close(elements: &[Element<'_>]) -> Option<ScopeKind> {
@@ -7146,7 +7154,7 @@ fn lower_inline_anchor_close<'t, I>(
     trim_next_break: &mut bool,
     after_collapsible: bool,
     after_table: bool,
-    after_blockquote: bool,
+    after_closed_block: bool,
     close_source: Cow<'t, str>,
 ) where
     I: Iterator<Item = Element<'t>>,
@@ -7258,13 +7266,13 @@ fn lower_inline_anchor_close<'t, I>(
                     || matches!(state.output.last(), Some(Element::Collapsible { .. })));
             let crossed_table_scored_empty_close =
                 scored && active.scope_is_pending(position) && after_table;
-            let crossed_blockquote_scored_empty_close = scored
+            let crossed_block_scored_empty_close = scored
                 && active.scope_is_pending(position)
                 && active.scope_has_content(position)
-                && after_blockquote;
+                && after_closed_block;
             if !crossed_collapsible_empty_close
                 && !crossed_table_scored_empty_close
-                && !crossed_blockquote_scored_empty_close
+                && !crossed_block_scored_empty_close
                 && (!active.scope_has_content(position)
                     || !active.scope_materialized(position))
             {
@@ -7719,7 +7727,7 @@ fn lower_block_or_container_in_sequence<'t, I>(
                         bare_root: false,
                         after_collapsible: false,
                         after_table: false,
-                        after_blockquote: false,
+                        after_closed_block: false,
                     },
                 );
                 active.in_blockquote_children = prev_bq;
@@ -8187,7 +8195,7 @@ fn lower_sequence<'t>(
         bare_root,
         after_collapsible,
         after_table,
-        after_blockquote,
+        after_closed_block,
     } = flags;
     split_code_children_of_format_containers(elements);
     strip_space_after_leading_vanished_units(elements);
@@ -8404,7 +8412,7 @@ fn lower_sequence<'t>(
                 trim_next_break,
                 after_collapsible,
                 after_table,
-                after_blockquote,
+                after_closed_block,
                 close_source,
             );
             continue;
@@ -8778,7 +8786,7 @@ fn lower_bibliography_block<'t>(
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
-                after_blockquote: false,
+                after_closed_block: false,
             },
         );
         eject_segment_trailing_space(elements);
@@ -10224,6 +10232,16 @@ fn is_wikidot_clear_float_div(element: &Element<'_>) -> bool {
 }
 
 /// Whether this element is a Wikidot heading container.
+fn wikidot_scored_anchor_ends_at_block(element: &Element<'_>) -> bool {
+    matches!(element, Element::HorizontalRule)
+        || is_wikidot_heading(element)
+        || matches!(
+            element,
+            Element::Container(container)
+                if container.ctype() == ContainerType::Blockquote
+        )
+}
+
 fn is_wikidot_heading(element: &Element<'_>) -> bool {
     matches!(
         element,
@@ -11173,7 +11191,7 @@ fn lower_cell_like_inner<'t>(
             bare_root: false,
             after_collapsible: false,
             after_table: false,
-            after_blockquote: false,
+            after_closed_block: false,
         },
     );
     if preserve_foster_residual_newline {
@@ -11262,7 +11280,7 @@ fn lower_wikidot_heading_barrier<'t>(
             bare_root: false,
             after_collapsible: false,
             after_table: false,
-            after_blockquote: false,
+            after_closed_block: false,
         },
     );
     let next_is_reopen_collapsible = active.heading.next_is_reopen_collapsible;
@@ -11299,7 +11317,7 @@ fn lower_wikidot_heading_barrier<'t>(
             bare_root: false,
             after_collapsible: false,
             after_table: false,
-            after_blockquote: false,
+            after_closed_block: false,
         },
     );
     active.wrap_suppression = outer_wrap_suppression;
@@ -11542,7 +11560,7 @@ fn lower_children<'t>(
                     bare_root: false,
                     after_collapsible: false,
                     after_table: false,
-                    after_blockquote: false,
+                    after_closed_block: false,
                 },
             );
             active.wrap_suppression = outer_wrap_suppression;
@@ -11590,7 +11608,7 @@ fn lower_children<'t>(
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
-                after_blockquote: false,
+                after_closed_block: false,
             },
         );
         if segment {
@@ -11836,7 +11854,7 @@ fn lower_children<'t>(
                     bare_root: false,
                     after_collapsible: false,
                     after_table: false,
-                    after_blockquote: false,
+                    after_closed_block: false,
                 },
             );
             saw_empty_inline_owner = effects.saw_empty_inline_owner;
@@ -13156,6 +13174,12 @@ impl<'t> WikidotFrameAssembly<'t> {
                 let mut keep_break = keep_trailing_break;
                 if scored {
                     keep_break |= self.unwrap_paragraph_before_close(trailing_raw);
+                    if self.stack.is_empty()
+                        && !keep_break
+                        && matches!(self.top().last(), Some(Element::LineBreak))
+                    {
+                        self.top().pop();
+                    }
                     if pipe_suffix_spaced
                         && self.stack.is_empty()
                         && matches!(
@@ -16967,7 +16991,7 @@ mod targeted_inline_scope_helper_tests {
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
-                after_blockquote: false,
+                after_closed_block: false,
             },
         );
 
@@ -16988,7 +17012,7 @@ mod targeted_inline_scope_helper_tests {
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
-                after_blockquote: false,
+                after_closed_block: false,
             },
         );
 
@@ -17012,7 +17036,7 @@ mod targeted_inline_scope_helper_tests {
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
-                after_blockquote: false,
+                after_closed_block: false,
             },
         );
         assert!(active.has_active_scope());
@@ -17043,7 +17067,7 @@ mod targeted_inline_scope_helper_tests {
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
-                after_blockquote: false,
+                after_closed_block: false,
             },
         );
         let _ = effects;
@@ -17086,7 +17110,7 @@ mod targeted_inline_scope_helper_tests {
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
-                after_blockquote: false,
+                after_closed_block: false,
             },
         );
     }
@@ -17135,7 +17159,7 @@ mod targeted_inline_scope_helper_tests {
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
-                after_blockquote: false,
+                after_closed_block: false,
             },
         );
 
@@ -17166,7 +17190,7 @@ mod targeted_inline_scope_helper_tests {
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
-                after_blockquote: false,
+                after_closed_block: false,
             },
         );
     }
@@ -17853,7 +17877,7 @@ mod targeted_inline_scope_residual_tests {
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
-                after_blockquote: false,
+                after_closed_block: false,
             },
         );
 
@@ -17886,7 +17910,7 @@ mod targeted_inline_scope_residual_tests {
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
-                after_blockquote: false,
+                after_closed_block: false,
             },
         );
     }
@@ -17900,7 +17924,7 @@ mod targeted_inline_scope_residual_tests {
             bare_root: false,
             after_collapsible: false,
             after_table: false,
-            after_blockquote: false,
+            after_closed_block: false,
         };
 
         let mut elements = vec![span_container(AttributeMap::new(), vec![text("x")])];
@@ -18384,7 +18408,7 @@ mod targeted_inline_scope_residual_tests {
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
-                after_blockquote: false,
+                after_closed_block: false,
             },
         );
     }
@@ -18792,7 +18816,7 @@ mod coverage_batch5_inline_scope_tests {
                 bare_root: false,
                 after_collapsible: false,
                 after_table: false,
-                after_blockquote: false,
+                after_closed_block: false,
             },
         );
         assert!(active.has_anchor_scope());

@@ -20,7 +20,9 @@
 
 use super::BLOCK_FOOTNOTE;
 use super::prelude::*;
-use crate::parsing::rule::impls::block::BlockBodyStart;
+use crate::parsing::rule::impls::block::{
+    BlockBodyStart, rule::wikidot_only_comments_precede,
+};
 use crate::tree::{ClearFloat, FloatAlignment};
 
 pub const BLOCK_TABLE_OF_CONTENTS: BlockRule = BlockRule {
@@ -38,7 +40,7 @@ fn wikidot_toc_opener_line_start(source: &str, opener_start: usize) -> bool {
         .rfind('\n')
         .map_or(0, |index| index + 1);
     let prefix = &source[line_start..opener_start];
-    if prefix.is_empty()
+    if wikidot_only_comments_precede(prefix)
         || (prefix.starts_with('>')
             && prefix
                 .bytes()

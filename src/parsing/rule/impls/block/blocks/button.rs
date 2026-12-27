@@ -17,7 +17,7 @@ use crate::parsing::rule::impls::block::parser::{
     parse_wikidot_attributes, try_consume_wikidot_earlier_construct,
 };
 use crate::tree::{
-    AttributeMap, StandaloneButton, StandaloneButtonAction, TagAlteration,
+    Alignment, AttributeMap, StandaloneButton, StandaloneButtonAction, TagAlteration,
     WIKIDOT_BUTTON_ERROR_MARKER, is_safe_standalone_button_style,
 };
 use std::borrow::Cow;
@@ -874,7 +874,11 @@ pub(crate) fn lower_wikidot_button_error_blocks<'t>(elements: &mut Vec<Element<'
             let children = Vec::from(container);
             let mut split = split_inline_elements(children, false);
             trim_trailing_ascii_spaces(&mut split.head);
-            if !split.head.is_empty() {
+            let is_center_line = attributes
+                .get()
+                .get("style")
+                .is_some_and(|style| style == Alignment::Center.wd_html_style());
+            if !split.head.is_empty() || is_center_line {
                 output.push(Element::Container(Container::new(
                     ContainerType::Paragraph,
                     split.head,

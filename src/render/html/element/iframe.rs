@@ -26,7 +26,7 @@ use std::borrow::Cow;
 pub fn render_iframe(ctx: &mut HtmlContext, url: &str, attributes: &AttributeMap) {
     debug!("Rendering iframe block (url '{url}')");
     if ctx.layout().legacy() {
-        render_legacy_iframe(ctx, url, attributes, false);
+        render_legacy_iframe(ctx, url, attributes, false, &[]);
     } else {
         let src = normalize_href(url, None);
         ctx.html().iframe().attr(attr!(
@@ -42,6 +42,7 @@ pub(super) fn render_legacy_iframe(
     url: &str,
     attributes: &AttributeMap,
     omit_close: bool,
+    tail: &[Element],
 ) {
     let src = crate::url::percent_encode_non_ascii(url);
     let src = if src.contains('\\') {
@@ -70,6 +71,31 @@ pub(super) fn render_legacy_iframe(
     iframe.attr_iframe_single_quoted("style", &[get("style")]);
     if omit_close {
         iframe.omit_close();
+    } else if !tail.is_empty() {
+        iframe.contents(tail);
+    }
+}
+
+pub(super) fn render_wikidot_heading_contents(
+    ctx: &mut HtmlContext,
+    elements: &[Element],
+) {
+    let first_iframe = elements
+        .iter()
+        .position(|element| matches!(element, Element::Iframe { .. }));
+    if let Some(index) = first_iframe
+        && let Element::Iframe { url, attributes } = &elements[index]
+    {
+        let prefix_start = ctx.buffer().len();
+        render_elements(ctx, &elements[..index]);
+        let tail = &elements[index + 1..];
+        if ctx.buffer()[prefix_start..].contains("<span") {
+            render_elements(ctx, &elements[index..]);
+        } else {
+            render_legacy_iframe(ctx, url, attributes, false, tail);
+        }
+    } else {
+        render_elements(ctx, elements);
     }
 }
 

@@ -3731,6 +3731,7 @@ fn try_consume_inner_with<'r, 't>(
     let mut paragraph_break = false;
     let mut pending_inline_closers = 0u16;
     let mut pending_inline_scopes = PendingInlineScopes::default();
+    let mut script_searched_until = 0usize;
     parser.clear_wikidot_table_cut_boundary();
 
     loop {
@@ -3833,6 +3834,20 @@ fn try_consume_inner_with<'r, 't>(
                     early_closed_anchors += anchors;
                     parser.step()?;
                     pending_inline_closers &= !current_closer;
+                    continue;
+                }
+
+                if parser.settings().layout.legacy()
+                    && let Some(script) =
+                        super::table_script::try_consume_cell_crossing_script(
+                            parser,
+                            &mut script_searched_until,
+                        )?
+                {
+                    elements.push(script.element);
+                    errors.extend(script.errors);
+                    pending_inline_closers |=
+                        Parser::wikidot_simple_table_closer_bit(script.closer);
                     continue;
                 }
 

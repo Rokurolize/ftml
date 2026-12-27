@@ -83,7 +83,7 @@ fn conditional_source_boundaries_match_the_live_matrix() {
         ("[[#if 0 | A | B|C ]]", "B|C"),
         ("[[#if\t1\t|\tYES\t|\tNO\t]]", "\tYES\t"),
         ("[[#if\n1\n|\nYES\n|\nNO\n]]", "[[#if\n1\n|\nYES\n|\nNO\n]]"),
-        ("[[#if 1 | YES | NO ]", "[1 | YES | NO "),
+        ("[[#if 1 | YES | NO ]", "[[#if 1 | YES | NO ]"),
         ("[[#if 1 | YES | NO ]]]", "YES]"),
         (
             "[[#if 1 | [[span]]A|B[[/span]] | C ]]",

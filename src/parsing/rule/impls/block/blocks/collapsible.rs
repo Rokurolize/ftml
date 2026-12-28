@@ -21,8 +21,7 @@
 use super::prelude::*;
 use super::{
     consume_wikidot_flat_head_break, drop_wikidot_trailing_vanish_breaks,
-    merge_adjacent_native_lists, restore_crossed_li_terminated_body_break,
-    trim_wikidot_trailing_explicit_list_break,
+    restore_crossed_li_terminated_body_break, trim_wikidot_trailing_explicit_list_break,
     unwrap_wikidot_paragraph_after_explicit_list, wikidot_block_pair_for_block_head_byte,
     wikidot_flat_pair_for_head,
 };
@@ -814,7 +813,10 @@ fn parse_fn<'r, 't>(
         elements.append(container.elements_mut());
     }
     if parser.settings().layout.legacy() && in_quote_rows {
-        merge_adjacent_native_lists(&mut elements);
+        crate::parsing::rule::impls::merge_quoted_body_lists(
+            &mut elements,
+            &parser.full_text().inner()[opener_start..parser.current().span.start],
+        );
     }
     if wikidot_trailing_space_break && !elements.is_empty() {
         // L85: live keeps the trailing-space break inside the opening

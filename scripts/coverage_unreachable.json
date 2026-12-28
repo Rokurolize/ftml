@@ -2783,9 +2783,9 @@
       "The row slice matches a list followed by a break before removing the first item."
     ],
     [
-      4540,
-      "repair_quoted_tabview_native_lists",
-      "5e59db86867ca848",
+      4649,
+      "merge_quoted_list_lines",
+      "34ad0fa4cd9dd804",
       "is_single_item_native_list requires a list before ownership is taken."
     ],
     [

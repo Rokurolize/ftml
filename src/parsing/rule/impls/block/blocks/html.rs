@@ -214,7 +214,11 @@ fn parse_fn<'r, 't>(
     let inline_boundary = legacy_own_line
         && !html.is_empty()
         && (wikidot_html_contains_non_iftags_closer(&html)
-            || wikidot_preceding_line_opens_inline_scope(source, opener_start)
+            || wikidot_preceding_line_opens_inline_scope(
+                source,
+                opener_start,
+                parser.current().span.start,
+            )
             || parser.wikidot_break_join_head(opener_start)
             || after_continued_line);
     if inline_boundary {
@@ -357,7 +361,11 @@ fn wikidot_html_contains_non_iftags_closer(html: &str) -> bool {
     false
 }
 
-fn wikidot_preceding_line_opens_inline_scope(source: &str, opener_start: usize) -> bool {
+fn wikidot_preceding_line_opens_inline_scope(
+    source: &str,
+    opener_start: usize,
+    block_end: usize,
+) -> bool {
     let prefix = &source[..opener_start];
     let chunk_start = prefix.rfind("\n\n").map_or(0, |index| index + 2);
     let lower = prefix[chunk_start..].to_ascii_lowercase();
@@ -415,12 +423,18 @@ fn wikidot_preceding_line_opens_inline_scope(source: &str, opener_start: usize) 
         }
     }
 
-    bold || italics
-        || underline
-        || (strikethrough && source[opener_start..].contains("--"))
-        || superscript
-        || subscript
-        || anchor
+    let after = source[block_end..].to_ascii_lowercase();
+    [
+        (bold, "**"),
+        (italics, "//"),
+        (underline, "__"),
+        (strikethrough, "--"),
+        (superscript, "^^"),
+        (subscript, ",,"),
+        (anchor, "[[/a]]"),
+    ]
+    .into_iter()
+    .any(|(open, closer)| open && after.contains(closer))
 }
 
 fn strip_wikidot_html_attribute_comments<'t>(value: &'t str) -> Cow<'t, str> {
@@ -482,11 +496,17 @@ mod tests {
             ("🐝 **bold\n", true),
             ("é //italic\n", true),
             ("🐝 **bold**\n", false),
+            ("x __underline\n", false),
         ] {
-            let source = format!("{prefix}[[html]]");
-            let opener_start = source.len() - "[[html]]".len();
+            let source = format!("{prefix}[[html]]__[[/html]]** //");
+            let opener_start = prefix.len();
+            let block_end = source.len() - "** //".len();
             assert_eq!(
-                wikidot_preceding_line_opens_inline_scope(&source, opener_start),
+                wikidot_preceding_line_opens_inline_scope(
+                    &source,
+                    opener_start,
+                    block_end,
+                ),
                 expected,
                 "{source:?}",
             );

@@ -654,10 +654,11 @@ fn has_complete_code_or_html_block(
         raw_ranges.iter().any(|range| range.contains(&offset))
             || form_ranges.iter().any(|range| range.contains(&offset))
     };
-    if candidates
-        .range(start..end)
-        .any(|(open, candidate)| candidate.owner_end <= end && !in_raw_or_form(*open))
-    {
+    if candidates.range(start..end).any(|(open, candidate)| {
+        candidate.owner_end <= end
+            && (*open == 0 || source.as_bytes()[*open - 1] == b'\n')
+            && !in_raw_or_form(*open)
+    }) {
         return true;
     }
 

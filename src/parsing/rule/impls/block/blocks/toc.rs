@@ -105,6 +105,15 @@ fn wikidot_toc_close_belongs_to_earlier_construct(
     {
         return true;
     }
+    let user = inner.strip_prefix('*').unwrap_or(inner);
+    if user
+        .get(..5)
+        .is_some_and(|name| name.eq_ignore_ascii_case("user "))
+        && !user[5..].is_empty()
+        && !user.contains(']')
+    {
+        return true;
+    }
     if inner == "footnote" && source[close_pos + 2..].contains("[[/footnote]]") {
         return true;
     }

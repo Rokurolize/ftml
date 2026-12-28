@@ -4467,6 +4467,54 @@ fn strip_quote_prefix_with_indent(
     Some((indent, &after_quotes[ws_len..]))
 }
 
+fn push_quoted_list_line(
+    lines: &mut Vec<QuotedTabListLine>,
+    indent: usize,
+    rest: &str,
+    continues_prev: bool,
+) -> bool {
+    let ltype = if rest.starts_with("* ") || rest.starts_with("*\t") {
+        ListType::Bullet
+    } else if rest.starts_with("# ") || rest.starts_with("#\t") {
+        ListType::Numbered
+    } else {
+        return false;
+    };
+    lines.push(QuotedTabListLine {
+        ltype,
+        indent,
+        continues_prev,
+    });
+    true
+}
+
+/// Each quoted source line of a block body parses into its own one-item list
+/// without its indent. Restores the nesting from the body source, and joins
+/// the lists flat when the source lines do not match the parsed lists.
+pub(crate) fn merge_quoted_body_lists(elements: &mut Vec<Element<'_>>, body: &str) {
+    if !merge_indented_quoted_body_lists(elements, body) {
+        super::block::blocks::merge_adjacent_native_lists(elements);
+    }
+}
+
+fn merge_indented_quoted_body_lists(elements: &mut Vec<Element<'_>>, body: &str) -> bool {
+    let mut rows = body.lines().skip(1).peekable();
+    let Some(first) = rows.peek() else {
+        return false;
+    };
+    let physical_depth = first.bytes().take_while(|byte| *byte == b'>').count();
+    let mut lines = Vec::new();
+    let mut prev_was_list = false;
+    for row in rows {
+        let Some((indent, rest)) = strip_quote_prefix_with_indent(row, physical_depth)
+        else {
+            return false;
+        };
+        prev_was_list = push_quoted_list_line(&mut lines, indent, rest, prev_was_list);
+    }
+    merge_quoted_list_lines(elements, &lines)
+}
+
 fn scan_quoted_tabview_list_lines(
     source: &str,
     physical_depth: usize,
@@ -4508,23 +4556,8 @@ fn scan_quoted_tabview_list_lines(
         if !in_tab {
             continue;
         }
-        let ltype = if rest.starts_with("* ") || rest.starts_with("*\t") {
-            Some(ListType::Bullet)
-        } else if rest.starts_with("# ") || rest.starts_with("#\t") {
-            Some(ListType::Numbered)
-        } else {
-            None
-        };
-        if let Some(ltype) = ltype {
-            current_tab.push(QuotedTabListLine {
-                ltype,
-                indent,
-                continues_prev: prev_was_list,
-            });
-            prev_was_list = true;
-        } else {
-            prev_was_list = false;
-        }
+        prev_was_list =
+            push_quoted_list_line(&mut current_tab, indent, rest, prev_was_list);
     }
     if in_tab {
         return None;
@@ -4565,85 +4598,91 @@ fn repair_quoted_tabview_native_lists<'t>(
         return;
     }
     for (tab, meta) in tabs.iter_mut().zip(tabs_meta) {
-        if meta.len() < 2 || !meta.iter().any(|line| line.continues_prev) {
-            continue;
-        }
-        let list_count = tab
-            .elements
-            .iter()
-            .filter(|element| is_single_item_native_list(element))
-            .count();
-        if list_count != meta.len() {
-            continue;
-        }
-        let types_match = tab
-            .elements
-            .iter()
-            .filter_map(|element| match element {
-                Element::List { ltype, .. } if is_single_item_native_list(element) => {
-                    Some(*ltype)
-                }
-                _ => None,
-            })
-            .zip(meta.iter())
-            .all(|(ltype, info)| ltype == info.ltype);
-        if !types_match {
-            continue;
-        }
-        let mut merged: Vec<Element<'t>> = Vec::with_capacity(tab.elements.len());
-        let mut meta_idx = 0usize;
-        let mut active_base_indent: Option<usize> = None;
-        let mut active_root_type: Option<ListType> = None;
-        for element in std::mem::take(&mut tab.elements) {
-            if is_single_item_native_list(&element) {
-                let info = meta[meta_idx];
-                meta_idx += 1;
-                let Element::List {
-                    ltype,
-                    mut items,
-                    attributes,
-                    wikidot_explicit_block,
-                    wikidot_marker_head_spawn,
-                    wikidot_unclosed,
-                } = element
-                else {
-                    unreachable!()
-                };
-                if info.continues_prev
-                    && let Some(base_indent) = active_base_indent
-                    && merged
-                        .last()
-                        .is_some_and(|prev| matches!(prev, Element::List { .. }))
-                {
-                    let depth = info.indent.saturating_sub(base_indent);
-                    if (depth > 0 || active_root_type == Some(ltype))
-                        && let Some(prev_list @ Element::List { .. }) = merged.last_mut()
-                        && let Some(ListItem::Elements { elements, .. }) = items.pop()
-                    {
-                        let inserted =
-                            insert_native_list_item(prev_list, depth, ltype, elements);
-                        debug_assert!(inserted);
-                        continue;
-                    }
-                }
-                active_base_indent = Some(info.indent);
-                active_root_type = Some(ltype);
-                merged.push(Element::List {
-                    ltype,
-                    items,
-                    attributes,
-                    wikidot_explicit_block,
-                    wikidot_marker_head_spawn,
-                    wikidot_unclosed,
-                });
-            } else {
-                active_base_indent = None;
-                active_root_type = None;
-                merged.push(element);
-            }
-        }
-        tab.elements = merged;
+        merge_quoted_list_lines(&mut tab.elements, &meta);
     }
+}
+
+fn merge_quoted_list_lines<'t>(
+    elements: &mut Vec<Element<'t>>,
+    meta: &[QuotedTabListLine],
+) -> bool {
+    if meta.len() < 2 || !meta.iter().any(|line| line.continues_prev) {
+        return false;
+    }
+    let list_count = elements
+        .iter()
+        .filter(|element| is_single_item_native_list(element))
+        .count();
+    if list_count != meta.len() {
+        return false;
+    }
+    let types_match = elements
+        .iter()
+        .filter_map(|element| match element {
+            Element::List { ltype, .. } if is_single_item_native_list(element) => {
+                Some(*ltype)
+            }
+            _ => None,
+        })
+        .zip(meta.iter())
+        .all(|(ltype, info)| ltype == info.ltype);
+    if !types_match {
+        return false;
+    }
+    let mut merged: Vec<Element<'t>> = Vec::with_capacity(elements.len());
+    let mut meta_idx = 0usize;
+    let mut active_base_indent: Option<usize> = None;
+    let mut active_root_type: Option<ListType> = None;
+    for element in std::mem::take(elements) {
+        if is_single_item_native_list(&element) {
+            let info = meta[meta_idx];
+            meta_idx += 1;
+            let Element::List {
+                ltype,
+                mut items,
+                attributes,
+                wikidot_explicit_block,
+                wikidot_marker_head_spawn,
+                wikidot_unclosed,
+            } = element
+            else {
+                unreachable!()
+            };
+            if info.continues_prev
+                && let Some(base_indent) = active_base_indent
+                && merged
+                    .last()
+                    .is_some_and(|prev| matches!(prev, Element::List { .. }))
+            {
+                let depth = info.indent.saturating_sub(base_indent);
+                if (depth > 0 || active_root_type == Some(ltype))
+                    && let Some(prev_list @ Element::List { .. }) = merged.last_mut()
+                    && let Some(ListItem::Elements { elements, .. }) = items.pop()
+                {
+                    let inserted =
+                        insert_native_list_item(prev_list, depth, ltype, elements);
+                    debug_assert!(inserted);
+                    continue;
+                }
+            }
+            active_base_indent = Some(info.indent);
+            active_root_type = Some(ltype);
+            merged.push(Element::List {
+                ltype,
+                items,
+                attributes,
+                wikidot_explicit_block,
+                wikidot_marker_head_spawn,
+                wikidot_unclosed,
+            });
+        } else {
+            active_base_indent = None;
+            active_root_type = None;
+            merged.push(element);
+        }
+    }
+    *elements = merged;
+    true
 }
 
 fn insert_native_list_item<'t>(

@@ -221,7 +221,7 @@ fn is_wikidot_numeric_timestamp(value: &str) -> bool {
     !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn strip_wikidot_comments(text: &str) -> Cow<'_, str> {
+pub(crate) fn strip_wikidot_comments(text: &str) -> Cow<'_, str> {
     if !text.contains("[!--") {
         return Cow::Borrowed(text);
     }

@@ -582,7 +582,7 @@ impl<'t> ActiveScopes<'t> {
             && let Some(open) = self.close_pairs.get(&close_ordinal)
             && !self.open_instances.contains_key(open)
         {
-            return None;
+            return self.active_tail;
         }
         let orphaned = self.close_pairs.get(&close_ordinal).is_some_and(|open| {
             self.open_instances

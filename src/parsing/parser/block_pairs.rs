@@ -821,7 +821,6 @@ struct ScanIndex<'a, 't> {
     iftags_closers: Vec<usize>,
     tab_closers: Vec<usize>,
     footnote_zones: Vec<(usize, usize)>,
-    crossed_html_host_closers: BTreeSet<usize>,
     bib_ranges: Vec<(usize, usize)>,
     comment_literal_regions: &'a LiteralRegionIndex,
 }
@@ -1018,7 +1017,6 @@ impl<'a, 't> Scanner<'a, 't> {
                 iftags_closers,
                 tab_closers,
                 footnote_zones: Vec::new(),
-                crossed_html_host_closers: BTreeSet::new(),
                 bib_ranges: Vec::new(),
                 comment_literal_regions,
             },
@@ -1027,8 +1025,6 @@ impl<'a, 't> Scanner<'a, 't> {
             output: ScanOutput::default(),
         };
         scanner.index.footnote_zones = scanner.compute_footnote_zones();
-        scanner.index.crossed_html_host_closers =
-            scanner.compute_crossed_html_host_closers();
         scanner.output.iftags_elisions = scanner.compute_iftags_elisions();
         let mut math_zones = scanner.compute_math_zones();
         if !math_zones.is_empty() {
@@ -1318,30 +1314,6 @@ impl<'a, 't> Scanner<'a, 't> {
             .footnote_zones
             .partition_point(|(start, _)| *start < byte);
         index > 0 && byte < self.index.footnote_zones[index - 1].1
-    }
-
-    fn compute_crossed_html_host_closers(&self) -> BTreeSet<usize> {
-        let mut closers = BTreeSet::new();
-        let lower = self.source.to_ascii_lowercase();
-        for index in 0..self.tokens.len() {
-            if self.tokens[index].token != Token::LeftBlock {
-                continue;
-            }
-            let Some(head) = self.read_head(index, false) else {
-                continue;
-            };
-            if self.classify(&head) != Some(BlockKind::Html)
-                || !crate::parsing::wikidot_block_shapes::wikidot_crossed_html_pair_lower(
-                    &lower,
-                    self.tokens[index].span.start,
-                )
-            {
-                continue;
-            }
-            let end = self.tokens[head.head_end - 1].span.end;
-            closers.insert(end);
-        }
-        closers
     }
 
     /// Whether the parser collects this line as single-line content (a native
@@ -4354,11 +4326,6 @@ impl<'a, 't> Scanner<'a, 't> {
             | WikidotBlockKind::Collapsible
             | WikidotBlockKind::Note),
         ) = Self::kind_of(rule_kind)
-            && !(kind == WikidotBlockKind::Collapsible
-                && self
-                    .index
-                    .crossed_html_host_closers
-                    .contains(&self.tokens[i].span.start))
             && self.closer_valid(kind, i, head.head_end)
             && (!matches!(
                 kind,

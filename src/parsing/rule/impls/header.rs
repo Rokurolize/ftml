@@ -28,6 +28,7 @@ use crate::tree::{
 };
 use std::borrow::Cow;
 use std::convert::TryInto;
+use std::mem;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 enum WikidotHeadingContent {
@@ -394,6 +395,7 @@ pub(super) fn consume_header_once<'r, 't>(
         let toc_id = heading
             .has_toc
             .then(|| Cow::Owned(format!("toc{}", parser.table_of_contents_len() - 1)));
+        elements = split_wikidot_heading_error_blocks(elements, heading, &toc_id);
         elements = split_wikidot_heading_aligned_images(elements, heading, toc_id);
     }
     if crossed_close_on_line
@@ -805,7 +807,10 @@ fn hoist_heading_explicit_lists<'t>(elements: Elements<'t>) -> Elements<'t> {
             let Some(list_at) = list_at else {
                 return Element::Container(container).into();
             };
-            let hoisted = container.elements_mut().split_off(list_at);
+            let mut hoisted = container.elements_mut().split_off(list_at);
+            if let Some(Element::Text(text)) = hoisted.get_mut(1) {
+                *text = Cow::Owned(text.trim_start_matches([' ', '\t']).to_owned());
+            }
             trim_heading_prefix_space(&mut container);
             if container.elements().is_empty() {
                 container
@@ -819,6 +824,107 @@ fn hoist_heading_explicit_lists<'t>(elements: Elements<'t>) -> Elements<'t> {
         }
         other => other,
     }
+}
+
+fn is_wikidot_error_block(element: &Element<'_>) -> bool {
+    let Element::Container(container) = element else {
+        return false;
+    };
+    let attributes = container.attributes().get();
+    attributes.contains_key(crate::tree::WIKIDOT_BUTTON_ERROR_MARKER)
+        || (container.ctype() == ContainerType::Div
+            && attributes
+                .get("class")
+                .is_some_and(|class| class == "error-block"))
+}
+
+fn heading_error_block_index(heading: &Element<'_>) -> Option<usize> {
+    let Element::Container(container) = heading else {
+        return None;
+    };
+    let elements = container.elements();
+    let index = elements.iter().position(is_wikidot_error_block)?;
+    let embedded = elements[..index]
+        .iter()
+        .any(|element| matches!(element, Element::Iframe { .. }));
+    (!embedded).then_some(index)
+}
+
+fn container_mut<'a, 't>(element: &'a mut Element<'t>) -> Option<&'a mut Container<'t>> {
+    match element {
+        Element::Container(container) => Some(container),
+        _ => None,
+    }
+}
+
+fn split_wikidot_heading_error_blocks<'t>(
+    elements: Elements<'t>,
+    heading: Heading,
+    toc_id: &Option<Cow<'t, str>>,
+) -> Elements<'t> {
+    let first = elements
+        .as_ref()
+        .first()
+        .and_then(heading_error_block_index);
+    let Some(first) = first else {
+        return elements;
+    };
+    let mut siblings: Vec<_> = elements.into_iter().collect();
+    let mut blocks = siblings
+        .first_mut()
+        .and_then(container_mut)
+        .map(|container| {
+            let blocks = container.elements_mut().split_off(first);
+            trim_heading_prefix_space(container);
+            let label = mem::take(container.elements_mut());
+            container
+                .elements_mut()
+                .push(Element::Container(Container::new(
+                    ContainerType::HeadingLabel,
+                    label,
+                    AttributeMap::new(),
+                )));
+            container
+                .attributes_mut()
+                .insert(WIKIDOT_HEADING_BARRIER_MARKER, cow!(""));
+            blocks
+        })
+        .unwrap_or_default();
+
+    let mut nested: Option<Element<'t>> = None;
+    while let Some(index) = blocks.iter().rposition(is_wikidot_error_block) {
+        let mut tail = blocks.split_off(index);
+        let mut label = tail
+            .first_mut()
+            .and_then(container_mut)
+            .map(|error| mem::take(error.elements_mut()))
+            .unwrap_or_default();
+        label.extend(tail.drain(1..));
+        crate::delayed::trim_trailing_ascii_space(&mut label);
+        let mut attributes = AttributeMap::new();
+        attributes.insert(WIKIDOT_HEADING_REOPEN_MARKER, cow!(""));
+        if let Some(id) = toc_id {
+            attributes.insert("id", id.clone());
+        }
+        let mut body = vec![Element::Container(Container::new(
+            ContainerType::Header(Heading {
+                level: heading.level,
+                has_toc: false,
+            }),
+            label,
+            attributes,
+        ))];
+        body.extend(nested.take());
+        let mut attributes = AttributeMap::new();
+        attributes.insert("class", cow!("error-block"));
+        nested = Some(Element::Container(Container::new(
+            ContainerType::Div,
+            body,
+            attributes,
+        )));
+    }
+    siblings.splice(1..1, nested);
+    Elements::Multiple(siblings)
 }
 
 fn build_reopened_heading_image_div<'t>(
@@ -905,7 +1011,7 @@ fn flush_heading_aligned_image_tail<'t>(
     if !run.is_empty() {
         output.push(Element::Container(Container::new(
             ContainerType::Paragraph,
-            std::mem::take(run),
+            mem::take(run),
             AttributeMap::new(),
         )));
     }
@@ -929,7 +1035,7 @@ fn split_wikidot_heading_aligned_images<'t>(
     };
     let rest = container.elements_mut().split_off(first_image);
     trim_heading_prefix_space(&mut container);
-    let label = std::mem::take(container.elements_mut());
+    let label = mem::take(container.elements_mut());
     let mut header_attrs = container.attributes().clone();
     header_attrs.insert(WIKIDOT_HEADING_BARRIER_MARKER, cow!(""));
     let header = Element::Container(Container::new(
@@ -1255,6 +1361,17 @@ mod tests {
             "{html}",
         );
         assert!(!html.contains("</h1><p><sup"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_heading_error_block_split_needs_a_heading_container() {
+        let heading = Heading {
+            level: HeadingLevel::One,
+            has_toc: false,
+        };
+        let split = split_wikidot_heading_error_blocks(text!("a").into(), heading, &None);
+        assert_eq!(split.as_ref(), [text!("a")]);
+        assert!(container_mut(&mut text!("a")).is_none());
     }
 
     #[test]

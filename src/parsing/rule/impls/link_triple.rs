@@ -40,6 +40,12 @@ pub const RULE_LINK_TRIPLE: Rule = Rule {
     try_consume_fn: link,
 };
 
+pub(super) const RULE_LINK_TRIPLE_ONLY: Rule = Rule {
+    name: "link-triple",
+    position: LineRequirement::Any,
+    try_consume_fn: link_only,
+};
+
 pub const RULE_LINK_TRIPLE_NEW_TAB: Rule = Rule {
     name: "link-triple-new-tab",
     position: LineRequirement::Any,
@@ -47,12 +53,34 @@ pub const RULE_LINK_TRIPLE_NEW_TAB: Rule = Rule {
 };
 
 fn link<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {
+    let mut math = parser.clone();
+    let link = link_only(parser);
+    if link.is_err()
+        && math.settings().layout.legacy()
+        && math.step().is_ok()
+        && math.current().slice == "$"
+    {
+        let math_start = math.current().span.start - "[[".len();
+        if math.step().is_ok()
+            && let Ok(mut parsed) =
+                super::math::consume_after_math_opener(&mut math, math_start)
+        {
+            let mut elements = vec![text!("[")];
+            elements.extend(parsed.item);
+            parsed.item = Elements::Multiple(elements);
+            parser.update(&math);
+            return Ok(parsed);
+        }
+    }
+    link
+}
+
+fn link_only<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {
     if parser.settings().layout.legacy()
         && let Some(elements) = super::block::wikidot_extra_bracket_single_link(parser)
     {
         return success_elements(elements);
     }
-    let source_start = parser.current().span.start;
     assert_step(parser, Token::LeftLink)?;
     if parser.settings().layout.legacy()
         && super::block::wikidot_extra_bracket_block_opener(parser)
@@ -84,27 +112,20 @@ fn link<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>
             return Ok(parsed);
         }
     }
-    try_consume_link(parser, RULE_LINK_TRIPLE, None, source_start)
+    try_consume_link(parser, RULE_LINK_TRIPLE, None)
 }
 
 fn link_new_tab<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
-    let source_start = parser.current().span.start;
     assert_step(parser, Token::LeftLinkStar)?;
-    try_consume_link(
-        parser,
-        RULE_LINK_TRIPLE_NEW_TAB,
-        Some(AnchorTarget::NewTab),
-        source_start,
-    )
+    try_consume_link(parser, RULE_LINK_TRIPLE_NEW_TAB, Some(AnchorTarget::NewTab))
 }
 
 fn try_consume_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
     rule: Rule,
     target: Option<AnchorTarget>,
-    source_start: usize,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let legacy_url_close = [
         ParseCondition::current(Token::Pipe),
@@ -202,7 +223,6 @@ fn try_consume_link<'r, 't>(
             },
             SeparateLinkContext {
                 target,
-                source_start,
                 double_pipe_separator: false,
             },
         );
@@ -258,7 +278,6 @@ fn try_consume_link<'r, 't>(
             authored,
             SeparateLinkContext {
                 target,
-                source_start,
                 double_pipe_separator: last.token == Token::TableColumn,
             },
         ),
@@ -312,7 +331,6 @@ struct AuthoredUrlFlags {
 #[derive(Copy, Clone)]
 struct SeparateLinkContext {
     target: Option<AnchorTarget>,
-    source_start: usize,
     double_pipe_separator: bool,
 }
 
@@ -440,12 +458,7 @@ fn build_separate<'r, 't>(
         &native_label_invalid[..]
     };
     let label = if legacy {
-        match collect_wikidot_separate_label(parser, context.source_start)? {
-            WikidotLabelCandidate::Label(label) => label,
-            WikidotLabelCandidate::PreserveSource(source) => {
-                return ok!(Element::Text(source));
-            }
-        }
+        collect_wikidot_separate_label(parser)?
     } else {
         if native_label_raw_forbids_link(parser)? {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -613,8 +626,7 @@ where
 
 fn collect_wikidot_separate_label<'r, 't>(
     parser: &mut Parser<'r, 't>,
-    source_start: usize,
-) -> Result<WikidotLabelCandidate<'t>, ParseError>
+) -> Result<Cow<'t, str>, ParseError>
 where
     'r: 't,
 {
@@ -640,7 +652,6 @@ where
     let start = parser.current().span.start;
     let mut segment_start = start;
     let mut visible_label = None::<String>;
-    let mut preserve_source = false;
     let mut no_raw_close = false;
     let mut no_alt_raw_close = false;
 
@@ -648,40 +659,14 @@ where
         match parser.current().token {
             Token::RightLink => {
                 let end = parser.current().span.start;
-                let source_end = parser.current().span.end;
                 parser.step()?;
-                if preserve_source {
-                    if parser
-                        .fused_name_residual()
-                        .is_some_and(|position| position > source_start)
-                    {
-                        parser.clear_fused_name_residual();
-                    }
-                    let literal = &source[source_start..source_end];
-                    if literal.contains("@@") || literal.contains("@<") {
-                        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-                    }
-                    return Ok(WikidotLabelCandidate::PreserveSource(
-                        wikidot_literal_link_source(literal),
-                    ));
-                }
                 return match visible_label {
                     Some(mut label) => {
                         label.push_str(source.get(segment_start..end).unwrap_or(""));
-                        Ok(WikidotLabelCandidate::Label(Cow::Owned(label)))
+                        Ok(Cow::Owned(label))
                     }
-                    None => Ok(WikidotLabelCandidate::Label(Cow::Borrowed(
-                        &source[start..end],
-                    ))),
+                    None => Ok(Cow::Borrowed(&source[start..end])),
                 };
-            }
-
-            Token::LineBreak if preserve_source => {
-                return Err(parser.make_err(ParseErrorKind::RuleFailed));
-            }
-
-            _ if preserve_source => {
-                parser.step()?;
             }
 
             Token::LeftComment => {
@@ -699,9 +684,7 @@ where
 
                 if parser.current().token == Token::RightBlock {
                     parser.step()?;
-                    return Ok(WikidotLabelCandidate::Label(Cow::Owned(
-                        visible_label.unwrap_or_default(),
-                    )));
+                    return Ok(Cow::Owned(visible_label.unwrap_or_default()));
                 }
             }
 
@@ -805,9 +788,7 @@ where
                 if segment.fused_closer {
                     match complete_fused_bracket_close(parser, "]]]") {
                         Some(_) => {
-                            return Ok(WikidotLabelCandidate::Label(Cow::Owned(
-                                visible_label.unwrap_or_default(),
-                            )));
+                            return Ok(Cow::Owned(visible_label.unwrap_or_default()));
                         }
                         None => {
                             let only_brackets_left = std::iter::once(parser.current())
@@ -822,21 +803,11 @@ where
                                     )
                                 });
                             if only_brackets_left {
-                                return Ok(WikidotLabelCandidate::Label(Cow::Owned(
-                                    visible_label.unwrap_or_default(),
-                                )));
+                                return Ok(Cow::Owned(visible_label.unwrap_or_default()));
                             }
                         }
                     }
                 }
-            }
-
-            Token::LeftBlock => {
-                if wikidot_label_block_executes(parser) {
-                    return Err(parser.make_err(ParseErrorKind::RuleFailed));
-                }
-                preserve_source = true;
-                parser.step()?;
             }
 
             token if BRACKET_OWNERS.contains(&token) => {
@@ -848,43 +819,6 @@ where
             }
         }
     }
-}
-
-fn wikidot_literal_link_source(source: &str) -> Cow<'_, str> {
-    let visible = super::block::blocks::strip_wikidot_comments(source);
-    if visible.contains("  ") {
-        Cow::Owned(collapse_whitespace_runs(&visible))
-    } else {
-        visible
-    }
-}
-
-enum WikidotLabelCandidate<'t> {
-    Label(Cow<'t, str>),
-    PreserveSource(Cow<'t, str>),
-}
-
-fn wikidot_label_block_executes<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
-    let mut block = parser.clone();
-    let Ok(crate::parsing::rule::impls::block::BlockHeadName {
-        name,
-        had_segment: segment,
-        ..
-    }) = block.get_block_name(false)
-    else {
-        return false;
-    };
-
-    [
-        "span", "size", "image", "=image", "<image", ">image", "f<image", "f=image",
-        "f>image", "footnote", "iframe", "a", "anchor",
-    ]
-    .iter()
-    .any(|owner| name.eq_ignore_ascii_case(owner))
-        && block.head_word_is_actionable(&name, matches!(name, Cow::Borrowed(_)), segment)
 }
 
 fn wikidot_target(
@@ -1718,7 +1652,7 @@ mod targeted_tests {
         let parser = Parser::new(&custom, &page_info, &settings);
         assert!(!native_label_raw_forbids_link(&parser).unwrap());
         let mut parser = Parser::new(&custom, &page_info, &settings);
-        assert!(collect_wikidot_separate_label(&mut parser, 0).is_err());
+        assert!(collect_wikidot_separate_label(&mut parser).is_err());
     }
 
     #[test]
@@ -1734,7 +1668,7 @@ mod targeted_tests {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
             parser.step().unwrap();
-            let result = collect_wikidot_separate_label(&mut parser, 0);
+            let result = collect_wikidot_separate_label(&mut parser);
             let _ = result;
         }
     }
@@ -1801,7 +1735,7 @@ mod targeted_batch4_tests {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
             parser.step().unwrap();
-            let _ = collect_wikidot_separate_label(&mut parser, 0);
+            let _ = collect_wikidot_separate_label(&mut parser);
         }
     }
 
@@ -1814,11 +1748,9 @@ mod targeted_batch4_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.step().unwrap();
-        let label = collect_wikidot_separate_label(&mut parser, 0)
+        let label = collect_wikidot_separate_label(&mut parser)
             .expect("fused closer with trailing bracket parses");
-        assert!(
-            matches!(label, WikidotLabelCandidate::Label(ref text) if text == "labelbody")
-        );
+        assert_eq!(label, "labelbody");
     }
 
     #[test]

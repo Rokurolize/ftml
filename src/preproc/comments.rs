@@ -73,7 +73,11 @@ fn invalid_bracketed_literal_opener(
     let close_rel = line.find("]]")?;
     let head = &line[..close_rel];
     let name = head.trim_start().split_ascii_whitespace().next()?;
-    if !name.eq_ignore_ascii_case("code") || !head.contains(']') {
+    if !["code", "html"]
+        .iter()
+        .any(|literal| name.eq_ignore_ascii_case(literal))
+        || !head.contains(']')
+    {
         return None;
     }
     let has_head_comment = head.contains("[!--") && head.contains("--]");

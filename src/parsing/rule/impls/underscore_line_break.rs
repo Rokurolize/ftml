@@ -58,7 +58,7 @@ fn try_consume_fn<'r, 't>(
             after_consumed_block_space = true;
         }
         (Token::Underscore, Some(_))
-            if crate::parsing::consume::wikidot_underscore_after_center_marker(
+            if crate::parsing::consume::wikidot_underscore_after_stripped_lead(
                 parser,
             ) => {}
         _ => return Err(parser.make_err(ParseErrorKind::RuleFailed)),
@@ -180,7 +180,14 @@ fn try_consume_fn<'r, 't>(
             || wikidot_current_is_valid_heading(parser)
             || wikidot_current_is_valid_hr(parser));
 
-    if bof_before_pre_break || bof_or_empty_fnb_before_bib {
+    let bof_before_separator = at_bof_ws_only
+        && !paragraph_break
+        && parser.current().token == Token::Equals
+        && pre_break_line_rule_at_current(parser);
+
+    if bof_before_separator {
+        ok!(Element::LineBreaks(NonZeroU32::new(3).unwrap()))
+    } else if bof_before_pre_break || bof_or_empty_fnb_before_bib {
         ok!(false; Element::LineBreaks(NonZeroU32::new(2).unwrap()))
     } else if parser.settings().layout.legacy()
         && ((paragraph_break && !wikidot_paragraph_break_followed_by_block(parser))

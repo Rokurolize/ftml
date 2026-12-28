@@ -546,6 +546,8 @@ pub(super) fn substitute_for_layout(text: &mut String, wikidot: bool) {
         elide_empty_wikidot_footnote_block(text);
         split_wikidot_math_closer_trailing_space(text);
         split_wikidot_toc_followers(text);
+        break_paragraph_before_wikidot_html(text);
+        trim_wikidot_module_opener_controls(text);
     }
     let mut lines = text
         .split_inclusive('\n')
@@ -1015,6 +1017,107 @@ fn split_wikidot_toc_followers(text: &mut String) {
             text.insert(position, '\n');
         }
     }
+}
+
+fn break_paragraph_before_wikidot_html(text: &mut String) {
+    const CLOSER: &str = "[[/html]]";
+    let lower = text.to_ascii_lowercase();
+    let closers = lower
+        .match_indices(CLOSER)
+        .map(|(index, _)| index + CLOSER.len())
+        .filter(|&end| {
+            lower[end..].is_empty()
+                || lower[end..].starts_with(|next: char| next.is_ascii_whitespace())
+        })
+        .collect::<Vec<_>>();
+    let form_openers = marker_starts(&lower, "[[form]]");
+    let form_closers = marker_starts(&lower, "[[/form]]");
+    let mut taken = 0;
+    let mut positions = Vec::new();
+    for start in line_starts(&lower) {
+        if !lower[start..].starts_with("[[html") {
+            continue;
+        }
+        let Some((head, _)) = lower[start + "[[html".len()..].split_once(']') else {
+            break;
+        };
+        if start < taken || !(head.is_empty() || head.starts_with(char::is_whitespace)) {
+            continue;
+        }
+        let head_end = start + "[[html".len() + head.len();
+        if !lower[head_end..].starts_with("]]") {
+            continue;
+        }
+        let next = closers.partition_point(|&end| end < head_end + 2 + CLOSER.len());
+        let Some(&end) = closers.get(next) else {
+            break;
+        };
+        taken = end;
+        let previous = lower[..start]
+            .strip_suffix('\n')
+            .and_then(|before| before.rsplit('\n').next())
+            .unwrap_or("");
+        let continued = previous.ends_with(['\\', '\u{001f}'])
+            || previous == "_"
+            || previous.ends_with(" _");
+        let form = form_openers.partition_point(|&form| form < start);
+        let in_form = form > 0 && {
+            let closer =
+                form_closers.partition_point(|&closer| closer < form_openers[form - 1]);
+            form_closers
+                .get(closer)
+                .is_some_and(|&closer| closer >= end)
+        };
+        let after_anchor = previous.starts_with("[[/a");
+        if !previous.is_empty() && !continued && !in_form && !after_anchor {
+            positions.push(start);
+        }
+    }
+    if positions.is_empty() {
+        return;
+    }
+    let code_ranges = crate::wikidot_code::active_ranges(text);
+    let mut output = String::with_capacity(text.len() + positions.len());
+    let mut copied = 0;
+    for position in positions {
+        if !super::index_in_ranges(&code_ranges, position) {
+            output.push_str(&text[copied..position]);
+            output.push('\n');
+            copied = position;
+        }
+    }
+    output.push_str(&text[copied..]);
+    *text = output;
+}
+
+fn marker_starts(text: &str, marker: &str) -> Vec<usize> {
+    text.match_indices(marker).map(|(start, _)| start).collect()
+}
+
+fn trim_wikidot_module_opener_controls(text: &mut String) {
+    if !text.contains(['\u{000b}', '\u{000c}']) {
+        return;
+    }
+    let tails = line_starts(text)
+        .filter_map(|start| {
+            let line = text[start..].split('\n').next()?;
+            let opener = line.trim_end_matches([' ', '\t', '\r', '\u{000b}', '\u{000c}']);
+            (opener.ends_with("]]")
+                && line[opener.len()..].contains(['\u{000b}', '\u{000c}'])
+                && opener
+                    .get(.."[[module ".len())
+                    .is_some_and(|name| name.eq_ignore_ascii_case("[[module ")))
+            .then(|| start + opener.len()..start + line.len())
+        })
+        .collect::<Vec<_>>();
+    let mut output = String::with_capacity(text.len());
+    let mut copied = 0;
+    for tail in tails {
+        output.push_str(&text[copied..tail.start]);
+        copied = tail.end;
+    }
+    output.push_str(&text[copied..]);
+    *text = output;
 }
 
 fn line_starts(text: &str) -> impl Iterator<Item = usize> + '_ {

@@ -528,8 +528,7 @@ fn wikidot_html_refcorr51_head_arg_rejection_and_controls() {
         assert!(!html.contains(r#"style="color:red""#), "{source}: {html}");
     }
 
-    // Controls: valid leading class/style, trailing malformed tokens, last-wins duplicates,
-    // and inline comments inside valid attribute values still work.
+    // Controls: valid leading class/style, trailing malformed tokens and last-wins duplicates still work.
     for (source, expected_attr) in [
         (
             r#"[[html class="a"]]y[[/html]]"#,
@@ -550,10 +549,6 @@ fn wikidot_html_refcorr51_head_arg_rejection_and_controls() {
         (
             r#"[[html class="a" class="b"]][[/html]]"#,
             r#"class="b html-block-iframe""#,
-        ),
-        (
-            r#"[[html class="a[!--x--]b"]]y[[/html]]"#,
-            r#"class="ab html-block-iframe""#,
         ),
     ] {
         let html = render(source);

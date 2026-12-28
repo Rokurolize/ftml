@@ -158,3 +158,121 @@ fn wikidot_line_rules_match_right_after_a_table_of_contents() {
     ftml::preprocess_for_layout(&mut code, settings.layout);
     assert_eq!(code, literal);
 }
+
+fn render_wikidot(source: &str) -> String {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut source = source.to_owned();
+    ftml::preprocess_for_layout(&mut source, settings.layout);
+    let tokenization = ftml::tokenize(&source);
+    let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+    HtmlRender.render(&tree, &page_info, &settings).body
+}
+
+#[test]
+fn wikidot_html_blocks_break_the_paragraph_only_after_a_finished_line() {
+    for (source, paragraphs) in [
+        ("a\n[[html]]x[[/html]]", 2),
+        ("a\n[[html]]x[[/html]]\n[[html]]y[[/html]]", 3),
+        ("a\n[[html]]\n[[html]]\nx\n[[/html]]\nb", 2),
+        ("a\n\n[[html]]x[[/html]]", 2),
+        ("a _\n[[html]]x[[/html]]", 1),
+        ("a [[html]]x[[/html]]", 1),
+        ("a\n[[html]]x[[/html]]b", 1),
+        ("a\n[[html]]x", 1),
+        ("a\n[[html", 1),
+        ("a\n[[htmlx]]x[[/html]]", 1),
+        ("a\n[[html b]c]]x[[/html]]", 1),
+    ] {
+        let html = render_wikidot(source);
+        assert_eq!(
+            html.matches("<p>").count(),
+            paragraphs,
+            "{source:?}: {html}"
+        );
+    }
+
+    for literal in [
+        "[[code]]\na\n[[html]]x[[/html]]\n[[/code]]",
+        "[[form]]\na\n[[html]]x[[/html]]\n[[/form]]",
+    ] {
+        let mut source = literal.to_owned();
+        ftml::preprocess_for_layout(&mut source, Layout::Wikidot);
+        assert_eq!(source, literal);
+    }
+}
+
+#[test]
+fn wikidot_module_opener_drops_vertical_tabs_and_form_feeds() {
+    let plain = render_wikidot("[[module Rate]]");
+    assert!(!plain.contains("[[module"), "{plain}");
+    assert_eq!(render_wikidot("[[module Rate]]\u{b}\u{c}"), plain);
+    assert!(render_wikidot("[[size 80%]]\u{b}").contains("[[size 80%]]"));
+}
+
+#[test]
+fn wikidot_heading_error_block_reopens_the_heading_inside_itself() {
+    let error_block = |label: &str, id: &str| {
+        let html = render_wikidot(label);
+        let (before, after) = html.split_once("<div class=\"error-block\">").unwrap();
+        assert!(after.starts_with(&format!("<h1 id=\"{id}\">")), "{html}");
+        before.to_owned()
+    };
+    assert_eq!(
+        error_block("+ [[button tag]] z", "toc0"),
+        "<h1 id=\"toc0\"></h1>"
+    );
+    assert_eq!(
+        error_block("+ b [[button tag]]\nz", "toc0"),
+        "<h1 id=\"toc0\"><span>b</span></h1>"
+    );
+    let untitled = render_wikidot("+* [[button tag]]");
+    assert!(
+        untitled.starts_with("<div class=\"error-block\"><h1>"),
+        "{untitled}"
+    );
+    let embed = render_wikidot("+ [[embed]]http://x.y[[/embed]]");
+    assert!(
+        embed.starts_with(
+            "<h1 id=\"toc0\"></h1><div class=\"error-block\"><h1 id=\"toc0\">"
+        ),
+        "{embed}"
+    );
+    let twice = render_wikidot("+ [[button tag]] a [[button tag]] b");
+    assert_eq!(twice.matches("<h1 id=\"toc0\">").count(), 3, "{twice}");
+    assert_eq!(twice.matches("<div class=\"error-block\">").count(), 2);
+}
+
+#[test]
+fn wikidot_line_break_quote_and_math_edges_match_the_reference() {
+    for (source, expected) in [
+        (
+            " _\n====",
+            "<p><br />\n<br /></p><div class=\"content-separator\" style=\"display: none:\"></div>",
+        ),
+        ("{{ _\n}}", "<p><tt><br /></tt></p>"),
+        ("[[span]] _\nb[[/span]]", "<p><span><br />\nb</span></p>"),
+        ("* `` _\n''", "<ul>\n<li>&#8220;<br />\n&#8221;</li>\n</ul>"),
+        (
+            "* `` _\nb _\n''",
+            "<ul>\n<li>&#8220;<br />\nb<br />\n&#8221;</li>\n</ul>",
+        ),
+        ("* ``\n''", "<ul>\n<li>``</li>\n</ul><p>''</p>"),
+        (
+            "[[[sandbox:page|a [[span]]b[[/span]]]]]",
+            "<p>[[[sandbox:page|a <span>b</span>]]]</p>",
+        ),
+        (
+            "[[[sandbox:page|a [[iftags +x]]b[[/iftags]]]]]",
+            "<p><a href=\"/sandbox:page\">a</a></p>",
+        ),
+    ] {
+        assert_eq!(render_wikidot(source), expected, "{source:?}");
+    }
+    assert_eq!(
+        render_wikidot("|| [[[$ a || b $]] ||"),
+        render_wikidot("|| [[$ a || b $]] ||").replace("<td>", "<td>[")
+    );
+    let url = render_wikidot("https://example.com/[[[$x$]]");
+    assert!(url.contains("href=\"https://example.com/\""), "{url}");
+}

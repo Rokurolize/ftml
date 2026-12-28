@@ -93,7 +93,7 @@ fn try_consume_fn<'r, 't>(
         return ok!(Element::LineBreak);
     }
 
-    if paragraph_break && scored_inline_body_closes_after_break(parser) {
+    if paragraph_break && scored_span_closes_after_break(parser) {
         parser.step_n(2)?;
         return ok!(Element::LineBreak);
     }
@@ -277,24 +277,18 @@ fn needs_wikidot_closer(name: &str) -> bool {
         || matches!(base, "=" | "<" | ">" | "==")
 }
 
-fn scored_inline_body_closes_after_break<'r, 't>(parser: &Parser<'r, 't>) -> bool
+fn scored_span_closes_after_break<'r, 't>(parser: &Parser<'r, 't>) -> bool
 where
     'r: 't,
 {
     let mut probe = parser.clone();
-    probe.step_n(2).is_ok()
+    parser.in_wikidot_scored_span_body()
+        && probe.step_n(2).is_ok()
         && probe.current().token == Token::LeftBlockEnd
         && probe.step().is_ok()
-        && probe.get_block_name_after_end_marker().is_ok_and(|head| {
-            (parser.in_wikidot_anchor_body()
-                && head.name.eq_ignore_ascii_case("a")
-                && super::list::wikidot_innermost_anchor_before_is_scored(
-                    parser.full_text().inner(),
-                    parser.current().span.start,
-                ))
-                || (parser.in_wikidot_scored_span_body()
-                    && head.name.eq_ignore_ascii_case("span"))
-        })
+        && probe
+            .get_block_name_after_end_marker()
+            .is_ok_and(|head| head.name.eq_ignore_ascii_case("span"))
 }
 
 fn needs_wikidot_opener(name: &str) -> bool {

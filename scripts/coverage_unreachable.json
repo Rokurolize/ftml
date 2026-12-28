@@ -1497,9 +1497,9 @@
   ],
   "src/parsing/rule/impls/block/blocks/anchor/mod.rs": [
     [
-      520,
+      523,
       "parse_fn",
-      "81dc92fae858057f",
+      "b334dc4e52aa56a8",
       "close_start points at the 6-byte ASCII anchor closer."
     ],
     [

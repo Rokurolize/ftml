@@ -1,0 +1,21 @@
+[[ul]] 
+[[=image http://example.com/a.png]]
+[[/ul]]
+
+[[ul]] 
+[[table]]
+[[row]]
+[[cell]]a[[/cell]]
+[[/row]]
+[[/table]]
+[[/ul]]
+
+[[ul]] 
+----
+[[/ul]]
+
+[[ul]] 
+[[embedvideo]]
+x
+[[/embedvideo]]
+[[/ul]]

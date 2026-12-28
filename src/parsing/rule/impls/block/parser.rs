@@ -4014,17 +4014,11 @@ where
                 continue;
             }
             if scan.current().token == Token::LeftComment {
-                use super::super::comment::comment_closer_token_count;
-                loop {
-                    if comment_closer_token_count(&scan).is_some() {
-                        break;
-                    }
-                    if scan.step().is_err() {
-                        unreachable!();
-                    }
-                    if scan.current().token == Token::InputEnd {
-                        break;
-                    }
+                let mut comment = scan.clone();
+                if consume_valid_comment(&mut comment).is_ok() {
+                    scan.update(&comment);
+                } else {
+                    scan.step_to_remaining(0);
                 }
                 continue;
             }

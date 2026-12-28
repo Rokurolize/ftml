@@ -247,9 +247,14 @@ where
                     .get_block_name_after_end_marker()
                     .is_ok_and(|head| is_wikidot_block_level_close_tag(&head.name))
         }
-        Token::Equals => parser
-            .look_ahead(0)
-            .is_some_and(|token| token.token == Token::Whitespace),
+        Token::Equals => {
+            parser
+                .look_ahead(0)
+                .is_some_and(|token| token.token == Token::Whitespace)
+                && parser
+                    .look_ahead(1)
+                    .is_some_and(|token| token.token != Token::InputEnd)
+        }
         _ => false,
     }
 }

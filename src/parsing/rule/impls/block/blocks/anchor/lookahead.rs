@@ -1334,24 +1334,23 @@ pub(super) fn wikidot_simulate_anchor_opener(
     let mut pos = 0usize;
     let mut target_idx = None;
     while pos + 5 <= source.len() {
-        if bytes[pos] == b'[' && bytes.get(pos + 1) == Some(&b'[') {
-            if !wikidot_anchor_pos_is_shielded(parser, &accurate, pos) {
-                if let Some(end) = wikidot_anchor_opener_end(source, pos) {
-                    if pos == opener_start {
-                        target_idx = Some(tags.len());
-                    }
-                    tags.push((pos, end, true));
-                    pos = end;
-                    continue;
+        if bytes[pos] == b'['
+            && bytes.get(pos + 1) == Some(&b'[')
+            && !wikidot_anchor_pos_is_shielded(parser, &accurate, pos)
+        {
+            if let Some(end) = wikidot_anchor_opener_end(source, pos) {
+                if pos == opener_start {
+                    target_idx = Some(tags.len());
                 }
-                if let Some(end) = wikidot_anchor_closer_end(source, pos) {
-                    tags.push((pos, end, false));
-                    pos = end;
-                    continue;
-                }
+                tags.push((pos, end, true));
+                pos = end;
+                continue;
             }
-            pos += 2;
-            continue;
+            if let Some(end) = wikidot_anchor_closer_end(source, pos) {
+                tags.push((pos, end, false));
+                pos = end;
+                continue;
+            }
         }
         pos += 1;
     }
@@ -1666,6 +1665,9 @@ pub(super) fn wikidot_scored_anchor_followed_by_bare_block(
     let Some(close_end) = close_end else {
         return false;
     };
+    if source[body_start..close_end].trim_start().contains("\n\n") {
+        return false;
+    }
     let after = &source[close_end..];
     let after_nl = after.trim_start_matches('\n');
     if after_nl.len() == after.len() {

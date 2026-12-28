@@ -3676,12 +3676,8 @@ fn join_wikidot_div_prefilter(text: &mut String) {
     if !text.contains("[[") {
         return;
     }
-    let literal_ranges = super::whitespace::wikidot_literal_body_ranges(text);
-    let in_literal = |index: usize| {
-        literal_ranges
-            .iter()
-            .any(|range| range.start <= index && index < range.end)
-    };
+    let verbatim = super::block_heads::verbatim_ranges(text);
+    let in_literal = |index: usize| super::index_in_ranges(&verbatim, index);
 
     let mut output = String::with_capacity(text.len());
     let mut copied = 0usize;

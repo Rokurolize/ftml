@@ -1,0 +1,8 @@
+[[html]]
+[[html-example
+[[div class="demo"]] text [[toc]]
+[[/div]]
+[[div]]
+body
+[[/div]]
+[[/html]]

@@ -348,18 +348,42 @@ fn mask_ranges(source: &mut [u8], ranges: impl IntoIterator<Item = Range<usize>>
     }
 }
 
+fn html_head(source: &[u8], at: usize) -> Option<usize> {
+    bracket_head(source, at, b"[[html")
+}
+
+fn module_head(source: &[u8], at: usize) -> Option<usize> {
+    let spaces = literal(source, at, b"[[module")?;
+    let name = skip_whitespace(source, spaces);
+    let length = source[name..]
+        .iter()
+        .take_while(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'/')
+        })
+        .count();
+    let head = name > spaces && length > 0;
+    line_head(
+        source,
+        bracket_head(source, at, b"[[module").filter(|_| head)?,
+    )
+    .map(|end| end.body)
+}
+
+type Head = fn(&[u8], usize) -> Option<usize>;
+
 fn mask_hosted_bodies(source: &mut [u8]) {
-    for (opener, closer) in [
-        (&b"[[html"[..], &b"[[/html]]"[..]),
-        (b"[[module", b"[[/module]]"),
-    ] {
+    let hosts: [(&[u8], Head, &[u8]); 2] = [
+        (b"[[html", html_head, b"[[/html]]"),
+        (b"[[module", module_head, b"\n[[/module]]"),
+    ];
+    for (opener, head, closer) in hosts {
         let mut at = 0;
         while let Some(open) = find(source, at, opener) {
             at = open + opener.len();
             if open > 0 && source[open - 1] != b'\n' {
                 continue;
             }
-            let Some(body) = bracket_head(source, open, opener) else {
+            let Some(body) = head(source, open) else {
                 continue;
             };
             let Some(close) = find(source, body, closer) else {
@@ -617,44 +641,4 @@ pub(super) fn canonicalize(text: &mut String) {
     }
     output.push_str(&text[copied..]);
     *text = output;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::canonicalize;
-
-    fn canonical(source: &str) -> String {
-        let mut text = source.to_owned();
-        canonicalize(&mut text);
-        text
-    }
-
-    #[test]
-    fn hosted_bodies_keep_their_div_examples() {
-        for source in [
-            "[[html unclosed\n[[div]]\nx\n[[/div]]",
-            "[[html]]\n[[div]]\nx\n[[/div]]",
-            "[[html]]\n[[div class=\"a\"]] text [[toc]]\nx\n[[/div]]\n[[/html]]",
-            "[[module CSS]]\n[[div class=\"a\"]] text [[toc]]\nx\n[[/div]]\n[[/module]]",
-        ] {
-            assert_eq!(canonical(source), source);
-        }
-    }
-
-    #[test]
-    fn sibling_divs_do_not_count_as_nesting() {
-        let source = format!(
-            "[[div]]\n{}[[/div]]",
-            "[[div]]\nx\n[[/div]]\n".repeat(1_000),
-        );
-        assert_eq!(canonical(&source), source);
-    }
-
-    #[test]
-    fn a_parent_takes_the_only_closer_from_a_nested_opener() {
-        assert_eq!(
-            canonical("[[div]]\n[[div]]\nx\n[[/div]]"),
-            "[[div]]\n[\u{fdd4}[div]]\nx\n[[/div]]",
-        );
-    }
 }

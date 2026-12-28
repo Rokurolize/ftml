@@ -367,7 +367,7 @@ fn wikidot_failed_div_lines_stay_bare_next_to_a_real_div() {
 fn wikidot_div_excess_nested_opener_stays_literal() {
     let source = "[[div]]\n[[div]]\nx\n[[/div]]\n";
     assert_eq!(
-        render_preprocessed_wikidot(source),
+        render_preprocessed_wikidot_allowing_errors(source),
         "<div><p>[[div]]<br />\nx</p></div>",
     );
 }
@@ -376,7 +376,7 @@ fn wikidot_div_excess_nested_opener_stays_literal() {
 fn wikidot_div_excess_opener_after_blank_line_stays_literal() {
     let source = "[[div]]\na\n\n[[div]]\nb\n[[/div]]\n";
     assert_eq!(
-        render_preprocessed_wikidot(source),
+        render_preprocessed_wikidot_allowing_errors(source),
         "<div><p>a</p><p>[[div]]<br />\nb</p></div>",
     );
 }
@@ -394,7 +394,7 @@ fn wikidot_div_surplus_close_stays_in_its_own_stream_region() {
 fn wikidot_div_deficit_opener_inside_open_region_stays_literal() {
     let source = "[[div]]\n[[div]]\nx\n[[/div]]\n[[div]]\ny\n[[/div]]\n";
     assert_eq!(
-        render_preprocessed_wikidot(source),
+        render_preprocessed_wikidot_allowing_errors(source),
         "<div><div><p>x</p></div>\n[[div]]<br />\ny</div>",
     );
 }

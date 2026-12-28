@@ -21,6 +21,7 @@
 pub mod typography;
 pub mod whitespace;
 
+mod block_heads;
 mod comments;
 mod compatibility;
 mod modulepre;
@@ -48,6 +49,7 @@ pub(crate) fn substitute_wikidot_post_iftags(text: &mut String) {
     if text.contains("\\\n") {
         whitespace::join_continued_lines_wikidot(text);
     }
+    block_heads::canonicalize(text);
     compatibility::substitute_for_layout(text, true);
     compatibility::substitute_wikidot(text);
     compatibility::inject_wikidot_footnote_block_lines(text);
@@ -254,6 +256,7 @@ fn preprocess_internal(text: &mut String, wikidot_compatibility: bool) {
         parser_functions::substitute_wikidot(text);
         comments::substitute_wikidot(text);
         whitespace::substitute_wikidot_after_parser_functions(text);
+        block_heads::canonicalize(text);
     } else {
         parser_functions::substitute(text);
         whitespace::substitute(text);
@@ -270,6 +273,9 @@ fn preprocess_internal(text: &mut String, wikidot_compatibility: bool) {
                 parser_functions::WIKIDOT_TRUNCATED_UTF8_SENTINEL,
                 "\u{fffd}",
             );
+        }
+        if text.contains(['\u{fffe}', '\u{ffff}']) {
+            *text = text.replace(['\u{fffe}', '\u{ffff}'], "\u{fffd}");
         }
     } else {
         typography::substitute(text);

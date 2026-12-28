@@ -233,6 +233,18 @@ mod tests {
     }
 
     #[test]
+    fn page_reference_rejects_unicode_blanks_that_live_keeps_literal() {
+        for blank in ['\u{85}', '\u{a0}'] {
+            for input in [
+                format!("[[include :site:page{blank}]]"),
+                format!("[[include :site{blank}:page]]"),
+            ] {
+                assert!(parse_include_block(&input, 0).is_err(), "{input:?}");
+            }
+        }
+    }
+
+    #[test]
     fn refcorr376_empty_target_spacing() {
         for spacing in ["  ", "\t"] {
             let input = format!("[[include{spacing}]]");

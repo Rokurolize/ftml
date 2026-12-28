@@ -1278,6 +1278,7 @@ fn canonicalize_extra_block_head_closers(lines: &mut [String], literal_lines: &[
             };
             let close = open + 2 + close;
             if body.as_bytes().get(close + 2) == Some(&b']')
+                && !literal_block_in_link_label(body, open)
                 && edits
                     .last()
                     .is_none_or(|(_, end): &(usize, usize)| *end <= close)
@@ -1301,6 +1302,20 @@ fn canonicalize_extra_block_head_closers(lines: &mut [String], literal_lines: &[
         rewritten.push_str(ending);
         *line = rewritten;
     }
+}
+
+fn literal_block_in_link_label(body: &str, open: usize) -> bool {
+    let head = &body.as_bytes()[open..];
+    let literal = head
+        .get(..5)
+        .is_some_and(|name| name.eq_ignore_ascii_case(b"[[toc"))
+        || head
+            .get(..10)
+            .is_some_and(|name| name.eq_ignore_ascii_case(b"[[button]]"));
+    literal
+        && body[..open]
+            .rfind("[[[")
+            .is_some_and(|link| !body[link + 3..open].contains([']', '[']))
 }
 
 fn extra_block_head_close(body: &str, open: usize) -> Option<usize> {

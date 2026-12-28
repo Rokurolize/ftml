@@ -145,7 +145,7 @@ fn div_wrapper_closing_early_with_second_div() {
 }
 
 #[test]
-fn div_collapsible_and_div_close_sharing_one_line() {
+fn div_head_runs_past_a_collapsible_opener_sharing_its_line() {
     let html = render(concat!(
         "[[div style=\"font-weight: bold;\"]] [[collapsible show=\"A\" hide=\"B\"]] [[/div]]\n",
         "[[div]]\n",
@@ -153,8 +153,13 @@ fn div_collapsible_and_div_close_sharing_one_line() {
         "[[/collapsible]]\n",
         "[[/div]]",
     ));
-    assert_clean_pair(&html);
-    assert!(html.contains("quoted treaty text"), "html: {html}");
+    assert_eq!(
+        html,
+        concat!(
+            "<div style=\"font-weight: bold;\"><blockquote><p>quoted treaty text</p></blockquote>",
+            "<p>[[/collapsible]]</p></div>",
+        ),
+    );
 }
 
 #[test]

@@ -3600,16 +3600,20 @@ fn repair_bracket_run_tokenization<'t>(
             }
         }
         let leading_bracket_explicit_block = settings.layout.legacy()
-            && tokens[index].token == Token::LeftLink
-            && tokens[index].span.end - tokens[index].span.start == 3
-            && tokens.get(index + 1).is_some_and(|token| {
-                token.token == Token::Identifier
-                    && token.span.start == tokens[index].span.end
-                    && bracket_run_leading_bracket_explicit_block_name(token.slice)
-            })
-            && bracket_run_head_closes_with_right_block(&tokens, index + 1);
+            && matches!(tokens[index].token, Token::LeftLink | Token::LeftLinkStar)
+            && source[tokens[index].span.clone()].trim_end_matches('*') == "[[["
+            && bracket_run_leading_bracket_name_index(&tokens, source, index)
+                .is_some_and(|name_index| {
+                    bracket_run_head_closes_with_right_block(&tokens, name_index)
+                });
         if leading_bracket_explicit_block {
             let start = tokens[index].span.start;
+            let end = tokens[index].span.end;
+            let block = if tokens[index].token == Token::LeftLinkStar {
+                Token::LeftBlockStar
+            } else {
+                Token::LeftBlock
+            };
             let token_at = |token: Token, span: std::ops::Range<usize>| ExtractedToken {
                 token,
                 slice: &source[span.clone()],
@@ -3619,7 +3623,7 @@ fn repair_bracket_run_tokenization<'t>(
                 index..index + 1,
                 [
                     token_at(Token::LeftBracket, start..start + 1),
-                    token_at(Token::LeftBlock, start + 1..start + 3),
+                    token_at(block, start + 1..end),
                 ],
             );
             repaired = true;
@@ -3825,9 +3829,51 @@ fn bracket_run_math_fused_open_may_match(
 }
 
 fn bracket_run_leading_bracket_explicit_block_name(name: &str) -> bool {
-    name.eq_ignore_ascii_case("ul")
-        || name.eq_ignore_ascii_case("ol")
-        || name.eq_ignore_ascii_case("table")
+    [
+        "ul",
+        "ol",
+        "table",
+        "a",
+        "button",
+        "date",
+        "embed",
+        "embedaudio",
+        "embedvideo",
+        "file",
+        "iframe",
+        "image",
+        "size",
+        "user",
+    ]
+    .iter()
+    .any(|block| name.eq_ignore_ascii_case(block))
+}
+
+fn bracket_run_leading_bracket_name_index(
+    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    open_index: usize,
+) -> Option<usize> {
+    let head_start = tokens[open_index].span.end;
+    let name_index = (open_index + 1..tokens.len()).take(3).find(|&index| {
+        tokens[index].token == Token::Identifier
+            && !tokens[index].slice.eq_ignore_ascii_case("f")
+    })?;
+    let name = &tokens[name_index];
+    let prefix = &source[head_start..name.span.start];
+    let named = match prefix {
+        "" if tokens[open_index].token == Token::LeftLinkStar => {
+            name.slice.eq_ignore_ascii_case("user")
+        }
+        "" => bracket_run_leading_bracket_explicit_block_name(name.slice),
+        _ => {
+            matches!(
+                prefix.strip_prefix(['f', 'F']).unwrap_or(prefix),
+                "=" | "<" | ">"
+            ) && name.slice.eq_ignore_ascii_case("image")
+        }
+    };
+    named.then_some(name_index)
 }
 
 fn bracket_run_head_closes_with_right_block(

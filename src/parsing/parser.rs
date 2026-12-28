@@ -586,6 +586,7 @@ pub(super) struct ScanMemoCache<'t> {
     comment_literal_region_index: Option<crate::preproc::LiteralRegionIndex>,
     raw_escapes_cache: Option<Vec<crate::wikidot_raw_escape::RawEscape>>,
     raw_spans: Option<Vec<crate::wikidot_raw_escape::RawSpan>>,
+    wikidot_item_crossing_bolds: Option<Vec<usize>>,
     wikidot_email_pair_token_totals: Option<(usize, usize)>,
     wikidot_collapsible_outer_div_memo: BTreeMap<(usize, usize), (bool, bool)>,
     wikidot_div_bounded_span: BTreeMap<usize, bool>,
@@ -5247,6 +5248,19 @@ impl<'r, 't> Parser<'r, 't> {
         });
         let next = spans.partition_point(|span| span.start < offset);
         spans.get(next).copied()
+    }
+
+    pub(crate) fn wikidot_bold_closes_previous_item(&self, offset: usize) -> bool {
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_item_crossing_bolds
+            .get_or_insert_with(|| {
+                crate::parsing::rule::impls::item_crossing_bolds(self.full_text().inner())
+            })
+            .binary_search(&offset)
+            .is_ok()
     }
 
     pub(crate) fn wikidot_email_pair_token_totals(&self) -> Option<(usize, usize)> {

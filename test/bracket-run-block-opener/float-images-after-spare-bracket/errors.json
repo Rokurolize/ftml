@@ -1,0 +1,56 @@
+[
+    {
+        "token": "line-break",
+        "rule": "link-triple",
+        "span": [
+            38,
+            39
+        ],
+        "kind": "rule-failed"
+    },
+    {
+        "token": "left-link",
+        "rule": "fallback",
+        "span": [
+            0,
+            3
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "right-block",
+        "rule": "fallback",
+        "span": [
+            36,
+            38
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "input-end",
+        "rule": "link-triple",
+        "span": [
+            77,
+            77
+        ],
+        "kind": "end-of-input"
+    },
+    {
+        "token": "left-link",
+        "rule": "fallback",
+        "span": [
+            39,
+            42
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "right-block",
+        "rule": "fallback",
+        "span": [
+            75,
+            77
+        ],
+        "kind": "no-rules-match"
+    }
+]

@@ -1201,6 +1201,22 @@ fn wikidot_image_crossline_raw_stays_literal() {
 /// `https://sandbox-for-codex.wikidot.com/n10-en-triage-20261208-120156-5cf1a104`,
 /// rev 0 (`revision_id=1548880178`).
 #[test]
+fn wikidot_spare_bracket_stays_before_an_avatar_user_block() {
+    let page_info = dummy_page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let tokenization = ftml::tokenize("[[[*user Example]] text");
+    let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+    let html = ftml::render::html::HtmlRender
+        .render(&tree, &page_info, &settings)
+        .body;
+    assert!(
+        html.starts_with("<p>[<span class=\"printuser avatarhover\""),
+        "{html}"
+    );
+    assert!(html.ends_with("</span> text</p>"), "{html}");
+}
+
+#[test]
 fn wikidot_unclosed_image_does_not_swallow_following_user_block() {
     let page_info = dummy_page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);

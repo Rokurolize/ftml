@@ -300,6 +300,21 @@ fn wikidot_collapsible_label<'t>(
     }
 }
 
+fn is_line_marker_block(element: &Element<'_>) -> bool {
+    match element {
+        Element::HorizontalRule => true,
+        Element::List {
+            wikidot_explicit_block,
+            ..
+        } => !wikidot_explicit_block,
+        Element::Container(container) => matches!(
+            container.ctype(),
+            ContainerType::Blockquote | ContainerType::Paragraph
+        ),
+        _ => false,
+    }
+}
+
 fn quoted_list_item_holds_only_this_collapsible(
     parser: &Parser<'_, '_>,
     opener_start: usize,
@@ -806,9 +821,10 @@ fn parse_fn<'r, 't>(
         // paragraph (z-head-trail-space-c), not before the content.
         if let Some(Element::Container(container)) = elements.first_mut()
             && container.ctype() == ContainerType::Paragraph
+            && !container.attributes().get().contains_key("style")
         {
             container.elements_mut().insert(0, Element::LineBreak);
-        } else {
+        } else if !elements.first().is_some_and(is_line_marker_block) {
             elements.insert(0, Element::LineBreak);
         }
     }

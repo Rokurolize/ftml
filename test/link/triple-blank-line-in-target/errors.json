@@ -1,0 +1,29 @@
+[
+    {
+        "token": "paragraph-break",
+        "rule": "link-triple",
+        "span": [
+            4,
+            6
+        ],
+        "kind": "rule-failed"
+    },
+    {
+        "token": "left-link",
+        "rule": "fallback",
+        "span": [
+            0,
+            3
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "right-link",
+        "rule": "fallback",
+        "span": [
+            7,
+            10
+        ],
+        "kind": "no-rules-match"
+    }
+]

@@ -64,12 +64,13 @@ pub(crate) fn wikidot_code_token_body_end(source: &str, start: usize) -> Option<
             .char_indices()
             .next_back()
             .map_or("", |(idx, _)| &body[..idx]);
-        if !body.is_empty()
-            && !body_prefix
-                .chars()
-                .any(|c| matches!(c, '\'' | '\u{2018}' | '\u{2019}'))
-            && !body.ends_with('`')
+        if body_prefix
+            .chars()
+            .any(|c| matches!(c, '\'' | '\u{2018}' | '\u{2019}'))
         {
+            return None;
+        }
+        if !body.is_empty() && !body.ends_with('`') {
             return Some(body_end);
         }
         cursor = body_end + 1;

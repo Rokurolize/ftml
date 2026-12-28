@@ -330,6 +330,31 @@ where
     None
 }
 
+fn wikidot_center_line_paired_close(parser: &Parser<'_, '_>) -> Option<usize> {
+    if !parser.settings().layout.legacy() {
+        return None;
+    }
+    let line_start = parser.current().span.start;
+    let line = parser.full_text().inner()[line_start..]
+        .split(['\n', '\r'])
+        .next()?;
+    let closer_byte = line_start + line.rfind("[[/")?;
+    parser
+        .wikidot_block_pair_at_closer_byte(closer_byte)
+        .filter(|pair| {
+            pair.head_byte < line_start
+                && matches!(
+                    pair.kind,
+                    WikidotBlockKind::Div
+                        | WikidotBlockKind::AlignCenter
+                        | WikidotBlockKind::AlignRight
+                        | WikidotBlockKind::AlignLeft
+                        | WikidotBlockKind::AlignJustify
+                )
+        })
+        .map(|_| closer_byte)
+}
+
 fn find_ascii_case_insensitive(source: &str, needle: &str, from: usize) -> Option<usize> {
     let bytes = source.as_bytes();
     let needle = needle.as_bytes();
@@ -710,6 +735,34 @@ where
     ok!(safe; Elements::Single(Element::Container(container)), errors)
 }
 
+fn ends_with_line_owning_block(elements: &[Element<'_>]) -> bool {
+    match elements.last() {
+        Some(Element::Collapsible(_)) => true,
+        Some(Element::Container(container)) => {
+            container.ctype() == ContainerType::Note
+                || (container.ctype() == ContainerType::Div
+                    && container
+                        .attributes()
+                        .get()
+                        .get("class")
+                        .is_none_or(|class| class != "error-block"))
+        }
+        _ => false,
+    }
+}
+
+/// Leaves the break that ended a centered line to the block that closes the line.
+fn return_to_line_break<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    mut before_body: Parser<'r, 't>,
+) {
+    let line_end = parser.current().span.start;
+    while before_body.current().span.end < line_end && before_body.step().is_ok() {}
+    if before_body.current().token == Token::LineBreak {
+        parser.update(&before_body);
+    }
+}
+
 fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
@@ -742,7 +795,8 @@ fn try_consume_fn<'r, 't>(
             || parser.wikidot_in_scored_div_direct_body()
             || parser.wikidot_li_inside_item_body()))
     .then(|| wikidot_center_line_enclosing_div_close(parser))
-    .flatten();
+    .flatten()
+    .or_else(|| wikidot_center_line_paired_close(parser));
 
     step_expected(parser, Token::Equals)?;
     step_expected(parser, Token::Whitespace)?;
@@ -764,7 +818,7 @@ fn try_consume_fn<'r, 't>(
         let empty_center_line = matches!(
             parser.current().token,
             Token::LineBreak | Token::ParagraphBreak
-        );
+        ) || legacy_inline_div_close == Some(body_start);
         if legacy_inline_div_close.is_none()
             && let Some((div_element, div_errors)) =
                 try_consume_center_backtracked_div(parser)
@@ -782,6 +836,7 @@ fn try_consume_fn<'r, 't>(
             ));
             return ok!(false; Elements::Multiple(vec![shell, div_element]), div_errors);
         }
+        let before_body = parser.clone();
         let nested_in_center_line = parser.in_wikidot_center_line();
         parser.set_in_wikidot_center_line(true);
         let collected = match legacy_inline_div_close {
@@ -865,6 +920,9 @@ fn try_consume_fn<'r, 't>(
                 flush_center_aligned_image_tail(&mut run, &mut output);
             } else {
                 output.append(&mut rest);
+                if ends_with_line_owning_block(&output) {
+                    return_to_line_break(parser, before_body);
+                }
             }
             return ok!(false; Elements::Multiple(output), errors);
         }

@@ -96,6 +96,7 @@ pub(crate) use self::block::{
 pub use self::blockquote::RULE_BLOCKQUOTE;
 pub(crate) use self::blockquote::remnant_text_elements;
 pub use self::bold::RULE_BOLD;
+pub(crate) use self::bold::item_crossing_bolds;
 pub use self::center::RULE_CENTER;
 pub use self::clear_float::RULE_CLEAR_FLOAT;
 pub use self::color::RULE_COLOR;

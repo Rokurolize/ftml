@@ -216,7 +216,7 @@ fn wikidot_emptied_div_keeps_single_preceding_newline_and_companions_vanish() {
     assert_eq!(render_wikidot(": \n[[div]]\n[[/div]]"), "");
     assert_eq!(
         render_wikidot("[[div]]\n[[span]]\n= [[/span]]\n[[/div]]"),
-        ""
+        "<div><p style=\"text-align: center;\"></p></div>"
     );
 }
 

@@ -26,8 +26,6 @@ use super::{
 };
 use crate::delayed::DelayedElement;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
-use crate::parsing::rule::impls::block::BlockBodyStart;
-use crate::parsing::rule::impls::prelude::{ParseCondition, collect_container};
 use crate::tree::{Alignment, AttributeMap, PartialElement, WikidotBlockShell};
 use std::num::NonZeroU32;
 
@@ -172,27 +170,7 @@ pub fn parse_alignment_block<'r, 't>(
     let span_keeps_head_breaks = align_span_keeps_head_breaks(parser, opener_start);
     let body_start = parser.get_head_none_with_body_start(block_rule, in_head)?;
 
-    let heading_line_closer_byte = if parser.settings().layout.legacy() {
-        parser
-            .wikidot_block_pair_at_head_byte(opener_start)
-            .and_then(|pair| {
-                matches!(
-                    pair.kind,
-                    WikidotBlockKind::AlignCenter
-                        | WikidotBlockKind::AlignRight
-                        | WikidotBlockKind::AlignLeft
-                        | WikidotBlockKind::AlignJustify
-                )
-                .then(|| pair.closer_byte)
-                .filter(|_| parser.wikidot_pair_closer_on_heading_line(&pair))
-            })
-    } else {
-        None
-    };
-    let skip_heading_flat_pair = heading_line_closer_byte.is_some();
-
-    if !skip_heading_flat_pair
-        && let Some(pair) = wikidot_flat_pair_for_head(parser, opener_start)
+    if let Some(pair) = wikidot_flat_pair_for_head(parser, opener_start)
         && matches!(
             pair.kind,
             WikidotBlockKind::AlignCenter
@@ -246,7 +224,7 @@ pub fn parse_alignment_block<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    if !parser.has_body_end_block(block_rule) && heading_line_closer_byte.is_none() {
+    if !parser.has_body_end_block(block_rule) {
         return Err(parser.make_end_of_input_err());
     }
 
@@ -256,7 +234,6 @@ pub fn parse_alignment_block<'r, 't>(
 
     let wikidot_center =
         parser.settings().layout.legacy() && alignment == Alignment::Center;
-    let mut pre_body_probe = heading_line_closer_byte.map(|_| parser.clone());
     if wikidot_center {
         parser.enter_wikidot_center_body();
     }
@@ -264,73 +241,7 @@ pub fn parse_alignment_block<'r, 't>(
     if wikidot_center {
         parser.leave_wikidot_center_body();
     }
-    let (mut elements, mut errors, mut heading_unwrap) = match body {
-        Ok(collected) => {
-            let (elements, errors, _) = collected.into();
-            (elements, errors, false)
-        }
-        Err(err) => {
-            let Some(first_closer_byte) = heading_line_closer_byte else {
-                return Err(err);
-            };
-            let Some(mut probe) = pre_body_probe.take() else {
-                unreachable!();
-            };
-            let Some((mut salvaged, salvage_errors)) = align_salvage_segment(
-                &mut probe,
-                block_rule,
-                first_closer_byte,
-                wikidot_center,
-            ) else {
-                return Err(err);
-            };
-            let closer_text = align_closer_text(alignment);
-            {
-                let source_inner = parser.full_text().inner();
-                let first_end = first_closer_byte + closer_text.len();
-                let literal = source_inner
-                    .get(first_closer_byte..first_end)
-                    .expect("align closer literal");
-                append_align_closer_to_last_heading(&mut salvaged, literal);
-            }
-            parser.update(&probe);
-            (salvaged, salvage_errors, true)
-        }
-    };
-    if let Some(first_closer_byte) = heading_line_closer_byte
-        && !heading_unwrap
-    {
-        let closer_text = align_closer_text(alignment);
-        {
-            let source_inner = parser.full_text().inner();
-            let first_end = first_closer_byte + closer_text.len();
-            let literal = source_inner
-                .get(first_closer_byte..first_end)
-                .expect("align closer literal");
-            append_align_closer_to_last_heading(&mut elements, literal);
-        }
-        let first_ended_on_heading = align_last_consumed_closer(
-            parser,
-            alignment,
-            first_closer_byte,
-            parser.current().span.start,
-        )
-        .is_none_or(|(_, on_heading)| on_heading);
-        let formed = if first_ended_on_heading {
-            consume_heading_align_segments(
-                parser,
-                block_rule,
-                alignment,
-                wikidot_center,
-                &closer_text,
-                &mut elements,
-                &mut errors,
-            )
-        } else {
-            false
-        };
-        heading_unwrap = !formed && first_ended_on_heading;
-    }
+    let (mut elements, mut errors, _) = body?.into();
     if parser.settings().layout.legacy() {
         if in_quote_rows {
             merge_adjacent_native_lists(&mut elements);
@@ -338,14 +249,6 @@ pub fn parse_alignment_block<'r, 't>(
         trim_wikidot_trailing_explicit_list_break(&mut elements);
         drop_wikidot_trailing_vanish_breaks(&mut elements);
         unwrap_wikidot_paragraph_after_explicit_list(&mut elements);
-    }
-    if heading_unwrap {
-        let head_end = source[opener_start..]
-            .find("]]")
-            .map_or(source.len(), |offset| opener_start + offset + 2);
-        let mut output = vec![text!(&source[opener_start..head_end]), Element::LineBreak];
-        output.extend(elements);
-        return ok!(false; Elements::Multiple(output), errors);
     }
     if span_keeps_head_breaks {
         elements.insert(0, Element::LineBreaks(NonZeroU32::new(2).unwrap()));
@@ -417,157 +320,6 @@ where
     }
 }
 
-fn consume_heading_align_segments<'r, 't>(
-    parser: &mut Parser<'r, 't>,
-    block_rule: &BlockRule,
-    alignment: Alignment,
-    wikidot_center: bool,
-    closer_text: &str,
-    elements: &mut Vec<Element<'t>>,
-    errors: &mut Vec<ParseError>,
-) -> bool
-where
-    'r: 't,
-{
-    let mut formed = false;
-    loop {
-        let segment_start = parser.current().span.start;
-        let mut probe = parser.clone();
-        if probe.current().token == Token::LineBreak {
-            probe.step().expect("LineBreak is not InputEnd");
-        }
-        if probe.current().token == Token::InputEnd {
-            break;
-        }
-        let mut segment_probe_start = probe.clone();
-        if wikidot_center {
-            probe.enter_wikidot_center_body();
-        }
-        let segment = probe.get_body_elements_with_context(
-            block_rule,
-            true,
-            BlockBodyStart::NextPhysicalLine,
-            None,
-        );
-        if wikidot_center {
-            probe.leave_wikidot_center_body();
-        }
-        let Ok(segment) = segment else {
-            let Some(segment_closer) =
-                align_next_line_end_closer(parser, alignment, segment_start)
-            else {
-                break;
-            };
-            let Some((mut salvaged, salvage_errors)) = align_salvage_segment(
-                &mut segment_probe_start,
-                block_rule,
-                segment_closer,
-                wikidot_center,
-            ) else {
-                break;
-            };
-            errors.extend(salvage_errors);
-            let segment_closer_on_heading =
-                parser.wikidot_byte_on_heading_line(segment_closer);
-            append_heading_closer_if_needed(
-                &mut salvaged,
-                parser.full_text().inner(),
-                closer_text,
-                segment_closer,
-                segment_closer_on_heading,
-            );
-            elements.append(&mut salvaged);
-            parser.update(&segment_probe_start);
-            if !segment_closer_on_heading {
-                formed = true;
-                break;
-            }
-            continue;
-        };
-        let (mut segment_elements, segment_errors, _) = segment.into();
-        errors.extend(segment_errors);
-        let seg_from = segment_probe_start.current().span.start;
-        let Some((segment_closer, segment_closer_on_heading)) =
-            align_last_consumed_closer(
-                parser,
-                alignment,
-                seg_from,
-                probe.current().span.start,
-            )
-        else {
-            break;
-        };
-        append_heading_closer_if_needed(
-            &mut segment_elements,
-            parser.full_text().inner(),
-            closer_text,
-            segment_closer,
-            segment_closer_on_heading,
-        );
-        elements.append(&mut segment_elements);
-        parser.update(&probe);
-        if !segment_closer_on_heading {
-            formed = true;
-            break;
-        }
-    }
-    formed
-}
-
-fn append_heading_closer_if_needed<'t>(
-    segment_elements: &mut Vec<Element<'t>>,
-    source_inner: &'t str,
-    closer_text: &str,
-    segment_closer: usize,
-    segment_closer_on_heading: bool,
-) {
-    if segment_closer_on_heading {
-        let segment_end = segment_closer + closer_text.len();
-        let literal = source_inner
-            .get(segment_closer..segment_end)
-            .expect("align closer literal");
-        append_align_closer_to_last_heading(segment_elements, literal);
-    }
-}
-
-fn align_salvage_segment<'r, 't>(
-    probe: &mut Parser<'r, 't>,
-    block_rule: &BlockRule,
-    closer_byte: usize,
-    wikidot_center: bool,
-) -> Option<(Vec<Element<'t>>, Vec<ParseError>)>
-where
-    'r: 't,
-{
-    if wikidot_center {
-        probe.enter_wikidot_center_body();
-    }
-    let collected = collect_container(
-        probe,
-        block_rule.rule(),
-        ContainerType::Paragraph,
-        &[
-            ParseCondition::AtSourceByte(closer_byte),
-            ParseCondition::current(Token::InputEnd),
-        ],
-        &[],
-        None,
-    );
-    if wikidot_center {
-        probe.leave_wikidot_center_body();
-    }
-    let collected = collected.ok()?;
-    let (elements, errors, _) = collected.into();
-    if probe.current().span.start == closer_byte {
-        let _ = probe.get_end_block();
-    }
-    let Elements::Single(Element::Container(container)) = elements else {
-        unreachable!();
-    };
-    let children = Vec::<Element>::from(container);
-    Some((children, errors))
-}
-
 fn align_closer_text(alignment: Alignment) -> String {
     let marker = match alignment {
         Alignment::Center => "=",
@@ -598,83 +350,6 @@ fn align_next_line_end_closer(
         search_from = candidate + closer.len();
     }
     None
-}
-
-fn align_last_consumed_closer(
-    parser: &Parser<'_, '_>,
-    alignment: Alignment,
-    from_byte: usize,
-    upto_byte: usize,
-) -> Option<(usize, bool)> {
-    let closer = align_closer_text(alignment);
-    let mut search_from = from_byte;
-    let mut last = None;
-    while let Some(candidate) = align_next_line_end_closer(parser, alignment, search_from)
-    {
-        if candidate + closer.len() > upto_byte {
-            break;
-        }
-        last = Some((candidate, parser.wikidot_byte_on_heading_line(candidate)));
-        search_from = candidate + closer.len();
-    }
-    last
-}
-
-fn append_align_closer_to_heading_label<'t>(
-    elements: &mut Vec<Element<'t>>,
-    literal: &'t str,
-) -> bool {
-    for element in elements.iter_mut().rev() {
-        if let Element::Container(container) = element {
-            if container.ctype() == ContainerType::HeadingLabel {
-                container.elements_mut().push(text!(literal));
-                return true;
-            }
-            if append_align_closer_to_heading_label(container.elements_mut(), literal) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn append_align_closer_to_last_heading<'t>(
-    elements: &mut Vec<Element<'t>>,
-    literal: &'t str,
-) -> bool {
-    for element in elements.iter_mut().rev() {
-        match element {
-            Element::Container(container)
-                if matches!(container.ctype(), ContainerType::Header(_)) =>
-            {
-                if append_align_closer_to_heading_label(container.elements_mut(), literal)
-                {
-                    return true;
-                }
-            }
-            Element::Container(container) => {
-                let mut nested = std::mem::take(container.elements_mut());
-                let found = append_align_closer_to_last_heading(&mut nested, literal);
-                *container.elements_mut() = nested;
-                if found {
-                    return true;
-                }
-            }
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
-                if append_align_closer_to_last_heading(elements, literal) {
-                    return true;
-                }
-            }
-            Element::Collapsible(collapsible) => {
-                if append_align_closer_to_last_heading(&mut collapsible.elements, literal)
-                {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
 }
 
 fn inside_scored_anchor(source: &str, pos: usize) -> bool {
@@ -1192,12 +867,8 @@ mod targeted_align_tests {
     use super::*;
     use crate::data::PageInfo;
     use crate::layout::Layout;
-    use crate::parsing::rule::impls::block::{RULE_BLOCK, blocks::BLOCK_ALIGN_CENTER};
+    use crate::parsing::rule::impls::block::RULE_BLOCK;
     use crate::settings::{WikitextMode, WikitextSettings};
-    use crate::tree::{
-        AttributeMap, CollapsibleElement, Container, ContainerType, Element, Heading,
-        HeadingLevel,
-    };
 
     #[test]
     fn targeted_align_helpers_cover_branches() {
@@ -1208,10 +879,6 @@ mod targeted_align_tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tokenization = crate::tokenize("x [[/=]]");
         let parser = Parser::new(&tokenization, &page_info, &settings);
-        assert_eq!(
-            align_last_consumed_closer(&parser, Alignment::Center, 0, 0),
-            None
-        );
         assert_eq!(
             align_next_line_end_closer(&parser, Alignment::Center, 0),
             Some(2)
@@ -1241,116 +908,6 @@ mod targeted_align_tests {
         parser.step().expect("identifier");
         assert!(!align_span_keeps_head_breaks(&parser, 0));
 
-        let mut elements = vec![Element::Container(Container::new(
-            ContainerType::Paragraph,
-            vec![Element::Container(Container::new(
-                ContainerType::HeadingLabel,
-                Vec::new(),
-                AttributeMap::new(),
-            ))],
-            AttributeMap::new(),
-        ))];
-        assert!(append_align_closer_to_heading_label(&mut elements, "x"));
-        let mut elements = vec![Element::Container(Container::new(
-            ContainerType::Paragraph,
-            vec![Element::Text(cow!("x"))],
-            AttributeMap::new(),
-        ))];
-        assert!(!append_align_closer_to_heading_label(&mut elements, "x"));
-        let mut elements = vec![Element::Container(Container::new(
-            ContainerType::Paragraph,
-            vec![Element::Container(Container::new(
-                ContainerType::Paragraph,
-                vec![Element::Container(Container::new(
-                    ContainerType::HeadingLabel,
-                    Vec::new(),
-                    AttributeMap::new(),
-                ))],
-                AttributeMap::new(),
-            ))],
-            AttributeMap::new(),
-        ))];
-        assert!(!append_align_closer_to_last_heading(&mut elements, "x"));
-        let mut elements = vec![Element::Container(Container::new(
-            ContainerType::Header(Heading {
-                level: HeadingLevel::One,
-                has_toc: false,
-            }),
-            vec![Element::Container(Container::new(
-                ContainerType::HeadingLabel,
-                Vec::new(),
-                AttributeMap::new(),
-            ))],
-            AttributeMap::new(),
-        ))];
-        assert!(append_align_closer_to_last_heading(&mut elements, "x"));
-        let mut elements = vec![Element::Container(Container::new(
-            ContainerType::Paragraph,
-            vec![Element::Container(Container::new(
-                ContainerType::Header(Heading {
-                    level: HeadingLevel::One,
-                    has_toc: false,
-                }),
-                vec![Element::Container(Container::new(
-                    ContainerType::HeadingLabel,
-                    Vec::new(),
-                    AttributeMap::new(),
-                ))],
-                AttributeMap::new(),
-            ))],
-            AttributeMap::new(),
-        ))];
-        assert!(append_align_closer_to_last_heading(&mut elements, "x"));
-        let mut elements = vec![Element::Anchor {
-            target: None,
-            attributes: AttributeMap::new(),
-            elements: vec![Element::Container(Container::new(
-                ContainerType::Header(Heading {
-                    level: HeadingLevel::One,
-                    has_toc: false,
-                }),
-                vec![Element::Container(Container::new(
-                    ContainerType::HeadingLabel,
-                    Vec::new(),
-                    AttributeMap::new(),
-                ))],
-                AttributeMap::new(),
-            ))],
-        }];
-        assert!(append_align_closer_to_last_heading(&mut elements, "x"));
-        let mut elements = vec![Element::Collapsible(Box::new(CollapsibleElement {
-            elements: vec![Element::Container(Container::new(
-                ContainerType::Header(Heading {
-                    level: HeadingLevel::One,
-                    has_toc: false,
-                }),
-                vec![Element::Container(Container::new(
-                    ContainerType::HeadingLabel,
-                    Vec::new(),
-                    AttributeMap::new(),
-                ))],
-                AttributeMap::new(),
-            ))],
-            unfolded_tail_start: None,
-            wikidot_label_spans: Vec::new(),
-            wikidot_bottom_label_spans: None,
-            wikidot_block_open_elements: Vec::new(),
-            attributes: AttributeMap::new(),
-            start_open: false,
-            show_text: None,
-            hide_text: None,
-            show_top: true,
-            show_bottom: true,
-        }))];
-        assert!(append_align_closer_to_last_heading(&mut elements, "x"));
-
-        let tokenization = crate::tokenize("x[[/=]]");
-        let parser = Parser::new(&tokenization, &page_info, &settings);
-        let mut probe = parser.clone();
-        let _ = align_salvage_segment(&mut probe, &BLOCK_ALIGN_CENTER, 4, false);
-        let _ = align_salvage_segment(&mut probe, &BLOCK_ALIGN_CENTER, 1, true);
-        let _ = align_salvage_segment(&mut probe, &BLOCK_ALIGN_CENTER, 0, false);
-
         for source in [
             "[[=]]\ncentered\n[[/=]]",
             "\\[[=]]\ncentered\n[[/=]]",
@@ -1369,11 +926,9 @@ mod targeted_align_tests {
 
 #[cfg(all(test, feature = "html"))]
 mod targeted_align_batch4_tests {
-    use super::*;
     use crate::data::PageInfo;
     use crate::delayed::{GeneratedInput, GeneratedKind, InputSegment, SlotId};
     use crate::layout::Layout;
-    use crate::parsing::rule::impls::block::blocks::BLOCK_ALIGN_CENTER;
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tokenizer::tokenize_delayed_segments;
@@ -1442,24 +997,7 @@ mod targeted_align_batch4_tests {
     }
 
     #[test]
-    fn align_escaped_owner_direct_parse_and_salvage_candidates() {
-        let page_info = PageInfo::dummy();
-        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        for closer_byte in 0..=8 {
-            let tokenization = crate::tokenize("\u{5b}\u{5b}/=]]");
-            let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().token != Token::LeftBlockEnd {
-                parser.step().expect("closer");
-            }
-            let salvaged = align_salvage_segment(
-                &mut parser,
-                &BLOCK_ALIGN_CENTER,
-                closer_byte,
-                true,
-            );
-            assert!(salvaged.is_some());
-        }
-
+    fn align_heading_closer_lines_stay_bounded() {
         for source in [
             wiki("<<=]]\n+ heading <</=]]\nafter"),
             wiki("<<=]]\n+ heading\n+ <</=]]\nafter"),
@@ -1477,27 +1015,6 @@ mod targeted_align_batch4_tests {
                 crate::parse(&tokenization, &page_info, &settings).into();
             assert!(tree.elements.len() < 1000);
         }
-    }
-
-    #[test]
-    fn align_salvage_segment_at_closer_consumes_empty_elements() {
-        let page_info = PageInfo::dummy();
-        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let tokenization = crate::tokenize("\u{5b}\u{5b}/=]]");
-        let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        let closer_byte = tokenization
-            .tokens()
-            .iter()
-            .find(|token| token.token == Token::LeftBlockEnd)
-            .expect("closer token")
-            .span
-            .start;
-        while parser.current().token != Token::LeftBlockEnd {
-            parser.step().expect("advance to closer");
-        }
-        let salvaged =
-            align_salvage_segment(&mut parser, &BLOCK_ALIGN_CENTER, closer_byte, true);
-        assert!(salvaged.is_some());
     }
 }
 
@@ -1699,138 +1216,6 @@ mod targeted_align_batch5_tests {
         let result = parse_escaped_align_owner(&mut parser, block_rule, delayed, 0)
             .expect("escaped owner delayed");
         assert!(matches!(result.item, Elements::Single(Element::Delayed(_))));
-    }
-
-    #[test]
-    fn consume_heading_align_segments_covers_loop_salvage_and_normal_paths() {
-        let page_info = PageInfo::dummy();
-        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let block_rule = &crate::parsing::rule::impls::block::blocks::BLOCK_ALIGN_CENTER;
-
-        for (source, wikidot_center) in [
-            ("", true),
-            ("\nplain", true),
-            ("\nline\n\u{5b}\u{5b}/=]]", true),
-            ("\nline\n\u{5b}\u{5b}/=]] ", true),
-            ("\nline\n\u{5b}\u{5b}/=]]", false),
-            ("\n+ h \u{5b}\u{5b}/=]]\nline\n\u{5b}\u{5b}/=]]", true),
-            ("\n+ h \u{5b}\u{5b}/=]]\n+ h2 \u{5b}\u{5b}/=]]", true),
-            (
-                "\n\u{5b}\u{5b}code]]\n\u{5b}\u{5b}/=]]\n\u{5b}\u{5b}/code]]",
-                true,
-            ),
-            ("\n@@x\n\u{5b}\u{5b}/=]]", true),
-            ("\n+ h \u{5b}\u{5b}/=]]\n", true),
-            ("\n+ h \u{5b}\u{5b}/=]]\n", false),
-        ] {
-            let tokenization = crate::tokenize(source);
-            let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            assert_eq!(parser.current().token, Token::InputStart);
-            let _ = parser.step();
-            let mut elements = Vec::new();
-            let mut errors = Vec::new();
-            let _ = consume_heading_align_segments(
-                &mut parser,
-                block_rule,
-                Alignment::Center,
-                wikidot_center,
-                "\u{5b}\u{5b}/=]]",
-                &mut elements,
-                &mut errors,
-            );
-            assert!(elements.len() < 1000, "{source:?}");
-        }
-
-        let salvage_fail = "\n+ h \u{5b}\u{5b}/=]]\n";
-        let tokenization = crate::tokenize(salvage_fail);
-        let mut parser = Parser::new_with_recursion_limit_and_user_info(
-            &tokenization,
-            &page_info,
-            &settings,
-            0,
-            &crate::render::SHARED_HANDLE,
-        );
-        assert_eq!(parser.current().token, Token::InputStart);
-        let _ = parser.step();
-        let mut elements = Vec::new();
-        let mut errors = Vec::new();
-        let _ = consume_heading_align_segments(
-            &mut parser,
-            block_rule,
-            Alignment::Center,
-            true,
-            "\u{5b}\u{5b}/=]]",
-            &mut elements,
-            &mut errors,
-        );
-        assert!(elements.is_empty());
-
-        for (source, expected_formed) in [
-            ("\nline\n\u{5b}\u{5b}/=]]", false),
-            ("\n+ h \u{5b}\u{5b}/>]]\n\u{5b}\u{5b}/=]]", false),
-        ] {
-            let tokenization = crate::tokenize(source);
-            let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            assert_eq!(parser.current().token, Token::InputStart);
-            let _ = parser.step();
-            let mut elements = Vec::new();
-            let mut errors = Vec::new();
-            let formed = consume_heading_align_segments(
-                &mut parser,
-                block_rule,
-                Alignment::Right,
-                false,
-                "\u{5b}\u{5b}/>]]",
-                &mut elements,
-                &mut errors,
-            );
-            assert_eq!(formed, expected_formed, "{source:?}");
-        }
-    }
-
-    #[test]
-    fn append_heading_closer_if_needed_handles_heading_and_plain_closers() {
-        let source = "+ h \u{5b}\u{5b}/=]]";
-        let closer = source.find("\u{5b}\u{5b}/=]]").expect("closer");
-        let mut elements = vec![Element::Container(Container::new(
-            ContainerType::Header(crate::tree::Heading {
-                level: crate::tree::HeadingLevel::One,
-                has_toc: false,
-            }),
-            vec![Element::Container(Container::new(
-                ContainerType::HeadingLabel,
-                vec![text!("h")],
-                AttributeMap::new(),
-            ))],
-            AttributeMap::new(),
-        ))];
-        append_heading_closer_if_needed(
-            &mut elements,
-            source,
-            "\u{5b}\u{5b}/=]]",
-            closer,
-            false,
-        );
-        append_heading_closer_if_needed(
-            &mut elements,
-            source,
-            "\u{5b}\u{5b}/=]]",
-            closer,
-            true,
-        );
-        assert!(matches!(
-            elements.as_slice(),
-            [Element::Container(header)]
-                if matches!(
-                    header.elements(),
-                    [Element::Container(label)]
-                        if label.ctype() == ContainerType::HeadingLabel
-                            && matches!(
-                                label.elements().last(),
-                                Some(Element::Text(text)) if text.as_ref() == "\u{5b}\u{5b}/=]]"
-                            )
-                )
-        ));
     }
 
     #[test]

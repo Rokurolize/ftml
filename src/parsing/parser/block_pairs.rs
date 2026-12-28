@@ -3044,6 +3044,7 @@ impl<'a, 't> Scanner<'a, 't> {
             | WikidotBlockKind::AlignLeft
             | WikidotBlockKind::AlignJustify => {
                 !self.in_bibliography_body(closer_index)
+                    && !self.on_heading_line(closer_index)
                     && self.followed_immediately_by_break(closer_end)
                     && !self
                         .align_closer_blocked_by_scored_inline(closer_index, closer_end)

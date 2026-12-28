@@ -30,7 +30,7 @@ use crate::parsing::wikidot_visibility::is_wikidot_void_block_line;
 use crate::tree::AttributeMap;
 use std::borrow::Cow;
 
-pub(super) fn wikidot_preceded_by_underscore_break(
+pub(crate) fn wikidot_preceded_by_underscore_break(
     source: &str,
     pos: usize,
     max_newlines: usize,

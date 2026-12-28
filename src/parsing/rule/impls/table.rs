@@ -26,7 +26,7 @@ use crate::parsing::collect::{
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
 use crate::parsing::parser::{RowSuffixCut, WikidotMidListSwallow};
 use crate::parsing::result::ParagraphSplitKind;
-use crate::parsing::wikidot_scored::ScoredConstruct;
+use crate::parsing::wikidot_scored::{ScoredConstruct, line_run_loses_its_end};
 use crate::tree::{
     Alignment, AttributeMap, ClearFloat, Container, ContainerType, PartialElement, Table,
     TableCell, TableRow, TableType, WikidotBlockShell,
@@ -3277,6 +3277,19 @@ fn try_consume_fn<'r, 't>(
     }
     if parser.settings().layout.legacy()
         && wikidot_leading_pipe_row_is_literal_in_unscored_item(parser)
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    if parser.settings().layout.legacy()
+        && parser.native_blockquote_depth().is_none()
+        && !parser.in_wikidot_anchor_body()
+        && !parser.in_wikidot_span_body()
+        && line_run_loses_its_end(
+            parser.full_text().inner(),
+            parser.current().span.start,
+            &[ScoredConstruct::Anchor, ScoredConstruct::Span],
+            |next_line| next_line.starts_with("||"),
+        )
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

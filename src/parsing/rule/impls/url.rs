@@ -507,6 +507,7 @@ where
     let mut non_ascii_space_boundary = false;
     let mut stopped_before_inline_link = false;
     let mut stopped_before_rawold = false;
+    let mut stopped_before_closing_bold = false;
     loop {
         if parser.at_body_end_boundary() {
             break;
@@ -640,6 +641,13 @@ where
         if !source[url_start..end].contains('|')
             && crate::parsing::token::wikidot_trailing_format_pair(source.as_bytes(), end)
         {
+            break;
+        }
+        if parser.current().token == Token::Bold
+            && parser.current().span.start == end
+            && !crate::parsing::token::wikidot_url_terminal_follows(source, end)
+        {
+            stopped_before_closing_bold = true;
             break;
         }
         if parser.current().span.start == end
@@ -783,6 +791,7 @@ where
         || following_block == WikidotFollowingBlock::Boundary
         || stopped_before_inline_link
         || stopped_before_rawold
+        || stopped_before_closing_bold
         || wikidot_bibcite_starts_here(source, end)
         || wikidot_wrapper_final_body_close(parser, source, end)
         || parser.at_body_end_boundary()

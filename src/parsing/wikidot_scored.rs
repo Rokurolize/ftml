@@ -86,6 +86,33 @@ impl ScoredConstruct {
         Some((scored, pos + consumed))
     }
 
+    fn last_closer(self, source: &str) -> Option<usize> {
+        source
+            .rmatch_indices("[[/")
+            .map(|(pos, _)| pos)
+            .find(|&pos| self.match_closer_at(source, pos).is_some())
+    }
+
+    pub(crate) fn nested_closer(self, source: &str, body_start: usize) -> Option<usize> {
+        let mut depth = 0usize;
+        let mut pos = body_start;
+        while let Some(offset) = source.get(pos..)?.find("[[") {
+            pos += offset;
+            if let Some((_, end)) = self.match_opener_at(source, pos) {
+                depth += 1;
+                pos = end;
+            } else if self.match_closer_at(source, pos).is_none() {
+                pos += 2;
+            } else if depth == 0 {
+                return Some(pos);
+            } else {
+                depth -= 1;
+                pos += 2;
+            }
+        }
+        None
+    }
+
     /// Match `[[/<tag>]]` at `pos` in `source`, returning the byte offset after `]]`.
     pub(crate) fn match_closer_at(self, source: &str, pos: usize) -> Option<usize> {
         let rest = source.get(pos..)?;
@@ -102,6 +129,106 @@ impl ScoredConstruct {
             None
         }
     }
+}
+
+struct OpenTag {
+    construct: ScoredConstruct,
+    scored: bool,
+    pos: usize,
+}
+
+/// Anchors are matched without nesting: a closer takes the first opener since
+/// the previous closer. The other tags nest.
+fn closed_tag(
+    open: &[OpenTag],
+    source: &str,
+    pos: usize,
+    last_closer: usize,
+) -> Option<(usize, usize)> {
+    let closes = |tag: &OpenTag| tag.construct.match_closer_at(source, pos);
+    let innermost = open.iter().rposition(|tag| closes(tag).is_some())?;
+    let slot = if open[innermost].construct == ScoredConstruct::Anchor {
+        let is_anchor = |tag: &OpenTag| tag.construct == ScoredConstruct::Anchor;
+        open.iter()
+            .position(|tag| is_anchor(tag) && tag.pos >= last_closer)
+            .or_else(|| open.iter().position(is_anchor))
+            .unwrap_or(innermost)
+    } else {
+        innermost
+    };
+    Some((slot, closes(&open[slot])?))
+}
+
+/// Live turns `[[a_]]`, `[[span_]]` and `[[ul_]]` into tokens before it reads
+/// table and definition lines, and drops the line breaks on both sides of the
+/// opener and of its closer. A line whose break is dropped runs on into the
+/// next one. The line rules need a line break at the end, so a run that reaches
+/// the end of the page without one stays literal.
+pub(crate) fn line_run_loses_its_end(
+    source: &str,
+    start: usize,
+    constructs: &[ScoredConstruct],
+    continues: impl Fn(&str) -> bool,
+) -> bool {
+    let bytes = source.as_bytes();
+    let mut last_closers: Vec<Option<Option<usize>>> = vec![None; constructs.len()];
+    let mut opener_at = |pos: usize| {
+        constructs.iter().enumerate().find_map(|(slot, construct)| {
+            let (scored, end) = construct.match_opener_at(source, pos)?;
+            let last =
+                *last_closers[slot].get_or_insert_with(|| construct.last_closer(source));
+            last.is_some_and(|closer| closer >= end)
+                .then_some((*construct, scored, end))
+        })
+    };
+    let mut open: Vec<OpenTag> = Vec::new();
+    let mut last_closer = start;
+    let mut pos = start;
+    let mut after_scored_tag = false;
+    while let Some(&byte) = bytes.get(pos) {
+        if byte == b'[' {
+            if source[pos..].starts_with("[[iframe") {
+                return false;
+            }
+            if let Some((construct, scored, end)) = opener_at(pos) {
+                open.push(OpenTag {
+                    construct,
+                    scored,
+                    pos,
+                });
+                after_scored_tag = scored;
+                pos = end;
+                continue;
+            }
+            if let Some((slot, end)) = closed_tag(&open, source, pos, last_closer) {
+                after_scored_tag = open.remove(slot).scored;
+                last_closer = pos;
+                pos = end;
+                continue;
+            }
+        }
+        if byte != b'\n' {
+            after_scored_tag = false;
+            pos += 1;
+            continue;
+        }
+        let next = bytes[pos..]
+            .iter()
+            .position(|byte| !byte.is_ascii_whitespace())
+            .map_or(bytes.len(), |offset| pos + offset);
+        let dropped = after_scored_tag
+            || opener_at(next).is_some_and(|(_, scored, _)| scored)
+            || closed_tag(&open, source, next, last_closer)
+                .is_some_and(|(slot, _)| open[slot].scored);
+        if dropped {
+            pos = next;
+        } else if continues(&source[pos + 1..]) {
+            pos += 1;
+        } else {
+            return false;
+        }
+    }
+    after_scored_tag
 }
 
 #[cfg(test)]

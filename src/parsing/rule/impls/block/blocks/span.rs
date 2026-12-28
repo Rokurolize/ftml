@@ -26,9 +26,11 @@ use super::{
 use crate::delayed::DelayedElement;
 use crate::parsing::collect::consume_valid_comment;
 use crate::parsing::inline_scope::{
+    WIKIDOT_SCORE_KEEP_CLOSING_BREAK_ATTRIBUTE,
     WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE, WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE,
 };
 use crate::parsing::strip_newlines;
+use crate::parsing::wikidot_scored::ScoredConstruct;
 use crate::tree::{
     PartialElement, WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER,
     WIKIDOT_GENERATED_EMPTY_CLASS_MARKER,
@@ -389,6 +391,19 @@ fn parse_fn<'r, 't>(
                 && matches!(bytes.iter().rev().nth(1).copied(), Some(b' ' | b'\t'))
             {
                 attributes.insert(WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE, cow!(""));
+            }
+            let source = parser.full_text().inner();
+            if ScoredConstruct::Span
+                .nested_closer(source, parser.current().span.start)
+                .is_some_and(|closer| {
+                    super::anchor::wikidot_preceded_by_underscore_break(
+                        source,
+                        closer,
+                        usize::MAX,
+                    )
+                })
+            {
+                attributes.insert(WIKIDOT_SCORE_KEEP_CLOSING_BREAK_ATTRIBUTE, cow!(""));
             }
             if scored_starts_next_physical_line || arguments.has_empty_key() {
                 attributes.insert(WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE, cow!(""));

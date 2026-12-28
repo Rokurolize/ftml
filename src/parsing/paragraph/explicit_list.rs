@@ -183,7 +183,13 @@ pub(super) fn wikidot_unscored_explicit_list_lead_stays_wrapped(
         return false;
     }
     explicit_list_holds_nondissolving_block(list)
-        && !explicit_list_starts_with_block(list)
+        && (!explicit_list_starts_with_block(list) || opener_has_trailing_blank(consumed))
+}
+
+fn opener_has_trailing_blank(list_source: &str) -> bool {
+    list_source
+        .split_once("]]")
+        .is_some_and(|(_, after)| after.starts_with([' ', '\t']))
 }
 
 /// REFCORR359: a definition list inside an explicit list item keeps the

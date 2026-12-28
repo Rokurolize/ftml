@@ -1351,7 +1351,9 @@ where
                             rule_start,
                             parser.current().span.start,
                         ) && !explicit_list_deflist_dissolves_lead(&elements))
-                        || (explicit_list_begins_with_loose_item(&elements)
+                        || ((parser.current().token != Token::InputEnd
+                            || explicit_list_holds_block(&elements))
+                            && explicit_list_begins_with_loose_item(&elements)
                             && stack.wikidot_current_run_is_plain_prose())
                     {
                         stack.suppress_wikidot_explicit_pre_dissolve();
@@ -1612,7 +1614,14 @@ where
                 stack.mark_next_unwrapped_after_block();
             }
             if colon_line_vanished && parser.settings().layout.legacy() {
-                stack.end_wikidot_colon_line_vanished();
+                let closer = parser.current();
+                if closer.token == Token::LeftBlockEnd
+                    && !parser.full_text().inner()[..closer.span.start].ends_with('\n')
+                {
+                    stack.end_wikidot_colon_line_before_closer();
+                } else {
+                    stack.end_wikidot_colon_line_vanished();
+                }
             }
             if list_has_same_line_residual || hoisted_list_same_line_residual {
                 stack.mark_next_unwrapped_after_block();
@@ -1697,6 +1706,15 @@ where
                     ))
             {
                 stack.mark_current_unwrapped();
+            }
+            if stack.unwrap_after_scored_span_close() {
+                while matches!(
+                    parser.current().token,
+                    Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+                ) && parser.current().slice != "\\"
+                {
+                    parser.step()?;
+                }
             }
             if literal_iftags_line {
                 stack.mark_wikidot_literal_iftags_line();

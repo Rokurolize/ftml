@@ -21,6 +21,7 @@
 use super::prelude::*;
 use crate::parsing::collect::QuoteBodyCursorInstallation;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
+use crate::parsing::wikidot_scored::line_joins_scored_closer;
 use crate::tree::{Alignment, AttributeMap, Container, PartialElement};
 
 pub const RULE_CENTER: Rule = Rule {
@@ -774,7 +775,11 @@ fn try_consume_fn<'r, 't>(
                 parser.full_text().inner(),
                 parser.current().span.start,
             ))
-            || parser.wikidot_line_follows_explicit_list(parser.current().span.start))
+            || parser.wikidot_line_follows_explicit_list(parser.current().span.start)
+            || line_joins_scored_closer(
+                parser.full_text().inner(),
+                parser.current().span.start,
+            ))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

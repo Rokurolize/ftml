@@ -231,6 +231,42 @@ pub(crate) fn line_run_loses_its_end(
     after_scored_tag
 }
 
+/// The break after a scored closer is dropped, so the next line starts beside
+/// the closer and no line rule can match there.
+pub(crate) fn line_joins_scored_closer(source: &str, start: usize) -> bool {
+    let before = source[..start].trim_ascii_end();
+    let Some(closer) = before.rfind("[[/") else {
+        return false;
+    };
+    let Some(construct) = [ScoredConstruct::Anchor, ScoredConstruct::Span]
+        .into_iter()
+        .find(|construct| {
+            construct.match_closer_at(source, closer) == Some(before.len())
+        })
+    else {
+        return false;
+    };
+    let mut opener = None;
+    for (pos, _) in source[..closer].rmatch_indices("[[") {
+        if construct.match_closer_at(source, pos).is_some() {
+            break;
+        }
+        if let Some(found) = construct.match_opener_at(source, pos) {
+            opener = Some(found);
+            if construct == ScoredConstruct::Span {
+                break;
+            }
+        }
+    }
+    source[before.len()..start].contains('\n')
+        && opener.is_some_and(|(scored, end)| {
+            scored
+                && source
+                    .get(end..closer)
+                    .is_some_and(|body| body.contains("\n\n"))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -290,6 +290,7 @@ fn classify(
         | Token::RightParentheses
         | Token::InputStart => TokenClass::Inert,
         token if is_marker(token) => TokenClass::Inert,
+        _ if is_vertical_space(&tokens[index]) => TokenClass::Inert,
         _ => TokenClass::Opaque,
     }
 }
@@ -1124,18 +1125,27 @@ impl ChunkScan<'_, '_> {
     }
 
     fn is_space(&self, index: Option<usize>) -> bool {
-        index.is_none_or(|index| self.tokens[index].token == Token::Whitespace)
+        index.is_none_or(|index| {
+            self.tokens[index].token == Token::Whitespace
+                || is_vertical_space(&self.tokens[index])
+        })
     }
 
     fn is_opener_space(&self, index: Option<usize>) -> bool {
         index.is_none_or(|index| {
-            self.tokens[index].token == Token::Whitespace
-                && !crate::parsing::rule::impls::inline_delimiter::is_wikidot_underscore_break(
-                    &self.tokens[index],
-                    &self.tokens[index + 1..],
-                )
+            is_vertical_space(&self.tokens[index])
+                || self.tokens[index].token == Token::Whitespace
+                    && !crate::parsing::rule::impls::inline_delimiter::is_wikidot_underscore_break(
+                        &self.tokens[index],
+                        &self.tokens[index + 1..],
+                    )
         })
     }
+}
+
+fn is_vertical_space(token: &ExtractedToken<'_>) -> bool {
+    token.token == Token::DiscardedControl
+        && matches!(token.slice, "\u{000b}" | "\u{000c}")
 }
 
 /// `image_bounded`: the chunk ends or starts at an aligned image, where the
@@ -1245,8 +1255,20 @@ fn scan_chunk(
     pair_symmetric(&mut scan, Token::Bold, InlineFormatKind::Bold);
     pair_symmetric(&mut scan, Token::Italics, InlineFormatKind::Italics);
     pair_symmetric(&mut scan, Token::Underline, InlineFormatKind::Underline);
-    let has_triple_dash =
-        tokens[range.clone()]
+    let is_dash = |token: &ExtractedToken<'_>| token.slice == "-";
+    let dash_runs_around_vertical_space = tokens[range.clone()].windows(4).any(|run| {
+        is_dash(&run[0])
+            && is_vertical_space(&run[1])
+            && run[2].token == Token::DoubleDash
+            && is_dash(&run[3])
+    });
+    let marker_beside_vertical_space = !dash_runs_around_vertical_space
+        && tokens[range.clone()].windows(2).any(|pair| {
+            is_marker(pair[0].token) && is_vertical_space(&pair[1])
+                || is_vertical_space(&pair[0]) && is_marker(pair[1].token)
+        });
+    let has_triple_dash = !marker_beside_vertical_space
+        && tokens[range.clone()]
             .iter()
             .enumerate()
             .any(|(offset, token)| {
@@ -1310,7 +1332,11 @@ fn scan_chunk(
     }
     let paired = scan.pairs.len() * 2 + removed_count;
     let unpaired_marker = paired > 0 && marker_count > paired && kinds.len() > 1;
-    if !image_bounded && !unpaired_marker && !pairs_interleave(&scan.pairs) {
+    if !image_bounded
+        && !marker_beside_vertical_space
+        && !unpaired_marker
+        && !pairs_interleave(&scan.pairs)
+    {
         return;
     }
 

@@ -5868,7 +5868,7 @@ fn push_native_quote_row<'t>(
         return;
     }
     if wikidot && row.kind.is_control_only() {
-        stack.mark_control_only_line();
+        stack.mark_wikidot_invisible_line_occupancy();
     }
     if wikidot
         && !row.paragraph_safe

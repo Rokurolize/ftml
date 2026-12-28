@@ -418,7 +418,19 @@ where
     let adjacent_close_chain =
         target.contains("]][[/") && (target.ends_with("[[/") || scheme_follower);
     let span_scheme_follower = parser.in_wikidot_span_body() && scheme_follower;
-    if !(malformed_spaced_close || adjacent_close_chain || span_scheme_follower) {
+    let blank_label = label_start - target_end > 1
+        && bytes.get(label_start) == Some(&b']')
+        && target.rfind("]][[").is_some_and(|seam| {
+            target[seam + 4..].eq_ignore_ascii_case("div")
+                && parser
+                    .wikidot_block_pair_at_head_byte(target_start + seam + 2)
+                    .is_none()
+        });
+    if !(malformed_spaced_close
+        || adjacent_close_chain
+        || span_scheme_follower
+        || blank_label)
+    {
         return Ok(None);
     }
 
@@ -437,7 +449,7 @@ where
     };
     let raw_label = &source[label_start..close];
     let label = raw_label.trim_matches([' ', '\t']);
-    if label.is_empty() {
+    if label.is_empty() && !blank_label {
         return Ok(None);
     }
     if std::iter::once(parser.current())
@@ -476,6 +488,9 @@ where
             target: None,
         },
     ];
+    if blank_label {
+        elements.insert(1, text!(" "));
+    }
     if !trailing.is_empty() {
         elements.push(text!(trailing));
     }
@@ -2161,7 +2176,7 @@ where
         }
         let label_end = scan.current().span.start;
         let label = crate::parsing::trim_wikidot_ascii(&source[label_from..label_end]);
-        if label.is_empty() {
+        if label.is_empty() && label_end - label_from < 2 {
             return Ok(None);
         }
         scan.step()?;
@@ -2170,7 +2185,8 @@ where
         return Ok(Some(wikidot_adjacent_close_link(
             Cow::Owned(url),
             cow!(label),
-            wikidot_wide_separator_between(source, first_end, label_from),
+            label.is_empty()
+                || wikidot_wide_separator_between(source, first_end, label_from),
         )));
     }
     scan.step()?;
@@ -3850,7 +3866,18 @@ fn try_consume_wikidot_inline_marker<'r, 't>(
         InlineMarkerRole::ColorClose => {
             Element::Partial(PartialElement::InlineColorClose)
         }
-        InlineMarkerRole::Literal => text!(parser.current().slice),
+        InlineMarkerRole::Literal => {
+            let marker = parser.current();
+            let source = parser.full_text().inner();
+            let beside_vertical_space = source[..marker.span.start]
+                .ends_with(['\u{000b}', '\u{000c}'])
+                || source[marker.span.end..].starts_with(['\u{000b}', '\u{000c}']);
+            match (beside_vertical_space, marker.token) {
+                (false, _) => text!(marker.slice),
+                (true, Token::DoubleDash) => Element::LiteralText(cow!("\u{2014}")),
+                (true, _) => Element::LiteralText(cow!(marker.slice)),
+            }
+        }
         InlineMarkerRole::Removed => {
             parser.step()?;
             if parser.current().token == Token::LineBreak {

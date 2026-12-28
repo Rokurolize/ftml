@@ -25,6 +25,7 @@ mod void_body;
 #[cfg(all(test, feature = "html"))]
 mod tests;
 
+pub(super) use self::lookahead::wikidot_preceded_by_underscore_break;
 use self::lookahead::{
     WikidotAnchorOpenerSim, anchor_closers_eaten_by_code_token,
     wikidot_after_sibling_scored_registers_score, wikidot_anchor_body_single_line,
@@ -36,7 +37,7 @@ use self::lookahead::{
     wikidot_newlines_after_anchor_close, wikidot_next_line_is_scored_anchor_inline_cont,
     wikidot_next_line_starts_native_list, wikidot_next_line_starts_pipe_table_or_deflist,
     wikidot_preceded_by_native_list_or_deflist_line,
-    wikidot_preceded_by_underscore_break, wikidot_prefix_has_unclosed_tab_or_collapsible,
+    wikidot_prefix_has_unclosed_tab_or_collapsible,
     wikidot_scored_anchor_followed_by_bare_block,
     wikidot_scored_anchor_in_demoted_div_before_explicit_list,
     wikidot_scored_anchor_leads_explicit_list_with_scored_tail,
@@ -514,7 +515,7 @@ fn parse_fn<'r, 't>(
             if let Some(close_start) =
                 wikidot_matching_anchor_close_start(source, body_source_start)
             {
-                if wikidot_preceded_by_underscore_break(source, close_start, 1) {
+                if wikidot_preceded_by_underscore_break(source, close_start, usize::MAX) {
                     attributes
                         .insert(WIKIDOT_SCORE_KEEP_CLOSING_BREAK_ATTRIBUTE, cow!(""));
                 }

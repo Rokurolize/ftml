@@ -232,7 +232,7 @@ fn empty_inline_construct_space_is_trimmed_before_break_or_paragraph_end() {
 #[test]
 fn discarded_control_trims_surrounding_spaces_but_preserves_a_line_break() {
     let mut stack = ParagraphStack::new_wikidot();
-    stack.mark_discarded_control(false);
+    stack.mark_wikidot_invisible_line_occupancy();
     stack.push_element(text!(" "), true);
     stack.push_element(Element::LineBreak, true);
     stack.push_element(text!("omega"), true);
@@ -245,7 +245,7 @@ fn discarded_control_trims_surrounding_spaces_but_preserves_a_line_break() {
     let mut between_spaces = ParagraphStack::new_wikidot();
     between_spaces.push_element(text!("alpha"), true);
     between_spaces.push_element(text!(" "), true);
-    between_spaces.mark_discarded_control(false);
+    between_spaces.mark_wikidot_invisible_line_occupancy();
     between_spaces.push_element(text!(" "), true);
     between_spaces.push_element(text!("omega"), true);
 
@@ -546,7 +546,6 @@ fn current_run_lifecycle_reset_clears_all_per_run_flags() {
     let mut run = CurrentRunLifecycle {
         unwrapped: true,
         has_discarded_control: true,
-        has_empty_line_control: true,
         complete_raw_line_occupied: true,
         complete_raw_run_after_block: true,
         demoted_comment_break: true,
@@ -659,7 +658,7 @@ fn apply(stack: &mut ParagraphStack<'static>, op: usize) {
         16 => stack.mark_next_unwrapped(),
         17 => stack.mark_wikidot_terminal_backslash(),
         18 => stack.ensure_wikidot_trailing_line_break(),
-        19 => stack.mark_discarded_control(false),
+        19 => stack.mark_wikidot_invisible_line_occupancy(),
         20 => stack.mark_wikidot_advanced_table_cell(),
         21 => stack.mark_keep_lone_break_before_list(),
         22 => stack.clear_wikidot_paired_close_break_marks(),

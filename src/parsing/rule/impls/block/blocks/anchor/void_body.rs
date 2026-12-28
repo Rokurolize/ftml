@@ -564,6 +564,10 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
     match kind {
         WikidotScoredAnchorBlockKind::TrailingBlankInline
         | WikidotScoredAnchorBlockKind::ListBeforeBlockquoteInline => {
+            let body_end = &parser.full_text().inner()[..parser.current().span.start];
+            let authored_closing_break = body_end.rfind("[[/").is_some_and(|closer| {
+                wikidot_preceded_by_underscore_break(body_end, closer, usize::MAX)
+            });
             let mut inline = Vec::new();
             for element in body_elements {
                 match element {
@@ -586,6 +590,9 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                 Some(Element::LineBreak | Element::LineBreaks(_))
             ) {
                 inline.pop();
+            }
+            if authored_closing_break {
+                inline.push(Element::LineBreak);
             }
             let anchor = Element::Anchor {
                 elements: inline,

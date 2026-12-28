@@ -671,6 +671,11 @@ fn assemble_explicit_list_items<'r, 't>(
         && wikidot_list_opener_has_trailing_space(
             parser.full_text().inner(),
             opener_start,
+        )
+        && !head_line_break_is_absorbed(
+            parser.full_text().inner(),
+            opener_start,
+            &elements,
         );
     let (nested_explicit_scored_flags, has_crossed_collapsible, top_li_leading_nl_flags) =
         if wikidot {
@@ -4504,12 +4509,21 @@ pub(super) fn push_literal_list_item<'t>(
                 ) || matches!(
                     element,
                     Element::HorizontalRule
+                        | Element::ClearFloat(_)
+                        | Element::ContentSeparator
+                        | Element::Code(_)
+                        | Element::TableOfContents { .. }
+                        | Element::BibliographyBlock { .. }
+                        | Element::Table(crate::tree::Table {
+                            table_type: TableType::Advanced,
+                            ..
+                        })
                         | Element::WikidotBlockFrame { .. }
                         | Element::Partial(PartialElement::WikidotBlockOpen(
                             crate::tree::WikidotBlockShell::Div { .. }
                                 | crate::tree::WikidotBlockShell::Align { .. }
                         ))
-                )
+                ) || matches!(element, Element::Image(image) if image.alignment.is_some())
             }) || starts_with_crossed_collapsible
                 || deeper_blank_before_content)
         {

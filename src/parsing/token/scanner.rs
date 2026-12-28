@@ -877,6 +877,13 @@ fn is_wikidot_url_terminal_byte(byte: u8) -> bool {
         || matches!(byte, b'%' | b'/' | b'?' | b'=' | b'&' | b'~' | b'_')
 }
 
+pub(crate) fn wikidot_url_terminal_follows(source: &str, start: usize) -> bool {
+    source.as_bytes()[start..]
+        .iter()
+        .take_while(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'"' | b'\''))
+        .any(|byte| is_wikidot_url_terminal_byte(*byte))
+}
+
 pub(crate) fn wikidot_dash_split_bold_pair_end(
     bytes: &[u8],
     start: usize,

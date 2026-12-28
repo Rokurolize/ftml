@@ -671,7 +671,7 @@ fn wikidot_pipe_table_swallows_immediate_scored_anchor_line() {
         ),
         (
             "|| a || b ||\n\n[[a_ href=\"https://example.com\"]]kept[[/a]]",
-            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><a href=\"https://example.com\">kept</a>",
+            "|| a || b ||<a href=\"https://example.com\">kept</a>",
         ),
         (
             "|| a || b ||\n[[a href=\"https://example.com\"]]unscored[[/a]]",

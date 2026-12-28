@@ -195,7 +195,6 @@ impl LiteralDivRunState {
 pub(crate) struct CurrentRunLifecycle {
     pub(crate) unwrapped: bool,
     pub(crate) has_discarded_control: bool,
-    pub(crate) has_empty_line_control: bool,
     pub(crate) complete_raw_line_occupied: bool,
     pub(crate) complete_raw_run_after_block: bool,
     pub(crate) demoted_comment_break: bool,

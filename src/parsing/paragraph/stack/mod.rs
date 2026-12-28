@@ -2057,20 +2057,6 @@ impl<'t> ParagraphStack<'t> {
     }
 
     #[inline]
-    pub fn mark_discarded_control(&mut self, keep_empty: bool) {
-        self.mark_wikidot_invisible_line_occupancy();
-        if self.wikidot && keep_empty {
-            self.current_run.has_empty_line_control = true;
-        }
-    }
-
-    #[inline]
-    pub(crate) fn mark_control_only_line(&mut self) {
-        self.mark_wikidot_invisible_line_occupancy();
-        self.current_run.has_empty_line_control = true;
-    }
-
-    #[inline]
     pub(crate) fn mark_wikidot_empty_raw_pair_paragraph(&mut self) {
         if self.wikidot {
             self.wikidot_empty_raw_pair_paragraph = true;
@@ -3580,10 +3566,8 @@ impl<'t> ParagraphStack<'t> {
             std::mem::take(&mut self.wikidot_empty_raw_pair_paragraph);
         let spaced_empty_inline_paragraph =
             self.wikidot && wikidot_spaced_empty_inline_paragraph(&self.current);
-        let control_only_paragraph = self.wikidot
-            && ((!has_visible_content && self.current_run.has_empty_line_control)
-                || empty_raw_pair_paragraph
-                || spaced_empty_inline_paragraph);
+        let control_only_paragraph =
+            self.wikidot && (empty_raw_pair_paragraph || spaced_empty_inline_paragraph);
         if !has_visible_content && !control_only_paragraph {
             return None;
         }

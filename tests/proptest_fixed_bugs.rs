@@ -1223,7 +1223,7 @@ proptest! {
             }
             3 => (
                 format!("{}[!--{}--]", " ".repeat(variation + 1), ["", "x", " x "][variation]),
-                "<p></p>".to_owned(),
+                String::new(),
             ),
             4 => ("> ,,,,".to_owned(), "<blockquote><p></p></blockquote>".to_owned()),
             5 => {

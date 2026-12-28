@@ -226,7 +226,7 @@ fn wikidot_empty_construct_retention_shapes() {
         ("1_raw", "@@@@", ""),
         ("2_space_backslash", " \\", "<br />\n"),
         ("3_empty_span", "[[span class=\"foo\"]][[/span]]", ""),
-        ("4_space_comment", " [!-- --]", "<p></p>"),
+        ("4_space_comment", " [!-- --]", ""),
         (
             "5_quote_commas",
             "> ,,,,",

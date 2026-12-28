@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod blank_head;
 mod crossed_tail;
 mod parse;
 mod row_tail;
@@ -40,6 +41,7 @@ use crate::tree::{
 };
 use std::borrow::Cow;
 
+use self::blank_head::*;
 use self::crossed_tail::*;
 pub(crate) use self::parse::parse_wikidot_implicit_list_block;
 use self::parse::*;

@@ -6620,6 +6620,9 @@ fn lower_inline_span_open<'t>(
     let keep_preceding_break = attributes
         .remove(WIKIDOT_SCORE_KEEP_PRECEDING_BREAK_ATTRIBUTE)
         .is_some();
+    let keep_closing_break = attributes
+        .remove(WIKIDOT_SCORE_KEEP_CLOSING_BREAK_ATTRIBUTE)
+        .is_some();
     let definition_term_nested = attributes
         .remove(WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER)
         .is_some();
@@ -6710,8 +6713,9 @@ fn lower_inline_span_open<'t>(
             },
             scored,
         );
-        if definition_term_nested && let Some(tail) = active.active_tail {
-            active.scopes[tail].definition_term_nested = true;
+        if let Some(tail) = active.active_tail {
+            active.scopes[tail].definition_term_nested = definition_term_nested;
+            active.scopes[tail].keep_closing_break = keep_closing_break;
         }
         active.record_open_instance(current);
         if scored {
@@ -6822,7 +6826,9 @@ fn lower_inline_span_close<'t, I>(
         active.pop_istack_through_anchor();
         return;
     }
-    if scored {
+    if scored
+        && !resolved.is_some_and(|position| active.scopes[position].keep_closing_break)
+    {
         while matches!(
             state.run.last(),
             Some(Element::LineBreak | Element::LineBreaks(_))

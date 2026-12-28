@@ -93,6 +93,11 @@ fn try_consume_fn<'r, 't>(
         return ok!(Element::LineBreak);
     }
 
+    if paragraph_break && scored_span_closes_after_break(parser) {
+        parser.step_n(2)?;
+        return ok!(Element::LineBreak);
+    }
+
     if parser.settings().layout.legacy()
         && paragraph_break
         && parser.native_blockquote_depth().is_some()
@@ -243,9 +248,15 @@ where
         Token::LeftBlockEnd => {
             let mut probe = parser.clone();
             probe.step().is_ok()
-                && probe
-                    .get_block_name_after_end_marker()
-                    .is_ok_and(|head| is_wikidot_block_level_close_tag(&head.name))
+                && probe.get_block_name_after_end_marker().is_ok_and(|head| {
+                    is_wikidot_block_level_close_tag(&head.name)
+                        && (!needs_wikidot_opener(&head.name)
+                            || parser
+                                .wikidot_block_pair_at_closer_byte(
+                                    parser.current().span.start,
+                                )
+                                .is_some())
+                })
         }
         Token::Equals => {
             parser
@@ -264,6 +275,26 @@ fn needs_wikidot_closer(name: &str) -> bool {
     base.eq_ignore_ascii_case("div")
         || base.eq_ignore_ascii_case("collapsible")
         || matches!(base, "=" | "<" | ">" | "==")
+}
+
+fn scored_span_closes_after_break<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    let mut probe = parser.clone();
+    parser.in_wikidot_scored_span_body()
+        && probe.step_n(2).is_ok()
+        && probe.current().token == Token::LeftBlockEnd
+        && probe.step().is_ok()
+        && probe
+            .get_block_name_after_end_marker()
+            .is_ok_and(|head| head.name.eq_ignore_ascii_case("span"))
+}
+
+fn needs_wikidot_opener(name: &str) -> bool {
+    needs_wikidot_closer(name)
+        || name.eq_ignore_ascii_case("ul")
+        || name.eq_ignore_ascii_case("ol")
 }
 
 fn wikidot_next_is_align_block<'r, 't>(parser: &Parser<'r, 't>) -> bool

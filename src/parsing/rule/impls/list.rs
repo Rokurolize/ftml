@@ -26,6 +26,7 @@ use super::prelude::*;
 use crate::parsing::collect::{collect_consume_keep_split, consume_valid_comment};
 use crate::parsing::paragraph::ParagraphStack;
 use crate::parsing::parser::QuoteBodyLineStatus;
+use crate::parsing::wikidot_scored::{ScoredConstruct, line_run_loses_its_end};
 use crate::parsing::{
     DepthItem, DepthList, ParagraphSplitEntry, ParagraphSplitKind, ParseSuccess,
     process_depths,
@@ -293,6 +294,19 @@ fn try_consume_fn<'r, 't>(
         && wikidot_list_suppressed_by_scored_anchor_close(
             parser.full_text().inner(),
             parser.current().span.start,
+        )
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
+    if parser.settings().layout.legacy()
+        && parser.native_blockquote_depth().is_none()
+        && !parser.in_wikidot_anchor_body()
+        && !parser.in_wikidot_span_body()
+        && line_run_loses_its_end(
+            parser.full_text().inner(),
+            parser.current().span.start,
+            &[ScoredConstruct::Anchor, ScoredConstruct::Span],
+            |next_line| next_line.trim_start_matches(' ').starts_with(['*', '#']),
         )
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));

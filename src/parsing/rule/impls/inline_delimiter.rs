@@ -166,6 +166,12 @@ pub(super) fn assert_unpadded_open<'r, 't>(
     token: Token,
 ) -> Result<(), ParseError> {
     assert_step(parser, token)?;
+    if parser.settings().layout.legacy()
+        && parser.current().token == Token::DiscardedControl
+        && matches!(parser.current().slice, "\u{000b}" | "\u{000c}")
+    {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     if parser.current().token == Token::Whitespace
         && !(parser.settings().layout.legacy()
             && is_wikidot_underscore_break(parser.current(), parser.remaining()))

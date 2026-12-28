@@ -900,12 +900,7 @@ where
                         literal_gallery_pending = false;
                     }
                     if parser.current().token == Token::DiscardedControl {
-                        let keep_empty =
-                            parser.current().slice.chars().all(|character| {
-                                matches!(character as u32,
-                                0x01..=0x08 | 0x0e..=0x1a | 0x1c..=0x1f)
-                            });
-                        stack.mark_discarded_control(keep_empty);
+                        stack.mark_wikidot_invisible_line_occupancy();
                     }
                     if comment
                         && parser.settings().layout.legacy()
@@ -920,12 +915,9 @@ where
                             spaced_prefix,
                         );
                         if occ.is_some_and(|end| !wikidot_footnote_opener_at(window, end))
+                            && (spaced_prefix || stack.current_empty())
                         {
-                            if spaced_prefix && !stack.current_empty() {
-                                stack.mark_control_only_line();
-                            } else if stack.current_empty() {
-                                stack.mark_wikidot_invisible_line_occupancy();
-                            }
+                            stack.mark_wikidot_invisible_line_occupancy();
                         }
                     }
                     if parser.settings().layout.legacy()

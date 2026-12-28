@@ -145,10 +145,14 @@ fn without_raw_text(line: &str) -> Cow<'_, str> {
     }
     let mut escaped = String::with_capacity(line.len());
     let mut kept = 0;
-    for escape in crate::wikidot_raw_escape::raw_escapes(line) {
-        escaped.push_str(&line[kept..escape.start]);
-        escaped.push(PLACEHOLDER_OPEN);
-        kept = escape.end;
+    let mut escapes = crate::wikidot_raw_escape::raw_escapes(line);
+    escapes.sort_unstable_by_key(|escape| escape.start);
+    for escape in escapes {
+        if escape.start >= kept {
+            escaped.push_str(&line[kept..escape.start]);
+            escaped.push(PLACEHOLDER_OPEN);
+        }
+        kept = kept.max(escape.end);
     }
     escaped.push_str(&line[kept..]);
 
@@ -1659,6 +1663,8 @@ mod targeted_batch4_tests {
             ("* a``**``**\n* **b**", vec![14]),
             ("* a``b **\n* **b**", vec![12]),
             ("* @@``@@** @@``@@\n* **b**", vec![]),
+            ("* @@x@@ @<**>@**\n* **b**", vec![19]),
+            ("* @@a @<**>@ b@@**\n* **b**", vec![21]),
             ("* a @@``x@@ **\n* **b**", vec![17]),
             ("* @@**@@ **a**\n* **b**", vec![]),
             ("* a **\n\n* **b**", vec![]),

@@ -121,6 +121,7 @@ pub(crate) struct LiteralDivRunState {
     pub(crate) range: Option<(usize, usize)>,
     pub(crate) bare: bool,
     pub(crate) pending: bool,
+    pub(crate) next_joined: bool,
 }
 
 impl LiteralDivRunState {
@@ -152,7 +153,7 @@ impl LiteralDivRunState {
 
     pub(crate) fn take_closable_range(
         &mut self,
-        followed_by_div: bool,
+        joined_to_div: bool,
         finished_len: usize,
     ) -> Option<(usize, usize)> {
         if !self.wrap_enabled {
@@ -160,7 +161,7 @@ impl LiteralDivRunState {
         }
         let (start, end) = self.range.take()?;
         let bare = std::mem::take(&mut self.bare);
-        if bare || followed_by_div || start >= end || end > finished_len {
+        if bare || joined_to_div || start >= end || end > finished_len {
             return None;
         }
         Some((start, end))

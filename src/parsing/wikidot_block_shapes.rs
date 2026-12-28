@@ -28,6 +28,16 @@ pub(crate) fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Optio
         .position(|window| window.eq_ignore_ascii_case(needle))
 }
 
+/// Whether a table row head comes next, which ends a Wikidot table head even
+/// inside an open quote.
+pub(crate) fn wikidot_row_head_follows(source: &str, at: usize) -> bool {
+    const ROW: &[u8] = b"[[row";
+    let rest = source.as_bytes()[at..].trim_ascii_start();
+    rest.get(..ROW.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(ROW))
+        && matches!(rest.get(ROW.len()), Some(b']' | b' ' | b'\t' | b'\n'))
+}
+
 pub(crate) fn wikidot_footnote_div_body_literalizes(
     source: &str,
     head_end: usize,

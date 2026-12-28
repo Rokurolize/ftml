@@ -1,0 +1,29 @@
+[
+    {
+        "token": "line-break",
+        "rule": "block-module",
+        "span": [
+            17,
+            18
+        ],
+        "kind": "block-malformed-arguments"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            0,
+            2
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "right-link",
+        "rule": "fallback",
+        "span": [
+            12,
+            15
+        ],
+        "kind": "no-rules-match"
+    }
+]

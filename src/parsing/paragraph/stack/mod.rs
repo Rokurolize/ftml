@@ -36,6 +36,14 @@ pub(crate) use self::transitions::{
     SuppressionSeamState,
 };
 
+fn ends_with_div_closer(text: &str) -> bool {
+    let text = text.trim_end_matches([' ', '\n']);
+    text.len()
+        .checked_sub("[[/div]]".len())
+        .and_then(|start| text.get(start..))
+        .is_some_and(|closer| closer.eq_ignore_ascii_case("[[/div]]"))
+}
+
 fn wikidot_literal_div_line_text(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     lower.contains("[[div") && lower.contains("[[/div]]")
@@ -1834,6 +1842,11 @@ impl<'t> ParagraphStack<'t> {
     }
 
     #[inline]
+    pub(crate) fn record_next_element_joined(&mut self, joined: bool) {
+        self.literal_div_run.next_joined = joined;
+    }
+
+    #[inline]
     pub(crate) fn enable_wikidot_div_literal_run_wrap(&mut self) {
         self.literal_div_run.enable_wrap();
     }
@@ -1904,9 +1917,24 @@ impl<'t> ParagraphStack<'t> {
     }
 
     fn close_wikidot_div_literal_run(&mut self, followed_by_div: bool) {
+        let closes_div = || {
+            let mut tail: Vec<&str> = self
+                .finished
+                .iter()
+                .rev()
+                .map_while(|element| match element {
+                    Element::Text(text) => Some(text.as_ref()),
+                    _ => None,
+                })
+                .collect();
+            tail.reverse();
+            ends_with_div_closer(&tail.concat())
+        };
+        let joined_to_div =
+            followed_by_div && (self.literal_div_run.next_joined || closes_div());
         let Some((start, end)) = self
             .literal_div_run
-            .take_closable_range(followed_by_div, self.finished.len())
+            .take_closable_range(joined_to_div, self.finished.len())
         else {
             return;
         };

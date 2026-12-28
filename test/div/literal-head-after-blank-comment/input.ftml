@@ -1,0 +1,11 @@
+[[div]]
+a
+[[div]]
+b
+[[/div]]
+
+[!-- c --]
+
+[[div class="d"]]
+e
+[[/div]]

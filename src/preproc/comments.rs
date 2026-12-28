@@ -83,6 +83,48 @@ fn invalid_bracketed_literal_opener(
     ))
 }
 
+const MARKER_OPENER: &str = "[!--ftml-";
+
+/// The compatibility passes write markers in comment syntax, and a marker must
+/// not close a comment that the author never closed.
+pub(super) fn keep_markers_from_closing_comments(text: &mut String) {
+    if !text.contains(MARKER_OPENER) {
+        return;
+    }
+    let is_marker = |open: usize| text[open..].starts_with(MARKER_OPENER);
+    let last_close = text
+        .rmatch_indices("--]")
+        .map(|(close, _)| close)
+        .find(|&close| {
+            !text[..close]
+                .rfind("[!--")
+                .is_some_and(|open| is_marker(open) && !text[open..close].contains("--]"))
+        });
+    let unclosed = |open: usize| {
+        !is_marker(open) && last_close.is_none_or(|close| close < open + "[!--".len())
+    };
+    let openers: Vec<usize> = text
+        .match_indices("[!--")
+        .map(|(open, _)| open)
+        .filter(|&open| unclosed(open))
+        .collect();
+    if openers.is_empty() {
+        return;
+    }
+    let verbatim = super::block_heads::verbatim_ranges(text);
+    let mut output = String::with_capacity(text.len());
+    let mut copied = 0;
+    for open in openers {
+        if !super::index_in_ranges(&verbatim, open) {
+            output.push_str(&text[copied..=open]);
+            output.push(super::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL);
+            copied = open + 1;
+        }
+    }
+    output.push_str(&text[copied..]);
+    *text = output;
+}
+
 pub(super) fn substitute_wikidot(text: &mut String) {
     substitute_wikidot_impl(text, false);
 }
@@ -1879,6 +1921,42 @@ mod tests {
 #[cfg(test)]
 mod targeted_comment_edge_tests {
     use super::*;
+
+    #[test]
+    fn markers_do_not_close_an_unclosed_comment() {
+        const BARE: char = crate::preproc::typography::WIKIDOT_STRIPPED_FFFD_SENTINEL;
+        for (source, expected) in [
+            ("[!-- a", "[!-- a".to_owned()),
+            (
+                "[!-- a [!--ftml-b--]",
+                format!("[{BARE}!-- a [!--ftml-b--]"),
+            ),
+            (
+                "[!-- a --] [!--ftml-b--]",
+                "[!-- a --] [!--ftml-b--]".to_owned(),
+            ),
+            (
+                "[!--ftml-b--] [!-- a --]",
+                "[!--ftml-b--] [!-- a --]".to_owned(),
+            ),
+            (
+                "[!-- a [!--ftml-b--] --]",
+                "[!-- a [!--ftml-b--] --]".to_owned(),
+            ),
+            (
+                "[!-- a --] [!--] [!--ftml-b--]",
+                format!("[!-- a --] [{BARE}!--] [!--ftml-b--]"),
+            ),
+            (
+                "[[code]]\n[!--\n[[/code]]\n[!-- [!--ftml-b--]",
+                format!("[[code]]\n[!--\n[[/code]]\n[{BARE}!-- [!--ftml-b--]"),
+            ),
+        ] {
+            let mut text = source.to_owned();
+            keep_markers_from_closing_comments(&mut text);
+            assert_eq!(text, expected);
+        }
+    }
 
     #[test]
     fn refine_comment_literal_ranges_handles_invalid_bracketed_openers() {

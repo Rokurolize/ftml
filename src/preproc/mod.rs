@@ -54,6 +54,7 @@ pub(crate) fn substitute_wikidot_post_iftags(text: &mut String) {
     compatibility::substitute_wikidot(text);
     compatibility::inject_wikidot_footnote_block_lines(text);
     compatibility::split_wikidot_bibliography_footnoteblock(text);
+    comments::keep_markers_from_closing_comments(text);
     typography::substitute_wikidot_after_iftags(text);
 }
 pub use self::parser_functions::{
@@ -267,6 +268,7 @@ fn preprocess_internal(text: &mut String, wikidot_compatibility: bool) {
         compatibility::substitute_wikidot(text);
         compatibility::inject_wikidot_footnote_block_lines(text);
         compatibility::split_wikidot_bibliography_footnoteblock(text);
+        comments::keep_markers_from_closing_comments(text);
         typography::substitute_wikidot_deferring_conditionals(text);
         whitespace::filter_characters(text, true);
         if text.contains(parser_functions::WIKIDOT_TRUNCATED_UTF8_SENTINEL) {

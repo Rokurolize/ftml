@@ -60,32 +60,73 @@ fn module_head(source: &[u8], at: usize) -> Option<usize> {
     .map(|end| end.body)
 }
 
-type Head = fn(&[u8], usize) -> Option<usize>;
+struct Host {
+    opener: &'static [u8],
+    head: fn(&[u8], usize) -> Option<usize>,
+    closer: &'static [u8],
+    innermost: bool,
+}
 
-fn mask_hosted_bodies(source: &mut [u8]) {
-    let hosts: [(&[u8], Head, &[u8]); 2] = [
-        (b"[[html", html_head, b"[[/html]]"),
-        (b"[[module", module_head, b"\n[[/module]]"),
-    ];
-    for (opener, head, closer) in hosts {
-        let mut at = 0;
-        while let Some(open) = find(source, at, opener) {
-            at = open + opener.len();
-            if open > 0 && source[open - 1] != b'\n' {
-                continue;
+impl Host {
+    fn next_head(&self, source: &[u8], mut at: usize) -> Option<(usize, usize)> {
+        while let Some(open) = find(source, at, self.opener) {
+            at = open + self.opener.len();
+            if (open == 0 || source[open - 1] == b'\n')
+                && let Some(body) = (self.head)(source, open)
+            {
+                return Some((open, body));
             }
-            let Some(body) = head(source, open) else {
-                continue;
-            };
-            let Some(close) = find(source, body, closer) else {
-                break;
-            };
-            if find(&source[..close], body, opener).is_none() {
-                source[open..close + closer.len()].fill(MASK);
+        }
+        None
+    }
+}
+
+const HOSTS: [Host; 2] = [
+    Host {
+        opener: b"[[html",
+        head: html_head,
+        closer: b"[[/html]]",
+        innermost: false,
+    },
+    Host {
+        opener: b"[[module",
+        head: module_head,
+        closer: b"\n[[/module]]",
+        innermost: true,
+    },
+];
+
+fn mask_hosted_bodies(source: &mut [u8]) -> Vec<Range<usize>> {
+    let mut hosted = Vec::new();
+    for host in HOSTS {
+        let closer = host.closer;
+        let mut at = 0;
+        let mut close = 0;
+        while let Some((open, body)) = host.next_head(source, at) {
+            at = body;
+            if close < body {
+                let Some(next) = find(source, body, closer) else {
+                    break;
+                };
+                close = next;
+            }
+            if !host.innermost || host.next_head(&source[..close], body).is_none() {
                 at = close + closer.len();
+                source[open..at].fill(MASK);
+                hosted.push(open..at);
             }
         }
     }
+    hosted
+}
+
+/// The text that Wikidot stores away before any rule for divs or lists runs.
+pub(super) fn verbatim_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut ranges = super::whitespace::wikidot_literal_body_ranges(text);
+    let mut source = text.as_bytes().to_vec();
+    mask_ranges(&mut source, ranges.iter().cloned());
+    ranges.extend(mask_hosted_bodies(&mut source));
+    super::merge_sorted_ranges(ranges)
 }
 
 /// A footnote takes the whitespace before it, so a head on the line above does
@@ -270,6 +311,16 @@ fn last_list_tag_opens(source: &[u8], range: Range<usize>) -> Option<bool> {
     })
 }
 
+fn before_blanks_and_comments(text: &str) -> &str {
+    let mut before = text.trim_end_matches([' ', '\n']);
+    while let Some(comment) = before.strip_suffix("--]")
+        && let Some(open) = comment.rfind("[!--")
+    {
+        before = before[..open].trim_end_matches([' ', '\n']);
+    }
+    before
+}
+
 /// Keeps an unpaired div head inside a paired div from opening a block.
 fn literal_edits(
     text: &str,
@@ -299,7 +350,7 @@ fn literal_edits(
                 && line_end_after(text.as_bytes(), close + 2).is_some()
         });
         if head && open < paired_until && !joined && !in_list {
-            let line = text[..open].trim_end_matches([' ', '\n']).len();
+            let line = before_blanks_and_comments(&text[..open]).len();
             if line
                 .checked_sub(b"[[/div]]".len())
                 .is_some_and(|close| (DIV.closer)(text.as_bytes(), close).is_some())
@@ -332,4 +383,42 @@ pub(super) fn canonicalize(text: &mut String) {
     }
     output.push_str(&text[copied..]);
     *text = output;
+}
+
+#[test]
+fn hosted_bodies_keep_their_div_lines() {
+    let divs =
+        "[[div class=\"demo\"]] text [[toc]]\n[[/div]]\n[[div]]\n[[div]]\nx\n[[/div]]\n";
+    for (opener, closer) in [
+        ("[[html]]", "[[/html]]"),
+        ("[[module ListPages]]", "[[/module]]"),
+    ] {
+        for line in [
+            "",
+            "[[html-example\n",
+            "[[module-example\n",
+            "a [[html]]\n",
+            "a [[module CSS]]\n",
+            "[[module]]\n",
+        ] {
+            let source = format!("{opener}\n{line}{divs}{closer}");
+            let mut text = source.clone();
+            canonicalize(&mut text);
+            super::compatibility::substitute_wikidot(&mut text);
+            assert_eq!(text, source);
+        }
+    }
+
+    let mut nested =
+        "[[module A]]\n[[module B]]\n[[div class=\"d\"]] y [[toc]]\n[[/div]]\nx\n[[/module]]"
+            .to_owned();
+    let unchanged = nested.clone();
+    canonicalize(&mut nested);
+    assert_eq!(nested, unchanged);
+
+    let mut outer =
+        "[[module A]]\n[[div class=\"d\"]] y [[toc]]\n[[/div]]\n[[module B]]\nx\n[[/module]]"
+            .to_owned();
+    canonicalize(&mut outer);
+    assert!(outer.contains("[[div class=\"d\"]]\n[[/div]]"), "{outer}");
 }

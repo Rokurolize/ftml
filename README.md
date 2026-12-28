@@ -10,34 +10,37 @@ Requires Rust 1.95 or later. The `ftml` crate on crates.io is the upstream versi
 
 ### Rust
 
-```toml
-[dependencies]
-ftml = { git = "https://github.com/Rokurolize/ftml", branch = "main" }
+```sh
+cargo add ftml --git https://github.com/Rokurolize/ftml --branch main
 ```
 
 ```rust
-use ftml::data::{PageInfo, ScoreValue};
-use ftml::layout::Layout;
-use ftml::render::{Render, html::HtmlRender};
-use ftml::settings::{WikitextMode, WikitextSettings};
+fn render_wikidot(source: &str) -> ftml::render::html::HtmlOutput {
+    use ftml::data::{PageInfo, ScoreValue};
+    use ftml::layout::Layout;
+    use ftml::render::{Render, html::HtmlRender};
+    use ftml::settings::{WikitextMode, WikitextSettings};
 
-let page_info = PageInfo {
-    page: "preview".into(),
-    category: None,
-    site: "preview".into(),
-    title: "Preview".into(),
-    alt_title: None,
-    score: ScoreValue::Integer(0),
-    tags: vec![],
-    language: "en".into(),
-};
-let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let page_info = PageInfo {
+        page: "preview".into(),
+        category: None,
+        site: "preview".into(),
+        title: "Preview".into(),
+        alt_title: None,
+        score: ScoreValue::Integer(0),
+        tags: vec![],
+        language: "en".into(),
+    };
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
 
-let mut text = String::from("**Hello**, //world//!");
-ftml::preprocess_for_layout(&mut text, settings.layout);
-let tokens = ftml::tokenize(&text);
-let (tree, _errors) = ftml::parse(&tokens, &page_info, &settings).into();
-let output = HtmlRender.render(&tree, &page_info, &settings);
+    let mut text = source.to_owned();
+    ftml::preprocess_for_layout(&mut text, settings.layout);
+    let tokens = ftml::tokenize(&text);
+    let (tree, _errors) = ftml::parse(&tokens, &page_info, &settings).into();
+    HtmlRender.render(&tree, &page_info, &settings)
+}
+
+let output = render_wikidot("**Hello**, //world//!");
 
 assert_eq!(output.body, "<p><strong>Hello</strong>, <em>world</em>!</p>");
 ```
@@ -50,6 +53,7 @@ The `render_html_jsonl` example reads one JSON object per line on standard input
 
 ```sh
 cargo build --locked --profile probe --example render_html_jsonl
+
 echo '{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"1","title":"","source":"**Hello**, //world//!"}' \
   | target/probe/examples/render_html_jsonl --html-only
 ```

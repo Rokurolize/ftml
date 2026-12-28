@@ -1391,9 +1391,8 @@ fn wikidot_refcorr168_explicit_list_and_pipe_table_parity() {
 
 #[test]
 fn wikidot_historical_explicit_list_and_crossed_collapsible_parity() {
-    // refcorr123 #178: a crossed [[collapsible]] opening inside [[ul]]/[[ol]]
-    // without closing before [[/ul]]/[[/ol]] uses `list-style: none; display: inline`,
-    // while an uncrossed [[collapsible]] closed inside the list keeps `list-style: none`.
+    // refcorr123 #178 and REFCORR428: a [[collapsible]] directly inside [[ul]]/[[ol]]
+    // uses `list-style: none; display: inline`, whether or not it closes in the list.
     let crossed_ul =
         render_wikidot("[[ul]][[collapsible]][[li]]a[[/ul]][[/li]][[/collapsible]]");
     assert!(
@@ -1427,7 +1426,7 @@ fn wikidot_historical_explicit_list_and_crossed_collapsible_parity() {
     let uncrossed_ul = render_wikidot("[[ul]][[collapsible]]a[[/collapsible]][[/ul]]");
     assert!(
         uncrossed_ul.starts_with(
-            "<ul>\n<li style=\"list-style: none\"><div class=\"collapsible-block\">"
+            "<ul>\n<li style=\"list-style: none; display: inline\"><div class=\"collapsible-block\">"
         ),
         "unexpected uncrossed ul+collapsible HTML: {uncrossed_ul:?}",
     );

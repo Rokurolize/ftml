@@ -3049,6 +3049,13 @@ impl<'a, 't> Scanner<'a, 't> {
                     && !self
                         .align_closer_blocked_by_scored_inline(closer_index, closer_end)
             }
+            WikidotBlockKind::Collapsible => {
+                const CLOSER: &str = "[[/collapsible]]";
+                let start = self.tokens[closer_index].span.start;
+                self.source
+                    .get(start..start + CLOSER.len())
+                    .is_some_and(|closer| closer.eq_ignore_ascii_case(CLOSER))
+            }
             _ => true,
         }
     }

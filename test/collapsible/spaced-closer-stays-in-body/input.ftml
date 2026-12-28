@@ -1,0 +1,7 @@
+[[collapsible show="a" hide="b"]]
+x
+[[/collapsible ]]
+
+[[collapsible show="c" hide="d"]]
+y
+[[/collapsible]]

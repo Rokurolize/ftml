@@ -547,7 +547,8 @@ fn parse_fn<'r, 't>(
             false,
             |parser, spec| {
                 if let Some(spec) = spec
-                    && spec_contains_complete_comment(spec)
+                    && (spec_contains_complete_comment(spec)
+                        || parser.settings().layout.legacy() && spec.contains(']'))
                 {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }

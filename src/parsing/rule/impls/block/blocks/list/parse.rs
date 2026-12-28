@@ -677,28 +677,25 @@ fn assemble_explicit_list_items<'r, 't>(
             opener_start,
             &elements,
         );
-    let (nested_explicit_scored_flags, has_crossed_collapsible, top_li_leading_nl_flags) =
-        if wikidot {
-            let body_slice = &parser.full_text().inner()[opener_start..list_end];
-            let inner_body = body_slice
-                .find("]]")
-                .map(|offset| &body_slice[offset + 2..])
-                .unwrap_or("");
-            (
-                wikidot_top_level_nested_list_scored_flags(inner_body),
-                wikidot_list_body_has_unclosed_collapsible(inner_body),
-                wikidot_top_level_li_leading_nl_flags(inner_body),
-            )
-        } else {
-            (Vec::new(), false, Vec::new())
-        };
+    let (nested_explicit_scored_flags, top_li_leading_nl_flags) = if wikidot {
+        let body_slice = &parser.full_text().inner()[opener_start..list_end];
+        let inner_body = body_slice
+            .find("]]")
+            .map(|offset| &body_slice[offset + 2..])
+            .unwrap_or("");
+        (
+            wikidot_top_level_nested_list_scored_flags(inner_body),
+            wikidot_top_level_li_leading_nl_flags(inner_body),
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let literal_item_options = LiteralListItemOptions {
         append_to_last: wikidot,
         outer_list_is_scored: flag_score,
         content_follows,
         f7_enclosing: li_wrap_enclosing,
         deeper_blank_before_content,
-        has_crossed_collapsible,
     };
     let mut nested_explicit_list_idx = 0usize;
     let mut borrowed_split_no_append = false;
@@ -4163,38 +4160,6 @@ pub(super) struct LiteralListItemOptions {
     pub(super) content_follows: bool,
     pub(super) f7_enclosing: bool,
     pub(super) deeper_blank_before_content: bool,
-    pub(super) has_crossed_collapsible: bool,
-}
-
-pub(super) fn wikidot_list_body_has_unclosed_collapsible(inner_body: &str) -> bool {
-    let lower = inner_body.to_ascii_lowercase();
-    let bytes = lower.as_bytes();
-    let mut depth = 0usize;
-    let mut pos = 0usize;
-    while let Some(rel) = lower[pos..].find("[[") {
-        let start = pos + rel;
-        let rest = &lower[start + 2..];
-        if let Some(after) = rest.strip_prefix("collapsible")
-            && after
-                .as_bytes()
-                .first()
-                .is_none_or(|b| *b == b']' || b.is_ascii_whitespace())
-        {
-            depth += 1;
-            pos = start + 2 + "collapsible".len();
-        } else if let Some(after) = rest.strip_prefix("/collapsible")
-            && after
-                .as_bytes()
-                .first()
-                .is_none_or(|b| *b == b']' || b.is_ascii_whitespace())
-        {
-            depth = depth.saturating_sub(1);
-            pos = start + 2 + "/collapsible".len();
-        } else {
-            pos = (start + 2).min(bytes.len());
-        }
-    }
-    depth > 0
 }
 
 pub(super) fn wikidot_assemble_blank_runs(
@@ -4415,7 +4380,6 @@ pub(super) fn push_literal_list_item<'t>(
         content_follows,
         f7_enclosing,
         deeper_blank_before_content,
-        has_crossed_collapsible,
     } = options;
     while elements.last().is_some_and(Element::is_whitespace) {
         elements.pop();
@@ -4493,8 +4457,6 @@ pub(super) fn push_literal_list_item<'t>(
         // live but leaves no element, so the first-element test cannot see
         // it; the head-time region scan (`deeper_blank_before_content`,
         // saved-page probes muse-probe-cb91-*) carries that sighting here.
-        let starts_with_crossed_collapsible = has_crossed_collapsible
-            && matches!(elements.first(), Some(Element::Collapsible { .. }));
         let style = if append_to_last
             && (elements.first().is_some_and(|element| {
                 matches!(
@@ -4512,6 +4474,7 @@ pub(super) fn push_literal_list_item<'t>(
                         | Element::ClearFloat(_)
                         | Element::ContentSeparator
                         | Element::Code(_)
+                        | Element::Collapsible(_)
                         | Element::TableOfContents { .. }
                         | Element::BibliographyBlock { .. }
                         | Element::Table(crate::tree::Table {
@@ -4522,10 +4485,10 @@ pub(super) fn push_literal_list_item<'t>(
                         | Element::Partial(PartialElement::WikidotBlockOpen(
                             crate::tree::WikidotBlockShell::Div { .. }
                                 | crate::tree::WikidotBlockShell::Align { .. }
+                                | crate::tree::WikidotBlockShell::Collapsible { .. }
                         ))
                 ) || matches!(element, Element::Image(image) if image.alignment.is_some())
-            }) || starts_with_crossed_collapsible
-                || deeper_blank_before_content)
+            }) || deeper_blank_before_content)
         {
             "list-style: none; display: inline"
         } else {
@@ -10439,7 +10402,6 @@ mod crossed_pipe_follower_tests {
                 content_follows,
                 f7_enclosing: false,
                 deeper_blank_before_content: false,
-                has_crossed_collapsible: false,
             },
         }
     }

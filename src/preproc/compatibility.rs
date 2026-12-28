@@ -1168,6 +1168,7 @@ fn first_footnoteblock_range(text: &str) -> Option<(usize, usize)> {
     const NEEDLE: &[u8] = b"[[footnoteblock";
     let bytes = text.as_bytes();
     let mut cursor = 0usize;
+    let mut raw_escapes = None;
     while cursor + NEEDLE.len() <= bytes.len() {
         let relative = bytes[cursor..]
             .windows(NEEDLE.len())
@@ -1184,6 +1185,15 @@ fn first_footnoteblock_range(text: &str) -> Option<(usize, usize)> {
         }
         let tail = &text[after_name..];
         let relative_close = tail.find("]]")?;
+        let raw = raw_escapes
+            .get_or_insert_with(|| crate::wikidot_raw_escape::numbered_escapes(text));
+        if raw
+            .iter()
+            .any(|escape| escape.start < start && start < escape.end)
+        {
+            cursor = after_name;
+            continue;
+        }
         return Some((start, after_name + relative_close + 2));
     }
     None

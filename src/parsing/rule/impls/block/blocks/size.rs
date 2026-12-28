@@ -106,7 +106,7 @@ fn wikidot_size_whitespace(byte: u8) -> bool {
 fn wikidot_size_whitespace_char(character: char) -> bool {
     matches!(
         character,
-        ' ' | '\t' | '\n' | '\r' | '\u{000b}' | '\u{000c}'
+        ' ' | '\t' | '\n' | '\r' | '\u{000b}' | '\u{000c}' | '\0'
     )
 }
 

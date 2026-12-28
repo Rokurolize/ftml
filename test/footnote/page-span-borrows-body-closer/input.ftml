@@ -1,0 +1,13 @@
+a[[footnote]][[span class="x"]]n[[/span]].[[/footnote]]
+
+* b [[span class="p"]][[span class="q"]]c[[/span]] d
+
+[[=]]
+e
+[[/=]]
+
+[[div]]
+[[=]]
+f
+[[/=]]
+[[/div]]

@@ -48,7 +48,18 @@ fn parse_fn<'r, 't>(
             targetless_include_marker(parser.full_text().inner(), opener_start, name)
     {
         debug!("Preserving exact targetless include marker as literal text");
-        return success_elements(text!(marker));
+        let end = opener_start + marker.len();
+        let spaced_marker =
+            &parser.full_text().inner()[opener_start..parser.current().span.start];
+        return if parser.current().span.start > end
+            && spaced_marker[marker.len()..]
+                .trim_matches([' ', '\t'])
+                .is_empty()
+        {
+            success_elements(Elements::Multiple(vec![text!(marker), text!(" ")]))
+        } else {
+            success_elements(text!(marker))
+        };
     }
 
     debug!("Found invalid include block");

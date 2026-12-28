@@ -1760,6 +1760,12 @@ where
             text!("]"),
         ])));
     }
+    if normalized.eq_ignore_ascii_case("span")
+        && parser.wikidot_footnote_span_plan().lends_closer(start)
+    {
+        parser.update(&close);
+        return Ok(Some(Elements::None));
+    }
     if !resolved_close
         && !scored_close
         && normalized.eq_ignore_ascii_case("span")

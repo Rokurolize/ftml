@@ -308,7 +308,7 @@ fn push_wikidot_embed_attribute_value(html: &mut String, value: &str) {
 }
 
 fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
-    let text = body.trim();
+    let text = body.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B']);
     let bytes = text.as_bytes();
 
     if !text
@@ -334,7 +334,7 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
                 pos += 1;
                 break;
             }
-            None => unreachable!("body.trim() guarantees non-whitespace before EOF"),
+            None => return WikidotEmbedBody::NoMatch,
             Some(_) => {}
         }
 

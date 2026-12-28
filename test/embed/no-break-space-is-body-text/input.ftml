@@ -1,0 +1,3 @@
+[[embed]] <iframe src="https://example.com/"></iframe>[[/embed]]
+
+[[embed]]<iframe [[/embed]]

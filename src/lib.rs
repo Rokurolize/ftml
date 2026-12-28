@@ -34,6 +34,9 @@
 //! * Run parser
 //! * Run renderer
 //!
+//! See the [README] for a complete example and for ways to call the
+//! library from other languages.
+//!
 //! Each step of the flow makes extensive use of Rust's
 //! borrowing capabilities, ensuring that as few allocations
 //! are performed as possible. Any strings which are unmodified
@@ -47,18 +50,17 @@
 //! plain text and full HTML respectively.
 //!
 //! # Features
-//! This crate has one feature of note:
+//! Both features are enabled by default:
 //!
-//! The `mathml` feature pulls in the `latex2mathml` library,
-//! which renders LaTeX blocks using MathML. It is enabled
-//! by default.
+//! * `html` adds [`HtmlRender`].
+//! * `mathml` pulls in the `latex2mathml` library, which renders
+//!   LaTeX blocks using MathML. It implies `html`.
 //!
 //! # Targets
-//! The library supports being compiled into WebAssembly.
-//! (target `wasm32-unknown-unknown`, see [`wasm-pack`] for more information)
-//!
-//! Compiling to wasm also disables all FFI integration,
-//! since these are inherently incompatible.
+//! The library supports being compiled into WebAssembly
+//! (target `wasm32-unknown-unknown`), which adds the `wasm` module of
+//! JavaScript bindings. Building them with [`wasm-pack`] needs a small
+//! wrapper crate, described in the [README].
 //!
 //! # Bugs
 //! If you discover any bugs or have any feature requests,
@@ -66,11 +68,16 @@
 //!
 //! Alternatively, you can [get in touch with Wikijump developers directly](https://github.com/scpwiki/wikijump#readme).
 //!
+//! [README]: https://github.com/Rokurolize/ftml#using-ftml-from-another-project
 //! [`Render`]: ./render/trait.Render.html
 //! [`TextRender`]: ./render/text/struct.TextRender.html
 //! [`HtmlRender`]: ./render/html/struct.HtmlRender.html
 //! [`serde`]: https://docs.rs/serde
 //! [`wasm-pack`]: https://rustwasm.github.io/docs/wasm-pack/
+
+#[cfg(all(doctest, feature = "html"))]
+#[doc = include_str!("../README.md")]
+mod readme {}
 
 #[macro_use]
 extern crate ftml_core;

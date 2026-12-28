@@ -155,7 +155,15 @@ pub(super) fn wikidot_unscored_explicit_list_lead_stays_wrapped(
     elements: &Elements<'_>,
 ) -> bool {
     let consumed = full_text.get(rule_start..after_start).unwrap_or("");
-    if consumed.contains("\n\n") || consumed.contains("\r\n\r\n") {
+    let blank_line_splits_list =
+        if inline_list_ends_page(full_text, rule_start, after_start) {
+            consumed
+                .split_once("]]")
+                .is_some_and(|(_, body)| body.trim_ascii_start().contains("\n\n"))
+        } else {
+            consumed.contains("\n\n") || consumed.contains("\r\n\r\n")
+        };
+    if blank_line_splits_list {
         return true;
     }
     let list = match elements {
@@ -184,6 +192,15 @@ pub(super) fn wikidot_unscored_explicit_list_lead_stays_wrapped(
     }
     explicit_list_holds_nondissolving_block(list)
         && (!explicit_list_starts_with_block(list) || opener_has_trailing_blank(consumed))
+}
+
+fn inline_list_ends_page(full_text: &str, rule_start: usize, after_start: usize) -> bool {
+    full_text
+        .get(..rule_start)
+        .is_some_and(|before| !before.is_empty() && !before.ends_with('\n'))
+        && full_text
+            .get(after_start..)
+            .is_some_and(|after| after.trim_ascii().is_empty())
 }
 
 fn opener_has_trailing_blank(list_source: &str) -> bool {
@@ -219,6 +236,25 @@ pub(super) fn explicit_list_deflist_dissolves_lead(elements: &Elements<'_>) -> b
 /// context on live Wikidot, so a prose lead before such a list keeps
 /// its own paragraph; a scored list opening directly with an explicit
 /// item leaves the lead glued (refcorr359 control).
+pub(super) fn explicit_list_holds_block(elements: &Elements<'_>) -> bool {
+    elements.as_ref().iter().any(|element| {
+        matches!(
+            element,
+            Element::List { items, .. } if items.iter().any(|item| matches!(
+                item,
+                ListItem::Elements { elements, .. } if elements.iter().any(|element| match element {
+                    Element::List { .. } => true,
+                    Element::Container(container) => matches!(
+                        container.ctype(),
+                        ContainerType::Div | ContainerType::Blockquote | ContainerType::Header(_)
+                    ),
+                    _ => false,
+                })
+            ))
+        )
+    })
+}
+
 pub(super) fn explicit_list_begins_with_loose_item(elements: &Elements<'_>) -> bool {
     let list = match elements {
         Elements::Single(element) => Some(element),

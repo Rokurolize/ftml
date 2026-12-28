@@ -1658,6 +1658,41 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
+    pub(crate) fn unwrap_after_scored_span_close(&mut self) -> bool {
+        let closes_after_block = matches!(
+            self.current.as_slice(),
+            [Element::Partial(PartialElement::InlineSpanClose(_))]
+        ) && self
+            .finished
+            .last()
+            .is_some_and(Self::wikidot_element_is_scored_anchor_bare_following_block)
+            && Self::wikidot_unmatched_close_has_scored_open_in_finished(
+                &self.current,
+                &self.finished,
+            );
+        if closes_after_block {
+            self.mark_current_unwrapped();
+        }
+        closes_after_block
+    }
+
+    pub(crate) fn end_wikidot_colon_line_before_closer(&mut self) {
+        let after_text = !self.current.is_empty();
+        if after_text {
+            self.pop_line_break();
+        }
+        if after_text
+            || matches!(
+                self.finished.last(),
+                Some(Element::Container(container)) if container.ctype() == ContainerType::Div
+            )
+        {
+            self.current.push(Element::LineBreak);
+            self.current.push(Element::LineBreak);
+        }
+        self.end_wikidot_colon_line_vanished();
+    }
+
     pub(crate) fn end_wikidot_colon_line_vanished(&mut self) {
         self.literal_div_run.clear_line();
         self.mark_current_unwrapped();

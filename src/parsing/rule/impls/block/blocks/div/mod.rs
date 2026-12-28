@@ -1525,6 +1525,33 @@ fn normalize_wikidot_div_elements(
         }
     }
     unwrap_wikidot_paragraph_after_explicit_list(elements);
+    trim_blank_before_nested_div(elements);
+}
+
+fn trim_blank_before_nested_div(elements: &mut Vec<Element<'_>>) {
+    for index in (2..elements.len()).rev() {
+        let blank_text = |element: &Element<'_>, allowed: &[char]| {
+            matches!(element, Element::Text(text)
+                if !text.is_empty() && text.trim_matches(allowed).is_empty())
+        };
+        let nested_div = matches!(&elements[index], Element::Container(container)
+        if container.ctype() == ContainerType::Div
+            && !(container.elements().iter().all(Element::is_whitespace)
+                && elements.get(index + 1).is_some_and(|next| {
+                    !matches!(next, Element::LineBreak | Element::LineBreaks(_))
+                })));
+        if !nested_div {
+            continue;
+        }
+        let separator = usize::from(blank_text(&elements[index - 1], &['\n']));
+        let blank = index - 1 - separator;
+        if blank > 0
+            && blank_text(&elements[blank], &[' ', '\t'])
+            && elements[blank - 1].paragraph_safe()
+        {
+            elements.remove(blank);
+        }
+    }
 }
 
 fn flatten_div_failed_align_marker_runs(elements: &mut Vec<Element<'_>>) {

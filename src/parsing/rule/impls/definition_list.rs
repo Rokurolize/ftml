@@ -25,7 +25,9 @@ use crate::parsing::collect::{
     CollectSplitEscape, CollectSplitSegment, SplitEscapeLayout,
     collect_consume_keep_split,
 };
-use crate::parsing::wikidot_scored::{ScoredConstruct, line_run_loses_its_end};
+use crate::parsing::wikidot_scored::{
+    ScoredConstruct, line_joins_scored_closer, line_run_loses_its_end,
+};
 use crate::parsing::{ParagraphSplitKind, ParseSuccess};
 use crate::parsing::{Token, strip_whitespace};
 use crate::tree::{
@@ -109,7 +111,10 @@ fn parse_definition_list<'r, 't>(
         && parser.native_blockquote_depth().is_none()
         && !parser.in_wikidot_anchor_body()
         && !parser.in_wikidot_span_body()
-        && line_run_loses_its_end(
+        && (line_joins_scored_closer(
+            parser.full_text().inner(),
+            parser.current().span.start,
+        ) || line_run_loses_its_end(
             parser.full_text().inner(),
             parser.current().span.start,
             &[
@@ -118,7 +123,7 @@ fn parse_definition_list<'r, 't>(
                 ScoredConstruct::List,
             ],
             |next_line| next_line.starts_with(": ") || next_line.starts_with('\n'),
-        )
+        ))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

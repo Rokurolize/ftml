@@ -190,7 +190,9 @@ fn try_consume_fn<'r, 't>(
     } else if parser.settings().layout.legacy()
         && (strip_outcome == QuotePrefixStrip::BeforeClearFloat
             || after_consumed_block_space
-            || (!single_line_context && wikidot_next_is_aligned_image_block(parser)))
+            || (!single_line_context && wikidot_next_is_aligned_image_block(parser))
+            || (!single_line_context && wikidot_next_is_block_closer(parser))
+            || (paragraph_break && wikidot_next_is_align_block(parser)))
     {
         ok!(Element::LineBreaks(NonZeroU32::new(1).unwrap()))
     } else {
@@ -230,9 +232,13 @@ where
         | Token::ClearFloatBoth => true,
         Token::LeftBlock => {
             let mut probe = parser.clone();
-            probe
-                .get_block_name(false)
-                .is_ok_and(|head| is_wikidot_block_level_tag(&head.name))
+            probe.get_block_name(false).is_ok_and(|head| {
+                is_wikidot_block_level_tag(&head.name)
+                    && (!needs_wikidot_closer(&head.name)
+                        || parser
+                            .wikidot_block_pair_at_head_byte(parser.current().span.start)
+                            .is_some())
+            })
         }
         Token::LeftBlockEnd => {
             let mut probe = parser.clone();
@@ -241,8 +247,37 @@ where
                     .get_block_name_after_end_marker()
                     .is_ok_and(|head| is_wikidot_block_level_close_tag(&head.name))
         }
+        Token::Equals => parser
+            .look_ahead(0)
+            .is_some_and(|token| token.token == Token::Whitespace),
         _ => false,
     }
+}
+
+fn needs_wikidot_closer(name: &str) -> bool {
+    let base = name.strip_suffix('_').unwrap_or(name);
+    base.eq_ignore_ascii_case("div")
+        || base.eq_ignore_ascii_case("collapsible")
+        || matches!(base, "=" | "<" | ">" | "==")
+}
+
+fn wikidot_next_is_align_block<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    let mut probe = parser.clone();
+    parser.current().token == Token::LeftBlock
+        && probe
+            .get_block_name(false)
+            .is_ok_and(|head| matches!(head.name.as_ref(), "=" | "<" | ">" | "=="))
+}
+
+fn wikidot_next_is_block_closer<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    parser.current().token == Token::LeftBlockEnd
+        && wikidot_paragraph_break_followed_by_block(parser)
 }
 
 fn is_wikidot_block_level_tag(name: &str) -> bool {

@@ -23,6 +23,9 @@ use crate::delayed::{
     DelayedElement, DelayedTagImage, GeneratedImageAttribute, GeneratedKind,
 };
 use crate::parsing::discard_wikidot_controls;
+use crate::parsing::rule::impls::block::parser::{
+    wikidot_stripslashes, wikidot_trim_argument_fragment,
+};
 use crate::tree::{
     AnchorTarget, FileSource, FloatAlignment, ImageSize, ImageSource, LinkLocation,
 };
@@ -117,6 +120,17 @@ fn parse_fn<'r, 't>(
         // live reject the image block, leaving the whole opener literal.
         let head_end = parser.current().span.start;
         let head_text = &parser.full_text().inner()[opener_start..head_end];
+        if image_head_is_cut_by_lines(parser.full_text().inner(), opener_start, head_end)
+        {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+        if head_text.contains("\n>")
+            && quote_owned_line(parser.full_text().inner(), opener_start)
+        {
+            arguments.map_values(|value| {
+                value.contains("\n>").then(|| strip_quote_marks(value))
+            });
+        }
         match scan_wikidot_crossline_raws(head_text) {
             CrosslineRawScan::NonEmptyRaw | CrosslineRawScan::Flattened(_) => {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -183,11 +197,12 @@ fn parse_fn<'r, 't>(
         (source, None)
     };
     let target = target.or(source_target);
-    if is_url(&source) && !source_prefix_is_url {
-        return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
-    }
     let source = match if parser.settings().layout.legacy() {
-        parse_wikidot_image_source(source, explicit_attachment_size)
+        if is_url(&source) && !source_prefix_is_url {
+            local_image_source(source, explicit_attachment_size)
+        } else {
+            parse_wikidot_image_source(source, explicit_attachment_size)
+        }
     } else {
         parse_direct_image_source(source)
     } {
@@ -316,8 +331,7 @@ where
     if !raw_head.contains('\n') {
         return None;
     }
-    let head = raw_head.trim();
-    if head.is_empty() {
+    if raw_head.trim().is_empty() {
         return None;
     }
     while parser.current().span.start < close {
@@ -350,83 +364,151 @@ where
     }
     parser.step().ok()?;
 
-    let lead = raw_head.trim_start();
-    let (source, attribute_text) = match lead.find(' ') {
-        Some(index) if lead[..index].ends_with('\n') => {
-            (&lead[..index], &lead[index + 1..])
+    let lead = match quote_owned_line(text, start) {
+        true => Cow::Owned(strip_quote_marks(raw_head.trim_start())),
+        false => Cow::Borrowed(raw_head.trim_start()),
+    };
+    let (source, attribute_text) = match lead {
+        Cow::Borrowed(lead) => {
+            let (source, attributes) = split_image_head(lead);
+            (Cow::Borrowed(source), Cow::Borrowed(attributes))
         }
-        _ => match head.find(' ') {
-            Some(index) => (&head[..index], &head[index + 1..]),
-            None => (head, ""),
-        },
+        Cow::Owned(lead) => {
+            let (source, attributes) = split_image_head(&lead);
+            (
+                Cow::Owned(source.to_owned()),
+                Cow::Owned(attributes.to_owned()),
+            )
+        }
     };
     let mut arguments = Arguments::new();
-    parse_raw_image_attributes(attribute_text, &mut arguments);
-    Some((Cow::Borrowed(source), arguments))
+    parse_raw_image_attributes(&attribute_text, &mut arguments);
+    Some((source, arguments))
 }
 
-fn parse_raw_image_attributes<'t>(text: &'t str, arguments: &mut Arguments<'t>) {
-    let bytes = text.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
-            index += 1;
-        }
-        if index >= bytes.len() {
-            break;
-        }
-        let key_start = index;
-        while index < bytes.len()
-            && bytes[index] != b'='
-            && !bytes[index].is_ascii_whitespace()
-        {
-            index += 1;
-        }
-        let key = &text[key_start..index];
-        let mut probe = index;
-        while probe < bytes.len() && bytes[probe].is_ascii_whitespace() {
-            probe += 1;
-        }
-        if probe >= bytes.len() || bytes[probe] != b'=' {
-            arguments.insert_bare(key, Cow::Borrowed(""));
-            index = probe;
-            continue;
-        }
-        probe += 1;
-        while probe < bytes.len() && bytes[probe].is_ascii_whitespace() {
-            probe += 1;
-        }
-        if probe < bytes.len() && matches!(bytes[probe], b'"' | b'\'') {
-            let quote = bytes[probe];
-            let value_start = probe + 1;
-            let mut value_end = value_start;
-            while value_end < bytes.len() && bytes[value_end] != quote {
-                value_end += 1;
+fn split_image_head(head: &str) -> (&str, &str) {
+    head.split_once([' ', '\t']).unwrap_or((head, ""))
+}
+
+fn parse_raw_image_attributes(text: &str, arguments: &mut Arguments<'_>) {
+    let mut sections = wikidot_trim_argument_fragment(text).split("=\"");
+    let mut key = wikidot_trim_argument_fragment(sections.next().unwrap_or_default());
+    for section in sections {
+        let (value, next_key) = section.rsplit_once('"').unwrap_or(("", section));
+        if !key.is_empty() {
+            arguments.insert_cow(
+                Cow::Owned(key.to_owned()),
+                Cow::Owned(wikidot_stripslashes(Cow::Borrowed(value)).into_owned()),
+            );
+            if value.is_empty() {
+                arguments.mark_explicit_empty(Cow::Owned(key.to_owned()));
             }
-            if !key.is_empty() {
-                let value = &text[value_start..value_end];
-                arguments.insert(key, Cow::Borrowed(value));
-                if value.is_empty() {
-                    arguments.mark_explicit_empty(Cow::Borrowed(key));
-                }
-            }
-            index = if value_end < bytes.len() {
-                value_end + 1
-            } else {
-                value_end
-            };
-        } else {
-            let value_start = probe;
-            let mut value_end = value_start;
-            while value_end < bytes.len() && !bytes[value_end].is_ascii_whitespace() {
-                value_end += 1;
-            }
-            if !key.is_empty() {
-                arguments.insert(key, Cow::Borrowed(&text[value_start..value_end]));
-            }
-            index = value_end;
         }
+        key = wikidot_trim_argument_fragment(next_key);
     }
+}
+
+fn quote_owned_line(text: &str, byte: usize) -> bool {
+    quote_row_body(&text[owned_line_start(text, byte)..byte]).is_some()
+}
+
+fn quote_row_body(line: &str) -> Option<&str> {
+    let body = line.trim_start_matches('>');
+    (body.len() < line.len())
+        .then(|| body.strip_prefix(' '))
+        .flatten()
+}
+
+fn strip_quote_marks(head: &str) -> String {
+    head.split('\n')
+        .enumerate()
+        .map(|(index, line)| match index {
+            0 => line,
+            _ => quote_row_body(line).unwrap_or(line),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn owned_line_start(text: &str, byte: usize) -> usize {
+    let mut start = text[..byte].rfind('\n').map_or(0, |index| index + 1);
+    while start > 0 && text[..start - 1].ends_with(" _") {
+        start = text[..start - 1].rfind('\n').map_or(0, |index| index + 1);
+    }
+    start
+}
+
+fn line_marker_owns(line: &str, markers: &[&str]) -> bool {
+    markers.iter().any(|marker| line.starts_with(marker))
+}
+
+fn heading_owns(line: &str) -> bool {
+    let body = line.trim_start_matches('+');
+    (1..=6).contains(&(line.len() - body.len()))
+        && body
+            .strip_prefix('*')
+            .unwrap_or(body)
+            .starts_with([' ', '\t'])
+}
+
+fn list_owns(text: &str, line_start: usize) -> bool {
+    let mut start = line_start;
+    loop {
+        let line = &text[start..];
+        let body = line.trim_start_matches(' ');
+        if !line_marker_owns(body, &["* ", "# "]) {
+            return false;
+        }
+        if body.len() == line.len() {
+            return true;
+        }
+        if start == 0 {
+            return false;
+        }
+        start = text[..start - 1].rfind('\n').map_or(0, |index| index + 1);
+    }
+}
+
+fn line_starts_structure(line: &str) -> bool {
+    line_marker_owns(line, &["* ", "# ", ": ", "||"])
+        || heading_owns(line)
+        || line.len() >= 4
+            && (line.bytes().all(|byte| byte == b'-')
+                || line
+                    .trim_end_matches(['<', '>', '='])
+                    .bytes()
+                    .all(|byte| byte == b'~'))
+}
+
+fn image_head_is_cut_by_lines(text: &str, opener: usize, head_end: usize) -> bool {
+    let head = &text[opener..head_end];
+    let line_start = owned_line_start(text, opener);
+    let line = &text[line_start..opener];
+    let quoted = quote_row_body(line);
+    let owned = quoted.unwrap_or(line);
+    if owned.starts_with("||") && head.contains("||") {
+        return true;
+    }
+    if !head.contains('\n') {
+        return false;
+    }
+    if line_marker_owns(owned, &["* ", "# ", ": ", "||"])
+        || heading_owns(owned)
+        || quoted.is_none() && list_owns(text, line_start)
+        || head.contains(" _\n")
+    {
+        return true;
+    }
+    let tail_end = text[head_end..]
+        .find('\n')
+        .map_or(text.len(), |index| head_end + index);
+    text[opener..tail_end].split('\n').skip(1).any(|line| {
+        match (quoted, quote_row_body(line)) {
+            (Some(_), Some(body)) => line_starts_structure(body),
+            (None, None) => line_starts_structure(line),
+            _ => true,
+        }
+    })
 }
 
 /// Live takes only the first whitespace-delimited token of an image head as
@@ -505,26 +587,7 @@ fn parse_wikidot_image_source<'t>(
         });
     }
     if source.contains("&#") {
-        return Some(ImageSource::Direct(match source {
-            Cow::Borrowed(source) => match source.rsplit_once('/') {
-                Some((page, file)) => FileSource::File2 {
-                    page: Cow::Borrowed(page),
-                    file: Cow::Borrowed(file),
-                },
-                None => FileSource::File1 {
-                    file: Cow::Borrowed(source),
-                },
-            },
-            Cow::Owned(source) => match source.rsplit_once('/') {
-                Some((page, file)) => FileSource::File2 {
-                    page: Cow::Owned(page.to_owned()),
-                    file: Cow::Owned(file.to_owned()),
-                },
-                None => FileSource::File1 {
-                    file: Cow::Owned(source),
-                },
-            },
-        }));
+        return local_image_source(source, explicit_attachment_size);
     }
     if source
         .chars()
@@ -570,6 +633,26 @@ fn parse_wikidot_image_source<'t>(
             ))
         }
     }
+}
+
+fn local_image_source<'t>(
+    source: Cow<'t, str>,
+    explicit_attachment_size: Option<ImageSize>,
+) -> Option<ImageSource<'t>> {
+    let parsed = match source.rsplit_once('/') {
+        Some((page, file)) => FileSource::File2 {
+            page: Cow::Owned(page.to_owned()),
+            file: Cow::Owned(file.to_owned()),
+        },
+        None => FileSource::File1 {
+            file: source.clone(),
+        },
+    };
+    Some(classify_wikidot_image_source(
+        parsed,
+        source,
+        explicit_attachment_size,
+    ))
 }
 
 fn extract_wikidot_flickr_photo_id(source: &str) -> &str {
@@ -745,7 +828,10 @@ fn collapse_wikidot_image_link_horizontal_spaces<'t>(
 }
 
 fn parse_wikidot_image_link_target<'t>(target: Cow<'t, str>) -> Option<LinkLocation<'t>> {
-    let target = collapse_wikidot_image_link_horizontal_spaces(target);
+    let target = match collapse_wikidot_image_link_horizontal_spaces(target) {
+        Cow::Borrowed(target) => Cow::Borrowed(target.trim_end_matches(' ')),
+        Cow::Owned(target) => Cow::Owned(target.trim_end_matches(' ').to_owned()),
+    };
     if target == "#" {
         return Some(LinkLocation::Url(Cow::Borrowed("javascript:;")));
     }
@@ -846,23 +932,62 @@ mod targeted_image_tests {
     }
 
     #[test]
-    fn raw_image_attributes_cover_bare_whitespace_and_unterminated_values() {
+    fn raw_image_attributes_need_double_quoted_values() {
         let mut arguments = Arguments::new();
         parse_raw_image_attributes(
-            " alt = \"quoted\" empty=\"\" bare  link=value key = 'open",
+            " alt=\"quoted\" empty=\"\" bare  link=value key='single' open=\"end",
             &mut arguments,
         );
         assert_eq!(arguments.get("alt").as_deref(), Some("quoted"));
-        assert_eq!(arguments.get("bare").as_deref(), Some(""));
-        assert_eq!(arguments.get("link").as_deref(), Some("value"));
+        assert_eq!(arguments.get("empty").as_deref(), Some(""));
+        assert_eq!(arguments.get("link").as_deref(), None);
+        assert_eq!(
+            arguments
+                .get("bare  link=value key='single' open")
+                .as_deref(),
+            Some("")
+        );
 
-        let mut arguments = Arguments::new();
-        parse_raw_image_attributes("   ", &mut arguments);
-        assert!(arguments.is_empty());
+        for text in ["   ", " =value =", "=\"value\""] {
+            let mut arguments = Arguments::new();
+            parse_raw_image_attributes(text, &mut arguments);
+            assert!(arguments.is_empty(), "{text}");
+        }
+    }
 
-        let mut arguments = Arguments::new();
-        parse_raw_image_attributes(" =value =", &mut arguments);
-        assert!(arguments.is_empty());
+    #[test]
+    fn image_head_lines_are_cut_by_structure() {
+        let cut = |source: &str| {
+            let opener = source.find("[[image").expect("opener");
+            let end = source.find("]]").expect("closer") + 2;
+            image_head_is_cut_by_lines(source, opener, end)
+        };
+        for source in [
+            "|| [[image a || b ]] ||",
+            "* x\n  * [[image a\n]]",
+            "* a _\n[[image b\n]]",
+            "++ [[image a\n]]",
+            "[[image a _\nb]]",
+            "[[image a\n: b\n]]",
+            "[[image a\n----\n]]",
+            "[[image a\n~~~~<\n]]",
+            "> [[image a\n]]",
+            "> [[image a\n> * b\n]]",
+            "[[image a\n> b]]",
+        ] {
+            assert!(cut(source), "{source}");
+        }
+        for source in [
+            "[[image a || b]]",
+            "* [[image a]]",
+            "  * [[image a\n]]",
+            "\n  * [[image a\n]]",
+            "[[image a\nb\n]] c",
+            "> [[image a\n> b]]",
+            "+++++++ [[image a\n]]",
+        ] {
+            assert!(!cut(source), "{source}");
+        }
     }
 
     #[test]

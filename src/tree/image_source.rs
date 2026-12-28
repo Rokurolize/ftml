@@ -244,14 +244,15 @@ impl ImageSize {
     pub(crate) fn wikidot_attachment_default(file: &str) -> Option<Self> {
         const ORIGINAL_DISPLAY_EXTENSIONS: [&str; 3] = ["png", "jpg", "gif"];
 
-        let displays_original =
-            file.trim_end()
-                .rsplit_once('.')
-                .is_some_and(|(_, extension)| {
-                    ORIGINAL_DISPLAY_EXTENSIONS
-                        .iter()
-                        .any(|original| extension.eq_ignore_ascii_case(original))
-                });
+        let displays_original = file
+            .strip_suffix('\n')
+            .unwrap_or(file)
+            .rsplit_once('.')
+            .is_some_and(|(_, extension)| {
+                ORIGINAL_DISPLAY_EXTENSIONS
+                    .iter()
+                    .any(|original| extension.eq_ignore_ascii_case(original))
+            });
         (!displays_original).then_some(ImageSize::Medium)
     }
 }

@@ -2594,6 +2594,9 @@ impl<'t> ParagraphStack<'t> {
             if self.wikidot && !self.current.is_empty() {
                 self.pop_line_break();
             }
+            if paragraph_break_separated && self.current.is_empty() {
+                self.end_unwrapped_separator_line();
+            }
             self.end_paragraph();
             self.wikidot_handle_post_list_block_follower(
                 &mut element,
@@ -2610,7 +2613,10 @@ impl<'t> ParagraphStack<'t> {
                 self.current.insert(0, text!("\n\n"));
             }
             if self.current_run.pending_unwrapped_separator
-                && matches!(self.finished.last(), Some(Element::Text(text)) if text == " ")
+                && matches!(
+                    self.finished.last(),
+                    Some(Element::Text(text)) if text == " " || self.wikidot && text == "\n"
+                )
             {
                 self.finished.pop();
             }
@@ -3674,6 +3680,15 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
+    fn end_unwrapped_separator_line(&mut self) {
+        if self.wikidot
+            && let Some(Element::Text(text)) = self.finished.last_mut()
+            && text == " "
+        {
+            *text = cow!("\n");
+        }
+    }
+
     fn remove_pending_aligned_image_separator(&mut self) {
         if let Some(index) = self.pending_aligned_image_separator.take()
             && matches!(self.finished.get(index), Some(Element::Text(text)) if text == "\n")
@@ -3884,6 +3899,16 @@ impl<'t> ParagraphStack<'t> {
     }
 
     pub fn end_paragraph_at_break(&mut self) {
+        self.end_paragraph_at_break_after(false);
+    }
+
+    pub(crate) fn end_paragraph_at_break_after(&mut self, authored_space: bool) {
+        let beside_image = self.wikidot
+            && self.current_run.unwrapped
+            && self
+                .current
+                .iter()
+                .any(Self::wikidot_element_contains_unaligned_image);
         if !self.current.is_empty()
             && self.current_run.unwrapped
             && self.current.iter().all(|element| match element {
@@ -3942,13 +3967,14 @@ impl<'t> ParagraphStack<'t> {
                     if container.ctype() == ContainerType::Paragraph
             );
         if unwrapped && !complete_raw_run_after_block && !footnote_joined_math_break {
-            self.finished
-                .push(if newline_separator || lone_literal_div_close {
-                    text!("\n")
-                } else {
-                    text!(" ")
-                });
-            self.current_run.pending_unwrapped_separator = true;
+            let kept_space = beside_image && authored_space;
+            let ends_line = newline_separator || lone_literal_div_close || beside_image;
+            self.finished.push(if ends_line && !kept_space {
+                text!("\n")
+            } else {
+                text!(" ")
+            });
+            self.current_run.pending_unwrapped_separator = !kept_space;
         } else if aligned_image_boundary {
             self.finished.push(text!("\n"));
             self.pending_aligned_image_separator = Some(self.finished.len() - 1);

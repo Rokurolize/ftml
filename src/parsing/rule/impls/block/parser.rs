@@ -926,7 +926,7 @@ pub(crate) fn wikidot_trim_argument_fragment(value: &str) -> &str {
     value.trim_matches([' ', '\t', '\n', '\r', '\0', '\u{000B}'])
 }
 
-fn wikidot_stripslashes(value: Cow<'_, str>) -> Cow<'_, str> {
+pub(crate) fn wikidot_stripslashes(value: Cow<'_, str>) -> Cow<'_, str> {
     if !value.contains('\\') {
         return value;
     }

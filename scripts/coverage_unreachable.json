@@ -1439,20 +1439,6 @@
       "InputEnd sentinel guarantees step() succeeds on Whitespace or LeftComment tokens."
     ]
   ],
-  "src/parsing/rule/impls/block/blocks/align.rs": [
-    [
-      287,
-      "parse_alignment_block",
-      "8ec8f8006aa36e0c",
-      "pre_body_probe is initialized from heading_line_closer_byte, already checked Some above."
-    ],
-    [
-      513,
-      "align_salvage_segment",
-      "728022f56e838aaa",
-      "collect_container always returns Elements::Single(Element::Container(_))."
-    ]
-  ],
   "src/parsing/rule/impls/block/blocks/anchor/lookahead.rs": [
     [
       119,

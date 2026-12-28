@@ -120,13 +120,12 @@ fn try_consume_link<'r, 't>(
     } else {
         &native_url_close[..]
     };
-    let url_invalid = [ParseCondition::current(Token::ParagraphBreak)];
     let native_url_invalid = [
         ParseCondition::current(Token::ParagraphBreak),
         ParseCondition::current(Token::LineBreak),
     ];
     let url_invalid = if parser.settings().layout.legacy() {
-        &url_invalid[..]
+        &[][..]
     } else {
         &native_url_invalid[..]
     };
@@ -134,6 +133,9 @@ fn try_consume_link<'r, 't>(
         if parser.settings().layout.legacy() {
             if parser.link_target_reaches_input_end(parser.current().span.start, true) {
                 return Err(parser.make_end_of_input_err());
+            }
+            if link_holds_raw_pair(parser) {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
             let (url, last) = collect_comment_elided_keep_forbidding_raw(
                 parser,
@@ -175,7 +177,13 @@ fn try_consume_link<'r, 't>(
 
     let collected_empty = url.is_empty();
     let leading_space = url.trim_start_matches([' ', '\t']).len() != url.len();
+    let trailing_space = url.ends_with([' ', '\t']);
     let url = trim_wikidot_ascii_cow(url);
+    let url = if parser.settings().layout.legacy() && trailing_space {
+        drop_lone_underscore_name(url)
+    } else {
+        url
+    };
     let label_source = label_source.map(trim_wikidot_ascii_cow);
 
     if url.is_empty()
@@ -265,6 +273,34 @@ fn try_consume_link<'r, 't>(
     let built = std::mem::replace(&mut success.item, Elements::None);
     success.item = prepend_spare_openers(spare_openers, built);
     Ok(success)
+}
+
+fn link_holds_raw_pair(parser: &Parser<'_, '_>) -> bool {
+    let rest = &parser.full_text().inner()[parser.current().span.start..];
+    let body = &rest[..rest.find("]]]").unwrap_or(rest.len())];
+    let mut segments = body.split("[!--");
+    let before_comments = segments.next().unwrap_or_default();
+    let after_comments =
+        segments.map(|segment| segment.split_once("--]").map_or("", |(_, after)| after));
+    std::iter::once(before_comments)
+        .chain(after_comments)
+        .any(|text| {
+            text.split_once("``")
+                .and_then(|(_, after)| after.split_once("``"))
+                .is_some_and(|(raw, _)| !raw.is_empty() && !raw.contains('\''))
+        })
+}
+
+fn drop_lone_underscore_name(url: Cow<'_, str>) -> Cow<'_, str> {
+    let category = match url.strip_suffix('_') {
+        Some("") => Some(""),
+        Some(category) => category.strip_suffix(':'),
+        None => None,
+    };
+    match category {
+        Some(category) => Cow::Owned(category.to_owned()),
+        None => url,
+    }
 }
 
 #[derive(Copy, Clone)]

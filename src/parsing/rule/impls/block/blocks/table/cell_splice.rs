@@ -120,6 +120,11 @@ pub(super) fn list_carries_splice_tokens(element: &Element<'_>) -> bool {
     }
 }
 
+fn straddle_holds_div_closer(tail: &[Element<'_>]) -> bool {
+    let text: String = tail.iter().filter_map(straddle_tail_text).collect();
+    find_ignore_ascii_case(&text, "[[/div]]").is_some()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn extract_table_cells<'r, 't>(
     parser: &Parser<'r, 't>,
@@ -403,7 +408,16 @@ pub(super) fn extract_table_cells<'r, 't>(
                     && !straddle_tail
                         .iter()
                         .any(|el| matches!(el, Element::LineBreak));
-                if closer_exact && same_line_prefix {
+                let hoists_tail = legacy
+                    && !splice_active
+                    && residuals.is_empty()
+                    && !straddle_tail.is_empty()
+                    && !(same_line_prefix
+                        && straddle_tail
+                            .iter()
+                            .all(|element| matches!(element, Element::Text(_))))
+                    && !straddle_holds_div_closer(&straddle_tail);
+                if closer_exact && same_line_prefix && !hoists_tail {
                     // Split "text before closer" residual (item 87): the prefix
                     // accumulated in straddle_tail, the closer arrived as a
                     // separate element. Merge into one residual line.
@@ -415,9 +429,10 @@ pub(super) fn extract_table_cells<'r, 't>(
                     }
                     residuals
                         .push(std::borrow::Cow::Owned(format!("{}{}", prefix, text)));
-                } else if legacy
-                    && !splice_active
-                    && straddle_opens_scored_cell(&straddle_tail)
+                } else if hoists_tail
+                    || legacy
+                        && !splice_active
+                        && straddle_opens_scored_cell(&straddle_tail)
                 {
                     let mut hoisted = std::mem::take(&mut straddle_tail);
                     hoisted.push(Element::Text(text));

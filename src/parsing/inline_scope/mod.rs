@@ -11037,6 +11037,7 @@ fn is_empty_paragraph(element: &Element<'_>) -> bool {
         Element::Container(container)
             if container.ctype() == ContainerType::Paragraph
                 && container.elements().is_empty()
+                && !container.attributes().get().contains_key("style")
                 && !container
                     .attributes()
                     .get()
@@ -13319,7 +13320,9 @@ impl<'t> WikidotFrameAssembly<'t> {
     fn strip_paragraph_before_close(&mut self, trailing_raw: WikidotTrailingRawShape) {
         let emptied = match self.top().last_mut() {
             Some(Element::Container(container))
-                if container.ctype() == ContainerType::Paragraph =>
+                if container.ctype() == ContainerType::Paragraph
+                    && !(container.elements().is_empty()
+                        && container.attributes().get().contains_key("style")) =>
             {
                 let elements = container.elements_mut();
                 // A trailing break is the closer line's own separator

@@ -53,6 +53,9 @@ fn try_consume_fn<'r, 't>(
         parser.step_to_remaining(after);
         return ok!(Elements::None);
     }
+    if closes_bold_of_previous_item(parser) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     let triple = triple_run_close(parser, Token::Bold, b'*');
     validate_reachable_close(
         parser,
@@ -101,6 +104,36 @@ fn try_consume_fn<'r, 't>(
             body_has_control,
         },
     )
+}
+
+/// Whether this delimiter pairs with one left open at the end of the list item above.
+fn closes_bold_of_previous_item(parser: &Parser<'_, '_>) -> bool {
+    if !parser.settings().layout.legacy() {
+        return false;
+    }
+    let before = &parser.full_text().inner()[..parser.current().span.start];
+    let Some((above, marker)) = before.rsplit_once('\n') else {
+        return false;
+    };
+    if !matches!(marker.trim_start_matches(' '), "* " | "# ") {
+        return false;
+    }
+    let item_body = |line: &'_ str| {
+        let item = line.trim_start_matches(' ');
+        let body = item.strip_prefix(['*', '#'])?;
+        body.starts_with(' ').then(|| line.len() - body.len())
+    };
+    let mut items = above
+        .rsplit('\n')
+        .map_while(|line| item_body(line).map(|start| &line[start..]));
+    let Some(item_above) = items.next() else {
+        return false;
+    };
+    item_above.ends_with("**")
+        && (item_above.matches("**").count()
+            + items.map(|body| body.matches("**").count()).sum::<usize>())
+            % 2
+            == 1
 }
 
 fn is_break_token(token: Token) -> bool {

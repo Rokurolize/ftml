@@ -286,7 +286,7 @@ fn alignment_heading_line_closer_stays_literal() {
             "ak-014-heading-tail-image",
             "[[=]]\n[[image https://example.com/a.png]]\n+ H[[/=]]",
             concat!(
-                "[[=]]<br />\n",
+                "\n\n[[=]]<br />\n",
                 "<img src=\"https://example.com/a.png\" alt=\"a.png\" class=\"image\">",
                 "<h1 id=\"toc0\"><span>H[[/=]]</span></h1>",
             ),
@@ -294,12 +294,12 @@ fn alignment_heading_line_closer_stays_literal() {
         (
             "heading-tail-only",
             "[[=]]\n+ H[[/=]]",
-            "[[=]]<br />\n<h1 id=\"toc0\"><span>H[[/=]]</span></h1>",
+            "<p>[[=]]</p><h1 id=\"toc0\"><span>H[[/=]]</span></h1>",
         ),
         (
             "heading-tail-left",
             "[[<]]\n+ H[[/<]]",
-            "[[&lt;]]<br />\n<h1 id=\"toc0\"><span>H[[/&lt;]]</span></h1>",
+            "<p>[[&lt;]]</p><h1 id=\"toc0\"><span>H[[/&lt;]]</span></h1>",
         ),
         (
             "heading-inside-own-line-close",

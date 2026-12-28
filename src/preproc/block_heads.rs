@@ -207,16 +207,28 @@ impl Scan<'_> {
 
     fn body(&mut self, start: usize, depth: usize) -> Option<Range<usize>> {
         let mut visited = Vec::new();
-        let mut at = start;
+        let mut nested_openers = Vec::new();
+        let mut next = Some(start);
         let found = loop {
             crate::work::record_work(1);
-            if at >= self.source.len() {
-                break None;
+            let Some(at) = next.filter(|&at| at < self.source.len()) else {
+                let Some((opener, reached)) = nested_openers.pop() else {
+                    break None;
+                };
+                for position in visited.drain(reached..) {
+                    self.closers.insert(position, None);
+                }
+                next = find(self.source, opener + 1, b"[[");
+                continue;
+            };
+            match self.closers.get(&at) {
+                Some(Some(known)) => break Some(known.clone()),
+                Some(None) => {
+                    next = None;
+                    continue;
+                }
+                None => visited.push(at),
             }
-            if let Some(known) = self.closers.get(&at) {
-                break known.clone();
-            }
-            visited.push(at);
             if let Some(end) = (self.rule.closer)(self.source, at) {
                 break Some(at..end);
             }
@@ -224,14 +236,12 @@ impl Scan<'_> {
                 && depth < MAX_NESTING
                 && literal(self.source, at, self.rule.prefix).is_some()
                 && let Some(nested) = self.block(at, depth + 1)
-                && let Some(closer) = self.body(nested.closer.end, depth + 1)
             {
-                break Some(closer);
+                nested_openers.push((at, visited.len()));
+                next = Some(nested.closer.end);
+                continue;
             }
-            match find(self.source, at + 1, b"[[") {
-                Some(next) => at = next,
-                None => break None,
-            }
+            next = find(self.source, at + 1, b"[[");
         };
         for position in visited {
             self.closers.insert(position, found.clone());
@@ -338,6 +348,31 @@ fn mask_ranges(source: &mut [u8], ranges: impl IntoIterator<Item = Range<usize>>
     }
 }
 
+fn mask_hosted_bodies(source: &mut [u8]) {
+    for (opener, closer) in [
+        (&b"[[html"[..], &b"[[/html]]"[..]),
+        (b"[[module", b"[[/module]]"),
+    ] {
+        let mut at = 0;
+        while let Some(open) = find(source, at, opener) {
+            at = open + opener.len();
+            if open > 0 && source[open - 1] != b'\n' {
+                continue;
+            }
+            let Some(body) = bracket_head(source, open, opener) else {
+                continue;
+            };
+            let Some(close) = find(source, body, closer) else {
+                break;
+            };
+            if find(&source[..close], body, opener).is_none() {
+                source[open..close + closer.len()].fill(MASK);
+                at = close + closer.len();
+            }
+        }
+    }
+}
+
 /// A footnote takes the whitespace before it, so a head on the line above does
 /// not end that line.
 fn mask_footnotes(source: &mut [u8]) {
@@ -376,6 +411,7 @@ fn mask_earlier_rules(text: &str) -> (Vec<u8>, Vec<usize>) {
         let line = usize::from(open > 0 && source[open - 1] == b'\n');
         source[open - line..at].fill(b' ');
     }
+    mask_hosted_bodies(&mut source);
     mask_footnotes(&mut source);
     at = 0;
     while let Some(open) = find(&source, at, b"[[# ") {
@@ -496,10 +532,9 @@ fn div_edits(
         {
             continue;
         }
-        let Some(name) = div_name_end(text.as_bytes(), open) else {
-            continue;
-        };
-        if let Some(kept) = kept_attributes(&text[name..pair.brackets - 2]) {
+        if let Some(name) = div_name_end(text.as_bytes(), open)
+            && let Some(kept) = kept_attributes(&text[name..pair.brackets - 2])
+        {
             edits.push((name..pair.brackets, format!("{kept}]]")));
         }
     }
@@ -576,13 +611,50 @@ pub(super) fn canonicalize(text: &mut String) {
     let mut output = String::with_capacity(text.len());
     let mut copied = 0;
     for (range, replacement) in edits {
-        if range.start < copied {
-            continue;
-        }
-        output.push_str(&text[copied..range.start]);
+        output.push_str(text.get(copied..range.start).unwrap_or_default());
         output.push_str(&replacement);
-        copied = range.end;
+        copied = copied.max(range.end);
     }
     output.push_str(&text[copied..]);
     *text = output;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::canonicalize;
+
+    fn canonical(source: &str) -> String {
+        let mut text = source.to_owned();
+        canonicalize(&mut text);
+        text
+    }
+
+    #[test]
+    fn hosted_bodies_keep_their_div_examples() {
+        for source in [
+            "[[html unclosed\n[[div]]\nx\n[[/div]]",
+            "[[html]]\n[[div]]\nx\n[[/div]]",
+            "[[html]]\n[[div class=\"a\"]] text [[toc]]\nx\n[[/div]]\n[[/html]]",
+            "[[module CSS]]\n[[div class=\"a\"]] text [[toc]]\nx\n[[/div]]\n[[/module]]",
+        ] {
+            assert_eq!(canonical(source), source);
+        }
+    }
+
+    #[test]
+    fn sibling_divs_do_not_count_as_nesting() {
+        let source = format!(
+            "[[div]]\n{}[[/div]]",
+            "[[div]]\nx\n[[/div]]\n".repeat(1_000),
+        );
+        assert_eq!(canonical(&source), source);
+    }
+
+    #[test]
+    fn a_parent_takes_the_only_closer_from_a_nested_opener() {
+        assert_eq!(
+            canonical("[[div]]\n[[div]]\nx\n[[/div]]"),
+            "[[div]]\n[\u{fdd4}[div]]\nx\n[[/div]]",
+        );
+    }
 }

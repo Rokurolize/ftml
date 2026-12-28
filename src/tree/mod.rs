@@ -192,8 +192,6 @@ pub(crate) const WIKIDOT_HTML_SCOPE_ARTIFACT_MARKER: &str = "\u{E003}";
 pub(crate) const WIKIDOT_HTML_LINE_BOUNDARY_MARKER: &str = "data-ftml-html-line-boundary";
 pub(crate) const WIKIDOT_HTML_CODE_PLACEHOLDER_MARKER: &str =
     "data-ftml-html-code-placeholders";
-pub(crate) const WIKIDOT_HTML_CROSSED_INLINE_MARKER: &str =
-    "data-ftml-html-crossed-inline";
 pub(crate) const WIKIDOT_DIV_CROSSED_NOTE_EMPTY_MARKER: &str =
     "data-ftml-div-crossed-note-empty";
 pub(crate) const WIKIDOT_COLLAPSIBLE_CROSSED_DIV_MARKER: &str =

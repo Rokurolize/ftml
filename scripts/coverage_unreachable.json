@@ -575,18 +575,6 @@
   ],
   "src/parsing/inline_scope/mod.rs": [
     [
-      1392,
-      "merge_wikidot_crossed_html_paragraphs",
-      "b68909d38f2a292c",
-      "The merge requires two adjacent paragraph containers. Removing the second leaves the first in place."
-    ],
-    [
-      1395,
-      "merge_wikidot_crossed_html_paragraphs",
-      "7f5e8ff99ea59439",
-      "The merge requires two adjacent paragraph containers. Removing the second leaves the first in place."
-    ],
-    [
       1509,
       "repair_wikidot_crossed_newline_scope_tail",
       "430211604ec27b31",
@@ -3107,9 +3095,9 @@
   ],
   "src/parsing/rule/impls/link_triple.rs": [
     [
-      258,
+      285,
       "try_consume_link",
-      "07dae1f04d01da3c",
+      "3087a09e6c53103d",
       "The target collectors stop on RightLink, Pipe or the legacy TableColumn. Invalid terminators return an error."
     ]
   ],

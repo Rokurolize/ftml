@@ -2433,7 +2433,7 @@ fn can_consume_as_text_token<'r, 't>(parser: &Parser<'r, 't>) -> bool {
         Token::Underscore => {
             if parser.settings().layout.legacy() {
                 !wikidot_underscore_after_consumed_block_space(parser)
-                    && !wikidot_underscore_after_center_marker(parser)
+                    && !wikidot_underscore_after_stripped_lead(parser)
             } else {
                 !(parser.start_of_line()
                     && matches!(
@@ -4251,11 +4251,24 @@ pub(crate) fn wikidot_underscore_after_consumed_block_space(
         || head.eq_ignore_ascii_case("footnoteblock")
 }
 
-pub(crate) fn wikidot_underscore_after_center_marker(parser: &Parser<'_, '_>) -> bool {
+pub(crate) fn wikidot_underscore_after_stripped_lead(parser: &Parser<'_, '_>) -> bool {
     let start = parser.current().span.start;
     let prefix = &parser.full_text().inner()[..start];
     let marker = prefix.trim_end_matches(' ');
-    parser.in_wikidot_center_line() && start - marker.len() >= 2 && marker.ends_with('=')
+    let spaces = start - marker.len();
+    let inline_opener = spaces > 0
+        && (marker.ends_with("{{")
+            || marker.strip_suffix("]]").is_some_and(|before| {
+                let open = before.rfind(['[', ']']).map_or(0, |bracket| bracket + 1);
+                let head = &before[open..];
+                before[..open].ends_with("[[")
+                    && head
+                        .get(..4)
+                        .is_some_and(|name| name.eq_ignore_ascii_case("span"))
+                    && (head.len() == 4 || head[4..].starts_with(' '))
+            }));
+    inline_opener
+        || (parser.in_wikidot_center_line() && spaces >= 2 && marker.ends_with('='))
 }
 
 pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {

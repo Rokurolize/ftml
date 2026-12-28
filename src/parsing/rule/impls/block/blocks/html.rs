@@ -18,7 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::clear_wikidot_space_only_fused_open;
 use super::gallery::authored_gallery_line_offset;
 use super::prelude::*;
 use super::span::wikidot_literal_with_empty_scored_spans_elided;
@@ -50,11 +49,6 @@ fn parse_fn<'r, 't>(
     assert_block_name(&BLOCK_HTML, name);
 
     let mut after_footnote_close = false;
-    let crossed_html_pair = parser.settings().layout.legacy()
-        && crate::parsing::wikidot_block_shapes::wikidot_crossed_html_pair(
-            parser.full_text().inner(),
-            opener_start,
-        );
     if parser.settings().layout.legacy() && !parser.discarding_hidden_body() {
         let source = parser.full_text().inner();
         if opener_start > 0 && !source[..opener_start].ends_with('\n') {
@@ -65,7 +59,7 @@ fn parse_fn<'r, 't>(
                     && token.starts_with("[[/footnote")
                     && token.ends_with("]]")
             });
-            if !after_footnote_close && !crossed_html_pair {
+            if !after_footnote_close {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
         }
@@ -74,7 +68,13 @@ fn parse_fn<'r, 't>(
     let (arguments, body_start) =
         parser.get_head_map_with_body_start_wikidot(&BLOCK_HTML, in_head)?;
     if parser.settings().layout.legacy() {
-        clear_wikidot_space_only_fused_open(parser, opener_start, name)?;
+        let head = &parser.full_text().inner()[opener_start..];
+        if head
+            .find(']')
+            .is_some_and(|end| !head[end..].starts_with("]]"))
+        {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
     }
     if !parser.settings().enable_html_blocks {
         if parser.native_blockquote_depth().is_some() {
@@ -224,12 +224,6 @@ fn parse_fn<'r, 't>(
     if inline_boundary {
         attributes.insert_raw(
             Cow::Borrowed(crate::tree::WIKIDOT_HTML_LINE_BOUNDARY_MARKER),
-            Cow::Borrowed(""),
-        );
-    }
-    if crossed_html_pair {
-        attributes.insert_raw(
-            Cow::Borrowed(crate::tree::WIKIDOT_HTML_CROSSED_INLINE_MARKER),
             Cow::Borrowed(""),
         );
     }

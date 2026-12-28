@@ -210,6 +210,8 @@ fn horizontal_ellipsis_ranges(text: &str) -> Vec<Range<usize>> {
 struct WikidotQuoteLine {
     range: Range<usize>,
     is_boundary: bool,
+    continues_item: bool,
+    continued: bool,
     quote_depth: usize,
 }
 
@@ -245,6 +247,8 @@ fn wikidot_quote_boundary_lines(text: &str) -> Vec<WikidotQuoteLine> {
                 || list_item
                 || horizontal_rule
                 || simple_table,
+            continues_item: (list_item || simple_table) && content.ends_with(" _"),
+            continued: content.ends_with(" _"),
             quote_depth,
         });
         offset += line.len();
@@ -274,10 +278,16 @@ fn wikidot_quote_crosses_boundary(
     if open_idx == close_idx {
         return false;
     }
-    let open_depth = lines[open_idx].quote_depth;
-    lines[open_idx..=close_idx]
-        .iter()
-        .any(|line| line.is_boundary || line.quote_depth != open_depth)
+    let open = &lines[open_idx];
+    let item_ends = open.is_boundary
+        && !(open.continues_item
+            && lines[open_idx + 1..close_idx]
+                .iter()
+                .all(|line| line.continued));
+    item_ends
+        || lines[open_idx + 1..=close_idx]
+            .iter()
+            .any(|line| line.is_boundary || line.quote_depth != open.quote_depth)
 }
 
 struct WikidotQuoteSpec {

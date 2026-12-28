@@ -155,6 +155,15 @@ pub(super) fn wikidot_unscored_explicit_list_lead_stays_wrapped(
     elements: &Elements<'_>,
 ) -> bool {
     let consumed = full_text.get(rule_start..after_start).unwrap_or("");
+    let block_follows = full_text
+        .get(after_start..)
+        .is_some_and(|after| after.starts_with("[[div"));
+    if upper_list_absorbs_paragraph_tail(consumed)
+        && !block_follows
+        && !consumed.contains("[[image")
+    {
+        return true;
+    }
     let blank_line_splits_list =
         if inline_list_ends_page(full_text, rule_start, after_start) {
             consumed
@@ -192,6 +201,17 @@ pub(super) fn wikidot_unscored_explicit_list_lead_stays_wrapped(
     }
     explicit_list_holds_nondissolving_block(list)
         && (!explicit_list_starts_with_block(list) || opener_has_trailing_blank(consumed))
+}
+
+fn upper_list_absorbs_paragraph_tail(consumed: &str) -> bool {
+    (consumed.starts_with("[[OL") || consumed.starts_with("[[UL"))
+        && consumed
+            .rsplit_once("[[/")
+            .and_then(|(_, closer)| closer.split_once("]]"))
+            .is_some_and(|(name, tail)| {
+                (name.eq_ignore_ascii_case("ol") || name.eq_ignore_ascii_case("ul"))
+                    && !tail.trim_ascii().is_empty()
+            })
 }
 
 fn inline_list_ends_page(full_text: &str, rule_start: usize, after_start: usize) -> bool {

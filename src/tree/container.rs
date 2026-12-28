@@ -53,7 +53,6 @@ impl WikidotInternalFlags {
     pub(crate) const POST_LIST_BLANK_GAP: Self = Self(1 << 11);
     pub(crate) const LIST_POST_BLANK_GAP: Self = Self(1 << 12);
     pub(crate) const LIST_TAIL_LEAD_SPACE: Self = Self(1 << 13);
-    pub(crate) const HTML_CROSSED_INLINE: Self = Self(1 << 14);
     pub(crate) const HTML_LINE_BOUNDARY: Self = Self(1 << 15);
     pub(crate) const DIV_CROSSED_NOTE_EMPTY: Self = Self(1 << 16);
     pub(crate) const COLLAPSIBLE_CROSSED_DIV: Self = Self(1 << 17);

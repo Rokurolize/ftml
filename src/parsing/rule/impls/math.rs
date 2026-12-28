@@ -22,7 +22,7 @@ use super::anchor::RULE_ANCHOR;
 use super::bibcite::RULE_BIBCITE;
 use super::block::blocks::check_iftags;
 use super::block::{RULE_BLOCK, get_block_rule_with_name_for_layout};
-use super::link_triple::{RULE_LINK_TRIPLE, RULE_LINK_TRIPLE_NEW_TAB};
+use super::link_triple::{RULE_LINK_TRIPLE_NEW_TAB, RULE_LINK_TRIPLE_ONLY};
 use super::prelude::*;
 use super::raw::RULE_RAW;
 use crate::parsing::ElementCondition;
@@ -74,6 +74,13 @@ fn try_consume_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     assert_step(parser, Token::LeftMath)?;
+    consume_after_math_opener(parser, math_start)
+}
+
+pub(super) fn consume_after_math_opener<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    math_start: usize,
+) -> ParseResult<'r, 't, Elements<'t>> {
     let WikidotMathSource {
         latex_source,
         residual_closer,
@@ -422,7 +429,7 @@ where
                 let rule = if parser.current().token == Token::LeftLinkStar {
                     RULE_LINK_TRIPLE_NEW_TAB
                 } else {
-                    RULE_LINK_TRIPLE
+                    RULE_LINK_TRIPLE_ONLY
                 };
                 let mut link = parser.clone();
                 if rule.try_consume(&mut link).is_ok() {

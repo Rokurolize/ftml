@@ -10,13 +10,12 @@ use crate::tree::{
     WIKIDOT_FORMAT_LABEL_LIST_CLOSE_TAIL_BARE_MARKER,
     WIKIDOT_FORMAT_LABEL_LIST_CLOSE_TAIL_BREAK_MARKER,
     WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, WIKIDOT_HEADING_REOPEN_MARKER,
-    WIKIDOT_HTML_CROSSED_INLINE_MARKER, WIKIDOT_HTML_LINE_BOUNDARY_MARKER,
-    WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER, WIKIDOT_LIST_POST_BLANK_GAP_MARKER,
-    WIKIDOT_POST_LIST_BLANK_GAP_MARKER, WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER,
-    WIKIDOT_QUOTE_EMPTY_EXPLICIT_LIST_MARKER, WIKIDOT_SPAN_BORROWS_CLOSER_MARKER,
-    WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER,
-    WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_FOLD_MARKER,
-    WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER,
+    WIKIDOT_HTML_LINE_BOUNDARY_MARKER, WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER,
+    WIKIDOT_LIST_POST_BLANK_GAP_MARKER, WIKIDOT_POST_LIST_BLANK_GAP_MARKER,
+    WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER, WIKIDOT_QUOTE_EMPTY_EXPLICIT_LIST_MARKER,
+    WIKIDOT_SPAN_BORROWS_CLOSER_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER,
+    WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER,
+    WIKIDOT_SPAN_LIST_CLOSE_TAIL_FOLD_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BARE_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER,
@@ -1375,88 +1374,6 @@ fn lower_wikidot_inline_size_scopes<'t>(elements: &mut Vec<Element<'t>>) {
     lower_wikidot_inline_size_scopes_with_bibliographies(elements, None, false);
 }
 
-fn merge_wikidot_crossed_html_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
-    let mut index = 0;
-    while index + 1 < elements.len() {
-        let should_merge = match (&elements[index], &elements[index + 1]) {
-            (Element::Container(first), Element::Container(second))
-                if first.ctype() == ContainerType::Paragraph
-                    && second.ctype() == ContainerType::Paragraph =>
-            {
-                second.elements().iter().any(|element| match element {
-                    Element::Html {
-                        contents,
-                        attributes,
-                    } if attributes
-                        .get()
-                        .contains_key(WIKIDOT_HTML_CROSSED_INLINE_MARKER) =>
-                    {
-                        paragraph_has_crossed_html_opener(first, contents)
-                    }
-                    _ => false,
-                })
-            }
-            _ => false,
-        };
-        if should_merge {
-            let second = elements.remove(index + 1);
-            let Element::Container(second) = second else {
-                unreachable!();
-            };
-            let Element::Container(first) = &mut elements[index] else {
-                unreachable!();
-            };
-            first.elements_mut().extend(Vec::from(second));
-        } else {
-            index += 1;
-        }
-    }
-}
-
-fn paragraph_has_crossed_html_opener(first: &Container<'_>, contents: &str) -> bool {
-    let mut text = String::new();
-    for element in first.elements() {
-        match element {
-            Element::Text(value) | Element::LiteralText(value) => text.push_str(value),
-            Element::Partial(PartialElement::InlineSpanOpen(..))
-                if contents.to_ascii_lowercase().contains("[[/span]]") =>
-            {
-                return true;
-            }
-            _ => {}
-        }
-    }
-    let text = text.to_ascii_lowercase();
-    let contents = contents.to_ascii_lowercase();
-    for name in ["span", "collapsible"] {
-        let close = format!("[[/{name}]]");
-        if !contents.contains(&close) {
-            continue;
-        }
-        let opener = format!("[[{name}");
-        let Some(open) = text.rfind(&opener) else {
-            continue;
-        };
-        let after_name = open + opener.len();
-        if !matches!(
-            text.as_bytes().get(after_name),
-            Some(b']' | b' ' | b'\t' | b'\r' | b'\n')
-        ) {
-            continue;
-        }
-        let Some(head_end) = text[after_name..]
-            .find("]]")
-            .map(|offset| after_name + offset + 2)
-        else {
-            continue;
-        };
-        if !text[head_end..].contains(&close) {
-            return true;
-        }
-    }
-    false
-}
-
 fn repair_wikidot_crossed_div_collapsible_whitespace<'t>(
     elements: &mut Vec<Element<'t>>,
 ) {
@@ -1718,7 +1635,6 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     mut bibliographies: Option<&mut BibliographyList<'t>>,
     row_suffix: bool,
 ) -> Vec<bool> {
-    merge_wikidot_crossed_html_paragraphs(elements);
     flatten_crossing_inline_containers(elements);
     if scan_tree_features(elements) & TREE_FEAT_ANCHOR_OPEN != 0 {
         collapse_empty_anchor_multiplicity(elements);
@@ -8231,12 +8147,9 @@ fn lower_sequence<'t>(
     let mut source = mem::take(elements).into_iter().peekable();
     while let Some(mut element) = source.next() {
         let html_line_boundary = match &mut element {
-            Element::Html { attributes, .. } => {
-                attributes.remove(WIKIDOT_HTML_CROSSED_INLINE_MARKER);
-                attributes
-                    .remove(WIKIDOT_HTML_LINE_BOUNDARY_MARKER)
-                    .is_some()
-            }
+            Element::Html { attributes, .. } => attributes
+                .remove(WIKIDOT_HTML_LINE_BOUNDARY_MARKER)
+                .is_some(),
             _ => false,
         };
         if matches!(element, Element::List { .. }) {
@@ -14880,45 +14793,6 @@ mod targeted_inline_scope_tests {
         assert_eq!(active.wikidot_label_spans().len(), 2);
         assert_eq!(active.wikidot_size_label_spans().len(), 1);
         assert_eq!(active.scope_wrappers().len(), 2);
-    }
-
-    #[test]
-    fn paragraph_crossed_html_opener_covers_delimiters_and_names() {
-        let paragraph = |elements| {
-            Container::new(ContainerType::Paragraph, elements, AttributeMap::new())
-        };
-        assert!(!paragraph_has_crossed_html_opener(
-            &paragraph(vec![Element::LineBreak]),
-            ""
-        ));
-        assert!(paragraph_has_crossed_html_opener(
-            &paragraph(vec![Element::Partial(PartialElement::InlineSpanOpen(
-                AttributeMap::new(),
-                cow!(""),
-                false,
-            ))]),
-            "[[/span]]"
-        ));
-        assert!(!paragraph_has_crossed_html_opener(
-            &paragraph(vec![text("abc")]),
-            "[[/span]]"
-        ));
-        assert!(!paragraph_has_crossed_html_opener(
-            &paragraph(vec![text("[[spanx]]")]),
-            "[[/span]]"
-        ));
-        assert!(!paragraph_has_crossed_html_opener(
-            &paragraph(vec![text("[[span ")]),
-            "[[/span]]"
-        ));
-        assert!(paragraph_has_crossed_html_opener(
-            &paragraph(vec![text("[[span]]abc")]),
-            "[[/span]]"
-        ));
-        assert!(!paragraph_has_crossed_html_opener(
-            &paragraph(vec![text("[[span]]abc[[/span]]def")]),
-            "[[/span]]"
-        ));
     }
 
     #[test]

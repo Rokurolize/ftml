@@ -4981,6 +4981,14 @@ fn wikidot_uppercase_list_closes_with_the_paragraph_that_wraps_it() {
             "\nz [[span_]]c[[/span]]",
             "<ul>\n<li>bz <span>c</span>\n",
         ),
+        ("a", " c", "<p>a</p><ul>\n<li>b c</li>\n</ul>"),
+        ("a\n", "\nc", "<p>a<br /></p><ul>\n<li>bc</li>\n</ul>"),
+        ("a", "", "a<ul>\n<li>b<br />\n"),
+        (
+            "a",
+            " c[[div]]\nq\n[[/div]]",
+            "a<ul>\n<li>b c</li>\n</ul><div><p>q</p></div>",
+        ),
     ] {
         assert_eq!(render(before, after), expected, "{before:?} {after:?}");
     }

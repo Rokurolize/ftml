@@ -68,35 +68,6 @@ pub(crate) fn wikidot_footnote_div_body_literalizes(
         && matches!(body.as_bytes().get(6), Some(b' ' | b'\t' | b']'))
 }
 
-pub(crate) fn wikidot_crossed_html_pair(source: &str, opener_start: usize) -> bool {
-    let lower = source.to_ascii_lowercase();
-    wikidot_crossed_html_pair_lower(&lower, opener_start)
-}
-
-pub(crate) fn wikidot_crossed_html_pair_lower(lower: &str, opener_start: usize) -> bool {
-    let Some(head_end) = lower[opener_start..]
-        .find("]]")
-        .map(|offset| opener_start + offset + 2)
-    else {
-        return false;
-    };
-    let Some(html_close) = lower[head_end..]
-        .find("[[/html]]")
-        .map(|offset| head_end + offset)
-    else {
-        return false;
-    };
-    let before = &lower[..opener_start];
-    let host_close = if before.ends_with("[[collapsible]]") {
-        "[[/collapsible]]"
-    } else if before.ends_with("[[span]]") {
-        "[[/span]]"
-    } else {
-        return false;
-    };
-    lower[head_end..html_close].starts_with(host_close)
-}
-
 pub(crate) fn wikidot_crossed_inline_bare_div_close_in_body(
     source: &str,
     body_start_byte: usize,
@@ -148,17 +119,6 @@ mod tests {
             "\r\n[[code x]][[/div]]",
             0
         ));
-        assert!(!wikidot_crossed_html_pair("[[html]]x", 0));
-        assert!(!wikidot_crossed_html_pair("[[html]]x[[/html]]", 0));
-        let collapsible = "[[collapsible]][[html]][[/collapsible]][[/html]]";
-        let html_pos = collapsible.find("[[html]]").unwrap();
-        assert!(wikidot_crossed_html_pair(collapsible, html_pos));
-        let span = "[[span]][[html]][[/span]][[/html]]";
-        let html_pos = span.find("[[html]]").unwrap();
-        assert!(wikidot_crossed_html_pair(span, html_pos));
-        let other = "x[[html]][[/span]][[/html]]";
-        let html_pos = other.find("[[html]]").unwrap();
-        assert!(!wikidot_crossed_html_pair(other, html_pos));
         assert!(!wikidot_crossed_inline_bare_div_close_in_body("x", 1, 0));
         assert!(!wikidot_crossed_inline_bare_div_close_in_body("é", 1, 2));
         assert!(!wikidot_crossed_inline_bare_div_close_in_body("abc", 1, 2));

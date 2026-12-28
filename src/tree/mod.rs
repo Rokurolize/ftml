@@ -140,6 +140,8 @@ pub(crate) const WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER: &str =
     "data-ftml-footnote-literal-div-format";
 pub(crate) const WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER: &str =
     "data-ftml-footnote-blank-span";
+pub(crate) const WIKIDOT_SPAN_BORROWS_CLOSER_MARKER: &str =
+    "data-ftml-span-borrows-closer";
 pub(crate) const WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER: &str =
     "data-ftml-definition-term-nested-span";
 /// Marks the paragraph that follows a line holding only empty raw spans, so the

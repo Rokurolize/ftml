@@ -647,9 +647,9 @@
       "The taken node has already matched a paragraph container."
     ],
     [
-      5018,
+      5035,
       "strip_redundant_align_head_breaks",
-      "cf71735ed39584dc",
+      "d6f687f91a74175f",
       "surviving span or size implies active_tail is Some."
     ],
     [
@@ -1779,14 +1779,6 @@
       "try_parse_self_contained_wikidot_unscored_flat_div",
       "333f320782631996",
       "ScoredConstruct::Div.match_closer_at matched at closer_byte immediately above."
-    ]
-  ],
-  "src/parsing/rule/impls/block/blocks/embed.rs": [
-    [
-      337,
-      "wikidot_embed_body",
-      "b795221635875b4f",
-      "body.trim() guarantees a non-whitespace token before EOF."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/footnote.rs": [

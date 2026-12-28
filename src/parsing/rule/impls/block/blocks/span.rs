@@ -33,7 +33,7 @@ use crate::parsing::strip_newlines;
 use crate::parsing::wikidot_scored::ScoredConstruct;
 use crate::tree::{
     PartialElement, WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER,
-    WIKIDOT_GENERATED_EMPTY_CLASS_MARKER,
+    WIKIDOT_GENERATED_EMPTY_CLASS_MARKER, WIKIDOT_SPAN_BORROWS_CLOSER_MARKER,
 };
 use std::borrow::Cow;
 
@@ -243,13 +243,19 @@ fn parse_fn<'r, 't>(
         && wikidot_footnote_span_has_post_footnoteblock_close(parser);
 
     if parser.settings().layout.legacy() {
-        if !has_close && !post_footnoteblock_close {
+        let footnote_spans = parser.wikidot_footnote_span_plan();
+        if footnote_spans.keeps_head_literal(opener_start) {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+        let paired_on_page = footnote_spans.pairs_page_head(opener_start);
+        if !has_close && !post_footnoteblock_close && !paired_on_page {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
         let open_depth = usize::from(parser.wikidot_span_body_depth())
             + usize::from(parser.in_wikidot_scored_span_body());
         if open_depth > 0
             && !post_footnoteblock_close
+            && !paired_on_page
             && !wikidot_span_has_sufficient_closers(parser, open_depth + 1)
         {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -264,6 +270,9 @@ fn parse_fn<'r, 't>(
         if generated_class {
             attributes.insert("class", cow!(""));
             attributes.insert(WIKIDOT_GENERATED_EMPTY_CLASS_MARKER, cow!(""));
+        }
+        if footnote_spans.borrows_closer(opener_start) {
+            attributes.insert(WIKIDOT_SPAN_BORROWS_CLOSER_MARKER, cow!(""));
         }
         if wikidot_blank_body_span_in_footnote(parser) {
             attributes.insert(WIKIDOT_FOOTNOTE_BLANK_SPAN_MARKER, cow!(""));

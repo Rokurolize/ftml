@@ -742,6 +742,13 @@ fn wikidot_replacement_needs_syntax_barrier(
         return true;
     }
 
+    if let (Some(before @ ('[' | ']')), Some(after)) =
+        (text[..byte_offset].chars().next_back(), next_char)
+        && before == after
+    {
+        return true;
+    }
+
     let line_start = text[..byte_offset]
         .rfind(['\n', '\r'])
         .map_or(0, |index| index + 1);

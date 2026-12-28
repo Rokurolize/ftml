@@ -125,6 +125,7 @@ pub(crate) enum PostListFollowerWrap {
 
 pub(crate) mod block_pairs;
 pub(crate) mod closer_scan;
+mod footnote_spans;
 pub(crate) mod inline_pairs;
 mod wikidot_state;
 use self::closer_scan::CloserScanCache;
@@ -598,6 +599,7 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_block_pairs: block_pairs::WikidotBlockPairs,
     wikidot_line_runs: block_pairs::WikidotLineRuns,
     full_text_lowered: Option<Rc<str>>,
+    wikidot_footnote_span_plan: Option<Rc<footnote_spans::FootnoteSpanPlan>>,
     pub(super) wikidot_li_cross_scan: Option<block_pairs::WikidotLiCrossScan>,
     wikidot_inline_markers: inline_pairs::WikidotInlineMarkers,
     lost_owner_outcomes: BTreeMap<LostOwnerScanKey, bool>,
@@ -5221,6 +5223,24 @@ impl<'r, 't> Parser<'r, 't> {
                 crate::preproc::LiteralRegionIndex::for_comments(source)
             })
             .contains(offset)
+    }
+
+    pub(crate) fn wikidot_footnote_span_plan(
+        &self,
+    ) -> Rc<footnote_spans::FootnoteSpanPlan> {
+        if let Some(plan) = &self.shared.store.memos.borrow().wikidot_footnote_span_plan {
+            return Rc::clone(plan);
+        }
+        let lowered = self.full_text_lowered();
+        let plan = Rc::new(footnote_spans::FootnoteSpanPlan::new(&lowered, |byte| {
+            self.comment_literal_region_contains(byte)
+        }));
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_footnote_span_plan = Some(Rc::clone(&plan));
+        plan
     }
 
     pub(crate) fn raw_escapes(&self) -> Vec<crate::wikidot_raw_escape::RawEscape> {

@@ -13,9 +13,10 @@ use crate::tree::{
     WIKIDOT_HTML_CROSSED_INLINE_MARKER, WIKIDOT_HTML_LINE_BOUNDARY_MARKER,
     WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER, WIKIDOT_LIST_POST_BLANK_GAP_MARKER,
     WIKIDOT_POST_LIST_BLANK_GAP_MARKER, WIKIDOT_QUOTE_BLANK_ANCHOR_MARKER,
-    WIKIDOT_QUOTE_EMPTY_EXPLICIT_LIST_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER,
-    WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER,
-    WIKIDOT_SPAN_LIST_CLOSE_TAIL_FOLD_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER,
+    WIKIDOT_QUOTE_EMPTY_EXPLICIT_LIST_MARKER, WIKIDOT_SPAN_BORROWS_CLOSER_MARKER,
+    WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER,
+    WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER, WIKIDOT_SPAN_LIST_CLOSE_TAIL_FOLD_MARKER,
+    WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BARE_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER,
     WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER,
@@ -1179,6 +1180,12 @@ impl<'t> ActiveScopes<'t> {
             position = self.scopes[current].previous_active;
         }
         false
+    }
+
+    fn reopens_span(&self) -> bool {
+        self.istack
+            .iter()
+            .any(|entry| entry.tag() == InlineTag::Span)
     }
 
     fn has_unscored_span_or_size_scope(&self) -> bool {
@@ -4178,6 +4185,7 @@ fn lower_root_block_element<'t>(
             container.elements().first(),
             Some(Element::LineBreaks(count)) if count.get() == 2
         )
+        && active.reopens_span()
         && active.innermost_span_or_size_not_crossed_or_led()
     {
         container.elements_mut().insert(
@@ -5018,7 +5026,7 @@ fn strip_redundant_align_head_breaks(
             pos < anchor_pos
                 && matches!(active.scopes[pos].kind, ScopeKind::Span | ScopeKind::Size)
         }),
-        None => active.has_span_or_size_scope(),
+        None => active.has_span_or_size_scope() && active.reopens_span(),
     };
     let drop_breaks = if !surviving_span_or_size {
         true
@@ -6197,6 +6205,14 @@ fn collect_valid_pairs(
             Element::Partial(PartialElement::InlineSizeClose(source)) => {
                 pending.close(ScopeClass::Size, ordinal, valid, source.is_empty());
             }
+            Element::Partial(PartialElement::InlineSpanOpen(attributes, ..))
+                if attributes
+                    .get()
+                    .contains_key(WIKIDOT_SPAN_BORROWS_CLOSER_MARKER) =>
+            {
+                valid.insert(*ordinal);
+                *ordinal += 1;
+            }
             Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) => {
                 let scored = attributes.get().contains_key("data-ftml-score-span");
                 pending.open_with_scored(ScopeClass::Span, ordinal, scored);
@@ -6626,6 +6642,7 @@ fn lower_inline_span_open<'t>(
     let definition_term_nested = attributes
         .remove(WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER)
         .is_some();
+    let _ = attributes.remove(WIKIDOT_SPAN_BORROWS_CLOSER_MARKER);
     let _ = attributes
         .remove(WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE)
         .is_some();
@@ -7741,6 +7758,9 @@ fn lower_block_or_container_in_sequence<'t, I>(
                 return;
             }
             element = Element::Container(container);
+        }
+        if !active.reopens_span() {
+            strip_redundant_align_head_breaks(&mut element, active);
         }
         let block_boundary = is_block_boundary(&element);
         let last_is_pb = matches!(

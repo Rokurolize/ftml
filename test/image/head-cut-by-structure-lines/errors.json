@@ -1,0 +1,119 @@
+[
+    {
+        "token": "table-column",
+        "rule": "block-image",
+        "span": [
+            88,
+            90
+        ],
+        "kind": "block-malformed-arguments"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            54,
+            56
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "table-column",
+        "rule": "page",
+        "span": [
+            88,
+            90
+        ],
+        "kind": "not-start-of-line"
+    },
+    {
+        "token": "table-column",
+        "rule": "fallback",
+        "span": [
+            88,
+            90
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "table-column",
+        "rule": "page",
+        "span": [
+            93,
+            95
+        ],
+        "kind": "not-start-of-line"
+    },
+    {
+        "token": "table-column",
+        "rule": "fallback",
+        "span": [
+            93,
+            95
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "heading",
+        "rule": "block-image",
+        "span": [
+            180,
+            181
+        ],
+        "kind": "block-malformed-arguments"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            146,
+            148
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "table-column",
+        "rule": "block-image",
+        "span": [
+            222,
+            224
+        ],
+        "kind": "block-malformed-arguments"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            188,
+            190
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "quote",
+        "rule": "block-image",
+        "span": [
+            270,
+            271
+        ],
+        "kind": "block-malformed-arguments"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            236,
+            238
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "right-block",
+        "rule": "fallback",
+        "span": [
+            281,
+            283
+        ],
+        "kind": "no-rules-match"
+    }
+]

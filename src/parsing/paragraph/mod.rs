@@ -854,7 +854,10 @@ where
                     {
                         stack.note_wikidot_empty_raw_prefix_before_break();
                     }
-                    stack.end_paragraph_at_break();
+                    let authored_space = parser.full_text().inner()
+                        [..parser.current().span.start]
+                        .ends_with(' ');
+                    stack.end_paragraph_at_break_after(authored_space);
                 }
 
                 parser.step()?;

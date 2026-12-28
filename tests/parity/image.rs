@@ -976,7 +976,7 @@ fn unaligned_image_suppresses_the_contiguous_paragraph_wrapper() {
 }
 
 #[test]
-fn blank_line_after_unaligned_image_drops_wikidot_separator() {
+fn blank_line_after_unaligned_image_ends_its_line() {
     let mut page_info = dummy_page_info();
     page_info.site = Cow::Borrowed("sandbox");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
@@ -990,7 +990,7 @@ fn blank_line_after_unaligned_image_drops_wikidot_separator() {
     assert_eq!(
         html,
         concat!(
-            "\n\nBASIC <img src=\"/local--files/some-page/filename.png\" alt=\"filename.png\" class=\"image\">",
+            "\n\nBASIC <img src=\"/local--files/some-page/filename.png\" alt=\"filename.png\" class=\"image\">\n",
             "<p>LEFT</p>",
         ),
     );

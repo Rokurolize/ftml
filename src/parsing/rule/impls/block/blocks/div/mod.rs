@@ -1442,12 +1442,7 @@ fn normalize_wikidot_div_elements(
             }
         }
         *elements = unwrapped;
-        while !kept_pair_break
-            && matches!(
-                elements.last(),
-                Some(Element::LineBreak | Element::LineBreaks(_))
-            )
-        {
+        while !kept_pair_break && matches!(elements.last(), Some(Element::LineBreak)) {
             elements.pop();
         }
         let is_scored_div = |element: &Element<'_>| {
@@ -1469,7 +1464,7 @@ fn normalize_wikidot_div_elements(
                     elements[index + 1..].iter().find(|next| !is_break(next));
                 let keep_break =
                     matches!(element, Element::LineBreak | Element::LineBreaks(_))
-                        && next_content.is_some_and(|next| !is_scored_div(next));
+                        && next_content.is_none_or(|next| !is_scored_div(next));
                 if !keep_break {
                     continue;
                 }

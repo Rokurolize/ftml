@@ -145,7 +145,8 @@ pub fn parse_alignment_block<'r, 't>(
         {
             None => true,
             Some(b'\n' | b'\r') => {
-                let prev = source[..opener_start].trim_end_matches(['\r', '\n']);
+                let prev = &source[..opener_start - 1];
+                let prev = prev.strip_suffix('\r').unwrap_or(prev);
                 let bytes = prev.as_bytes();
                 !(bytes.len() >= 2
                     && bytes.last().copied() == Some(b'_')

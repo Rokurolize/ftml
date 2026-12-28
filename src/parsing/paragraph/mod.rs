@@ -681,6 +681,7 @@ where
                 .is_some_and(|pair| pair.exhibited);
         let inline_note_opener =
             is_left_block && !parser.start_of_line() && wikidot_note_opener(parser);
+        stack.record_next_element_joined(wikidot_joins_previous_line(parser));
         stack.record_next_element_line_start(
             parser.start_of_line()
                 || matches!(
@@ -1229,7 +1230,13 @@ where
             let div_in_span_source = active_div
                 && stack.wikidot_current_run_in_span_source()
                 && !div_opener_exhibited;
-            if inline_div_opener && active_div {
+            let bracket_before_div = active_div
+                && !stack.current_empty()
+                && take_bracket_before_div(&mut elements);
+            if bracket_before_div {
+                stack.push_element(text!("["), true);
+            }
+            if (inline_div_opener || bracket_before_div) && active_div {
                 if vanished_empty_div || div_in_span_source {
                     stack.mark_wikidot_vanished_div_boundary();
                 } else {
@@ -2523,6 +2530,38 @@ fn wikidot_line_after_break_has_content(parser: &Parser<'_, '_>) -> bool {
             _ => return true,
         }
     }
+}
+
+/// Whether the next token shares a rendered line with the text before it.
+fn wikidot_joins_previous_line(parser: &Parser<'_, '_>) -> bool {
+    let source = parser.full_text().inner();
+    let current = parser.current();
+    let before = &source[..current.span.start];
+    let line = match current.token {
+        Token::LineBreak => source[..current.span.end].trim_end_matches('\n'),
+        Token::ParagraphBreak => return false,
+        _ => match before.strip_suffix('\n') {
+            Some(line) => line,
+            None => return true,
+        },
+    };
+    line.ends_with('\\') || line.ends_with(" _")
+}
+
+/// Splits off the bracket that `[[[div]]` leaves as text before its div.
+fn take_bracket_before_div(elements: &mut Elements<'_>) -> bool {
+    let Elements::Multiple(items) = elements else {
+        return false;
+    };
+    let bracketed = matches!(
+        items.as_slice(),
+        [Element::Text(bracket), Element::Container(container), ..]
+            if bracket == "[" && container.ctype() == ContainerType::Div
+    );
+    if bracketed {
+        items.remove(0);
+    }
+    bracketed
 }
 
 #[inline]

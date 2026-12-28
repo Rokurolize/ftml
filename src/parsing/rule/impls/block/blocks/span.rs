@@ -839,7 +839,7 @@ fn wikidot_scored_span_ends_list_into_size_line(
         return None;
     }
     if !(after_close_nl.len() >= 7
-        && after_close_nl[..6].eq_ignore_ascii_case("[[size")
+        && after_close_nl.as_bytes()[..6].eq_ignore_ascii_case(b"[[size")
         && after_close_nl.as_bytes()[6].is_ascii_whitespace())
     {
         return None;

@@ -975,8 +975,6 @@ where
 
     // Scan-paired multiline heads form (like their top-level siblings);
     // only unpaired mid-line heads (and single-line ones) recover literal.
-    // Inside scored (literal-alias) bodies recovery still wins: those are
-    // error-recovery contexts where mid-line heads stay literal.
     // A mid-line head whose pair body is whitespace-only also forms: the
     // pair scanner only pairs such a head when it sits inside a div body
     // with nothing but whitespace before the closer (the midline pair
@@ -984,13 +982,9 @@ where
     // as a real (usually vanishing) nested div (probes
     // muse-probe-exhibit-d2-*).
     let paired_multiline_head = match body_start {
-        BlockBodyStart::NextPhysicalLine => {
-            parser
-                .wikidot_block_pair_at_head_byte(owner_start)
-                .is_some()
-                && (!parser.in_wikidot_literal_alias_body()
-                    || parser.wikidot_li_pairing_depth() > 0)
-        }
+        BlockBodyStart::NextPhysicalLine => parser
+            .wikidot_block_pair_at_head_byte(owner_start)
+            .is_some(),
         BlockBodyStart::Inline => {
             !parser.in_wikidot_literal_alias_body()
                 && parser
@@ -1433,6 +1427,8 @@ fn normalize_wikidot_div_elements(
                             unwrapped.last(),
                             Some(Element::LineBreak | Element::LineBreaks(_))
                         )
+                        && !(element.paragraph_safe()
+                            && unwrapped.last().is_some_and(Element::paragraph_safe))
                     {
                         unwrapped.push(text!("\n"));
                     }

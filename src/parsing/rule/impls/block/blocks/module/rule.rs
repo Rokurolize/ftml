@@ -178,14 +178,21 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy()
         && let Some(literal) = wikidot_extra_bracket_css_literal(parser, opener_start)
     {
-        return match literal.split_once('\n') {
-            Some((head, tail)) if !tail.is_empty() => ok!(true; vec![
-                text!(head),
-                Element::LineBreak,
-                text!(tail),
-            ]),
-            _ => ok!(true; text!(literal)),
+        let (lines, end) = match literal.strip_suffix('\n') {
+            Some(lines) => (lines, "\n"),
+            None => (literal, ""),
         };
+        let mut elements = Vec::new();
+        for line in lines.split('\n') {
+            if !elements.is_empty() {
+                elements.push(Element::LineBreak);
+            }
+            elements.push(text!(line));
+        }
+        if !end.is_empty() {
+            elements.push(text!(end));
+        }
+        return ok!(true; elements);
     }
 
     if parser.settings().layout.legacy() && !wikidot_valid_module_name(subname) {

@@ -12451,7 +12451,13 @@ where
                                                 self,
                                             ))
                                             || (block_rule.kind != BlockKind::Module
-                                                && in_quote) =>
+                                                && in_quote
+                                                && !(block_rule.kind
+                                                    == BlockKind::Table
+                                                    && crate::parsing::wikidot_block_shapes::wikidot_row_head_follows(
+                                                        self.full_text().inner(),
+                                                        self.current().span.end,
+                                                    ))) =>
                                     {
                                         self.step()?;
                                         continue;

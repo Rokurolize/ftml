@@ -2105,9 +2105,13 @@ fn wikidot_simple_table_preserves_break(parser: &Parser<'_, '_>) -> bool {
         .next()
         .expect("rsplit yields at least one line");
     let line = line.strip_suffix('\r').unwrap_or(line);
-    line.eq_ignore_ascii_case("[[/div]]")
+    let closes_pair = || {
+        let closer = before.rfind("[[/").expect("line holds a closer");
+        parser.wikidot_block_pair_at_closer_byte(closer).is_some()
+    };
+    (line.eq_ignore_ascii_case("[[/div]]") || line.eq_ignore_ascii_case("[[/=]]"))
+        && closes_pair()
         || line.eq_ignore_ascii_case("[[/code]]")
-        || line.eq_ignore_ascii_case("[[/=]]")
         || line.eq_ignore_ascii_case("[[/tabview]]")
         || line.eq_ignore_ascii_case("[[/tabs]]")
         || (parser.accepts_partial() == crate::tree::AcceptsPartial::ListItem

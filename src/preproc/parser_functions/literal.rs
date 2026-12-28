@@ -604,6 +604,7 @@ fn collect_wikidot_literal_blocks(
 ) {
     let mut offset = 0usize;
     let mut active: Option<LiteralBlock> = None;
+    let last_html_close = last_html_close(source);
 
     for line in source.split_inclusive('\n') {
         let body = line.strip_suffix('\n').unwrap_or(line);
@@ -654,7 +655,10 @@ fn collect_wikidot_literal_blocks(
             continue;
         }
         let lower = logical.to_ascii_lowercase();
-        if let Some((close, opener_end)) = literal_block(&lower) {
+        if let Some((close, opener_end)) = literal_block(&lower)
+            && (close != "[[/html]]"
+                || last_html_close.is_some_and(|last| last > logical_start))
+        {
             let mut block = LiteralBlock {
                 close,
                 quote_depth,
@@ -1184,6 +1188,17 @@ fn form_opener_body_start(source: &str, opener_start: usize) -> Option<usize> {
         pos += 1;
     }
     None
+}
+
+fn last_html_close(source: &str) -> Option<usize> {
+    const NAME: &[u8] = b"[[/html";
+    let bytes = source.as_bytes();
+    (0..bytes.len()).rev().find(|&at| {
+        let rest = &bytes[at..];
+        rest.get(..NAME.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(NAME))
+            && rest[NAME.len()..].trim_ascii_start().starts_with(b"]]")
+    })
 }
 
 fn contains_ascii_case_insensitive(haystack: &str, needle: &[u8]) -> bool {

@@ -1781,7 +1781,12 @@ impl<'a, 't> Scanner<'a, 't> {
                             },
                         }
                     };
-                    if !closes_on_line {
+                    if !closes_on_line
+                        || crate::parsing::wikidot_block_shapes::wikidot_row_head_follows(
+                            self.source,
+                            token.span.end,
+                        )
+                    {
                         return Some((j + 1, has_args));
                     }
                     previous = token.token;

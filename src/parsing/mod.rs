@@ -1603,7 +1603,9 @@ fn wikidot_crossed_tail_blank_terminated(source: &str, end: usize) -> bool {
         return false;
     };
     let after = rest[blank_end..].trim_start_matches([' ', '\t', '\r', '\n']);
-    after.len() >= 6 && after[..6].eq_ignore_ascii_case("[[/li]")
+    after
+        .get(..6)
+        .is_some_and(|closer| closer.eq_ignore_ascii_case("[[/li]"))
 }
 
 fn wikidot_crossed_chunk_wrap_range(
@@ -6924,6 +6926,10 @@ mod deflist_span_tests {
         assert!(wikidot_crossed_tail_blank_terminated("more\n\n[[/LI]]", 4,));
         assert!(!wikidot_crossed_tail_blank_terminated("more\n\ntail", 4,));
         assert!(!wikidot_crossed_tail_blank_terminated("more\ntail", 4));
+        assert!(!wikidot_crossed_tail_blank_terminated(
+            "more\n\nabcde\u{a0}x",
+            4
+        ));
         let source: &'static str = "item\n _\nmore\n\n[[/li]]\n";
         let head = vec![Element::Text(Cow::Borrowed(&source[0..4]))];
         let mut tail = vec![

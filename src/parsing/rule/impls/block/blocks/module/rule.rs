@@ -178,7 +178,14 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy()
         && let Some(literal) = wikidot_extra_bracket_css_literal(parser, opener_start)
     {
-        return ok!(true; text!(literal));
+        return match literal.split_once('\n') {
+            Some((head, tail)) if !tail.is_empty() => ok!(true; vec![
+                text!(head),
+                Element::LineBreak,
+                text!(tail),
+            ]),
+            _ => ok!(true; text!(literal)),
+        };
     }
 
     if parser.settings().layout.legacy() && !wikidot_valid_module_name(subname) {

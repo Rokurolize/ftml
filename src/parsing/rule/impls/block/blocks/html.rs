@@ -23,6 +23,7 @@ use super::gallery::authored_gallery_line_offset;
 use super::prelude::*;
 use super::span::wikidot_literal_with_empty_scored_spans_elided;
 use crate::parsing::rule::impls::block::parser::BlockBodyStart;
+use crate::preproc::typography::restore_wikidot_literal_typography_sentinels;
 use std::borrow::Cow;
 
 pub const BLOCK_HTML: BlockRule = BlockRule {
@@ -129,7 +130,13 @@ fn parse_fn<'r, 't>(
             .is_some_and(|position| position <= body_content_start);
     let html = if fused_residual {
         parser.clear_fused_name_residual();
-        Cow::Owned(format!("]{html}"))
+        let head_break =
+            if parser.full_text().inner()[..body_content_start].ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
+        Cow::Owned(format!("]{head_break}{html}"))
     } else {
         html
     };
@@ -144,6 +151,14 @@ fn parse_fn<'r, 't>(
             substitute_wikidot_code_in_html(parser, body_content_start, html)
         }
         _ => (html, Vec::new()),
+    };
+    let html = if parser.settings().layout.legacy() {
+        match restore_wikidot_literal_typography_sentinels(&html) {
+            Cow::Borrowed(_) => html,
+            Cow::Owned(restored) => Cow::Owned(restored),
+        }
+    } else {
+        html
     };
     let (stored_html, leading_newline) = if parser.settings().layout.legacy() {
         let leading_newline = !fused_residual
@@ -400,7 +415,12 @@ fn wikidot_preceding_line_opens_inline_scope(source: &str, opener_start: usize) 
         }
     }
 
-    bold || italics || underline || strikethrough || superscript || subscript || anchor
+    bold || italics
+        || underline
+        || (strikethrough && source[opener_start..].contains("--"))
+        || superscript
+        || subscript
+        || anchor
 }
 
 fn strip_wikidot_html_attribute_comments<'t>(value: &'t str) -> Cow<'t, str> {

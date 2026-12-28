@@ -545,6 +545,7 @@ pub(super) fn substitute_for_layout(text: &mut String, wikidot: bool) {
     if wikidot {
         elide_empty_wikidot_footnote_block(text);
         split_wikidot_math_closer_trailing_space(text);
+        split_wikidot_toc_followers(text);
     }
     let mut lines = text
         .split_inclusive('\n')
@@ -982,6 +983,52 @@ fn split_wikidot_math_closer_trailing_space(text: &mut String) {
     for pos in split_positions.into_iter().rev() {
         text.replace_range(pos..pos + 1, "\n");
     }
+}
+
+fn split_wikidot_toc_followers(text: &mut String) {
+    let positions = line_starts(text)
+        .filter_map(|start| {
+            let line = text[start..].split('\n').next()?;
+            let name = ["[[toc", "[[f<toc", "[[f>toc"]
+                .into_iter()
+                .find(|name| line.starts_with(name))?;
+            let head = &line[name.len()..];
+            let head_end = if head.starts_with("]]") {
+                2
+            } else if head.starts_with(' ') {
+                head.rfind("]]")? + 2
+            } else {
+                return None;
+            };
+            let position = start + name.len() + head_end;
+            (wikidot_line_rule_after_toc(&head[head_end..])
+                || text[position..].trim_end_matches('\n') == " _")
+                .then_some(position)
+        })
+        .collect::<Vec<_>>();
+    if positions.is_empty() {
+        return;
+    }
+    let literal_ranges = super::whitespace::wikidot_literal_body_ranges(text);
+    for position in positions.into_iter().rev() {
+        if !literal_ranges.iter().any(|range| range.contains(&position)) {
+            text.insert(position, '\n');
+        }
+    }
+}
+
+fn line_starts(text: &str) -> impl Iterator<Item = usize> + '_ {
+    std::iter::once(0).chain(text.match_indices('\n').map(|(index, _)| index + 1))
+}
+
+fn wikidot_line_rule_after_toc(rest: &str) -> bool {
+    let is_rule = |marker: u8| rest.len() >= 4 && rest.bytes().all(|byte| byte == marker);
+    is_rule(b'=')
+        || is_rule(b'-')
+        || ["* ", "# ", "= ", ": "]
+            .iter()
+            .any(|marker| rest.starts_with(marker))
+        || ["[[=]]", "[[<]]", "[[>]]", "[[==]]"].contains(&rest.trim_end())
 }
 
 pub(super) fn split_wikidot_bibliography_footnoteblock(text: &mut String) {

@@ -408,7 +408,7 @@ fn uppercase_cross_type_closer_closes_lowercase_list() {
 fn uppercase_list_opener_stays_unclosed_with_trailing_break() {
     let absorbed =
         render_wikidot("[[UL]]\n[[LI]]A[[/LI]]\n[[LI]]B[[/LI]]\n[[/UL]]\n\nAFTER");
-    assert_eq!(absorbed, "<ul>\n<li>A</li>\n<li>B<br />\nAFTER\n");
+    assert_eq!(absorbed, "<ul>\n<li>A</li>\n<li>B<br />\nAFTER</li>\n</ul>");
 
     let ol_eof = render_wikidot("[[OL]]\n[[LI]]Case[[/LI]]\n[[/OL]]");
     assert_eq!(ol_eof, "<ul>\n<li>Case<br />\n");
@@ -480,7 +480,7 @@ fn raw_case_list_without_closer_or_with_cross_type_closer_forms_unclosed_list() 
     );
     assert_eq!(
         render_wikidot("[[UL]]\n[[li]]x[[/li]]\n[[/ol]]\n\nAFTER"),
-        "<ul>\n<li>x<br />\nAFTER\n"
+        "<ul>\n<li>x<br />\nAFTER</li>\n</ul>"
     );
     assert_eq!(
         render_wikidot("[[UL]]\n[[li]]x[[/li]]\nAFTER"),
@@ -4918,5 +4918,74 @@ fn refcorr371_explicit_list_drops_break_before_scored_anchor_heading() {
     assert_eq!(
         render_wikidot("[[ul]]\n[[li]]a[[/li]]\n[[/ul]]\n+ [[a_ href=\"#x\"]]H[[/a]]"),
         "<ul>\n<li>a</li>\n</ul><br />\n<h1 id=\"toc0\"><span><a href=\"#x\">H</a></span></h1>",
+    );
+}
+
+#[test]
+fn wikidot_uppercase_list_closes_with_the_paragraph_that_wraps_it() {
+    let page_info = dummy_page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let list = "[[UL]]\n[[li]]b[[/li]]\n[[/UL]]";
+    let render = |before: &str, after: &str| {
+        let mut source = format!("{before}{list}{after}");
+        ftml::preprocess_for_layout(&mut source, Layout::Wikidot);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    for (before, after, expected) in [
+        ("", "", "<ul>\n<li>b<br />\n"),
+        ("", "\nz", "<ul>\n<li>bz</li>\n</ul>"),
+        ("", " z", "<ul>\n<li>b z</li>\n</ul>"),
+        ("", "\n  z", "<ul>\n<li>b z</li>\n</ul>"),
+        (
+            "",
+            "\n\n[[div]]\nq\n[[/div]]",
+            "<ul>\n<li>b</li>\n</ul><div><p>q</p></div>",
+        ),
+        (
+            "[[div]]\n",
+            "\n\n[[/div]]",
+            "<div><ul>\n<li>b</li>\n</ul></div>",
+        ),
+        ("+ ", "\nz", "<h1 id=\"toc0\"></h1><ul>\n<li>bz\n"),
+        (
+            "[[div]]\n",
+            " \n[[/div]]",
+            "<div><ul>\n<li>b</li>\n</ul></div>",
+        ),
+        ("", "\n\nz\n\ny", "<ul>\n<li>b<br />\nz</li>\n</ul><p>y</p>"),
+        (
+            "",
+            "\n\n  z\n[[div]]\nq\n[[/div]]",
+            "<ul>\n<li>b<br />\nz</li>\n</ul><div><p>q</p></div>",
+        ),
+        (
+            "",
+            "\n[[div]]\nq\n[[/div]]",
+            "<ul>\n<li>b<br /></li>\n</ul><div><p>q</p></div>",
+        ),
+        (
+            "[[div]]\n",
+            "\nz\n[[/div]]\ny",
+            "<div><ul>\n<li>bz</li>\n</ul></div><br />\ny",
+        ),
+        (
+            "[[div]]\nq\n[[/div]]\n",
+            "\nz",
+            "<div><p>q</p></div><br />\n<ul>\n<li>bz\n",
+        ),
+        (
+            "",
+            "\nz [[span_]]c[[/span]]",
+            "<ul>\n<li>bz <span>c</span>\n",
+        ),
+    ] {
+        assert_eq!(render(before, after), expected, "{before:?} {after:?}");
+    }
+    assert!(
+        render("[[tabview]]\n[[tab t]]\n", "\n[[/tab]]\n[[/tabview]]")
+            .contains("<ul>\n<li>b</li>\n</ul></div>")
     );
 }

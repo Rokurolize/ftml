@@ -42,6 +42,10 @@ pub(super) fn wikidot_rest_starts_with_container_close(
             && trimmed
                 .get(..16)
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/collapsible]]")))
+        || (parser.body_end_boundary_accepts("tab")
+            && trimmed
+                .get(..8)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[/tab]]")))
 }
 
 pub(super) fn wikidot_rest_starts_with_immediate_bare_close(
@@ -1971,7 +1975,7 @@ pub(super) struct NeverCloseTailOutcome {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn apply_wikidot_never_close_tail<'r, 't>(
+pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
     parser: &mut Parser<'r, 't>,
     block_rule: &BlockRule,
     opener_start: usize,
@@ -2178,7 +2182,22 @@ pub(super) fn apply_wikidot_never_close_tail<'r, 't>(
             .borrow()
             .wikidot_upper_last_absorbed_scored
             .set(false);
-        while !close_upper_as_sibling
+        let paragraph_tail = !nested
+            && !quote_context_body
+            && !close_upper_as_sibling
+            && !outcome.close_upper_in_cell_blank
+            && !close_upper_before_container
+            && !footnote_upper
+            && !div_upper
+            && !wikidot_paragraph_tail_has_list_marker(
+                parser.full_text().inner(),
+                parser.current().span.start,
+            );
+        if paragraph_tail {
+            absorb_wikidot_paragraph_tail(parser, outcome, flag_score, elements, errors);
+        }
+        while !paragraph_tail
+            && !close_upper_as_sibling
             && !outcome.close_upper_in_cell_blank
             && !close_upper_before_container
             && !footnote_upper
@@ -2375,6 +2394,208 @@ pub(super) fn apply_wikidot_crossed_tail_flags<'r: 't, 't>(
         crossed_blockquote_ul_unclosed,
         opener_on_list_item_line,
     })
+}
+
+fn wikidot_paragraph_tail(source: &str, pos: usize) -> &str {
+    let rest = source.get(pos..).unwrap_or("");
+    let text_start = rest.len() - rest.trim_start_matches([' ', '\t', '\r', '\n']).len();
+    let mut end = text_start;
+    for line in rest[text_start..].split_inclusive('\n') {
+        if line.trim().is_empty() {
+            break;
+        }
+        end += line.len();
+    }
+    &rest[..end]
+}
+pub(super) fn wikidot_list_joins_block_run(source: &str, opener_start: usize) -> bool {
+    const BLOCK_TAGS: [&str; 9] = [
+        "[[/div]]",
+        "[[/note]]",
+        "[[/code]]\n",
+        "[[/collapsible]]",
+        "[[/tabview]]",
+        "[[/gallery]]",
+        "[[/table]]",
+        "[[/math]]\n",
+        "[[image",
+    ];
+    let lead = source.get(..opener_start).unwrap_or("");
+    let line = lead.rsplit('\n').next().unwrap_or("");
+    let marker = line.trim_start_matches(' ');
+    let heading = line.trim_start_matches('+');
+    let heading_marker = heading.len() < line.len()
+        && heading
+            .strip_prefix('*')
+            .unwrap_or(heading)
+            .starts_with(' ');
+    if heading_marker
+        || line.starts_with('>')
+        || marker.starts_with("* ")
+        || marker.starts_with("# ")
+    {
+        return true;
+    }
+    let run_start = lead
+        .rmatch_indices('\n')
+        .map(|(index, _)| index + 1)
+        .find(|&start| {
+            let line = lead[start..].split('\n').next().unwrap_or("");
+            start < lead.len() && line.trim().is_empty()
+                || ["> ", "* ", "# ", "+", "||", ": "]
+                    .iter()
+                    .any(|marker| line.starts_with(marker))
+        })
+        .unwrap_or(0);
+    let run = lead[run_start..].to_ascii_lowercase();
+    BLOCK_TAGS.iter().any(|tag| run.contains(tag))
+        || run.split_once('\n').is_some_and(|(first, _)| {
+            ["+ ", "* ", "# ", "> "]
+                .iter()
+                .any(|marker| first.starts_with(marker))
+                && ["[[ul]]", "[[ol]]", "[[ul_]]", "[[ol_]]"]
+                    .iter()
+                    .any(|opener| first.ends_with(opener))
+        })
+}
+pub(super) fn wikidot_page_ends_in_scored_inline(source: &str) -> bool {
+    let page = source.trim_end().as_bytes();
+    [
+        (b"[[span".as_slice(), b"[[/span]]".as_slice()),
+        (b"[[a", b"[[/a]]"),
+    ]
+    .iter()
+    .any(|(opener, closer)| {
+        page.len()
+            .checked_sub(closer.len())
+            .is_some_and(|body| page[body..].eq_ignore_ascii_case(closer))
+            && page
+                .windows(opener.len())
+                .rposition(|window| window.eq_ignore_ascii_case(opener))
+                .is_some_and(|index| page.get(index + opener.len()) == Some(&b'_'))
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum UpperListFollower {
+    Nothing,
+    Block,
+    BlockAfterBreak,
+}
+
+pub(super) fn wikidot_upper_list_follower(
+    source: &str,
+    list_end: usize,
+) -> UpperListFollower {
+    let rest = source.get(list_end..).unwrap_or("");
+    if rest.trim().is_empty() {
+        UpperListFollower::Nothing
+    } else if rest.strip_prefix('\n').is_some_and(|line| {
+        line.trim_start_matches('\n').len() == line.len() && line.starts_with('[')
+    }) {
+        UpperListFollower::BlockAfterBreak
+    } else {
+        UpperListFollower::Block
+    }
+}
+
+fn wikidot_paragraph_tail_has_list_marker(source: &str, pos: usize) -> bool {
+    let tail = wikidot_paragraph_tail(source, pos);
+    tail.match_indices("[[").any(|(index, _)| {
+        let name = &tail.as_bytes()[index + 2..];
+        let name = name.strip_prefix(b"/").unwrap_or(name);
+        name.get(..2).is_some_and(|name| {
+            [b"ul", b"ol", b"li"]
+                .iter()
+                .any(|list| name.eq_ignore_ascii_case(*list))
+        })
+    })
+}
+
+fn absorb_wikidot_paragraph_tail<'r: 't, 't>(
+    parser: &mut Parser<'r, 't>,
+    outcome: &mut NeverCloseTailOutcome,
+    flag_score: bool,
+    elements: &mut Vec<Element<'t>>,
+    errors: &mut Vec<ParseError>,
+) {
+    let list_end = parser.current().span.start;
+    let blank_after_close =
+        wikidot_blank_after_position(parser.full_text().inner(), list_end);
+    let mut probe = parser.clone();
+    while (matches!(
+        probe.current().token,
+        Token::LineBreak | Token::ParagraphBreak
+    ) || (probe.current().token == Token::Whitespace
+        && probe.current().span.start != list_end))
+        && probe.step().is_ok()
+    {}
+    let spaced = parser
+        .full_text()
+        .inner()
+        .get(list_end..probe.current().span.start)
+        .is_some_and(|gap| gap.ends_with([' ', '\t']));
+    let mut tail = Vec::new();
+    loop {
+        if matches!(
+            probe.current().token,
+            Token::InputEnd | Token::ParagraphBreak
+        ) || at_enclosing_block_end(&probe)
+        {
+            break;
+        }
+        let mut next = probe.clone();
+        let Some(segment) = crate::parsing::consume::consume(&mut next)
+            .ok()
+            .filter(|segment| segment.paragraph_safe)
+        else {
+            break;
+        };
+        let (item, segment_errors, _) = segment.into();
+        probe.update(&next);
+        tail.extend(item);
+        errors.extend(segment_errors);
+        if !matches!(tail.last(), Some(Element::LineBreak)) {
+            parser.update(&probe);
+        }
+    }
+    while matches!(tail.last(), Some(Element::LineBreak)) {
+        tail.pop();
+    }
+    if tail.iter().all(Element::is_whitespace) {
+        return;
+    }
+    if blank_after_close && !flag_score {
+        let had_loose_after_last_item = elements
+            .iter()
+            .rposition(|element| {
+                matches!(element, Element::Partial(PartialElement::ListItem(_)))
+            })
+            .is_some_and(|index| {
+                elements[index + 1..]
+                    .iter()
+                    .any(|element| !element.is_whitespace())
+            });
+        maybe_push_swallowed_close_break(
+            elements,
+            &tail,
+            had_loose_after_last_item,
+            &mut outcome.swallowed_break,
+        );
+    } else if spaced {
+        elements.push(text!(" "));
+    }
+    elements.append(&mut tail);
+    outcome.had_tail = true;
+    outcome.had_post_close_tail = true;
+}
+
+fn at_enclosing_block_end<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+    parser.current().token == Token::LeftBlockEnd
+        && parser
+            .clone()
+            .get_end_block()
+            .is_ok_and(|name| parser.body_end_boundary_accepts(&name))
 }
 
 fn maybe_push_swallowed_close_break<'t>(

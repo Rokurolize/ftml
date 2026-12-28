@@ -158,7 +158,6 @@ struct CollectedListBody<'t> {
     elements: Vec<Element<'t>>,
     errors: Vec<ParseError>,
     borrowed_closer_splits: Vec<usize>,
-    never_close_inline_opener: bool,
     closer_has_same_line_residual: bool,
     never_close_outcome: NeverCloseTailOutcome,
     hoist_count: usize,
@@ -347,7 +346,7 @@ fn check_list_block_head_gates<'r, 't>(
     })
 }
 
-fn collect_explicit_list_body<'r, 't>(
+fn collect_explicit_list_body<'r: 't, 't>(
     parser: &mut ParserWrap<'_, 'r, 't>,
     ctx: &ExplicitListContext<'_>,
 ) -> Result<CollectBodyResult<'r, 't>, ParseError> {
@@ -357,13 +356,6 @@ fn collect_explicit_list_body<'r, 't>(
     let never_close = ctx.never_close;
     let opener_start = ctx.opener_start;
 
-    let never_close_inline_opener = never_close
-        && !parser.full_text().inner()[opener_start..parser.current().span.start]
-            .contains('\n')
-        && !matches!(
-            parser.current().token,
-            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-        );
     let inline_quote_unquoted_list = wikidot
         && is_list_container
         && parser.native_blockquote_depth().is_some()
@@ -534,7 +526,6 @@ fn collect_explicit_list_body<'r, 't>(
         elements,
         errors,
         borrowed_closer_splits,
-        never_close_inline_opener,
         closer_has_same_line_residual,
         never_close_outcome,
         hoist_count,
@@ -3577,18 +3568,30 @@ pub(super) fn parse_list_block_impl<'r, 't>(
             ..
         } = &mut element
     {
+        let follower = wikidot_upper_list_follower(parser.full_text().inner(), list_end);
         if !parser.in_footnote()
             && !parser.in_wikidot_advanced_table_cell_body()
-            && !(collected.never_close_outcome.had_post_close_tail
-                && (!never_close_prefix_output.is_empty()
-                    || (collected.never_close_inline_opener
-                        && !collected.never_close_outcome.absorbed_scored)))
+            && ((!collected.never_close_outcome.had_post_close_tail
+                && (follower == UpperListFollower::Nothing
+                    || !parser.body_end_boundaries_is_empty()))
+                || collected.never_close_outcome.absorbed_scored
+                || (parser.body_end_boundaries_is_empty()
+                    && (wikidot_list_joins_block_run(
+                        parser.full_text().inner(),
+                        opener_start,
+                    ) || wikidot_page_ends_in_scored_inline(
+                        parser.full_text().inner(),
+                    ) || parser.full_text().inner()[opener_start..list_end]
+                        .contains("[[image"))))
         {
             *wikidot_unclosed = true;
         }
         if !collected.never_close_outcome.had_post_close_tail
             && !flag_score
             && !collected.never_close_outcome.absorbed_scored
+            && !closer_has_same_line_residual
+            && (follower != UpperListFollower::Block
+                || !parser.body_end_boundaries_is_empty())
             && !parser.in_wikidot_advanced_table_cell_body()
             && let Some(ListItem::Elements { elements, .. }) = items
                 .iter_mut()

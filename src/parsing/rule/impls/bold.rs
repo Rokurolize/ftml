@@ -111,29 +111,61 @@ fn closes_bold_of_previous_item(parser: &Parser<'_, '_>) -> bool {
     if !parser.settings().layout.legacy() {
         return false;
     }
-    let before = &parser.full_text().inner()[..parser.current().span.start];
-    let Some((above, marker)) = before.rsplit_once('\n') else {
-        return false;
-    };
-    if !matches!(marker.trim_start_matches(' '), "* " | "# ") {
-        return false;
-    }
-    let item_body = |line: &'_ str| {
+    parser.wikidot_bold_closes_previous_item(parser.current().span.start)
+}
+
+/// Offsets of the bold delimiters that open a list item and close bold left open by the item above.
+pub(crate) fn item_crossing_bolds(source: &str) -> Vec<usize> {
+    let mut crossings = Vec::new();
+    let mut open = false;
+    let mut above_ends_with_delimiter = false;
+    let mut line_start = 0;
+    for line in source.split('\n') {
         let item = line.trim_start_matches(' ');
-        let body = item.strip_prefix(['*', '#'])?;
-        body.starts_with(' ').then(|| line.len() - body.len())
-    };
-    let mut items = above
-        .rsplit('\n')
-        .map_while(|line| item_body(line).map(|start| &line[start..]));
-    let Some(item_above) = items.next() else {
-        return false;
-    };
-    item_above.ends_with("**")
-        && (item_above.matches("**").count()
-            + items.map(|body| body.matches("**").count()).sum::<usize>())
-            % 2
-            == 1
+        if let Some(body) = item.strip_prefix("* ").or_else(|| item.strip_prefix("# ")) {
+            if open && above_ends_with_delimiter && body.starts_with("**") {
+                crossings.push(line_start + line.len() - body.len());
+            }
+            let visible = without_raw_text(body);
+            open ^= visible.matches("**").count() % 2 == 1;
+            above_ends_with_delimiter = visible.ends_with("**");
+        } else {
+            open = false;
+            above_ends_with_delimiter = false;
+        }
+        line_start += line.len() + 1;
+    }
+    crossings
+}
+
+fn without_raw_text(line: &str) -> Cow<'_, str> {
+    if !["@@", "@<", "``"].iter().any(|raw| line.contains(raw)) {
+        return Cow::Borrowed(line);
+    }
+    let mut ranges: Vec<_> = crate::wikidot_raw_escape::raw_escapes(line)
+        .into_iter()
+        .map(|escape| escape.start..escape.end)
+        .collect();
+    let mut from = 0;
+    while let Some(start) = line[from..].find("``").map(|found| from + found) {
+        from = match super::wikidot_code_token_end(line, start) {
+            Some(end) => {
+                ranges.push(start..end);
+                end
+            }
+            None => start + 1,
+        };
+    }
+    ranges.sort_unstable_by_key(|range| range.start);
+    let mut visible = String::with_capacity(line.len());
+    let mut kept = 0;
+    for range in ranges {
+        visible.push_str(line.get(kept..range.start).unwrap_or_default());
+        visible.push(' ');
+        kept = kept.max(range.end);
+    }
+    visible.push_str(&line[kept..]);
+    Cow::Owned(visible)
 }
 
 fn is_break_token(token: Token) -> bool {
@@ -1615,6 +1647,23 @@ mod targeted_batch4_tests {
     use crate::parsing::{ExtractedToken, Parser};
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{ListItem, ListType};
+
+    #[test]
+    fn item_crossing_bolds_skip_raw_text_and_reset_between_lists() {
+        use super::item_crossing_bolds;
+
+        for (source, expected) in [
+            ("* **a**\n* **b**\n* **c**", vec![]),
+            ("* a **\n* **b**\n* **c**", vec![9, 17]),
+            ("* a@@**@@**\n* **b**", vec![14]),
+            ("* a``**``**\n* **b**", vec![14]),
+            ("* a``b **\n* **b**", vec![12]),
+            ("* @@**@@ **a**\n* **b**", vec![]),
+            ("* a **\n\n* **b**", vec![]),
+        ] {
+            assert_eq!(item_crossing_bolds(source), expected, "{source:?}");
+        }
+    }
 
     fn tok(
         token: Token,

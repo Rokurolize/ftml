@@ -757,11 +757,7 @@ fn return_to_line_break<'r, 't>(
     mut before_body: Parser<'r, 't>,
 ) {
     let line_end = parser.current().span.start;
-    while before_body.current().span.end < line_end {
-        if before_body.step().is_err() {
-            return;
-        }
-    }
+    while before_body.current().span.end < line_end && before_body.step().is_ok() {}
     if before_body.current().token == Token::LineBreak {
         parser.update(&before_body);
     }

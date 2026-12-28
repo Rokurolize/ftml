@@ -2585,12 +2585,6 @@
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
-      4011,
-      "compute_wikidot_li_cross_scan",
-      "debe69d64ffd8cf2",
-      "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
-    ],
-    [
       4410,
       "compute_wikidot_li_cross_scan",
       "d377e179fb684b10",

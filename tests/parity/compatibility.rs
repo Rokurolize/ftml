@@ -126,3 +126,35 @@ fn wikidot_empty_footnoteblock_before_code_and_math_stays_literal() {
         "same-line [[math]] after empty [[footnoteblock]] stays literal: {math}"
     );
 }
+
+#[test]
+fn wikidot_line_rules_match_right_after_a_table_of_contents() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let after_toc = |follower: &str| {
+        let mut source = format!("[[toc]]{follower}");
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        html.rsplit_once("</table>").unwrap().1.to_owned()
+    };
+
+    for (follower, expected) in [
+        ("# b", "<ol>\n<li>b</li>\n</ol>"),
+        ("* b", "<ul>\n<li>b</li>\n</ul>"),
+        (": t : d", "<dl>\n<dt>t</dt>\n<dd>d</dd>\n</dl>\n"),
+        ("----\nz", "<hr><p>z</p>"),
+        ("= b\nz", "<p style=\"text-align: center;\">b</p><p>z</p>"),
+        (" _", "\n<br />\n<br />\n"),
+        ("+ b", "<p>+ b</p>"),
+        ("> b", "<p>&gt; b</p>"),
+    ] {
+        assert_eq!(after_toc(follower), expected, "{follower:?}");
+    }
+
+    let mut code = "[[code]]\n[[toc]]* b\n[[toc title=\"x\"]]* b\n[[/code]]".to_owned();
+    let literal = code.clone();
+    ftml::preprocess_for_layout(&mut code, settings.layout);
+    assert_eq!(code, literal);
+}

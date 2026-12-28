@@ -365,10 +365,7 @@ fn wikidot_failed_div_lines_stay_bare_next_to_a_real_div() {
 
 #[test]
 fn wikidot_sibling_divs_do_not_count_as_nesting() {
-    let source = format!(
-        "[[div]]\n{}[[/div]]",
-        "[[div]]\nx\n[[/div]]\n".repeat(200),
-    );
+    let source = format!("[[div]]\n{}[[/div]]", "[[div]]\nx\n[[/div]]\n".repeat(200),);
     let html = render_preprocessed_wikidot(&source);
     assert_eq!(html.matches("<div>").count(), 201);
     assert!(!html.contains("[["), "{html}");

@@ -1,0 +1,64 @@
+{
+    "elements": [
+        {
+            "element": "table",
+            "data": {
+                "type": "advanced",
+                "attributes": {},
+                "rows": [
+                    {
+                        "attributes": {},
+                        "cells": [
+                            {
+                                "header": false,
+                                "column-span": 1,
+                                "align": null,
+                                "attributes": {},
+                                "elements": [
+                                    {
+                                        "element": "text",
+                                        "data": "__"
+                                    },
+                                    {
+                                        "element": "text",
+                                        "data": "a"
+                                    }
+                                ]
+                            },
+                            {
+                                "header": false,
+                                "column-span": 1,
+                                "align": null,
+                                "attributes": {},
+                                "elements": [
+                                    {
+                                        "element": "color",
+                                        "data": {
+                                            "color": "red",
+                                            "background": false,
+                                            "elements": [
+                                                {
+                                                    "element": "text",
+                                                    "data": "b"
+                                                },
+                                                {
+                                                    "element": "text",
+                                                    "data": "__"
+                                                },
+                                                {
+                                                    "element": "text",
+                                                    "data": "c"
+                                                }
+                                            ],
+                                            "attributes": {}
+                                        }
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+    ]
+}

@@ -651,9 +651,19 @@ where
                 let source_end = parser.current().span.end;
                 parser.step()?;
                 if preserve_source {
-                    return Ok(WikidotLabelCandidate::PreserveSource(Cow::Borrowed(
-                        &source[source_start..source_end],
-                    )));
+                    if parser
+                        .fused_name_residual()
+                        .is_some_and(|position| position > source_start)
+                    {
+                        parser.clear_fused_name_residual();
+                    }
+                    let literal = &source[source_start..source_end];
+                    if literal.contains("@@") || literal.contains("@<") {
+                        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+                    }
+                    return Ok(WikidotLabelCandidate::PreserveSource(
+                        wikidot_literal_link_source(literal),
+                    ));
                 }
                 return match visible_label {
                     Some(mut label) => {
@@ -837,6 +847,15 @@ where
                 parser.step()?;
             }
         }
+    }
+}
+
+fn wikidot_literal_link_source(source: &str) -> Cow<'_, str> {
+    let visible = super::block::blocks::strip_wikidot_comments(source);
+    if visible.contains("  ") {
+        Cow::Owned(collapse_whitespace_runs(&visible))
+    } else {
+        visible
     }
 }
 

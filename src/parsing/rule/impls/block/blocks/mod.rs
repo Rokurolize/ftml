@@ -420,6 +420,7 @@ pub use self::code::BLOCK_CODE;
 pub use self::collapsible::BLOCK_COLLAPSIBLE;
 pub(crate) use self::collapsible::{CollapsibleHead, parse_collapsible_head};
 pub use self::date::BLOCK_DATE;
+pub(crate) use self::date::strip_wikidot_comments;
 pub use self::del::BLOCK_DEL;
 pub use self::div::BLOCK_DIV;
 pub(crate) use self::div::wikidot_div_head_attributes;

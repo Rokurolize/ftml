@@ -21,7 +21,7 @@
 use super::prelude::*;
 use super::{
     consume_wikidot_flat_head_break, drop_wikidot_trailing_vanish_breaks,
-    merge_adjacent_native_lists, trim_wikidot_trailing_explicit_list_break,
+    trim_wikidot_trailing_explicit_list_break,
     unwrap_wikidot_paragraph_after_explicit_list, wikidot_flat_pair_for_head,
 };
 use crate::delayed::DelayedElement;
@@ -244,7 +244,10 @@ pub fn parse_alignment_block<'r, 't>(
     let (mut elements, mut errors, _) = body?.into();
     if parser.settings().layout.legacy() {
         if in_quote_rows {
-            merge_adjacent_native_lists(&mut elements);
+            crate::parsing::rule::impls::merge_quoted_body_lists(
+                &mut elements,
+                &parser.full_text().inner()[opener_start..parser.current().span.start],
+            );
         }
         trim_wikidot_trailing_explicit_list_break(&mut elements);
         drop_wikidot_trailing_vanish_breaks(&mut elements);

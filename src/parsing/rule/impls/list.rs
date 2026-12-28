@@ -134,8 +134,12 @@ fn split_wikidot_list_aligned_images(elements: &mut [Element<'_>]) {
             continue;
         };
         for item in items {
-            let ListItem::Elements { elements, .. } = item else {
-                continue;
+            let elements = match item {
+                ListItem::Elements { elements, .. } => elements,
+                ListItem::SubList { element } => {
+                    split_wikidot_list_aligned_images(std::slice::from_mut(element));
+                    continue;
+                }
             };
             split_wikidot_list_aligned_images(elements);
             if !elements.iter().any(|el| {

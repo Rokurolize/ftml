@@ -32,6 +32,7 @@ use crate::tree::{
     AttributeMap, Container, Element, PartialElement, WikidotBlockCloseKind,
     WikidotBlockShell,
 };
+use crate::wikidot_raw_escape::PLACEHOLDER_OPEN;
 use std::borrow::Cow;
 
 pub const RULE_BOLD: Rule = Rule {
@@ -142,29 +143,28 @@ fn without_raw_text(line: &str) -> Cow<'_, str> {
     if !["@@", "@<", "``"].iter().any(|raw| line.contains(raw)) {
         return Cow::Borrowed(line);
     }
-    let mut ranges: Vec<_> = crate::wikidot_raw_escape::raw_escapes(line)
-        .into_iter()
-        .map(|escape| escape.start..escape.end)
-        .collect();
-    let mut from = 0;
-    while let Some(start) = line[from..].find("``").map(|found| from + found) {
-        from = match super::wikidot_code_token_end(line, start) {
-            Some(end) => {
-                ranges.push(start..end);
-                end
-            }
-            None => start + 1,
-        };
-    }
-    ranges.sort_unstable_by_key(|range| range.start);
-    let mut visible = String::with_capacity(line.len());
+    let mut escaped = String::with_capacity(line.len());
     let mut kept = 0;
-    for range in ranges {
-        visible.push_str(line.get(kept..range.start).unwrap_or_default());
-        visible.push(' ');
-        kept = kept.max(range.end);
+    for escape in crate::wikidot_raw_escape::raw_escapes(line) {
+        escaped.push_str(&line[kept..escape.start]);
+        escaped.push(PLACEHOLDER_OPEN);
+        kept = escape.end;
     }
-    visible.push_str(&line[kept..]);
+    escaped.push_str(&line[kept..]);
+
+    let mut visible = String::with_capacity(escaped.len());
+    let mut rest = 0;
+    let mut from = 0;
+    while let Some(start) = escaped[from..].find("``").map(|found| from + found) {
+        from = start + 1;
+        if let Some(end) = super::wikidot_code_token_end(&escaped, start) {
+            visible.push_str(&escaped[rest..start]);
+            visible.push(PLACEHOLDER_OPEN);
+            rest = end;
+            from = end;
+        }
+    }
+    visible.push_str(&escaped[rest..]);
     Cow::Owned(visible)
 }
 
@@ -1658,6 +1658,8 @@ mod targeted_batch4_tests {
             ("* a@@**@@**\n* **b**", vec![14]),
             ("* a``**``**\n* **b**", vec![14]),
             ("* a``b **\n* **b**", vec![12]),
+            ("* @@``@@** @@``@@\n* **b**", vec![]),
+            ("* a @@``x@@ **\n* **b**", vec![17]),
             ("* @@**@@ **a**\n* **b**", vec![]),
             ("* a **\n\n* **b**", vec![]),
         ] {

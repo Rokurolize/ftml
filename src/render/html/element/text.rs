@@ -330,6 +330,7 @@ fn render_wikidot_code(
         crate::preproc::typography::restore_wikidot_literal_typography_sentinels(
             contents,
         );
+    let contents = crate::parsing::discard_wikidot_controls(contents);
     let contents = contents.as_ref();
     ctx.html()
         .div()

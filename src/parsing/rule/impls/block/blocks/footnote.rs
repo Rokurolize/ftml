@@ -2277,6 +2277,22 @@ fn parse_footnote_block<'r, 't>(
         None
     };
 
+    let empty_after_blank_line_trailing_ws = trailing_ws_newline
+        && !inline_prefix
+        && opener_start > 0
+        && !parser.full_text().inner()[..opener_start].trim().is_empty()
+        && wikidot_footnote_block_preceded_by_bof_or_blank_line(parser, opener_start)
+        && parser.footnote_count() == 0
+        && !wikidot_source_has_footnote_after(parser.full_text().inner(), opener_start)
+        && !wikidot_footnote_block_trailing_ws_followed_by_blank_or_heading(
+            parser,
+            opener_start,
+        )
+        && wikidot_footnote_block_precedes_inline_line(
+            parser.full_text().inner(),
+            opener_start,
+        );
+
     parser.set_footnote_block();
 
     let element = Element::FootnoteBlock {
@@ -2290,6 +2306,9 @@ fn parse_footnote_block<'r, 't>(
     };
     let row_tails = parser.footnote_row_tails_flat();
     if row_tails.is_empty() {
+        if empty_after_blank_line_trailing_ws {
+            return ok!(true; vec![element, Element::LineBreak]);
+        }
         if empty_mid_doc_trailing_ws {
             if empty_mid_doc_after_block {
                 ok!(false; vec![element, Element::LineBreak])
@@ -2505,6 +2524,22 @@ fn wikidot_footnote_block_trailing_ws_followed_by_blank_or_heading(
         }
     }
     false
+}
+
+fn wikidot_footnote_block_precedes_inline_line(
+    source: &str,
+    opener_start: usize,
+) -> bool {
+    let next = source[opener_start..]
+        .split_once('\n')
+        .map_or("", |(_, following)| following);
+    let align = ["[[=]]", "[[<]]", "[[>]]", "[[==]]"]
+        .iter()
+        .any(|head| next.starts_with(head));
+    align
+        || !(next.starts_with("[[")
+            || next.starts_with("----")
+            || next.starts_with(['*', '#', '>', '+', ':', '=', '~']))
 }
 
 fn wikidot_empty_bof_footnoteblock_trailing_ws_break(

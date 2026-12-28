@@ -1015,6 +1015,7 @@ where
         }
     }
 
+    let item_start = sub_parser.clone();
     let item_result = collect_list_item_elements(&mut sub_parser)?;
     let content_end = sub_parser.current().span.start;
     let (
@@ -1089,6 +1090,19 @@ where
             unreachable!();
         };
         trim_wikidot_flat_close_space(&mut elements);
+        let unscored_div_open = matches!(
+            open,
+            Element::Partial(PartialElement::WikidotBlockOpen(
+                crate::tree::WikidotBlockShell::Div { scored: false, .. },
+            ))
+        );
+        if unscored_div_open
+            && ends_at_break
+            && !escaped.is_empty()
+            && parser.current().token != Token::LeftBlockEnd
+        {
+            rewind_to_item_break(parser, item_start, content_end);
+        }
         elements.push(open);
         if flat_collapsible_open
             && ends_at_break
@@ -2042,6 +2056,15 @@ fn next_line_is_plain_continuation(parser: &Parser) -> bool {
             | Token::LeftBlockEnd
             | Token::LeftComment
     )
+}
+
+fn rewind_to_item_break<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    mut item_start: Parser<'r, 't>,
+    item_end: usize,
+) {
+    while item_start.current().span.end < item_end && item_start.step().is_ok() {}
+    parser.update(&item_start);
 }
 
 fn flat_close_left_inline_residue(escaped: &[Element]) -> bool {

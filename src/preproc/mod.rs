@@ -254,6 +254,7 @@ fn preprocess_internal(text: &mut String, wikidot_compatibility: bool) {
         whitespace::preserve_wikidot_terminal_backslash_run(text);
         whitespace::collapse_wikidot_whitespace_only_lines(text);
         parser_functions::substitute_wikidot(text);
+        whitespace::drop_wikidot_lone_terminal_backslash(text);
         comments::substitute_wikidot(text);
         whitespace::substitute_wikidot_after_parser_functions(text);
         block_heads::canonicalize(text);

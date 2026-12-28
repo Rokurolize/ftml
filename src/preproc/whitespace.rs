@@ -1431,15 +1431,21 @@ pub(super) fn preserve_wikidot_terminal_backslash_run(text: &mut String) {
     if !text.ends_with('\\') {
         return;
     }
-    let prefix = text
-        .strip_suffix('\\')
-        .expect("terminal backslash preservation requires a trailing backslash");
-    if prefix.ends_with('\r') || prefix.ends_with('\n') {
-        text.pop();
-        return;
-    }
-    if prefix.ends_with('\\') {
+    drop_wikidot_lone_terminal_backslash(text);
+    if text.ends_with("\\\\") {
         text.insert(text.len() - 1, '\u{0001}');
+    }
+}
+
+/// Final lines that hold only `\` leave nothing behind, also when a parser
+/// function that expanded to nothing stood before the backslash.
+pub(super) fn drop_wikidot_lone_terminal_backslash(text: &mut String) {
+    if text.ends_with("\n\\") || text.ends_with("\r\\") {
+        text.pop();
+        while text.ends_with("\n\\\n") {
+            text.pop();
+            text.pop();
+        }
     }
 }
 

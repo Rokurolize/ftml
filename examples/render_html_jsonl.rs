@@ -247,9 +247,18 @@ fn render_case(case: SyntaxCase, html_only: bool) -> RenderResult {
     let page_info = page_info(case.title, case.page_context, case.tags);
     let mut source = match &case.include_pages {
         Some(pages) if !pages.is_empty() => {
-            ftml::include(&case.source, &settings, MapIncluder(pages), || ())
-                .map(|(expanded, _)| expanded)
-                .unwrap_or(case.source)
+            // The reference's Include rule re-runs its substitution pass
+            // over the whole source until it stops changing, up to ten
+            // levels, so an include inside an included page expands too.
+            let mut expanded = case.source;
+            for _ in 0..10 {
+                match ftml::include(&expanded, &settings, MapIncluder(pages), || ()) {
+                    Ok((next, _)) if next != expanded => expanded = next,
+                    Ok(_) => break,
+                    Err(()) => break,
+                }
+            }
+            expanded
         }
         _ => case.source,
     };
@@ -713,6 +722,18 @@ mod tests {
             "bare key must not serve a cross-site include: {}",
             rows[1]["html"]
         );
+    }
+
+    #[test]
+    fn nested_includes_expand_like_the_reference() {
+        let input = concat!(
+            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"nested","source":"[[include outer x=1]]","title":"T","layout":"wikidot","include_pages":{"outer":"[[include inner x={$x}]]","inner":"INNER {$x}"}}"#,
+            "\n",
+        );
+        let mut out = Vec::new();
+        process_lines(Cursor::new(input), &mut out).unwrap();
+        let row: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(row["html"], r#"<p>INNER 1</p>"#);
     }
 
     #[test]

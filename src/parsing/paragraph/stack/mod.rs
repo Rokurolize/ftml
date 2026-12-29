@@ -2278,12 +2278,18 @@ impl<'t> ParagraphStack<'t> {
         // post-list break before it, even when the frame's shell path already
         // emitted [list, break] into the finished tail (BRIEF-RMRES fda12,
         // saved-page probes muse-probe-rmres-fda-f7 / fda-f10).
+        // A module is the same kind of seam: the reference's module token
+        // absorbs the newline in front of it, so the post-list break is
+        // dropped before Module and Style (the [[module CSS]] product)
+        // elements too (Deepwell E2E overhaul 2026-12-29: [[/ul]] followed
+        // by [[module CSS]] rendered </ul><br><div> against the reference's
+        // </ul><div>; FTML alone reproduces).
         let keep_post_list_break = self.suppression_seams.take_keep_post_list_break();
         if self.wikidot
-            && matches!(
+            && (matches!(
                 &element,
                 Element::Delayed(delayed) if delayed.is_suppression_seam()
-            )
+            ) || matches!(&element, Element::Module(_) | Element::Style(_)))
             && self.current.is_empty()
             && matches!(self.finished.last(), Some(Element::LineBreak))
             && matches!(

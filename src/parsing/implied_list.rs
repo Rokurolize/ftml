@@ -80,7 +80,8 @@ fn is_open_implied_list(element: &Element<'_>) -> bool {
                 .get()
                 .get(WIKIDOT_IMPLIED_LIST_MARKER)
                 .is_some_and(|marker| marker == WIKIDOT_CROSSED_LIST)
-                || ends_in_definition_list(items))
+                || ends_in_definition_list(items)
+                || last_item_contains_table(items))
     )
 }
 
@@ -89,6 +90,17 @@ fn ends_in_definition_list(items: &[ListItem<'_>]) -> bool {
         items.last(),
         Some(ListItem::Elements { elements, .. })
             if matches!(elements.last(), Some(Element::DefinitionList(_)))
+    )
+}
+
+/// A list whose last item already holds a table had its closers spliced into
+/// that table; the reference leaves such a list open, so it is not an implied
+/// tail to gather.
+fn last_item_contains_table(items: &[ListItem<'_>]) -> bool {
+    matches!(
+        items.last(),
+        Some(ListItem::Elements { elements, .. })
+            if elements.iter().any(|element| matches!(element, Element::Table(_)))
     )
 }
 

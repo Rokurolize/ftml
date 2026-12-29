@@ -2989,6 +2989,12 @@
       "collect_container always returns Elements::Single(Element::Container(_))."
     ],
     [
+      508,
+      "collect_wikidot_heading_with_barriers",
+      "f8d3f901d850656d",
+      "collect_container always returns Elements::Single(Element::Container(_))."
+    ],
+    [
       1003,
       "wikidot_literal_heading",
       "3944327811cbdfcd",

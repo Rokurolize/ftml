@@ -356,13 +356,201 @@ pub(super) fn repair_host_tables<'t>(
     HOST_TABLE_DEPTH.with(|cell| cell.set(depth));
 }
 
+fn donated_tail_text(foster_text: &str) -> Option<String> {
+    let mut text = foster_text;
+    loop {
+        let trimmed = text.trim_end();
+        let lower = trimmed.to_ascii_lowercase();
+        let mut cut = None;
+        for closer in ["[[/cell]]", "[[/row]]", "[[/table]]"] {
+            if lower.ends_with(closer)
+                && lower[..lower.len() - closer.len()].contains("[[/table]]")
+            {
+                cut = Some(trimmed.len() - closer.len());
+                break;
+            }
+        }
+        match cut {
+            Some(position) => text = &trimmed[..position],
+            None => {
+                text = trimmed;
+                break;
+            }
+        }
+    }
+    if text.is_empty() {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    let mut donated = String::new();
+    if lower.starts_with("[[/row]]") || lower.starts_with("[[/table]]") {
+        donated.push_str("[[/cell]]");
+    }
+    donated.push_str(text);
+    Some(donated)
+}
+
+fn foster_donation(
+    elements: &mut [Element<'_>],
+    index: usize,
+) -> Option<(String, usize)> {
+    if index == 0 || !matches!(&elements[index], Element::Table(_)) {
+        return None;
+    }
+    let (tail_text, run_start) =
+        if let Element::Partial(PartialElement::WikidotFoster(foster)) =
+            &elements[index - 1]
+        {
+            (elements_text(foster)?, index - 1)
+        } else {
+            let mut start = index;
+            while start > 0
+                && matches!(&elements[start - 1], Element::Text(_) | Element::LineBreak)
+            {
+                start -= 1;
+            }
+            if start == index {
+                return None;
+            }
+            (elements_text(&elements[start..index])?, start)
+        };
+    if !tail_text.to_ascii_lowercase().contains("[[/table]]") {
+        return None;
+    }
+    let donated = donated_tail_text(&tail_text)?;
+    let Element::Table(table) = &mut elements[index] else {
+        return None;
+    };
+    for row in &mut table.rows {
+        for cell in &mut row.cells {
+            cell.elements
+                .push(paragraph_element(vec![Element::Text(Cow::Owned(
+                    donated.clone(),
+                ))]));
+        }
+    }
+    Some((donated, run_start))
+}
+
+fn is_donated_paragraph(element: &Element<'_>, donated: &str) -> bool {
+    matches!(
+        element,
+        Element::Container(container)
+            if container.ctype() == ContainerType::Paragraph
+    ) && paragraph(element).as_deref() == Some(donated)
+}
+
+fn remove_donated_paragraph(elements: &mut Vec<Element<'_>>, donated: &str) -> bool {
+    if let Some(position) = elements
+        .iter()
+        .rposition(|element| is_donated_paragraph(element, donated))
+    {
+        elements.remove(position);
+        return true;
+    }
+    for element in elements.iter_mut() {
+        let removed = match element {
+            Element::Container(container) => {
+                remove_donated_paragraph(container.elements_mut(), donated)
+            }
+            Element::Table(table) => table.rows.iter_mut().any(|row| {
+                row.cells
+                    .iter_mut()
+                    .any(|cell| remove_donated_paragraph(&mut cell.elements, donated))
+            }),
+            Element::TabView(items) => items
+                .iter_mut()
+                .any(|item| remove_donated_paragraph(item.elements_mut(), donated)),
+            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+                remove_donated_paragraph(elements, donated)
+            }
+            Element::Collapsible(collapsible) => {
+                remove_donated_paragraph(&mut collapsible.elements, donated)
+            }
+            Element::Include(include) => {
+                remove_donated_paragraph(&mut include.elements, donated)
+            }
+            Element::WikidotBlockFrame(frame) => {
+                remove_donated_paragraph(&mut frame.children, donated)
+            }
+            Element::List { items, .. } => items.iter_mut().any(|item| match item {
+                ListItem::Elements { elements, .. } => {
+                    remove_donated_paragraph(elements, donated)
+                }
+                ListItem::SubList { element } => {
+                    remove_donated_from_element(element, donated)
+                }
+            }),
+            Element::DefinitionList(items) => items.iter_mut().any(|item| {
+                remove_donated_paragraph(&mut item.key_elements, donated)
+                    || remove_donated_paragraph(&mut item.value_elements, donated)
+            }),
+            Element::Partial(partial) => match partial {
+                PartialElement::ListItem(ListItem::Elements { elements, .. }) => {
+                    remove_donated_paragraph(elements, donated)
+                }
+                PartialElement::ListItem(ListItem::SubList { element }) => {
+                    remove_donated_from_element(element, donated)
+                }
+                PartialElement::TableRow(row) => row
+                    .cells
+                    .iter_mut()
+                    .any(|cell| remove_donated_paragraph(&mut cell.elements, donated)),
+                PartialElement::TableCell(cell) => {
+                    remove_donated_paragraph(&mut cell.elements, donated)
+                }
+                PartialElement::WikidotFoster(inner)
+                | PartialElement::WikidotCollapsibleTail(inner) => {
+                    remove_donated_paragraph(inner, donated)
+                }
+                PartialElement::Tab(tab) => {
+                    remove_donated_paragraph(&mut tab.elements, donated)
+                }
+                PartialElement::RubyText(ruby_text) => {
+                    remove_donated_paragraph(&mut ruby_text.elements, donated)
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if removed {
+            return true;
+        }
+    }
+    false
+}
+
+fn remove_donated_from_element(element: &mut Element<'_>, donated: &str) -> bool {
+    let mut wrapper = vec![std::mem::replace(element, Element::Text(Cow::Borrowed("")))];
+    let removed = remove_donated_paragraph(&mut wrapper, donated);
+    *element = wrapper.into_iter().next().expect("wrapper element");
+    removed
+}
+
+fn finish_foster_donation(element: &mut Element<'_>, donated: &str) -> bool {
+    let Element::Table(table) = element else {
+        return false;
+    };
+    let mut consumed = false;
+    for row in &mut table.rows {
+        for cell in &mut row.cells {
+            if !remove_donated_paragraph(&mut cell.elements, donated) {
+                consumed = true;
+            }
+        }
+    }
+    consumed
+}
+
 fn repair_block_vec(
     ctx: &mut HostTableCtx<'_, '_>,
     elements: &mut Vec<Element<'_>>,
     root_tailed: bool,
 ) -> bool {
-    for element in elements.iter_mut() {
-        if let Element::List { items, .. } = element {
+    let mut index = 0;
+    while index < elements.len() {
+        let donation = foster_donation(elements, index);
+        if let Element::List { items, .. } = &mut elements[index] {
             let mut last_open = false;
             let mut last_ptr = None;
             for item in items.iter_mut() {
@@ -383,8 +571,15 @@ fn repair_block_vec(
                 ctx.absorbing.insert(ptr);
             }
         } else {
-            repair_child_elements(ctx, element);
+            repair_child_elements(ctx, &mut elements[index]);
         }
+        if let Some((donated, run_start)) = donation
+            && finish_foster_donation(&mut elements[index], &donated)
+        {
+            elements.drain(run_start..index);
+            index = run_start;
+        }
+        index += 1;
     }
 
     let mut index = elements.len();

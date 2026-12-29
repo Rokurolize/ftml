@@ -1137,12 +1137,25 @@ fn digit_space_positions(text: &str) -> Vec<usize> {
         .collect()
 }
 
+fn shift_ranges_after_edits(
+    ranges: &mut [Range<usize>],
+    edits: &[usize],
+    delta_per_edit: usize,
+) {
+    for range in ranges.iter_mut() {
+        let shift = |position: usize| {
+            position + delta_per_edit * edits.partition_point(|&edit| edit < position)
+        };
+        *range = shift(range.start)..shift(range.end);
+    }
+}
+
 fn replace_number_spaces(
     text: &mut String,
     protected: &[Range<usize>],
     digit_spaces: &[usize],
     nbsp: char,
-) -> bool {
+) -> Vec<usize> {
     let mut spaces = Vec::new();
     for &space_index in digit_spaces {
         crate::work::record_work(1);
@@ -1159,12 +1172,12 @@ fn replace_number_spaces(
         spaces.push(space_index);
     }
     if spaces.is_empty() {
-        return false;
+        return spaces;
     }
 
     let mut buffer = String::with_capacity(text.len() + spaces.len());
     let mut last_copied = 0;
-    for space_index in spaces {
+    for &space_index in &spaces {
         crate::work::record_work(1);
         buffer.push_str(&text[last_copied..space_index]);
         buffer.push(nbsp);
@@ -1172,7 +1185,7 @@ fn replace_number_spaces(
     }
     buffer.push_str(&text[last_copied..]);
     *text = buffer;
-    true
+    spaces
 }
 
 fn replace_unit_spaces(text: &mut String, protected: &[Range<usize>], nbsp: char) {
@@ -1393,15 +1406,18 @@ fn substitute_wikidot_impl(text: &mut String, defer_conditionals: bool) {
         let mut protected_ranges = typography_protected_ranges(text, true);
         protected_ranges.extend(wikidot_url_boundary_space_ranges(text));
         protected_ranges = super::merge_sorted_ranges(protected_ranges);
-        if replace_number_spaces(
+        let space_edits = replace_number_spaces(
             text,
             &protected_ranges,
             &digit_spaces,
             WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
-        ) {
-            protected_ranges = typography_protected_ranges(text, true);
-            protected_ranges.extend(wikidot_url_boundary_space_ranges(text));
-            protected_ranges = super::merge_sorted_ranges(protected_ranges);
+        );
+        if !space_edits.is_empty() {
+            shift_ranges_after_edits(
+                &mut protected_ranges,
+                &space_edits,
+                WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL.len_utf8() - 1,
+            );
         }
         replace_unit_spaces(text, &protected_ranges, WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL);
     }

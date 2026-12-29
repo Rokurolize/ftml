@@ -227,6 +227,30 @@ mod tests {
     }
 
     #[test]
+    fn wikidot_long_dash_run_remainder_four_keeps_its_em_dashes() {
+        assert_eq!(
+            render_html("a --------- b"),
+            "<p>a <span style=\"text-decoration: line-through;\">-</span>&#8212;&#8212; b</p>",
+        );
+        assert_eq!(
+            render_html("a -------------- b"),
+            "<p>a <span style=\"text-decoration: line-through;\">-</span><span style=\"text-decoration: line-through;\">-</span>&#8212;&#8212; b</p>",
+        );
+        assert_eq!(
+            render_html("--------- ----"),
+            "<p><span style=\"text-decoration: line-through;\">-</span><span style=\"text-decoration: line-through;\">&#8212; -</span>-</p>",
+        );
+        assert_eq!(
+            render_html("> --------------"),
+            "<blockquote><hr></blockquote>",
+        );
+        assert_eq!(
+            render_html("|| -------------- ||"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td><span style=\"text-decoration: line-through;\">-</span><span style=\"text-decoration: line-through;\">-</span>&#8212;&#8212;</td>\n</tr>\n</table>",
+        );
+    }
+
+    #[test]
     fn wikidot_four_dash_runs_can_open_a_strikethrough_pair() {
         assert_eq!(
             render_html("a ---- b ---- c"),

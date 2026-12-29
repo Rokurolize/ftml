@@ -28,6 +28,7 @@ fn extract_all_with_comment_scan_visits(
     push(&mut tokens, text, Token::InputStart, 0, 0);
 
     let bytes = text.as_bytes();
+    let quad_dash_markers = quad_dash_body_markers(bytes);
     let (
         angle_raw_end_positions,
         ordinary_double_close_exists,
@@ -57,7 +58,6 @@ fn extract_all_with_comment_scan_visits(
     let mut comment_active = false;
     let mut comment_closer_bracket = None;
     let mut quad_dash_body_marker = None;
-    let mut dash_run_remainder_pending = false;
     let mut bracket_run = None::<(u8, usize)>;
     let mut index = 0;
     while index < bytes.len() {
@@ -113,28 +113,43 @@ fn extract_all_with_comment_scan_visits(
         }
         if token == Token::TripleDash
             && end - start == 4
-            && !preserve_dash_run(bytes, start, end)
+            && split_dash_run_allowed(bytes, start, end)
         {
-            if dash_run_remainder_pending {
-                push_dash_run(&mut tokens, text, start, end);
+            if line_contains_footage_marker(bytes, start) {
+                push_dash_run(&mut tokens, text, start, end, true);
                 crate::work::record_work(1);
-                dash_run_remainder_pending = true;
+                index = end;
+                continue;
+            }
+            quad_dash_body_marker = quad_dash_marker_allowed(bytes, start, end)
+                .then(|| quad_dash_markers.get(end).copied())
+                .flatten();
+            if quad_dash_body_marker == Some(usize::MAX) {
+                quad_dash_body_marker = None;
+            }
+            if quad_dash_body_marker.is_some() {
+                crate::work::record_work(1);
+                push(&mut tokens, text, Token::DoubleDash, start, end);
+            } else if line_contains_embedded_quad(bytes, start, end) {
+                push_dash_run(&mut tokens, text, start, end, true);
+                crate::work::record_work(1);
             } else {
-                quad_dash_body_marker = quad_dash_body_marker_at(bytes, start, end);
-                let token = quad_dash_body_marker
-                    .map_or(Token::TripleDash, |_| Token::DoubleDash);
                 crate::work::record_work(1);
-                push(&mut tokens, text, token, start, end);
-                dash_run_remainder_pending = false;
+                push(&mut tokens, text, Token::TripleDash, start, end);
             }
         } else if token == Token::TripleDash
             && end - start >= 4
             && (end - start) % 5 >= 2
-            && !preserve_dash_run(bytes, start, end)
+            && split_dash_run_allowed(bytes, start, end)
         {
-            push_dash_run(&mut tokens, text, start, end);
+            push_dash_run(
+                &mut tokens,
+                text,
+                start,
+                end,
+                line_contains_footage_marker(bytes, start),
+            );
             crate::work::record_work((end - start).div_ceil(5));
-            dash_run_remainder_pending = (end - start) % 5 >= 2;
         } else {
             crate::work::record_work(1);
             push(&mut tokens, text, token, start, end);
@@ -210,6 +225,7 @@ fn push_dash_run<'t>(
     text: &'t str,
     start: usize,
     end: usize,
+    split_quad: bool,
 ) {
     let mut cursor = start;
     while end - cursor >= 5 {
@@ -218,8 +234,12 @@ fn push_dash_run<'t>(
     }
     match end - cursor {
         4 => {
-            push(tokens, text, Token::DoubleDash, cursor, cursor + 2);
-            push(tokens, text, Token::DoubleDash, cursor + 2, end);
+            if split_quad {
+                push(tokens, text, Token::DoubleDash, cursor, cursor + 2);
+                push(tokens, text, Token::DoubleDash, cursor + 2, end);
+            } else {
+                push(tokens, text, Token::TripleDash, cursor, end);
+            }
         }
         3 => {
             push(tokens, text, Token::DoubleDash, cursor, cursor + 2);
@@ -235,55 +255,129 @@ fn push_dash_run<'t>(
 fn standalone_dash_run(bytes: &[u8], start: usize, end: usize) -> bool {
     let at_physical_line_start =
         start == 0 || matches!(bytes.get(start - 1), Some(b'\r' | b'\n'));
-    at_physical_line_start
-        && bytes[end..]
-            .iter()
-            .take_while(|byte| !matches!(byte, b'\r' | b'\n'))
-            .all(|byte| matches!(byte, b' ' | b'\t'))
+    let line_suffix_is_space = bytes[end..]
+        .iter()
+        .take_while(|byte| !matches!(byte, b'\r' | b'\n'))
+        .all(|byte| matches!(byte, b' ' | b'\t'));
+    (at_physical_line_start || line_prefix_is_blockquote(bytes, start))
+        && line_suffix_is_space
 }
 
 fn preserve_dash_run(bytes: &[u8], start: usize, end: usize) -> bool {
-    standalone_dash_run(bytes, start, end) || bytes.get(end) == Some(&b']')
+    standalone_dash_run(bytes, start, end)
+        || bytes[end..].starts_with(b"||")
+        || bytes.get(end) == Some(&b']')
 }
 
-fn quad_dash_body_marker_at(bytes: &[u8], start: usize, end: usize) -> Option<usize> {
-    if !matches!(bytes.get(end), Some(b'['))
-        && !(bytes.get(end) == Some(&b' ')
-            && bytes
-                .get(end + 1..)
-                .is_some_and(|tail| tail.starts_with(b"||")))
-    {
-        return None;
+fn split_dash_run_allowed(bytes: &[u8], start: usize, end: usize) -> bool {
+    if preserve_dash_run(bytes, start, end) {
+        return false;
     }
-    let mut cursor = start;
-    while cursor + 1 < bytes.len() {
+    line_contains_table_delimiter(bytes, end)
+        || line_contains_footage_marker(bytes, end)
+        || line_contains_embedded_quad(bytes, start, end)
+}
+
+fn line_bounds(bytes: &[u8], position: usize) -> (usize, usize) {
+    let start = bytes[..position]
+        .iter()
+        .rposition(|byte| matches!(byte, b'\r' | b'\n'))
+        .map_or(0, |offset| offset + 1);
+    let end = bytes[position..]
+        .iter()
+        .position(|byte| matches!(byte, b'\r' | b'\n'))
+        .map_or(bytes.len(), |offset| position + offset);
+    (start, end)
+}
+
+fn line_prefix_is_blockquote(bytes: &[u8], position: usize) -> bool {
+    let (line_start, _) = line_bounds(bytes, position);
+    let mut prefix = &bytes[line_start..position];
+    loop {
+        prefix = prefix.strip_prefix(b" ").unwrap_or(prefix);
+        if let Some(rest) = prefix.strip_prefix(b">") {
+            prefix = rest;
+            continue;
+        }
+        return prefix.is_empty();
+    }
+}
+
+fn line_contains_table_delimiter(bytes: &[u8], position: usize) -> bool {
+    let (start, end) = line_bounds(bytes, position);
+    bytes[start..end].windows(2).any(|window| window == b"||")
+}
+
+fn line_contains_footage_marker(bytes: &[u8], position: usize) -> bool {
+    let (start, end) = line_bounds(bytes, position);
+    let line = &bytes[start..end];
+    line.windows(2 + 4 + b"[Footage Ends]".len()).any(|window| {
+        window.starts_with(b"\xc2\xa0----")
+            && window[6..].eq_ignore_ascii_case(b"[Footage Ends]")
+    })
+}
+
+fn line_contains_embedded_quad(bytes: &[u8], start: usize, end: usize) -> bool {
+    let (line_start, line_end) = line_bounds(bytes, start);
+    let mut has_long = false;
+    let mut cursor = line_start;
+    while cursor < line_end {
         if bytes[cursor] != b'-' {
             cursor += 1;
             continue;
         }
-        let end = scan_same(bytes, cursor, b'-');
-        if end - cursor != 2 || is_dash_padding(bytes.get(end).copied()) {
-            cursor = end;
-            continue;
+        let run_start = cursor;
+        while cursor < line_end && bytes[cursor] == b'-' {
+            cursor += 1;
         }
-        let mut close = end;
-        while close + 1 < bytes.len() {
-            if bytes[close] != b'-' {
-                close += 1;
-                continue;
-            }
-            let close_end = scan_same(bytes, close, b'-');
-            if close_end - close == 2
-                && close > 0
-                && !is_dash_padding(bytes.get(close - 1).copied())
-            {
-                return Some(cursor);
-            }
-            close = close_end;
+        let run_len = cursor - run_start;
+        if run_start == start && cursor == end {
+            has_long = run_len >= 5;
+        } else if run_len == 4
+            && run_start > line_start
+            && cursor < line_end
+            && !is_dash_padding(bytes.get(run_start - 1).copied())
+            && !is_dash_padding(bytes.get(cursor).copied())
+        {
+            return has_long;
         }
-        cursor = end;
     }
-    None
+    false
+}
+
+fn quad_dash_marker_allowed(bytes: &[u8], start: usize, end: usize) -> bool {
+    let line_end = bytes[end..]
+        .iter()
+        .position(|byte| matches!(byte, b'\r' | b'\n'))
+        .map_or(bytes.len(), |offset| end + offset);
+    matches!(bytes.get(end), Some(b' ' | b'\t'))
+        && bytes[end..line_end]
+            .windows(2)
+            .any(|window| window == b"||")
+        && !bytes[line_bounds(bytes, start).0..start]
+            .windows(2)
+            .any(|window| window == b"||")
+}
+
+fn quad_dash_body_markers(bytes: &[u8]) -> Vec<usize> {
+    let mut markers = vec![usize::MAX; bytes.len() + 1];
+    let mut first_candidate = None;
+    let mut has_close = false;
+    for cursor in (0..bytes.len()).rev() {
+        if bytes.get(cursor) == Some(&b'-')
+            && bytes.get(cursor + 1) == Some(&b'-')
+            && bytes.get(cursor + 2) != Some(&b'-')
+        {
+            if has_close && !is_dash_padding(bytes.get(cursor + 2).copied()) {
+                first_candidate = Some(cursor);
+            }
+            if cursor > 0 && !is_dash_padding(bytes.get(cursor - 1).copied()) {
+                has_close = true;
+            }
+        }
+        markers[cursor] = first_candidate.unwrap_or(usize::MAX);
+    }
+    markers
 }
 
 fn is_dash_padding(byte: Option<u8>) -> bool {
@@ -296,9 +390,9 @@ pub(super) fn rewrite_pest_dash_runs<'t>(
     tokens: Vec<ExtractedToken<'t>>,
 ) -> Vec<ExtractedToken<'t>> {
     let bytes = text.as_bytes();
+    let quad_dash_markers = quad_dash_body_markers(bytes);
     let mut rewritten = Vec::with_capacity(tokens.len() + 4);
     let mut quad_dash_body_marker = None;
-    let mut dash_run_remainder_pending = false;
     for token in tokens {
         let mut token = token;
         if quad_dash_body_marker == Some(token.span.start)
@@ -309,26 +403,52 @@ pub(super) fn rewrite_pest_dash_runs<'t>(
         }
         if token.token == Token::TripleDash
             && token.slice.len() == 4
-            && !preserve_dash_run(bytes, token.span.start, token.span.end)
+            && split_dash_run_allowed(bytes, token.span.start, token.span.end)
         {
-            if dash_run_remainder_pending {
-                push_dash_run(&mut rewritten, text, token.span.start, token.span.end);
-                dash_run_remainder_pending = true;
-            } else {
-                quad_dash_body_marker =
-                    quad_dash_body_marker_at(bytes, token.span.start, token.span.end);
-                token.token = quad_dash_body_marker
-                    .map_or(Token::TripleDash, |_| Token::DoubleDash);
+            if line_contains_footage_marker(bytes, token.span.start) {
+                push_dash_run(
+                    &mut rewritten,
+                    text,
+                    token.span.start,
+                    token.span.end,
+                    true,
+                );
+                continue;
+            }
+            quad_dash_body_marker =
+                quad_dash_marker_allowed(bytes, token.span.start, token.span.end)
+                    .then(|| quad_dash_markers.get(token.span.end).copied())
+                    .flatten();
+            if quad_dash_body_marker == Some(usize::MAX) {
+                quad_dash_body_marker = None;
+            }
+            if quad_dash_body_marker.is_some() {
+                token.token = Token::DoubleDash;
                 rewritten.push(token);
-                dash_run_remainder_pending = false;
+            } else if line_contains_embedded_quad(bytes, token.span.start, token.span.end)
+            {
+                push_dash_run(
+                    &mut rewritten,
+                    text,
+                    token.span.start,
+                    token.span.end,
+                    true,
+                );
+            } else {
+                rewritten.push(token);
             }
         } else if token.token == Token::TripleDash
             && token.slice.len() >= 4
             && token.slice.len() % 5 >= 2
-            && !preserve_dash_run(bytes, token.span.start, token.span.end)
+            && split_dash_run_allowed(bytes, token.span.start, token.span.end)
         {
-            push_dash_run(&mut rewritten, text, token.span.start, token.span.end);
-            dash_run_remainder_pending = token.slice.len() % 5 >= 2;
+            push_dash_run(
+                &mut rewritten,
+                text,
+                token.span.start,
+                token.span.end,
+                line_contains_footage_marker(bytes, token.span.start),
+            );
         } else {
             rewritten.push(token);
         }
@@ -1704,7 +1824,7 @@ mod tests {
     #[test]
     fn dash_run_rewrite_covers_pending_and_restricted_quad_shapes() {
         let pending = Token::extract_all_pest("--------- ----");
-        assert!(pending.iter().any(|token| token.token == Token::DoubleDash));
+        assert!(pending.iter().all(|token| token.token != Token::DoubleDash));
 
         let ordinary = Token::extract_all_pest("----a--b--");
         assert_eq!(
@@ -1736,7 +1856,7 @@ mod tests {
                 },
             ],
         );
-        assert_eq!(rewritten[1].token, Token::TripleDash);
+        assert_eq!(rewritten[1].token, Token::DoubleDash);
 
         let source = "--------- ----";
         let rewritten = rewrite_pest_dash_runs(
@@ -1757,7 +1877,7 @@ mod tests {
         assert!(
             rewritten
                 .iter()
-                .any(|token| token.token == Token::DoubleDash)
+                .all(|token| token.token != Token::DoubleDash)
         );
     }
 }

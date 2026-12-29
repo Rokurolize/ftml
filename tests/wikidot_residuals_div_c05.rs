@@ -146,7 +146,7 @@ fn tier1_probe_divcross_list_div_heading_close_does_not_reopen_span() {
         (
             "divcross-note",
             "* [[note]]\nalpha702\n+ [[/note]]\n\nL-end",
-            "<ul>\n<li><div class=\"wiki-note\"></div></li>\n</ul><p>alpha702</p><h1 id=\"toc0\"></h1><p>L-end</p>",
+            "<ul>\n<li>\n<div class=\"wiki-note\"></div></li>\n</ul><p>alpha702</p><h1 id=\"toc0\"></h1><p>L-end</p>",
         ),
         (
             "divcross-non-list-keeps-span",

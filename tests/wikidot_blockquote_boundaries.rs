@@ -485,7 +485,8 @@ A
 A
 [[/collapsible]]"#,
             r#"<ul>
-<li><div class="collapsible-block"><div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">+&nbsp;show&nbsp;block</a></div><div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link"><a class="collapsible-block-link" href="javascript:;">–&nbsp;hide&nbsp;block</a></div><div class="collapsible-block-content"></div></div></div></li>
+<li>
+<div class="collapsible-block"><div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">+&nbsp;show&nbsp;block</a></div><div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link"><a class="collapsible-block-link" href="javascript:;">–&nbsp;hide&nbsp;block</a></div><div class="collapsible-block-content"></div></div></div></li>
 </ul><p>A</p>"#,
         ),
         (
@@ -494,7 +495,8 @@ A
 * A
 * [[/collapsible]]"#,
             r#"<ul>
-<li><div class="collapsible-block"><div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">+&nbsp;show&nbsp;block</a></div><div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link"><a class="collapsible-block-link" href="javascript:;">–&nbsp;hide&nbsp;block</a></div><div class="collapsible-block-content"></div></div></div></li>
+<li>
+<div class="collapsible-block"><div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">+&nbsp;show&nbsp;block</a></div><div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link"><a class="collapsible-block-link" href="javascript:;">–&nbsp;hide&nbsp;block</a></div><div class="collapsible-block-content"></div></div></div></li>
 </ul><ul>
 <li>A</li>
 </ul>"#,
@@ -505,7 +507,8 @@ A
 A
 * [[/collapsible]]"#,
             r#"<ul>
-<li><div class="collapsible-block"><div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">+&nbsp;show&nbsp;block</a></div><div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link"><a class="collapsible-block-link" href="javascript:;">–&nbsp;hide&nbsp;block</a></div><div class="collapsible-block-content"></div></div></div></li>
+<li>
+<div class="collapsible-block"><div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">+&nbsp;show&nbsp;block</a></div><div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link"><a class="collapsible-block-link" href="javascript:;">–&nbsp;hide&nbsp;block</a></div><div class="collapsible-block-content"></div></div></div></li>
 </ul><p>A</p>"#,
         ),
         (
@@ -696,7 +699,8 @@ A
 A
 [[/collapsible]]"#,
             r#"<ol>
-<li><div class="collapsible-block"><div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">+&nbsp;show&nbsp;block</a></div><div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link"><a class="collapsible-block-link" href="javascript:;">–&nbsp;hide&nbsp;block</a></div><div class="collapsible-block-content"></div></div></div></li>
+<li>
+<div class="collapsible-block"><div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">+&nbsp;show&nbsp;block</a></div><div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link"><a class="collapsible-block-link" href="javascript:;">–&nbsp;hide&nbsp;block</a></div><div class="collapsible-block-content"></div></div></div></li>
 </ol><p>A</p>"#,
         ),
         (
@@ -705,7 +709,8 @@ A
 # A
 # [[/collapsible]]"#,
             r#"<ol>
-<li><div class="collapsible-block"><div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">+&nbsp;show&nbsp;block</a></div><div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link"><a class="collapsible-block-link" href="javascript:;">–&nbsp;hide&nbsp;block</a></div><div class="collapsible-block-content"></div></div></div></li>
+<li>
+<div class="collapsible-block"><div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">+&nbsp;show&nbsp;block</a></div><div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link"><a class="collapsible-block-link" href="javascript:;">–&nbsp;hide&nbsp;block</a></div><div class="collapsible-block-content"></div></div></div></li>
 </ol><ol>
 <li>A</li>
 </ol>"#,
@@ -716,7 +721,8 @@ A
 A
 # [[/collapsible]]"#,
             r#"<ol>
-<li><div class="collapsible-block"><div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">+&nbsp;show&nbsp;block</a></div><div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link"><a class="collapsible-block-link" href="javascript:;">–&nbsp;hide&nbsp;block</a></div><div class="collapsible-block-content"></div></div></div></li>
+<li>
+<div class="collapsible-block"><div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">+&nbsp;show&nbsp;block</a></div><div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link"><a class="collapsible-block-link" href="javascript:;">–&nbsp;hide&nbsp;block</a></div><div class="collapsible-block-content"></div></div></div></li>
 </ol><p>A</p>"#,
         ),
         (
@@ -1012,7 +1018,7 @@ fn wikidot_list_owner_extended_matrix_matches_live_dom() {
                 "* after",
             ),
             concat!(
-                "<ul>\n<li>outer\n<ol>\n<li>",
+                "<ul>\n<li>outer\n<ol>\n<li>\n",
                 r#"<div class="collapsible-block"><div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">+&nbsp;show&nbsp;block</a></div><div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link"><a class="collapsible-block-link" href="javascript:;">–&nbsp;hide&nbsp;block</a></div><div class="collapsible-block-content"></div></div></div>"#,
                 "</li>\n</ol>\n</li>\n</ul><p># inner<br />\n#</p>",
                 "<ul>\n<li>after</li>\n</ul>",
@@ -1035,7 +1041,7 @@ fn wikidot_list_owner_extended_matrix_matches_live_dom() {
                 "* later",
             ),
             concat!(
-                "<ul>\n<li>alpha</li>\n</ul><ul>\n<li>",
+                "<ul>\n<li>alpha</li>\n</ul><ul>\n<li>\n",
                 r#"<div class="collapsible-block"><div class="collapsible-block-folded"><a class="collapsible-block-link" href="javascript:;">+&nbsp;show&nbsp;block</a></div><div class="collapsible-block-unfolded" style="display:none"><div class="collapsible-block-unfolded-link"><a class="collapsible-block-link" href="javascript:;">–&nbsp;hide&nbsp;block</a></div><div class="collapsible-block-content"></div></div></div>"#,
                 "</li>\n</ul><ul>\n<li>beta</li>\n</ul>",
                 "<ul>\n<li>later</li>\n</ul>",

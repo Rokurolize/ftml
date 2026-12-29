@@ -4241,6 +4241,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "html")]
     #[test]
     fn wikidot_list_item_block_frame_starts_on_its_own_line() {
         use crate::render::{Render, html::HtmlRender};

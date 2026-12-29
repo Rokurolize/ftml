@@ -420,3 +420,50 @@ fn split_literal_rejects_non_blockquote_quote_container() {
     let mut pending = table(Vec::new());
     assert!(split_literal(&mut children, &mut pending).is_none());
 }
+#[test]
+fn host_table_heading_line_claims_table_after_empty_heading() {
+    let rendered =
+        render_wikidot("+ [[table]][[row]][[cell]]\nb\n[[/cell]][[/row]][[/table]] z");
+    assert_eq!(
+        without_newlines(&rendered),
+        without_newlines(
+            "<h1 id=\"toc0\"></h1>\n<table>\n<tr>\n<td>\n<p>b</p>\n</td>\n</tr>\n</table>\n<p>z</p>"
+        ),
+    );
+}
+
+#[test]
+fn host_table_heading_keeps_text_before_the_table() {
+    let rendered =
+        render_wikidot("+ head [[table]][[row]][[cell]]\nb\n[[/cell]][[/row]][[/table]]");
+    assert_eq!(
+        without_newlines(&rendered),
+        without_newlines(
+            "<h1 id=\"toc0\"><span>head</span></h1>\n<table>\n<tr>\n<td>\n<p>b</p>\n</td>\n</tr>\n</table>"
+        ),
+    );
+}
+
+#[test]
+fn host_table_list_item_hoists_first_cell_tail_into_the_item() {
+    let rendered =
+        render_wikidot("* [[table]][[row]][[cell]]\nb\n[[/cell]][[/row]][[/table]] z");
+    assert_eq!(
+        without_newlines(&rendered),
+        without_newlines(
+            "<ul>\n<li>\n<p>b</p>\n<table>\n<tr>\n<td></td>\n</tr>\n</table>\n<p>z</p>"
+        ),
+    );
+}
+
+#[test]
+fn host_table_list_item_keeps_cell_text_before_the_line_break() {
+    let rendered =
+        render_wikidot("* [[table]][[row]][[cell]]b\nc[[/cell]][[/row]][[/table]]");
+    assert_eq!(
+        without_newlines(&rendered),
+        without_newlines(
+            "<ul>\n<li>\n<p>c</p>\n<table>\n<tr>\n<td>b</td>\n</tr>\n</table>"
+        ),
+    );
+}

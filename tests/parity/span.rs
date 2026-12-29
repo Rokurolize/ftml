@@ -1024,3 +1024,24 @@ fn wikidot_refcorr215_span_deflist_comments_parity() {
     }
     assert!(failures.is_empty(), "failures:\n{}", failures.join("\n"));
 }
+
+#[test]
+fn wikidot_scored_span_inside_format_container_keeps_line_break() {
+    let page_info = dummy_page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    for (source, expected) in [
+        (
+            "**[[span_]]b[[/span]]**\nz",
+            "<p><strong><span>b</span></strong><br />\nz</p>",
+        ),
+        (
+            "//[[a_]]b[[/a]]//\nz",
+            "<p><em><a href=\"\">b</a></em><br />\nz</p>",
+        ),
+    ] {
+        let tokenization = ftml::tokenize(source);
+        let (tree, _errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert_eq!(html, expected, "source: {source}");
+    }
+}

@@ -7961,6 +7961,20 @@ fn lower_block_or_container_in_sequence<'t, I>(
                 && source
                     .peek()
                     .is_some_and(is_wikidot_reopen_collapsible_frame));
+        let trim_scoped_to_format_container = matches!(
+            &element,
+            Element::Container(container) if matches!(
+                container.ctype(),
+                ContainerType::Bold
+                    | ContainerType::Italics
+                    | ContainerType::Underline
+                    | ContainerType::Strikethrough
+                    | ContainerType::Superscript
+                    | ContainerType::Subscript
+                    | ContainerType::Monospace
+            )
+        );
+        let trim_before_children = *trim_next_break;
         if !skip_lower_children {
             lower_children(
                 &mut element,
@@ -7971,6 +7985,9 @@ fn lower_block_or_container_in_sequence<'t, I>(
                 segment,
                 bib,
             );
+        }
+        if trim_scoped_to_format_container {
+            *trim_next_break = trim_before_children;
         }
         if quoted_table_span_close_tail
             && let Element::Container(paragraph) = &mut element

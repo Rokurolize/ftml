@@ -2446,6 +2446,13 @@ fn wikidot_triple_link_control_only_label_renders_empty() {
 /// is only a discarded control character renders nothing in the
 /// reference; the empty element is dropped, unlike a pair whose body
 /// is a spaced empty-inline allocation (REFCORR351 l11), which stays.
+/// Verified against live saved-page capture
+/// https://sandbox-for-codex.wikidot.com/wpr-bh-c0pair-01
+/// (`page_id=1470419231`, `revision_id=1549306125`, captured
+/// 2026-12-29T17:33:38+09:00, archive
+/// `LIVE-PROBE-C0-ONLY-PAIR-20261229.json`, matching
+/// `wikidot-php-reference` `snapshot-237`); `test/bold/control-c0-only-pair/wikidot.html`
+/// is re-pinned to this capture.
 #[test]
 fn wikidot_control_only_format_pairs_vanish() {
     assert_eq!(render_wikidot_lenient("//\u{8}//Zero.//"), "<p>Zero.//</p>");

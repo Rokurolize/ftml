@@ -842,19 +842,11 @@ fn region_before(region: &HostRegion) -> &str {
     &region.assembled[region.body_start..region.host_len]
 }
 
-fn repair_heading_host(
-    ctx: &mut HostTableCtx<'_, '_>,
-    elements: &mut Vec<Element<'_>>,
-    index: usize,
-) -> bool {
-    let Element::Container(container) = &elements[index] else {
-        return false;
-    };
+fn heading_is_removable(container: &Container<'_>) -> bool {
     let ContainerType::Header(heading) = container.ctype() else {
         return false;
     };
-    let has_toc = heading.has_toc;
-    let removable = !has_toc
+    !heading.has_toc
         && !container.attributes().get().contains_key("id")
         && !container
             .attributes()
@@ -863,7 +855,158 @@ fn repair_heading_host(
         && !container
             .attributes()
             .get()
-            .contains_key(WIKIDOT_HEADING_BARRIER_MARKER);
+            .contains_key(WIKIDOT_HEADING_BARRIER_MARKER)
+}
+
+fn span_element<'t>(elements: Vec<Element<'t>>) -> Element<'t> {
+    Element::Container(Container::new(
+        ContainerType::Span,
+        elements,
+        AttributeMap::new(),
+    ))
+}
+
+fn finish_within_line_heading<'t>(
+    elements: &mut Vec<Element<'t>>,
+    index: usize,
+    removable: bool,
+    before: Vec<Element<'t>>,
+    table: Table<'t>,
+    after: Vec<Element<'t>>,
+) -> bool {
+    let before_blank = before.iter().all(|element| element.is_whitespace());
+    let insert_at = if before_blank && removable {
+        elements.remove(index);
+        index
+    } else {
+        if let Element::Container(container) = &mut elements[index] {
+            *container.elements_mut() = before;
+        }
+        index + 1
+    };
+    let mut insertion = vec![Element::Table(table)];
+    if !after.is_empty() {
+        insertion.push(span_element(after));
+    }
+    elements.splice(insert_at..insert_at, insertion);
+    true
+}
+
+fn repair_heading_within_line(
+    ctx: &mut HostTableCtx<'_, '_>,
+    elements: &mut Vec<Element<'_>>,
+    index: usize,
+) -> bool {
+    let Element::Container(container) = &elements[index] else {
+        return false;
+    };
+    if !matches!(container.ctype(), ContainerType::Header(_)) {
+        return false;
+    }
+    let removable = heading_is_removable(container);
+    let children = container.elements().to_vec();
+    if let Some(table_index) = children
+        .iter()
+        .position(|element| matches!(element, Element::Table(_)))
+    {
+        let mut before: Vec<Element<'_>> = children[..table_index].to_vec();
+        let after: Vec<Element<'_>> = children[table_index + 1..].to_vec();
+        let Element::Table(table) = children[table_index].clone() else {
+            return false;
+        };
+        trim_trailing_whitespace(&mut before);
+        let after = trim_element_edges(after);
+        return finish_within_line_heading(
+            elements, index, removable, before, table, after,
+        );
+    }
+    let mut run_len = 0;
+    let mut run_text = String::new();
+    for child in &children {
+        match child {
+            Element::Text(text) => {
+                run_text.push_str(text);
+                run_len += 1;
+            }
+            Element::LineBreak => {
+                run_text.push('\n');
+                run_len += 1;
+            }
+            _ => break,
+        }
+    }
+    if run_text.is_empty() {
+        return false;
+    }
+    let mut run_spans: Vec<(usize, usize)> = Vec::new();
+    {
+        let mut position = 0;
+        for child in &children[..run_len] {
+            let length = match child {
+                Element::Text(text) => text.len(),
+                Element::LineBreak => 1,
+                _ => 0,
+            };
+            run_spans.push((position, position + length));
+            position += length;
+        }
+    }
+    for region_start in table_open_starts(&run_text) {
+        if host_open_end(&run_text[region_start..]).is_none() {
+            continue;
+        }
+        let mut memo = super::wikidot_scan::TableScanMemo::default();
+        let Some(matched) =
+            super::wikidot_scan::scan_table_block(&run_text, region_start, &mut memo)
+        else {
+            continue;
+        };
+        if run_spans
+            .iter()
+            .any(|&(start, end)| start <= region_start && matched.end <= end)
+        {
+            continue;
+        }
+        let region_text = &run_text[region_start..matched.end];
+        if region_text.contains('\n') || !region_is_clean(region_text) {
+            continue;
+        }
+        let Some(table) = build_fragment_table(ctx, region_text.to_owned()) else {
+            continue;
+        };
+        let (mut before, rest) =
+            split_elements_at(children[..run_len].to_vec(), region_start);
+        let (_, mut after) = split_elements_at(rest, matched.end - region_start);
+        after.extend_from_slice(&children[run_len..]);
+        trim_trailing_whitespace(&mut before);
+        let after = trim_element_edges(after);
+        return finish_within_line_heading(
+            elements, index, removable, before, table, after,
+        );
+    }
+    false
+}
+
+fn repair_heading_host(
+    ctx: &mut HostTableCtx<'_, '_>,
+    elements: &mut Vec<Element<'_>>,
+    index: usize,
+) -> bool {
+    let is_header = matches!(
+        &elements[index],
+        Element::Container(container)
+            if matches!(container.ctype(), ContainerType::Header(_))
+    );
+    if !is_header {
+        return false;
+    }
+    if repair_heading_within_line(ctx, elements, index) {
+        return true;
+    }
+    let Element::Container(container) = &elements[index] else {
+        return false;
+    };
+    let removable = heading_is_removable(container);
     let host_elements = container.elements().to_vec();
     let Some(host_text) = elements_text(&host_elements) else {
         return false;

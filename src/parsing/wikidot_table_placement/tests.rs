@@ -445,6 +445,42 @@ fn host_table_heading_keeps_text_before_the_table() {
 }
 
 #[test]
+fn host_table_heading_one_line_table_leaves_the_empty_heading() {
+    let rendered =
+        render_wikidot("+ [[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]");
+    assert_eq!(
+        without_newlines(&rendered),
+        without_newlines(
+            "<h1 id=\"toc0\"></h1>\n<table>\n<tr>\n<td>b</td>\n</tr>\n</table>"
+        ),
+    );
+}
+
+#[test]
+fn host_table_heading_one_line_table_moves_the_line_tail_into_a_span() {
+    let rendered =
+        render_wikidot("+ [[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]] z");
+    assert_eq!(
+        without_newlines(&rendered),
+        without_newlines(
+            "<h1 id=\"toc0\"></h1>\n<table>\n<tr>\n<td>b</td>\n</tr>\n</table>\n<span>z</span>"
+        ),
+    );
+}
+
+#[test]
+fn host_table_heading_one_line_table_keeps_text_before_the_table() {
+    let rendered =
+        render_wikidot("+ head [[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]");
+    assert_eq!(
+        without_newlines(&rendered),
+        without_newlines(
+            "<h1 id=\"toc0\"><span>head</span></h1>\n<table>\n<tr>\n<td>b</td>\n</tr>\n</table>"
+        ),
+    );
+}
+
+#[test]
 fn host_table_list_item_hoists_first_cell_tail_into_the_item() {
     let rendered =
         render_wikidot("* [[table]][[row]][[cell]]\nb\n[[/cell]][[/row]][[/table]] z");

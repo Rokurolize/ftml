@@ -126,23 +126,23 @@ fn wikidot_list_item_scored_and_plain_div_openers_preserve_list_shell() {
     assert_eq!(render("* [[div]]\nx\n[[/div]]"), "<p>x</p>");
     assert_eq!(
         render("* [[div class=\"foo\"]]\nx\n[[/div]]"),
-        "<ul>\n<li><div class=\"foo\"></div></li>\n</ul><p>x</p>"
+        "<ul>\n<li>\n<div class=\"foo\"></div></li>\n</ul><p>x</p>"
     );
     assert_eq!(
         render("* [[div_]]\nx\n[[/div]]"),
-        "<ul>\n<li><div>x</div></li>\n</ul>"
+        "<ul>\n<li>\n<div>x</div></li>\n</ul>"
     );
     assert_eq!(
         render("* [[div_ class=\"foo\"]]\nx\n[[/div]]"),
-        "<ul>\n<li><div class=\"foo\">x</div></li>\n</ul>"
+        "<ul>\n<li>\n<div class=\"foo\">x</div></li>\n</ul>"
     );
     assert_eq!(
         render("* a [[div_]]\nx\n[[/div]]"),
-        "<ul>\n<li>a<div>x</div></li>\n</ul>"
+        "<ul>\n<li>a\n<div>x</div></li>\n</ul>"
     );
     assert_eq!(
         render("# a [[div_]]\nc\n[[/div]]\n# b"),
-        "<ol>\n<li>a<div>c</div></li>\n<li>b</li>\n</ol>"
+        "<ol>\n<li>a\n<div>c</div></li>\n<li>b</li>\n</ol>"
     );
     assert_eq!(
         render(": t1 : [[span_]]x[[/span]]\n[[note]]\nn\n[[/note]]\n: t2 : y"),
@@ -150,19 +150,19 @@ fn wikidot_list_item_scored_and_plain_div_openers_preserve_list_shell() {
     );
     assert_eq!(
         render("* [[div_]]\nx\ny\n[[/div]]"),
-        "<ul>\n<li><div>x</div></li>\n</ul>\ny"
+        "<ul>\n<li>\n<div>x</div></li>\n</ul>\ny"
     );
     assert_eq!(
         render("# [[div_]]\nx\n[[/div]]"),
-        "<ol>\n<li><div>x</div></li>\n</ol>"
+        "<ol>\n<li>\n<div>x</div></li>\n</ol>"
     );
     assert_eq!(
         render("* [[div_]]\n* x\n[[/div]]"),
-        "<ul>\n<li><div>* x</div></li>\n</ul>"
+        "<ul>\n<li>\n<div>* x</div></li>\n</ul>"
     );
     assert_eq!(
         render("* [[div_]]\nx\n* y\n[[/div]]"),
-        "<ul>\n<li><div>x</div></li>\n<li>y</li>\n</ul>"
+        "<ul>\n<li>\n<div>x</div></li>\n<li>y</li>\n</ul>"
     );
 }
 

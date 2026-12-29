@@ -4242,6 +4242,52 @@ mod tests {
     }
 
     #[test]
+    fn wikidot_list_item_block_frame_starts_on_its_own_line() {
+        use crate::render::{Render, html::HtmlRender};
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut preprocessed = input.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        let empty_coll = concat!(
+            "<div class=\"collapsible-block\">",
+            "<div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;show&nbsp;block</a></div>",
+            "<div class=\"collapsible-block-unfolded\" style=\"display:none\">",
+            "<div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">\u{2013}&nbsp;hide&nbsp;block</a></div>",
+            "<div class=\"collapsible-block-content\"></div>",
+            "</div></div>",
+        );
+
+        assert_eq!(
+            render("* item [[collapsible]]\nbody\n[[/collapsible]]"),
+            format!("<ul>\n<li>item\n{empty_coll}</li>\n</ul><p>body</p>"),
+        );
+        assert_eq!(
+            render("* item[[collapsible]]\nbody\n[[/collapsible]]"),
+            format!("<ul>\n<li>item\n{empty_coll}</li>\n</ul><p>body</p>"),
+        );
+        assert_eq!(
+            render("* [[collapsible]]\nbody\n[[/collapsible]]"),
+            format!("<ul>\n<li>\n{empty_coll}</li>\n</ul><p>body</p>"),
+        );
+        assert_eq!(
+            render("* item [[note]]\nbody\n[[/note]]"),
+            "<ul>\n<li>item\n<div class=\"wiki-note\"></div></li>\n</ul><p>body</p>",
+        );
+        assert_eq!(
+            render("* item [[div]]\nbody\n[[/div]]"),
+            "<ul>\n<li>item</li>\n</ul><p>body</p>",
+        );
+    }
+
+    #[test]
     fn flat_close_space_and_escape_batch_markers() {
         let mut elements = vec![text!("tail  ")];
         trim_wikidot_flat_close_space(&mut elements);

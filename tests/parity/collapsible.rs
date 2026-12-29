@@ -633,7 +633,7 @@ fn wikidot_span_keeps_doubled_break_before_collapsible() {
     assert!(errors.is_empty(), "{errors:?}");
     assert!(
         html.starts_with(
-            "<ul>\n<li><span><br />\n<br /></span><div class=\"collapsible-block\">"
+            "<ul>\n<li><span><br />\n<br /></span>\n<div class=\"collapsible-block\">"
         ),
         "{html}"
     );

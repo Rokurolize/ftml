@@ -481,6 +481,32 @@ fn host_table_heading_one_line_table_keeps_text_before_the_table() {
 }
 
 #[test]
+fn host_table_heading_inside_a_cell_claims_the_inner_table() {
+    let rendered = render_wikidot(
+        "[[table]][[row]][[cell]]\n+ [[table]][[row]][[cell]]\nb\n[[/cell]][[/row]][[/table]] z\n[[/cell]][[/row]][[/table]]",
+    );
+    assert_eq!(
+        without_newlines(&rendered),
+        without_newlines(
+            "<table>\n<tr>\n<td>\n<h1 id=\"toc0\"></h1>\n<table>\n<tr>\n<td>\n<p>b</p>\n</td>\n</tr>\n</table>\n<p>z</p>\n</td>\n</tr>\n</table>"
+        ),
+    );
+}
+
+#[test]
+fn host_table_list_inside_a_cell_claims_the_inner_table() {
+    let rendered = render_wikidot(
+        "[[table]][[row]][[cell]]\n* [[table]][[row]][[cell]]\nb\n[[/cell]][[/row]][[/table]] z\n[[/cell]][[/row]][[/table]]",
+    );
+    assert_eq!(
+        without_newlines(&rendered),
+        without_newlines(
+            "<table>\n<tr>\n<td>\n<ul>\n<li>\n<p>b</p>\n<table>\n<tr>\n<td></td>\n</tr>\n</table>\n<p>z</p>\n</li>\n</ul>\n</td>\n</tr>\n</table>"
+        ),
+    );
+}
+
+#[test]
 fn host_table_list_item_hoists_first_cell_tail_into_the_item() {
     let rendered =
         render_wikidot("* [[table]][[row]][[cell]]\nb\n[[/cell]][[/row]][[/table]] z");

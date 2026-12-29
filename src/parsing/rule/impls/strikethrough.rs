@@ -37,7 +37,7 @@ pub const RULE_STRIKETHROUGH_DASH: Rule = Rule {
 pub const RULE_STRIKETHROUGH_QUAD: Rule = Rule {
     name: "strikethrough-quad",
     position: LineRequirement::Any,
-    try_consume_fn: quad,
+    try_consume_fn: super::dash::consume_quad_strikethrough,
 };
 
 pub const RULE_STRIKETHROUGH_TILDE: Rule = Rule {
@@ -119,61 +119,6 @@ fn dash<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     try_consume_strikethrough(parser, RULE_STRIKETHROUGH_DASH, Token::DoubleDash)
-}
-
-fn quad<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {
-    let in_anchor_body = parser.in_wikidot_anchor_body();
-    validate_reachable_close(
-        parser,
-        Token::DoubleDash,
-        None,
-        ReachableCloseMode::Standard,
-        None,
-    )?;
-    assert_step(parser, Token::DoubleDash)?;
-    let close = [ParseCondition::current(Token::DoubleDash)];
-    let invalid = [
-        ParseCondition::token_pair(Token::DoubleDash, Token::Whitespace),
-        ParseCondition::token_pair(Token::Whitespace, Token::DoubleDash),
-    ];
-    let collected = collect_container(
-        parser,
-        RULE_STRIKETHROUGH_QUAD,
-        ContainerType::Strikethrough,
-        &close,
-        &invalid,
-        None,
-    )?;
-    let (mut elements, errors, paragraph_safe) = collected.into();
-    let Elements::Single(Element::Container(container)) = &mut elements else {
-        unreachable!("collect_container always returns one container");
-    };
-    container.elements_mut().insert(0, text!("\u{2014}"));
-    let (elements, _) = match validate_and_clean_inline_format(
-        parser,
-        elements,
-        InlineFinishContext {
-            in_anchor_body,
-            inside_note: false,
-            body_has_control: false,
-        },
-        None,
-        InlineFormatChecks {
-            flow_block_and_note: false,
-            table: true,
-            keep_empty_footnote_owner: false,
-        },
-    )? {
-        PostCollectInlineFormat::Vanished(elements) => {
-            return ok!(paragraph_safe; elements, errors);
-        }
-        PostCollectInlineFormat::Continue(elements, leftover) => (elements, leftover),
-    };
-    let elements =
-        super::bold::mark_format_stop_at_list(parser, in_anchor_body, elements);
-    let elements =
-        append_wikidot_line_close_space(elements, parser.settings().layout.legacy());
-    ok!(paragraph_safe; elements, errors)
 }
 
 fn tilde<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {

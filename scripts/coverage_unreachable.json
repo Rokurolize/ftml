@@ -1389,9 +1389,9 @@
       "skip_comment only returns None when self.tokens.get(idx) is None."
     ],
     [
-      3514,
+      3560,
       "finish",
-      "dc992dbc837b8f63",
+      "b20793441f2db9e6",
       "Every paired block satisfies pair.head_end <= pair.closer < self.tokens.len()."
     ],
     [
@@ -2959,9 +2959,9 @@
   ],
   "src/parsing/rule/impls/header.rs": [
     [
-      255,
+      258,
       "consume_header_once",
-      "7ec7aab5d351e97a",
+      "c1298429e0336e05",
       "The header collection creates a single heading container before the three consumers inspect it."
     ],
     [

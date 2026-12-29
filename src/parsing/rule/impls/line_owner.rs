@@ -544,40 +544,55 @@ fn wikidot_single_line_pair(trimmed: &str) -> bool {
         .contains(&closer)
 }
 
+/// A line that holds only an unscored list opener or closer.
+#[derive(Debug)]
+pub(crate) struct ListMarkerLine {
+    start: usize,
+    end: usize,
+    opens: bool,
+}
+
+pub(crate) fn list_marker_lines(source: &str) -> Vec<ListMarkerLine> {
+    let mut start = 0;
+    source
+        .split('\n')
+        .filter_map(|line| {
+            let end = start + line.len();
+            let line_start = std::mem::replace(&mut start, end + 1);
+            let trimmed = line.trim_matches([' ', '\t']);
+            let is = |tags: [&str; 2]| {
+                tags.iter().any(|tag| trimmed.eq_ignore_ascii_case(tag))
+            };
+            let opens = is(["[[ul]]", "[[ol]]"]);
+            (opens || is(["[[/ul]]", "[[/ol]]"])).then_some(ListMarkerLine {
+                start: line_start,
+                end,
+                opens,
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn wikidot_list_follower_kind(
-    source: &str,
+    parser: &Parser<'_, '_>,
     from_byte: usize,
 ) -> Option<WikidotListFollower> {
-    let line_start = source[..from_byte]
-        .rfind('\n')
-        .map_or(0, |offset| offset + 1);
-    let line_end = source[line_start..]
-        .find('\n')
-        .map_or(source.len(), |offset| line_start + offset);
+    let markers = parser.wikidot_list_marker_lines();
     let mut depth = 1usize;
-    let mut pos = line_end + 1;
-    let mut line_start = pos;
-    while pos < source.len() {
+    for marker in &markers[markers.partition_point(|marker| marker.start <= from_byte)..]
+    {
         crate::work::record_work(1);
-        let line_end = source[pos..]
-            .find('\n')
-            .map_or(source.len(), |offset| pos + offset);
-        let raw = &source[line_start..line_end];
-        let trimmed = raw.trim_matches([' ', '\t']);
-        if trimmed.eq_ignore_ascii_case("[[ul]]")
-            || trimmed.eq_ignore_ascii_case("[[ol]]")
-        {
+        if marker.opens {
             depth += 1;
-        } else if trimmed.eq_ignore_ascii_case("[[/ul]]")
-            || trimmed.eq_ignore_ascii_case("[[/ol]]")
-        {
-            depth = depth.saturating_sub(1);
-            if depth == 0 {
-                return Some(wikidot_list_follower_line_kind(source, line_end));
-            }
+            continue;
         }
-        pos = line_end + 1;
-        line_start = pos;
+        depth -= 1;
+        if depth == 0 {
+            return Some(wikidot_list_follower_line_kind(
+                parser.full_text().inner(),
+                marker.end,
+            ));
+        }
     }
     None
 }
@@ -593,9 +608,13 @@ pub(crate) fn wikidot_list_follower_kind(
 /// a literal `[[footnote]]` inside the list also suppresses, which is
 /// live's own behavior for the assembled shapes.
 pub(crate) fn wikidot_list_contains_footnote_open(
-    source: &str,
+    parser: &Parser<'_, '_>,
     from_byte: usize,
 ) -> bool {
+    let Some(last_footnote) = parser.wikidot_last_footnote_open() else {
+        return false;
+    };
+    let source = parser.full_text().inner();
     let from_byte = from_byte.min(source.len());
     let mut list_start = 0usize;
     let mut pos = from_byte;
@@ -618,7 +637,7 @@ pub(crate) fn wikidot_list_contains_footnote_open(
     }
     let mut depth = 1usize;
     let mut line_start = list_start;
-    while line_start < source.len() {
+    while line_start <= last_footnote {
         crate::work::record_work(1);
         let line_end = source[line_start..]
             .find('\n')
@@ -1229,22 +1248,15 @@ pub(crate) fn consumed_closer_line_marker(
     for needle_name in names {
         crate::work::record_work(1);
         let needle = format!("[[/{}", needle_name.to_ascii_lowercase());
-        let mut pos = 0;
-        while let Some(rel) = lowered[pos..].find(&needle) {
-            crate::work::record_work(1);
-            let at = pos + rel;
-            let after = range.get(at + needle.len()..);
-            if after.is_some_and(|rest| {
-                rest.starts_with("]]")
-                    || rest.starts_with(' ')
-                    || rest.starts_with('\t')
-                    || rest.starts_with('_')
-                    || rest.starts_with('\n')
-            }) {
-                closer_head = Some(closer_head.map_or(at, |old| old.max(at)));
-            }
-            pos = at + needle.len();
-        }
+        let last = lowered
+            .rmatch_indices(&needle)
+            .map(|(at, _)| at)
+            .find(|at| {
+                crate::work::record_work(1);
+                let rest = &range[at + needle.len()..];
+                rest.starts_with("]]") || rest.starts_with([' ', '\t', '_', '\n'])
+            });
+        closer_head = closer_head.max(last);
         if needle_name == name && names[1] == name {
             break;
         }

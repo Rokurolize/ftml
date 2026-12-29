@@ -1396,11 +1396,7 @@ pub(super) fn apply_wikidot_scored_trailing_unwrap(
         && !parser.in_wikidot_scored_span_body()
         && !parser.in_wikidot_size_body()
         && !super::parse::wikidot_in_alignment_body(parser)
-        && !super::parse::wikidot_crossed_alignment_context(
-            parser.full_text().inner(),
-            list_end,
-            list_end,
-        )
+        && !super::parse::wikidot_crossed_alignment_context(parser, list_end, list_end)
         && !(never_close_unclosed && items.len() > 1)
         && !(nested && {
             let after_list = parser.full_text().inner().get(list_end..).unwrap_or("");

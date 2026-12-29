@@ -24,11 +24,13 @@ use super::void_body::{
     WikidotScoredAnchorBlockKind, is_wikidot_heading_line,
     wikidot_starts_with_scored_anchor_or_span,
 };
+use crate::parsing::parser::AnchorShields;
 use crate::parsing::wikidot_scan::SourceCursor;
 use crate::parsing::wikidot_scored::ScoredConstruct;
 use crate::parsing::wikidot_visibility::is_wikidot_void_block_line;
 use crate::tree::AttributeMap;
 use std::borrow::Cow;
+use std::rc::Rc;
 
 pub(crate) fn wikidot_preceded_by_underscore_break(
     source: &str,
@@ -730,12 +732,13 @@ pub(super) fn wikidot_newlines_after_anchor_close(
 
 fn wikidot_accurate_anchor_shielded(
     parser: &Parser<'_, '_>,
-) -> Option<(
-    crate::preproc::LiteralRegionIndex,
-    Vec<std::ops::Range<usize>>,
-)> {
+) -> Option<Rc<AnchorShields>> {
+    parser.wikidot_anchor_shields(|| build_anchor_shields(parser))
+}
+
+fn build_anchor_shields(parser: &Parser<'_, '_>) -> Option<AnchorShields> {
     let source = parser.full_text().inner();
-    if !source.to_ascii_lowercase().contains("[[module") {
+    if !parser.full_text_lowered().contains("[[module") {
         return None;
     }
     let base = crate::preproc::LiteralRegionIndex::for_parser_functions(source);
@@ -790,16 +793,13 @@ fn wikidot_accurate_anchor_shielded(
 
 fn wikidot_anchor_pos_is_shielded(
     parser: &Parser<'_, '_>,
-    accurate: &Option<(
-        crate::preproc::LiteralRegionIndex,
-        Vec<std::ops::Range<usize>>,
-    )>,
+    accurate: &Option<Rc<AnchorShields>>,
     offset: usize,
 ) -> bool {
     if !parser.wikidot_anchor_shielded_region_contains(offset) {
         return false;
     }
-    match accurate {
+    match accurate.as_deref() {
         None => true,
         Some((base, mod_ranges)) => {
             base.contains(offset)
@@ -1521,6 +1521,19 @@ pub(super) fn wikidot_prefix_has_unclosed_span_or_size(prefix: &str) -> bool {
     span_opens > span_closes || size_opens > size_closes
 }
 
+/// Whether the last tag of `before` can be an anchor opener that ends its line.
+fn last_anchor_opener_ends_its_line(before: &str) -> bool {
+    let Some(last) = before.rfind("[[") else {
+        return false;
+    };
+    let Some(close) = before[last..].find(']').map(|offset| last + offset) else {
+        return false;
+    };
+    let head_start = before[..last].rfind(']').map_or(0, |bracket| bracket + 1);
+    let head = &before[head_start..close];
+    before[close..].starts_with("]]\n") && (head.contains("[[a") || head.contains("[[A"))
+}
+
 pub(super) fn wikidot_deferred_outer_anchor_duplicate_prefix<'t>(
     source: &'t str,
     opener_start: usize,
@@ -1538,6 +1551,9 @@ pub(super) fn wikidot_deferred_outer_anchor_duplicate_prefix<'t>(
                 .all(|b| b == b' ' || b == b'\t')
     };
     if !is_list_marker && !is_bq_marker {
+        return None;
+    }
+    if !last_anchor_opener_ends_its_line(&source[..opener_start]) {
         return None;
     }
     // Scan from start of paragraph/block to find the enclosing unclosed unscored [[a ...]]
@@ -2263,9 +2279,9 @@ mod targeted_lookahead_tests {
         ] {
             let tokenization = crate::tokenize(source);
             let parser = Parser::new(&tokenization, &page_info, &settings);
-            let (_, ranges) = wikidot_accurate_anchor_shielded(&parser)
+            let shields = wikidot_accurate_anchor_shielded(&parser)
                 .expect("module source shielded");
-            assert_eq!(!ranges.is_empty(), expect_ranges, "{source:?}");
+            assert_eq!(!shields.1.is_empty(), expect_ranges, "{source:?}");
         }
     }
 

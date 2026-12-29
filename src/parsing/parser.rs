@@ -26,6 +26,7 @@ use super::hidden_body::HiddenBodyBoundary;
 use super::prelude::*;
 use super::rule::Rule;
 use super::rule::impls::block::blocks::{WikidotSizeOpenerScan, WikidotSizeScan};
+use super::rule::impls::line_owner::{ListMarkerLine, list_marker_lines};
 use crate::data::PageInfo;
 use crate::delayed::{
     GeneratedInput, elements_contain_delayed, resolve_static_suppressions,
@@ -560,6 +561,11 @@ pub(crate) struct ParserShared<'t> {
     block_end_scan_token_visits: Cell<usize>,
 }
 
+pub(crate) type AnchorShields = (
+    crate::preproc::LiteralRegionIndex,
+    Vec<std::ops::Range<usize>>,
+);
+
 #[derive(Debug, Default)]
 pub(super) struct ScanMemoCache<'t> {
     peak_depth: Cell<usize>,
@@ -599,6 +605,10 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_list_pairing_needed: Option<bool>,
     wikidot_anchor_closer_counts: RefCell<FastUsizeMap<usize>>,
     wikidot_list_accounting: Option<(std::rc::Rc<Vec<usize>>, std::rc::Rc<Vec<usize>>)>,
+    wikidot_last_alignment_closers: Option<[Option<usize>; 4]>,
+    wikidot_last_footnote_open: Option<Option<usize>>,
+    wikidot_list_marker_lines: Option<Rc<Vec<ListMarkerLine>>>,
+    wikidot_anchor_shields: Option<Option<Rc<AnchorShields>>>,
     wikidot_div_bounded_span: BTreeMap<usize, bool>,
     wikidot_cell_closer_reaches_row: RefCell<FastUsizeMap<bool>>,
     wikidot_cell_row_scan: RefCell<FastMemoMap<WikidotCellRowScanKey, bool>>,
@@ -1526,6 +1536,57 @@ impl<'r, 't> Parser<'r, 't> {
         value: Option<(usize, crate::tree::HeadingReopen<'t>)>,
     ) {
         self.shared.store.cursor.borrow_mut().wikidot_heading_reopen = value;
+    }
+
+    /// Where the last `[[/<]]`, `[[/>]]`, `[[/=]]` and `[[/==]]` start.
+    pub(crate) fn wikidot_last_alignment_closers(&self) -> [Option<usize>; 4] {
+        *self
+            .shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_last_alignment_closers
+            .get_or_insert_with(|| {
+                ["[[/<]]", "[[/>]]", "[[/=]]", "[[/==]]"]
+                    .map(|closer| self.full_text().inner().rfind(closer))
+            })
+    }
+
+    pub(crate) fn wikidot_anchor_shields(
+        &self,
+        build: impl FnOnce() -> Option<AnchorShields>,
+    ) -> Option<Rc<AnchorShields>> {
+        if let Some(shields) = &self.shared.store.memos.borrow().wikidot_anchor_shields {
+            return shields.clone();
+        }
+        let shields = build().map(Rc::new);
+        self.shared.store.memos.borrow_mut().wikidot_anchor_shields =
+            Some(shields.clone());
+        shields
+    }
+
+    pub(crate) fn wikidot_list_marker_lines(&self) -> Rc<Vec<ListMarkerLine>> {
+        Rc::clone(
+            self.shared
+                .store
+                .memos
+                .borrow_mut()
+                .wikidot_list_marker_lines
+                .get_or_insert_with(|| {
+                    Rc::new(list_marker_lines(self.full_text().inner()))
+                }),
+        )
+    }
+
+    pub(crate) fn wikidot_last_footnote_open(&self) -> Option<usize> {
+        let lowered = self.full_text_lowered();
+        *self
+            .shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_last_footnote_open
+            .get_or_insert_with(|| lowered.rfind("[[footnote"))
     }
 
     pub(crate) fn full_text_lowered(&self) -> std::rc::Rc<str> {

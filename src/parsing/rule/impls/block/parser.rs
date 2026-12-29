@@ -32,7 +32,7 @@ use crate::parsing::condition::ParseCondition;
 use crate::parsing::consume::consume;
 use crate::parsing::parser::{
     QuoteBodyLineStatus, QuoteEscapedUnit, QuoteScanOutcome, UnquotedCloseAftermath,
-    UnquotedListKind, WikidotLiClose, WikidotLiHead,
+    UnquotedListKind, WikidotAttributeTables, WikidotLiClose, WikidotLiHead,
 };
 use crate::parsing::rule::impls::wikidot_code_token_at;
 use crate::parsing::{
@@ -949,18 +949,9 @@ pub(crate) fn wikidot_stripslashes(value: Cow<'_, str>) -> Cow<'_, str> {
     Cow::Owned(output)
 }
 
-/// Per-document tables attribute-value encoding needs: the numbered
-/// raw escapes and the active code ranges. Both are full-source scans,
-/// so the parser computes them once and serves them through this
-/// provider; it answers `None` for any other source text.
-type WikidotAttributeTables = (
-    std::rc::Rc<Vec<crate::wikidot_raw_escape::NumberedEscape>>,
-    std::rc::Rc<Vec<std::ops::Range<usize>>>,
-);
-
 type WikidotHeadArgumentsFn = for<'t> fn(
     &CommentElidedText<'t>,
-    &dyn Fn(&str) -> Option<WikidotAttributeTables>,
+    &dyn Fn() -> Option<WikidotAttributeTables>,
 ) -> Arguments<'t>;
 
 /// How a Wikidot block head ends, derived from live Wikidot.
@@ -1496,12 +1487,12 @@ fn wikidot_attribute_value_raw_elides(value: &str) -> bool {
 
 pub(crate) fn parse_wikidot_attributes(value: &str) -> Arguments<'_> {
     let field = CommentElidedText::new(value, 0..value.len(), Vec::new());
-    parse_wikidot_attribute_field(&field, &|_| None)
+    parse_wikidot_attribute_field(&field, &|| None)
 }
 
 fn parse_wikidot_date_attribute_field<'t>(
     field: &CommentElidedText<'t>,
-    numbered: &dyn Fn(&str) -> Option<WikidotAttributeTables>,
+    numbered: &dyn Fn() -> Option<WikidotAttributeTables>,
 ) -> Arguments<'t> {
     let source = field.source();
     let trimmed_len = source
@@ -1534,7 +1525,7 @@ fn parse_wikidot_date_attribute_field<'t>(
 
 fn parse_wikidot_attribute_field<'t>(
     field: &CommentElidedText<'t>,
-    numbered: &dyn Fn(&str) -> Option<WikidotAttributeTables>,
+    numbered: &dyn Fn() -> Option<WikidotAttributeTables>,
 ) -> Arguments<'t> {
     let source = field.source();
     let span = field.span();
@@ -1678,10 +1669,10 @@ fn wikidot_head_formfeed_garble_ranges(head: &str) -> Vec<std::ops::Range<usize>
 fn wikidot_encoded_attribute_value(
     field: &CommentElidedText<'_>,
     range: std::ops::Range<usize>,
-    numbered: &dyn Fn(&str) -> Option<WikidotAttributeTables>,
+    numbered: &dyn Fn() -> Option<WikidotAttributeTables>,
 ) -> Option<String> {
     let full = field.full_source();
-    let provided = numbered(full);
+    let provided = numbered();
     let computed;
     let numbered: &[crate::wikidot_raw_escape::NumberedEscape] = match &provided {
         Some(tables) => tables.0.as_slice(),
@@ -1732,10 +1723,10 @@ struct WikidotHrefAtrunEvent<'t> {
 fn wikidot_encoded_href_atrun_value(
     field: &CommentElidedText<'_>,
     range: std::ops::Range<usize>,
-    numbered: &dyn Fn(&str) -> Option<WikidotAttributeTables>,
+    numbered: &dyn Fn() -> Option<WikidotAttributeTables>,
 ) -> Option<String> {
     let full = field.full_source();
-    let provided = numbered(full);
+    let provided = numbered();
     let computed;
     let computed_ranges;
     let numbered: &[crate::wikidot_raw_escape::NumberedEscape] = match &provided {
@@ -1895,7 +1886,7 @@ fn push_wikidot_attribute_plain(
 
 fn parse_wikidot_module_argument_field<'t>(
     field: &CommentElidedText<'t>,
-    _numbered: &dyn Fn(&str) -> Option<WikidotAttributeTables>,
+    _numbered: &dyn Fn() -> Option<WikidotAttributeTables>,
 ) -> Arguments<'t> {
     let source = field.source();
     let span = field.span();
@@ -12330,12 +12321,6 @@ where
         parse_arguments: WikidotHeadArgumentsFn,
         same_line: bool,
     ) -> Result<(Arguments<'t>, BlockBodyStart), ParseError> {
-        // Attribute-value encoding needs the document's numbered raw
-        // escapes; serve them from the per-parse cache (computed lazily
-        // on first use) instead of rescanning the whole source per
-        // attribute. The provider only answers for this parser's own
-        // full text, by identity.
-        let full_text = self.full_text().inner();
         if !self.settings().layout.legacy() {
             return self.get_head_map_with_body_start(block_rule, in_head);
         }
@@ -12383,11 +12368,7 @@ where
                     return Err(self.make_err(ParseErrorKind::BlockMalformedArguments));
                 }
                 (
-                    parse_arguments(&head, &|source: &str| {
-                        (source.as_ptr() == full_text.as_ptr()
-                            && source.len() == full_text.len())
-                        .then(|| self.wikidot_attribute_tables())
-                    }),
+                    parse_arguments(&head, &|| Some(self.wikidot_attribute_tables())),
                     true,
                 )
             } else {
@@ -12771,11 +12752,8 @@ where
                         self.step()?;
                     }
                 }
-                let mut arguments = parse_arguments(&head, &|source: &str| {
-                    (source.as_ptr() == full_text.as_ptr()
-                        && source.len() == full_text.len())
-                    .then(|| self.wikidot_attribute_tables())
-                });
+                let mut arguments =
+                    parse_arguments(&head, &|| Some(self.wikidot_attribute_tables()));
                 wikidot_purify_head_footnote_attributes(
                     &head,
                     &footnote_elisions,
@@ -13706,7 +13684,7 @@ mod tests {
         let comment_ranges: Vec<_> =
             std::iter::once(comment_start..comment_end).collect();
         let field = CommentElidedText::new(source, 0..source.len(), comment_ranges);
-        let mut arguments = parse_wikidot_attribute_field(&field, &|_| None);
+        let mut arguments = parse_wikidot_attribute_field(&field, &|| None);
 
         assert_eq!(arguments.get("class").as_deref(), Some("日本語"));
         assert!(
@@ -13720,7 +13698,7 @@ mod tests {
         let source = "xx  class =\"value\"";
         let field = CommentElidedText::new(source, 0..source.len(), Vec::new())
             .with_segments(std::iter::once(0..2).collect());
-        let mut arguments = parse_wikidot_attribute_field(&field, &|_| None);
+        let mut arguments = parse_wikidot_attribute_field(&field, &|| None);
 
         assert_eq!(arguments.get("class").as_deref(), Some("value"));
         assert!(
@@ -15819,12 +15797,12 @@ mod targeted_parser_helpers_tests {
             std::slice::from_ref(&(4..12)).to_vec(),
         )
         .with_segments(vec![0..1, 5..7]);
-        let arguments = parse_wikidot_date_attribute_field(&field, &|_| None);
+        let arguments = parse_wikidot_date_attribute_field(&field, &|| None);
         assert!(!arguments.is_empty());
         let source = "a=\"1\"";
         let field = CommentElidedText::new(source, 0..source.len(), Vec::new());
         assert_eq!(
-            parse_wikidot_date_attribute_field(&field, &|_| None)
+            parse_wikidot_date_attribute_field(&field, &|| None)
                 .get("a")
                 .as_deref(),
             Some("1")

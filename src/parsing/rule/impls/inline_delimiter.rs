@@ -469,7 +469,7 @@ pub(super) fn retain_control_only_format(
     {
         container
             .attributes_mut()
-            .insert("data-ftml-retain-control-format", Cow::Borrowed(""));
+            .insert("data-ftml-control-only-format", Cow::Borrowed(""));
     }
 }
 
@@ -1617,7 +1617,7 @@ mod targeted_tests {
                 if container
                     .attributes()
                     .get()
-                    .contains_key("data-ftml-retain-control-format")
+                    .contains_key("data-ftml-control-only-format")
         ));
 
         let page_info = PageInfo::dummy();

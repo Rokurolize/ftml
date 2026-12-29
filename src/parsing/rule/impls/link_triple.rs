@@ -483,6 +483,10 @@ fn build_separate<'r, 't>(
     } else {
         label
     };
+    // A label made only of discarded controls (and whitespace) still counts
+    // as an authored label in the reference: it renders as empty link text
+    // instead of falling back to the page title (MQ2-1764).
+    let label_has_discarded_control = legacy && label.chars().any(is_discarded_control);
     let label = if legacy {
         trim_wikidot_ascii_cow(discard_wikidot_controls(label))
     } else {
@@ -503,7 +507,9 @@ fn build_separate<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     };
 
-    let label = if label.is_empty() && legacy {
+    let label = if label.is_empty() && legacy && label_has_discarded_control {
+        LinkLabel::Text(Cow::Borrowed(""))
+    } else if label.is_empty() && legacy {
         let page = strip_fragment(url.as_ref());
         let transliterated = transliterate_triple_target(page);
         let normalized = normalize_triple_slug(&transliterated);

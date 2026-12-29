@@ -3177,6 +3177,21 @@ fn emit_explicit_list_result<'r, 't>(
         }
         return ok!(false; output, errors);
     }
+    if fused_close && !nested && !flag_score {
+        let source = parser.full_text().inner();
+        let line_start = source[..opener_start].rfind('\n').map_or(0, |i| i + 1);
+        let line_prefix = source[line_start..opener_start].trim_start();
+        let in_native_item_line = (line_prefix.starts_with('*')
+            || line_prefix.starts_with('#'))
+            && line_prefix[1..].starts_with([' ', '\t']);
+        let same_line_residual = !matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+        );
+        if !in_native_item_line && same_line_residual {
+            return ok!(false; vec![element, Element::LineBreak, text!("]")], errors);
+        }
+    }
     if fused_close {
         return ok!(false; vec![element, text!("]")], errors);
     }

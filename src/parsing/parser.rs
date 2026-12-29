@@ -342,6 +342,11 @@ fn unpack_two_end_slot(packed: u8, first: bool) -> Option<u8> {
 type PartialRejectionKey = (&'static str, &'static str, usize, u8);
 pub(crate) type WikidotTableRegionScanKey = (usize, usize, bool, Option<usize>);
 type WikidotCellRowScanKey = (usize, usize);
+pub(crate) type WikidotAttributeTables = (
+    Rc<Vec<crate::wikidot_raw_escape::NumberedEscape>>,
+    Rc<Vec<Range<usize>>>,
+);
+pub(crate) type WikidotListAccounting = (Rc<Vec<usize>>, Rc<Vec<usize>>);
 
 #[derive(Debug)]
 pub(crate) struct WikidotTableScanIndex {
@@ -597,14 +602,11 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_email_pair_token_totals: Option<(usize, usize)>,
     wikidot_collapsible_outer_div_memo: BTreeMap<(usize, usize), (bool, bool)>,
     wikidot_div_enclosure_checkpoints: BTreeMap<usize, (usize, (usize, usize))>,
-    wikidot_attribute_tables: Option<(
-        std::rc::Rc<Vec<crate::wikidot_raw_escape::NumberedEscape>>,
-        std::rc::Rc<Vec<std::ops::Range<usize>>>,
-    )>,
+    wikidot_attribute_tables: Option<WikidotAttributeTables>,
     wikidot_anchor_depth_table: Option<Rc<Vec<(usize, usize)>>>,
     wikidot_list_pairing_needed: Option<bool>,
     wikidot_anchor_closer_counts: RefCell<FastUsizeMap<usize>>,
-    wikidot_list_accounting: Option<(std::rc::Rc<Vec<usize>>, std::rc::Rc<Vec<usize>>)>,
+    wikidot_list_accounting: Option<WikidotListAccounting>,
     wikidot_last_alignment_closers: Option<[Option<usize>; 4]>,
     wikidot_last_footnote_open: Option<Option<usize>>,
     wikidot_list_marker_lines: Option<Rc<Vec<ListMarkerLine>>>,
@@ -4807,9 +4809,7 @@ impl<'r, 't> Parser<'r, 't> {
     /// the closer scan records both `[[/ul]]` and `[[/ol]]` occurrences;
     /// neither pattern can overlap itself, so prefix and suffix counts
     /// are exact subcounts of these tables.
-    pub(crate) fn wikidot_list_accounting(
-        &self,
-    ) -> (std::rc::Rc<Vec<usize>>, std::rc::Rc<Vec<usize>>) {
+    pub(crate) fn wikidot_list_accounting(&self) -> WikidotListAccounting {
         if let Some(tables) = &self.shared.store.memos.borrow().wikidot_list_accounting {
             return tables.clone();
         }
@@ -5568,12 +5568,7 @@ impl<'r, 't> Parser<'r, 't> {
     /// encoding used to rescan the whole source for these on every
     /// attribute, which is quadratic on pages with many
     /// attribute-bearing block heads.
-    pub(crate) fn wikidot_attribute_tables(
-        &self,
-    ) -> (
-        std::rc::Rc<Vec<crate::wikidot_raw_escape::NumberedEscape>>,
-        std::rc::Rc<Vec<std::ops::Range<usize>>>,
-    ) {
+    pub(crate) fn wikidot_attribute_tables(&self) -> WikidotAttributeTables {
         if let Some(tables) = self
             .shared
             .store

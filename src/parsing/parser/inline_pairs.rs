@@ -681,13 +681,13 @@ fn clean_list_barriers(tokens: &[ExtractedToken<'_>]) -> Vec<bool> {
                 }
             }
             Token::LeftBlockEnd => {
-                if list_name_at(tokens, index) {
-                    if let Some(head) = stack.pop() {
-                        let span_clean =
-                            unclean_prefix[index] - unclean_prefix[head + 1] == 0;
-                        clean[head] = span_clean;
-                        clean[index] = span_clean;
-                    }
+                if list_name_at(tokens, index)
+                    && let Some(head) = stack.pop()
+                {
+                    let span_clean =
+                        unclean_prefix[index] - unclean_prefix[head + 1] == 0;
+                    clean[head] = span_clean;
+                    clean[index] = span_clean;
                 }
             }
             _ => {}

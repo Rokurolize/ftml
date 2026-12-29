@@ -301,7 +301,7 @@ where
         && label.is_empty()
         && separator_len >= 2
         && close_len == 2;
-    if triple_open && (!is_scheme || close_len != 1) && !hash_triple_fallback {
+    if triple_open && (!is_scheme || close_len > 2) && !hash_triple_fallback {
         return None;
     }
     if label.is_empty() && !empty_double_fallback {

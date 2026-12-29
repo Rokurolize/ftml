@@ -71,6 +71,29 @@ fn render_wikidot_missing_pages(source: &str) -> String {
         .body
 }
 
+#[test]
+fn malformed_triple_scheme_link_with_double_closer_recovers_as_single_link() {
+    let (html, _, errors) = render_wikidot(
+        "[[[https://scp-wiki.wikidot.com/dr-arvind-desais-personnel-file | A Random Day's Author Page&#93;]]",
+    );
+    assert!(errors.is_empty(), "unexpected parse errors: {errors:?}");
+    assert_eq!(
+        html,
+        "<p>[[<a href=\"https://scp-wiki.wikidot.com/dr-arvind-desais-personnel-file\">| A Random Day's Author Page&amp;#93;</a>]</p>",
+    );
+}
+
+#[test]
+fn bold_malformed_bracket_url_keeps_the_outer_pair() {
+    let (html, _, _) = render_wikidot(
+        "**[[ [http://www.scp-wiki.net/foundations/offset/3|PREVIOUS]]]**",
+    );
+    assert_eq!(
+        html,
+        "<p><strong>[[ [<a href=\"http://www.scp-wiki.net/foundations/offset/3|PREVIOUS\">http://www.scp-wiki.net/foundations/offset/3|PREVIOUS</a>]]]</strong></p>",
+    );
+}
+
 fn decode_html(value: &str) -> String {
     value
         .replace("&#39;", "'")

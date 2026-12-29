@@ -74,6 +74,17 @@ fn wikidot_embedvideo_case_and_lines_are_accepted() {
 }
 
 #[test]
+fn wikidot_embedvideo_drops_discarded_controls_from_src() {
+    assert_eq!(
+        render(
+            "[[embedvideo]]\n<iframe src=\"https:\u{000c}\u{000c}//www.youtube.com/embed/BkO3d-d3ZSQ\"></iframe>\n[[/embedvideo]]",
+            Layout::Wikidot,
+        ),
+        "<p><iframe src=\"https://www.youtube.com/embed/BkO3d-d3ZSQ\"></iframe></p>",
+    );
+}
+
+#[test]
 fn wikidot_embedvideo_rejects_head_arguments_and_unclosed_blocks() {
     assert_eq!(
         render(

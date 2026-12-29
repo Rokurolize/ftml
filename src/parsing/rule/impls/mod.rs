@@ -53,7 +53,7 @@ mod horizontal_rule;
 pub(crate) mod inline_delimiter;
 mod italics;
 mod line_break;
-mod line_owner;
+pub(in crate::parsing) mod line_owner;
 mod link_anchor;
 mod link_single;
 mod link_triple;

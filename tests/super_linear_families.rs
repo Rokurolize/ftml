@@ -1066,3 +1066,25 @@ fn repeated_attribute_anchors_stay_bounded() {
     );
     assert_eq!(html.matches("<a href=\"x\">y</a>").count(), count);
 }
+
+#[test]
+fn repeated_closed_lists_stay_bounded() {
+    for unit in [
+        "[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n",
+        "[[ul]][[li]]x[[/li]][[/ul]]\n",
+        "[[ol]]\n[[li]]x[[/li]]\n[[li]]y[[/li]]\n[[/ol]]\nz\n\n",
+    ] {
+        let count = 1024;
+        let (html, work) = render_counted(&unit.repeat(count));
+        assert!(
+            ftml::work_within_linear_bound(32, 4096),
+            "{unit:?} x {count} used {work} work units",
+        );
+        let list = if unit.starts_with("[[ol") {
+            "<ol>"
+        } else {
+            "<ul>"
+        };
+        assert_eq!(html.matches(list).count(), count, "{unit:?}");
+    }
+}

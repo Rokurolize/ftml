@@ -39,8 +39,9 @@ pub(super) fn wikidot_classify_unscored_anchor_native_list_scored_split(
     opener_start: usize,
     body_start: usize,
 ) -> Option<WikidotAnchorOpenersAndClosers> {
-    if wikidot_prefix_has_unclosed_span_or_size(&source[..opener_start])
+    if !source[body_start..].starts_with('\n')
         || !wikidot_anchor_at_block_start(&source[..opener_start])
+        || wikidot_prefix_has_unclosed_span_or_size(&source[..opener_start])
     {
         return None;
     }

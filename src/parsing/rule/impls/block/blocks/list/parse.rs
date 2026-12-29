@@ -1940,11 +1940,7 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
         && !parser.in_wikidot_advanced_table_cell_body()
         && !parser.in_wikidot_simple_table_cell()
         && !wikidot_in_alignment_body(parser)
-        && !wikidot_crossed_alignment_context(
-            parser.full_text().inner(),
-            ctx.opener_start,
-            list_end,
-        )
+        && !wikidot_crossed_alignment_context(parser, ctx.opener_start, list_end)
         && !{
             let full = parser.full_text().inner();
             let prefix = full.get(..ctx.opener_start).unwrap_or("");
@@ -3915,7 +3911,7 @@ pub(super) fn wikidot_list_wrap_gates(
     use crate::parsing::rule::impls::line_owner::{
         WikidotListFollower, wikidot_list_follower_kind,
     };
-    let follower = wikidot_list_follower_kind(parser.full_text().inner(), from_byte);
+    let follower = wikidot_list_follower_kind(parser, from_byte);
     let follower_wraps = follower.is_some_and(WikidotListFollower::wraps);
     let follower_vetoes_frame =
         follower.is_some_and(WikidotListFollower::suppresses_frame);
@@ -5949,11 +5945,12 @@ pub(super) fn parse_list_item<'r, 't>(
             parser.in_footnote(),
         );
         let in_scored_list = wikidot_current_explicit_list_is_scored(parser);
+        let trailing_blank_after_close =
+            wikidot_li_has_trailing_blank_line_content(remainder, in_scored_list);
         let flat_pair_open = parser.wikidot_flat_pair_open_at(body_start);
         let doc_final_follower =
             crate::parsing::rule::impls::line_owner::wikidot_list_follower_kind(
-                parser.full_text().inner(),
-                body_start,
+                parser, body_start,
             )
             .is_some_and(|follower| {
                 matches!(
@@ -5996,7 +5993,7 @@ pub(super) fn parse_list_item<'r, 't>(
                 shadowed_div_region,
                 suppress_trail: parser.in_footnote()
                     || crate::parsing::rule::impls::line_owner::wikidot_list_contains_footnote_open(
-                        parser.full_text().inner(),
+                        parser,
                         body_start,
                     ),
                 quoted_li_close_hoisted: parser
@@ -6024,10 +6021,7 @@ pub(super) fn parse_list_item<'r, 't>(
                     || parser.in_wikidot_scored_span_body()
                     || parser.in_wikidot_size_body()
                     || (!wikidot_current_explicit_list_is_upper(parser)
-                        && wikidot_li_has_trailing_blank_line_content(
-                            remainder,
-                            in_scored_list,
-                        ))
+                        && trailing_blank_after_close)
                     || (in_scored_list
                         && !parser.in_wikidot_span_body()
                         && (wikidot_scored_li_has_trailing_space_blank_after_list_close(
@@ -6046,15 +6040,14 @@ pub(super) fn parse_list_item<'r, 't>(
                 in_upper_list: wikidot_current_explicit_list_is_upper(parser),
                 in_alignment: wikidot_in_alignment_body(parser)
                     || wikidot_crossed_alignment_context(
-                        parser.full_text().inner(),
+                        parser,
                         opener_start,
                         source_end,
                     ),
                 followed_by_plain_item: wikidot_remainder_followed_by_plain_item(
                     remainder,
                 ),
-                trailing_blank_after_close:
-                    wikidot_li_has_trailing_blank_line_content(remainder, in_scored_list),
+                trailing_blank_after_close,
                 wrap_last_strict: parser.body_end_boundary_accepts("div")
                     || parser.wikidot_flat_pair_open_at(body_start)
                     || parser.body_end_boundary_accepts("note")
@@ -6064,10 +6057,7 @@ pub(super) fn parse_list_item<'r, 't>(
                     || parser.in_wikidot_scored_span_body()
                     || parser.in_wikidot_size_body()
                     || (!wikidot_current_explicit_list_is_upper(parser)
-                        && wikidot_li_has_trailing_blank_line_content(
-                            remainder,
-                            in_scored_list,
-                        )),
+                        && trailing_blank_after_close),
                 preserve_trailing_space_before_loose_line: !terminated_at_cross_close
                     && !fused_close
                     && parser.native_blockquote_depth().is_none()
@@ -7089,11 +7079,33 @@ pub(super) fn wikidot_li_last_run_is_doc_final(
     remainder: &str,
     in_scored_list: bool,
 ) -> bool {
-    let mut stream = remainder.to_string();
-    if let Some(cut) = wikidot_li_doc_final_block_follower_cut(&stream, in_scored_list) {
-        stream.truncate(cut);
+    let mut window = DOC_FINAL_WINDOW;
+    loop {
+        let end = remainder.floor_char_boundary(window);
+        let whole = end == remainder.len();
+        crate::work::record_work(end / 64 + 1);
+        if !doc_final_verdict(&remainder[..end], in_scored_list, whole) {
+            return false;
+        }
+        if whole {
+            return true;
+        }
+        window = window.saturating_mul(4);
     }
-    stream.make_ascii_lowercase();
+}
+
+const DOC_FINAL_WINDOW: usize = 1024;
+
+/// Whether no content follows the first chunk separator in `prefix`. When
+/// `whole` is false the source continues past `prefix`: `false` still holds
+/// for the full source, and `true` only means that no content was seen yet.
+fn doc_final_verdict(prefix: &str, in_scored_list: bool, whole: bool) -> bool {
+    let cut = wikidot_li_doc_final_block_follower_cut(prefix, in_scored_list);
+    let whole = whole || cut.is_some();
+    let mut stream = prefix[..cut.unwrap_or(prefix.len())].to_ascii_lowercase();
+    if !whole {
+        stream.truncate(stream.rfind('\n').map_or(0, |newline| newline + 1));
+    }
     for (open_pat, close_pat) in [
         ("[[div", "[[/div]]"),
         ("[[note", "[[/note]]"),
@@ -7101,122 +7113,130 @@ pub(super) fn wikidot_li_last_run_is_doc_final(
         ("[[math", "[[/math]]"),
         ("[[collapsible", "[[/collapsible]]"),
     ] {
-        while let Some(open_rel) = stream.find(open_pat) {
-            let after_name = open_rel + open_pat.len();
-            if !matches!(
-                stream.as_bytes().get(after_name),
-                Some(b']') | Some(b' ') | Some(b'\t')
-            ) {
-                break;
+        remove_tagged_regions(&mut stream, open_pat, whole, |rest| {
+            if !matches!(rest.as_bytes().first(), Some(b']' | b' ' | b'\t')) {
+                return RegionEnd::Literal;
             }
-            let Some(close_rel) = stream[after_name..].find(close_pat) else {
-                break;
-            };
-            let end = after_name + close_rel + close_pat.len();
-            stream.replace_range(open_rel..end, "");
-        }
+            rest.find(close_pat).map_or(RegionEnd::Unclosed, |close| {
+                RegionEnd::At(close + close_pat.len())
+            })
+        });
     }
-    while let Some(open_rel) = stream.find("[[li") {
-        let after_name = open_rel + 4;
-        if !matches!(
-            stream.as_bytes().get(after_name),
-            Some(b']') | Some(b' ') | Some(b'\t')
-        ) {
-            break;
+    remove_tagged_regions(&mut stream, "[[li", whole, |rest| {
+        if !matches!(rest.as_bytes().first(), Some(b']' | b' ' | b'\t')) {
+            return RegionEnd::Literal;
         }
-        let Some(tag_end_rel) = stream[after_name..].find("]]") else {
-            break;
+        let Some(tag_end) = rest.find("]]") else {
+            return RegionEnd::Unclosed;
         };
-        let mut end = after_name + tag_end_rel + 2;
-        let mut rest = &stream[end..];
-        loop {
-            if let Some(stripped) = rest.strip_prefix('\n') {
-                rest = stripped;
-                continue;
-            }
-            let trimmed = rest.trim_start_matches([' ', '\t']);
-            if rest.len() > trimmed.len()
-                && let Some(after_blank) = trimmed.strip_prefix('\n')
-            {
-                rest = after_blank;
-                continue;
-            }
-            break;
+        let after_tag = &rest[tag_end + 2..];
+        let content = after_tag.find(|c| !matches!(c, ' ' | '\t' | '\n'));
+        if content.is_none() && !whole {
+            return RegionEnd::Unclosed;
         }
-        end = stream.len() - rest.len();
-        stream.replace_range(open_rel..end, "");
-    }
-    while let Some(close_rel) = stream.find("[[/li") {
-        let Some(tag_end_rel) = stream[close_rel..].find("]]") else {
-            break;
-        };
-        let mut end = close_rel + tag_end_rel + 2;
-        if stream.as_bytes().get(end) == Some(&b'\n') {
-            end += 1;
-        }
-        stream.replace_range(close_rel..end, "");
-    }
-    let mut separators = Vec::new();
-    for pat in ["[[/ul]]", "[[/ol]]"] {
-        let mut from = 0;
-        while let Some(rel) = stream[from..].find(pat) {
-            separators.push(from + rel);
-            from += rel + pat.len();
-        }
-    }
-    let mut pos = 0;
-    while pos < stream.len() {
-        if stream.as_bytes()[pos] == b'\n' {
-            let mut probe = pos + 1;
-            while probe < stream.len() && matches!(stream.as_bytes()[probe], b' ' | b'\t')
-            {
-                probe += 1;
-            }
-            if probe < stream.len() && stream.as_bytes()[probe] == b'\n' {
-                separators.push(probe);
-            }
-        }
-        pos += 1;
-    }
-    separators.sort_unstable();
-    separators.dedup();
-    let Some(&first) = separators.first() else {
+        let blank = &after_tag[..content.unwrap_or(after_tag.len())];
+        RegionEnd::At(tag_end + 2 + blank.rfind('\n').map_or(0, |newline| newline + 1))
+    });
+    remove_tagged_regions(&mut stream, "[[/li", whole, |rest| {
+        rest.find("]]").map_or(RegionEnd::Unclosed, |tag_end| {
+            let end = tag_end + 2;
+            RegionEnd::At(end + usize::from(rest.as_bytes().get(end) == Some(&b'\n')))
+        })
+    });
+    let mut separators = doc_final_separators(&stream);
+    let Some(first) = separators.next() else {
         return true;
     };
-    let rest = &stream[first..];
-    let sep_end = if rest.starts_with("[[/ul]]") || rest.starts_with("[[/ol]]") {
-        7
-    } else {
-        1
-    };
-    let mut chunk_start = first + sep_end.min(rest.len());
-    while chunk_start < stream.len() {
-        let next_sep = separators
-            .iter()
-            .copied()
-            .find(|&sep| sep > first && sep >= chunk_start);
-        let chunk_end = next_sep.unwrap_or(stream.len());
-        let chunk = &stream[chunk_start..chunk_end];
-        let mut content = chunk.to_string();
-        while let Some(tag_rel) = content.find("[[") {
-            let Some(tag_end_rel) = content[tag_rel..].find("]]") else {
-                break;
-            };
-            content.replace_range(tag_rel..tag_rel + tag_end_rel + 2, "");
-        }
-        if content.chars().any(|c| !c.is_whitespace()) {
+    let mut chunk_start = first.end;
+    loop {
+        let next = separators.find(|separator| separator.start >= chunk_start);
+        let chunk_end = match &next {
+            Some(separator) => separator.start,
+            None if whole => stream.len(),
+            None => return true,
+        };
+        if has_text_outside_tags(&stream[chunk_start..chunk_end]) {
             return false;
         }
-        let Some(sep) = next_sep else { break };
-        let sep_rest = &stream[sep..];
-        let step = if sep_rest.starts_with("[[/ul]]") || sep_rest.starts_with("[[/ol]]") {
-            7
-        } else {
-            1
+        let Some(separator) = next else {
+            return true;
         };
-        chunk_start = sep + step;
+        chunk_start = separator.end;
     }
-    true
+}
+
+enum RegionEnd {
+    At(usize),
+    Literal,
+    Unclosed,
+}
+
+/// Removes every region that starts at `open_pat`, rescanning the seam each
+/// removal leaves. Scanning stops at the first opener that is not a tag. An
+/// unclosed region ends the scan too, and also ends a `stream` that is only a
+/// prefix, since its closer may come later.
+fn remove_tagged_regions(
+    stream: &mut String,
+    open_pat: &str,
+    whole: bool,
+    region_end: impl Fn(&str) -> RegionEnd,
+) {
+    let mut kept = String::with_capacity(stream.len());
+    let mut rest = std::mem::take(stream);
+    let mut cursor = 0;
+    while let Some(open_rel) = rest[cursor..].find(open_pat) {
+        let open = cursor + open_rel;
+        let after_name = open + open_pat.len();
+        match region_end(&rest[after_name..]) {
+            RegionEnd::Literal => break,
+            RegionEnd::Unclosed => {
+                if !whole {
+                    rest.truncate(open);
+                }
+                break;
+            }
+            RegionEnd::At(end) => {
+                kept.push_str(&rest[cursor..open]);
+                let seam = (1..open_pat.len())
+                    .rfind(|&length| kept.ends_with(&open_pat[..length]))
+                    .unwrap_or(0);
+                kept.truncate(kept.len() - seam);
+                let end = after_name + end;
+                cursor = rest.floor_char_boundary(end - seam);
+                rest.replace_range(cursor..end, &open_pat[..seam]);
+            }
+        }
+    }
+    kept.push_str(&rest[cursor..]);
+    *stream = kept;
+}
+
+fn doc_final_separators(stream: &str) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let bytes = stream.as_bytes();
+    (0..bytes.len()).filter_map(move |start| match bytes[start] {
+        b'[' if stream[start..].starts_with("[[/ul]]")
+            || stream[start..].starts_with("[[/ol]]") =>
+        {
+            Some(start..start + 7)
+        }
+        b'\n'
+            if stream[..start]
+                .trim_end_matches([' ', '\t'])
+                .ends_with('\n') =>
+        {
+            Some(start..start + 1)
+        }
+        _ => None,
+    })
+}
+
+fn has_text_outside_tags(chunk: &str) -> bool {
+    let mut content = chunk.to_owned();
+    remove_tagged_regions(&mut content, "[[", true, |rest| {
+        rest.find("]]")
+            .map_or(RegionEnd::Unclosed, |tag_end| RegionEnd::At(tag_end + 2))
+    });
+    content.chars().any(|c| !c.is_whitespace())
 }
 
 pub(super) struct LiSegmentFlags {
@@ -7251,12 +7271,11 @@ pub(super) fn wikidot_list_has_preceding_content(
     let Some(before) = source.get(..li_opener_start) else {
         return false;
     };
-    let lower = before.to_ascii_lowercase();
-    let list_pos = lower
-        .rfind("[[ul")
-        .into_iter()
-        .chain(lower.rfind("[[ol"))
-        .max();
+    let list_pos = before.rmatch_indices("[[").map(|(at, _)| at).find(|at| {
+        before.get(at + 2..at + 4).is_some_and(|name| {
+            name.eq_ignore_ascii_case("ul") || name.eq_ignore_ascii_case("ol")
+        })
+    });
     let Some(list_pos) = list_pos else {
         return false;
     };
@@ -7358,12 +7377,17 @@ pub(super) fn wikidot_in_alignment_body(parser: &Parser<'_, '_>) -> bool {
 }
 
 pub(super) fn wikidot_crossed_alignment_context(
-    full: &str,
+    parser: &Parser<'_, '_>,
     before_cut: usize,
     after_cut: usize,
 ) -> bool {
-    let prefix = full.get(..before_cut).unwrap_or("");
-    let suffix = full.get(after_cut..).unwrap_or("").to_ascii_lowercase();
+    let closes_after = parser
+        .wikidot_last_alignment_closers()
+        .map(|last| last.is_some_and(|at| at >= after_cut));
+    if closes_after == [false; 4] {
+        return false;
+    }
+    let prefix = parser.full_text().inner().get(..before_cut).unwrap_or("");
     let mut open_lt = false;
     let mut open_gt = false;
     let mut open_eq = false;
@@ -7388,10 +7412,10 @@ pub(super) fn wikidot_crossed_alignment_context(
             open_justify = false;
         }
     }
-    (open_lt && suffix.contains("[[/<]]"))
-        || (open_gt && suffix.contains("[[/>]]"))
-        || (open_eq && suffix.contains("[[/=]]"))
-        || (open_justify && suffix.contains("[[/==]]"))
+    [open_lt, open_gt, open_eq, open_justify]
+        .into_iter()
+        .zip(closes_after)
+        .any(|(open, closes)| open && closes)
 }
 
 fn wikidot_remainder_followed_by_plain_item(remainder: &str) -> bool {
@@ -7570,15 +7594,14 @@ pub(super) fn wikidot_close_follower_line_wraps(after_close: &str) -> bool {
 pub(super) fn wikidot_first_blank_line_content(s: &str) -> Option<(usize, usize)> {
     let bytes = s.as_bytes();
     let mut i = 0;
-    while i < bytes.len() {
-        let nl_len = if bytes[i] == b'\n' {
-            1
-        } else if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
-            2
+    while let Some(newline) = s[i..].find('\n') {
+        let end = i + newline + 1;
+        if newline > 0 && bytes[end - 2] == b'\r' {
+            i = end - 2;
         } else {
-            i += 1;
-            continue;
-        };
+            i = end - 1;
+        }
+        let nl_len = end - i;
         let mut j = i + nl_len;
         let mut blank = false;
         loop {
@@ -7699,8 +7722,8 @@ pub(super) fn wikidot_content_after_blank_wraps(
         if !in_scored_list && trimmed.starts_with("||") {
             return false;
         }
-        let lower = rest.to_ascii_lowercase();
-        let Some(open_rel) = wikidot_list_opener_offset(&lower[..line_end]) else {
+        let Some(open_rel) = wikidot_list_opener_offset(&line.to_ascii_lowercase())
+        else {
             return true;
         };
         match wikidot_skip_explicit_list(rest, open_rel) {
@@ -7734,16 +7757,16 @@ pub(super) fn wikidot_list_opener_offset(lower_line: &str) -> Option<usize> {
 }
 
 pub(super) fn wikidot_skip_explicit_list(s: &str, open_idx: usize) -> Option<usize> {
-    let lower = s.to_ascii_lowercase();
-    let close = ["[[/ul]]", "[[/ol]]"]
-        .iter()
-        .filter_map(|name| {
-            lower[open_idx + 4..]
-                .find(name)
-                .map(|rel| open_idx + 4 + rel)
+    let body_start = open_idx + 4;
+    s[body_start..]
+        .match_indices("[[/")
+        .map(|(at, _)| body_start + at + 3)
+        .find(|&name| {
+            s.get(name..name + 4).is_some_and(|closer| {
+                closer.eq_ignore_ascii_case("ul]]") || closer.eq_ignore_ascii_case("ol]]")
+            })
         })
-        .min()?;
-    Some(close + 7)
+        .map(|name| name + 4)
 }
 
 /// One source line that opens a block-level construct at page level:
@@ -8762,6 +8785,8 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
             parser.in_footnote(),
         );
         let in_scored_list = wikidot_current_explicit_list_is_scored(parser);
+        let trailing_blank_after_close =
+            wikidot_li_has_trailing_blank_line_content(remainder, in_scored_list);
         let chunk_is_doc_final = !enclosing_block
             && wikidot_li_last_run_is_doc_final(remainder, in_scored_list);
         let last_run_is_doc_final = chunk_is_doc_final;
@@ -8785,7 +8810,7 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
                 shadowed_div_region,
                 suppress_trail: parser.in_footnote()
                     || crate::parsing::rule::impls::line_owner::wikidot_list_contains_footnote_open(
-                        parser.full_text().inner(),
+                        parser,
                         body_start,
                     ),
                 quoted_li_close_hoisted: parser
@@ -8822,15 +8847,14 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
                 in_upper_list: wikidot_current_explicit_list_is_upper(parser),
                 in_alignment: wikidot_in_alignment_body(parser)
                     || wikidot_crossed_alignment_context(
-                        parser.full_text().inner(),
+                        parser,
                         head_pos,
                         source_end,
                     ),
                 followed_by_plain_item: wikidot_remainder_followed_by_plain_item(
                     remainder,
                 ),
-                trailing_blank_after_close:
-                    wikidot_li_has_trailing_blank_line_content(remainder, in_scored_list),
+                trailing_blank_after_close,
                 wrap_last_strict: parser.body_end_boundary_accepts("div")
                     || parser.wikidot_flat_pair_open_at(body_start)
                     || parser.body_end_boundary_accepts("note")
@@ -8838,10 +8862,7 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
                     || parser.in_wikidot_advanced_table_cell_body()
                     || parser.in_wikidot_span_body()
                     || parser.in_wikidot_size_body()
-                    || wikidot_li_has_trailing_blank_line_content(
-                        remainder,
-                        in_scored_list,
-                    ),
+                    || trailing_blank_after_close,
                 preserve_trailing_space_before_loose_line: false,
                 has_preceding_content: wikidot_list_has_preceding_content(
                     parser.full_text().inner(),
@@ -9184,6 +9205,66 @@ mod crossed_pipe_follower_tests {
     use crate::parsing::parser_wrap::ParserWrap;
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::AcceptsPartial;
+
+    #[test]
+    fn doc_final_verdict_sees_content_after_the_first_separator() {
+        for (source, expected) in [
+            ("", true),
+            ("x", true),
+            ("[[/ul]]\n", true),
+            ("x\n\n", true),
+            ("[[/ul]]\nx", false),
+            ("x\n \ny", false),
+            ("[[/ul]]\n[[span]]\n", true),
+            ("[[/ul]]\n[[div]]\nx\n[[/div]]", true),
+            ("[[/ul]]\n[[div]]\nx", false),
+            ("[[/ul]]\n[[divx]]x[[/div]]", false),
+            ("[[/ul]]\n[[d[[div]]x[[/div]]iv]]y[[/div]]", true),
+            ("[[/ol]][[l[[li 日]]i]]", true),
+            ("[[li]]\n\n[[/li]]\nx[[/ul]]", true),
+            ("[[/ul]]\n> x", true),
+        ] {
+            assert_eq!(
+                doc_final_verdict(source, false, true),
+                expected,
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn doc_final_verdict_on_a_prefix_never_contradicts_the_whole() {
+        let fragments = [
+            "x", "\n", "日", "[[d", "iv]]", "[[div]]", "[[/div]]", "[[li]]", "[[/li]]",
+            "[[/ul]]", "[[l", "i]]", "\n> q\n",
+        ];
+        let mut sources = vec![String::new()];
+        for _ in 0..4 {
+            sources = sources
+                .iter()
+                .flat_map(|source| {
+                    fragments.map(|fragment| format!("{source}{fragment}"))
+                })
+                .collect();
+        }
+        for source in &sources {
+            let whole = doc_final_verdict(source, false, true);
+            for (end, _) in source.char_indices() {
+                assert!(
+                    !whole || doc_final_verdict(&source[..end], false, false),
+                    "{source:?} at {end}",
+                );
+            }
+        }
+        for tail in ["\n\ny", "[[/ul]]\n\n", "[[/div]]\n\ny", "\n[[/li]]\n"] {
+            let source = format!("[[div]]{}{tail}", "z\n".repeat(DOC_FINAL_WINDOW));
+            assert_eq!(
+                wikidot_li_last_run_is_doc_final(&source, false),
+                doc_final_verdict(&source, false, true),
+                "{tail:?}",
+            );
+        }
+    }
 
     const ROUND20: &str = "[[ul]][[li]]0[[/li]][[li]]text\n|| h ||[[/li]][[/ul]]\n|| a [[ul]] b ||\n* || c ||\n* d [[/ul]]\n";
 

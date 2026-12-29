@@ -276,6 +276,15 @@ pub(crate) const WIKIDOT_LIST_PIPE_ROW_SPAN_MARKER: &str = "data-ftml-list-pipe-
 /// are omitted by the HTML builder).
 pub(crate) const WIKIDOT_IMPLIED_LIST_MARKER: &str = "data-ftml-implied-list";
 pub(crate) const WIKIDOT_CROSSED_LIST: &str = "crossed";
+/// Marks the last item of an explicit list whose opener was not the exact
+/// lowercase `[[ul]]` / `[[ol]]`: Text_Wiki writes list tags only for the
+/// lowercase names, so the supplied list stays open inside a `[[div]]` and
+/// everything that follows it in the div body lands in that item. The mark
+/// lives on the item, not the list, so list-level plainness checks in the
+/// gather pipeline are unaffected. Consumed by the div settle pass in
+/// `implied_list.rs`; never rendered (all `data-ftml-*` keys are omitted
+/// by the HTML builder).
+pub(crate) const WIKIDOT_NEVER_CLOSE_LIST_MARKER: &str = "data-ftml-never-close-list";
 pub(crate) const WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER: &str =
     "data-ftml-list-tail-lead-space";
 /// Marks the first pre-list segment of an inline format pair that was

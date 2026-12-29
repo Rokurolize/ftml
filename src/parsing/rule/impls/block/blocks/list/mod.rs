@@ -164,5 +164,43 @@ fn parse_list_block<'r, 't>(
         parser.wikidot_li_cross_clear();
     }
     parser.set_wikidot_li_pairing_depth(depth);
+    let mut result = result;
+    if parser.settings().layout.legacy()
+        && !flag_score
+        && name != "ul"
+        && name != "ol"
+        && let Ok(success) = &mut result
+    {
+        stamp_wikidot_never_close_list(&mut success.item);
+    }
     result
+}
+
+/// Text_Wiki writes `<ul>` / `<ol>` tags only for the exact lowercase
+/// opener names; any other spelling leaves the list for libtidy to supply,
+/// which keeps it open inside an enclosing `[[div]]`. Record that dialect
+/// on the list's last item so the div settle pass can close the list where
+/// the div closes.
+fn stamp_wikidot_never_close_list(elements: &mut Elements<'_>) {
+    let slice: &mut [Element<'_>] = match elements {
+        Elements::Multiple(elements) => elements,
+        Elements::Single(element) => std::slice::from_mut(element),
+        Elements::None => &mut [],
+    };
+    for element in slice {
+        if let Element::List {
+            items,
+            wikidot_explicit_block: true,
+            ..
+        } = element
+            && let Some(crate::tree::ListItem::Elements { attributes, .. }) = items
+                .iter_mut()
+                .rfind(|item| matches!(item, crate::tree::ListItem::Elements { .. }))
+        {
+            attributes.insert(
+                crate::tree::WIKIDOT_NEVER_CLOSE_LIST_MARKER,
+                std::borrow::Cow::Borrowed(""),
+            );
+        }
+    }
 }

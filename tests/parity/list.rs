@@ -5468,3 +5468,25 @@ fn open_implied_list_keeps_following_blocks_inside_a_div() {
         ),
     ]);
 }
+
+#[test]
+fn never_close_list_inside_div_absorbs_the_rest_of_the_div() {
+    assert_wikidot_html(&[
+        (
+            "[[div]]\n[[OL]]\n[[li]]b[[/li]]\n[[/ol]][[div]]\nq\n[[/div]]\n[[/div]]",
+            "<div><ul>\n<li>b<div><p>q</p></div></li>\n</ul></div>",
+        ),
+        (
+            "[[div]]\n[[UL]]\n[[li]]b[[/li]]\n[[/ul]]\npara\n[[div]]\nq\n[[/div]]\n[[/div]]",
+            "<div><ul>\n<li>bpara<div><p>q</p></div></li>\n</ul></div>",
+        ),
+        (
+            "[[div]]\n[[UL]]\n[[li]]b[[/li]]\n[[/ul]][[div]]\nq\n[[/div]]\ntail\n[[/div]]",
+            "<div><ul>\n<li>b<div><p>q</p></div><br />\ntail</li>\n</ul></div>",
+        ),
+        (
+            "[[div]]\n[[ul]]\n[[li]]b[[/li]]\n[[/ul]][[div]]\nq\n[[/div]]\n[[/div]]",
+            "<div><ul>\n<li>b</li>\n</ul><div><p>q</p></div></div>",
+        ),
+    ]);
+}

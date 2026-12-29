@@ -8,6 +8,7 @@ use std::collections::HashMap;
 struct RecordedUser {
     id: i64,
     name: String,
+    avatar: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -20,6 +21,15 @@ impl UserInfoResolver for UserDirectory {
         }
         let slug = wikidot_user_slug(name);
         let user = self.0.get(&slug)?.as_ref()?;
+        // A recorded avatar is the hash Wikidot serves through avatar.php;
+        // without one the fallback placeholder data URI stands.
+        let user_avatar_data = match &user.avatar {
+            Some(hash) => Cow::Owned(format!(
+                "https://www.wikidot.com/avatar.php?userid={}&size=small&v={hash}",
+                user.id
+            )),
+            None => UserInfo::fallback().user_avatar_data,
+        };
         Some(UserInfo {
             user_id: user.id,
             user_name: Cow::Owned(user.name.clone()),
@@ -27,6 +37,7 @@ impl UserInfoResolver for UserDirectory {
                 "https://www.wikidot.com/user:info/{slug}"
             )),
             user_slug: Cow::Owned(slug),
+            user_avatar_data,
             ..UserInfo::fallback()
         })
     }

@@ -106,12 +106,20 @@ impl<'t, 'a> Includer<'t> for MapIncluder<'a> {
             .iter()
             .map(|inc| {
                 let page_ref = inc.page_ref().clone();
-                let content = page_ref
-                    .site()
-                    .is_none()
-                    .then(|| self.0.get(page_ref.page()))
-                    .flatten()
-                    .map(|body| Cow::Owned(body.clone()));
+                // A payload may record a cross-site page under its wikitext
+                // spelling (":site:page"); a bare key only ever serves a
+                // site-less reference, so cross-site includes stay
+                // unresolved unless the payload names the site explicitly.
+                let content = match page_ref.site() {
+                    Some(site) => self
+                        .0
+                        .get(&format!(":{site}:{}", page_ref.page()))
+                        .map(|body| Cow::Owned(body.clone())),
+                    None => self
+                        .0
+                        .get(page_ref.page())
+                        .map(|body| Cow::Owned(body.clone())),
+                };
                 FetchedPage { page_ref, content }
             })
             .collect())
@@ -680,6 +688,45 @@ mod tests {
         assert_eq!(
             rows[2]["html"],
             r#"<div class="error-block"><p>Included page &quot;muse-probe-r2link-free-exists&quot; does not exist (<a href="https://sandbox-for-codex.wikidot.com..wikidot.com/muse-probe-r2link-free-exists/edit/true">create it now</a>)</p></div><p>FREELINK TARGET ONE</p>"#
+        );
+    }
+
+    #[test]
+    fn cross_site_include_resolves_only_with_site_qualified_key() {
+        let input = concat!(
+            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"qualified","source":"[[include :scp-wiki:component:license-box-end]]","title":"T","layout":"wikidot","include_pages":{":scp-wiki:component:license-box-end":"CROSS SITE BODY"}}"#,
+            "\n",
+            r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"bare","source":"[[include :scp-wiki:component:license-box-end]]","title":"T","layout":"wikidot","include_pages":{"component:license-box-end":"CROSS SITE BODY"}}"#,
+            "\n",
+        );
+        let mut out = Vec::new();
+        process_lines(Cursor::new(input), &mut out).unwrap();
+        let rows: Vec<serde_json::Value> = std::str::from_utf8(&out)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["html"], r#"<p>CROSS SITE BODY</p>"#);
+        assert!(
+            rows[1]["html"].as_str().unwrap().contains("does not exist"),
+            "bare key must not serve a cross-site include: {}",
+            rows[1]["html"]
+        );
+    }
+
+    #[test]
+    fn recorded_user_avatar_renders_avatar_php_url() {
+        let input = r#"{"schema":"wikijump_syntax_differential.syntax_case.v1","case_id":"avatar","source":"[[*user Sirens]]","title":"T","layout":"wikidot","users":{"sirens":{"id":2802387,"name":"Sirens","avatar":"e14a6f90cde3440d4efb3e06291422f2"}}}"#;
+        let mut out = Vec::new();
+        process_lines(Cursor::new(input), &mut out).unwrap();
+        let row: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        let html = row["html"].as_str().unwrap();
+        assert!(
+            html.contains(
+                "https://www.wikidot.com/avatar.php?userid=2802387&amp;size=small&amp;v=e14a6f90cde3440d4efb3e06291422f2"
+            ),
+            "avatar.php URL missing: {html}"
         );
     }
 

@@ -1880,4 +1880,83 @@ mod tests {
                 .all(|token| token.token != Token::DoubleDash)
         );
     }
+
+    fn dash_token_spans(tokens: &[ExtractedToken]) -> Vec<(Token, usize, usize)> {
+        tokens
+            .iter()
+            .filter(|token| matches!(token.token, Token::DoubleDash | Token::TripleDash))
+            .map(|token| (token.token, token.span.start, token.span.end))
+            .collect()
+    }
+
+    #[test]
+    fn dash_run_rewrite_covers_quad_marker_shapes() {
+        for tokens in [
+            Token::extract_all("---- --a b-- || x"),
+            Token::extract_all_pest("---- --a b-- || x"),
+        ] {
+            assert_eq!(
+                dash_token_spans(&tokens),
+                [
+                    (Token::DoubleDash, 0, 4),
+                    (Token::TripleDash, 5, 7),
+                    (Token::DoubleDash, 10, 12),
+                ],
+            );
+        }
+
+        for tokens in [
+            Token::extract_all("---- || --x"),
+            Token::extract_all_pest("---- || --x"),
+        ] {
+            assert_eq!(
+                dash_token_spans(&tokens),
+                [(Token::TripleDash, 0, 4), (Token::DoubleDash, 8, 10)],
+            );
+        }
+
+        for tokens in [
+            Token::extract_all("--------- a----x"),
+            Token::extract_all_pest("--------- a----x"),
+        ] {
+            assert_eq!(
+                dash_token_spans(&tokens),
+                [
+                    (Token::TripleDash, 0, 5),
+                    (Token::TripleDash, 5, 9),
+                    (Token::TripleDash, 11, 15),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn dash_run_rewrite_covers_footage_and_table_long_runs() {
+        let footage = Token::extract_all_pest(
+            "-----------------\u{a0}----[Footage Ends]------------------------",
+        );
+        assert_eq!(
+            dash_token_spans(&footage),
+            [
+                (Token::TripleDash, 0, 5),
+                (Token::TripleDash, 5, 10),
+                (Token::TripleDash, 10, 15),
+                (Token::DoubleDash, 15, 17),
+                (Token::DoubleDash, 19, 21),
+                (Token::DoubleDash, 21, 23),
+                (Token::TripleDash, 37, 42),
+                (Token::TripleDash, 42, 47),
+                (Token::TripleDash, 47, 52),
+                (Token::TripleDash, 52, 57),
+                (Token::DoubleDash, 57, 59),
+                (Token::DoubleDash, 59, 61),
+            ],
+        );
+
+        let table = Token::extract_all_pest("|| --------- ||");
+        assert_eq!(
+            dash_token_spans(&table),
+            [(Token::TripleDash, 3, 8), (Token::TripleDash, 8, 12)],
+        );
+    }
 }

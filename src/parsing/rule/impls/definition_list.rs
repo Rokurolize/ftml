@@ -3173,6 +3173,18 @@ mod tests {
             render(": term : def _\n[[div_ class=\"x\"]]\nbody\n[[/div]]"),
             "<dl>\n<dt>term</dt>\n<dd>def<br />\n<div class=\"x\">body</div></dd>\n</dl>\n",
         );
+        assert_eq!(
+            render(": term : def _\n [[note]]\nbody\n[[/note]]"),
+            "<dl>\n<dt>term</dt>\n<dd>def<br />\n<div class=\"wiki-note\"></div></dd>\n</dl>\n<p>body</p>",
+        );
+        assert_eq!(
+            render(": term : def _\n\t[[note]]\nbody\n[[/note]]"),
+            "<dl>\n<dt>term</dt>\n<dd>def<br />\n<div class=\"wiki-note\"></div></dd>\n</dl>\n<p>body</p>",
+        );
+        assert_eq!(
+            render(": term : def _\n  [[div class=\"x\"]]\nbody\n[[/div]]"),
+            "<dl>\n<dt>term</dt>\n<dd>def<br />\n<div class=\"x\"></div></dd>\n</dl>\n<p>body</p>",
+        );
     }
 
     #[test]

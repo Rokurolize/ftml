@@ -634,8 +634,21 @@ pub(crate) fn normalize_wikidot_blocks(
             *elements = output;
             break;
         };
-        if footnotes_empty && parent.ctype() == ContainerType::Div {
-            output.retain(|element| !matches!(element, Element::FootnoteBlock { .. }));
+        if footnotes_empty
+            && !matches!(
+                parent.ctype(),
+                ContainerType::Bold
+                    | ContainerType::Italics
+                    | ContainerType::Underline
+                    | ContainerType::Strikethrough
+                    | ContainerType::Monospace
+                    | ContainerType::Superscript
+                    | ContainerType::Subscript
+                    | ContainerType::Span
+                    | ContainerType::Size
+            )
+        {
+            remove_empty_inline_blocks(&mut output);
         }
         if !footnotes_empty
             && frame_contains
@@ -1266,13 +1279,15 @@ fn span_starts_with_literal_bibliography_close(elements: &[Element<'_>]) -> bool
     text.to_ascii_lowercase().starts_with("[[/bibliography")
 }
 
-fn remove_empty_inline_blocks(elements: &mut Vec<Element<'_>>) {
+fn remove_empty_inline_blocks(elements: &mut Vec<Element<'_>>) -> bool {
     let mut output = Vec::with_capacity(elements.len());
     let mut footnote_after_hyphen = false;
+    let mut removed_any = false;
 
     for mut element in elements.drain(..) {
         crate::work::record_work(1);
         if matches!(element, Element::FootnoteBlock { .. }) {
+            removed_any = true;
             footnote_after_hyphen =
                 matches!(output.last(), Some(Element::Text(text)) if text.ends_with('-'));
             continue;
@@ -1295,10 +1310,65 @@ fn remove_empty_inline_blocks(elements: &mut Vec<Element<'_>>) {
             }
             footnote_after_hyphen = false;
         }
+
+        match &mut element {
+            Element::Container(container) => {
+                let ctype = container.ctype();
+                if matches!(
+                    ctype,
+                    ContainerType::Bold
+                        | ContainerType::Italics
+                        | ContainerType::Underline
+                        | ContainerType::Strikethrough
+                        | ContainerType::Monospace
+                        | ContainerType::Superscript
+                        | ContainerType::Subscript
+                        | ContainerType::Span
+                        | ContainerType::Size
+                ) {
+                    let removed = remove_empty_inline_blocks(container.elements_mut());
+                    removed_any |= removed;
+                    if removed && container.elements().is_empty() {
+                        match ctype {
+                            ContainerType::Strikethrough => {
+                                output.push(Element::Text(Cow::Borrowed(
+                                    "\u{2014}\u{2014}",
+                                )));
+                                continue;
+                            }
+                            ContainerType::Span | ContainerType::Size
+                                if container.attributes().get().contains_key("id") => {}
+                            _ => continue,
+                        }
+                    }
+                }
+            }
+            Element::Color {
+                color,
+                background,
+                elements: children,
+                ..
+            } => {
+                let removed = remove_empty_inline_blocks(children);
+                removed_any |= removed;
+                if removed && children.is_empty() {
+                    let pipe = if *background { "|" } else { "" };
+                    output.push(Element::Text(Cow::Owned(format!("##{pipe}{color}|##"))));
+                    continue;
+                }
+            }
+            Element::Anchor {
+                elements: children, ..
+            } => {
+                removed_any |= remove_empty_inline_blocks(children);
+            }
+            _ => {}
+        }
         output.push(element);
     }
 
     *elements = output;
+    removed_any
 }
 
 fn needs_footnote_block_hoist(elements: &[Element<'_>]) -> bool {
@@ -1408,7 +1478,7 @@ fn hoist_block_sequence<'t>(elements: Vec<Element<'t>>) -> Vec<Element<'t>> {
                 let ctype = container.ctype();
                 let attributes = container.attributes().clone();
                 *container.elements_mut() = children;
-                if !(matches!(ctype, ContainerType::Header(_))
+                if !(matches!(ctype, ContainerType::Header(heading) if !heading.has_toc)
                     && container.elements().is_empty())
                 {
                     output.push(Element::Container(container));

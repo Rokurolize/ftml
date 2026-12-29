@@ -276,3 +276,122 @@ fn wikidot_line_break_quote_and_math_edges_match_the_reference() {
     let url = render_wikidot("https://example.com/[[[$x$]]");
     assert!(url.contains("href=\"https://example.com/\""), "{url}");
 }
+
+#[test]
+fn wikidot_rawold_hides_block_pairs_in_heading() {
+    assert_eq!(
+        render_wikidot("+ ``[[collapsible]]\nb\n[[/collapsible]]`` z"),
+        "<h1 id=\"toc0\"><span>[[collapsible]] b [[/collapsible]] z</span></h1>"
+    );
+    let normal = render_wikidot("+ [[collapsible]]\nb\n[[/collapsible]] z");
+    assert!(normal.contains("collapsible-block"), "{normal}");
+}
+
+#[test]
+fn wikidot_empty_footnoteblock_removes_emptied_inline_containers() {
+    for (source, expected) in [
+        (
+            "[[[sandbox:page|//[[footnoteblock]]//\nz]]]",
+            "<p>[[[sandbox:page|<br />\nz]]]</p>",
+        ),
+        (
+            "[[[sandbox:page|--[[footnoteblock]]--\nz]]]",
+            "<p>[[[sandbox:page|&#8212;&#8212;<br />\nz]]]</p>",
+        ),
+        (
+            "[[[sandbox:page|##red|[[footnoteblock]]##\nz]]]",
+            "<p>[[[sandbox:page|##red|##<br />\nz]]]</p>",
+        ),
+        (
+            "[[[sandbox:page|//[[footnoteblock]]//]]]",
+            "<p>[[[sandbox:page|]]]</p>",
+        ),
+        (
+            "[[$[[footnoteblock]]$]]",
+            "<p><span class=\"math-inline\">$$</span></p>",
+        ),
+    ] {
+        assert_eq!(render_wikidot(source), expected, "{source:?}");
+    }
+    let with_fn = render_wikidot(
+        "[[[sandbox:page|//[[footnoteblock]]//\nz]]]\n[[footnote]]f[[/footnote]]",
+    );
+    assert!(with_fn.contains("footnotes-footer"), "{with_fn}");
+}
+
+#[test]
+fn wikidot_heading_footnoteblock_preserves_toc_heading() {
+    let with_toc =
+        render_wikidot("[[toc]]\n+ [[footnoteblock]][[footnote]]b[[/footnote]]");
+    assert!(with_toc.contains("<a href=\"#toc0\"></a>"), "{with_toc}");
+    assert!(
+        with_toc.contains("<h1 id=\"toc0\"></h1><div class=\"footnotes-footer\">"),
+        "{with_toc}"
+    );
+    let notoc = render_wikidot("+* [[footnoteblock]][[footnote]]b[[/footnote]]");
+    assert!(!notoc.contains("<h1"), "{notoc}");
+    assert!(
+        notoc.starts_with("<div class=\"footnotes-footer\">"),
+        "{notoc}"
+    );
+}
+
+#[test]
+fn wikidot_heading_collapsible_keeps_leaked_wrapper_across_scored_span() {
+    let plain =
+        render_wikidot("+ [[collapsible]]\n[[span_]]b[[/span]]\n[[/collapsible]] z");
+    assert!(
+        plain.ends_with("</div><span><span>b</span>z</span>"),
+        "{plain}"
+    );
+    let with_next = render_wikidot(
+        "+ [[collapsible]]\n[[span_]]b[[/span]]\n[[/collapsible]] z\n\nnext",
+    );
+    assert!(
+        with_next.ends_with("</div><span><span>b</span>z</span><p>next</p>"),
+        "{with_next}"
+    );
+    let unscored =
+        render_wikidot("+ [[collapsible]]\n[[span]]b[[/span]]\n[[/collapsible]] z");
+    assert!(
+        unscored.ends_with("</div><p><span><span>b</span></span></p>\nz"),
+        "{unscored}"
+    );
+}
+
+#[test]
+fn wikidot_vanishing_deflist_before_closer_and_scored_div_marker_trim() {
+    for (source, expected) in [
+        (
+            "[[>]]\nx\n: [[/>]]",
+            "<div style=\"text-align: right;\">x<br /></div>",
+        ),
+        (
+            "[[=]]\n[http://a b]\n: [[/=]]",
+            "<div style=\"text-align: center;\"><a href=\"http://a\">b</a><br /></div>",
+        ),
+        (
+            "[[=]]\n+ h\n[[=image a.png]]\n: [[/=]]",
+            "<div style=\"text-align: center;\"><h1 id=\"toc0\"><span>h</span></h1><div class=\"image-container aligncenter\"><img src=\"/local--files/some-page/a.png\" alt=\"a.png\" class=\"image\"></div></div>",
+        ),
+        (
+            "[[div]]\n+ h\nx\n: [[/div]]",
+            "<div><h1 id=\"toc0\"><span>h</span></h1>\nx<br />\n</div>",
+        ),
+        (
+            "[[div]]\n+ h\n: a : b[[/div]]",
+            "<div><h1 id=\"toc0\"><span>h</span></h1><dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</div>",
+        ),
+        (
+            "[[>]]\nx\n\n: [[/>]]",
+            "<div style=\"text-align: right;\"><p>x</p></div>",
+        ),
+        ("[[div_]]\nx\n: [[/div]]", "<div>x<br />\n:</div>"),
+        (
+            "[[div_ class=\"c\"]]\n[[html]]x[[/html]]\n# [[/div]]",
+            "<div class=\"c\"><iframe src=\"/some-page/html/11f6ad8ec52a2984abaafd7c3b516503785c2072-204651429991967492\" allowtransparency=\"true\" frameborder=\"0\" class=\"html-block-iframe\"></iframe><br />\n#</div>",
+        ),
+    ] {
+        assert_eq!(render_wikidot(source), expected, "{source:?}");
+    }
+}

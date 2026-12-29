@@ -862,12 +862,12 @@ fn elide_empty_wikidot_footnote_block(text: &mut String) {
     if before.trim().is_empty() && after.trim().is_empty() {
         return;
     }
-    if before
-        .rfind("[[")
-        .is_some_and(|open| !before[open..].contains("]]"))
-        || before
-            .get(before.len().saturating_sub("[[/math]]".len())..)
-            .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/math]]"))
+    if before.rfind("[[").is_some_and(|open| {
+        let tail = &before[open..];
+        !tail.contains("]]") && !tail.starts_with("[[$")
+    }) || before
+        .get(before.len().saturating_sub("[[/math]]".len())..)
+        .is_some_and(|tail| tail.eq_ignore_ascii_case("[[/math]]"))
     {
         return;
     }

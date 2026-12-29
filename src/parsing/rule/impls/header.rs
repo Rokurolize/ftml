@@ -367,7 +367,25 @@ pub(super) fn consume_header_once<'r, 't>(
                 let Elements::Single(Element::Container(container)) = &elements else {
                     unreachable!();
                 };
-                parser.push_table_of_contents_entry(heading.level, container.elements());
+                let entry_elements = container.elements();
+                if parser.settings().layout.legacy()
+                    && let Some(pos) = entry_elements
+                        .iter()
+                        .position(|el| matches!(el, Element::FootnoteBlock { .. }))
+                {
+                    let mut prefix = entry_elements[..pos].to_vec();
+                    if let Some(Element::Text(text)) = prefix.last_mut() {
+                        let trimmed = text.trim_end_matches([' ', '\t']);
+                        if trimmed.is_empty() {
+                            prefix.pop();
+                        } else if trimmed.len() != text.len() {
+                            *text = Cow::Owned(trimmed.to_owned());
+                        }
+                    }
+                    parser.push_table_of_contents_entry(heading.level, &prefix);
+                } else {
+                    parser.push_table_of_contents_entry(heading.level, entry_elements);
+                }
             }
         }
     }

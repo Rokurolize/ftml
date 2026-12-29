@@ -1618,9 +1618,28 @@ where
             }
             if colon_line_vanished && parser.settings().layout.legacy() {
                 let closer = parser.current();
-                if closer.token == Token::LeftBlockEnd
-                    && !parser.full_text().inner()[..closer.span.start].ends_with('\n')
-                {
+                let closer_byte = if closer.token == Token::LeftBlockEnd {
+                    Some(closer.span.start)
+                } else if matches!(
+                    closer.token,
+                    Token::LineBreak | Token::ParagraphBreak | Token::Whitespace
+                ) {
+                    let mut probe = parser.clone();
+                    while matches!(
+                        probe.current().token,
+                        Token::LineBreak | Token::ParagraphBreak | Token::Whitespace
+                    ) && probe.step().is_ok()
+                    {}
+                    (probe.current().token == Token::LeftBlockEnd)
+                        .then_some(probe.current().span.start)
+                } else {
+                    None
+                };
+                if closer_byte.is_some_and(|byte| {
+                    parser
+                        .wikidot_block_pair_at_closer_byte(byte)
+                        .is_some_and(|pair| pair.kind.emits_flat())
+                }) {
                     stack.end_wikidot_colon_line_before_closer();
                 } else {
                     stack.end_wikidot_colon_line_vanished();

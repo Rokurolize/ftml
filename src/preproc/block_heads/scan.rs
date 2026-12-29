@@ -93,11 +93,28 @@ pub(super) fn literal(source: &[u8], at: usize, needle: &[u8]) -> Option<usize> 
 }
 
 pub(super) fn find(source: &[u8], at: usize, needle: &[u8]) -> Option<usize> {
-    source
-        .get(at..)?
-        .windows(needle.len())
-        .position(|text| text.eq_ignore_ascii_case(needle))
-        .map(|offset| at + offset)
+    let (&first, rest) = needle.split_first()?;
+    let mut cursor = at;
+    loop {
+        let window = source.get(cursor..)?;
+        let found = if first.is_ascii_alphabetic() {
+            memchr::memchr2(
+                first.to_ascii_lowercase(),
+                first.to_ascii_uppercase(),
+                window,
+            )
+        } else {
+            memchr::memchr(first, window)
+        }?;
+        let pos = cursor + found;
+        if source
+            .get(pos + 1..pos + 1 + rest.len())
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(rest))
+        {
+            return Some(pos);
+        }
+        cursor = pos + 1;
+    }
 }
 
 pub(super) fn inline_head(end: Option<usize>) -> Option<HeadEnd> {

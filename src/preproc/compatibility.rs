@@ -6269,4 +6269,21 @@ mod targeted_compatibility_edge_tests {
         assert_eq!(early[2], "\n");
         assert_eq!(early[3], "[[/collapsible]]\n[[/=]]\n");
     }
+    #[test]
+    fn resplit_lines_if_needed_splits_only_merged_lines() {
+        let mut plain = lines(&["a\n", "b\n"]);
+        resplit_lines_if_needed(&mut plain);
+        assert_eq!(plain, lines(&["a\n", "b\n"]));
+
+        let mut merged = vec!["a\nb\n".to_owned(), "c\n".to_owned()];
+        resplit_lines_if_needed(&mut merged);
+        assert_eq!(
+            merged,
+            vec!["a\n".to_owned(), "b\n".to_owned(), "c\n".to_owned()]
+        );
+
+        let mut missing_newline = vec!["a".to_owned(), "b\n".to_owned()];
+        resplit_lines_if_needed(&mut missing_newline);
+        assert_eq!(missing_newline, vec!["ab\n".to_owned()]);
+    }
 }

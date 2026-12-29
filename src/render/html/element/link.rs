@@ -100,6 +100,88 @@ pub(super) fn render_wikidot_paragraph_anchor_iframe(
     true
 }
 
+/// A paragraph whose first element is an anchor holding an `[[html]]` block.
+/// Live splits the anchor at the block: any anchor content before the block
+/// forms its own closed paragraph, and from the block on the anchor folds
+/// into the html-block iframe -- the iframe stays open, the anchor reopens
+/// inside it around the remaining anchor content, and neither the outer
+/// anchor nor the paragraph is closed. Pinned by the REFCORR432 live capture
+/// in `test/html/anchor-scope-own-line-block`.
+pub(super) fn render_wikidot_paragraph_anchor_html(
+    ctx: &mut HtmlContext,
+    container: &Container,
+) -> bool {
+    if !ctx.layout().legacy() || container.ctype() != ContainerType::Paragraph {
+        return false;
+    }
+    let Some((first, rest)) = container.elements().split_first() else {
+        return false;
+    };
+    let Element::Anchor {
+        target,
+        attributes,
+        elements,
+    } = first
+    else {
+        return false;
+    };
+    let Some(html_index) = elements
+        .iter()
+        .position(|element| matches!(element, Element::Html { .. }))
+    else {
+        return false;
+    };
+    let (pre, from_html) = elements.split_at(html_index);
+    let Element::Html {
+        contents,
+        attributes: html_attributes,
+    } = &from_html[0]
+    else {
+        unreachable!("position() found an html element");
+    };
+    let tail = &from_html[1..];
+    let target = *target;
+
+    if !pre.is_empty() {
+        // The line break that separated the last pre-block line from the
+        // `[[html]]` line is the block boundary, not content: live drops it.
+        let pre = match pre.split_last() {
+            Some((Element::LineBreak | Element::LineBreaks(_), rest)) => rest,
+            _ => pre,
+        };
+        let pre_paragraph = Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Anchor {
+                target,
+                attributes: attributes.clone(),
+                elements: pre.to_vec(),
+            }],
+            container.attributes().clone(),
+        );
+        super::render_container(ctx, &pre_paragraph);
+    }
+
+    let mut paragraph = ctx.html().tag("p");
+    paragraph.omit_close();
+    paragraph.inner(|ctx| {
+        {
+            let mut anchor = ctx.html().a();
+            write_wikidot_anchor_attributes(&mut anchor, attributes, target);
+            anchor.omit_close();
+            anchor.inner(|ctx| {
+                super::iframe::render_html_iframe_open(ctx, contents, html_attributes);
+                let mut inner = ctx.html().a();
+                write_wikidot_anchor_attributes(&mut inner, attributes, target);
+                inner.inner(|ctx| {
+                    super::iframe::render_wikidot_iframe_tail(ctx, tail);
+                });
+            });
+        }
+        super::render_elements(ctx, rest);
+    });
+    true
+}
+
 fn render_wikidot_anchor(
     ctx: &mut HtmlContext,
     elements: &[Element],

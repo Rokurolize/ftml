@@ -224,9 +224,12 @@ fn compile_keywords(
 fn compile_lang(lang: &'static HlLang) -> CompiledLang {
     let mut states = HashMap::new();
     for (state_id, _rules) in lang.states {
-        states.insert(*state_id, CompiledState {
-            regex: OnceLock::new(),
-        });
+        states.insert(
+            *state_id,
+            CompiledState {
+                regex: OnceLock::new(),
+            },
+        );
     }
     let mut ends = HashMap::with_capacity(lang.ends.len());
     for (state_id, end) in lang.ends {

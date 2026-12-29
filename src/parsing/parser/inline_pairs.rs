@@ -641,80 +641,59 @@ fn inline_scope_name_at(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
     })
 }
 
-fn clean_list_barrier(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
-    if !list_name_at(tokens, index) {
-        return false;
-    }
-    // Non-list blocks inside the list make the barrier "unclean" (the
-    // lone-bold pre-pass must not save a pair across them, because the bold
-    // rule cannot always reject the nested cases). Two exceptions, both
-    // governed by the bold rule's own checks rather than this pre-pass:
-    //   - `[[code]]`: code-first items are fine (live forms the pair and
-    //     segments around the block); text-before-code is rejected by
-    //     `legacy_format_body_code_preceded_by_content`.
-    //   - `[[blockquote]]`: live forms the pair across blockquotes even
-    //     mid-item (the tags render literal inside the strong).
-    // Item 85 / 84a (harvest-markwrap).
-    let transparent = |j: usize| {
-        block_name(tokens, j).is_some_and(|n| {
-            n.eq_ignore_ascii_case("code") || n.eq_ignore_ascii_case("blockquote")
+/// Whether each token is a "clean" list barrier, computed for the
+/// whole token stream in one stack pass. This is the per-token result
+/// of the former walk from each list marker: a list head is clean when
+/// its stack-matched close exists and no non-list, non-transparent
+/// block marker lies between them (the lone-bold pre-pass must not save
+/// a pair across those, because the bold rule cannot always reject the
+/// nested cases); a list close is clean under the mirror-image rule.
+/// Two transparent exceptions, both governed by the bold rule's own
+/// checks rather than this pre-pass: `[[code]]` (code-first items are
+/// fine; text-before-code is rejected by
+/// `legacy_format_body_code_preceded_by_content`) and `[[blockquote]]`
+/// (live forms the pair across blockquotes even mid-item). Item 85 /
+/// 84a (harvest-markwrap). The per-marker walk this replaces rescanned
+/// the token stream from every list head, which is quadratic on
+/// list-head storms (thousands of unclosed `[[ul]]` heads).
+fn clean_list_barriers(tokens: &[ExtractedToken<'_>]) -> Vec<bool> {
+    let transparent = |index: usize| {
+        block_name(tokens, index).is_some_and(|name| {
+            name.eq_ignore_ascii_case("code") || name.eq_ignore_ascii_case("blockquote")
         })
     };
-    match tokens[index].token {
-        Token::LeftBlock | Token::LeftBlockStar => {
-            let mut depth = 0usize;
-            for (j, token) in tokens.iter().enumerate().skip(index) {
-                match token.token {
-                    Token::LeftBlock | Token::LeftBlockStar => {
-                        if list_name_at(tokens, j) {
-                            depth += 1;
-                        } else if depth > 0 && !transparent(j) {
-                            return false;
-                        }
-                    }
-                    Token::LeftBlockEnd => {
-                        if list_name_at(tokens, j) {
-                            depth -= 1;
-                            if depth == 0 {
-                                return true;
-                            }
-                        } else if depth > 0 && !transparent(j) {
-                            return false;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            false
-        }
-        Token::LeftBlockEnd => {
-            let mut depth = 0usize;
-            for j in (0..=index).rev() {
-                match tokens[j].token {
-                    Token::LeftBlockEnd => {
-                        if list_name_at(tokens, j) {
-                            depth += 1;
-                        } else if depth > 0 && !transparent(j) {
-                            return false;
-                        }
-                    }
-                    Token::LeftBlock | Token::LeftBlockStar => {
-                        if list_name_at(tokens, j) {
-                            depth -= 1;
-                            if depth == 0 {
-                                return true;
-                            }
-                        } else if depth > 0 && !transparent(j) {
-                            return false;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            false
-        }
-        _ => false,
+    let mut unclean_prefix = vec![0usize; tokens.len() + 1];
+    for (index, token) in tokens.iter().enumerate() {
+        let unclean = matches!(
+            token.token,
+            Token::LeftBlock | Token::LeftBlockStar | Token::LeftBlockEnd
+        ) && !list_name_at(tokens, index)
+            && !transparent(index);
+        unclean_prefix[index + 1] = unclean_prefix[index] + usize::from(unclean);
     }
+    let mut clean = vec![false; tokens.len()];
+    let mut stack: Vec<usize> = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        match token.token {
+            Token::LeftBlock | Token::LeftBlockStar => {
+                if list_name_at(tokens, index) {
+                    stack.push(index);
+                }
+            }
+            Token::LeftBlockEnd => {
+                if list_name_at(tokens, index) {
+                    if let Some(head) = stack.pop() {
+                        let span_clean =
+                            unclean_prefix[index] - unclean_prefix[head + 1] == 0;
+                        clean[head] = span_clean;
+                        clean[index] = span_clean;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    clean
 }
 
 pub(crate) fn compute_wikidot_inline_markers(
@@ -724,6 +703,7 @@ pub(crate) fn compute_wikidot_inline_markers(
 ) -> WikidotInlineMarkers {
     let mut markers = WikidotInlineMarkers::default();
     let (opaque_tokens, opaque_representatives) = opaque_inline_tokens(source, tokens);
+    let clean_barriers = clean_list_barriers(tokens);
     let mut start = 0;
     let mut opaque = false;
     let mut after_image = false;
@@ -768,7 +748,7 @@ pub(crate) fn compute_wikidot_inline_markers(
                         tokens[index].token,
                         Token::LeftBlock | Token::LeftBlockEnd | Token::InputEnd
                     );
-                let list_clean = clean_list_barrier(tokens, index);
+                let list_clean = clean_barriers[index];
                 if !opaque
                     && list_clean
                     && matches!(

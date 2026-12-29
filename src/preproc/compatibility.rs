@@ -137,142 +137,127 @@ fn standalone_div_marker(line: &str, prefix: &str) -> Option<bool> {
     (line_prefix == prefix).then_some(open)
 }
 
-pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
+fn ccd_skip_past_literal(
+    literal: &crate::preproc::LiteralRegionIndex,
+    pos: usize,
+    limit: usize,
+) -> usize {
+    let mut p = pos;
+    while p < limit && literal.contains(p) {
+        crate::work::record_work(1);
+        let idx = literal.ranges().partition_point(|r| r.start <= p);
+        if idx == 0 {
+            unreachable!();
+        }
+        let r = &literal.ranges()[idx - 1];
+        if p < r.end {
+            p = r.end;
+        } else {
+            unreachable!();
+        }
+    }
+    p
+}
+
+fn ccd_marker_extent(haystack: &str, pos: usize, needle: &[u8]) -> bool {
+    haystack.len() >= pos + needle.len()
+        && haystack
+            .as_bytes()
+            .get(pos..pos + needle.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(needle))
+}
+
+fn ccd_collapsible_open_extent(lower: &str, pos: usize, limit: usize) -> Option<usize> {
+    const PREFIX: &[u8] = b"[[collapsible";
+    if !ccd_marker_extent(lower, pos, PREFIX) {
+        return None;
+    }
+    let after_prefix = pos + PREFIX.len();
+    let next = lower.as_bytes().get(after_prefix).copied()?;
+    if !matches!(next, b' ' | b'\t' | b']' | b'_' | b'*') {
+        return None;
+    }
+    let tail = lower.get(after_prefix..limit)?;
+    let close_rel = tail.find("]]")?;
+    Some(after_prefix + close_rel + 2)
+}
+
+fn ccd_div_open_extent(lower: &str, pos: usize, limit: usize) -> Option<usize> {
+    const PREFIX: &[u8] = b"[[div";
+    if !ccd_marker_extent(lower, pos, PREFIX) {
+        return None;
+    }
+    let after_prefix = pos + PREFIX.len();
+    let next = lower.as_bytes().get(after_prefix).copied()?;
+    if !matches!(next, b' ' | b'\t' | b']') {
+        return None;
+    }
+    let tail = lower.get(after_prefix..limit)?;
+    let close_rel = tail.find("]]")?;
+    Some(after_prefix + close_rel + 2)
+}
+
+fn ccd_iftags_open_extent(lower: &str, pos: usize, limit: usize) -> Option<usize> {
+    const PREFIX: &[u8] = b"[[iftags";
+    if !ccd_marker_extent(lower, pos, PREFIX) {
+        return None;
+    }
+    let after_prefix = pos + PREFIX.len();
+    let next = lower.as_bytes().get(after_prefix).copied()?;
+    if !matches!(next, b' ' | b'\t' | b']') {
+        return None;
+    }
+    let tail = lower.get(after_prefix..limit)?;
+    let close_rel = tail.find("]]")?;
+    Some(after_prefix + close_rel + 2)
+}
+
+pub(crate) fn wikidot_enclosing_div_state_before(
     source: &str,
     literal: &crate::preproc::LiteralRegionIndex,
-    collapsible_head_byte: usize,
-    collapsible_close_byte: usize,
-) -> (bool, bool) {
-    if collapsible_head_byte >= source.len() {
-        return (false, false);
-    }
-    let head_line_start = source[..collapsible_head_byte]
-        .rfind('\n')
-        .map_or(0, |i| i + 1);
-    let scan_from = source[collapsible_head_byte..]
-        .find('\n')
-        .map_or(source.len(), |i| collapsible_head_byte + i + 1);
-    if scan_from >= collapsible_close_byte {
-        return (false, false);
-    }
-
-    fn skip_past_literal(
-        literal: &crate::preproc::LiteralRegionIndex,
-        pos: usize,
-        limit: usize,
-    ) -> usize {
-        let mut p = pos;
-        while p < limit && literal.contains(p) {
-            crate::work::record_work(1);
-            let idx = literal.ranges().partition_point(|r| r.start <= p);
-            if idx == 0 {
-                unreachable!();
-            }
-            let r = &literal.ranges()[idx - 1];
-            if p < r.end {
-                p = r.end;
-            } else {
-                unreachable!();
-            }
-        }
-        p
-    }
-
-    fn marker_extent_ignore_case(haystack: &str, pos: usize, needle: &[u8]) -> bool {
-        haystack.len() >= pos + needle.len()
-            && haystack
-                .as_bytes()
-                .get(pos..pos + needle.len())
-                .is_some_and(|s| s.eq_ignore_ascii_case(needle))
-    }
-
-    fn collapsible_open_extent(lower: &str, pos: usize, limit: usize) -> Option<usize> {
-        const PREFIX: &[u8] = b"[[collapsible";
-        if !marker_extent_ignore_case(lower, pos, PREFIX) {
-            return None;
-        }
-        let after_prefix = pos + PREFIX.len();
-        let next = lower.as_bytes().get(after_prefix).copied()?;
-        if !matches!(next, b' ' | b'\t' | b']' | b'_' | b'*') {
-            return None;
-        }
-        let tail = lower.get(after_prefix..limit)?;
-        let close_rel = tail.find("]]")?;
-        Some(after_prefix + close_rel + 2)
-    }
-
-    fn div_open_extent(lower: &str, pos: usize, limit: usize) -> Option<usize> {
-        const PREFIX: &[u8] = b"[[div";
-        if !marker_extent_ignore_case(lower, pos, PREFIX) {
-            return None;
-        }
-        let after_prefix = pos + PREFIX.len();
-        let next = lower.as_bytes().get(after_prefix).copied()?;
-        if !matches!(next, b' ' | b'\t' | b']') {
-            return None;
-        }
-        let tail = lower.get(after_prefix..limit)?;
-        let close_rel = tail.find("]]")?;
-        Some(after_prefix + close_rel + 2)
-    }
-
-    fn iftags_open_extent(lower: &str, pos: usize, limit: usize) -> Option<usize> {
-        const PREFIX: &[u8] = b"[[iftags";
-        if !marker_extent_ignore_case(lower, pos, PREFIX) {
-            return None;
-        }
-        let after_prefix = pos + PREFIX.len();
-        let next = lower.as_bytes().get(after_prefix).copied()?;
-        if !matches!(next, b' ' | b'\t' | b']') {
-            return None;
-        }
-        let tail = lower.get(after_prefix..limit)?;
-        let close_rel = tail.find("]]")?;
-        Some(after_prefix + close_rel + 2)
-    }
-
-    let limit = collapsible_close_byte.min(source.len());
-
-    let mut enclosing_div = 0usize;
-    let mut before = 0usize;
-    let mut before_collapsible = 0usize;
-    while before < head_line_start {
+    from: usize,
+    state: (usize, usize),
+    limit: usize,
+) -> (usize, (usize, usize)) {
+    let (mut enclosing_div, mut before_collapsible) = state;
+    let mut before = from;
+    while before < limit {
         crate::work::record_work(1);
-        before = skip_past_literal(literal, before, head_line_start);
+        before = ccd_skip_past_literal(literal, before, limit);
         debug_assert!(source.is_char_boundary(before));
-        if before >= head_line_start {
+        if before >= limit {
             break;
         }
-        let Some(rel) = source[before..head_line_start].find("[[") else {
-            break;
+        let Some(rel) = source[before..limit].find("[[") else {
+            return (limit, (enclosing_div, before_collapsible));
         };
         before += rel;
-        let skipped = skip_past_literal(literal, before, head_line_start);
+        let skipped = ccd_skip_past_literal(literal, before, limit);
         if skipped != before {
             before = skipped;
-            if before >= head_line_start {
+            if before >= limit {
                 break;
             }
             continue;
         }
-        if marker_extent_ignore_case(source, before, b"[[/collapsible]]") {
+        if ccd_marker_extent(source, before, b"[[/collapsible]]") {
             before_collapsible = before_collapsible.saturating_sub(1);
             before += "[[/collapsible]]".len();
             continue;
         }
-        if marker_extent_ignore_case(source, before, b"[[/div]]") {
+        if ccd_marker_extent(source, before, b"[[/div]]") {
             if before_collapsible == 0 {
                 enclosing_div = enclosing_div.saturating_sub(1);
             }
             before += "[[/div]]".len();
             continue;
         }
-        if let Some(end) = collapsible_open_extent(source, before, head_line_start) {
+        if let Some(end) = ccd_collapsible_open_extent(source, before, limit) {
             before_collapsible += 1;
             before = end;
             continue;
         }
-        if let Some(end) = div_open_extent(source, before, head_line_start) {
+        if let Some(end) = ccd_div_open_extent(source, before, limit) {
             if before_collapsible == 0 {
                 enclosing_div += 1;
             }
@@ -281,7 +266,26 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
         }
         before += 2;
     }
+    (before, (enclosing_div, before_collapsible))
+}
 
+pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close_with_enclosure(
+    source: &str,
+    literal: &crate::preproc::LiteralRegionIndex,
+    collapsible_head_byte: usize,
+    collapsible_close_byte: usize,
+    enclosing_div: usize,
+) -> (bool, bool) {
+    if collapsible_head_byte >= source.len() {
+        return (false, false);
+    }
+    let scan_from = source[collapsible_head_byte..]
+        .find('\n')
+        .map_or(source.len(), |i| collapsible_head_byte + i + 1);
+    if scan_from >= collapsible_close_byte {
+        return (false, false);
+    }
+    let limit = collapsible_close_byte.min(source.len());
     let mut pos = scan_from;
     let mut collapsible_depth = 1usize;
     let mut div_depth = 0usize;
@@ -292,7 +296,7 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
 
     while pos < limit {
         crate::work::record_work(1);
-        pos = skip_past_literal(literal, pos, limit);
+        pos = ccd_skip_past_literal(literal, pos, limit);
         debug_assert!(source.is_char_boundary(pos));
         if pos >= limit {
             break;
@@ -301,7 +305,7 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
             break;
         };
         pos += rel;
-        let skipped = skip_past_literal(literal, pos, limit);
+        let skipped = ccd_skip_past_literal(literal, pos, limit);
         if skipped != pos {
             pos = skipped;
             if pos >= limit {
@@ -310,26 +314,26 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
             continue;
         }
 
-        if marker_extent_ignore_case(source, pos, b"[[/collapsible]]") {
+        if ccd_marker_extent(source, pos, b"[[/collapsible]]") {
             collapsible_depth = collapsible_depth.saturating_sub(1);
             pos += "[[/collapsible]]".len();
             continue;
         }
-        if marker_extent_ignore_case(source, pos, b"[[/iftags]]") {
+        if ccd_marker_extent(source, pos, b"[[/iftags]]") {
             if collapsible_depth == 1 {
                 iftags_depth = iftags_depth.saturating_sub(1);
             }
             pos += "[[/iftags]]".len();
             continue;
         }
-        if marker_extent_ignore_case(source, pos, b"[[/=]]") {
+        if ccd_marker_extent(source, pos, b"[[/=]]") {
             if collapsible_depth == 1 {
                 saw_center_close = true;
             }
             pos += "[[/=]]".len();
             continue;
         }
-        if marker_extent_ignore_case(source, pos, b"[[/div]]") {
+        if ccd_marker_extent(source, pos, b"[[/div]]") {
             if collapsible_depth == 1 && iftags_depth == 0 {
                 div_depth = div_depth.saturating_sub(1);
                 open_divs = open_divs.saturating_sub(1);
@@ -337,19 +341,19 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
             pos += "[[/div]]".len();
             continue;
         }
-        if let Some(end) = collapsible_open_extent(source, pos, limit) {
+        if let Some(end) = ccd_collapsible_open_extent(source, pos, limit) {
             collapsible_depth += 1;
             pos = end;
             continue;
         }
-        if let Some(end) = iftags_open_extent(source, pos, limit) {
+        if let Some(end) = ccd_iftags_open_extent(source, pos, limit) {
             if collapsible_depth == 1 {
                 iftags_depth += 1;
             }
             pos = end;
             continue;
         }
-        if let Some(end) = div_open_extent(source, pos, limit) {
+        if let Some(end) = ccd_div_open_extent(source, pos, limit) {
             if collapsible_depth == 1 && iftags_depth == 0 {
                 div_depth += 1;
                 open_divs += 1;
@@ -385,7 +389,7 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
         let tail_limit = source.len();
         while pos < tail_limit {
             crate::work::record_work(1);
-            pos = skip_past_literal(literal, pos, tail_limit);
+            pos = ccd_skip_past_literal(literal, pos, tail_limit);
             debug_assert!(source.is_char_boundary(pos));
             if pos >= tail_limit {
                 break;
@@ -394,7 +398,7 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
                 break;
             };
             pos += rel;
-            let skipped = skip_past_literal(literal, pos, tail_limit);
+            let skipped = ccd_skip_past_literal(literal, pos, tail_limit);
             if skipped != pos {
                 pos = skipped;
                 if pos >= tail_limit {
@@ -403,7 +407,7 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
                 continue;
             }
 
-            if marker_extent_ignore_case(source, pos, b"[[/div]]") {
+            if ccd_marker_extent(source, pos, b"[[/div]]") {
                 if depth == div_depth {
                     crossing = true;
                     break;
@@ -412,7 +416,7 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
                 pos += "[[/div]]".len();
                 continue;
             }
-            if let Some(end) = div_open_extent(source, pos, tail_limit) {
+            if let Some(end) = ccd_div_open_extent(source, pos, tail_limit) {
                 depth += 1;
                 pos = end;
                 continue;
@@ -426,6 +430,30 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
         && saw_center_close
         && saw_same_line_div;
     (crossed_inside, wrapped_same_line)
+}
+
+#[cfg(test)]
+pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
+    source: &str,
+    literal: &crate::preproc::LiteralRegionIndex,
+    collapsible_head_byte: usize,
+    collapsible_close_byte: usize,
+) -> (bool, bool) {
+    if collapsible_head_byte >= source.len() {
+        return (false, false);
+    }
+    let head_line_start = source[..collapsible_head_byte]
+        .rfind('\n')
+        .map_or(0, |i| i + 1);
+    let (_, (enclosing_div, _)) =
+        wikidot_enclosing_div_state_before(source, literal, 0, (0, 0), head_line_start);
+    wikidot_outer_div_still_open_at_collapsible_close_with_enclosure(
+        source,
+        literal,
+        collapsible_head_byte,
+        collapsible_close_byte,
+        enclosing_div,
+    )
 }
 
 fn split_merged_div_close_opener_lines(lines: &mut Vec<String>, literal_lines: &[bool]) {

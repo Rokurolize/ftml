@@ -1,4 +1,8 @@
-use ftml::data::{PageInfo, ScoreValue};
+use ftml::data::{PageInfo, PageRef, ScoreValue};
+use ftml::delayed::{
+    DelayedInput, GeneratedInput, GeneratedKind, GeneratedValue, InputSegment,
+    SlotBindings, SlotId, TextOrigin, parse_delayed_list,
+};
 use ftml::layout::Layout;
 use ftml::parsing::{ParseError, ParseErrorKind};
 use ftml::render::{Render, html::HtmlRender, text::TextRender};
@@ -300,5 +304,80 @@ fn raw_escapes_preserve_literal_replacement_character_in_wikidot() {
         let (html, text) = render_clean(source);
         assert_eq!(html, expected_html, "{source:?}");
         assert_eq!(text, expected_text, "{source:?}");
+    }
+}
+
+#[test]
+fn generated_slots_over_raw_delimiters_are_not_delimiters() {
+    let page_info = page_info();
+    let mut sources = vec![String::new()];
+    for _ in 0..3 {
+        let longest = sources.last().map_or(0, String::len);
+        let grown = sources
+            .iter()
+            .filter(|source| source.len() == longest)
+            .flat_map(|source| ['@', '<', '>', 'a'].map(|next| format!("{source}{next}")))
+            .collect::<Vec<_>>();
+        sources.extend(grown);
+    }
+    sources.extend(
+        [
+            "@@@@@",
+            "@@a@@",
+            "@<a>@",
+            "@@<<>>@@\n",
+            "@@a@@@@b@@",
+            "@@@a@@@",
+            "@<a>@@<b>@",
+        ]
+        .map(str::to_owned),
+    );
+    for source in sources.iter().filter(|source| source.contains('@')) {
+        for first in 0..source.len() {
+            for second in first..source.len() {
+                let mut slots = vec![first, second];
+                slots.dedup();
+                assert_slots_survive(source, &slots, &page_info);
+            }
+        }
+    }
+}
+
+fn assert_slots_survive(source: &str, slots: &[usize], page_info: &PageInfo<'_>) {
+    let mut segments = Vec::new();
+    let mut cursor = 0;
+    for (index, &slot) in slots.iter().enumerate() {
+        segments.push(InputSegment::text(cursor..slot, TextOrigin::Authored));
+        segments.push(InputSegment::generated(GeneratedInput {
+            source_range: slot..slot + 1,
+            id: SlotId::new(1),
+            kind: GeneratedKind::PageLink,
+            occurrence: index as u32,
+        }));
+        cursor = slot + 1;
+    }
+    segments.push(InputSegment::text(
+        cursor..source.len(),
+        TextOrigin::Authored,
+    ));
+    let input = DelayedInput::new(source, segments).expect("ordered segments");
+    let bindings = SlotBindings::new(vec![(
+        SlotId::new(1),
+        GeneratedValue::PageLink {
+            page: PageRef::page_only("slot-target"),
+            label: Cow::Borrowed("Slot"),
+        },
+    )])
+    .expect("one binding");
+    for layout in [Layout::Wikidot, Layout::Wikijump] {
+        let settings = WikitextSettings::from_mode(WikitextMode::List, layout);
+        let delayed = parse_delayed_list(&input, page_info, &settings)
+            .unwrap_or_else(|error| panic!("{source:?} {slots:?}: {error:?}"));
+        let bound = delayed.bind(&bindings).expect("matching binding");
+        let html = bound.render_html(page_info, &settings).body().to_owned();
+        assert!(
+            html.contains("Slot"),
+            "{layout:?} {source:?} {slots:?}: {html}"
+        );
     }
 }

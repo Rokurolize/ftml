@@ -257,6 +257,13 @@ fn wikidot_bof_scored_anchor_leading_empty_raw(
             .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
+/// A generated slot stands for its value, so source bytes beneath it cannot
+/// delimit a raw span.
+fn delimiters_are_authored(parser: &Parser<'_, '_>, span: &RawSpan) -> bool {
+    !parser.generated_overlaps(span.start..span.start + 2)
+        && !parser.generated_overlaps(span.end - 2..span.end)
+}
+
 fn consume_wikidot_raw<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
@@ -279,6 +286,7 @@ fn consume_wikidot_raw<'r, 't>(
         source[opener_start..span.start]
             .bytes()
             .all(|byte| byte == b'@')
+            && delimiters_are_authored(parser, span)
     }) else {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     };
@@ -301,6 +309,11 @@ fn consume_wikidot_raw<'r, 't>(
             Some(span) => (span.start, None),
             None => (token_end, None),
         };
+        let span_is_authored =
+            span.is_none_or(|span| delimiters_are_authored(parser, &span));
+        if !span_is_authored && parser.current().span.start >= cursor {
+            break;
+        }
         let mut generated = Vec::new();
         while parser.current().span.start < target
             && parser.current().span.end <= target
@@ -315,10 +328,13 @@ fn consume_wikidot_raw<'r, 't>(
                     && wikidot_bof_scored_anchor_leading_empty_raw(
                         source, span.start, span.end,
                     ) => {}
-            Some(span) => {
+            Some(span) if span_is_authored => {
                 push_wikidot_raw_span(parser, span, &generated, &mut elements);
             }
-            None => elements.push(wikidot_literal_text(&source[cursor..target])),
+            _ if !generated.is_empty() => elements.push(Element::Delayed(
+                DelayedElement::raw(source, cursor..target, &generated),
+            )),
+            _ => elements.push(wikidot_literal_text(&source[cursor..target])),
         }
         cursor = target;
         if parser.current().token == Token::InputEnd {

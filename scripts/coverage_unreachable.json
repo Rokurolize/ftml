@@ -3443,15 +3443,15 @@
   ],
   "src/preproc/compatibility.rs": [
     [
-      169,
-      "skip_past_literal",
-      "7646f9d9b9de310d",
+      150,
+      "ccd_skip_past_literal",
+      "e0a6a6dafe2cdf09",
       "literal.contains(p) guarantees a range with r.start <= p, so idx >= 1."
     ],
     [
-      175,
-      "skip_past_literal",
-      "3778a7d7ec83d295",
+      156,
+      "ccd_skip_past_literal",
+      "c898d82419213fd7",
       "literal.contains(p) guarantees p < r.end for ranges[idx - 1]."
     ],
     [

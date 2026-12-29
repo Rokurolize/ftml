@@ -2414,3 +2414,42 @@ fn wikidot_refcorr351_spaced_empty_inline_families() {
         assert_eq!(&render_wikidot(source), expected, "{id}");
     }
 }
+
+fn render_wikidot_lenient(source: &str) -> String {
+    let page_info = dummy_page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut source = source.to_owned();
+    ftml::preprocess_for_layout(&mut source, settings.layout);
+    let tokenization = ftml::tokenize(&source);
+    let (tree, _errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+    HtmlRender.render(&tree, &page_info, &settings).body
+}
+
+/// MQ2-1764 (frozen Queue 2 case data): a triple-link label consisting
+/// only of a discarded control character is still an authored label in
+/// the reference, so the link renders with empty text instead of
+/// falling back to the page title. An absent or whitespace-only label
+/// keeps the title fallback.
+#[test]
+fn wikidot_triple_link_control_only_label_renders_empty() {
+    assert_eq!(
+        render_wikidot_lenient("[[[component:chicago-spirit|\u{7}]]]"),
+        "<p><a href=\"/component:chicago-spirit\"></a></p>",
+    );
+    assert_eq!(
+        render_wikidot_lenient("[[[component:chicago-spirit|\u{7}x]]]"),
+        "<p><a href=\"/component:chicago-spirit\">x</a></p>",
+    );
+}
+
+/// MQ2-1353 (frozen Queue 2 case data): a formatting pair whose body
+/// is only a discarded control character renders nothing in the
+/// reference; the empty element is dropped, unlike a pair whose body
+/// is a spaced empty-inline allocation (REFCORR351 l11), which stays.
+#[test]
+fn wikidot_control_only_format_pairs_vanish() {
+    assert_eq!(render_wikidot_lenient("//\u{8}//Zero.//"), "<p>Zero.//</p>");
+    assert_eq!(render_wikidot_lenient("a**\u{8}**b"), "<p>ab</p>");
+    assert_eq!(render_wikidot_lenient("__\u{8}__x"), "<p>x</p>");
+    assert_eq!(render_wikidot_lenient("--\u{8}--x"), "<p>x</p>");
+}

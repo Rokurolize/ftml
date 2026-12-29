@@ -9093,10 +9093,14 @@ fn empty_inline_scope_vanishes(element: &Element<'_>) -> bool {
                         ContainerType::Span | ContainerType::Size
                     ) && container
                         .has_internal_flag(WikidotInternalFlags::RETAIN_EMPTY_SPAN)))
-                && !container
+                && (container
                     .attributes()
                     .get()
-                    .contains_key("data-ftml-retain-control-format")
+                    .contains_key("data-ftml-control-only-format")
+                    || !container
+                        .attributes()
+                        .get()
+                        .contains_key("data-ftml-retain-control-format"))
         }
         Element::Color { elements, .. } => elements_render_empty(elements),
         _ => false,
@@ -9705,6 +9709,9 @@ fn drop_vanished_paragraphs(elements: &mut Vec<Element>) {
             container
                 .attributes_mut()
                 .remove("data-ftml-retain-control-format");
+            container
+                .attributes_mut()
+                .remove("data-ftml-control-only-format");
         } else if let Element::Color { attributes, .. } = element {
             attributes.remove(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER);
         }

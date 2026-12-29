@@ -207,7 +207,11 @@ fn scan_raw_html_escapes(source: &str) -> Vec<RawEscape> {
     let mut index = 0;
     let mut unclosed_line_end = None;
     while index + 1 < bytes.len() {
-        if bytes[index] == b'@' && bytes[index + 1] == b'<' {
+        let Some(at) = memchr::memchr(b'@', &bytes[index..]) else {
+            break;
+        };
+        index += at;
+        if index + 1 < bytes.len() && bytes[index + 1] == b'<' {
             if unclosed_line_end.is_some_and(|end| index < end) {
                 index += 1;
                 continue;

@@ -249,7 +249,11 @@ fn check_list_block_head_gates<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    if wikidot && parser.wikidot_li_pairing_depth() == 1 {
+    if wikidot
+        && parser.wikidot_li_pairing_depth() == 1
+        && (parser.wikidot_list_closer_present(false)
+            || parser.wikidot_list_closer_present(true))
+    {
         parser.compute_wikidot_li_pairing();
         parser.compute_wikidot_li_cross_scan();
     }
@@ -5164,6 +5168,13 @@ pub(super) fn same_kind_closers_ahead<'r, 't>(
 where
     'r: 't,
 {
+    let ordered = kind.eq_ignore_ascii_case("ol");
+    if !parser.wikidot_list_closer_present(ordered) {
+        return 0;
+    }
+    if let Some(closers) = parser.wikidot_list_closer_scan_outcome(true, ordered) {
+        return closers;
+    }
     let mut scan = parser.clone();
     let mut nested = 0i32;
     let mut closers = 0usize;
@@ -5209,6 +5220,7 @@ where
             unreachable!();
         }
     }
+    parser.cache_wikidot_list_closer_scan(true, ordered, closers);
     closers
 }
 

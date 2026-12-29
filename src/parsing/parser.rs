@@ -611,6 +611,8 @@ pub(super) struct ScanMemoCache<'t> {
     pub(super) wikidot_source_end_heads: Vec<(usize, usize)>,
     pub(super) wikidot_end_head_scan: Option<(usize, Option<usize>)>,
     pub(super) block_close_named_scans: FastMemoMap<&'static str, (usize, Option<usize>)>,
+    wikidot_list_closer_scans: BTreeMap<(usize, bool, bool, BlockEndScanContext), usize>,
+    wikidot_list_closer_presence: Option<(bool, bool)>,
     pub(super) wikidot_line_break_scan: Option<(usize, Option<usize>)>,
     pub(super) wikidot_lf_line_bounds: Option<(usize, usize)>,
     pub(super) unmatched_close_scan: super::unmatched_close_scan::UnmatchedCloseScanCache,
@@ -4566,6 +4568,59 @@ impl<'r, 't> Parser<'r, 't> {
         }
     }
 
+    pub(crate) fn wikidot_list_closer_scan_outcome(
+        &self,
+        same_kind: bool,
+        ordered: bool,
+    ) -> Option<usize> {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_list_closer_scans
+            .get(&(
+                self.current().span.start,
+                same_kind,
+                ordered,
+                self.block_end_scan_context(),
+            ))
+            .copied()
+    }
+
+    pub(crate) fn wikidot_list_closer_present(&self, ordered: bool) -> bool {
+        let mut memos = self.shared.store.memos.borrow_mut();
+        let presence = memos.wikidot_list_closer_presence.get_or_insert_with(|| {
+            let source = self.full_text().inner().as_bytes();
+            (
+                source_has_ascii_marker(source, b"[[/ul]]"),
+                source_has_ascii_marker(source, b"[[/ol]]"),
+            )
+        });
+        if ordered { presence.1 } else { presence.0 }
+    }
+
+    pub(crate) fn cache_wikidot_list_closer_scan(
+        &self,
+        same_kind: bool,
+        ordered: bool,
+        count: usize,
+    ) {
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_list_closer_scans
+            .insert(
+                (
+                    self.current().span.start,
+                    same_kind,
+                    ordered,
+                    self.block_end_scan_context(),
+                ),
+                count,
+            );
+    }
+
     pub(crate) fn wikidot_composite_span_close_outcome(
         &self,
         token_start: usize,
@@ -6528,6 +6583,12 @@ impl<'r, 't> Parser<'r, 't> {
             start,
         )
     }
+}
+
+fn source_has_ascii_marker(source: &[u8], marker: &[u8]) -> bool {
+    source
+        .windows(marker.len())
+        .any(|window| window.eq_ignore_ascii_case(marker))
 }
 
 fn find_stop_byte_forward(

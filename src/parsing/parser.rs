@@ -6490,6 +6490,24 @@ impl<'r, 't> Parser<'r, 't> {
             .record_delimiter_absence_context_free(closer, start, last_paragraph_break);
     }
 
+    pub(crate) fn triple_run_close_absent(&self, closer: Token, start: usize) -> bool {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .closer_scan
+            .triple_run_absent(closer, start)
+    }
+
+    pub(crate) fn record_triple_run_close_absent(&self, closer: Token, start: usize) {
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .closer_scan
+            .record_triple_run_absence(closer, start);
+    }
+
     /// Whether a Wikidot math scan starting at absolute token index `start`
     /// provably reaches `InputEnd` without a `RightMath` closer.
     pub(crate) fn math_close_absent(&self, start: usize) -> bool {

@@ -75,6 +75,7 @@ struct DelimiterAbsence {
 pub(crate) struct CloserScanCache {
     token_count: usize,
     delimiter_absences: Vec<DelimiterAbsence>,
+    triple_run_absences: Vec<(Token, usize)>,
     /// Smallest index from which the Wikidot math scan reaches `InputEnd`.
     math_absence: Option<usize>,
 }
@@ -84,6 +85,7 @@ impl CloserScanCache {
         Self {
             token_count,
             delimiter_absences: Vec::new(),
+            triple_run_absences: Vec::new(),
             math_absence: None,
         }
     }
@@ -186,6 +188,24 @@ impl CloserScanCache {
                 plain: (!context_free).then_some(proof),
                 context_free: context_free.then_some(proof),
             }),
+        }
+    }
+
+    pub(crate) fn triple_run_absent(&self, closer: Token, start: usize) -> bool {
+        self.triple_run_absences
+            .iter()
+            .any(|(token, absence)| *token == closer && start >= *absence)
+    }
+
+    pub(crate) fn record_triple_run_absence(&mut self, closer: Token, start: usize) {
+        match self
+            .triple_run_absences
+            .iter_mut()
+            .find(|(token, _)| *token == closer)
+        {
+            Some((_, absence)) if start < *absence => *absence = start,
+            Some(_) => {}
+            None => self.triple_run_absences.push((closer, start)),
         }
     }
 

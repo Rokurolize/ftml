@@ -560,6 +560,10 @@ pub(super) fn triple_run_close(
     let source = parser.full_text().inner();
     let bytes = source.as_bytes();
     let open_end = parser.current().span.end;
+    let scan_start = parser.ahead_token_index();
+    if parser.triple_run_close_absent(token, scan_start) {
+        return None;
+    }
     if token == Token::Subscript {
         let mut index = open_end;
         while index + 2 < bytes.len() {
@@ -584,6 +588,7 @@ pub(super) fn triple_run_close(
                 index += 1;
             }
         }
+        parser.record_triple_run_close_absent(token, scan_start);
         return None;
     }
     let remaining = parser.remaining();
@@ -616,6 +621,7 @@ pub(super) fn triple_run_close(
             });
         }
     }
+    parser.record_triple_run_close_absent(token, scan_start);
     None
 }
 

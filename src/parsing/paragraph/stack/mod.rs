@@ -2163,7 +2163,7 @@ impl<'t> ParagraphStack<'t> {
         let underscore_break_before_pre_break_line =
             mem::take(&mut self.current_run.underscore_break_before_pre_break_line);
         if paragraph_safe
-            && matches!(&element, Element::Text(text) if text != " ")
+            && matches!(&element, Element::Text(text) if !self.wikidot || text != " ")
             && !self.suppression_seams.keep_pending_unwrap
             && self.suppression_seams.pending.is_empty()
             && !self.suppression_seams.keep_post_list_break

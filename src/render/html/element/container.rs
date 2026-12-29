@@ -36,6 +36,10 @@ pub fn render_container(ctx: &mut HtmlContext, container: &Container) {
         return;
     }
 
+    if super::link::render_wikidot_paragraph_anchor_html(ctx, container) {
+        return;
+    }
+
     if render_wikidot_split_tab_panel(ctx, container) {
         return;
     }

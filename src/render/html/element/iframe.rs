@@ -127,14 +127,11 @@ pub fn render_wikidot_inline_html_run(ctx: &mut HtmlContext, elements: &[Element
     }
 }
 
-fn render_html_with_tail(
-    ctx: &mut HtmlContext,
+fn html_block_iframe_src(
+    ctx: &HtmlContext,
     contents: &str,
     attributes: &AttributeMap,
-    tail: &[Element],
-) {
-    debug!("Rendering html block (submitting to remote for iframe)");
-
+) -> String {
     let placeholder_offsets: Vec<usize> = if ctx.layout().legacy() {
         attributes
             .get()
@@ -155,38 +152,57 @@ fn render_html_with_tail(
     } else {
         ctx.handle().post_html(ctx.info(), contents)
     };
-    let src = normalize_href(&iframe_url, None);
+    normalize_href(&iframe_url, None).into_owned()
+}
+
+fn write_html_block_iframe_attributes(
+    iframe: &mut super::super::builder::HtmlBuilderTag<'_, '_, '_, '_, '_>,
+    src: &str,
+    attributes: &AttributeMap,
+) {
+    let wikidot_attributes = attributes.get();
+    let user_class: &str = wikidot_attributes.get("class").map_or("", AsRef::as_ref);
+    let user_style: &str = wikidot_attributes.get("style").map_or("", AsRef::as_ref);
+    let class = if user_class.is_empty() {
+        Cow::Borrowed("html-block-iframe")
+    } else {
+        Cow::Owned(format!("{user_class} html-block-iframe"))
+    };
+    // Wikidot emits the class attribute before the style attribute when a
+    // user class is supplied, but after it when only the fixed class is
+    // present. Both orders are pinned by the saved-page captures.
+    if user_class.is_empty() {
+        iframe.attr(attr!(
+            "src" => src,
+            "allowtransparency" => "true",
+            "frameborder" => "0",
+            "style" => &user_style; if !user_style.is_empty(),
+            "class" => &class,
+        ));
+    } else {
+        iframe.attr(attr!(
+            "src" => src,
+            "allowtransparency" => "true",
+            "frameborder" => "0",
+            "class" => &class,
+            "style" => &user_style; if !user_style.is_empty(),
+        ));
+    }
+}
+
+fn render_html_with_tail(
+    ctx: &mut HtmlContext,
+    contents: &str,
+    attributes: &AttributeMap,
+    tail: &[Element],
+) {
+    debug!("Rendering html block (submitting to remote for iframe)");
+
+    let src = html_block_iframe_src(ctx, contents, attributes);
 
     if ctx.layout().legacy() {
-        let wikidot_attributes = attributes.get();
-        let user_class: &str = wikidot_attributes.get("class").map_or("", AsRef::as_ref);
-        let user_style: &str = wikidot_attributes.get("style").map_or("", AsRef::as_ref);
-        let class = if user_class.is_empty() {
-            Cow::Borrowed("html-block-iframe")
-        } else {
-            Cow::Owned(format!("{user_class} html-block-iframe"))
-        };
-        // Wikidot emits the class attribute before the style attribute when a
-        // user class is supplied, but after it when only the fixed class is
-        // present. Both orders are pinned by the saved-page captures.
         let mut iframe = ctx.html().iframe();
-        if user_class.is_empty() {
-            iframe.attr(attr!(
-                "src" => &src,
-                "allowtransparency" => "true",
-                "frameborder" => "0",
-                "style" => &user_style; if !user_style.is_empty(),
-                "class" => &class,
-            ));
-        } else {
-            iframe.attr(attr!(
-                "src" => &src,
-                "allowtransparency" => "true",
-                "frameborder" => "0",
-                "class" => &class,
-                "style" => &user_style; if !user_style.is_empty(),
-            ));
-        }
+        write_html_block_iframe_attributes(&mut iframe, &src, attributes);
         if !tail.is_empty() {
             iframe.inner(|ctx| render_wikidot_iframe_tail(ctx, tail));
         }
@@ -199,7 +215,22 @@ fn render_html_with_tail(
     }
 }
 
-fn render_wikidot_iframe_tail(ctx: &mut HtmlContext, tail: &[Element]) {
+/// The html-block iframe start tag with no closing tag. When an anchor scope
+/// folds into the iframe (see `render_wikidot_paragraph_anchor_html`), live
+/// leaves the iframe open and the anchor's tail lands inside a reopened
+/// anchor within it.
+pub(super) fn render_html_iframe_open(
+    ctx: &mut HtmlContext,
+    contents: &str,
+    attributes: &AttributeMap,
+) {
+    let src = html_block_iframe_src(ctx, contents, attributes);
+    let mut iframe = ctx.html().iframe();
+    write_html_block_iframe_attributes(&mut iframe, &src, attributes);
+    iframe.omit_close();
+}
+
+pub(super) fn render_wikidot_iframe_tail(ctx: &mut HtmlContext, tail: &[Element]) {
     fn render_tail_elements(ctx: &mut HtmlContext, elements: &[Element]) {
         for element in elements {
             if let Element::Text(text) = element

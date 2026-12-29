@@ -2300,6 +2300,28 @@ impl<'t> ParagraphStack<'t> {
         {
             self.finished.pop();
         }
+        // The separator end_paragraph_at_break_after appends for a bare
+        // unwrapped run is the same seam in another form: the run the module
+        // terminates (the kind left after a block container, with no <p>
+        // wrapper) leaves a Text("\n") at the finished tail, and the
+        // reference's module token absorbs that separator too (Deepwell
+        // CSS-placeholder theme pages: [[/iftags]]</div> gained a newline
+        // once the placeholder left a Style token after such a run). Drop
+        // only the separator the pending flag marks as this run's own, so
+        // separators before other blocks (a rule, an inner div) and between
+        // two bare prose runs stay.
+        if self.wikidot
+            && matches!(&element, Element::Module(_) | Element::Style(_))
+            && self.current.is_empty()
+            && self.current_run.pending_unwrapped_separator
+            && matches!(
+                self.finished.last(),
+                Some(Element::Text(text)) if text == " " || text == "\n"
+            )
+        {
+            self.finished.pop();
+            self.current_run.pending_unwrapped_separator = false;
+        }
         // pw65a: the first content element after a stash-formed explicit
         // list (blank line seen) opens its paragraph with live's leading
         // `<br />`; a same-line follower (no blank) attaches bare. Any

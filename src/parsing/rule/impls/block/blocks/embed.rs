@@ -268,6 +268,7 @@ fn wikidot_embed_attribute_kept(name: &str, value: &Option<(char, String)>) -> b
 }
 
 fn normalize_wikidot_embed_attribute_value(value: &str, name: &str) -> String {
+    let value = crate::parsing::discard_wikidot_controls(Cow::Borrowed(value));
     let mut normalized = String::with_capacity(value.len());
     let mut pending_space = false;
     let mut leading_space = false;
@@ -472,6 +473,7 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
 }
 
 fn wikidot_embed_source(source: &str) -> String {
+    let source = crate::parsing::discard_wikidot_controls(Cow::Borrowed(source));
     let mut encoded = String::with_capacity(source.len());
     for character in source.trim().chars() {
         if character.is_whitespace() {

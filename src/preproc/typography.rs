@@ -833,9 +833,8 @@ fn next_index_at_or_after(
 fn wikidot_head_value_ranges(text: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut cursor = 0usize;
-    while let Some(relative_open) = text[cursor..].find("[[") {
+    while let Some(open) = crate::text::find_double_left_bracket(text, cursor) {
         crate::work::record_work(1);
-        let open = cursor + relative_open;
         let Some(relative_close) = text[open + 2..].find("]]") else {
             break;
         };
@@ -911,9 +910,8 @@ fn wikidot_head_value_ranges(text: &str) -> Vec<Range<usize>> {
 fn native_head_value_ranges(text: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut cursor = 0usize;
-    while let Some(relative_open) = text[cursor..].find("[[") {
+    while let Some(open) = crate::text::find_double_left_bracket(text, cursor) {
         crate::work::record_work(1);
-        let open = cursor + relative_open;
         let Some(relative_close) = text[open + 2..].find("]]") else {
             break;
         };
@@ -1107,9 +1105,8 @@ fn wikidot_block_attribute_ranges(text: &str) -> Vec<Range<usize>> {
     }
     let mut ranges = Vec::new();
     let mut cursor = 0usize;
-    while let Some(relative_open) = text[cursor..].find("[[") {
+    while let Some(open) = crate::text::find_double_left_bracket(text, cursor) {
         crate::work::record_work(1);
-        let open = cursor + relative_open;
         let head_end = text[open + 2..]
             .find("]]")
             .map_or(text.len(), |relative| open + 2 + relative + 2);

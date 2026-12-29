@@ -210,3 +210,16 @@ pub(crate) fn find_ascii_case_insensitive(
         cursor = pos + 1;
     }
 }
+
+pub(crate) fn find_double_left_bracket(text: &str, from: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut pos = from;
+    while pos < bytes.len() {
+        let found = memchr::memchr(b'[', &bytes[pos..])? + pos;
+        if bytes.get(found + 1) == Some(&b'[') {
+            return Some(found);
+        }
+        pos = found + 1;
+    }
+    None
+}

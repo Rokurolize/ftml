@@ -687,71 +687,6 @@ pub(crate) fn append_wikidot_footnote_trailing_list_break(
     }
 }
 
-pub(crate) fn wikidot_eject_note_post_list_orphan_closer<'t>(
-    elements: &mut Vec<Element<'t>>,
-) -> Option<Vec<Element<'t>>> {
-    if !wikidot_elements_contain_marker(elements, "[[hidden]]") {
-        return None;
-    }
-    let list_idx = elements
-        .iter()
-        .rposition(|element| matches!(element, Element::List { .. }))?;
-    if list_idx + 1 >= elements.len() {
-        return None;
-    }
-    let tail = elements.split_off(list_idx + 1);
-    if !wikidot_elements_contain_marker(&tail, "[[/hidden]]") {
-        elements.extend(tail);
-        return None;
-    }
-    let mut ejected = vec![Element::LineBreak];
-    ejected.extend(wikidot_flatten_element_text_runs(&tail));
-    Some(ejected)
-}
-
-fn wikidot_elements_contain_marker(elements: &[Element<'_>], marker: &str) -> bool {
-    let marker = marker.to_ascii_lowercase();
-    elements.iter().any(|element| {
-        wikidot_collect_element_text(element)
-            .to_ascii_lowercase()
-            .contains(&marker)
-    })
-}
-
-fn wikidot_collect_element_text(element: &Element<'_>) -> String {
-    match element {
-        Element::Text(text) | Element::Raw(text) => text.to_string(),
-        Element::Container(container) => container
-            .elements()
-            .iter()
-            .map(wikidot_collect_element_text)
-            .collect(),
-        _ => String::new(),
-    }
-}
-
-fn wikidot_flatten_element_text_runs<'t>(elements: &[Element<'t>]) -> Vec<Element<'t>> {
-    let mut out = Vec::new();
-    for element in elements {
-        match element {
-            Element::Text(text) | Element::Raw(text) => {
-                out.push(Element::Text(text.clone()))
-            }
-            Element::Container(container)
-                if container.ctype() == ContainerType::Paragraph =>
-            {
-                for inner in container.elements() {
-                    if let Element::Text(text) | Element::Raw(text) = inner {
-                        out.push(Element::Text(text.clone()));
-                    }
-                }
-            }
-            other => out.push(other.clone()),
-        }
-    }
-    out
-}
-
 /// Live Wikidot closes a div or note at the closer line of a collapsible
 /// opened on a list line inside it: everything in the body gathered after
 /// that line belongs outside the block, in order. The boundary is the
@@ -1194,8 +1129,8 @@ mod targeted_block_helpers_tests {
     use crate::layout::Layout;
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{
-        AttributeMap, CollapsibleElement, Container, ContainerType, Element, LinkLabel,
-        LinkLocation, LinkType, PartialElement,
+        AttributeMap, CollapsibleElement, Element, LinkLabel, LinkLocation, LinkType,
+        PartialElement,
     };
     use std::borrow::Cow;
 
@@ -1260,25 +1195,6 @@ mod targeted_block_helpers_tests {
         let mut elements = vec![Element::LineBreak, Element::LineBreak];
         drop_wikidot_trailing_vanish_breaks(&mut elements);
         assert!(elements.is_empty());
-
-        let elements = vec![
-            Element::Text(Cow::Borrowed("a")),
-            Element::Raw(Cow::Borrowed("b")),
-            Element::Container(Container::new(
-                ContainerType::Paragraph,
-                vec![Element::Text(Cow::Borrowed("c")), Element::LineBreak],
-                AttributeMap::new(),
-            )),
-            Element::LineBreak,
-            Element::Color {
-                color: Cow::Borrowed("red"),
-                background: false,
-                elements: vec![Element::Text(Cow::Borrowed("d"))],
-                attributes: AttributeMap::new(),
-            },
-        ];
-        let flat = wikidot_flatten_element_text_runs(&elements);
-        assert_eq!(flat.len(), 5);
 
         let source = String::from("abcdefghij");
         let anchor = source_anchor(&source);

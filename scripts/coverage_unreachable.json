@@ -1389,9 +1389,9 @@
       "skip_comment only returns None when self.tokens.get(idx) is None."
     ],
     [
-      3449,
+      3514,
       "finish",
-      "bf95189821a78263",
+      "dc992dbc837b8f63",
       "Every paired block satisfies pair.head_end <= pair.closer < self.tokens.len()."
     ],
     [
@@ -3169,9 +3169,9 @@
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],
     [
-      1928,
+      2052,
       "next_line_is_plain_continuation",
-      "490a503462c48ccf",
+      "49020213745f0d5f",
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],
     [

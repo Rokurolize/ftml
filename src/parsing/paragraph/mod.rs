@@ -206,7 +206,6 @@ where
     let mut finished = false;
     let mut walk_visited: Vec<(usize, BodyWalkKey)> = Vec::new();
     let mut walk_started = false;
-    let mut literal_gallery_pending = false;
     let mut prev_inline_block_before_scored_anchor = false;
     let mut prev_nested_block_before_scored_anchor = false;
     let mut absorb_stray_break_neutralized = false;
@@ -898,10 +897,6 @@ where
                     finished = true;
                     None
                 } else {
-                    if literal_gallery_pending && wikidot_literal_gallery_close(parser) {
-                        stack.end_paragraph();
-                        literal_gallery_pending = false;
-                    }
                     if parser.current().token == Token::DiscardedControl {
                         stack.mark_wikidot_invisible_line_occupancy();
                     }
@@ -1206,11 +1201,6 @@ where
                 && errors.iter().any(|error| {
                     error.kind() == ParseErrorKind::RuleFailed
                         && error.rule() == "block-div"
-                });
-            let literal_gallery_line = parser.settings().layout.legacy()
-                && errors.iter().any(|error| {
-                    error.kind() == ParseErrorKind::RuleFailed
-                        && error.rule() == "block-gallery"
                 });
 
             if complete_raw_line_break && elements_begin_with_wikidot_center(&elements) {
@@ -1743,9 +1733,6 @@ where
             }
             if literal_div_line {
                 stack.mark_wikidot_literal_div_line();
-            }
-            if literal_gallery_line {
-                literal_gallery_pending = true;
             }
             if terminal_backslash && parser.settings().layout.legacy() {
                 if parser.full_text().inner().ends_with("\u{fffd}\\") {

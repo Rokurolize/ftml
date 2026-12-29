@@ -223,6 +223,7 @@ pub enum WikidotBlockCloseKind<'t> {
         /// this closer.
         trailing_raw: WikidotTrailingRawShape,
         pipe_suffix_spaced: bool,
+        joins_line_rule: bool,
     },
     Collapsible {
         head: usize,
@@ -274,12 +275,14 @@ impl WikidotBlockCloseKind<'_> {
                 keep_trailing_break,
                 trailing_raw,
                 pipe_suffix_spaced,
+                joins_line_rule,
             } => WikidotBlockCloseKind::Div {
                 head: *head,
                 scored: *scored,
                 keep_trailing_break: *keep_trailing_break,
                 trailing_raw: *trailing_raw,
                 pipe_suffix_spaced: *pipe_suffix_spaced,
+                joins_line_rule: *joins_line_rule,
             },
             WikidotBlockCloseKind::Collapsible { head } => {
                 WikidotBlockCloseKind::Collapsible { head: *head }
@@ -660,6 +663,7 @@ mod tests {
             keep_trailing_break: false,
             trailing_raw: WikidotTrailingRawShape::Other,
             pipe_suffix_spaced: true,
+            joins_line_rule: false,
         });
         assert_eq!(partial.name(), "WikidotBlockClose");
         assert_eq!(partial.parse_error_kind(), ParseErrorKind::NoRulesMatch);
@@ -750,6 +754,7 @@ mod targeted_tests {
                     keep_trailing_break: true,
                     trailing_raw: WikidotTrailingRawShape::Pair,
                     pipe_suffix_spaced: false,
+                    joins_line_rule: false,
                 },
                 1,
             ),

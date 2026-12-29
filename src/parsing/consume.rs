@@ -876,6 +876,12 @@ where
                 parser.full_text().inner(),
                 closer_byte,
             ),
+            joins_line_rule: pair.scored
+                && wikidot_scored_div_joins_line_rule(
+                    parser.full_text().inner(),
+                    pair.head_byte,
+                    closer_byte,
+                ),
         },
         WikidotBlockKind::Collapsible => WikidotBlockCloseKind::Collapsible {
             head: pair.head_byte,
@@ -898,6 +904,20 @@ where
         },
         _ => unreachable!("emits_flat only allows Div, Collapsible, Note, and Align"),
     })
+}
+
+/// Text_Wiki's Div rule trims a scored body before the List and Center rules
+/// read lines, so a one-line body puts the closer on the opener's line.
+fn wikidot_scored_div_joins_line_rule(source: &str, head: usize, closer: usize) -> bool {
+    let line_start = source[..head].rfind('\n').map_or(0, |index| index + 1);
+    let prefix = &source[line_start..head];
+    let owned = prefix.starts_with("= ")
+        || prefix.trim_start_matches(' ').starts_with(['*', '#'])
+            && prefix.trim_start_matches(' ')[1..].starts_with(' ');
+    owned
+        && source[head..closer]
+            .split_once("]]")
+            .is_some_and(|(_, body)| !body.trim().contains('\n'))
 }
 
 fn wikidot_row_suffix_cut(kind: &WikidotBlockCloseKind<'_>) -> RowSuffixCut {
@@ -1120,24 +1140,56 @@ fn render_interior_next_line_shape(parser: &Parser<'_, '_>) -> RenderInteriorNex
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
                 return RenderInteriorNext::Blank;
             }
+            Token::LeftBlock | Token::LeftBlockStar
+                if render_interior_next_token(parser, index)
+                    .is_some_and(|name| is_inline_block_name(name.slice)) =>
+            {
+                return RenderInteriorNext::Plain;
+            }
             Token::LeftBlock | Token::LeftBlockStar | Token::LeftBlockEnd => {
                 return RenderInteriorNext::Block;
             }
-            // L8.5: live drops the closer break before a fresh list
-            // (P27, l-coll-item-cross) but keeps it before tables.
-            Token::BulletItem | Token::NumberedItem => {
+            Token::ClearFloatLeft
+            | Token::ClearFloatRight
+            | Token::ClearFloatBoth
+            | Token::Quote
+            | Token::BulletItem
+            | Token::NumberedItem => {
                 return RenderInteriorNext::Block;
+            }
+            Token::Heading | Token::Equals => {
+                let spaced = render_interior_next_token(parser, index)
+                    .is_some_and(|next| next.token == Token::Whitespace);
+                let separator =
+                    parser.full_text().inner()[token.span.start..].starts_with("====");
+                return if spaced || separator {
+                    RenderInteriorNext::Block
+                } else {
+                    RenderInteriorNext::Plain
+                };
+            }
+            Token::TripleDash => {
+                return if token.slice.len() >= 4 {
+                    RenderInteriorNext::Block
+                } else {
+                    RenderInteriorNext::Plain
+                };
             }
             Token::TableColumn
             | Token::TableColumnRight
             | Token::TableColumnCenter
-            | Token::TableColumnTitle
-            | Token::Quote
-            | Token::Heading
-            | Token::TripleDash => return RenderInteriorNext::Breakable,
+            | Token::TableColumnTitle => return RenderInteriorNext::Breakable,
             _ => return RenderInteriorNext::Plain,
         }
     }
+}
+
+fn is_inline_block_name(name: &str) -> bool {
+    [
+        "image", "span", "a", "size", "user", "date", "file", "button",
+    ]
+    .iter()
+    .any(|inline| name.eq_ignore_ascii_case(inline))
 }
 
 fn render_interior_plain_line_ahead(parser: &Parser<'_, '_>) -> bool {
@@ -1150,8 +1202,9 @@ fn render_interior_plain_line_ahead(parser: &Parser<'_, '_>) -> bool {
         index += 1;
         match token.token {
             Token::Whitespace => {}
-            Token::LineBreak | Token::InputEnd => return !first_meaningful,
-            Token::ParagraphBreak => return false,
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
+                return !first_meaningful;
+            }
             Token::LeftBlock
             | Token::LeftBlockEnd
             | Token::LeftBlockStar
@@ -1342,7 +1395,16 @@ where
     } else {
         false
     };
-    if !ate_break {
+    let list_rule_owns_break = matches!(
+        close_element,
+        Element::Partial(PartialElement::WikidotBlockClose(
+            WikidotBlockCloseKind::Div {
+                joins_line_rule: true,
+                ..
+            }
+        ))
+    );
+    if !ate_break || list_rule_owns_break {
         return Ok(Some(ok!(false; close_element, Vec::new())));
     }
     match render_interior_next_line_shape(&probe) {

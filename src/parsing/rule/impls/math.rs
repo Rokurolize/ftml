@@ -477,6 +477,7 @@ where
                     wikidot_math_inline_block_open(parser)
                     && actionable
                 {
+                    let name = name.strip_suffix('_').unwrap_or(&name);
                     span_open |= name.eq_ignore_ascii_case("span");
                     size_open |= name.eq_ignore_ascii_case("size");
                     a_open |= name.eq_ignore_ascii_case("a");

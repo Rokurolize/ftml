@@ -397,6 +397,12 @@ fn is_native_list_item_line(line: &str) -> bool {
     stripped[1..].starts_with([' ', '\t'])
 }
 
+fn on_native_list_item_line(source: &str, byte: usize) -> bool {
+    let start = source[..byte].rfind('\n').map_or(0, |newline| newline + 1);
+    let line = source[start..].split('\n').next().unwrap_or("");
+    is_native_list_item_line(line.strip_suffix('\r').unwrap_or(line))
+}
+
 fn is_simple_table_row_line(line: &str) -> bool {
     if line.starts_with("||") {
         return true;
@@ -3132,6 +3138,68 @@ impl<'a, 't> Scanner<'a, 't> {
         pairs
     }
 
+    /// The item ends at the head's line, so the block's closer ends whichever
+    /// block is open around the list instead, up to the enclosing table cell.
+    fn flatten_pairs_around_item_headed_divs(&mut self) {
+        let mut heads: Vec<usize> = self
+            .output
+            .pairs
+            .iter()
+            .filter(|pair| {
+                pair.kind == WikidotBlockKind::Div
+                    && !pair.scored
+                    && on_native_list_item_line(self.source, pair.head_byte)
+                    && self.source[pair.head_byte..pair.closer_byte].contains('\n')
+            })
+            .map(|pair| pair.head_byte)
+            .collect();
+        if heads.is_empty() {
+            return;
+        }
+        heads.sort_unstable();
+        let mut cells: Vec<(usize, usize)> = self
+            .output
+            .pairs
+            .iter()
+            .filter(|pair| pair.kind == WikidotBlockKind::Cell)
+            .map(|pair| (pair.head_byte, pair.closer_byte))
+            .collect();
+        cells.sort_unstable();
+        let mut enclosing: Vec<usize> = (0..self.output.pairs.len())
+            .filter(|&index| self.output.pairs[index].kind.emits_flat())
+            .collect();
+        enclosing.sort_unstable_by_key(|&index| self.output.pairs[index].head_byte);
+
+        let mut cells = cells.into_iter().peekable();
+        let mut open_cells: Vec<(usize, usize)> = Vec::new();
+        let mut reach: Vec<(usize, usize)> = Vec::with_capacity(heads.len());
+        for head in heads {
+            while let Some(cell) = cells.next_if(|&(start, _)| start < head) {
+                open_cells.push(cell);
+            }
+            while open_cells.last().is_some_and(|&(_, end)| end < head) {
+                open_cells.pop();
+            }
+            reach.push((open_cells.last().map_or(0, |&(start, _)| start), head));
+        }
+        reach.sort_unstable();
+        let mut reach = reach.into_iter().peekable();
+        let mut pending: BTreeSet<usize> = BTreeSet::new();
+        for index in enclosing {
+            let pair = &mut self.output.pairs[index];
+            while let Some((_, head)) = reach.next_if(|&(from, _)| from <= pair.head_byte)
+            {
+                pending.insert(head);
+            }
+            while pending.first().is_some_and(|&head| head <= pair.head_byte) {
+                pending.pop_first();
+            }
+            if pending.first().is_some_and(|&head| head < pair.closer_byte) {
+                pair.flat = true;
+            }
+        }
+    }
+
     fn finish(mut self) -> WikidotBlockPairs {
         let synthetic_notes = self.crossed_empty_note_pairs();
         self.output.pairs.extend(synthetic_notes);
@@ -3436,6 +3504,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 sources.push((start, end));
             }
         }
+        self.flatten_pairs_around_item_headed_divs();
         for index in 0..self.output.pairs.len() {
             let pair = &self.output.pairs[index];
             if pair.kind != WikidotBlockKind::Collapsible || pair.flat {

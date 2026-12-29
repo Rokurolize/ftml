@@ -56,7 +56,7 @@ fn wikidot_physical_line_blocks_require_column_zero() {
 }
 
 #[test]
-fn wikidot_literal_gallery_close_preserves_the_next_physical_line() {
+fn wikidot_literal_gallery_stays_in_its_paragraph() {
     for (prefix, label, rendered_prefix) in
         [(" ", "SPACE", ""), ("\t", "TAB", ""), ("X", "TEXT", "X")]
     {
@@ -66,8 +66,8 @@ fn wikidot_literal_gallery_close_preserves_the_next_physical_line() {
         assert_eq!(
             html,
             format!(
-                "<p>{rendered_prefix}[[gallery]]<br />\n{label}_BODY<br /></p>\
-                 <p>[[/gallery]]</p><p>{label}_NEXT</p>"
+                "<p>{rendered_prefix}[[gallery]]<br />\n{label}_BODY<br />\n\
+                 [[/gallery]]</p><p>{label}_NEXT</p>"
             ),
             "{label}",
         );

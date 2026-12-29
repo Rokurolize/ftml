@@ -1148,9 +1148,18 @@ where
     // The Wikidot [[html]] body is raw source captured from the byte after the
     // opener, so the space that follows a head-less opener belongs to the body
     // and must not be consumed by the generic block-head spacing rule.
-    let raw_opener_body =
-        parser.settings().layout.legacy() && block.kind == BlockKind::Html;
-    if !raw_opener_body {
+    let keeps_space_after_opener = parser.settings().layout.legacy()
+        && match block.kind {
+            BlockKind::Html => true,
+            BlockKind::Social => !in_head,
+            BlockKind::Anchor => {
+                !in_head
+                    && parser.full_text().inner()[parser.current().span.start..]
+                        .starts_with(" _\n")
+            }
+            _ => false,
+        };
+    if !keeps_space_after_opener {
         parser.get_optional_space()?;
     }
 

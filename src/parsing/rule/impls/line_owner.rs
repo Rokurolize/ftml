@@ -888,8 +888,15 @@ where
     if body_start != BlockBodyStart::NextPhysicalLine {
         return Ok(None);
     }
-    if matches!(owner, LineOwner::List { .. }) && matches!(head, BlockHead::Align(_)) {
-        return Ok(None);
+    if matches!(owner, LineOwner::List { .. }) {
+        let stays_flat = match &head {
+            BlockHead::Align(_) => true,
+            BlockHead::Div(_) => parser.wikidot_li_collect_top().is_none(),
+            _ => false,
+        };
+        if stays_flat {
+            return Ok(None);
+        }
     }
     if matches!(owner, LineOwner::DefinitionList) && matches!(head, BlockHead::Align(_)) {
         return Ok(None);

@@ -413,6 +413,18 @@ impl<'t> ParagraphStack<'t> {
     }
 
     fn wikidot_unmatched_flat_div_close(&self) -> bool {
+        let last_block = self
+            .finished
+            .iter()
+            .rfind(|element| !matches!(element, Element::Text(_)));
+        if !matches!(
+            last_block,
+            Some(Element::Partial(PartialElement::WikidotBlockClose(
+                WikidotBlockCloseKind::Div { scored: false, .. },
+            )))
+        ) {
+            return false;
+        }
         let mut balance: i32 = 0;
         let mut unmatched = false;
         for element in &self.finished {
@@ -469,8 +481,10 @@ impl<'t> ParagraphStack<'t> {
             element,
             Element::Partial(
                 PartialElement::WikidotBlockClose(
-                    WikidotBlockCloseKind::Div { .. }
-                        | WikidotBlockCloseKind::Collapsible { .. }
+                    WikidotBlockCloseKind::Div {
+                        joins_line_rule: false,
+                        ..
+                    } | WikidotBlockCloseKind::Collapsible { .. }
                         | WikidotBlockCloseKind::CollapsibleCrossedBottom { .. }
                         | WikidotBlockCloseKind::Note { .. }
                         | WikidotBlockCloseKind::Align { .. }
@@ -2167,6 +2181,18 @@ impl<'t> ParagraphStack<'t> {
             self.paragraph_break_since_element = false;
             self.current.push(element);
             return;
+        }
+        if self.wikidot
+            && self.current.is_empty()
+            && matches!(
+                element,
+                Element::Partial(PartialElement::WikidotBlockClose(
+                    WikidotBlockCloseKind::Div { scored: false, .. }
+                ))
+            )
+            && self.wikidot_post_explicit_list_break()
+        {
+            self.finished.pop();
         }
         let keep_prose_absorb = self.wikidot
             && self.suppression_seams.keep_pending_unwrap

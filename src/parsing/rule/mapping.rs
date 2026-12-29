@@ -43,6 +43,7 @@ pub fn get_rules_for_token(current: &ExtractedToken) -> &'static [Rule] {
         Token::RightParentheses => &[RULE_TEXT],
         Token::LeftMath => &[RULE_MATH],
         Token::RightMath => &[],
+        Token::DoubleDash if current.slice.len() == 4 => &[RULE_STRIKETHROUGH_QUAD],
         Token::DoubleDash => &[RULE_STRIKETHROUGH_DASH, RULE_DASH],
         Token::TripleDash => &[RULE_HORIZONTAL_RULE, RULE_DASH_RUN],
         Token::DoubleTilde => &[RULE_STRIKETHROUGH_TILDE],

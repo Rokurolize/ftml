@@ -173,6 +173,7 @@ impl Token {
             text,
             TokenLexer::parse(Rule::document, text),
         );
+        let tokens = scanner::rewrite_pest_dash_runs(text, tokens);
         scanner::rewrite_pest_math_closers(text, tokens)
     }
 

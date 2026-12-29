@@ -56,6 +56,8 @@ fn extract_all_with_comment_scan_visits(
     let mut comment_closers = CommentCloserCursor::new(bytes);
     let mut comment_active = false;
     let mut comment_closer_bracket = None;
+    let mut quad_dash_body_marker = None;
+    let mut dash_run_remainder_pending = false;
     let mut bracket_run = None::<(u8, usize)>;
     let mut index = 0;
     while index < bytes.len() {
@@ -104,8 +106,39 @@ fn extract_all_with_comment_scan_visits(
         if token == Token::LeftComment {
             comment_active = true;
         }
-        crate::work::record_work(1);
-        push(&mut tokens, text, token, start, end);
+        let mut token = token;
+        if quad_dash_body_marker == Some(start) && token == Token::DoubleDash {
+            token = Token::TripleDash;
+            quad_dash_body_marker = None;
+        }
+        if token == Token::TripleDash
+            && end - start == 4
+            && !preserve_dash_run(bytes, start, end)
+        {
+            if dash_run_remainder_pending {
+                push_dash_run(&mut tokens, text, start, end);
+                crate::work::record_work(1);
+                dash_run_remainder_pending = true;
+            } else {
+                quad_dash_body_marker = quad_dash_body_marker_at(bytes, start, end);
+                let token = quad_dash_body_marker
+                    .map_or(Token::TripleDash, |_| Token::DoubleDash);
+                crate::work::record_work(1);
+                push(&mut tokens, text, token, start, end);
+                dash_run_remainder_pending = false;
+            }
+        } else if token == Token::TripleDash
+            && end - start >= 4
+            && (end - start) % 5 >= 2
+            && !preserve_dash_run(bytes, start, end)
+        {
+            push_dash_run(&mut tokens, text, start, end);
+            crate::work::record_work((end - start).div_ceil(5));
+            dash_run_remainder_pending = (end - start) % 5 >= 2;
+        } else {
+            crate::work::record_work(1);
+            push(&mut tokens, text, token, start, end);
+        }
         index = end;
     }
 
@@ -170,6 +203,137 @@ fn push<'t>(
         slice: &text[start..end],
         span: start..end,
     });
+}
+
+fn push_dash_run<'t>(
+    tokens: &mut Vec<ExtractedToken<'t>>,
+    text: &'t str,
+    start: usize,
+    end: usize,
+) {
+    let mut cursor = start;
+    while end - cursor >= 5 {
+        push(tokens, text, Token::TripleDash, cursor, cursor + 5);
+        cursor += 5;
+    }
+    match end - cursor {
+        4 => {
+            push(tokens, text, Token::DoubleDash, cursor, cursor + 2);
+            push(tokens, text, Token::DoubleDash, cursor + 2, end);
+        }
+        3 => {
+            push(tokens, text, Token::DoubleDash, cursor, cursor + 2);
+            push(tokens, text, Token::Other, cursor + 2, end);
+        }
+        2 => push(tokens, text, Token::DoubleDash, cursor, end),
+        1 => push(tokens, text, Token::Other, cursor, end),
+        0 => {}
+        _ => unreachable!(),
+    }
+}
+
+fn standalone_dash_run(bytes: &[u8], start: usize, end: usize) -> bool {
+    let at_physical_line_start =
+        start == 0 || matches!(bytes.get(start - 1), Some(b'\r' | b'\n'));
+    at_physical_line_start
+        && bytes[end..]
+            .iter()
+            .take_while(|byte| !matches!(byte, b'\r' | b'\n'))
+            .all(|byte| matches!(byte, b' ' | b'\t'))
+}
+
+fn preserve_dash_run(bytes: &[u8], start: usize, end: usize) -> bool {
+    standalone_dash_run(bytes, start, end) || bytes.get(end) == Some(&b']')
+}
+
+fn quad_dash_body_marker_at(bytes: &[u8], start: usize, end: usize) -> Option<usize> {
+    if !matches!(bytes.get(end), Some(b'['))
+        && !(bytes.get(end) == Some(&b' ')
+            && bytes
+                .get(end + 1..)
+                .is_some_and(|tail| tail.starts_with(b"||")))
+    {
+        return None;
+    }
+    let mut cursor = start;
+    while cursor + 1 < bytes.len() {
+        if bytes[cursor] != b'-' {
+            cursor += 1;
+            continue;
+        }
+        let end = scan_same(bytes, cursor, b'-');
+        if end - cursor != 2 || is_dash_padding(bytes.get(end).copied()) {
+            cursor = end;
+            continue;
+        }
+        let mut close = end;
+        while close + 1 < bytes.len() {
+            if bytes[close] != b'-' {
+                close += 1;
+                continue;
+            }
+            let close_end = scan_same(bytes, close, b'-');
+            if close_end - close == 2
+                && close > 0
+                && !is_dash_padding(bytes.get(close - 1).copied())
+            {
+                return Some(cursor);
+            }
+            close = close_end;
+        }
+        cursor = end;
+    }
+    None
+}
+
+fn is_dash_padding(byte: Option<u8>) -> bool {
+    matches!(byte, Some(b' ' | b'\t' | b'\r' | b'\n') | None)
+}
+
+#[cfg(test)]
+pub(super) fn rewrite_pest_dash_runs<'t>(
+    text: &'t str,
+    tokens: Vec<ExtractedToken<'t>>,
+) -> Vec<ExtractedToken<'t>> {
+    let bytes = text.as_bytes();
+    let mut rewritten = Vec::with_capacity(tokens.len() + 4);
+    let mut quad_dash_body_marker = None;
+    let mut dash_run_remainder_pending = false;
+    for token in tokens {
+        let mut token = token;
+        if quad_dash_body_marker == Some(token.span.start)
+            && token.token == Token::DoubleDash
+        {
+            token.token = Token::TripleDash;
+            quad_dash_body_marker = None;
+        }
+        if token.token == Token::TripleDash
+            && token.slice.len() == 4
+            && !preserve_dash_run(bytes, token.span.start, token.span.end)
+        {
+            if dash_run_remainder_pending {
+                push_dash_run(&mut rewritten, text, token.span.start, token.span.end);
+                dash_run_remainder_pending = true;
+            } else {
+                quad_dash_body_marker =
+                    quad_dash_body_marker_at(bytes, token.span.start, token.span.end);
+                token.token = quad_dash_body_marker
+                    .map_or(Token::TripleDash, |_| Token::DoubleDash);
+                rewritten.push(token);
+                dash_run_remainder_pending = false;
+            }
+        } else if token.token == Token::TripleDash
+            && token.slice.len() >= 4
+            && token.slice.len() % 5 >= 2
+            && !preserve_dash_run(bytes, token.span.start, token.span.end)
+        {
+            push_dash_run(&mut rewritten, text, token.span.start, token.span.end);
+            dash_run_remainder_pending = token.slice.len() % 5 >= 2;
+        } else {
+            rewritten.push(token);
+        }
+    }
+    rewritten
 }
 
 fn next_token(
@@ -1535,5 +1699,25 @@ mod tests {
         assert!(!leading_at_run_closes_span(b"^^\xc0", 0));
         assert!(!leading_at_run_closes_span("^^\u{3000}".as_bytes(), 0));
         assert!(leading_at_run_closes_span("^^é@@".as_bytes(), 0));
+    }
+
+    #[test]
+    fn dash_run_rewrite_covers_pending_and_restricted_quad_shapes() {
+        let pending = Token::extract_all_pest("--------- ----");
+        assert!(pending.iter().any(|token| token.token == Token::DoubleDash));
+
+        let ordinary = Token::extract_all_pest("----a--b--");
+        assert_eq!(
+            ordinary
+                .iter()
+                .filter(|token| token.token == Token::DoubleDash)
+                .count(),
+            2,
+        );
+
+        for input in ["----[x]--", "---- || --x"] {
+            let tokens = Token::extract_all_pest(input);
+            assert!(tokens.iter().any(|token| token.token == Token::DoubleDash));
+        }
     }
 }

@@ -141,6 +141,44 @@ mod tests {
             assert_eq!(render_html(&source), expected, "run length {count}");
         }
     }
+
+    #[test]
+    fn wikidot_dash_pairs_inside_long_runs_keep_the_inner_text() {
+        assert_eq!(
+            render_html(
+                "-----------------\u{00a0}----[Footage Ends]------------------------",
+            ),
+            concat!(
+                "<p>",
+                "<span style=\"text-decoration: line-through;\">-</span>",
+                "<span style=\"text-decoration: line-through;\">-</span>",
+                "<span style=\"text-decoration: line-through;\">-</span>",
+                "<span style=\"text-decoration: line-through;\">&nbsp;</span>",
+                "<span style=\"text-decoration: line-through;\">[Footage Ends]</span>",
+                "<span style=\"text-decoration: line-through;\">-</span>",
+                "<span style=\"text-decoration: line-through;\">-</span>",
+                "<span style=\"text-decoration: line-through;\">-</span>",
+                "<span style=\"text-decoration: line-through;\">-</span>",
+                "&#8212;</p>",
+            ),
+        );
+    }
+
+    #[test]
+    fn wikidot_four_dash_runs_can_open_a_strikethrough_pair() {
+        assert_eq!(
+            render_html("a ---- b ---- c"),
+            "<p>a <span style=\"text-decoration: line-through;\">&#8212; b -</span>- c</p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_four_dash_pair_handles_table_and_bracket_bodies() {
+        assert_eq!(
+            render_html("----[x]--"),
+            "<p><span style=\"text-decoration: line-through;\">&#8212;[x]</span></p>",
+        );
+    }
 }
 
 #[cfg(test)]

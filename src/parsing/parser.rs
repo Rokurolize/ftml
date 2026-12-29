@@ -3330,6 +3330,14 @@ impl<'r, 't> Parser<'r, 't> {
             .any(|(_, marker)| marker.generated().is_some())
     }
 
+    pub(crate) fn generated_overlaps(&self, range: Range<usize>) -> bool {
+        self.delayed_markers
+            .range(..range.end)
+            .rev()
+            .find_map(|(_, marker)| marker.generated())
+            .is_some_and(|generated| generated.source_range.end > range.start)
+    }
+
     pub(crate) fn generated_in_range(&self, range: Range<usize>) -> Vec<GeneratedInput> {
         self.delayed_markers
             .range(range)

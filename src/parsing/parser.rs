@@ -8652,4 +8652,85 @@ mod targeted_batch3d_tests {
         parser.set_quote_body_literal_residuals(true);
         assert_eq!(parser.quote_body_literal_residuals(), None);
     }
+
+    #[test]
+    fn alignment_marker_effect_covers_each_marker_and_trim() {
+        let mut open = [false; 4];
+        apply_alignment_marker_effect_for_line(&mut open, "[[<]]");
+        assert_eq!(open, [true, false, false, false]);
+        apply_alignment_marker_effect_for_line(&mut open, "  [[>]]\r");
+        assert_eq!(open, [true, true, false, false]);
+        apply_alignment_marker_effect_for_line(&mut open, "\t[[=]]");
+        assert_eq!(open, [true, true, true, false]);
+        apply_alignment_marker_effect_for_line(&mut open, "[[==]]");
+        assert_eq!(open, [true, true, true, true]);
+        apply_alignment_marker_effect_for_line(&mut open, "[[/<]]");
+        assert_eq!(open, [false, true, true, true]);
+        apply_alignment_marker_effect_for_line(&mut open, "[[/>]]");
+        assert_eq!(open, [false, false, true, true]);
+        apply_alignment_marker_effect_for_line(&mut open, "[[/=]]");
+        assert_eq!(open, [false, false, false, true]);
+        apply_alignment_marker_effect_for_line(&mut open, "[[/==]]");
+        assert_eq!(open, [false, false, false, false]);
+        apply_alignment_marker_effect_for_line(&mut open, "plain text");
+        apply_alignment_marker_effect_for_line(&mut open, "x[[<]]");
+        apply_alignment_marker_effect_for_line(&mut open, "[[<]] trailing");
+        assert_eq!(open, [false, false, false, false]);
+        open[0] = true;
+        apply_alignment_marker_effect_for_line(&mut open, "");
+        assert_eq!(open, [true, false, false, false]);
+    }
+
+    #[test]
+    fn wikidot_alignment_state_at_matches_line_scan_semantics() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let input = "[[<]]\ntext one\n[[/<]]\ntext two\n[[>]]\nend";
+        let tokenization = crate::tokenize(input);
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+
+        assert_eq!(parser.wikidot_alignment_state_at(0), [false; 4]);
+        let after_first_line = "[[<]]\n".len();
+        assert_eq!(
+            parser.wikidot_alignment_state_at(after_first_line),
+            [true, false, false, false]
+        );
+        let mid_second_line = after_first_line + 3;
+        assert_eq!(
+            parser.wikidot_alignment_state_at(mid_second_line),
+            [true, false, false, false]
+        );
+        let after_closer_line = "[[<]]\ntext one\n[[/<]]\n".len();
+        assert_eq!(
+            parser.wikidot_alignment_state_at(after_closer_line),
+            [false; 4]
+        );
+        assert_eq!(
+            parser.wikidot_alignment_state_at(input.len()),
+            [false, true, false, false]
+        );
+        assert_eq!(
+            parser.wikidot_alignment_state_at(input.len() + 10),
+            [false; 4]
+        );
+        let before_newline = "[[<]]".len();
+        assert_eq!(
+            parser.wikidot_alignment_state_at(before_newline),
+            [true, false, false, false]
+        );
+    }
+
+    #[test]
+    fn wikidot_alignment_state_at_handles_non_boundary_cut() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let input = "あいう\n[[=]]\n";
+        let tokenization = crate::tokenize(input);
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        assert_eq!(parser.wikidot_alignment_state_at(1), [false; 4]);
+        assert_eq!(
+            parser.wikidot_alignment_state_at(input.len()),
+            [false, false, true, false]
+        );
+    }
 }

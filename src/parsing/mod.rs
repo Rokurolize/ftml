@@ -3193,6 +3193,11 @@ where
                 for footnote in &mut footnotes {
                     footnote::drop_empty_footnote_list_items_deep(footnote);
                 }
+                wikidot_table_placement::repair_host_tables(
+                    &mut elements,
+                    page_info,
+                    settings,
+                );
                 wikidot_table_placement::repair_quoted_tables(&mut elements);
                 wikidot_collapsible_placement::repair_wikidot_collapsible_placement(
                     &mut elements,

@@ -146,8 +146,12 @@ pub(super) fn wikidot_list_opener_survives_closer_accounting<'r, 't>(
 where
     'r: 't,
 {
-    let source = parser.full_text().inner();
-    let lowered = source.to_ascii_lowercase();
+    if !parser.wikidot_list_closer_present(false)
+        && !parser.wikidot_list_closer_present(true)
+    {
+        return false;
+    }
+    let lowered = parser.full_text_lowered();
     let split = opener_start.min(lowered.len());
     let before = &lowered[..split];
     let after = &lowered[split..];
@@ -185,6 +189,14 @@ pub(super) fn wikidot_remaining_list_closers_ahead<'r, 't>(
 where
     'r: 't,
 {
+    if !parser.wikidot_list_closer_present(false)
+        && !parser.wikidot_list_closer_present(true)
+    {
+        return 0;
+    }
+    if let Some(closers) = parser.wikidot_list_closer_scan_outcome(false, false) {
+        return closers;
+    }
     let mut scan = parser.clone();
     let mut closers = 0usize;
     loop {
@@ -212,6 +224,7 @@ where
             unreachable!();
         }
     }
+    parser.cache_wikidot_list_closer_scan(false, false, closers);
     closers
 }
 

@@ -976,3 +976,23 @@ fn redteam_deep_nested_tabviews_stay_bounded() {
         );
     }
 }
+
+#[test]
+fn uppercase_list_runs_stay_bounded() {
+    let input = "[[UL]]\n[[LI]]x\n".repeat(512);
+    let (_html, work) = render_counted(&input);
+    assert!(
+        ftml::work_within_linear_bound(512, 8192),
+        "uppercase list run used {work} work units",
+    );
+}
+
+#[test]
+fn malformed_ul_opener_storm_stays_bounded() {
+    let input = "[[ul]]]\n".repeat(4_000);
+    let (_html, work) = render_counted(&input);
+    assert!(
+        ftml::work_within_linear_bound(4_000, 20_000),
+        "malformed ul opener storm used {work} work units",
+    );
+}

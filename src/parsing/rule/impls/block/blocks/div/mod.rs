@@ -2123,9 +2123,23 @@ where
     if parser.has_body_end_block(block_rule) {
         return true;
     }
+    const CACHE_NAME: &str = "wikidot-div-body-end-ahead";
     let mut scan = parser.clone();
     let mut first = true;
+    let mut traversed_token_states = Vec::new();
     loop {
+        let token_start = scan.current().span.start;
+        if let Some(outcome) =
+            parser.block_end_scan_outcome((CACHE_NAME, token_start, first))
+        {
+            parser.cache_block_end_scan_outcomes(
+                CACHE_NAME,
+                &traversed_token_states,
+                outcome,
+            );
+            return outcome;
+        }
+        traversed_token_states.push((token_start, first));
         if block_rule.kind != BlockKind::IfTags
             && scan.skip_discarded_iftags_segment(false)
         {
@@ -2137,12 +2151,19 @@ where
             continue;
         }
         if scan.consume_body_end_block(first, block_rule) {
+            parser.cache_block_end_scan_outcomes(
+                CACHE_NAME,
+                &traversed_token_states,
+                true,
+            );
             return true;
         }
-        if scan.current().token == Token::InputEnd {
-            return false;
-        }
-        if scan.at_hard_body_end_boundary() {
+        if scan.current().token == Token::InputEnd || scan.at_hard_body_end_boundary() {
+            parser.cache_block_end_scan_outcomes(
+                CACHE_NAME,
+                &traversed_token_states,
+                false,
+            );
             return false;
         }
         if scan.step().is_err() {

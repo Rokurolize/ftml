@@ -1397,7 +1397,7 @@ fn wikidot_historical_explicit_list_and_crossed_collapsible_parity() {
         render_wikidot("[[ul]][[collapsible]][[li]]a[[/ul]][[/li]][[/collapsible]]");
     assert!(
         crossed_ul.starts_with(
-            "<ul>\n<li style=\"list-style: none; display: inline\"><div class=\"collapsible-block\">"
+            "<ul>\n<li style=\"list-style: none; display: inline\">\n<div class=\"collapsible-block\">"
         ),
         "unexpected crossed ul+collapsible HTML: {crossed_ul:?}",
     );
@@ -1410,7 +1410,7 @@ fn wikidot_historical_explicit_list_and_crossed_collapsible_parity() {
         render_wikidot("[[ol]][[collapsible]][[li]]a[[/ol]][[/li]][[/collapsible]]");
     assert!(
         crossed_ol.starts_with(
-            "<ol>\n<li style=\"list-style: none; display: inline\"><div class=\"collapsible-block\">"
+            "<ol>\n<li style=\"list-style: none; display: inline\">\n<div class=\"collapsible-block\">"
         ),
         "unexpected crossed ol+collapsible HTML: {crossed_ol:?}",
     );
@@ -1418,7 +1418,7 @@ fn wikidot_historical_explicit_list_and_crossed_collapsible_parity() {
     let crossed_no_li = render_wikidot("[[ul]][[collapsible]]a[[/ul]][[/collapsible]]");
     assert!(
         crossed_no_li.starts_with(
-            "<ul>\n<li style=\"list-style: none; display: inline\"><div class=\"collapsible-block\">"
+            "<ul>\n<li style=\"list-style: none; display: inline\">\n<div class=\"collapsible-block\">"
         ),
         "unexpected crossed ul+collapsible without li HTML: {crossed_no_li:?}",
     );
@@ -1426,7 +1426,7 @@ fn wikidot_historical_explicit_list_and_crossed_collapsible_parity() {
     let uncrossed_ul = render_wikidot("[[ul]][[collapsible]]a[[/collapsible]][[/ul]]");
     assert!(
         uncrossed_ul.starts_with(
-            "<ul>\n<li style=\"list-style: none; display: inline\"><div class=\"collapsible-block\">"
+            "<ul>\n<li style=\"list-style: none; display: inline\">\n<div class=\"collapsible-block\">"
         ),
         "unexpected uncrossed ul+collapsible HTML: {uncrossed_ul:?}",
     );
@@ -1768,7 +1768,7 @@ fn wikidot_refcorr177_i393_collapsible_ol_underscore_in_li_parity() {
         render_wikidot(
             "[[ul]]\n[[li]]\n[[collapsible show=\"S\" hide=\"H\"]]\n[[ol_]]\n[[li_]]x[[/li_]]\n[[/ol_]]\n[[/collapsible]]\n[[/li]]\n[[/ul]]\n",
         ),
-        "<ul>\n<li><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">S</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">H</a></div><div class=\"collapsible-block-content\"><p>[[ol_]]<br />\n[[li_]]x[[/li_]]<br />\n[[/ol_]]</p></div></div></div><br /></li>\n</ul><br />\n",
+        "<ul>\n<li>\n<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">S</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">H</a></div><div class=\"collapsible-block-content\"><p>[[ol_]]<br />\n[[li_]]x[[/li_]]<br />\n[[/ol_]]</p></div></div></div><br /></li>\n</ul><br />\n",
     );
 
     // i393-two-li-underscore-in-collapsible: multiple [[li_]]...[[/li_]] lines inside
@@ -1777,7 +1777,7 @@ fn wikidot_refcorr177_i393_collapsible_ol_underscore_in_li_parity() {
         render_wikidot(
             "[[ul]]\n[[li]]\n[[collapsible show=\"S\" hide=\"H\"]]\n[[ol_]]\n[[li_]]a[[/li_]]\n[[li_]]b[[/li_]]\n[[/ol_]]\n[[/collapsible]]\n[[/li]]\n[[/ul]]\n",
         ),
-        "<ul>\n<li><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">S</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">H</a></div><div class=\"collapsible-block-content\"><p>[[ol_]]<br />\n[[li_]]a[[/li_]]<br />\n[[li_]]b[[/li_]]<br />\n[[/ol_]]</p></div></div></div><br /></li>\n</ul><br />\n",
+        "<ul>\n<li>\n<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">S</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">H</a></div><div class=\"collapsible-block-content\"><p>[[ol_]]<br />\n[[li_]]a[[/li_]]<br />\n[[li_]]b[[/li_]]<br />\n[[/ol_]]</p></div></div></div><br /></li>\n</ul><br />\n",
     );
 
     // i393-var-collapsible-ol-underscore-with-second-ul: with a second [[/ul]] ahead,
@@ -1787,7 +1787,7 @@ fn wikidot_refcorr177_i393_collapsible_ol_underscore_in_li_parity() {
         render_wikidot(
             "[[ul]]\n[[li]]\n[[collapsible show=\"S\" hide=\"H\"]]\n[[ol_]]\n[[li_]]x[[/li_]]\n[[/ol_]]\n[[/collapsible]]\n[[/li]]\n[[/ul]]\n[[ul]]\n[[li]]y[[/li]]\n[[/ul]]\n",
         ),
-        "<ul>\n<li><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">S</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">H</a></div><div class=\"collapsible-block-content\"><ol>\n<li style=\"list-style: none\">[[li_]]x[[/li_]]<br />\n[[/ol_]]</li>\n</ol></div></div></div><br /></li>\n<li style=\"list-style: none\">[[ul]]</li>\n<li>y</li>\n</ul><br />\n",
+        "<ul>\n<li>\n<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">S</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">H</a></div><div class=\"collapsible-block-content\"><ol>\n<li style=\"list-style: none\">[[li_]]x[[/li_]]<br />\n[[/ol_]]</li>\n</ol></div></div></div><br /></li>\n<li style=\"list-style: none\">[[ul]]</li>\n<li>y</li>\n</ul><br />\n",
     );
 }
 
@@ -5038,7 +5038,7 @@ fn item_headed_div_leaves_its_body_after_the_list() {
         ),
         (
             "* a[[div class=\"c\"]]\nb\n[[/div]]",
-            "<ul>\n<li>a<div class=\"c\"></div></li>\n</ul><p>b</p>",
+            "<ul>\n<li>a\n<div class=\"c\"></div></li>\n</ul><p>b</p>",
         ),
         (
             "* [wikipedia:Page [[div]]\nb\n[[/div]]]\nz",
@@ -5142,7 +5142,7 @@ fn item_headed_div_closer_ends_the_enclosing_block() {
         ),
         (
             "[[div]]\n* a[[div_]]\nx\n[[/div]]\nw\n[[/div]]\nv",
-            "<div><ul>\n<li>a<div>x</div></li>\n</ul><p>w</p></div><br />\nv",
+            "<div><ul>\n<li>a\n<div>x</div></li>\n</ul><p>w</p></div><br />\nv",
         ),
         (
             "[[div]]\n[[table]]\n[[row]]\n[[cell]]\n* a[[div]]\nx\n[[/div]]\n[[/cell]]\n[[/row]]\n[[/table]]\nw\n[[/div]]\nv",
@@ -5156,11 +5156,11 @@ fn scored_one_line_div_leaves_its_line_end_to_the_list() {
     assert_wikidot_html(&[
         (
             "* a[[div_]]\nx\n[[/div]]\nz",
-            "<ul>\n<li>a<div>x</div></li>\n</ul><p>z</p>",
+            "<ul>\n<li>a\n<div>x</div></li>\n</ul><p>z</p>",
         ),
         (
             "* a[[div_]]\nx\ny\n[[/div]]\nz",
-            "<ul>\n<li>a<div>x</div></li>\n</ul>\ny<br />\nz",
+            "<ul>\n<li>a\n<div>x</div></li>\n</ul>\ny<br />\nz",
         ),
     ]);
 }

@@ -199,6 +199,10 @@ pub fn render_list(
                                 continue;
                             }
                             let nested_list = matches!(element, Element::List { .. });
+                            let block_frame = matches!(
+                                element,
+                                Element::WikidotBlockFrame(_) | Element::Collapsible(_)
+                            );
                             let paragraph = matches!(
                                 element,
                                 Element::Container(container)
@@ -224,6 +228,10 @@ pub fn render_list(
                             );
                             if ctx.layout().legacy()
                                 && (nested_list
+                                    || (block_frame
+                                        && !prev_was_paragraph
+                                        && !prev_was_nested_list
+                                        && !prev_was_aligned_image)
                                     || (paragraph
                                         && !prev_was_aligned_image
                                         && !paragraph_after_table_list

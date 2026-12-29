@@ -1703,10 +1703,10 @@ mod tests {
 
     #[test]
     fn dash_run_rewrite_covers_pending_and_restricted_quad_shapes() {
-        let pending = Token::extract_all("--------- ----");
+        let pending = Token::extract_all_pest("--------- ----");
         assert!(pending.iter().any(|token| token.token == Token::DoubleDash));
 
-        let ordinary = Token::extract_all("----a--b--");
+        let ordinary = Token::extract_all_pest("----a--b--");
         assert_eq!(
             ordinary
                 .iter()
@@ -1716,7 +1716,7 @@ mod tests {
         );
 
         for input in ["----[x]--", "---- || --x"] {
-            let tokens = Token::extract_all(input);
+            let tokens = Token::extract_all_pest(input);
             assert!(tokens.iter().any(|token| token.token == Token::DoubleDash));
         }
     }

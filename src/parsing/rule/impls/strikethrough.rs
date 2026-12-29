@@ -122,9 +122,6 @@ fn dash<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>
 }
 
 fn quad<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {
-    if parser.current().token != Token::DoubleDash || parser.current().slice.len() != 4 {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
-    }
     let in_anchor_body = parser.in_wikidot_anchor_body();
     validate_reachable_close(
         parser,

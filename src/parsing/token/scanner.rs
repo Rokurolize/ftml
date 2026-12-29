@@ -1421,15 +1421,51 @@ fn scan_identifier_or_email(bytes: &[u8], start: usize) -> (Token, usize) {
         _ => {}
     }
 
-    match scan_email(bytes, start) {
+    // The identifier prefix is ascii-alphanumeric, which is a strict subset
+    // of email-local bytes, so the email scan can resume at the identifier
+    // boundary instead of rescanning the same bytes; only the dot-driven
+    // continuation needs the original start for its empty check.
+    match scan_email_from_local_resume(bytes, identifier_end) {
         Some(end) => (Token::Email, end),
         None => (Token::Identifier, identifier_end),
     }
 }
 
+fn scan_email_from_local_resume(bytes: &[u8], resume: usize) -> Option<usize> {
+    let mut local_end = resume;
+    loop {
+        while bytes
+            .get(local_end)
+            .copied()
+            .is_some_and(is_email_local_byte)
+        {
+            crate::work::record_work(1);
+            local_end += 1;
+        }
+        if bytes.get(local_end) == Some(&b'.')
+            && bytes
+                .get(local_end + 1)
+                .copied()
+                .is_some_and(is_email_local_byte)
+        {
+            local_end += 1;
+            continue;
+        }
+        break;
+    }
+    scan_email_domain(bytes, local_end)
+}
+
 fn scan_email(bytes: &[u8], start: usize) -> Option<usize> {
     let local_end = scan_email_dotted(bytes, start, is_email_local_byte);
-    if local_end == start || bytes.get(local_end) != Some(&b'@') {
+    if local_end == start {
+        return None;
+    }
+    scan_email_domain(bytes, local_end)
+}
+
+fn scan_email_domain(bytes: &[u8], local_end: usize) -> Option<usize> {
+    if bytes.get(local_end) != Some(&b'@') {
         return None;
     }
     let domain_start = local_end + 1;

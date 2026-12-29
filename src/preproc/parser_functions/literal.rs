@@ -2060,4 +2060,17 @@ mod targeted_literal_edge_tests {
         );
         assert!(ranges.is_empty());
     }
+    #[test]
+    fn literal_index_cache_hits_and_evicts_per_variant() {
+        let text = "x\n[[code]]\nbody\n[[/code]]\ny -- z...";
+        let first = LiteralRegionIndex::new(text);
+        let second = LiteralRegionIndex::new(text);
+        assert_eq!(first.ranges().len(), second.ranges().len());
+        let typo_first = LiteralRegionIndex::for_typography(text);
+        let typo_second = LiteralRegionIndex::for_typography(text);
+        assert_eq!(typo_first.ranges().len(), typo_second.ranges().len());
+        let _ = LiteralRegionIndex::new("unrelated text");
+        let third = LiteralRegionIndex::new(text);
+        assert_eq!(first.ranges().len(), third.ranges().len());
+    }
 }

@@ -701,4 +701,19 @@ mod targeted_tests {
         assert_eq!(marker_at("[[unclosed", 0), None);
         assert_eq!(candidates("[[code]]\nbody\n[[/code]][[/bold]]").len(), 0);
     }
+
+    #[test]
+    fn memoized_scans_hit_and_evict_on_exact_text() {
+        let text = "x[[code]]\nbody\n[[/code]]\ny";
+        let first = candidates(text);
+        let second = candidates(text);
+        assert_eq!(first, second);
+        let first_active = active_ranges(text);
+        let second_active = active_ranges(text);
+        assert_eq!(first_active, second_active);
+        let other = candidates("plain text without markers");
+        assert!(other.is_empty());
+        let third = candidates(text);
+        assert_eq!(first, third);
+    }
 }

@@ -82,6 +82,42 @@ struct EarlierLiteralCacheEntry {
     without_html: Option<Vec<Range<usize>>>,
 }
 
+fn earlier_literal_entry<'a>(
+    borrowed: &'a mut Option<EarlierLiteralCacheEntry>,
+    source: &str,
+) -> &'a mut EarlierLiteralCacheEntry {
+    if !matches!(borrowed.as_ref(), Some(entry) if entry.text.as_ref() == source) {
+        *borrowed = Some(EarlierLiteralCacheEntry {
+            text: source.into(),
+            with_html: None,
+            without_html: None,
+        });
+    }
+    borrowed.as_mut().expect("cache entry just stored")
+}
+
+impl LiteralIndexCacheEntry {
+    fn fresh(source: &str) -> Self {
+        LiteralIndexCacheEntry {
+            text: source.into(),
+            plain: None,
+            typography: None,
+            typography_conditionals: None,
+            parser_functions: None,
+        }
+    }
+}
+
+fn literal_index_entry<'a>(
+    borrowed: &'a mut Option<LiteralIndexCacheEntry>,
+    source: &str,
+) -> &'a mut LiteralIndexCacheEntry {
+    if !matches!(borrowed.as_ref(), Some(entry) if entry.text.as_ref() == source) {
+        *borrowed = Some(LiteralIndexCacheEntry::fresh(source));
+    }
+    borrowed.as_mut().expect("cache entry just stored")
+}
+
 fn cached_literal_index(
     source: &str,
     kind: LiteralIndexKind,
@@ -89,30 +125,15 @@ fn cached_literal_index(
 ) -> LiteralRegionIndex {
     let fresh_key = LITERAL_INDEX_CACHE.with(|cache| {
         let mut borrowed = cache.borrow_mut();
-        if !matches!(borrowed.as_ref(), Some(entry) if entry.text.as_ref() == source) {
-            *borrowed = Some(LiteralIndexCacheEntry {
-                text: source.into(),
-                plain: None,
-                typography: None,
-                typography_conditionals: None,
-                parser_functions: None,
-            });
-        }
-        borrowed
-            .as_ref()
-            .expect("cache entry just stored")
-            .get(kind)
+        literal_index_entry(&mut borrowed, source).get(kind)
     });
     if let Some(hit) = fresh_key {
         return hit;
     }
     let index = compute(source);
     LITERAL_INDEX_CACHE.with(|cache| {
-        if let Some(entry) = cache.borrow_mut().as_mut() {
-            if entry.text.as_ref() == source {
-                *entry.slot(kind) = Some(index.clone());
-            }
-        }
+        let mut borrowed = cache.borrow_mut();
+        *literal_index_entry(&mut borrowed, source).slot(kind) = Some(index.clone());
     });
     index
 }
@@ -1456,19 +1477,11 @@ pub(crate) fn wikidot_earlier_literal_ranges(
     let ranges = wikidot_earlier_literal_ranges_uncached(source, include_html);
     EARLIER_LITERAL_CACHE.with(|cache| {
         let mut borrowed = cache.borrow_mut();
-        if !matches!(borrowed.as_ref(), Some(entry) if entry.text.as_ref() == source) {
-            *borrowed = Some(EarlierLiteralCacheEntry {
-                text: source.into(),
-                with_html: None,
-                without_html: None,
-            });
-        }
-        if let Some(entry) = borrowed.as_mut() {
-            if include_html {
-                entry.with_html = Some(ranges.clone());
-            } else {
-                entry.without_html = Some(ranges.clone());
-            }
+        let entry = earlier_literal_entry(&mut borrowed, source);
+        if include_html {
+            entry.with_html = Some(ranges.clone());
+        } else {
+            entry.without_html = Some(ranges.clone());
         }
     });
     ranges

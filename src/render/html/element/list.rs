@@ -23,7 +23,7 @@ use super::math::{render_math_block, wikidot_math_number_will_render};
 use super::prelude::*;
 use crate::tree::{
     AttributeMap, Container, ContainerType, ListItem, ListType, PartialElement,
-    WIKIDOT_LIST_OPEN_ITEM_NO_NEWLINE, WikidotInternalFlags,
+    WIKIDOT_IMPLIED_LIST_MARKER, WIKIDOT_LIST_OPEN_ITEM_NO_NEWLINE, WikidotInternalFlags,
 };
 
 fn render_scope_math_pair(
@@ -103,7 +103,6 @@ pub fn render_list(
     list_items: &[ListItem],
     attributes: &AttributeMap,
     unclosed: bool,
-    marker_head_spawned_explicit: bool,
 ) {
     debug!(
         "Rendering list '{}' (items {})",
@@ -111,6 +110,7 @@ pub fn render_list(
         list_items.len(),
     );
     let list_tag = ltype.html_tag();
+    let attributes_of_list = attributes.get();
     let mut tag = ctx.html().tag(list_tag);
     if unclosed {
         tag.omit_close();
@@ -127,13 +127,11 @@ pub fn render_list(
                     attributes,
                 } => {
                     let omit_item_close = unclosed
+                        && !attributes_of_list.contains_key(WIKIDOT_IMPLIED_LIST_MARKER)
                         && list_items
                             .iter()
                             .rfind(|item| matches!(item, ListItem::Elements { .. }))
-                            .is_some_and(|last| std::ptr::eq(last, list_item))
-                        && (!marker_head_spawned_explicit
-                            || (elements.len() == 1
-                                && matches!(elements[0], Element::LineBreak)));
+                            .is_some_and(|last| std::ptr::eq(last, list_item));
                     let omit_item_tail_newline = omit_item_close
                         && matches!(
                             elements.last(),

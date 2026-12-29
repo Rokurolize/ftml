@@ -9,7 +9,8 @@ use super::{RULE_LIST, RULE_PAGE};
 use crate::parsing::collect::{collect_consume_keep_split, consume_valid_comment};
 use crate::parsing::paragraph::gather_paragraphs;
 use crate::tree::{
-    Alignment, AttributeMap, Container, ContainerType, ListItem, ListType, PartialElement,
+    Alignment, AttributeMap, Container, ContainerType, ListItem, ListType,
+    PartialElement, WIKIDOT_IMPLIED_LIST_MARKER,
 };
 use std::borrow::Cow;
 
@@ -1898,8 +1899,12 @@ where
         })
     );
     if flipped_numbered {
+        let implied =
+            !quote_owner && decompose_siblings.is_none() && dissolve_run.is_none();
         let mut popped_trailing_break = false;
-        while matches!(elements.last(), Some(Element::LineBreak)) {
+        while (scored_head || !implied)
+            && matches!(elements.last(), Some(Element::LineBreak))
+        {
             crate::work::record_work(1);
             elements.pop();
             popped_trailing_break = true;
@@ -1907,6 +1912,7 @@ where
         let Some(Element::List {
             ltype,
             items,
+            attributes,
             wikidot_unclosed,
             ..
         }) = elements.first_mut()
@@ -1915,6 +1921,10 @@ where
         };
         *ltype = ListType::Bullet;
         *wikidot_unclosed = true;
+        if implied {
+            let score = if scored_head { "scored" } else { "" };
+            attributes.insert(WIKIDOT_IMPLIED_LIST_MARKER, cow!(score));
+        }
         if popped_trailing_break && !scored_head {
             let mut item_attributes = AttributeMap::new();
             item_attributes.insert("style", cow!("list-style: none"));

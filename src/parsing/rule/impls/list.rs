@@ -35,7 +35,9 @@ use crate::parsing::{
 };
 use crate::tree::{
     AttributeMap, Container, ContainerType, Element, ListItem, ListType, PartialElement,
+    WIKIDOT_IMPLIED_LIST_MARKER,
 };
+use std::borrow::Cow;
 
 const MAX_LIST_DEPTH: usize = 128;
 
@@ -800,12 +802,30 @@ fn explicit_list_at(elements: &[Element]) -> Option<usize> {
         matches!(
             element,
             Element::List {
-                ltype: ListType::Bullet,
                 wikidot_explicit_block: true,
                 ..
             }
         )
     })
+}
+
+/// The item closer that Text_Wiki writes before a mid-item `[[ol]]` leaves its
+/// items without a list, so libtidy supplies an unordered one.
+fn imply_mid_item_list(element: Option<&mut Element>) {
+    if let Some(Element::List {
+        ltype,
+        attributes,
+        wikidot_marker_head_spawn,
+        wikidot_unclosed,
+        ..
+    }) = element
+        && *ltype == ListType::Numbered
+    {
+        *ltype = ListType::Bullet;
+        *wikidot_marker_head_spawn = true;
+        *wikidot_unclosed = true;
+        attributes.insert(WIKIDOT_IMPLIED_LIST_MARKER, Cow::Borrowed(""));
+    }
 }
 
 fn format_markers(ctype: ContainerType) -> Option<(&'static str, &'static str)> {
@@ -851,12 +871,11 @@ fn mid_item_explicit_list_split(
     let mut prefix = elements[..split_at].iter().filter(|element| {
         !matches!(element, Element::Text(text) if text.chars().all(|c| c.is_whitespace()))
     });
-    match (prefix.next(), prefix.next()) {
-        (Some(Element::Text(_)), None) => {
-            Some(MidItemExplicitListSplit::Direct { split_at })
-        }
-        _ => None,
-    }
+    let has_text = prefix.next().is_some();
+    let stays_inline = elements[..split_at].iter().all(|element| {
+        element.paragraph_safe() && !matches!(element, Element::Partial(_))
+    });
+    (has_text && stays_inline).then_some(MidItemExplicitListSplit::Direct { split_at })
 }
 
 fn item_line_list_body_is_unowned(parser: &Parser<'_, '_>, content_start: usize) -> bool {
@@ -1173,10 +1192,7 @@ where
         {
             prefix.pop();
         }
-        if let Some(Element::LineBreak) = rest.last() {
-            rest.pop();
-            rest.push(Element::LineBreak);
-        }
+        imply_mid_item_list(rest.first_mut());
         return Ok(ListItemStep::Split {
             control: Some((depth, list_type, prefix)),
             escaped: rest,

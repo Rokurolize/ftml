@@ -7429,31 +7429,8 @@ pub(super) fn wikidot_crossed_alignment_context(
     if closes_after == [false; 4] {
         return false;
     }
-    let prefix = parser.full_text().inner().get(..before_cut).unwrap_or("");
-    let mut open_lt = false;
-    let mut open_gt = false;
-    let mut open_eq = false;
-    let mut open_justify = false;
-    for line in prefix.lines() {
-        let trimmed = line.trim_start_matches([' ', '\t']).trim_end_matches('\r');
-        if trimmed == "[[<]]" {
-            open_lt = true;
-        } else if trimmed == "[[/<]]" {
-            open_lt = false;
-        } else if trimmed == "[[>]]" {
-            open_gt = true;
-        } else if trimmed == "[[/>]]" {
-            open_gt = false;
-        } else if trimmed == "[[=]]" {
-            open_eq = true;
-        } else if trimmed == "[[/=]]" {
-            open_eq = false;
-        } else if trimmed == "[[==]]" {
-            open_justify = true;
-        } else if trimmed == "[[/==]]" {
-            open_justify = false;
-        }
-    }
+    let [open_lt, open_gt, open_eq, open_justify] =
+        parser.wikidot_alignment_state_at(before_cut);
     [open_lt, open_gt, open_eq, open_justify]
         .into_iter()
         .zip(closes_after)

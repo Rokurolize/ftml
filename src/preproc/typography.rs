@@ -1030,8 +1030,12 @@ fn typography_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<usize>> {
 }
 
 fn typography_protected_ranges_uncached(text: &str, wikidot: bool) -> Vec<Range<usize>> {
-    let mut ranges = wikidot_angle_quote_protected_ranges(text, wikidot);
-    ranges.extend(wikidot_inline_math_ranges(text));
+    let tokenization = crate::tokenize(text);
+    let tokens = tokenization.tokens();
+    let math_ranges = inline_math_ranges_from_tokens(tokens);
+    let mut ranges =
+        wikidot_angle_quote_protected_ranges_impl(text, wikidot, tokens, &math_ranges);
+    ranges.extend(math_ranges.iter().cloned());
     ranges.extend(wikidot_block_attribute_ranges(text));
     ranges.extend(wikidot_local_link_separator_ranges(text));
     if wikidot {
@@ -1069,9 +1073,15 @@ fn wikidot_inline_math_ranges(text: &str) -> Vec<Range<usize>> {
 
 fn wikidot_inline_math_ranges_uncached(text: &str) -> Vec<Range<usize>> {
     let tokenization = crate::tokenize(text);
+    inline_math_ranges_from_tokens(tokenization.tokens())
+}
+
+fn inline_math_ranges_from_tokens(
+    tokens: &[crate::parsing::ExtractedToken<'_>],
+) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut start = None;
-    for token in tokenization.tokens() {
+    for token in tokens {
         crate::work::record_work(1);
         match token.token {
             Token::LeftMath if start.is_none() => start = Some(token.span.start),
@@ -1972,12 +1982,22 @@ fn wikidot_url_protected_angle_end(text: &str, start: usize, end: usize) -> usiz
 }
 
 fn wikidot_angle_quote_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<usize>> {
-    let mut ranges = LiteralRegionIndex::for_typography(text).ranges().to_vec();
-    ranges.extend(wikidot_inline_math_ranges(text));
-    ranges.extend(wikidot_block_attribute_ranges(text));
-    ranges.extend(wikidot_head_value_ranges(text));
     let tokenization = crate::tokenize(text);
     let tokens = tokenization.tokens();
+    let math_ranges = inline_math_ranges_from_tokens(tokens);
+    wikidot_angle_quote_protected_ranges_impl(text, wikidot, tokens, &math_ranges)
+}
+
+fn wikidot_angle_quote_protected_ranges_impl(
+    text: &str,
+    wikidot: bool,
+    tokens: &[crate::parsing::ExtractedToken<'_>],
+    math_ranges: &[Range<usize>],
+) -> Vec<Range<usize>> {
+    let mut ranges = LiteralRegionIndex::for_typography(text).ranges().to_vec();
+    ranges.extend(math_ranges.iter().cloned());
+    ranges.extend(wikidot_block_attribute_ranges(text));
+    ranges.extend(wikidot_head_value_ranges(text));
 
     for token in tokens {
         crate::work::record_work(1);

@@ -143,7 +143,9 @@ pub(crate) use self::rawold::{
     wikidot_code_token_contains, wikidot_code_token_end,
 };
 pub use self::section_marker::RULE_SECTION_MARKER;
-pub use self::strikethrough::{RULE_STRIKETHROUGH_DASH, RULE_STRIKETHROUGH_TILDE};
+pub use self::strikethrough::{
+    RULE_STRIKETHROUGH_DASH, RULE_STRIKETHROUGH_QUAD, RULE_STRIKETHROUGH_TILDE,
+};
 pub use self::subscript::RULE_SUBSCRIPT;
 pub use self::superscript::RULE_SUPERSCRIPT;
 pub use self::table::RULE_TABLE;

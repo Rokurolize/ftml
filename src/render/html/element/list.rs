@@ -298,7 +298,7 @@ pub fn render_list(
             ..,
             Element::List { .. },
             Element::Text(separator),
-            Element::Email(_) | Element::EmailDescribed { .. } | Element::Raw(_),
+            Element::Email(_) | Element::EmailDescribed(_) | Element::Raw(_),
         ] = item.value_elements.as_slice()
         && separator == "\n"
     {

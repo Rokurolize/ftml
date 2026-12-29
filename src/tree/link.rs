@@ -28,7 +28,7 @@ use strum_macros::EnumIter;
 #[derive(Serialize, Deserialize, Debug, Hash, Clone, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum LinkLocation<'a> {
-    Page(PageRef),
+    Page(Box<PageRef>),
 
     Url(Cow<'a, str>),
 }
@@ -66,7 +66,7 @@ impl<'a> LinkLocation<'a> {
 
         match PageRef::parse(&link) {
             Err(_) => LinkLocation::Url(link),
-            Ok(page_ref) => LinkLocation::Page(page_ref),
+            Ok(page_ref) => LinkLocation::Page(Box::new(page_ref)),
         }
     }
 
@@ -80,7 +80,7 @@ impl<'a> LinkLocation<'a> {
 
     pub fn to_owned(&self) -> LinkLocation<'static> {
         match self {
-            LinkLocation::Page(page) => LinkLocation::Page(page.to_owned()),
+            LinkLocation::Page(page) => LinkLocation::Page(Box::new((**page).clone())),
             LinkLocation::Url(url) => LinkLocation::Url(string_to_owned(url)),
         }
     }
@@ -102,11 +102,11 @@ fn test_link_location() {
 
     macro_rules! test {
         ($input:expr => $site:expr, $page:expr, $extra:expr $(,)?) => {{
-            let expected = LinkLocation::Page(PageRef {
+            let expected = LinkLocation::Page(Box::new(PageRef {
                 site: convert_opt($site),
                 page: str!($page),
                 extra: convert_opt($extra),
-            });
+            }));
             test!($input; expected);
         }};
 

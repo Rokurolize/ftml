@@ -1105,7 +1105,7 @@ fn element_contains_delayed(element: &Element<'_>) -> bool {
         | Element::Form(_)
         | Element::Variable(_)
         | Element::Email(_)
-        | Element::EmailDescribed { .. }
+        | Element::EmailDescribed(_)
         | Element::AnchorName(_)
         | Element::Link { .. }
         | Element::FileLink { .. }
@@ -1333,7 +1333,7 @@ fn resolve_active(
     match value {
         GeneratedValue::PageLink { page, label } => Ok(vec![Element::Link {
             ltype: LinkType::Page,
-            link: LinkLocation::Page(page.clone()),
+            link: LinkLocation::Page(Box::new(page.clone())),
             label: LinkLabel::Text(Cow::Owned(label.to_string())),
             target: None,
         }]),
@@ -1345,10 +1345,10 @@ fn resolve_active(
                 }
                 output.push(Element::Link {
                     ltype: LinkType::Page,
-                    link: LinkLocation::Page(PageRef::page_only(format!(
+                    link: LinkLocation::Page(Box::new(PageRef::page_only(format!(
                         "system:page-tags/tag/{}",
                         tag.tag
-                    ))),
+                    )))),
                     label: LinkLabel::Text(Cow::Owned(tag.tag.to_string())),
                     target: None,
                 });

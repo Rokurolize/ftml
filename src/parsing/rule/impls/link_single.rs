@@ -426,12 +426,12 @@ where
         // below cannot apply here.
         debug_assert!(!label.is_empty());
         parser.update(&advanced);
-        let element = Element::EmailDescribed {
+        let element = Element::EmailDescribed(Box::new(crate::tree::EmailDescribed {
             email,
             label: Cow::Owned(label),
             claimed_placeholder: None,
             newline_placeholders: placeholders,
-        };
+        }));
         return Some(if residual_closer.is_empty() {
             Elements::Single(element)
         } else {
@@ -455,12 +455,12 @@ where
     };
 
     parser.update(&attempt);
-    let element = Element::EmailDescribed {
+    let element = Element::EmailDescribed(Box::new(crate::tree::EmailDescribed {
         email,
         label,
         claimed_placeholder: None,
         newline_placeholders,
-    };
+    }));
     if residual_closer.is_empty() {
         Some(Elements::Single(element))
     } else {
@@ -9575,12 +9575,12 @@ where
 
     let index = wikidot_claimed_placeholder_index(parser, claim_start, claimed_raw);
     parser.update(&attempt);
-    let element = Element::EmailDescribed {
+    let element = Element::EmailDescribed(Box::new(crate::tree::EmailDescribed {
         email,
         label,
         claimed_placeholder: Some(index),
         newline_placeholders: Vec::new(),
-    };
+    }));
     if residual_closer.is_empty() {
         Some(Elements::Single(element))
     } else {

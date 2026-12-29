@@ -592,9 +592,9 @@ fn collect_page_references(
             link: LinkLocation::Page(page),
             ..
         } = element
-            && seen.insert(page.clone())
+            && seen.insert((**page).clone())
         {
-            references.push(page.clone());
+            references.push((**page).clone());
         }
 
         element.visit_child_slices(|children| {
@@ -634,7 +634,7 @@ mod deep_stack_tests {
             vec![
                 Element::Link {
                     ltype: LinkType::Page,
-                    link: LinkLocation::Page(PageRef::page_only("deep-page")),
+                    link: LinkLocation::Page(Box::new(PageRef::page_only("deep-page"))),
                     label: LinkLabel::Slug(Cow::Borrowed("deep-page")),
                     target: None,
                 },
@@ -666,7 +666,7 @@ mod deep_stack_tests {
             vec![
                 Element::Link {
                     ltype: LinkType::Page,
-                    link: LinkLocation::Page(PageRef::page_only("deep-page")),
+                    link: LinkLocation::Page(Box::new(PageRef::page_only("deep-page"))),
                     label: LinkLabel::Slug(Cow::Borrowed("deep-page")),
                     target: None,
                 },
@@ -772,7 +772,7 @@ fn page_references_collect_nested_rendered_locations_once() {
     fn page_link(page: PageRef) -> Element<'static> {
         Element::Link {
             ltype: LinkType::Page,
-            link: LinkLocation::Page(page),
+            link: LinkLocation::Page(Box::new(page)),
             label: LinkLabel::Slug(cow!("label")),
             target: None,
         }

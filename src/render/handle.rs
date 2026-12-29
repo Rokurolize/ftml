@@ -720,7 +720,7 @@ fn handle_fallbacks_cover_rendering_helpers() {
     let page_ref = crate::data::PageRef::parse("target-page").unwrap();
     handle.get_link_label(
         "sandbox",
-        &LinkLocation::Page(page_ref),
+        &LinkLocation::Page(Box::new(page_ref)),
         &LinkLabel::Page,
         |text| label.push_str(text),
     );
@@ -730,7 +730,7 @@ fn handle_fallbacks_cover_rendering_helpers() {
     let page_ref = crate::data::PageRef::parse("missing").unwrap();
     handle.get_link_label(
         "sandbox",
-        &LinkLocation::Page(page_ref),
+        &LinkLocation::Page(Box::new(page_ref)),
         &LinkLabel::Page,
         |text| label.push_str(text),
     );
@@ -817,7 +817,7 @@ fn handle_falls_back_for_mismatched_link_labels() {
     let page_ref = crate::data::PageRef::parse("target-page").unwrap();
     handle.get_link_label(
         "sandbox",
-        &LinkLocation::Page(page_ref),
+        &LinkLocation::Page(Box::new(page_ref)),
         &LinkLabel::Url,
         |text| label.push_str(text),
     );
@@ -1001,7 +1001,7 @@ mod targeted_residual_tests {
         let page_ref = crate::data::PageRef::parse("target-page").unwrap();
         handle.get_link_label(
             "sandbox",
-            &LinkLocation::Page(page_ref),
+            &LinkLocation::Page(Box::new(page_ref)),
             &LinkLabel::Url,
             |text| label.push_str(text),
         );

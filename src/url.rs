@@ -359,7 +359,8 @@ fn normalize_link_preserves_local_pages_with_dangerous_scheme_names() {
 
     macro_rules! test {
         ($input:expr => $expected:expr $(,)?) => {{
-            let location = LinkLocation::Page(crate::data::PageRef::page_only($input));
+            let location =
+                LinkLocation::Page(Box::new(crate::data::PageRef::page_only($input)));
             let actual = normalize_link(&location, &TestSiteUrl);
             assert_eq!(
                 actual.as_ref(),
@@ -388,11 +389,11 @@ fn normalize_link_preserves_local_pages_with_dangerous_scheme_names() {
             => "/system:page-tags/tag/%ED%8C%8C%EB%AC%B4%EC%99%81",
     );
 
-    let location = LinkLocation::Page(crate::data::PageRef {
+    let location = LinkLocation::Page(Box::new(crate::data::PageRef {
         site: None,
         page: "/data:example".into(),
         extra: Some("#target".into()),
-    });
+    }));
     assert_eq!(
         normalize_link(&location, &TestSiteUrl).as_ref(),
         "/data:example#target",
@@ -489,11 +490,11 @@ fn normalize_link_builds_site_urls_with_extra() {
         }
     }
 
-    let location = LinkLocation::Page(crate::data::PageRef {
+    let location = LinkLocation::Page(Box::new(crate::data::PageRef {
         site: Some("site".into()),
         page: "page".into(),
         extra: Some("/edit".into()),
-    });
+    }));
     assert_eq!(
         normalize_link(&location, &TestSiteUrl).as_ref(),
         ":site:page/edit"

@@ -141,28 +141,26 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
                 ctx.push_str(email);
             }
         }
-        Element::EmailDescribed {
-            email,
-            label,
-            claimed_placeholder,
-            newline_placeholders,
-        } => {
+        Element::EmailDescribed(described) => {
             if ctx.title_mode() && ctx.settings().layout.legacy() {
-                match claimed_placeholder {
+                match described.claimed_placeholder {
                     Some(index) => {
-                        ctx.push_str(&wikidot_obfuscated_email_claimed(email, *index));
-                    }
-                    None if email.contains('@') => {
-                        ctx.push_str(&wikidot_obfuscated_email_described(
-                            email,
-                            label,
-                            newline_placeholders,
+                        ctx.push_str(&wikidot_obfuscated_email_claimed(
+                            &described.email,
+                            index,
                         ));
                     }
-                    None => ctx.push_str(label),
+                    None if described.email.contains('@') => {
+                        ctx.push_str(&wikidot_obfuscated_email_described(
+                            &described.email,
+                            &described.label,
+                            &described.newline_placeholders,
+                        ));
+                    }
+                    None => ctx.push_str(&described.label),
                 }
             } else {
-                ctx.push_str(label);
+                ctx.push_str(&described.label);
             }
         }
         Element::Delayed(delayed) => {
@@ -616,18 +614,18 @@ mod targeted_text_tests {
         let info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let elements = vec![
-            Element::EmailDescribed {
+            Element::EmailDescribed(Box::new(crate::tree::EmailDescribed {
                 email: cow!("a@example.com"),
                 label: cow!("a"),
                 claimed_placeholder: Some(1),
                 newline_placeholders: Vec::new(),
-            },
-            Element::EmailDescribed {
+            })),
+            Element::EmailDescribed(Box::new(crate::tree::EmailDescribed {
                 email: cow!("plain"),
                 label: cow!("plain-label"),
                 claimed_placeholder: None,
                 newline_placeholders: Vec::new(),
-            },
+            })),
             Element::BibliographyCite {
                 label: cow!("alpha"),
                 brackets: true,

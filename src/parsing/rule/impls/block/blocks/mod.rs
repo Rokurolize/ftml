@@ -943,13 +943,11 @@ fn scan_element_source_offset<'t>(
                 consider_source_ptr(anchor, result, text.as_ptr() as usize);
             }
         }
-        Element::EmailDescribed {
-            email: std::borrow::Cow::Borrowed(email),
-            ..
-        } => {
-            consider_source_ptr(anchor, result, email.as_ptr() as usize);
+        Element::EmailDescribed(described) => {
+            if let std::borrow::Cow::Borrowed(email) = &described.email {
+                consider_source_ptr(anchor, result, email.as_ptr() as usize);
+            }
         }
-        Element::EmailDescribed { .. } => {}
         Element::Container(container) => {
             for child in container.elements() {
                 scan_element_source_offset(anchor, child, result);
@@ -1200,18 +1198,18 @@ mod targeted_block_helpers_tests {
         let anchor = source_anchor(&source);
         let mut found = None;
         let elements = vec![
-            Element::EmailDescribed {
+            Element::EmailDescribed(Box::new(crate::tree::EmailDescribed {
                 email: Cow::Owned("x@y".to_owned()),
                 label: Cow::Borrowed(&source[1..2]),
                 claimed_placeholder: None,
                 newline_placeholders: Vec::new(),
-            },
-            Element::EmailDescribed {
+            })),
+            Element::EmailDescribed(Box::new(crate::tree::EmailDescribed {
                 email: Cow::Borrowed(&source[2..3]),
                 label: Cow::Borrowed("x"),
                 claimed_placeholder: None,
                 newline_placeholders: Vec::new(),
-            },
+            })),
             Element::Collapsible(Box::new(CollapsibleElement {
                 elements: vec![Element::Text(Cow::Borrowed(&source[3..4]))],
                 unfolded_tail_start: None,

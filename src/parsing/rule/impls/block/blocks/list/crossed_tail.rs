@@ -938,7 +938,7 @@ pub(super) fn reshape_wikidot_scored_row_tail_close(element: &mut Element<'_>) -
         let tail_slice = &elements[table_idx + 1..];
         if let Some(email_idx) = tail_slice
             .iter()
-            .rposition(|element| matches!(element, Element::EmailDescribed { .. }))
+            .rposition(|element| matches!(element, Element::EmailDescribed(_)))
             && !tail_slice[email_idx + 1..]
                 .iter()
                 .any(|element| !element.is_whitespace())

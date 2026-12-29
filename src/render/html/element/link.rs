@@ -673,7 +673,7 @@ mod tests {
     fn page_link(page: &str) -> Element<'static> {
         Element::Link {
             ltype: LinkType::Page,
-            link: LinkLocation::Page(PageRef::page_only(page)),
+            link: LinkLocation::Page(Box::new(PageRef::page_only(page))),
             label: LinkLabel::Slug(std::borrow::Cow::Owned(page.to_owned())),
             target: None,
         }
@@ -849,13 +849,13 @@ mod targeted_link_tests {
                     },
                     Element::Link {
                         ltype: LinkType::Freelink,
-                        link: LinkLocation::Page(PageRef::page_only("missing")),
+                        link: LinkLocation::Page(Box::new(PageRef::page_only("missing"))),
                         label: LinkLabel::Text(cow!("p")),
                         target: Some(AnchorTarget::Same),
                     },
                     Element::Link {
                         ltype: LinkType::Direct,
-                        link: LinkLocation::Page(PageRef::page_only("missing")),
+                        link: LinkLocation::Page(Box::new(PageRef::page_only("missing"))),
                         label: LinkLabel::Text(cow!("p2")),
                         target: Some(AnchorTarget::Same),
                     },

@@ -89,7 +89,9 @@ fn parse_fn<'r, 't>(
     let element = match head {
         Cow::Borrowed(head) => {
             match parse_button_head(head, legacy, has_earlier_tokens) {
-                Some(ParsedButton::Active(button)) => Element::StandaloneButton(button),
+                Some(ParsedButton::Active(button)) => {
+                    Element::StandaloneButton(Box::new(button))
+                }
                 Some(ParsedButton::Unknown(action)) => {
                     unknown_button_error(action, legacy)
                 }
@@ -106,7 +108,7 @@ fn parse_fn<'r, 't>(
         }
         Cow::Owned(head) => match parse_button_head(&head, legacy, has_earlier_tokens) {
             Some(ParsedButton::Active(button)) => {
-                Element::StandaloneButton(button.to_owned())
+                Element::StandaloneButton(Box::new(button.to_owned()))
             }
             Some(ParsedButton::Unknown(action)) => {
                 unknown_button_error(Cow::Owned(action.into_owned()), legacy)

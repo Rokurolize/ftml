@@ -470,7 +470,7 @@ fn parse_fn<'r, 't>(
             hide_text: head.hide_text,
             show_top: head.show_top,
             show_bottom: head.show_bottom,
-            reopen_heading: Some(reopen_heading),
+            reopen_heading: Some(Box::new(reopen_heading)),
             outer_close_eof: false,
         };
         let mut elements =

@@ -79,6 +79,28 @@ impl From<FootnoteRef> for usize {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub struct EmailDescribed<'t> {
+    pub email: Cow<'t, str>,
+    pub label: Cow<'t, str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claimed_placeholder: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub newline_placeholders: Vec<usize>,
+}
+
+impl EmailDescribed<'_> {
+    pub fn to_owned(&self) -> EmailDescribed<'static> {
+        EmailDescribed {
+            email: string_to_owned(&self.email),
+            label: string_to_owned(&self.label),
+            claimed_placeholder: self.claimed_placeholder,
+            newline_placeholders: self.newline_placeholders.clone(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case", tag = "element", content = "data")]
 pub enum Element<'t> {
     Container(Container<'t>),
@@ -119,15 +141,7 @@ pub enum Element<'t> {
     /// is up to the render implementation.
     Email(Cow<'t, str>),
 
-    #[serde(rename_all = "kebab-case")]
-    EmailDescribed {
-        email: Cow<'t, str>,
-        label: Cow<'t, str>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        claimed_placeholder: Option<usize>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        newline_placeholders: Vec<usize>,
-    },
+    EmailDescribed(Box<EmailDescribed<'t>>),
 
     #[serde(skip)]
     Delayed(DelayedElement<'t>),
@@ -143,13 +157,13 @@ pub enum Element<'t> {
 
     TabView(Vec<TabViewItem<'t>>),
 
-    StandaloneButton(StandaloneButton<'t>),
+    StandaloneButton(Box<StandaloneButton<'t>>),
 
     SocialButtons(SocialButtons),
 
     EmbedVideo(EmbedVideo<'t>),
 
-    Gallery(Gallery<'t>),
+    Gallery(Box<Gallery<'t>>),
 
     /// An element representing an arbitrary anchor.
     ///
@@ -489,7 +503,7 @@ impl<'t> Element<'t> {
             Element::Form(_) => "Form",
             Element::Variable(_) => "Variable",
             Element::Email(_) => "Email",
-            Element::EmailDescribed { .. } => "EmailDescribed",
+            Element::EmailDescribed(_) => "EmailDescribed",
             Element::Delayed(_) => "Delayed",
             Element::ContentSeparator => "ContentSeparator",
             Element::Table(_) => "Table",
@@ -725,7 +739,7 @@ impl<'t> Element<'t> {
             | Element::Form(_)
             | Element::Variable(_)
             | Element::Email(_)
-            | Element::EmailDescribed { .. } => true,
+            | Element::EmailDescribed(_) => true,
             Element::Delayed(_) => true,
             Element::ContentSeparator => false,
             Element::Table(_) => false,
@@ -798,17 +812,9 @@ impl<'t> Element<'t> {
             Element::Form(text) => Element::Form(string_to_owned(text)),
             Element::Variable(name) => Element::Variable(string_to_owned(name)),
             Element::Email(email) => Element::Email(string_to_owned(email)),
-            Element::EmailDescribed {
-                email,
-                label,
-                claimed_placeholder,
-                newline_placeholders,
-            } => Element::EmailDescribed {
-                email: string_to_owned(email),
-                label: string_to_owned(label),
-                claimed_placeholder: *claimed_placeholder,
-                newline_placeholders: newline_placeholders.clone(),
-            },
+            Element::EmailDescribed(described) => {
+                Element::EmailDescribed(Box::new((**described).to_owned()))
+            }
             Element::Delayed(delayed) => Element::Delayed(delayed.to_owned()),
             Element::ContentSeparator => Element::ContentSeparator,
             Element::Table(table) => Element::Table(table.to_owned()),
@@ -816,13 +822,15 @@ impl<'t> Element<'t> {
                 Element::TabView(tabs.iter().map(|item| item.to_owned()).collect())
             }
             Element::StandaloneButton(button) => {
-                Element::StandaloneButton(button.to_owned())
+                Element::StandaloneButton(Box::new((**button).to_owned()))
             }
             Element::SocialButtons(social) => Element::SocialButtons(social.clone()),
             Element::EmbedVideo(embed_video) => {
                 Element::EmbedVideo(embed_video.to_owned())
             }
-            Element::Gallery(gallery) => Element::Gallery(gallery.to_owned()),
+            Element::Gallery(gallery) => {
+                Element::Gallery(Box::new((**gallery).to_owned()))
+            }
             Element::Anchor {
                 target,
                 attributes,
@@ -1162,12 +1170,12 @@ mod targeted_tests {
         }
         let mut angle = Element::AngleRaw(cow!("angle"));
         exercise(&mut angle);
-        let mut described = Element::EmailDescribed {
+        let mut described = Element::EmailDescribed(Box::new(EmailDescribed {
             email: cow!("a@b.example"),
             label: cow!("label"),
             claimed_placeholder: Some(1),
             newline_placeholders: Vec::new(),
-        };
+        }));
         exercise(&mut described);
         let mut separated = Element::ContentSeparator;
         exercise(&mut separated);
@@ -1185,7 +1193,7 @@ mod targeted_tests {
             .unwrap(),
         );
         exercise(&mut embed);
-        let mut gallery = Element::Gallery(
+        let mut gallery = Element::Gallery(Box::new(
             serde_json::from_value(serde_json::json!({
                 "source": "[[gallery]]",
                 "arguments": [],
@@ -1193,7 +1201,7 @@ mod targeted_tests {
                 "source-sha256": SourceSha256::digest("[[gallery]]").to_hex(),
             }))
             .unwrap(),
-        );
+        ));
         exercise(&mut gallery);
     }
 

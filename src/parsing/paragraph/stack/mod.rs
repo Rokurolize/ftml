@@ -841,6 +841,9 @@ impl<'t> ParagraphStack<'t> {
     }
 
     fn wikidot_has_unclosed_outer_div_frame(&self) -> bool {
+        if !self.wikidot {
+            return false;
+        }
         let mut depth = 0usize;
         for element in &self.finished {
             match element {

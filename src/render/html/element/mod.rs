@@ -174,35 +174,65 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                 if prev_is_block && run_has_content && !starts_with_newline {
                     ctx.push_raw('\n');
                 }
-                let mut run = String::new();
-                while index <= run_end {
+                if run_end == index {
                     let Element::Text(text) = &elements[index] else {
                         unreachable!();
                     };
-                    run.push_str(text);
+                    let mut run = text.as_ref();
                     index += 1;
-                }
-                if next_is_collapsible {
-                    run.truncate(run.trim_end_matches([' ', '\t']).len());
-                }
-                if prev_is_block && starts_with_newline {
-                    let rest = run.strip_prefix('\n').expect("leading newline run");
-                    ctx.push_raw('\n');
-                    ctx.push_escaped_text(rest.trim_start_matches([' ', '\t']));
-                } else if prev_is_paragraph || prev_is_collapsible || prev_is_break {
-                    ctx.push_escaped_text(run.trim_start_matches([' ', '\t']));
+                    if next_is_collapsible {
+                        run = run.trim_end_matches([' ', '\t']);
+                    }
+                    if prev_is_block && starts_with_newline {
+                        let rest = run.strip_prefix('\n').expect("leading newline run");
+                        ctx.push_raw('\n');
+                        ctx.push_escaped_text(rest.trim_start_matches([' ', '\t']));
+                    } else if prev_is_paragraph || prev_is_collapsible || prev_is_break {
+                        ctx.push_escaped_text(run.trim_start_matches([' ', '\t']));
+                    } else {
+                        ctx.push_escaped_text(run);
+                    }
+                    if !run.ends_with('\n')
+                        && ((next_is_table && run_has_content)
+                            || (next_is_collapsible
+                                && (!run.is_empty()
+                                    || (prev_element.is_some()
+                                        && !prev_is_block
+                                        && !prev_is_break))))
+                    {
+                        ctx.push_raw('\n');
+                    }
                 } else {
-                    ctx.push_escaped_text(&run);
-                }
-                if !run.ends_with('\n')
-                    && ((next_is_table && run_has_content)
-                        || (next_is_collapsible
-                            && (!run.is_empty()
-                                || (prev_element.is_some()
-                                    && !prev_is_block
-                                    && !prev_is_break))))
-                {
-                    ctx.push_raw('\n');
+                    let mut run = String::new();
+                    while index <= run_end {
+                        let Element::Text(text) = &elements[index] else {
+                            unreachable!();
+                        };
+                        run.push_str(text);
+                        index += 1;
+                    }
+                    if next_is_collapsible {
+                        run.truncate(run.trim_end_matches([' ', '\t']).len());
+                    }
+                    if prev_is_block && starts_with_newline {
+                        let rest = run.strip_prefix('\n').expect("leading newline run");
+                        ctx.push_raw('\n');
+                        ctx.push_escaped_text(rest.trim_start_matches([' ', '\t']));
+                    } else if prev_is_paragraph || prev_is_collapsible || prev_is_break {
+                        ctx.push_escaped_text(run.trim_start_matches([' ', '\t']));
+                    } else {
+                        ctx.push_escaped_text(&run);
+                    }
+                    if !run.ends_with('\n')
+                        && ((next_is_table && run_has_content)
+                            || (next_is_collapsible
+                                && (!run.is_empty()
+                                    || (prev_element.is_some()
+                                        && !prev_is_block
+                                        && !prev_is_break))))
+                    {
+                        ctx.push_raw('\n');
+                    }
                 }
             }
             Element::BibliographyBlock {
@@ -660,17 +690,12 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
         Element::Form(text) => render_form_line(ctx, text),
         Element::Variable(name) => render_variable(ctx, name),
         Element::Email(email) => render_email(ctx, email),
-        Element::EmailDescribed {
-            email,
-            label,
-            claimed_placeholder,
-            newline_placeholders,
-        } => render_email_described(
+        Element::EmailDescribed(described) => render_email_described(
             ctx,
-            email,
-            label,
-            *claimed_placeholder,
-            newline_placeholders,
+            &described.email,
+            &described.label,
+            described.claimed_placeholder,
+            &described.newline_placeholders,
         ),
         Element::Delayed(delayed) => {
             if !delayed.is_invisible_boundary() {

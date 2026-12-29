@@ -95,11 +95,17 @@ where
     {
         return None;
     }
+    if !matches!(
+        parser.look_ahead(0).map(|token| token.token),
+        Some(Token::BulletItem | Token::NumberedItem)
+    ) {
+        return None;
+    }
     let snapshot = parser.clone();
-    let registries = parser.snapshot_shared_registries();
+    let mutable_state = parser.get_mutable_state();
     let result = try_fuse_own_line_attempt(parser);
-    if result.is_none() || parser.shared_registries_differ(&registries) {
-        parser.restore_shared_registries(registries);
+    if result.is_none() || parser.get_mutable_state() != mutable_state {
+        parser.reset_mutable_state(mutable_state);
         *parser = snapshot;
         return None;
     }
@@ -193,13 +199,24 @@ fn wikidot_injected_footnote_block_break(parser: &Parser<'_, '_>) -> bool {
 }
 
 pub(crate) fn line_break_skipped_for_own_line_block<'r, 't>(
-    parser: &Parser<'r, 't>,
+    parser: &mut Parser<'r, 't>,
 ) -> bool
 where
     'r: 't,
 {
+    let candidate_offset = usize::from(
+        parser
+            .look_ahead(0)
+            .is_some_and(|token| token.token == Token::Whitespace),
+    );
+    let candidate = parser.look_ahead(candidate_offset);
+    if !candidate.is_some_and(|token| {
+        token.token == Token::LeftBlock || !own_line_rules(token.token).is_empty()
+    }) {
+        return false;
+    }
     let quote_aware = parser.quote_body_cursor().is_some();
-    let snapshot = parser.snapshot_shared_registries();
+    let mutable_state = parser.get_mutable_state();
     let result = parser.evaluate_fn(|parser| {
         parser.step()?;
         let padded = parser.current().token == Token::Whitespace;
@@ -270,7 +287,7 @@ where
         let rules = own_line_rules(parser.current().token);
         Ok(rules.iter().any(|rule| rule.try_consume(parser).is_ok()))
     });
-    parser.restore_shared_registries(snapshot);
+    parser.reset_mutable_state(mutable_state);
     result
 }
 

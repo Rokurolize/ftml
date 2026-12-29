@@ -334,12 +334,12 @@ where
             target: None,
         }
     } else if is_email {
-        Element::EmailDescribed {
+        Element::EmailDescribed(Box::new(crate::tree::EmailDescribed {
             email: Cow::Borrowed(target),
             label: Cow::Borrowed(label),
             claimed_placeholder: None,
             newline_placeholders: Vec::new(),
-        }
+        }))
     } else if target.contains(':') && !target.contains(']') {
         if !crate::parsing::rule::impls::link_single::wikidot_interwiki_source_valid(
             target,

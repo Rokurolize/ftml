@@ -446,7 +446,7 @@ fn mismatched_link_labels_render_fallback_text() {
         elements: vec![
             Element::Link {
                 ltype: LinkType::Direct,
-                link: LinkLocation::Page(PageRef::page_only("target-page")),
+                link: LinkLocation::Page(Box::new(PageRef::page_only("target-page"))),
                 label: LinkLabel::Url,
                 target: None,
             },

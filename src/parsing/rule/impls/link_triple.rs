@@ -1342,11 +1342,17 @@ fn parse_link_location<'r, 't>(
     }
 
     if url.is_empty() {
-        return Some((LinkLocation::Page(PageRef::page_only("")), LinkType::Page));
+        return Some((
+            LinkLocation::Page(Box::new(PageRef::page_only(""))),
+            LinkType::Page,
+        ));
     }
 
     if matches!(url.as_ref(), "." | "..") {
-        return Some((LinkLocation::Page(PageRef::page_only("")), LinkType::Page));
+        return Some((
+            LinkLocation::Page(Box::new(PageRef::page_only(""))),
+            LinkType::Page,
+        ));
     }
 
     if let Some(interwiki) = url.strip_prefix('!') {
@@ -1361,7 +1367,7 @@ fn parse_link_location<'r, 't>(
             target.push_str(anchor);
         }
         return Some((
-            LinkLocation::Page(triple_page_ref(&replace_page_slashes(&target))),
+            LinkLocation::Page(Box::new(triple_page_ref(&replace_page_slashes(&target)))),
             LinkType::Page,
         ));
     }
@@ -1373,11 +1379,14 @@ fn parse_link_location<'r, 't>(
                 "#/{}",
                 collapse_whitespace_runs(extra).replace(' ', "%20")
             ));
-            return Some((LinkLocation::Page(page_ref), LinkType::Page));
+            return Some((LinkLocation::Page(Box::new(page_ref)), LinkType::Page));
         }
         let page = url.replace("://", ":");
         let page = page.trim_end_matches('/');
-        return Some((LinkLocation::Page(PageRef::page_only(page)), LinkType::Page));
+        return Some((
+            LinkLocation::Page(Box::new(PageRef::page_only(page))),
+            LinkType::Page,
+        ));
     }
 
     if !url.is_ascii() {
@@ -1401,7 +1410,7 @@ fn parse_link_location<'r, 't>(
 
     if url.starts_with(':') {
         return Some((
-            LinkLocation::Page(triple_page_ref(url.as_ref())),
+            LinkLocation::Page(Box::new(triple_page_ref(url.as_ref()))),
             LinkType::Page,
         ));
     }
@@ -1429,7 +1438,7 @@ fn parse_link_location<'r, 't>(
     {
         let mut page_ref = triple_page_ref(page);
         page_ref.extra = Some(format!("#/{extra}"));
-        return Some((LinkLocation::Page(page_ref), LinkType::Page));
+        return Some((LinkLocation::Page(Box::new(page_ref)), LinkType::Page));
     }
 
     if url.contains('/')
@@ -1437,19 +1446,22 @@ fn parse_link_location<'r, 't>(
         && (!is_freelink_url(&url) || !authored.is_freelink)
     {
         return Some((
-            LinkLocation::Page(triple_page_ref(&replace_page_slashes(&url))),
+            LinkLocation::Page(Box::new(triple_page_ref(&replace_page_slashes(&url)))),
             LinkType::Page,
         ));
     }
 
     if is_freelink_url(&url) && !authored.is_freelink {
-        return Some((LinkLocation::Page(PageRef::page_only(&url)), LinkType::Page));
+        return Some((
+            LinkLocation::Page(Box::new(PageRef::page_only(&url))),
+            LinkType::Page,
+        ));
     }
 
     if url.starts_with('#') {
         let mut page_ref = triple_page_ref(url.as_ref());
         page_ref.extra = Some(url.as_ref().to_owned());
-        return Some((LinkLocation::Page(page_ref), LinkType::Page));
+        return Some((LinkLocation::Page(Box::new(page_ref)), LinkType::Page));
     }
 
     if (!leading_space && url.starts_with('/')) || is_freelink_url(&url) {
@@ -1460,7 +1472,7 @@ fn parse_link_location<'r, 't>(
     }
 
     Some((
-        LinkLocation::Page(triple_page_ref(url.as_ref())),
+        LinkLocation::Page(Box::new(triple_page_ref(url.as_ref()))),
         LinkType::Page,
     ))
 }

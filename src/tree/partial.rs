@@ -114,7 +114,7 @@ pub enum WikidotBlockShell<'t> {
         hide_text: Option<Cow<'t, str>>,
         show_top: bool,
         show_bottom: bool,
-        reopen_heading: Option<HeadingReopen<'t>>,
+        reopen_heading: Option<Box<HeadingReopen<'t>>>,
         /// See `Div::outer_close_eof`.
         outer_close_eof: bool,
     },
@@ -170,7 +170,9 @@ impl<'t> WikidotBlockShell<'t> {
                 hide_text: hide_text.as_ref().map(|text| Cow::Owned(text.to_string())),
                 show_top: *show_top,
                 show_bottom: *show_bottom,
-                reopen_heading: reopen_heading.as_ref().map(HeadingReopen::to_owned),
+                reopen_heading: reopen_heading
+                    .as_deref()
+                    .map(|heading| Box::new(heading.to_owned())),
                 outer_close_eof: *outer_close_eof,
             },
             WikidotBlockShell::Note {
@@ -723,12 +725,12 @@ mod targeted_tests {
                 hide_text: Some(Cow::Borrowed("hide")),
                 show_top: true,
                 show_bottom: false,
-                reopen_heading: Some(HeadingReopen {
+                reopen_heading: Some(Box::new(HeadingReopen {
                     level: HeadingLevel::One,
                     id: Some(Cow::Borrowed("id")),
                     label_empty: false,
                     label_had_trailing_space: true,
-                }),
+                })),
                 outer_close_eof: true,
             },
             WikidotBlockShell::Note {

@@ -177,6 +177,7 @@ pub(crate) enum LostOwnerKind {
 }
 
 type QuoteScanKey = (&'static str, usize, bool, usize);
+type TripleRunCloseEvents = Rc<Vec<(usize, usize)>>;
 type BlockEndScanKey = (&'static str, usize, bool);
 type LostOwnerScanKey = (&'static str, LostOwnerKind, usize, usize, bool);
 
@@ -435,6 +436,8 @@ pub(crate) struct RuleAttemptKey {
 }
 
 pub(crate) const RULE_ATTEMPT_SUCCESS_TOKEN_BUDGET: usize = 4_000_000;
+pub(crate) const RULE_ATTEMPT_SUCCESS_ENTRY_BUDGET: usize = 1_000_000;
+const RULE_ATTEMPT_SUCCESS_EVICTION_SAMPLE: usize = 32;
 
 #[derive(Debug, Clone)]
 pub(crate) struct RuleAttemptSuccess<'t> {
@@ -443,6 +446,17 @@ pub(crate) struct RuleAttemptSuccess<'t> {
     paragraph_safe: bool,
     paragraph_split: Option<Vec<super::result::ParagraphSplitEntry>>,
     split_close_leftover: Option<String>,
+    consumed: usize,
+    accepts_partial: AcceptsPartial,
+    accepts_partial_offset: Option<isize>,
+    boundary: WikidotBoundaryState,
+    native_blockquote_depth: u32,
+    quote_body_cursor: Option<QuoteBodyCursor>,
+    wikidot: WikidotState,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RuleAttemptApplication {
     consumed: usize,
     accepts_partial: AcceptsPartial,
     accepts_partial_offset: Option<isize>,
@@ -603,6 +617,7 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_cell_closer_reaches_row: RefCell<FastUsizeMap<bool>>,
     wikidot_cell_row_scan: RefCell<FastMemoMap<WikidotCellRowScanKey, bool>>,
     wikidot_table_scan_index: Option<Rc<WikidotTableScanIndex>>,
+    triple_run_closes: FastMemoMap<(Token, u8), TripleRunCloseEvents>,
     wikidot_table_region_end_memo: RefCell<FastMemoMap<WikidotTableRegionScanKey, usize>>,
     wikidot_div_stream_marks: BTreeMap<usize, wikidot_state::WikidotDivStreamMark>,
     wikidot_block_pairs: block_pairs::WikidotBlockPairs,
@@ -817,6 +832,7 @@ pub struct Parser<'r, 't> {
 
     current: &'r ExtractedToken<'t>,
     remaining: &'r [ExtractedToken<'t>],
+    tokens: &'r [ExtractedToken<'t>],
     full_text: FullText<'t>,
     delayed_markers: &'r BTreeMap<usize, DelayedMarker>,
 
@@ -1076,6 +1092,58 @@ fn build_wikidot_anchor_depth_table(parser: &Parser<'_, '_>) -> Vec<(usize, usiz
     table
 }
 
+fn triple_run_close_events(
+    tokens: &[ExtractedToken<'_>],
+    token: Token,
+    delimiter: u8,
+    bytes: &[u8],
+) -> Vec<(usize, usize)> {
+    let mut events = Vec::new();
+    if token == Token::Subscript {
+        for index in 0..bytes.len() {
+            if bytes[index] != delimiter
+                || index == 0
+                || !matches!(bytes[index - 1], b' ' | b'\t')
+            {
+                continue;
+            }
+            let mut run_end = index;
+            while bytes.get(run_end) == Some(&delimiter) {
+                run_end += 1;
+            }
+            if run_end - index >= 3 {
+                events.push((index, run_end));
+            }
+        }
+        return events;
+    }
+
+    for (index, closer) in tokens.iter().enumerate() {
+        if closer.token != token
+            || closer.span.end - closer.span.start != 2
+            || closer.span.start == 0
+            || !matches!(bytes[closer.span.start - 1], b' ' | b'\t')
+        {
+            continue;
+        }
+        let run_start = closer.span.start;
+        let mut run_end = run_start;
+        for following in &tokens[index..] {
+            if following.span.start != run_end
+                || following.slice.is_empty()
+                || !following.slice.bytes().all(|byte| byte == delimiter)
+            {
+                break;
+            }
+            run_end = following.span.end;
+        }
+        if run_end - run_start >= 3 {
+            events.push((index, run_end));
+        }
+    }
+    events
+}
+
 fn segment_has_tab_panel(elements: &[Element<'_>]) -> bool {
     let Some(Element::Container(container)) = elements.last() else {
         return false;
@@ -1186,6 +1254,7 @@ impl<'r, 't> Parser<'r, 't> {
             user_info: UserInfoResolverRef::new(user_info),
             current,
             remaining,
+            tokens: tokenization.tokens(),
             full_text,
             delayed_markers: tokenization.delayed_markers(),
             rule: RULE_PAGE,
@@ -4940,6 +5009,9 @@ impl<'r, 't> Parser<'r, 't> {
     fn inline_container_body_key(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let cache = self.shared.store.cursor.borrow();
+        if cache.inline_container_body_names.is_empty() {
+            return 0;
+        }
         let mut hasher = std::hash::DefaultHasher::new();
         cache.inline_container_body_names.hash(&mut hasher);
         hasher.finish()
@@ -5081,7 +5153,7 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         rule: &'static str,
     ) -> Option<(
-        RuleAttemptSuccess<'t>,
+        RuleAttemptApplication,
         super::result::ParseSuccess<'r, 't, Elements<'t>>,
     )> {
         let recorded = self
@@ -5104,13 +5176,13 @@ impl<'r, 't> Parser<'r, 't> {
         let next_tick = cache.rule_attempt_success_clock + 1;
         let max_depth = self.max_recursion_depth;
         let depth = self.depth;
-        let (success, height) = if let Some(entry) = cache
+        let hit = if let Some(entry) = cache
             .rule_attempt_successes
             .get_mut(&key)
             .filter(|(_, height, _)| depth + *height <= max_depth)
         {
             entry.2 = next_tick;
-            (entry.0.clone(), entry.1)
+            Some((&entry.0, entry.1))
         } else {
             let at_depth = (
                 RuleAttemptKey {
@@ -5119,14 +5191,15 @@ impl<'r, 't> Parser<'r, 't> {
                 },
                 key.1,
             );
-            let entry = cache.rule_attempt_successes.get_mut(&at_depth)?;
-            entry.2 = next_tick;
-            (entry.0.clone(), entry.1)
+            cache
+                .rule_attempt_successes
+                .get_mut(&at_depth)
+                .map(|entry| {
+                    entry.2 = next_tick;
+                    (&entry.0, entry.1)
+                })
         };
-        cache.rule_attempt_success_clock = next_tick;
-        cache
-            .peak_depth
-            .set(cache.peak_depth.get().max(self.depth + height));
+        let (success, height) = hit?;
         let output = super::result::ParseSuccess::from_parts(
             success.item.clone(),
             success.errors.clone(),
@@ -5134,7 +5207,20 @@ impl<'r, 't> Parser<'r, 't> {
             success.paragraph_split.clone(),
             success.split_close_leftover.clone(),
         );
-        Some((success, output))
+        let application = RuleAttemptApplication {
+            consumed: success.consumed,
+            accepts_partial: success.accepts_partial,
+            accepts_partial_offset: success.accepts_partial_offset,
+            boundary: success.boundary,
+            native_blockquote_depth: success.native_blockquote_depth,
+            quote_body_cursor: success.quote_body_cursor,
+            wikidot: success.wikidot,
+        };
+        cache.rule_attempt_success_clock = next_tick;
+        cache
+            .peak_depth
+            .set(cache.peak_depth.get().max(self.depth + height));
+        Some((application, output))
     }
 
     pub(crate) fn cache_rule_attempt_success(
@@ -5154,6 +5240,7 @@ impl<'r, 't> Parser<'r, 't> {
             || after.code_block_index != before.code_block_index
             || after.table_of_contents_index != before.table_of_contents_index
             || after.bibliography_index != before.bibliography_index
+            || after.bibliography_split_tail_next != before.bibliography_split_tail_next
         {
             return;
         }
@@ -5193,6 +5280,18 @@ impl<'r, 't> Parser<'r, 't> {
             cache.rule_attempt_success_tokens -= old.0.consumed;
         }
         cache.rule_attempt_success_tokens += consumed;
+        if cache.rule_attempt_successes.len() > RULE_ATTEMPT_SUCCESS_ENTRY_BUDGET {
+            let (&key, (_, _, _)) = cache
+                .rule_attempt_successes
+                .iter()
+                .take(RULE_ATTEMPT_SUCCESS_EVICTION_SAMPLE)
+                .min_by_key(|(_, (_, _, tick))| *tick)
+                .expect("an over-budget success cache is nonempty");
+            let Some((success, _, _)) = cache.rule_attempt_successes.remove(&key) else {
+                unreachable!()
+            };
+            cache.rule_attempt_success_tokens -= success.consumed;
+        }
         if cache.rule_attempt_success_tokens > RULE_ATTEMPT_SUCCESS_TOKEN_BUDGET {
             let target = RULE_ATTEMPT_SUCCESS_TOKEN_BUDGET * 3 / 4;
             let mut coldest: Vec<(u64, usize, (RuleAttemptKey, u64))> = cache
@@ -5221,7 +5320,7 @@ impl<'r, 't> Parser<'r, 't> {
 
     pub(crate) fn apply_rule_attempt_success(
         &mut self,
-        success: &RuleAttemptSuccess<'t>,
+        success: &RuleAttemptApplication,
     ) {
         if success.consumed > 0 {
             self.step_to_remaining(success.consumed - 1);
@@ -5445,6 +5544,47 @@ impl<'r, 't> Parser<'r, 't> {
             .wikidot_collapsible_outer_div_memo
             .insert((collapsible_head_byte, collapsible_close_byte), outcome);
         outcome
+    }
+
+    pub(crate) fn triple_run_close_after(
+        &self,
+        token: Token,
+        delimiter: u8,
+    ) -> Option<(usize, usize)> {
+        let query_position = if token == Token::Subscript {
+            self.current().span.end
+        } else {
+            self.tokens.len() - self.remaining.len()
+        };
+        let key = (token, delimiter);
+        let events = {
+            let mut memos = self.shared.store.memos.borrow_mut();
+            if let Some(events) = memos.triple_run_closes.get(&key) {
+                Rc::clone(events)
+            } else {
+                let events = Rc::new(triple_run_close_events(
+                    self.tokens,
+                    token,
+                    delimiter,
+                    self.full_text().inner().as_bytes(),
+                ));
+                memos.triple_run_closes.insert(key, Rc::clone(&events));
+                events
+            }
+        };
+        let event_index = if token == Token::Subscript {
+            events.partition_point(|(event_position, _)| *event_position < query_position)
+        } else {
+            events
+                .partition_point(|(event_position, _)| *event_position <= query_position)
+        };
+        let (_, run_end) = events.get(event_index).copied()?;
+        let run_start = if token == Token::Subscript {
+            events[event_index].0
+        } else {
+            self.tokens[events[event_index].0].span.start
+        };
+        Some((run_start, run_end))
     }
 
     pub(crate) fn wikidot_anchor_shielded_region_contains(&self, offset: usize) -> bool {
@@ -6101,6 +6241,11 @@ impl<'r, 't> Parser<'r, 't> {
             code_block_index: self.shared.code_blocks.borrow().len(),
             table_of_contents_index: self.shared.table_of_contents.borrow().entries.len(),
             bibliography_index: self.shared.bibliographies.borrow().next_index(),
+            bibliography_split_tail_next: self
+                .shared
+                .bibliographies
+                .borrow()
+                .last_split_tail_next(),
             has_footnote_block: self.boundary.has_footnote_block,
         }
     }
@@ -6113,6 +6258,7 @@ impl<'r, 't> Parser<'r, 't> {
             code_block_index,
             table_of_contents_index,
             bibliography_index,
+            bibliography_split_tail_next,
             has_footnote_block,
         }: ParserMutableState,
     ) {
@@ -6134,6 +6280,9 @@ impl<'r, 't> Parser<'r, 't> {
         table_of_contents.raw.truncate(table_of_contents_index);
         let mut bibliographies = self.shared.bibliographies.borrow_mut();
         bibliographies.truncate(bibliography_index);
+        if let Some(split_tail_next) = bibliography_split_tail_next {
+            bibliographies.set_last_split_tail_next(split_tail_next);
+        }
         self.boundary.has_footnote_block = has_footnote_block;
     }
 
@@ -6158,20 +6307,6 @@ impl<'r, 't> Parser<'r, 't> {
         table_of_contents.entries = snapshot.table_of_contents;
         table_of_contents.raw = snapshot.toc_label_elements;
         *self.shared.bibliographies.borrow_mut() = snapshot.bibliographies;
-    }
-
-    pub(crate) fn shared_registries_differ(
-        &self,
-        snapshot: &SharedRegistries<'t>,
-    ) -> bool {
-        *self.shared.footnotes.borrow() != snapshot.footnotes
-            || *self.shared.footnote_row_tails.borrow() != snapshot.footnote_row_tails
-            || *self.shared.html_blocks.borrow() != snapshot.html_blocks
-            || *self.shared.code_blocks.borrow() != snapshot.code_blocks
-            || self.shared.table_of_contents.borrow().entries
-                != snapshot.table_of_contents
-            || self.shared.table_of_contents.borrow().raw != snapshot.toc_label_elements
-            || *self.shared.bibliographies.borrow() != snapshot.bibliographies
     }
 
     pub fn check_page_syntax(&self) -> Result<(), ParseError> {
@@ -6887,13 +7022,14 @@ pub(crate) struct SharedRegistries<'t> {
     bibliographies: BibliographyList<'t>,
 }
 
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct ParserMutableState {
     footnote_index: usize,
     html_block_index: usize,
     code_block_index: usize,
     table_of_contents_index: usize,
     bibliography_index: usize,
+    bibliography_split_tail_next: Option<usize>,
     has_footnote_block: bool,
 }
 
@@ -8215,11 +8351,20 @@ mod targeted_batch3d_tests {
         let key = parser
             .rule_attempt_key("cold-a")
             .expect("rule key should exist");
-        let mut success = parser
-            .rule_attempt_success("cold")
-            .expect("success should exist")
-            .0;
-        success.consumed = 600_000;
+        let success = RuleAttemptSuccess {
+            item: output.item.clone(),
+            errors: output.errors.clone(),
+            paragraph_safe: output.paragraph_safe,
+            paragraph_split: output.paragraph_split.clone(),
+            split_close_leftover: output.split_close_leftover.clone(),
+            consumed: RULE_ATTEMPT_SUCCESS_TOKEN_BUDGET / 2,
+            accepts_partial: sub_parser.accepts_partial,
+            accepts_partial_offset: None,
+            boundary: sub_parser.boundary,
+            native_blockquote_depth: sub_parser.native_blockquote_depth,
+            quote_body_cursor: sub_parser.quote_body_cursor,
+            wikidot: sub_parser.wikidot,
+        };
         let key_b = parser
             .rule_attempt_key("cold-b")
             .expect("second rule key should exist");

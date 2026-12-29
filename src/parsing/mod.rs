@@ -1918,7 +1918,7 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(
     };
     if absorbed
         && !*wikidot_unclosed
-        && matches!(tail, Element::Email(_) | Element::EmailDescribed { .. })
+        && matches!(tail, Element::Email(_) | Element::EmailDescribed(_))
     {
         let email = std::mem::replace(tail, Element::Text(Cow::Borrowed("")));
         elements.truncate(list_end);
@@ -3377,7 +3377,8 @@ fn repair_bracket_run_tokenization<'t>(
         return None;
     }
     let source = tokenization.full_text().inner();
-    let mut tokens: Vec<ExtractedToken<'t>> = tokenization.tokens().to_vec();
+    let mut tokens: std::borrow::Cow<'_, [ExtractedToken<'t>]> =
+        std::borrow::Cow::Borrowed(tokenization.tokens());
     let mut repaired = false;
     let mut index = 0;
     let mut head_gate = BracketRunHeadGate::default();
@@ -3402,7 +3403,7 @@ fn repair_bracket_run_tokenization<'t>(
             });
         if split_triple_hash_anchor {
             let start = tokens[index].span.start;
-            let mut candidate = tokens.clone();
+            let mut candidate = tokens.to_vec();
             candidate.splice(
                 index..index + 2,
                 [
@@ -3418,7 +3419,7 @@ fn repair_bracket_run_tokenization<'t>(
                     },
                 ],
             );
-            tokens = candidate;
+            tokens = std::borrow::Cow::Owned(candidate);
             repaired = true;
             index += 2;
             head_gate.reset(index);
@@ -3447,7 +3448,7 @@ fn repair_bracket_run_tokenization<'t>(
             });
         if split_fused_open {
             let start = tokens[index + 3].span.start;
-            let mut candidate = tokens.clone();
+            let mut candidate = tokens.to_vec();
             candidate.splice(
                 index + 3..index + 5,
                 [ExtractedToken {
@@ -3456,7 +3457,7 @@ fn repair_bracket_run_tokenization<'t>(
                     span: start..start + 3,
                 }],
             );
-            tokens = candidate;
+            tokens = std::borrow::Cow::Owned(candidate);
             repaired = true;
             index += 4;
             head_gate.reset(index);
@@ -3481,7 +3482,7 @@ fn repair_bracket_run_tokenization<'t>(
                 slice: &source[span.clone()],
                 span,
             };
-            let mut candidate = tokens.clone();
+            let mut candidate = tokens.to_vec();
             candidate.splice(
                 index + 2..index + 3,
                 [
@@ -3489,7 +3490,7 @@ fn repair_bracket_run_tokenization<'t>(
                     token_at(Token::RightBracket, start + 2..start + 3),
                 ],
             );
-            tokens = candidate;
+            tokens = std::borrow::Cow::Owned(candidate);
             repaired = true;
             index += 3;
             head_gate.reset(index);
@@ -3541,7 +3542,7 @@ fn repair_bracket_run_tokenization<'t>(
                 slice: &source[span.clone()],
                 span,
             };
-            let mut candidate = tokens.clone();
+            let mut candidate = tokens.to_vec();
             candidate.splice(
                 index..index + 2,
                 [
@@ -3549,7 +3550,7 @@ fn repair_bracket_run_tokenization<'t>(
                     token_at(Token::LeftBlockEnd, start + 1..start + 4),
                 ],
             );
-            tokens = candidate;
+            tokens = std::borrow::Cow::Owned(candidate);
             repaired = true;
             index += 2;
             head_gate.reset(index);
@@ -3580,7 +3581,7 @@ fn repair_bracket_run_tokenization<'t>(
                 slice: &source[span.clone()],
                 span,
             };
-            let mut candidate = tokens.clone();
+            let mut candidate = tokens.to_vec();
             candidate.splice(
                 index..index + 3,
                 [
@@ -3601,7 +3602,7 @@ fn repair_bracket_run_tokenization<'t>(
                 page_info,
                 settings,
             ) {
-                tokens = candidate;
+                tokens = std::borrow::Cow::Owned(candidate);
                 repaired = true;
                 index += 2;
                 head_gate.reset(index);
@@ -3629,7 +3630,7 @@ fn repair_bracket_run_tokenization<'t>(
                 slice: &source[span.clone()],
                 span,
             };
-            tokens.splice(
+            tokens.to_mut().splice(
                 index..index + 1,
                 [
                     token_at(Token::LeftBracket, start..start + 1),
@@ -3670,7 +3671,7 @@ fn repair_bracket_run_tokenization<'t>(
             slice: &source[span.clone()],
             span,
         };
-        let mut candidate = tokens.clone();
+        let mut candidate = tokens.to_vec();
         candidate.splice(
             index..index + 2,
             [
@@ -3680,7 +3681,7 @@ fn repair_bracket_run_tokenization<'t>(
         );
         if bracket_run_block_parses(&candidate, index, tokenization, page_info, settings)
         {
-            tokens = candidate;
+            tokens = std::borrow::Cow::Owned(candidate);
             repaired = true;
             index += 2;
             head_gate.reset(index);
@@ -3688,7 +3689,7 @@ fn repair_bracket_run_tokenization<'t>(
             continue;
         }
         let segment_candidate = candidate;
-        let mut candidate = tokens.clone();
+        let mut candidate = tokens.to_vec();
         candidate.splice(
             index..index + 2,
             [
@@ -3704,7 +3705,7 @@ fn repair_bracket_run_tokenization<'t>(
             page_info,
             settings,
         ) {
-            tokens = candidate;
+            tokens = std::borrow::Cow::Owned(candidate);
             repaired = true;
             index += 3;
             head_gate.reset(index);
@@ -3719,7 +3720,7 @@ fn repair_bracket_run_tokenization<'t>(
             settings,
             source,
         ) {
-            tokens = segment_candidate;
+            tokens = std::borrow::Cow::Owned(segment_candidate);
             repaired = true;
             index += 2;
             head_gate.reset(index);
@@ -3728,7 +3729,7 @@ fn repair_bracket_run_tokenization<'t>(
         }
         index += 1;
     }
-    repaired.then(|| tokenization.with_tokens(tokens))
+    repaired.then(|| tokenization.with_tokens(tokens.into_owned()))
 }
 
 /// Monotone forward scan that answers the repair probes' cheap pre-gate:
@@ -5039,7 +5040,7 @@ fn strip_typography_boundaries(elements: &mut Vec<crate::tree::Element<'_>>) {
             | crate::tree::Element::LiteralText(_)
             | crate::tree::Element::Raw(_)
             | crate::tree::Element::Email(_)
-            | crate::tree::Element::EmailDescribed { .. }
+            | crate::tree::Element::EmailDescribed(_)
             | crate::tree::Element::LineBreak
             | crate::tree::Element::LineBreaks(_)
             | crate::tree::Element::HorizontalRule

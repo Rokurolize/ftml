@@ -28,7 +28,7 @@ use crate::preproc::typography::{
 };
 
 fn ascii_without_escape_bytes(s: &str, specials: &[u8]) -> bool {
-    !s.as_bytes().iter().any(|byte| specials.contains(byte)) && s.is_ascii()
+    s.is_ascii() && !s.as_bytes().iter().any(|byte| specials.contains(byte))
 }
 
 pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {

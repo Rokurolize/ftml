@@ -25,7 +25,7 @@ use crate::id_prefix::isolate_ids;
 use crate::parsing::parse_boolean;
 use crate::settings::WikitextSettings;
 use crate::url::normalize_href;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::{self, Debug};
@@ -36,21 +36,33 @@ pub use self::safe::{
     is_safe_attribute,
 };
 
-#[derive(Serialize, Default, Clone)]
+#[derive(Default, Clone)]
 pub struct AttributeMap<'t> {
-    #[serde(flatten)]
-    inner: BTreeMap<Cow<'t, str>, Cow<'t, str>>,
-    #[serde(skip)]
+    inner: Option<Box<AttributeMapInner<'t>>>,
+}
+
+#[derive(Default, Clone)]
+struct AttributeMapInner<'t> {
+    entries: BTreeMap<Cow<'t, str>, Cow<'t, str>>,
     order: Vec<Cow<'t, str>>,
-    #[serde(skip)]
-    wikidot_ordered: bool,
-    #[serde(skip)]
     raw_nul_attributes: Vec<Cow<'t, str>>,
+    wikidot_ordered: bool,
+}
+
+static EMPTY_ATTRIBUTES: BTreeMap<Cow<'static, str>, Cow<'static, str>> = BTreeMap::new();
+
+impl Serialize for AttributeMap<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        self.get().serialize(serializer)
+    }
 }
 
 impl PartialEq for AttributeMap<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.inner == other.inner
+        self.get() == other.get()
     }
 }
 
@@ -60,6 +72,32 @@ impl<'t> AttributeMap<'t> {
     #[inline]
     pub fn new() -> Self {
         AttributeMap::default()
+    }
+
+    #[inline]
+    fn entries(&self) -> &BTreeMap<Cow<'t, str>, Cow<'t, str>> {
+        match &self.inner {
+            Some(inner) => &inner.entries,
+            None => &EMPTY_ATTRIBUTES,
+        }
+    }
+
+    #[inline]
+    fn inner_mut(&mut self) -> &mut AttributeMapInner<'t> {
+        self.inner.get_or_insert_with(Box::default)
+    }
+
+    #[inline]
+    fn entries_mut(&mut self) -> &mut BTreeMap<Cow<'t, str>, Cow<'t, str>> {
+        &mut self.inner_mut().entries
+    }
+
+    #[inline]
+    fn order_slice(&self) -> &[Cow<'t, str>] {
+        match &self.inner {
+            Some(inner) => &inner.order,
+            None => &[],
+        }
     }
 
     pub fn from_arguments(arguments: &HashMap<UniCase<&'t str>, Cow<'t, str>>) -> Self {
@@ -75,7 +113,7 @@ impl<'t> AttributeMap<'t> {
                 } else {
                     Cow::Borrowed(key)
                 };
-                attributes.inner.insert(key, value);
+                attributes.entries_mut().insert(key, value);
             }
         }
 
@@ -92,7 +130,7 @@ impl<'t> AttributeMap<'t> {
             None => return false,
         };
 
-        if self.wikidot_ordered
+        if self.wikidot_ordered()
             && value.as_ref() == "0"
             && ["class", "style", "role", "type", "target"]
                 .iter()
@@ -107,7 +145,7 @@ impl<'t> AttributeMap<'t> {
         }
 
         if attribute.bytes().any(|byte| byte.is_ascii_uppercase()) {
-            if let Some(existing) = self.inner.iter_mut().find(|(key, _)| {
+            if let Some(existing) = self.entries_mut().iter_mut().find(|(key, _)| {
                 key.bytes().all(|byte| !byte.is_ascii_uppercase())
                     && key.eq_ignore_ascii_case(attribute)
             }) {
@@ -115,7 +153,7 @@ impl<'t> AttributeMap<'t> {
                 return true;
             }
             self.insert_key(Cow::Owned(attribute.to_ascii_lowercase()), value);
-        } else if let Some(existing) = self.inner.get_mut(attribute) {
+        } else if let Some(existing) = self.entries_mut().get_mut(attribute) {
             *existing = value;
         } else {
             self.insert_key(Cow::Owned(attribute.to_owned()), value);
@@ -129,20 +167,24 @@ impl<'t> AttributeMap<'t> {
 
     pub(crate) fn mark_attribute_raw_nul(&mut self, attribute: &str) {
         let attribute = attribute.to_ascii_lowercase();
-        if !self
+        let inner = self.inner_mut();
+        if !inner
             .raw_nul_attributes
             .iter()
             .any(|existing| existing.as_ref() == attribute)
         {
-            self.raw_nul_attributes.push(Cow::Owned(attribute));
+            inner.raw_nul_attributes.push(Cow::Owned(attribute));
         }
     }
 
     #[cfg(any(feature = "html", test))]
     pub(crate) fn attribute_has_raw_nul(&self, attribute: &str) -> bool {
-        self.raw_nul_attributes
-            .iter()
-            .any(|existing| existing.as_ref() == attribute)
+        self.inner.as_ref().is_some_and(|inner| {
+            inner
+                .raw_nul_attributes
+                .iter()
+                .any(|existing| existing.as_ref() == attribute)
+        })
     }
 
     pub(crate) fn insert_wikidot_relative_href(&mut self, value: Cow<'t, str>) {
@@ -150,18 +192,23 @@ impl<'t> AttributeMap<'t> {
     }
 
     fn insert_key(&mut self, key: Cow<'t, str>, value: Cow<'t, str>) {
-        if !self.inner.contains_key(&key) {
-            self.order.push(key.clone());
+        let inner = self.inner_mut();
+        if !inner.entries.contains_key(&key) {
+            inner.order.push(key.clone());
         }
-        self.inner.insert(key, value);
+        inner.entries.insert(key, value);
     }
 
     pub fn set_wikidot_ordered(&mut self, wikidot_ordered: bool) {
-        self.wikidot_ordered = wikidot_ordered;
+        if wikidot_ordered || self.inner.is_some() {
+            self.inner_mut().wikidot_ordered = wikidot_ordered;
+        }
     }
 
     pub fn wikidot_ordered(&self) -> bool {
-        self.wikidot_ordered
+        self.inner
+            .as_ref()
+            .is_some_and(|inner| inner.wikidot_ordered)
     }
 
     pub fn ordered_entries_wikidot(&self) -> Vec<(&Cow<'t, str>, &Cow<'t, str>)> {
@@ -178,15 +225,15 @@ impl<'t> AttributeMap<'t> {
         }
 
         let mut entries: Vec<(&Cow<'t, str>, &Cow<'t, str>)> =
-            self.inner.iter().collect();
+            self.entries().iter().collect();
         entries.sort_by(|(a_key, _), (b_key, _)| {
             rank(a_key)
                 .cmp(&rank(b_key))
                 .then_with(|| {
-                    self.order
+                    self.order_slice()
                         .iter()
                         .position(|key| key == *a_key)
-                        .cmp(&self.order.iter().position(|key| key == *b_key))
+                        .cmp(&self.order_slice().iter().position(|key| key == *b_key))
                 })
                 .then_with(|| a_key.cmp(b_key))
         });
@@ -195,9 +242,9 @@ impl<'t> AttributeMap<'t> {
 
     #[cfg(any(feature = "html", test))]
     pub(crate) fn ordered_keys(&self) -> impl Iterator<Item = &Cow<'t, str>> {
-        self.order
+        self.order_slice()
             .iter()
-            .filter(|key| self.inner.contains_key(*key))
+            .filter(|key| self.entries().contains_key(*key))
     }
 
     pub(crate) fn insert_wikidot_iframe_attribute(
@@ -205,17 +252,21 @@ impl<'t> AttributeMap<'t> {
         attribute: &str,
         value: Cow<'t, str>,
     ) {
-        self.inner.insert(Cow::Owned(attribute.to_owned()), value);
+        self.entries_mut()
+            .insert(Cow::Owned(attribute.to_owned()), value);
     }
 
     #[inline]
     pub fn remove(&mut self, attribute: &str) -> Option<Cow<'t, str>> {
-        self.inner.remove(attribute)
+        match &mut self.inner {
+            Some(inner) => inner.entries.remove(attribute),
+            None => None,
+        }
     }
 
     #[inline]
     pub fn get(&self) -> &BTreeMap<Cow<'t, str>, Cow<'t, str>> {
-        std::convert::identity(&self.inner)
+        self.entries()
     }
 
     /// Whether the map carries no effective attribute: it is empty, or
@@ -227,7 +278,7 @@ impl<'t> AttributeMap<'t> {
     /// since another mechanism stamped them.
     #[inline]
     pub(crate) fn is_effectively_empty(&self) -> bool {
-        self.inner.iter().all(|(key, value)| {
+        self.entries().iter().all(|(key, value)| {
             key.as_ref() == crate::tree::WIKIDOT_SCORED_DIV_MARKER
                 || (!key.starts_with("data-") && value.trim().is_empty())
         })
@@ -236,20 +287,24 @@ impl<'t> AttributeMap<'t> {
     fn drop_wikidot_falsy_zero_attributes(&mut self, settings: &WikitextSettings) {
         for key in ["class", "style", "role", "type", "target"] {
             if self
-                .inner
+                .entries()
                 .get(key)
                 .is_some_and(|value| value.as_ref() == "0")
             {
-                self.inner.remove(key);
-                self.order.retain(|existing| existing.as_ref() != key);
+                self.entries_mut().remove(key);
+                if let Some(inner) = &mut self.inner {
+                    inner.order.retain(|existing| existing.as_ref() != key);
+                }
             }
         }
-        if self.inner.get("id").is_some_and(|value| {
+        if self.entries().get("id").is_some_and(|value| {
             value.as_ref() == "0"
                 || (settings.isolate_user_ids && value.as_ref() == "u-0")
         }) {
-            self.inner.remove("id");
-            self.order.retain(|existing| existing.as_ref() != "id");
+            self.entries_mut().remove("id");
+            if let Some(inner) = &mut self.inner {
+                inner.order.retain(|existing| existing.as_ref() != "id");
+            }
         }
     }
 
@@ -258,42 +313,44 @@ impl<'t> AttributeMap<'t> {
             self.drop_wikidot_falsy_zero_attributes(settings);
         }
         if settings.isolate_user_ids
-            && let Some(value) = self.inner.get_mut("id")
+            && let Some(isolated) = self.entries().get("id").map(|value| {
+                trace!("Found 'id' attribute, isolating value");
+                isolate_ids(value)
+            })
         {
-            trace!("Found 'id' attribute, isolating value");
-            let isolated = isolate_ids(value);
             if isolated.is_empty() {
-                self.inner.remove("id");
-                self.order.retain(|key| key.as_ref() != "id");
-            } else {
+                self.entries_mut().remove("id");
+                if let Some(inner) = &mut self.inner {
+                    inner.order.retain(|key| key.as_ref() != "id");
+                }
+            } else if let Some(value) = self.entries_mut().get_mut("id") {
                 *value = Cow::Owned(isolated);
             }
         }
     }
 
     pub fn to_owned(&self) -> AttributeMap<'static> {
-        let mut inner = BTreeMap::new();
+        let inner = self.inner.as_ref().map(|inner| {
+            let entries = inner
+                .entries
+                .iter()
+                .map(|(key, value)| (string_to_owned(key), string_to_owned(value)))
+                .collect();
+            let order = inner.order.iter().map(|key| string_to_owned(key)).collect();
+            let raw_nul_attributes = inner
+                .raw_nul_attributes
+                .iter()
+                .map(|key| string_to_owned(key))
+                .collect();
+            Box::new(AttributeMapInner {
+                entries,
+                order,
+                raw_nul_attributes,
+                wikidot_ordered: inner.wikidot_ordered,
+            })
+        });
 
-        for (key, value) in self.inner.iter() {
-            let key = string_to_owned(key);
-            let value = string_to_owned(value);
-
-            inner.insert(key, value);
-        }
-
-        let order = self.order.iter().map(|key| string_to_owned(key)).collect();
-        let raw_nul_attributes = self
-            .raw_nul_attributes
-            .iter()
-            .map(|key| string_to_owned(key))
-            .collect();
-
-        AttributeMap {
-            inner,
-            order,
-            wikidot_ordered: self.wikidot_ordered,
-            raw_nul_attributes,
-        }
+        AttributeMap { inner }
     }
 }
 
@@ -362,7 +419,7 @@ fn normalize_usemap(value: Cow<'_, str>) -> Cow<'_, str> {
 impl Debug for AttributeMap<'_> {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        self.inner.fmt(f)
+        self.entries().fmt(f)
     }
 }
 
@@ -626,7 +683,14 @@ mod targeted_edge_tests {
         map.mark_attribute_raw_nul("data-mixed");
         map.mark_attribute_raw_nul("DATA-MIXED");
         assert!(map.attribute_has_raw_nul("data-mixed"));
-        assert_eq!(map.raw_nul_attributes.len(), 1);
+        assert_eq!(
+            map.inner
+                .as_ref()
+                .expect("raw NUL markers should allocate attribute state")
+                .raw_nul_attributes
+                .len(),
+            1
+        );
     }
 
     #[test]

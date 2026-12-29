@@ -24,7 +24,7 @@ fn extract_all_with_comment_scan_visits(
     text: &str,
     trailing_comment_closer: bool,
 ) -> (Vec<ExtractedToken<'_>>, usize) {
-    let mut tokens = Vec::with_capacity(text.len() / 2 + 2);
+    let mut tokens = Vec::with_capacity(text.len() / 3 + 2);
     push(&mut tokens, text, Token::InputStart, 0, 0);
 
     let bytes = text.as_bytes();
@@ -155,6 +155,7 @@ fn extract_all_with_comment_scan_visits(
     }
 
     push(&mut tokens, text, Token::InputEnd, text.len(), text.len());
+    tokens.shrink_to_fit();
     (tokens, comment_closers.scan_visits)
 }
 

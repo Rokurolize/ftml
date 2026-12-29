@@ -175,7 +175,7 @@ fn collect_prose_element(element: &Element<'_>, out: &mut String) {
         | Element::AngleRaw(text)
         | Element::Form(text) => out.push_str(text),
         Element::Email(email) => out.push_str(email),
-        Element::EmailDescribed { label, .. } => out.push_str(label),
+        Element::EmailDescribed(described) => out.push_str(&described.label),
         Element::StandaloneButton(button) => out.push_str(&button.label),
         Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
             collect_prose_elements(elements, out);

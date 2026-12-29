@@ -27,6 +27,6 @@ pub use self::collection::Elements;
 pub use self::iter_owned::*;
 pub use self::iter_ref::*;
 pub use self::object::{
-    CollapsibleElement, Element, FootnoteRef, ImageElement, IncludeElement, MathElement,
-    WikidotBlockFrameElement, WikidotFrameLink,
+    CollapsibleElement, Element, EmailDescribed, FootnoteRef, ImageElement,
+    IncludeElement, MathElement, WikidotBlockFrameElement, WikidotFrameLink,
 };

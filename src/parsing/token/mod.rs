@@ -72,7 +72,7 @@ impl ExtractedToken<'_> {
 }
 
 #[derive(
-    Serialize, Deserialize, Enum, IntoStaticStr, Debug, Copy, Clone, PartialEq, Eq,
+    Serialize, Deserialize, Enum, IntoStaticStr, Debug, Copy, Clone, PartialEq, Eq, Hash,
 )]
 #[serde(rename_all = "kebab-case")]
 pub enum Token {

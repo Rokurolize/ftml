@@ -3787,11 +3787,11 @@ body
     }
 
     fn gate_page(extra: Option<&str>) -> LinkLocation<'static> {
-        LinkLocation::Page(crate::data::PageRef {
+        LinkLocation::Page(Box::new(crate::data::PageRef {
             site: None,
             page: "some-page".to_owned(),
             extra: extra.map(str::to_owned),
-        })
+        }))
     }
 
     #[test]

@@ -538,7 +538,7 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
     pub fn add_link(&mut self, link: &LinkLocation) {
         match link {
             LinkLocation::Page(page) => {
-                self.backlinks.internal_links.push(page.to_owned());
+                self.backlinks.internal_links.push((**page).clone());
             }
             LinkLocation::Url(link) => {
                 let href_kind = classify_href(link);
@@ -580,7 +580,7 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
                     .push(Cow::Owned(url.as_ref().to_owned()));
             }
             LinkLocation::Page(page) => {
-                self.backlinks.internal_links.push(page.to_owned());
+                self.backlinks.internal_links.push((**page).clone());
             }
         }
     }
@@ -812,7 +812,7 @@ mod tests {
         ctx.add_link(&LinkLocation::Url(cow!("//example.com/protocol-relative")));
 
         let direct_page = PageRef::page_only("direct-page");
-        ctx.add_link(&LinkLocation::Page(direct_page.clone()));
+        ctx.add_link(&LinkLocation::Page(Box::new(direct_page.clone())));
 
         let output = HtmlOutput::from(ctx);
         assert_eq!(

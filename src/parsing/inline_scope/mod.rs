@@ -12984,7 +12984,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                             text: show_text,
                             show: true,
                             spans: Vec::new(),
-                            heading: reopen_heading.clone(),
+                            heading: reopen_heading.as_deref().cloned(),
                         }),
                         outer_close_eof,
                     });
@@ -13024,7 +13024,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                                 text: hide_text,
                                 show: false,
                                 spans: Vec::new(),
-                                heading: reopen_heading.clone(),
+                                heading: reopen_heading.as_deref().cloned(),
                             }),
                             outer_close_eof,
                         });
@@ -13062,7 +13062,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                     self.reopen = Some(WikidotReopenState {
                         start_depth,
                         head,
-                        heading,
+                        heading: *heading,
                     });
                 }
             }
@@ -17779,12 +17779,12 @@ mod targeted_inline_scope_residual_tests {
             hide_text: None,
             show_top: true,
             show_bottom: true,
-            reopen_heading: Some(HeadingReopen {
+            reopen_heading: Some(Box::new(HeadingReopen {
                 level: HeadingLevel::One,
                 id: None,
                 label_empty: false,
                 label_had_trailing_space: false,
-            }),
+            })),
             outer_close_eof: false,
         });
         let heading = reopen_shell.heading_frame.as_ref().unwrap();

@@ -130,9 +130,6 @@ fn extract_all_with_comment_scan_visits(
             if quad_dash_body_marker.is_some() {
                 crate::work::record_work(1);
                 push(&mut tokens, text, Token::DoubleDash, start, end);
-            } else if line_contains_embedded_quad(bytes, start, end) {
-                push_dash_run(&mut tokens, text, start, end, true);
-                crate::work::record_work(1);
             } else {
                 crate::work::record_work(1);
                 push(&mut tokens, text, Token::TripleDash, start, end);
@@ -425,15 +422,6 @@ pub(super) fn rewrite_pest_dash_runs<'t>(
             if quad_dash_body_marker.is_some() {
                 token.token = Token::DoubleDash;
                 rewritten.push(token);
-            } else if line_contains_embedded_quad(bytes, token.span.start, token.span.end)
-            {
-                push_dash_run(
-                    &mut rewritten,
-                    text,
-                    token.span.start,
-                    token.span.end,
-                    true,
-                );
             } else {
                 rewritten.push(token);
             }

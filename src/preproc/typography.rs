@@ -2019,7 +2019,9 @@ fn collect_math_ranges(
             && !index_in_ranges(existing, token.span.start)
             && block_name_after(tokens, index + 1)
                 .is_some_and(|name| name.eq_ignore_ascii_case("math"))
-            && (!wikidot || math_head_protects(tokens, index, text, &next_right_block))
+            && (!wikidot
+                || (math_opener_owns_its_line_start(text, token.span.start)
+                    && math_head_protects(tokens, index, text, &next_right_block)))
         {
             active = Some(token.span.start);
         } else if token.token == Token::LeftBlockEnd
@@ -2036,6 +2038,11 @@ fn collect_math_ranges(
     if !wikidot && let Some(start) = active {
         ranges.push(start..text.len());
     }
+}
+
+fn math_opener_owns_its_line_start(text: &str, opener: usize) -> bool {
+    let line_start = text[..opener].rfind('\n').map_or(0, |index| index + 1);
+    !text[line_start..opener].starts_with('+')
 }
 
 fn math_head_protects(

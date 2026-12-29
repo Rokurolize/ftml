@@ -3441,6 +3441,7 @@ fn join_continued_lines(
                 .is_some_and(|range| range.start == index + 1);
             let continued_div_opener = wikidot_compatibility
                 && !buffer_current_line_is_wikidot_heading(buffer)
+                && !buffer_current_line_joins_continued_div(buffer)
                 && wikidot_continued_div_opener(&text[index + 1..]);
             if wikidot_compatibility
                 && wikidot_continuation_before_double_at_close(text, index)
@@ -3570,6 +3571,15 @@ fn wikidot_continued_block_at_column_zero(text: &str) -> bool {
     };
     let name = rest[..head_end].split_whitespace().next().unwrap_or("");
     name.eq_ignore_ascii_case("code") || name.eq_ignore_ascii_case("math")
+}
+
+fn buffer_current_line_joins_continued_div(buffer: &str) -> bool {
+    let line_start = buffer.rfind('\n').map_or(0, |index| index + 1);
+    let line = &buffer[line_start..];
+    let item = line.trim_start_matches(' ');
+    line.starts_with('>')
+        || ((item.starts_with("* ") || item.starts_with("# "))
+            && !line.to_ascii_lowercase().contains("[[iframe"))
 }
 
 fn buffer_current_line_is_wikidot_horiz_or_table_row(buffer: &str) -> bool {

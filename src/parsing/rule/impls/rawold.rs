@@ -67,6 +67,7 @@ pub(crate) fn wikidot_code_token_body_end(source: &str, start: usize) -> Option<
         if body_prefix
             .chars()
             .any(|c| matches!(c, '\'' | '\u{2018}' | '\u{2019}'))
+            || (source[..start].ends_with('\u{201c}') && body.contains('\u{201d}'))
         {
             return None;
         }

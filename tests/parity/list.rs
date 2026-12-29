@@ -4997,3 +4997,240 @@ fn wikidot_uppercase_list_closes_with_the_paragraph_that_wraps_it() {
             .contains("<ul>\n<li>b</li>\n</ul></div>")
     );
 }
+
+fn assert_wikidot_html(cases: &[(&str, &str)]) {
+    for (source, expected) in cases {
+        let html = render_wikidot(source);
+        assert_eq!(html, *expected, "{source:?}");
+    }
+}
+
+#[test]
+fn item_headed_div_leaves_its_body_after_the_list() {
+    assert_wikidot_html(&[
+        (
+            "* a[[div]]\nx\n[[/div]]\n\nb\n\n+ h\n\ny",
+            "<ul>\n<li>a</li>\n</ul><p>x</p><p>b</p><h1 id=\"toc0\"><span>h</span></h1><p>y</p>",
+        ),
+        (
+            "* a[[div]]\n[[table]][[row]][[cell]]\nb\n[[/cell]][[/row]][[/table]]\n[[/div]]",
+            "<ul>\n<li>a</li>\n</ul><table>\n<tr>\n<td>b</td>\n</tr>\n</table>",
+        ),
+        (
+            "* a[[div]]\n _\n\n[[/div]]",
+            "<ul>\n<li>a</li>\n</ul><p><br /></p>",
+        ),
+        (
+            "* a[[div]]\n[[bibliography]]\n: a : b\n[[/bibliography]]\n[[/div]]",
+            "<ul>\n<li>a</li>\n</ul><div class=\"bibitems\"><div class=\"title\">Bibliography</div><div class=\"bibitem\" id=\"bibitem-1\">1. b</div></div>",
+        ),
+        (
+            "* a[[div]]\n[[ul]]\n[[li]]b[[/li]]\n[[/ul]]\n[[/div]]",
+            "<ul>\n<li>a</li>\n</ul><ul>\n<li>b</li>\n</ul>",
+        ),
+        (
+            "* [[div]]\n* x\n* [[/div]]\n\ny",
+            "<ul>\n<li>x</li>\n</ul><p>y</p>",
+        ),
+        (
+            "* a[[div class=\"\"]]\nb\n[[/div]]",
+            "<ul>\n<li>a</li>\n</ul><p>b</p>",
+        ),
+        (
+            "* a[[div class=\"c\"]]\nb\n[[/div]]",
+            "<ul>\n<li>a<div class=\"c\"></div></li>\n</ul><p>b</p>",
+        ),
+        (
+            "* [wikipedia:Page [[div]]\nb\n[[/div]]]\nz",
+            "<ul>\n<li>[wikipedia:Page</li>\n</ul><p>b</p>\n]<br />\nz",
+        ),
+        (
+            "* a[[div]] b\nx\n[[/div]]",
+            "<ul>\n<li>a[[div]] b</li>\n</ul><p>x<br />\n[[/div]]</p>",
+        ),
+        (
+            "* root\n   * [[div]]\nb\n[[/div]]\n* after",
+            "<ul>\n<li>root</li>\n</ul><p>b</p><ul>\n<li>after</li>\n</ul>",
+        ),
+        (
+            "[[ul]]\n[[li]]\n* [[div]]\n* x\n* [[/div]]\nplain\n[[/li]]\n[[/ul]]",
+            "<ul>\n<li>\n<ul>\n<li>x</li>\n</ul>\n<br />\nplain<br /></li>\n</ul><br />\n",
+        ),
+    ]);
+}
+
+#[test]
+fn line_after_an_item_headed_div_keeps_its_break_only_before_inline_text() {
+    assert_wikidot_html(&[
+        (
+            "* a[[div]]\nx\n[[/div]]\nz\ny\n\nw",
+            "<ul>\n<li>a</li>\n</ul><p>x</p><br />\nz<br />\ny<p>w</p>",
+        ),
+        (
+            "* a[[div]]\nx\n[[/div]]\n[[span]]z[[/span]]\ny",
+            "<ul>\n<li>a</li>\n</ul><p>x</p><br />\n<span>z</span><br />\ny",
+        ),
+        (
+            "* a[[div]]\nx\n[[/div]]\n+h",
+            "<ul>\n<li>a</li>\n</ul><p>x</p><br />\n+h",
+        ),
+        (
+            "* a[[div]]\nx\n[[/div]]\n---",
+            "<ul>\n<li>a</li>\n</ul><p>x</p><br />\n&#8212;-",
+        ),
+        (
+            "* a[[div]]\nx\n[[/div]]\n|| a ||",
+            "<ul>\n<li>a</li>\n</ul><p>x</p><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n</tr>\n</table>",
+        ),
+        (
+            "* a[[div]]\nx\n[[/div]]\n+ h",
+            "<ul>\n<li>a</li>\n</ul><p>x</p><h1 id=\"toc0\"><span>h</span></h1>",
+        ),
+        (
+            "* a[[div]]\nx\n[[/div]]\n----",
+            "<ul>\n<li>a</li>\n</ul><p>x</p><hr>",
+        ),
+        (
+            "* a[[div]]\nx\n[[/div]]\n= h",
+            "<ul>\n<li>a</li>\n</ul><p>x</p><p style=\"text-align: center;\">h</p>",
+        ),
+        (
+            "* a[[div]]\nx\n[[/div]]\n> q",
+            "<ul>\n<li>a</li>\n</ul><p>x</p><blockquote><p>q</p></blockquote>",
+        ),
+        (
+            "* a[[div]]\nx\n[[/div]]\n~~~~",
+            "<ul>\n<li>a</li>\n</ul><p>x</p><div style=\"clear:both; height: 0px; font-size: 1px\"></div>",
+        ),
+        (
+            "* a[[div]]\nx\n[[/div]]\n====",
+            "<ul>\n<li>a</li>\n</ul><p>x</p><div class=\"content-separator\" style=\"display: none:\"></div>",
+        ),
+    ]);
+}
+
+#[test]
+fn item_headed_div_closer_ends_the_enclosing_block() {
+    assert_wikidot_html(&[
+        (
+            "[[div]]\n* a[[div]]\nx\n[[/div]]\n[[/div]]",
+            "<div><ul>\n<li>a</li>\n</ul><p>x</p></div>",
+        ),
+        (
+            "[[div]]\n* a[[div]]\nx\n[[/div]]\nw\n[[/div]]\nv",
+            "<div><ul>\n<li>a</li>\n</ul><p>x</p></div><br />\nw<br />\nv",
+        ),
+        (
+            "[[note]]\n* a[[div]]\nx\n[[/div]]\nw\n\nz\n[[/note]]\nv",
+            "<div class=\"wiki-note\"><ul>\n<li>a</li>\n</ul><p>x</p></div><br />\nw<p>z</p><br />\nv",
+        ),
+        (
+            "[[note]]\n* [[div]]\n* x\n* [[/div]]\n+ w\n[[/note]]\nv",
+            "<div class=\"wiki-note\"><ul>\n<li>x</li>\n</ul></div><h1 id=\"toc0\"><span>w</span></h1><br />\nv",
+        ),
+        (
+            "[[collapsible]]\n* [[div]]\nx\n[[/div]]\nw\n[[/collapsible]]\nv",
+            "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;show&nbsp;block</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">–&nbsp;hide&nbsp;block</a></div><div class=\"collapsible-block-content\"><p>x</p></div><br />\nw</div></div><br />\nv",
+        ),
+        (
+            "[[div]]\n[[div]]\n* a[[div]]\nx\n[[/div]]\nw\n[[/div]]\nu\n[[/div]]\nv",
+            "<div><div><ul>\n<li>a</li>\n</ul><p>x</p></div><br />\nw</div><br />\nu<br />\nv",
+        ),
+        (
+            "[[div]]\n* [[div]]\nb\n[[/div]] z\n[[/div]]",
+            "<div><p>b</p></div>z",
+        ),
+        (
+            "[[div]]\n* a[[div_]]\nx\n[[/div]]\nw\n[[/div]]\nv",
+            "<div><ul>\n<li>a<div>x</div></li>\n</ul><p>w</p></div><br />\nv",
+        ),
+        (
+            "[[div]]\n[[table]]\n[[row]]\n[[cell]]\n* a[[div]]\nx\n[[/div]]\n[[/cell]]\n[[/row]]\n[[/table]]\nw\n[[/div]]\nv",
+            "<div><table>\n<tr>\n<td><ul>\n<li>a</li>\n</ul><p>x</p></td>\n</tr>\n</table><p>w</p></div><br />\nv",
+        ),
+    ]);
+}
+
+#[test]
+fn scored_one_line_div_leaves_its_line_end_to_the_list() {
+    assert_wikidot_html(&[
+        (
+            "* a[[div_]]\nx\n[[/div]]\nz",
+            "<ul>\n<li>a<div>x</div></li>\n</ul><p>z</p>",
+        ),
+        (
+            "* a[[div_]]\nx\ny\n[[/div]]\nz",
+            "<ul>\n<li>a<div>x</div></li>\n</ul>\ny<br />\nz",
+        ),
+    ]);
+}
+
+#[test]
+fn line_continuation_joins_a_div_onto_quote_and_item_lines() {
+    assert_wikidot_html(&[
+        (
+            "* a\\\n[[div]]\nq\n[[/div]]",
+            "<ul>\n<li>a</li>\n</ul><p>q</p>",
+        ),
+        (
+            "> a\\\n[[div]]\nq\n[[/div]]",
+            "<blockquote>a</blockquote><p>q</p>",
+        ),
+        (
+            "* [[iframe http://example.com/x]]\\\n[[div]]\nq\n[[/div]]",
+            "<ul>\n<li><iframe src=\"http://example.com/x]]/[[div]]q[[/div\" align=\"\" frameborder=\"\" height=\"\" scrolling=\"\" width=\"\" class=\"\" style=\"\"></iframe></li>\n</ul>",
+        ),
+        ("a\\\n[[div]]\nq\n[[/div]]", "a\n<div><p>q</p></div>"),
+    ]);
+}
+
+#[test]
+fn inline_edges_of_items_and_headings_lose_their_spaces() {
+    assert_wikidot_html(&[
+        ("+ //// z", "<h1 id=\"toc0\"><span>z</span></h1>"),
+        ("* //// z", "<ul>\n<li>z</li>\n</ul>"),
+        (
+            "* a [[embed]]x[[/embed]]",
+            "<ul>\n<li>a<div class=\"error-block\">Sorry, no match for the embedded content.</div></li>\n</ul>",
+        ),
+        (
+            "* [[embed]] _\nb[[/embed]] z",
+            "<ul>\n<li><div class=\"error-block\">Sorry, no match for the embedded content.</div>z</li>\n</ul>",
+        ),
+        (
+            "[[span_]][[div]]\nb\n[[/div]][[/span]]\nz",
+            "<div><p><span>b</span></p></div>\nz",
+        ),
+        ("* **a** z", "<ul>\n<li><strong>a</strong> z</li>\n</ul>"),
+    ]);
+}
+
+#[test]
+fn block_openers_outside_their_own_line_stay_text() {
+    assert_wikidot_html(&[
+        (
+            "* [[gallery]]\nb\n[[/gallery]]",
+            "<ul>\n<li>[[gallery]]</li>\n</ul><p>b<br />\n[[/gallery]]</p>",
+        ),
+        (
+            "b\n[[/gallery]]\nc",
+            "<p>b<br />\n[[/gallery]]<br />\nc</p>",
+        ),
+        (
+            "+ [[math]]\nx--y\n[[/math]]",
+            "<h1 id=\"toc0\"><span>[[math]]</span></h1><p>x&#8212;y<br />\n[[/math]]</p>",
+        ),
+    ]);
+}
+
+#[test]
+fn empty_inline_owners_keep_their_neighbours() {
+    assert_wikidot_html(&[
+        (
+            "[[$[[span_]]a[[/span]]$]]",
+            "<p><span class=\"math-inline\">$$</span></p>",
+        ),
+        ("[[a]] _\nb[[/a]]", "<p><a href=\"\"><br />\nb</a></p>"),
+        ("“``b``”", "<p>“b”</p>"),
+    ]);
+}

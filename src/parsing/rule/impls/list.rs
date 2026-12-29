@@ -1038,6 +1038,9 @@ where
         *paragraph_safe &= item_paragraph_safe;
         parser.update(&sub_parser);
         if is_close {
+            if ends_run && ends_at_break {
+                rewind_to_item_break(parser, item_start, content_end);
+            }
             let mut escaped = elements.split_off(boundary);
             trim_wikidot_flat_close_space(&mut elements);
             if ends_at_break
@@ -2029,7 +2032,10 @@ fn wikidot_item_multiline_embed_swallowed_close(
         let open_pos = cursor + rel;
         if let Some(close_rel) = lower[open_pos..].find("[[/embed") {
             let inner = &lower[open_pos..open_pos + close_rel];
-            if inner.contains('\n') {
+            if inner
+                .match_indices('\n')
+                .any(|(newline, _)| !inner[..newline].ends_with(" _"))
+            {
                 return true;
             }
             cursor = open_pos + close_rel + "[[/embed".len();

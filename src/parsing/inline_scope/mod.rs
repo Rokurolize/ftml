@@ -9688,7 +9688,7 @@ fn drop_vanished_paragraphs(elements: &mut Vec<Element>) {
         }
         visit_children_mut(element, &mut |children| drop_vanished_paragraphs(children));
         if let Element::List { items, .. } = element {
-            items.retain(|item| !vanished_list_item(item));
+            drop_vanished_list_items(items);
             strip_control_only_list_item_markers(items);
         }
     }
@@ -9709,6 +9709,17 @@ fn drop_vanished_paragraphs(elements: &mut Vec<Element>) {
             attributes.remove(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER);
         }
     }
+}
+
+fn drop_vanished_list_items(items: &mut Vec<ListItem>) {
+    for item in items.iter_mut() {
+        if let ListItem::SubList { element } = item
+            && let Element::List { items, .. } = &mut **element
+        {
+            drop_vanished_list_items(items);
+        }
+    }
+    items.retain(|item| !vanished_list_item(item));
 }
 
 fn all_whitespace_text(elements: &[Element]) -> bool {
@@ -9754,7 +9765,7 @@ fn vanished_list_item(item: &ListItem) -> bool {
                     .contains_key(crate::tree::WIKIDOT_CONTROL_ONLY_LIST_ITEM_MARKER)
                 && all_whitespace_text(elements)
         }
-        ListItem::SubList { .. } => false,
+        ListItem::SubList { element } => vanished_block(element),
     }
 }
 
@@ -9771,7 +9782,7 @@ fn emptied_block_vanishes(element: &Element<'_>) -> bool {
         element,
         Element::WikidotBlockFrame(frame)
             if frame.collapsible_link.is_none()
-                && frame.attributes.get().is_empty()
+                && frame.attributes.is_effectively_empty()
                 && frame.children.is_empty()
     )
 }
@@ -10973,7 +10984,7 @@ fn is_vanished_empty_div(element: &Element<'_>) -> bool {
         element,
         Element::WikidotBlockFrame(frame)
             if frame.collapsible_link.is_none()
-                && frame.attributes.get().is_empty()
+                && frame.attributes.is_effectively_empty()
                 && frame.children.is_empty()
     )
 }
@@ -12659,7 +12670,6 @@ struct WikidotFrameBuild<'t> {
     children: Vec<Element<'t>>,
     scored_div: bool,
     link: Option<WikidotFrameLink<'t>>,
-    note_head: Option<usize>,
     outer_close_eof: bool,
 }
 
@@ -12742,7 +12752,6 @@ struct WikidotFrameAssembly<'t> {
     stack: Vec<WikidotFrameBuild<'t>>,
     collapsible_closes: BTreeMap<usize, WikidotCollapsibleClose<'t>>,
     note_opens: BTreeSet<usize>,
-    div_crossed_notes: BTreeSet<usize>,
     heading_frame: Option<WikidotHeadingFrame<'t>>,
     reopen: Option<WikidotReopenState<'t>>,
     forced_collapsible_closes: BTreeSet<usize>,
@@ -12759,7 +12768,6 @@ impl<'t> WikidotFrameAssembly<'t> {
             stack: Vec::new(),
             collapsible_closes: BTreeMap::new(),
             note_opens: BTreeSet::new(),
-            div_crossed_notes: BTreeSet::new(),
             heading_frame: None,
             reopen: None,
             forced_collapsible_closes: BTreeSet::new(),
@@ -12859,7 +12867,6 @@ impl<'t> WikidotFrameAssembly<'t> {
                     children: Vec::new(),
                     scored_div: scored,
                     link: None,
-                    note_head: None,
                     outer_close_eof,
                 });
             }
@@ -12874,7 +12881,6 @@ impl<'t> WikidotFrameAssembly<'t> {
                     children: Vec::new(),
                     scored_div: false,
                     link: None,
-                    note_head: Some(head),
                     outer_close_eof,
                 });
             }
@@ -12892,7 +12898,6 @@ impl<'t> WikidotFrameAssembly<'t> {
                     children: Vec::new(),
                     scored_div: false,
                     link: None,
-                    note_head: None,
                     outer_close_eof,
                 });
             }
@@ -12923,7 +12928,6 @@ impl<'t> WikidotFrameAssembly<'t> {
                     children: Vec::new(),
                     scored_div: false,
                     link: None,
-                    note_head: None,
                     outer_close_eof,
                 });
                 if let Some(heading) = &reopen_heading
@@ -12952,7 +12956,6 @@ impl<'t> WikidotFrameAssembly<'t> {
                             spans: Vec::new(),
                             heading: reopen_heading.clone(),
                         }),
-                        note_head: None,
                         outer_close_eof,
                     });
                 } else {
@@ -12975,7 +12978,6 @@ impl<'t> WikidotFrameAssembly<'t> {
                     children: Vec::new(),
                     scored_div: false,
                     link: None,
-                    note_head: None,
                     outer_close_eof,
                 });
                 if show_top {
@@ -12994,7 +12996,6 @@ impl<'t> WikidotFrameAssembly<'t> {
                                 spans: Vec::new(),
                                 heading: reopen_heading.clone(),
                             }),
-                            note_head: None,
                             outer_close_eof,
                         });
                     } else {
@@ -13016,7 +13017,6 @@ impl<'t> WikidotFrameAssembly<'t> {
                     children: Vec::new(),
                     scored_div: false,
                     link: None,
-                    note_head: None,
                     outer_close_eof,
                 });
                 if let Some(heading) = reopen_heading {
@@ -13140,12 +13140,6 @@ impl<'t> WikidotFrameAssembly<'t> {
                 } else {
                     self.strip_paragraph_before_close(trailing_raw);
                 }
-                // A div close that crosses a note frame marks it: the
-                // note's own closer line will arrive orphaned, and live
-                // eats its break (W17).
-                if let Some(head) = self.stack.last().and_then(|frame| frame.note_head) {
-                    self.div_crossed_notes.insert(head);
-                }
                 // g10res: a crossed-tail terminator keeps the frame's
                 // trailing break (u-second-frame probe).
                 self.pop_frame(keep_break);
@@ -13218,18 +13212,12 @@ impl<'t> WikidotFrameAssembly<'t> {
             }
             WikidotBlockCloseKind::Note { head } => {
                 self.strip_paragraph_before_close(WikidotTrailingRawShape::Other);
-                // A note frame that a div close crossed early leaves this
-                // closer line orphaned; live eats its break too — but only
-                // when nothing else is open (a div still open around the
-                // note keeps its own break).
-                let div_crossed =
-                    self.div_crossed_notes.contains(&head) && self.stack.is_empty();
-                if self.note_opens.remove(&head) {
+                let opened = self.note_opens.remove(&head);
+                if self.stack.is_empty() {
+                    self.swallow_next_orphan_break =
+                        matches!(self.top().last(), Some(Element::LineBreak));
+                } else if opened {
                     self.pop_frame(false);
-                }
-                if div_crossed {
-                    self.div_crossed_notes.remove(&head);
-                    self.swallow_next_orphan_break = true;
                 }
             }
             WikidotBlockCloseKind::Align {
@@ -13550,6 +13538,9 @@ impl<'t> WikidotFrameAssembly<'t> {
     }
 
     fn finish(mut self) -> Vec<Element<'t>> {
+        if self.swallow_next_orphan_break {
+            self.top().pop();
+        }
         if let Some(state) = self.reopen.take()
             && let Some(frame) = self.heading_frame.take()
             && (state.heading.id.is_some() || !frame.children.is_empty())
@@ -15458,7 +15449,6 @@ mod targeted_inline_scope_more_tests {
             children,
             scored_div: false,
             link: None,
-            note_head: None,
             outer_close_eof: false,
         }
     }
@@ -15566,6 +15556,7 @@ mod targeted_inline_scope_more_tests {
             keep_trailing_break: false,
             trailing_raw: WikidotTrailingRawShape::Other,
             pipe_suffix_spaced: false,
+            joins_line_rule: false,
         });
         assert_eq!(div_assembly.output.len(), 1);
 
@@ -17430,7 +17421,6 @@ mod targeted_inline_scope_residual_tests {
             children,
             scored_div: false,
             link: None,
-            note_head: None,
             outer_close_eof: false,
         }
     }
@@ -17539,6 +17529,7 @@ mod targeted_inline_scope_residual_tests {
                 keep_trailing_break: false,
                 trailing_raw: WikidotTrailingRawShape::Other,
                 pipe_suffix_spaced: false,
+                joins_line_rule: false,
             },
         ));
         assert!(matches!(
@@ -18393,7 +18384,6 @@ mod coverage_batch5_inline_scope_tests {
             children,
             scored_div: false,
             link: None,
-            note_head: None,
             outer_close_eof: false,
         }
     }

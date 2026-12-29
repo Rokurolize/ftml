@@ -2467,24 +2467,6 @@ pub(super) fn wikidot_scored_close_joins_late_line(
     late.then_some(steps)
 }
 
-pub(super) fn wikidot_literal_gallery_close<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
-    if !parser.start_of_line() || parser.current().token != Token::LeftBlockEnd {
-        return false;
-    }
-
-    let mut close = parser.clone();
-    close
-        .get_end_block()
-        .is_ok_and(|name| name.eq_ignore_ascii_case("gallery"))
-        && matches!(
-            close.current().token,
-            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-        )
-}
-
 /// BRIEF-MF65b: in the escaped region (after a numbered lost-owner
 /// formation closed its enclosing numbered list), a bare `[[/li]]`,
 /// `[[/ol]]` or `[[/ul]]` alone on its line is a silent no-op in live.

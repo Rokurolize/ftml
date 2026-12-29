@@ -1954,6 +1954,7 @@ mod coverage_tests {
                 keep_trailing_break: false,
                 trailing_raw: WikidotTrailingRawShape::Other,
                 pipe_suffix_spaced: false,
+                joins_line_rule: false,
             },
         ))
     }

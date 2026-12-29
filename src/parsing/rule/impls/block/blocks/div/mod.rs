@@ -2401,6 +2401,18 @@ fn wikidot_div_head_has_unquoted_raw(source: &str, start: usize, end: usize) -> 
     false
 }
 
+fn wikidot_list_item_opens_with_block_head<'r, 't>(
+    parser: &Parser<'r, 't>,
+    opener_start: usize,
+) -> bool
+where
+    'r: 't,
+{
+    let (line_start, _) = parser.wikidot_lf_line_bounds(opener_start);
+    parser.wikidot_byte_on_list_item_line(opener_start)
+        && !parser.full_text().inner()[line_start..opener_start].contains("[[")
+}
+
 fn consume_wikidot_list_line_div_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
     flag_score: bool,
@@ -2473,6 +2485,7 @@ fn parse_fn<'r, 't>(
     let source = parser.full_text().inner();
 
     let before_head_break = parser.clone();
+    let mut head_break = parser.clone();
     let head = parser.get_head_map_with_body_start_wikidot(&BLOCK_DIV, in_head)?;
     let (mut arguments, mut body_start) = head;
     let attributed_inline_surplus = body_start == BlockBodyStart::Inline
@@ -2742,7 +2755,17 @@ fn parse_fn<'r, 't>(
             return Ok(parsed);
         }
         let mut list_line_marker: Option<&'t str> = None;
-        if parser.wikidot_byte_on_list_item_line(opener_start) {
+        if !flag_score
+            && body_start == BlockBodyStart::NextPhysicalLine
+            && parser.in_wikidot_single_line_content()
+            && wikidot_list_item_opens_with_block_head(parser, opener_start)
+        {
+            let body_line = parser.current().span.start;
+            while head_break.current().span.end < body_line {
+                head_break.step()?;
+            }
+            parser.update(&head_break);
+        } else if parser.wikidot_byte_on_list_item_line(opener_start) {
             list_line_marker = consume_wikidot_list_line_div_head(parser, flag_score)?;
         } else {
             consume_wikidot_flat_head_break(parser, false)?;

@@ -1703,9 +1703,9 @@
       "scan.step() is only reached on Whitespace/LineBreak/ParagraphBreak, never InputEnd."
     ],
     [
-      2120,
+      2180,
       "wikidot_div_body_end_ahead",
-      "4c49bf95ff3cf368",
+      "4049324d2118531e",
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [

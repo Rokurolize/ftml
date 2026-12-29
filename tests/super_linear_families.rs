@@ -63,6 +63,24 @@ fn repeated_unclosed_body_block_openers_stay_bounded() {
 }
 
 #[test]
+fn repeated_unclosed_div_openers_stay_bounded() {
+    // Thousands of unclosed `[[div]]` openers: the div body-end-ahead scan
+    // used to rescan the rest of the document for every opener, so counted
+    // work grew quadratically (about 4 extra work units per opener for
+    // every opener already seen). The scan outcome is now memoized per
+    // token position, keeping the family linear; unclosed divs still
+    // render literally, exactly as before.
+    let count = 2048;
+    let input = "[[div]]\n".repeat(count);
+    let (html, work) = render_counted(&input);
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "unclosed [[div]] x {count} used {work} work units",
+    );
+    assert_eq!(html.matches("[[div]]").count(), count);
+}
+
+#[test]
 fn unclosed_body_blocks_render_literally_without_closers() {
     for input in [
         "[[note]]\nx",

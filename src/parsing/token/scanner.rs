@@ -120,7 +120,7 @@ fn extract_all_with_comment_scan_visits(
                 crate::work::record_work(1);
                 dash_run_remainder_pending = true;
             } else {
-                quad_dash_body_marker = quad_dash_body_marker_at(bytes, end);
+                quad_dash_body_marker = quad_dash_body_marker_at(bytes, start, end);
                 let token = quad_dash_body_marker
                     .map_or(Token::TripleDash, |_| Token::DoubleDash);
                 crate::work::record_work(1);
@@ -246,7 +246,15 @@ fn preserve_dash_run(bytes: &[u8], start: usize, end: usize) -> bool {
     standalone_dash_run(bytes, start, end) || bytes.get(end) == Some(&b']')
 }
 
-fn quad_dash_body_marker_at(bytes: &[u8], start: usize) -> Option<usize> {
+fn quad_dash_body_marker_at(bytes: &[u8], start: usize, end: usize) -> Option<usize> {
+    if !matches!(bytes.get(end), Some(b'['))
+        && !(bytes.get(end) == Some(&b' ')
+            && bytes
+                .get(end + 1..)
+                .is_some_and(|tail| tail.starts_with(b"||")))
+    {
+        return None;
+    }
     let mut cursor = start;
     while cursor + 1 < bytes.len() {
         if bytes[cursor] != b'-' {
@@ -307,7 +315,8 @@ pub(super) fn rewrite_pest_dash_runs<'t>(
                 push_dash_run(&mut rewritten, text, token.span.start, token.span.end);
                 dash_run_remainder_pending = true;
             } else {
-                quad_dash_body_marker = quad_dash_body_marker_at(bytes, token.span.end);
+                quad_dash_body_marker =
+                    quad_dash_body_marker_at(bytes, token.span.start, token.span.end);
                 token.token = quad_dash_body_marker
                     .map_or(Token::TripleDash, |_| Token::DoubleDash);
                 rewritten.push(token);

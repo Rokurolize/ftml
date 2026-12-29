@@ -2063,6 +2063,20 @@ fn wikidot_starts_swallowed_deflist_block(source: &str, pos: usize) -> bool {
     matches!(after.as_bytes().get(name.len()), Some(b']' | b' ' | b'\t'))
 }
 
+fn starts_after_forced_break(elements: &[Element<'_>], idx: usize) -> bool {
+    let mut before = idx;
+    if before > 0
+        && matches!(&elements[before - 1], Element::Text(text) if text.chars().all(|c| c == ' ' || c == '\t'))
+    {
+        before -= 1;
+    }
+    before > 0
+        && matches!(
+            elements[before - 1],
+            Element::LineBreak | Element::LineBreaks(_)
+        )
+}
+
 fn take_definition_collapsible_body<'t>(
     value_elements: &mut Vec<Element<'t>>,
 ) -> Option<Vec<Element<'t>>> {
@@ -2079,7 +2093,7 @@ fn take_definition_collapsible_body<'t>(
                             ContainerType::Div | ContainerType::Note
                         )
                         && !container.elements().is_empty()
-                        && value_elements[..idx].iter().any(|prev| {
+                        && (value_elements[..idx].iter().any(|prev| {
                             matches!(
                                 prev,
                                 Element::Anchor { .. }
@@ -2087,7 +2101,11 @@ fn take_definition_collapsible_body<'t>(
                                         PartialElement::InlineAnchorClose(_)
                                     )
                             )
-                        }) =>
+                        }) || (starts_after_forced_break(value_elements, idx)
+                            && !(container.ctype() == ContainerType::Div
+                                && container.attributes().get().contains_key(
+                                    crate::tree::WIKIDOT_SCORED_DIV_MARKER,
+                                )))) =>
                 {
                     true
                 }
@@ -3121,6 +3139,39 @@ mod tests {
             format!(
                 "<dl>\n<dt>term</dt>\n<dd>def\n{empty_coll}</dd>\n</dl>\n<p>body</p>\ntail"
             ),
+        );
+    }
+
+    #[test]
+    fn wikidot_deflist_note_and_div_after_forced_break_eject_their_bodies() {
+        use crate::render::{Render, html::HtmlRender};
+        let render = |input: &str| {
+            let page_info = PageInfo::dummy();
+            let settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            let mut preprocessed = input.to_owned();
+            crate::preprocess_for_layout(&mut preprocessed, settings.layout);
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            HtmlRender.render(&tree, &page_info, &settings).body
+        };
+
+        assert_eq!(
+            render(": term : def _\n[[note]]\nbody\n[[/note]]"),
+            "<dl>\n<dt>term</dt>\n<dd>def<br />\n<div class=\"wiki-note\"></div></dd>\n</dl>\n<p>body</p>",
+        );
+        assert_eq!(
+            render(": term : def _\n[[div class=\"x\"]]\nbody\n[[/div]]"),
+            "<dl>\n<dt>term</dt>\n<dd>def<br />\n<div class=\"x\"></div></dd>\n</dl>\n<p>body</p>",
+        );
+        assert_eq!(
+            render(": term : def _\n[[div]]\nbody\n[[/div]]"),
+            "<dl>\n<dt>term</dt>\n<dd>def<br />\n</dd>\n</dl>\n<p>body</p>",
+        );
+        assert_eq!(
+            render(": term : def _\n[[div_ class=\"x\"]]\nbody\n[[/div]]"),
+            "<dl>\n<dt>term</dt>\n<dd>def<br />\n<div class=\"x\">body</div></dd>\n</dl>\n",
         );
     }
 

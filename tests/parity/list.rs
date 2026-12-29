@@ -5321,3 +5321,24 @@ fn explicit_list_after_item_text_ends_the_item() {
         ),
     ]);
 }
+
+#[test]
+fn wikidot_fused_list_close_residual_stays_bare() {
+    let page_info = dummy_page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    for (source, expected) in [
+        (
+            "[[ul]]\n[[li]]b[[/li]]\n[[/ul]]]]",
+            "<ul>\n<li>b</li>\n</ul>\n]]",
+        ),
+        (
+            "[[ul]]\n[[li]]b[[/li]]\n[[/ul]]]x",
+            "<ul>\n<li>b</li>\n</ul>\n]x",
+        ),
+    ] {
+        let tokenization = ftml::tokenize(source);
+        let (tree, _errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert_eq!(html, expected, "source: {source}");
+    }
+}

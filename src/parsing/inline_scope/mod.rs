@@ -8653,9 +8653,11 @@ fn lower_sequence<'t>(
             );
             state.saw_block = true;
             if let Element::ClearFloat(clear_float) = element
-                && active
-                    .anchor_position()
-                    .is_some_and(|position| !active.scope_is_scored(position))
+                && active.anchor_position().is_some_and(|position| {
+                    !active.scope_is_scored(position)
+                        || (active.scope_has_content(position)
+                            && active.scope_is_pending(position))
+                })
             {
                 let mut attrs = AttributeMap::new();
                 attrs.insert("style", Cow::Borrowed(clear_float.wd_html_style()));
@@ -10191,8 +10193,9 @@ fn is_wikidot_clear_float_div(element: &Element<'_>) -> bool {
 
 /// Whether this element is a Wikidot heading container.
 fn wikidot_scored_anchor_ends_at_block(element: &Element<'_>) -> bool {
-    matches!(element, Element::HorizontalRule)
+    matches!(element, Element::HorizontalRule | Element::ClearFloat(_))
         || is_wikidot_heading(element)
+        || is_wikidot_clear_float_div(element)
         || matches!(
             element,
             Element::Container(container)

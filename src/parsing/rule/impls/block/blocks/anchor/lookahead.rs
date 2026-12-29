@@ -1334,8 +1334,14 @@ pub(super) fn wikidot_simulate_anchor_opener(
     let mut pos = 0usize;
     let mut target_idx = None;
     while pos + 5 <= source.len() {
-        if bytes[pos] == b'['
-            && bytes.get(pos + 1) == Some(&b'[')
+        let Some(found) = memchr::memchr(b'[', &bytes[pos..]) else {
+            break;
+        };
+        pos += found;
+        if pos + 5 > source.len() {
+            break;
+        }
+        if bytes.get(pos + 1) == Some(&b'[')
             && !wikidot_anchor_pos_is_shielded(parser, &accurate, pos)
         {
             if let Some(end) = wikidot_anchor_opener_end(source, pos) {

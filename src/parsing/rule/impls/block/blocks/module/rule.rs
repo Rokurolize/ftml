@@ -598,13 +598,7 @@ pub(super) fn simple_html_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
 }
 
 fn find_case_insensitive(source: &str, needle: &str, from: usize) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let needle = needle.as_bytes();
-    if from >= bytes.len() || needle.len() > bytes.len() {
-        return None;
-    }
-    (from..=bytes.len().saturating_sub(needle.len()))
-        .find(|&index| bytes[index..index + needle.len()].eq_ignore_ascii_case(needle))
+    crate::text::find_ascii_case_insensitive(source.as_bytes(), needle.as_bytes(), from)
 }
 
 fn has_line_module_opener(

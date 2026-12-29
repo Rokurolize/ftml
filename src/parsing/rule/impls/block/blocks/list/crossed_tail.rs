@@ -185,11 +185,6 @@ pub(super) fn wikidot_remaining_list_closers_ahead<'r, 't>(
 where
     'r: 't,
 {
-    if !parser.wikidot_list_closer_present(false)
-        && !parser.wikidot_list_closer_present(true)
-    {
-        return 0;
-    }
     let mut scan = parser.clone();
     let mut closers = 0usize;
     loop {

@@ -1719,5 +1719,45 @@ mod tests {
             let tokens = Token::extract_all_pest(input);
             assert!(tokens.iter().any(|token| token.token == Token::DoubleDash));
         }
+
+        let source = "----[x--y--]";
+        let rewritten = rewrite_pest_dash_runs(
+            source,
+            vec![
+                ExtractedToken {
+                    token: Token::TripleDash,
+                    slice: &source[..4],
+                    span: 0..4,
+                },
+                ExtractedToken {
+                    token: Token::DoubleDash,
+                    slice: &source[6..8],
+                    span: 6..8,
+                },
+            ],
+        );
+        assert_eq!(rewritten[1].token, Token::TripleDash);
+
+        let source = "--------- ----";
+        let rewritten = rewrite_pest_dash_runs(
+            source,
+            vec![
+                ExtractedToken {
+                    token: Token::TripleDash,
+                    slice: &source[..9],
+                    span: 0..9,
+                },
+                ExtractedToken {
+                    token: Token::TripleDash,
+                    slice: &source[10..],
+                    span: 10..14,
+                },
+            ],
+        );
+        assert!(
+            rewritten
+                .iter()
+                .any(|token| token.token == Token::DoubleDash)
+        );
     }
 }

@@ -18,6 +18,11 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::inline_delimiter::{
+    InlineFinishContext, InlineFormatChecks, PostCollectInlineFormat, ReachableCloseMode,
+    append_wikidot_line_close_space, validate_and_clean_inline_format,
+    validate_reachable_close,
+};
 use super::prelude::*;
 use crate::tree::Container;
 
@@ -98,6 +103,63 @@ fn consume_run<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
     }
 
     success_elements(elements)
+}
+
+pub(super) fn consume_quad_strikethrough<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    let in_anchor_body = parser.in_wikidot_anchor_body();
+    validate_reachable_close(
+        parser,
+        Token::DoubleDash,
+        None,
+        ReachableCloseMode::Standard,
+        None,
+    )?;
+    assert_step(parser, Token::DoubleDash)?;
+    let close = [ParseCondition::current(Token::DoubleDash)];
+    let invalid = [
+        ParseCondition::token_pair(Token::DoubleDash, Token::Whitespace),
+        ParseCondition::token_pair(Token::Whitespace, Token::DoubleDash),
+    ];
+    let collected = collect_container(
+        parser,
+        super::strikethrough::RULE_STRIKETHROUGH_QUAD,
+        ContainerType::Strikethrough,
+        &close,
+        &invalid,
+        None,
+    )?;
+    let (mut elements, errors, paragraph_safe) = collected.into();
+    let Elements::Single(Element::Container(container)) = &mut elements else {
+        unreachable!("collect_container always returns one container");
+    };
+    container.elements_mut().insert(0, text!("\u{2014}"));
+    let (elements, _) = match validate_and_clean_inline_format(
+        parser,
+        elements,
+        InlineFinishContext {
+            in_anchor_body,
+            inside_note: false,
+            body_has_control: false,
+        },
+        None,
+        InlineFormatChecks {
+            flow_block_and_note: false,
+            table: true,
+            keep_empty_footnote_owner: false,
+        },
+    )? {
+        PostCollectInlineFormat::Vanished(elements) => {
+            return ok!(paragraph_safe; elements, errors);
+        }
+        PostCollectInlineFormat::Continue(elements, leftover) => (elements, leftover),
+    };
+    let elements =
+        super::bold::mark_format_stop_at_list(parser, in_anchor_body, elements);
+    let elements =
+        append_wikidot_line_close_space(elements, parser.settings().layout.legacy());
+    ok!(paragraph_safe; elements, errors)
 }
 
 #[cfg(all(test, feature = "html"))]

@@ -502,6 +502,17 @@ impl Parser<'_, '_> {
             .map(|(byte, _)| byte)
     }
 
+    pub(crate) fn wikidot_line_flat_div_body_byte(&self, from: usize) -> Option<usize> {
+        let source = self.full_text().inner();
+        let line_end = from + source[from..].find('\n')?;
+        let cache = self.shared.store.memos.borrow();
+        cache
+            .wikidot_block_pairs
+            .heads_between(from, line_end)
+            .any(|pair| pair.flat && pair.kind.emits_flat() && !pair.scored)
+            .then_some(line_end + 1)
+    }
+
     pub(crate) fn wikidot_scored_div_trailing_trims_marker_space(
         &self,
         after_marker: usize,

@@ -249,10 +249,12 @@ pub(super) fn consume_header_once<'r, 't>(
     let ((elements, toc_elements), mut all_errors, _) = collected?.into();
     let mut elements = elements;
 
-    let content = match &elements {
-        Elements::Single(Element::Container(container)) => {
-            wikidot_heading_content(container.elements())
-        }
+    let (content, ends_before_next_line_content) = match &elements {
+        Elements::Single(Element::Container(container)) => (
+            wikidot_heading_content(container.elements()),
+            parser.settings().layout.legacy()
+                && container.elements().last().is_some_and(is_explicit_list),
+        ),
         _ => unreachable!("header collection always returns one container"),
     };
 
@@ -278,6 +280,7 @@ pub(super) fn consume_header_once<'r, 't>(
 
     if parser.settings().layout.legacy()
         && content == WikidotHeadingContent::Empty
+        && !ends_before_next_line_content
         && parser.current().token == Token::LeftBlock
         && parser
             .look_ahead(0)
@@ -392,6 +395,7 @@ pub(super) fn consume_header_once<'r, 't>(
 
     if parser.settings().layout.legacy()
         && content == WikidotHeadingContent::Other
+        && !ends_before_next_line_content
         && parser.current().token == Token::LeftBlock
         && parser
             .look_ahead(0)
@@ -484,6 +488,36 @@ fn collect_wikidot_heading_with_barriers<'r, 't>(
                 false,
             ));
         }
+    }
+
+    let start = parser.current().span.start;
+    if parser.settings().layout.legacy()
+        && let Some(line_end) = parser.full_text().inner()[start..].find('\n')
+    {
+        let next_line = start + line_end + 1;
+        let mut conditions = close.to_vec();
+        conditions.push(ParseCondition::AtSourceByte(next_line));
+        let line = collect_consume_before(parser, RULE_HEADER, &conditions, &[], None)?;
+        let ((mut elements, _), mut errors, mut paragraph_safe) = line.into();
+        if parser.current().span.start < next_line
+            || !elements.last().is_some_and(is_explicit_list)
+        {
+            let rest = collect_container(parser, RULE_HEADER, ctype, close, &[], None)?;
+            let (rest, rest_errors, rest_safe) = rest.into();
+            let Elements::Single(Element::Container(rest)) = rest else {
+                unreachable!("header collection always returns one container");
+            };
+            elements.extend(Vec::<Element>::from(rest));
+            errors.extend(rest_errors);
+            paragraph_safe &= rest_safe;
+        }
+        let heading =
+            Element::Container(Container::new(ctype, elements, AttributeMap::new()));
+        return Ok(ParseSuccess::new(
+            (heading.into(), None),
+            errors,
+            paragraph_safe,
+        ));
     }
 
     let collected = collect_container(parser, RULE_HEADER, ctype, close, &[], None)?;
@@ -813,15 +847,7 @@ fn collect_split_wikidot_heading<'r, 't>(
 fn hoist_heading_explicit_lists<'t>(elements: Elements<'t>) -> Elements<'t> {
     match elements {
         Elements::Single(Element::Container(mut container)) => {
-            let list_at = container.elements().iter().position(|element| {
-                matches!(
-                    element,
-                    Element::List {
-                        wikidot_explicit_block: true,
-                        ..
-                    }
-                )
-            });
+            let list_at = container.elements().iter().position(is_explicit_list);
             let Some(list_at) = list_at else {
                 return Element::Container(container).into();
             };
@@ -842,6 +868,16 @@ fn hoist_heading_explicit_lists<'t>(elements: Elements<'t>) -> Elements<'t> {
         }
         other => other,
     }
+}
+
+fn is_explicit_list(element: &Element<'_>) -> bool {
+    matches!(
+        element,
+        Element::List {
+            wikidot_explicit_block: true,
+            ..
+        }
+    )
 }
 
 fn is_wikidot_error_block(element: &Element<'_>) -> bool {
@@ -1248,7 +1284,7 @@ fn try_consume_fn<'r, 't>(
         return ok!(false; all_elements, all_errors);
     }
 
-    loop {
+    while parser.start_of_line() {
         let parser_state = parser.get_mutable_state();
         let mut sub_parser = parser.clone_with_rule(RULE_HEADER);
 
@@ -1271,6 +1307,7 @@ fn try_consume_fn<'r, 't>(
         all_elements.extend(elements);
         all_errors.append(&mut errors);
     }
+    ok!(false; all_elements, all_errors)
 }
 
 #[cfg(all(test, feature = "html"))]

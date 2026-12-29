@@ -1646,7 +1646,8 @@ where
             // no marker, so mark directly. Blank/end cases keep the break
             // element and its existing mark path.
             if parser.settings().layout.legacy()
-                && (close_condition_fn.is_none() || rule.name() == "block-footnote")
+                && (close_condition_fn.is_none()
+                    || matches!(rule.name(), "block-footnote" | "block-tab"))
                 && ends_with_explicit_list
                 && parser.wikidot_next_line_has_content()
                 && list_follower_wrap.is_none()

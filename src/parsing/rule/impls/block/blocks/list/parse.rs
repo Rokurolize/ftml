@@ -392,6 +392,12 @@ fn collect_explicit_list_body<'r: 't, 't>(
         wikidot.then(|| WikidotBorrowedListCloserGuard::push(parser));
     let prev_never_close_cross =
         never_close.then(|| parser.set_wikidot_li_cross_list_close(true));
+    let leaves_heading_line = wikidot && parser.in_wikidot_heading_line();
+    let single_line = parser.in_wikidot_single_line_content();
+    if leaves_heading_line {
+        parser.set_in_wikidot_heading_line(false);
+        parser.set_in_wikidot_single_line_content(false);
+    }
     let body = if quote_context_body {
         let body_start = if inline_quote_unquoted_list {
             BlockBodyStart::Inline
@@ -404,6 +410,10 @@ fn collect_explicit_list_body<'r: 't, 't>(
     } else {
         parser.get_body_elements(block_rule, false)
     };
+    if leaves_heading_line {
+        parser.set_in_wikidot_heading_line(true);
+        parser.set_in_wikidot_single_line_content(single_line);
+    }
     if let Some(prev) = prev_never_close_cross {
         parser.set_wikidot_li_cross_list_close(prev);
     }
@@ -2311,6 +2321,7 @@ where
     let mut spliced = false;
     if let Element::List {
         items,
+        attributes,
         wikidot_unclosed,
         ..
     } = element
@@ -2344,6 +2355,10 @@ where
                 .for_each(|last_row| last_row.cells.append(&mut first_cells));
             table.rows.extend(next_rows);
             *wikidot_unclosed = true;
+            attributes.insert(
+                WIKIDOT_IMPLIED_LIST_MARKER,
+                Cow::Borrowed(WIKIDOT_CROSSED_LIST),
+            );
             errors.extend(next_errors);
             parser.update(&sub);
             parser.record_wikidot_post_list_follower_wrap(false);
@@ -3372,7 +3387,7 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         is_list_container: block_rule.is_list_container(),
     };
 
-    let (attributes, this_list_ordinal) =
+    let (mut attributes, this_list_ordinal) =
         match check_list_block_head_gates(parser, &ctx)?.item {
             HeadGateResult::Demoted(demoted) => return ok!(false; demoted),
             HeadGateResult::Proceed {
@@ -3533,6 +3548,15 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         }
     }
 
+    let crossed_unclosed = crossed_flags.mid_list_table_unclosed
+        || crossed_flags.crossed_explicit_table_unclosed
+        || crossed_flags.crossed_blockquote_ul_unclosed;
+    if crossed_unclosed {
+        attributes.insert(
+            WIKIDOT_IMPLIED_LIST_MARKER,
+            Cow::Borrowed(WIKIDOT_CROSSED_LIST),
+        );
+    }
     let mut element = Element::List {
         ltype: list_type,
         items: assembled.items,
@@ -3546,9 +3570,7 @@ pub(super) fn parse_list_block_impl<'r, 't>(
                     list_end,
                 )),
         wikidot_marker_head_spawn: false,
-        wikidot_unclosed: crossed_flags.mid_list_table_unclosed
-            || crossed_flags.crossed_explicit_table_unclosed
-            || crossed_flags.crossed_blockquote_ul_unclosed,
+        wikidot_unclosed: crossed_unclosed,
     };
     if wikidot
         && !nested

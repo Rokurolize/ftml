@@ -5342,3 +5342,129 @@ fn wikidot_fused_list_close_residual_stays_bare() {
         assert_eq!(html, expected, "source: {source}");
     }
 }
+
+#[test]
+fn block_on_a_definition_line_leaves_its_body_after_the_list() {
+    assert_wikidot_html(&[
+        (
+            ": t : **b**[[div]]\nq\n[[/div]]",
+            "<dl>\n<dt>t</dt>\n<dd><strong>b</strong></dd>\n</dl>\n<p>q</p>",
+        ),
+        (
+            ": t : b[[div]]\nq\nr\n[[/div]]\n\nz",
+            "<dl>\n<dt>t</dt>\n<dd>b</dd>\n</dl>\n<p>q<br />\nr</p><p>z</p>",
+        ),
+        (
+            "[[div]]\n: t : [[div]]\nq\n[[/div]]\nw\n[[/div]]\nv",
+            "<div><dl>\n<dt>t</dt>\n<dd></dd>\n</dl>\n<p>q</p></div><br />\nw<br />\nv",
+        ),
+        (
+            ": t : b[[div]]\nq\n: u : c\n[[/div]]\nz",
+            "<dl>\n<dt>t</dt>\n<dd>b</dd>\n</dl>\nq<br />\n<dl>\n<dt>u</dt>\n<dd>c</dd>\n</dl>\n<br />\nz",
+        ),
+        (
+            ": s : r\n: t : a[[div]]\n* c\n[[/div]]\n+ h",
+            "<dl>\n<dt>s</dt>\n<dd>r</dd>\n<dt>t</dt>\n<dd>a</dd>\n</dl>\n<ul>\n<li>c</li>\n</ul><h1 id=\"toc0\"><span>h</span></h1>",
+        ),
+        (
+            ": t : a [[div]]\n[[/div]]\nz",
+            "<dl>\n<dt>t</dt>\n<dd>a</dd>\n</dl>\n<br />\nz",
+        ),
+        (
+            "[[note]]\n: t : a[[div]]\nq\n[[/div]]\nw\n[[/note]]\nv",
+            "<div class=\"wiki-note\"><dl>\n<dt>t</dt>\n<dd>a</dd>\n</dl>\n<p>q</p></div><br />\nw<br />\nv",
+        ),
+        (
+            ": t : a[[note]]\nq\n[[/note]]\nv",
+            "<dl>\n<dt>t</dt>\n<dd>a<div class=\"wiki-note\"></div></dd>\n</dl>\n<p>q</p><br />\nv",
+        ),
+        (
+            ": t : a[[collapsible]]\nq\n[[/collapsible]]\nv",
+            "<dl>\n<dt>t</dt>\n<dd>a<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;show&nbsp;block</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">–&nbsp;hide&nbsp;block</a></div><div class=\"collapsible-block-content\"></div></div></div></dd>\n</dl>\n<p>q</p><br />\nv",
+        ),
+        (
+            "[[table]][[row]][[cell]]\n: t : b[[div]]\nq\n[[/div]]\n[[/cell]][[/row]][[/table]]",
+            "<table>\n<tr>\n<td><dl>\n<dt>t</dt>\n<dd>b</dd>\n</dl>\n<p>q</p></td>\n</tr>\n</table>",
+        ),
+    ]);
+}
+
+#[test]
+fn block_away_from_the_end_of_a_definition_line_stays_there() {
+    assert_wikidot_html(&[
+        (
+            ": t : a[[div]] q\nr\n[[/div]]",
+            "<dl>\n<dt>t</dt>\n<dd>a[[div]] q</dd>\n</dl>\n<p>r<br />\n[[/div]]</p>",
+        ),
+        (
+            ": t : a[[div_]]\nr\n[[/div]]\nz",
+            "<dl>\n<dt>t</dt>\n<dd>a<div>r</div></dd>\n</dl>\n<p>z</p>",
+        ),
+    ]);
+}
+
+#[test]
+fn heading_ends_at_its_line_when_an_explicit_list_crosses_it() {
+    assert_wikidot_html(&[
+        (
+            "+ [[ul]]\n[[li]]b[[/li]]\n[[/ul]][[div]]\nq\n[[/div]]",
+            "<h1 id=\"toc0\"></h1><ul>\n<li>b</li>\n</ul><div><p>q</p></div>",
+        ),
+        (
+            "+ a[[ul]]\n[[li]]b[[/li]]\n[[/ul]] x[[div]]\nq\n[[/div]]",
+            "<h1 id=\"toc0\"><span>a</span></h1><ul>\n<li>b</li>\n</ul>\nx\n<div><p>q</p></div>",
+        ),
+        (
+            "+ [[ul]]\n[[li]]b[[/li]]\n[[/ul]]+ b",
+            "<h1 id=\"toc0\"></h1><ul>\n<li>b</li>\n</ul>\n+ b",
+        ),
+        (
+            "+ [[ul]]\n[[li]]b[[/li]]\n[[/ul]]\n+ h",
+            "<h1 id=\"toc0\"></h1><ul>\n<li>b</li>\n</ul><br />\n<h1 id=\"toc1\"><span>h</span></h1>",
+        ),
+        (
+            "+ [[ul]]\n[[li]]b[[/li]]\n[[/ul]][[footnote]]b[[/footnote]] z",
+            "<h1 id=\"toc0\"></h1><ul>\n<li>b</li>\n</ul><sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup> z<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. b</div></div>",
+        ),
+        (
+            "+ [[UL]]\n[[li]]b[[/li]]\n[[/ul]]\n+ h",
+            "<h1 id=\"toc0\"></h1><ul>\n<li>b<br /></li>\n</ul><h1 id=\"toc1\"><span>h</span></h1>",
+        ),
+        (
+            "+ a [[span]]b[[/span]]\nz",
+            "<h1 id=\"toc0\"><span>a <span>b</span></span></h1><p>z</p>",
+        ),
+    ]);
+}
+
+#[test]
+fn text_after_an_explicit_list_in_a_tab_stays_bare() {
+    assert_wikidot_html(&[
+        (
+            "[[tabview]]\n[[tab]]\nx\n[[ul]]\n[[li]]b[[/li]]\n[[/ul]]\nz\n[[/tab]]\n[[/tabview]]",
+            "<div id=\"wiki-tabview-cb1b29f812e5161287fa4c26392f9b9a\" class=\"yui-navset\"><ul class=\"yui-nav\"><li class=\"selected\"><a href=\"javascript:;\"><em>untitled</em></a></li></ul><div class=\"yui-content\"><div id=\"wiki-tab-0-0\"><p>x<br /></p><ul>\n<li>b</li>\n</ul>\nz</div></div></div>",
+        ),
+        (
+            "[[tabview]]\n[[tab]]\n* a\nz\n[[/tab]]\n[[/tabview]]",
+            "<div id=\"wiki-tabview-cb1b29f812e5161287fa4c26392f9b9a\" class=\"yui-navset\"><ul class=\"yui-nav\"><li class=\"selected\"><a href=\"javascript:;\"><em>untitled</em></a></li></ul><div class=\"yui-content\"><div id=\"wiki-tab-0-0\"><ul>\n<li>a</li>\n</ul><p>z</p></div></div></div>",
+        ),
+    ]);
+}
+
+#[test]
+fn open_implied_list_keeps_following_blocks_inside_a_div() {
+    assert_wikidot_html(&[
+        (
+            "[[div]]\n* [[OL]]\n[[li]]b[[/li]]\n[[/OL]]\n+ h\nz\n[[/div]]\nw",
+            "<div><ul>\n<li>b<br />\n<h1 id=\"toc0\"><span>h</span></h1>\n<p>z</p>\n</li>\n</ul></div><br />\nw",
+        ),
+        (
+            "[[div]]\n* [[ol]]\n[[li]]b[[/li]]\n[[/ol]]\n+ h\nz\n[[/div]]\nw",
+            "<div><ul>\n<li>b</li>\n<li style=\"list-style: none\"><br />\n<h1 id=\"toc0\"><span>h</span></h1>\n<p>z</p>\n</li>\n</ul></div><br />\nw",
+        ),
+        (
+            "* [[ol]]\n[[li]]b[[/li]]\n[[/ol]]\n+ h\nz",
+            "<ul>\n<li>b</li>\n<li style=\"list-style: none\"><br />\n</li>\n</ul><h1 id=\"toc0\"><span>h</span></h1><p>z</p>",
+        ),
+    ]);
+}

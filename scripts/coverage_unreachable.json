@@ -3043,9 +3043,9 @@
       "partition_hoisted_elements only pushes Element::List into lists."
     ],
     [
-      1891,
+      1920,
       "parse_lost_owner_list_block",
-      "b6a9fd1936deebd8",
+      "d6263315b42227c7",
       "flipped numbered list remains first."
     ]
   ],

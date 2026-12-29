@@ -274,6 +274,7 @@ pub(crate) const WIKIDOT_LIST_PIPE_ROW_SPAN_MARKER: &str = "data-ftml-list-pipe-
 /// space before inline pairing, so the segment join carries the fact here.
 /// Consumed by the inline-format join; never rendered (all `data-ftml-*` keys
 /// are omitted by the HTML builder).
+pub(crate) const WIKIDOT_IMPLIED_LIST_MARKER: &str = "data-ftml-implied-list";
 pub(crate) const WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER: &str =
     "data-ftml-list-tail-lead-space";
 /// Marks the first pre-list segment of an inline format pair that was

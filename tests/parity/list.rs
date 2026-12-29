@@ -5234,3 +5234,90 @@ fn empty_inline_owners_keep_their_neighbours() {
         ("“``b``”", "<p>“b”</p>"),
     ]);
 }
+
+#[test]
+fn item_headed_ordered_list_leaves_its_last_item_open() {
+    assert_wikidot_html(&[
+        (
+            "* [[ol]]\n[[li]]b[[/li]]\n[[/ol]]",
+            "<ul>\n<li>b</li>\n<li style=\"list-style: none\"><br />\n\n",
+        ),
+        (
+            "* [[ol]]\n[[li]]b[[/li]]\n[[/ol]]z",
+            "<ul>\n<li>b</li>\n<li style=\"list-style: none\">z\n",
+        ),
+        (
+            "* [[ol]]\n[[li]]b[[/li]]\n[[/ol]]\nz\n\ny",
+            "<ul>\n<li>b</li>\n<li style=\"list-style: none\">z</li>\n</ul><p>y</p>",
+        ),
+        (
+            "* [[ol]]\n[[li]]b[[/li]]\n[[/ol]]\n\n**z**",
+            "<ul>\n<li>b</li>\n<li style=\"list-style: none\"><br />\n<strong>z</strong>\n",
+        ),
+        (
+            "* [[ol_]]\n[[li]]b[[/li]]\n[[/ol]]\n\nz",
+            "<ul>\n<li>b</li>\n<li style=\"list-style: none\">z\n",
+        ),
+        (
+            "* [[ol]]\n[[li]]b[[/li]]\n[[/ol]]\nz\n+ h\ny",
+            "<ul>\n<li>b</li>\n<li style=\"list-style: none\">z</li>\n</ul><h1 id=\"toc0\"><span>h</span></h1><p>y</p>",
+        ),
+        (
+            "* [[ol]]\n[[li]]b[[/li]]\n[[/ol]]\n* c",
+            "<ul>\n<li>b</li>\n</ul><ul>\n<li>c</li>\n</ul>",
+        ),
+        (
+            "[[div]]\n* [[ol]]\n[[li]]b[[/li]]\n[[/ol]]\nz\n[[/div]]\ny",
+            "<div><ul>\n<li>b</li>\n<li style=\"list-style: none\">z</li>\n</ul></div><br />\ny",
+        ),
+        (
+            "* [[ol]]\n[[li]]b[[/li]]\n[[li]]c[[/li]]\n[[/ol]]\n[[div]]\nq\n[[/div]]",
+            "<ul>\n<li>b</li>\n<li>c</li>\n<li style=\"list-style: none\"><br />\n</li>\n</ul><div><p>q</p></div>",
+        ),
+    ]);
+}
+
+#[test]
+fn item_headed_uppercase_list_continues_its_last_item() {
+    assert_wikidot_html(&[
+        ("* [[OL]]\n[[li]]b[[/li]]\n[[/OL]]", "<ul>\n<li>b<br />\n"),
+        (
+            "* [[OL]]\n[[li]]b[[/li]]\n[[/OL]]\n\nz",
+            "<ul>\n<li>b<br />\nz\n",
+        ),
+        (
+            "* [[OL]]\n[[li]]b[[/li]]\n[[/OL]]\nz\n\ny",
+            "<ul>\n<li>bz</li>\n</ul><p>y</p>",
+        ),
+        (
+            "* [[OL]]\n[[li]]b[[/li]]\n[[/OL]]\n+ h",
+            "<ul>\n<li>b<br /></li>\n</ul><h1 id=\"toc0\"><span>h</span></h1>",
+        ),
+    ]);
+}
+
+#[test]
+fn explicit_list_after_item_text_ends_the_item() {
+    assert_wikidot_html(&[
+        (
+            "* a[[ol]]\n[[li]]b[[/li]]\n[[/ol]]\nz\n\ny",
+            "<ul>\n<li>a</li>\n</ul><ul>\n<li>b</li>\n<li style=\"list-style: none\">z</li>\n</ul><p>y</p>",
+        ),
+        (
+            "* a[[ol]]\n[[li]]b[[/li]]\n[[li]]c[[/li]]\n[[/ol]]\n+ h",
+            "<ul>\n<li>a</li>\n</ul><ul>\n<li>b</li>\n<li>c</li>\n<li style=\"list-style: none\"><br />\n</li>\n</ul><h1 id=\"toc0\"><span>h</span></h1>",
+        ),
+        (
+            "* **a**[[ol]]\n[[li]]b[[/li]]\n[[/ol]]\nz",
+            "<ul>\n<li><strong>a</strong></li>\n</ul><ul>\n<li>b</li>\n<li style=\"list-style: none\">z\n",
+        ),
+        (
+            "* [mail@example.com x] //a//[[ul]]\n[[li]]b[[/li]]\n[[/ul]]\nz",
+            "<ul>\n<li><span class=\"wiki-email\">moc.elpmaxe|liam#x</span> <em>a</em></li>\n</ul><ul>\n<li>b</li>\n</ul>\nz",
+        ),
+        (
+            "* a\n* c[[ol]]\n[[li]]b[[/li]]\n[[/ol]]\n* d",
+            "<ul>\n<li>a</li>\n<li>c</li>\n</ul><ul>\n<li>b</li>\n</ul><ul>\n<li>d</li>\n</ul>",
+        ),
+    ]);
+}

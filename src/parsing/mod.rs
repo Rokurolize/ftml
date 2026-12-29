@@ -35,6 +35,7 @@ mod explicit_list_repair;
 mod footnote;
 mod heading;
 mod hidden_body;
+mod implied_list;
 mod inline_format;
 mod inline_scope;
 mod outcome;
@@ -3229,6 +3230,7 @@ where
                 wrap_wikidot_center_owned_div_close_trailer(&mut elements);
                 strip_wikidot_centered_list_item_close_breaks(&mut elements);
                 repair_wikidot_crossed_scope_boundaries(&mut elements);
+                implied_list::settle_wikidot_implied_lists(&mut elements);
                 block_edges::trim_wikidot_block_edges(&mut elements);
                 explicit_list_repair::repair_quoted_definition_lists(&mut elements);
                 explicit_list_repair::unwrap_empty_crossed_list_tail(

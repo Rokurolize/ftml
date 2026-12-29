@@ -3256,3 +3256,18 @@ mod targeted_typography_edge_tests {
         assert_eq!(math_head_chunks("a b"), vec!["a", "b"]);
     }
 }
+
+#[test]
+fn shift_ranges_after_edits_tracks_cumulative_deltas() {
+    let mut ranges = vec![0..5, 10..12, 20..25];
+    shift_ranges_after_edits(&mut ranges, &[7, 15], 2);
+    assert_eq!(ranges, vec![0..5, 12..14, 24..29]);
+
+    let mut boundary = vec![3..7, 9..15];
+    shift_ranges_after_edits(&mut boundary, &[7, 15], 2);
+    assert_eq!(boundary, vec![3..7, 11..17]);
+
+    let mut empty: Vec<std::ops::Range<usize>> = Vec::new();
+    shift_ranges_after_edits(&mut empty, &[3], 2);
+    assert!(empty.is_empty());
+}

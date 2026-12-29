@@ -223,3 +223,16 @@ pub(crate) fn find_double_left_bracket(text: &str, from: usize) -> Option<usize>
     }
     None
 }
+
+#[test]
+fn find_double_left_bracket_covers_pair_single_overlap_and_absent() {
+    assert_eq!(find_double_left_bracket("[[x", 0), Some(0));
+    assert_eq!(find_double_left_bracket("ab[[x", 0), Some(2));
+    assert_eq!(find_double_left_bracket("a[b]c", 0), None);
+    assert_eq!(find_double_left_bracket("ab[[", 0), Some(2));
+    assert_eq!(find_double_left_bracket("ab[", 0), None);
+    assert_eq!(find_double_left_bracket("[[[x", 0), Some(0));
+    assert_eq!(find_double_left_bracket("[[a[[", 1), Some(3));
+    assert_eq!(find_double_left_bracket("", 0), None);
+    assert_eq!(find_double_left_bracket("[[", 2), None);
+}

@@ -146,11 +146,6 @@ pub(super) fn wikidot_list_opener_survives_closer_accounting<'r, 't>(
 where
     'r: 't,
 {
-    if !parser.wikidot_list_closer_present(false)
-        && !parser.wikidot_list_closer_present(true)
-    {
-        return false;
-    }
     let lowered = parser.full_text_lowered();
     let split = opener_start.min(lowered.len());
     let before = &lowered[..split];

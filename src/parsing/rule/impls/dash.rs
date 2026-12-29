@@ -171,6 +171,14 @@ mod tests {
             "<p>a <span style=\"text-decoration: line-through;\">&#8212; b -</span>- c</p>",
         );
     }
+
+    #[test]
+    fn wikidot_four_dash_pair_handles_table_and_bracket_bodies() {
+        assert_eq!(
+            render_html("----[x]--"),
+            "<p><span style=\"text-decoration: line-through;\">&#8212;[x]</span></p>",
+        );
+    }
 }
 
 #[cfg(test)]

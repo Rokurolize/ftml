@@ -1700,4 +1700,24 @@ mod tests {
         assert!(!leading_at_run_closes_span("^^\u{3000}".as_bytes(), 0));
         assert!(leading_at_run_closes_span("^^é@@".as_bytes(), 0));
     }
+
+    #[test]
+    fn dash_run_rewrite_covers_pending_and_restricted_quad_shapes() {
+        let pending = Token::extract_all("--------- ----");
+        assert!(pending.iter().any(|token| token.token == Token::DoubleDash));
+
+        let ordinary = Token::extract_all("----a--b--");
+        assert_eq!(
+            ordinary
+                .iter()
+                .filter(|token| token.token == Token::DoubleDash)
+                .count(),
+            2,
+        );
+
+        for input in ["----[x]--", "---- || --x"] {
+            let tokens = Token::extract_all(input);
+            assert!(tokens.iter().any(|token| token.token == Token::DoubleDash));
+        }
+    }
 }

@@ -4788,6 +4788,24 @@ fn pair_symmetric_markers<'t>(
                 }
             }
             Some(open_index) => {
+                // A container whose body is only scope-open partials (a
+                // span or anchor opening with no content of its own) is a
+                // settled pair: live pairs the two markers around the
+                // scope opening and the empty pair dissolves, so the
+                // opener must not stay pending and steal a later marker
+                // as its close.
+                if siblings[open_index] == Some(index)
+                    && matches!(projection[open_index], ProjItem::EdgeOpen(_))
+                    && foster_start.is_none_or(|start| open_index >= start)
+                    && roles[open_index].is_none()
+                    && roles[index].is_none()
+                    && projection[open_index + 1..index]
+                        .iter()
+                        .all(|item| matches!(item, ProjItem::PartialLike))
+                {
+                    open = None;
+                    continue;
+                }
                 if !same_scope(open_index, index) && !is_foster_cross(open_index, index) {
                     open = None;
                     continue;

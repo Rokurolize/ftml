@@ -163,12 +163,17 @@ impl ConditionalScanBudget {
 impl WikidotDelimiterIndex {
     fn new(source: &str, literal_regions: &LiteralRegionIndex) -> Self {
         let bytes = source.as_bytes();
+        let ranges = literal_regions.ranges();
+        let mut range_index = 0usize;
         let mut cursor = 0usize;
         let mut unmatched_openers = Vec::new();
         let mut overflowed = false;
         while cursor + 1 < bytes.len() {
-            if let Some(end) = literal_regions.range_end_containing(cursor) {
-                cursor = end;
+            while range_index < ranges.len() && ranges[range_index].end <= cursor {
+                range_index += 1;
+            }
+            if range_index < ranges.len() && ranges[range_index].start <= cursor {
+                cursor = ranges[range_index].end;
                 continue;
             }
             if bytes[cursor..].starts_with(b"[[") {

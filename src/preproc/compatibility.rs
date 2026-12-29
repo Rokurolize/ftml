@@ -584,11 +584,7 @@ pub(super) fn substitute_for_layout(text: &mut String, wikidot: bool) {
     let literal_lines = literal_line_mask(&lines);
     canonicalize_quote_prefixed_iftags(&mut lines, &literal_lines);
 
-    lines = lines
-        .concat()
-        .split_inclusive('\n')
-        .map(str::to_owned)
-        .collect();
+    resplit_lines_if_needed(&mut lines);
     let literal_lines = literal_line_mask(&lines);
     if !wikidot {
         canonicalize_unquoted_collapsible_closers(&mut lines, &literal_lines);
@@ -1816,12 +1812,22 @@ fn line_opens_collapsible(line: &str) -> bool {
         && after.contains("]]")
 }
 
+fn resplit_lines_if_needed(lines: &mut Vec<String>) {
+    let needs_resplit = lines.iter().enumerate().any(|(index, line)| {
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        body.contains('\n') || (index + 1 < lines.len() && !line.ends_with('\n'))
+    });
+    if needs_resplit {
+        *lines = lines
+            .concat()
+            .split_inclusive('\n')
+            .map(str::to_owned)
+            .collect();
+    }
+}
+
 fn resplit_lines(lines: &mut Vec<String>) -> Vec<bool> {
-    *lines = lines
-        .concat()
-        .split_inclusive('\n')
-        .map(str::to_owned)
-        .collect();
+    resplit_lines_if_needed(lines);
     literal_line_mask(lines)
 }
 
@@ -3606,7 +3612,6 @@ fn literal_line_mask(lines: &[String]) -> Vec<bool> {
     for (line_index, line) in lines.iter().enumerate() {
         let (body, _) = split_line(line);
         let (quote_depth, logical) = quote_depth_and_body(body);
-        let lower = logical.to_ascii_lowercase();
 
         if let Some(literal) = block {
             if literal.quote_depth > 0 && quote_depth < literal.quote_depth {
@@ -3615,7 +3620,9 @@ fn literal_line_mask(lines: &[String]) -> Vec<bool> {
                 mask.push(true);
                 let close_depth_matches =
                     literal.quote_depth == 0 || quote_depth == literal.quote_depth;
-                if close_depth_matches && lower.contains(literal.close) {
+                if close_depth_matches
+                    && contains_ascii_case_insensitive(logical, literal.close)
+                {
                     block = None;
                 }
                 continue;
@@ -3630,9 +3637,9 @@ fn literal_line_mask(lines: &[String]) -> Vec<bool> {
             continue;
         }
 
-        if let Some(close) = literal_block_close(&lower) {
+        if let Some(close) = literal_block_close(logical) {
             mask.push(true);
-            if !lower.contains(close) {
+            if !contains_ascii_case_insensitive(logical, close) {
                 block = Some(LiteralBlock { close, quote_depth });
             }
             continue;
@@ -3700,19 +3707,55 @@ fn is_tight_first_quote(body: &str) -> bool {
     !rest.is_empty() && !rest.starts_with([' ', '\t', '\r'])
 }
 
-fn literal_block_close(lower: &str) -> Option<&'static str> {
-    let marker = lower.strip_prefix("[[")?.trim_start();
+fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    let needle_bytes = needle.as_bytes();
+    let Some((&first, _)) = needle_bytes.split_first() else {
+        return true;
+    };
+    let mut offset = 0usize;
+    while offset + needle.len() <= haystack.len() {
+        let window = &haystack.as_bytes()[offset..];
+        let Some(found) = window.iter().position(|&byte| byte == first) else {
+            return false;
+        };
+        let start = offset + found;
+        if start + needle.len() > haystack.len() {
+            return false;
+        }
+        if haystack.as_bytes()[start..start + needle.len()]
+            .eq_ignore_ascii_case(needle_bytes)
+        {
+            return true;
+        }
+        offset = start + 1;
+    }
+    false
+}
+
+fn literal_block_close(logical: &str) -> Option<&'static str> {
+    let marker = logical.strip_prefix("[[")?.trim_start();
     let head = marker.split_once("]]")?.0.trim_end();
     let mut words = head.split_ascii_whitespace();
 
-    match words.next()? {
-        "code" => Some("[[/code]]"),
-        "raw" => Some("[[/raw]]"),
-        "html" => Some("[[/html]]"),
-        "math" => Some("[[/math]]"),
-        "embed" if words.next().is_none() => Some("[[/embed]]"),
-        "module" if words.next() == Some("css") => Some("[[/module]]"),
-        _ => None,
+    let first = words.next()?;
+    if first.eq_ignore_ascii_case("code") {
+        Some("[[/code]]")
+    } else if first.eq_ignore_ascii_case("raw") {
+        Some("[[/raw]]")
+    } else if first.eq_ignore_ascii_case("html") {
+        Some("[[/html]]")
+    } else if first.eq_ignore_ascii_case("math") {
+        Some("[[/math]]")
+    } else if first.eq_ignore_ascii_case("embed") && words.next().is_none() {
+        Some("[[/embed]]")
+    } else if first.eq_ignore_ascii_case("module")
+        && words
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("css"))
+    {
+        Some("[[/module]]")
+    } else {
+        None
     }
 }
 

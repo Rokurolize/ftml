@@ -65,7 +65,7 @@ impl LiteralRegionIndex {
             source,
             code_candidates,
         ));
-        let (has_double_at, has_at_lt) = scan_at_markers(source.as_bytes());
+        let (has_double_at, has_at_lt) = scan_at_markers(source);
         if has_double_at {
             collect_same_line_paired_ranges(source, "@@", "@@", &mut ranges);
             collect_cross_line_at_ranges(source, &mut ranges);
@@ -143,7 +143,7 @@ impl LiteralRegionIndex {
                 .into_iter()
                 .map(|escape| escape.start..escape.end),
         );
-        let (has_double_at, has_at_lt) = scan_at_markers(source.as_bytes());
+        let (has_double_at, has_at_lt) = scan_at_markers(source);
         if has_double_at || has_at_lt {
             collect_wikidot_raw_ranges(source, &mut ranges);
         }
@@ -443,29 +443,29 @@ struct LiteralBlock {
 }
 
 #[inline]
-fn scan_at_markers(bytes: &[u8]) -> (bool, bool) {
+fn scan_at_markers(source: &str) -> (bool, bool) {
+    let bytes = source.as_bytes();
     let mut has_double_at = false;
     let mut has_at_lt = false;
-    let mut index = 0;
-    while index + 1 < bytes.len() {
-        if bytes[index] == b'@' {
-            match bytes[index + 1] {
-                b'@' => {
-                    has_double_at = true;
-                    if has_at_lt {
-                        break;
-                    }
+    let mut cursor = 0usize;
+    while let Some(rel) = source[cursor..].find('@') {
+        let at = cursor + rel;
+        match bytes.get(at + 1) {
+            Some(b'@') => {
+                has_double_at = true;
+                if has_at_lt {
+                    break;
                 }
-                b'<' => {
-                    has_at_lt = true;
-                    if has_double_at {
-                        break;
-                    }
-                }
-                _ => {}
             }
+            Some(b'<') => {
+                has_at_lt = true;
+                if has_double_at {
+                    break;
+                }
+            }
+            _ => {}
         }
-        index += 1;
+        cursor = at + 1;
     }
     (has_double_at, has_at_lt)
 }

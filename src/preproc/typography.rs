@@ -1238,32 +1238,38 @@ pub(crate) fn substitute_wikidot_after_iftags(text: &mut String) {
 }
 
 fn remove_empty_inline_tokens_in_typography_runs(text: &mut String) {
-    if !text.contains("{{}}")
-        && !text.contains("****")
-        && !text.contains("////")
-        && !text.contains("____")
-        && !text.contains("^^^^")
-        && !text.contains(",,,,")
+    const TOKENS: &[&[u8; 4]] = &[b"{{}}", b"****", b"////", b"____", b"^^^^", b",,,,"];
+
+    if !TOKENS
+        .iter()
+        .any(|token| text.contains(std::str::from_utf8(*token).expect("ascii token")))
     {
         return;
     }
     let literal_regions = LiteralRegionIndex::for_typography(text);
     let protected_ranges = typography_protected_ranges(text, true);
+    let mut enclosed_ranges: Vec<Range<usize>> = literal_regions.ranges().to_vec();
+    enclosed_ranges.extend_from_slice(&protected_ranges);
+    enclosed_ranges.sort_unstable_by_key(|range| range.start);
     let bytes = text.as_bytes();
+    let mut candidates: Vec<usize> = Vec::new();
+    for token in TOKENS {
+        let needle = std::str::from_utf8(*token).expect("ascii token");
+        let mut scan = 0usize;
+        while let Some(relative) = text[scan..].find(needle) {
+            crate::work::record_work(1);
+            let at = scan + relative;
+            candidates.push(at);
+            scan = at + 1;
+        }
+    }
+    candidates.sort_unstable();
     let mut output = String::with_capacity(text.len());
     let mut cursor = 0usize;
-    let mut index = 0usize;
-    while index + 4 <= bytes.len() {
+    let mut consumed_until = 0usize;
+    for &index in &candidates {
         crate::work::record_work(1);
-        let token = &bytes[index..index + 4];
-        if token != b"{{}}"
-            && token != b"****"
-            && token != b"////"
-            && token != b"____"
-            && token != b"^^^^"
-            && token != b",,,,"
-        {
-            index += 1;
+        if index < consumed_until {
             continue;
         }
         let previous = index.checked_sub(1).and_then(|at| bytes.get(at)).copied();
@@ -1272,17 +1278,13 @@ fn remove_empty_inline_tokens_in_typography_runs(text: &mut String) {
             (previous, next),
             (Some(b'-'), Some(b'-')) | (Some(b'.'), Some(b'.'))
         );
-        let enclosed = literal_regions
-            .ranges()
+        let enclosed = enclosed_ranges
             .iter()
-            .chain(protected_ranges.iter())
             .any(|range| range.start < index && index + 4 < range.end);
         if typography_pair && !enclosed {
             output.push_str(&text[cursor..index]);
             cursor = index + 4;
-            index += 4;
-        } else {
-            index += 1;
+            consumed_until = index + 4;
         }
     }
     if cursor == 0 {

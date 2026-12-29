@@ -363,8 +363,9 @@ fn donated_tail_text(foster_text: &str) -> Option<String> {
         let lower = trimmed.to_ascii_lowercase();
         let mut cut = None;
         for closer in ["[[/cell]]", "[[/row]]", "[[/table]]"] {
-            if lower.ends_with(closer)
-                && lower[..lower.len() - closer.len()].contains("[[/table]]")
+            if lower
+                .strip_suffix(closer)
+                .is_some_and(|head| head.contains("[[/table]]"))
             {
                 cut = Some(trimmed.len() - closer.len());
                 break;

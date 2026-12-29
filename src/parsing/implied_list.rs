@@ -21,7 +21,7 @@
 use crate::parsing::inline_scope::visit_children_mut;
 use crate::tree::{
     AttributeMap, ContainerType, Element, ListItem, PartialElement, WIKIDOT_CROSSED_LIST,
-    WIKIDOT_IMPLIED_LIST_MARKER,
+    WIKIDOT_IMPLIED_LIST_MARKER, WIKIDOT_NEVER_CLOSE_LIST_MARKER,
 };
 use std::borrow::Cow;
 
@@ -192,4 +192,118 @@ fn joins_open_item(element: &Element<'_>) -> bool {
         }
         element => element.paragraph_safe(),
     }
+}
+
+/// An explicit list left unclosed inside a `[[div]]` stays open there in
+/// the reference rendering (the never-close opener spellings, any opener
+/// other than the exact lowercase `[[ul]]` / `[[ol]]`, are its main
+/// source): everything that follows it in the div body lands in its last
+/// item, and the list closes where the div closes. The list parse cannot
+/// see the whole div body, so this pass moves the trailing siblings into
+/// the item once the tree exists and closes the list.
+pub(super) fn settle_wikidot_div_never_close_lists(elements: &mut Vec<Element<'_>>) {
+    settle_div_lists(elements, false);
+}
+
+fn settle_div_lists(elements: &mut Vec<Element<'_>>, in_div: bool) {
+    let mut index = 0;
+    while index < elements.len() {
+        if in_div {
+            absorb_div_followers_into_list(elements, index);
+        } else if let Element::List { items, .. } = &mut elements[index] {
+            consume_never_close_item_marker(items);
+        }
+        let child_in_div = matches!(
+            &elements[index],
+            Element::Container(container) if container.ctype() == ContainerType::Div
+        );
+        visit_children_mut(&mut elements[index], &mut |children| {
+            settle_div_lists(children, child_in_div)
+        });
+        index += 1;
+    }
+}
+
+fn consume_never_close_item_marker(items: &mut [ListItem<'_>]) -> bool {
+    let mut found = false;
+    for item in items.iter_mut() {
+        if let ListItem::Elements { attributes, .. } = item
+            && attributes.remove(WIKIDOT_NEVER_CLOSE_LIST_MARKER).is_some()
+        {
+            found = true;
+        }
+    }
+    found
+}
+
+fn absorb_div_followers_into_list<'t>(elements: &mut Vec<Element<'t>>, index: usize) {
+    {
+        let Element::List {
+            attributes,
+            wikidot_explicit_block,
+            wikidot_marker_head_spawn,
+            wikidot_unclosed,
+            items,
+            ..
+        } = &mut elements[index]
+        else {
+            return;
+        };
+        if !*wikidot_explicit_block || *wikidot_marker_head_spawn {
+            return;
+        }
+        if attributes.get().contains_key(WIKIDOT_IMPLIED_LIST_MARKER) {
+            return;
+        }
+        let marked = consume_never_close_item_marker(items);
+        if !*wikidot_unclosed && !marked {
+            return;
+        }
+    }
+    if index + 1 >= elements.len() {
+        return;
+    }
+    let mut followers: Vec<Element<'t>> = elements.drain(index + 1..).collect();
+    if followers.iter().all(|element| {
+        matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            || matches!(element, Element::Text(text) if text.chars().all(char::is_whitespace))
+    }) {
+        elements.splice(index + 1..index + 1, followers);
+        return;
+    }
+    let Element::List {
+        items,
+        wikidot_unclosed,
+        ..
+    } = &mut elements[index]
+    else {
+        unreachable!("caller checked for a list");
+    };
+    let Some(ListItem::Elements {
+        elements: item_elements,
+        ..
+    }) = items
+        .iter_mut()
+        .rfind(|item| matches!(item, ListItem::Elements { .. }))
+    else {
+        elements.splice(index + 1..index + 1, followers);
+        return;
+    };
+    while matches!(item_elements.last(), Some(Element::LineBreak))
+        && matches!(
+            followers.first(),
+            Some(
+                Element::LineBreak
+                    | Element::Container(_)
+                    | Element::List { .. }
+                    | Element::Table(_)
+                    | Element::HorizontalRule
+                    | Element::DefinitionList(_)
+            )
+        )
+    {
+        item_elements.pop();
+    }
+    item_elements.append(&mut followers);
+    *wikidot_unclosed = false;
 }

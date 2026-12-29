@@ -9785,7 +9785,10 @@ fn vanished_list_item(item: &ListItem) -> bool {
             attributes,
             elements,
         } => {
-            attributes.get().is_empty()
+            attributes
+                .get()
+                .keys()
+                .all(|key| key.as_ref() == crate::tree::WIKIDOT_NEVER_CLOSE_LIST_MARKER)
                 && !attributes
                     .get()
                     .contains_key(crate::tree::WIKIDOT_CONTROL_ONLY_LIST_ITEM_MARKER)

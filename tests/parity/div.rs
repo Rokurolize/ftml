@@ -2006,3 +2006,13 @@ fn wikidot_scored_div_pipe_suffix_keeps_the_source_join() {
         "{spaced}",
     );
 }
+
+#[test]
+fn wikidot_div_extended_head_ignores_quotes_inside_module_body() {
+    assert_eq!(
+        render_wikidot(
+            "[[div class=\"article\"]]\u{202c}\n[[module CSS]]\n.x{content:\"q\";}\n[[/module]]\n[[div class=\"anom\"]]\ny\n[[/div]]\n[[/div]]\n",
+        ),
+        "<div class=\"article\"><p>y</p></div><br />\n[[/div]]",
+    );
+}

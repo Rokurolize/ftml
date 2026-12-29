@@ -271,6 +271,7 @@ fn div_edits(
         let head = &text[open..brackets];
         head.find("]]").is_some_and(|close| close + 2 < head.len()) || head.contains('\n')
     };
+    let pristine = source.to_vec();
     let pairs = replace_pairs(source, &DIV);
     let mut closers: Vec<usize> = pairs.iter().map(|pair| pair.closer.start).collect();
     closers.sort_unstable();
@@ -289,7 +290,9 @@ fn div_edits(
             continue;
         }
         if let Some(name) = div_name_end(text.as_bytes(), open)
-            && let Some(kept) = kept_attributes(&text[name..pair.brackets - 2])
+            && let Some(kept) = kept_attributes(&String::from_utf8_lossy(
+                &pristine[name..pair.brackets - 2],
+            ))
         {
             edits.push((name..pair.brackets, format!("{kept}]]")));
         }

@@ -192,9 +192,14 @@ fn parse_definition_list<'r, 't>(
         };
         match next {
             Some((item, _)) => {
+                let ends_at_flat_div = matches!(
+                    item.value_elements.last(),
+                    Some(Element::Partial(PartialElement::WikidotBlockOpen(_)))
+                );
                 items.push(item);
                 if escape.is_some()
                     || !trailing_after_dl.is_empty()
+                    || ends_at_flat_div
                     || (!starts_definition_item(parser)
                         && !starts_wikidot_bibliography_item(parser))
                 {
@@ -2229,7 +2234,10 @@ where
     ];
     let mut close_with_flat = [ParseCondition::current(Token::InputEnd); 4];
     let flat_closer = if parser.settings().layout.legacy() {
-        parser.wikidot_line_flat_closer_byte(parser.current().span.start)
+        let from = parser.current().span.start;
+        parser
+            .wikidot_line_flat_closer_byte(from)
+            .or_else(|| parser.wikidot_line_flat_div_body_byte(from))
     } else {
         None
     };
@@ -2258,7 +2266,14 @@ where
     let (mut value_elements, mut last, escape) = collected.chain(errors, paragraph_safe);
 
     if parser.settings().layout.legacy() {
+        let flat_div = value_elements.pop_if(|element| {
+            matches!(
+                element,
+                Element::Partial(PartialElement::WikidotBlockOpen(_))
+            )
+        });
         strip_wikidot_ascii_padding(&mut value_elements);
+        value_elements.extend(flat_div);
         trim_wikidot_spaces_around_aligned_images(&mut value_elements);
     } else {
         strip_whitespace(&mut value_elements);

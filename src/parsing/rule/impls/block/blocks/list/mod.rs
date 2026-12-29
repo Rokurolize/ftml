@@ -35,9 +35,9 @@ use crate::parsing::rule::impls::block::parser::{
 use crate::parsing::{ParagraphSplitKind, ParserWrap, strip_newlines};
 use crate::tree::{
     AcceptsPartial, AttributeMap, Container, ContainerType, ListItem, ListType,
-    PartialElement, TableType, WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER,
-    WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER, WIKIDOT_POST_LIST_BLANK_GAP_MARKER,
-    WikidotBlockCloseKind, WikidotInternalFlags,
+    PartialElement, TableType, WIKIDOT_CROSSED_LIST, WIKIDOT_IMPLIED_LIST_MARKER,
+    WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER, WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER,
+    WIKIDOT_POST_LIST_BLANK_GAP_MARKER, WikidotBlockCloseKind, WikidotInternalFlags,
 };
 use std::borrow::Cow;
 

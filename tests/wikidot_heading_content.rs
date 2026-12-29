@@ -5,6 +5,12 @@ use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
 
 fn render(source: &str) -> String {
+    let (html, errors) = render_with_errors(source);
+    assert!(errors.is_empty(), "{source:?}: {errors:#?}");
+    html
+}
+
+fn render_with_errors(source: &str) -> (String, Vec<ftml::parsing::ParseError>) {
     let page_info = PageInfo {
         page: Cow::Borrowed("heading-content"),
         category: None,
@@ -20,8 +26,8 @@ fn render(source: &str) -> String {
     ftml::preprocess_for_layout(&mut source, settings.layout);
     let tokenization = ftml::tokenize(&source);
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
-    assert!(errors.is_empty(), "{source:?}: {errors:#?}");
-    HtmlRender.render(&tree, &page_info, &settings).body
+    let html = HtmlRender.render(&tree, &page_info, &settings).body;
+    (html, errors)
 }
 
 #[test]
@@ -560,5 +566,24 @@ fn empty_no_toc_headings_do_not_consume_neighboring_toc_ids() {
             "<h1 id=\"toc0\"><span>Real</span></h1>",
             "<h2 id=\"toc1\"><span>Next</span></h2>",
         ),
+    );
+}
+
+#[test]
+fn headings_nested_through_explicit_lists_stay_bounded() {
+    let depth = 16;
+    let source = format!(
+        "{}x\n{}",
+        "+ [[ul]]\n[[li]]\n[[div]]\n".repeat(depth),
+        "[[/div]]\n[[/li]]\n[[/ul]]\n".repeat(depth),
+    );
+    ftml::reset_work();
+    let (html, _) = render_with_errors(&source);
+    assert_eq!(html.matches("<div>").count(), depth, "{html}");
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
 }

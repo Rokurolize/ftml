@@ -23,7 +23,8 @@ use super::math::{render_math_block, wikidot_math_number_will_render};
 use super::prelude::*;
 use crate::tree::{
     AttributeMap, Container, ContainerType, ListItem, ListType, PartialElement,
-    WIKIDOT_IMPLIED_LIST_MARKER, WIKIDOT_LIST_OPEN_ITEM_NO_NEWLINE, WikidotInternalFlags,
+    WIKIDOT_CROSSED_LIST, WIKIDOT_IMPLIED_LIST_MARKER, WIKIDOT_LIST_OPEN_ITEM_NO_NEWLINE,
+    WikidotInternalFlags,
 };
 
 fn render_scope_math_pair(
@@ -127,7 +128,9 @@ pub fn render_list(
                     attributes,
                 } => {
                     let omit_item_close = unclosed
-                        && !attributes_of_list.contains_key(WIKIDOT_IMPLIED_LIST_MARKER)
+                        && attributes_of_list
+                            .get(WIKIDOT_IMPLIED_LIST_MARKER)
+                            .is_none_or(|marker| marker == WIKIDOT_CROSSED_LIST)
                         && list_items
                             .iter()
                             .rfind(|item| matches!(item, ListItem::Elements { .. }))

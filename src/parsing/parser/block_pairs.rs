@@ -397,10 +397,25 @@ fn is_native_list_item_line(line: &str) -> bool {
     stripped[1..].starts_with([' ', '\t'])
 }
 
-fn on_native_list_item_line(source: &str, byte: usize) -> bool {
+fn line_prefix(source: &str, byte: usize) -> &str {
     let start = source[..byte].rfind('\n').map_or(0, |newline| newline + 1);
-    let line = source[start..].split('\n').next().unwrap_or("");
-    is_native_list_item_line(line.strip_suffix('\r').unwrap_or(line))
+    &source[start..byte]
+}
+
+/// The list or definition line a block head sits on. A line after ` _` is not
+/// one: the forced break has already joined it to the line before.
+fn line_owner_prefix(source: &str, head: usize) -> &str {
+    let prefix = line_prefix(source, head);
+    if source[..head - prefix.len()].ends_with(" _\n") {
+        return "";
+    }
+    prefix
+}
+
+fn is_definition_value_prefix(prefix: &str) -> bool {
+    prefix
+        .strip_prefix(": ")
+        .is_some_and(|definition| definition.contains(" : "))
 }
 
 fn is_simple_table_row_line(line: &str) -> bool {
@@ -3140,19 +3155,50 @@ impl<'a, 't> Scanner<'a, 't> {
 
     /// The item ends at the head's line, so the block's closer ends whichever
     /// block is open around the list instead, up to the enclosing table cell.
-    fn flatten_pairs_around_item_headed_divs(&mut self) {
-        let mut heads: Vec<usize> = self
+    fn flatten_pairs_around_line_owned_divs(&mut self) {
+        let mut heads: Vec<usize> = Vec::new();
+        let one_line_scored: BTreeMap<usize, usize> = self
             .output
             .pairs
             .iter()
+            .filter(|pair| pair.kind == WikidotBlockKind::Div && pair.scored)
             .filter(|pair| {
-                pair.kind == WikidotBlockKind::Div
-                    && !pair.scored
-                    && on_native_list_item_line(self.source, pair.head_byte)
-                    && self.source[pair.head_byte..pair.closer_byte].contains('\n')
+                let head_end = self.tokens[pair.head_end - 1].span.end;
+                !self.source[head_end..pair.closer_byte]
+                    .trim()
+                    .contains('\n')
             })
-            .map(|pair| pair.head_byte)
+            .map(|pair| (pair.closer_byte, pair.head_byte))
             .collect();
+        let owner_line = |head: usize| {
+            let mut at = head;
+            loop {
+                let prefix = line_prefix(self.source, at);
+                match one_line_scored.get(&(at - prefix.len())) {
+                    Some(&scored_head) if !prefix.is_empty() => at = scored_head,
+                    _ => return at,
+                }
+            }
+        };
+        for pair in &mut self.output.pairs {
+            let is_div = pair.kind == WikidotBlockKind::Div && !pair.scored;
+            if !(is_div
+                || matches!(
+                    pair.kind,
+                    WikidotBlockKind::Note | WikidotBlockKind::Collapsible
+                ))
+                || !self.source[pair.head_byte..pair.closer_byte].contains('\n')
+            {
+                continue;
+            }
+            let owner = line_owner_prefix(self.source, owner_line(pair.head_byte));
+            if is_definition_value_prefix(owner)
+                || (is_div && is_native_list_item_line(owner))
+            {
+                pair.flat = true;
+                heads.push(pair.head_byte);
+            }
+        }
         if heads.is_empty() {
             return;
         }
@@ -3504,7 +3550,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 sources.push((start, end));
             }
         }
-        self.flatten_pairs_around_item_headed_divs();
+        self.flatten_pairs_around_line_owned_divs();
         for index in 0..self.output.pairs.len() {
             let pair = &self.output.pairs[index];
             if pair.kind != WikidotBlockKind::Collapsible || pair.flat {

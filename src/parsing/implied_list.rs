@@ -20,7 +20,7 @@
 
 use crate::parsing::inline_scope::visit_children_mut;
 use crate::tree::{
-    AttributeMap, ContainerType, Element, ListItem, PartialElement,
+    AttributeMap, ContainerType, Element, ListItem, PartialElement, WIKIDOT_CROSSED_LIST,
     WIKIDOT_IMPLIED_LIST_MARKER,
 };
 use std::borrow::Cow;
@@ -28,17 +28,38 @@ use std::borrow::Cow;
 /// Moves the inline text that follows an item-headed explicit list into the
 /// list libtidy left open there, and closes that list at the next block.
 pub(super) fn settle_wikidot_implied_lists(elements: &mut Vec<Element<'_>>) {
-    settle(elements, true);
+    settle(elements, Scope::Page);
 }
 
-fn settle(elements: &mut Vec<Element<'_>>, page_end: bool) {
+/// Where libtidy meets the orphan items. The page body and table cells exclude
+/// blocks from the list it supplies; any other block parent keeps feeding it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Page,
+    Cell,
+    Block,
+}
+
+impl Scope {
+    fn of_children(element: &Element<'_>) -> Self {
+        match element {
+            Element::Table(_) | Element::List { .. } | Element::DefinitionList(_) => {
+                Scope::Cell
+            }
+            _ => Scope::Block,
+        }
+    }
+}
+
+fn settle(elements: &mut Vec<Element<'_>>, scope: Scope) {
     let mut index = 0;
     while index < elements.len() {
         if is_open_implied_list(&elements[index]) {
-            settle_list(elements, index, page_end);
+            settle_list(elements, index, scope);
         }
+        let inner = Scope::of_children(&elements[index]);
         visit_children_mut(&mut elements[index], &mut |children| {
-            settle(children, false)
+            settle(children, inner)
         });
         index += 1;
     }
@@ -49,14 +70,30 @@ fn is_open_implied_list(element: &Element<'_>) -> bool {
         element,
         Element::List {
             wikidot_explicit_block: true,
-            wikidot_marker_head_spawn: true,
             wikidot_unclosed: true,
+            wikidot_marker_head_spawn,
+            items,
+            attributes,
             ..
-        }
+        } if *wikidot_marker_head_spawn
+            || !(attributes
+                .get()
+                .get(WIKIDOT_IMPLIED_LIST_MARKER)
+                .is_some_and(|marker| marker == WIKIDOT_CROSSED_LIST)
+                || ends_in_definition_list(items))
     )
 }
 
-fn settle_list(elements: &mut Vec<Element<'_>>, index: usize, page_end: bool) {
+fn ends_in_definition_list(items: &[ListItem<'_>]) -> bool {
+    matches!(
+        items.last(),
+        Some(ListItem::Elements { elements, .. })
+            if matches!(elements.last(), Some(Element::DefinitionList(_)))
+    )
+}
+
+fn settle_list(elements: &mut Vec<Element<'_>>, index: usize, scope: Scope) {
+    let page_end = scope == Scope::Page;
     let marker = match &mut elements[index] {
         Element::List { attributes, .. } => {
             attributes.remove(WIKIDOT_IMPLIED_LIST_MARKER)
@@ -64,12 +101,12 @@ fn settle_list(elements: &mut Vec<Element<'_>>, index: usize, page_end: bool) {
         _ => None,
     };
     let mut tail = take_blank_separated_text(elements, index + 1, marker.as_deref());
-    if tail.is_empty() {
+    if tail.is_empty() || scope == Scope::Block {
         let end = elements[index + 1..]
             .iter()
-            .position(|element| !joins_open_item(element))
+            .position(|element| scope != Scope::Block && !joins_open_item(element))
             .map_or(elements.len(), |offset| index + 1 + offset);
-        tail = elements.drain(index + 1..end).collect();
+        tail.extend(elements.drain(index + 1..end));
     }
     tail.pop_if(|element| matches!(element, Element::Text(text) if text == "\n"));
     let block_follows = index + 1 < elements.len();

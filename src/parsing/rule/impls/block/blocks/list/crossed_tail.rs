@@ -194,9 +194,6 @@ where
     {
         return 0;
     }
-    if let Some(closers) = parser.wikidot_list_closer_scan_outcome(false, false) {
-        return closers;
-    }
     let mut scan = parser.clone();
     let mut closers = 0usize;
     loop {
@@ -224,7 +221,6 @@ where
             unreachable!();
         }
     }
-    parser.cache_wikidot_list_closer_scan(false, false, closers);
     closers
 }
 

@@ -8671,13 +8671,7 @@ fn wikidot_block_is_standalone(
 }
 
 fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
-    let haystack = haystack.as_bytes();
-    let needle = needle.as_bytes();
-    !needle.is_empty()
-        && haystack.len() >= needle.len()
-        && haystack
-            .windows(needle.len())
-            .any(|window| window.eq_ignore_ascii_case(needle))
+    crate::text::contains_ascii_case_insensitive(haystack, needle)
 }
 
 struct WikidotRawLabelledEmail<'r, 't> {

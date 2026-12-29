@@ -3708,28 +3708,7 @@ fn is_tight_first_quote(body: &str) -> bool {
 }
 
 fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
-    let needle_bytes = needle.as_bytes();
-    let Some((&first, _)) = needle_bytes.split_first() else {
-        return true;
-    };
-    let mut offset = 0usize;
-    while offset + needle.len() <= haystack.len() {
-        let window = &haystack.as_bytes()[offset..];
-        let Some(found) = window.iter().position(|&byte| byte == first) else {
-            return false;
-        };
-        let start = offset + found;
-        if start + needle.len() > haystack.len() {
-            return false;
-        }
-        if haystack.as_bytes()[start..start + needle.len()]
-            .eq_ignore_ascii_case(needle_bytes)
-        {
-            return true;
-        }
-        offset = start + 1;
-    }
-    false
+    crate::text::contains_ascii_case_insensitive(haystack, needle)
 }
 
 fn literal_block_close(logical: &str) -> Option<&'static str> {

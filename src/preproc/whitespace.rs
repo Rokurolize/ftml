@@ -1272,11 +1272,7 @@ fn position_in_ranges(ranges: &[Range<usize>], pos: usize) -> bool {
 }
 
 fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
-    let haystack = haystack.as_bytes();
-    let needle = needle.as_bytes();
-    haystack
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle))
+    crate::text::contains_ascii_case_insensitive(haystack, needle)
 }
 
 pub(crate) fn wikidot_marked_backslash_head(line: &str) -> bool {

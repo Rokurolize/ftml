@@ -1322,10 +1322,7 @@ fn last_html_close(source: &str) -> Option<usize> {
 }
 
 fn contains_ascii_case_insensitive(haystack: &str, needle: &[u8]) -> bool {
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle))
+    crate::text::find_ascii_case_insensitive(haystack.as_bytes(), needle, 0).is_some()
 }
 
 fn find_wikidot_form_closer(

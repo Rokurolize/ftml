@@ -26,10 +26,91 @@ pub(crate) struct LiteralRegionIndex {
     ranges: Vec<Range<usize>>,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum LiteralIndexKind {
+    Plain,
+    Typography,
+    TypographyConditionals,
+    ParserFunctions,
+}
+
+thread_local! {
+    static LITERAL_INDEX_CACHE: std::cell::RefCell<Option<LiteralIndexCacheEntry>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[derive(Debug)]
+struct LiteralIndexCacheEntry {
+    text: Box<str>,
+    plain: Option<LiteralRegionIndex>,
+    typography: Option<LiteralRegionIndex>,
+    typography_conditionals: Option<LiteralRegionIndex>,
+    parser_functions: Option<LiteralRegionIndex>,
+}
+
+impl LiteralIndexCacheEntry {
+    fn slot(&mut self, kind: LiteralIndexKind) -> &mut Option<LiteralRegionIndex> {
+        match kind {
+            LiteralIndexKind::Plain => &mut self.plain,
+            LiteralIndexKind::Typography => &mut self.typography,
+            LiteralIndexKind::TypographyConditionals => &mut self.typography_conditionals,
+            LiteralIndexKind::ParserFunctions => &mut self.parser_functions,
+        }
+    }
+
+    fn get(&self, kind: LiteralIndexKind) -> Option<LiteralRegionIndex> {
+        match kind {
+            LiteralIndexKind::Plain => self.plain.clone(),
+            LiteralIndexKind::Typography => self.typography.clone(),
+            LiteralIndexKind::TypographyConditionals => {
+                self.typography_conditionals.clone()
+            }
+            LiteralIndexKind::ParserFunctions => self.parser_functions.clone(),
+        }
+    }
+}
+
+fn cached_literal_index(
+    source: &str,
+    kind: LiteralIndexKind,
+    compute: impl FnOnce(&str) -> LiteralRegionIndex,
+) -> LiteralRegionIndex {
+    let fresh_key = LITERAL_INDEX_CACHE.with(|cache| {
+        let mut borrowed = cache.borrow_mut();
+        if !matches!(borrowed.as_ref(), Some(entry) if entry.text.as_ref() == source) {
+            *borrowed = Some(LiteralIndexCacheEntry {
+                text: source.into(),
+                plain: None,
+                typography: None,
+                typography_conditionals: None,
+                parser_functions: None,
+            });
+        }
+        borrowed
+            .as_ref()
+            .expect("cache entry just stored")
+            .get(kind)
+    });
+    if let Some(hit) = fresh_key {
+        return hit;
+    }
+    let index = compute(source);
+    LITERAL_INDEX_CACHE.with(|cache| {
+        if let Some(entry) = cache.borrow_mut().as_mut() {
+            if entry.text.as_ref() == source {
+                *entry.slot(kind) = Some(index.clone());
+            }
+        }
+    });
+    index
+}
+
 impl LiteralRegionIndex {
     pub(crate) fn new(source: &str) -> Self {
-        let code_candidates = crate::wikidot_code::candidates(source);
-        Self::build(source, &code_candidates, false, true)
+        cached_literal_index(source, LiteralIndexKind::Plain, |source| {
+            let code_candidates = crate::wikidot_code::candidates(source);
+            Self::build(source, &code_candidates, false, true)
+        })
     }
 
     pub(crate) fn new_with_code_candidates(
@@ -106,55 +187,61 @@ impl LiteralRegionIndex {
     }
 
     pub(crate) fn for_typography(source: &str) -> Self {
-        let code_candidates: std::collections::BTreeMap<_, _> =
-            crate::wikidot_code::candidates(source)
-                .into_iter()
-                .filter(|(start, _)| {
-                    *start == 0 || source.as_bytes()[*start - 1] == b'\n'
-                })
-                .collect();
-        let mut ranges = Self::build(source, &code_candidates, true, false).ranges;
-        collect_module_body_ranges(source, &mut ranges);
-        collect_rawold_ranges(source, &mut ranges);
-        Self {
-            ranges: crate::preproc::merge_sorted_ranges(ranges),
-        }
+        cached_literal_index(source, LiteralIndexKind::Typography, |source| {
+            let code_candidates: std::collections::BTreeMap<_, _> =
+                crate::wikidot_code::candidates(source)
+                    .into_iter()
+                    .filter(|(start, _)| {
+                        *start == 0 || source.as_bytes()[*start - 1] == b'\n'
+                    })
+                    .collect();
+            let mut ranges = Self::build(source, &code_candidates, true, false).ranges;
+            collect_module_body_ranges(source, &mut ranges);
+            collect_rawold_ranges(source, &mut ranges);
+            Self {
+                ranges: crate::preproc::merge_sorted_ranges(ranges),
+            }
+        })
     }
 
     pub(crate) fn for_typography_conditionals(source: &str) -> Self {
-        let code_candidates = crate::wikidot_code::candidates(source);
-        let mut ranges = Self::build(source, &code_candidates, false, false).ranges;
-        collect_module_body_ranges(source, &mut ranges);
-        collect_rawold_ranges(source, &mut ranges);
-        Self {
-            ranges: crate::preproc::merge_sorted_ranges(ranges),
-        }
+        cached_literal_index(source, LiteralIndexKind::TypographyConditionals, |source| {
+            let code_candidates = crate::wikidot_code::candidates(source);
+            let mut ranges = Self::build(source, &code_candidates, false, false).ranges;
+            collect_module_body_ranges(source, &mut ranges);
+            collect_rawold_ranges(source, &mut ranges);
+            Self {
+                ranges: crate::preproc::merge_sorted_ranges(ranges),
+            }
+        })
     }
 
     pub(crate) fn for_parser_functions(source: &str) -> Self {
-        let code_ranges = crate::preproc::merge_sorted_ranges(
-            crate::wikidot_code::active_ranges(source),
-        );
-        let mut ranges = Vec::new();
-        collect_parser_function_literal_blocks(source, &code_ranges, &mut ranges);
-        ranges.extend(code_ranges);
-        ranges.extend(
-            crate::wikidot_raw_escape::rawold_escapes(source)
-                .into_iter()
-                .map(|escape| escape.start..escape.end),
-        );
-        let (has_double_at, has_at_lt) = scan_at_markers(source);
-        if has_double_at || has_at_lt {
-            collect_wikidot_raw_ranges(source, &mut ranges);
-        }
-        let base = LiteralRegionIndex {
-            ranges: crate::preproc::merge_sorted_ranges(ranges.clone()),
-        };
-        collect_module_comment_literal_ranges(source, &base, &mut ranges);
-        collect_form_body_ranges(source, &base, &mut ranges);
-        Self {
-            ranges: crate::preproc::merge_sorted_ranges(ranges),
-        }
+        cached_literal_index(source, LiteralIndexKind::ParserFunctions, |source| {
+            let code_ranges = crate::preproc::merge_sorted_ranges(
+                crate::wikidot_code::active_ranges(source),
+            );
+            let mut ranges = Vec::new();
+            collect_parser_function_literal_blocks(source, &code_ranges, &mut ranges);
+            ranges.extend(code_ranges);
+            ranges.extend(
+                crate::wikidot_raw_escape::rawold_escapes(source)
+                    .into_iter()
+                    .map(|escape| escape.start..escape.end),
+            );
+            let (has_double_at, has_at_lt) = scan_at_markers(source);
+            if has_double_at || has_at_lt {
+                collect_wikidot_raw_ranges(source, &mut ranges);
+            }
+            let base = LiteralRegionIndex {
+                ranges: crate::preproc::merge_sorted_ranges(ranges.clone()),
+            };
+            collect_module_comment_literal_ranges(source, &base, &mut ranges);
+            collect_form_body_ranges(source, &base, &mut ranges);
+            Self {
+                ranges: crate::preproc::merge_sorted_ranges(ranges),
+            }
+        })
     }
 
     pub(crate) fn for_post_comment_parser_functions(source: &str) -> Self {

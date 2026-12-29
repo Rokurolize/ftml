@@ -36,7 +36,8 @@ pub(crate) use self::compatibility::{
     WIKIDOT_CROSSED_HEADING_CLOSE_SENTINEL, WIKIDOT_CROSSED_LIST_BREAK_SENTINEL,
     WIKIDOT_CROSSED_OL_OPEN_SENTINEL, WIKIDOT_CROSSED_OL_TAIL_SENTINEL,
     WIKIDOT_TABLE_SPLIT_FOOTNOTEBLOCK_SENTINEL, WikidotCrossedCloseSentinel,
-    quote_depth_and_body, wikidot_outer_div_still_open_at_collapsible_close,
+    quote_depth_and_body, wikidot_enclosing_div_state_before,
+    wikidot_outer_div_still_open_at_collapsible_close_with_enclosure,
 };
 pub(crate) use self::parser_functions::{
     LiteralRegionIndex, wikidot_earlier_literal_ranges, wikidot_form_block_end,

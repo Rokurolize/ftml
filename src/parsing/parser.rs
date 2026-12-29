@@ -590,6 +590,15 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_item_crossing_bolds: Option<Vec<usize>>,
     wikidot_email_pair_token_totals: Option<(usize, usize)>,
     wikidot_collapsible_outer_div_memo: BTreeMap<(usize, usize), (bool, bool)>,
+    wikidot_div_enclosure_checkpoints: BTreeMap<usize, (usize, (usize, usize))>,
+    wikidot_attribute_tables: Option<(
+        std::rc::Rc<Vec<crate::wikidot_raw_escape::NumberedEscape>>,
+        std::rc::Rc<Vec<std::ops::Range<usize>>>,
+    )>,
+    wikidot_anchor_depth_table: Option<Rc<Vec<(usize, usize)>>>,
+    wikidot_list_pairing_needed: Option<bool>,
+    wikidot_anchor_closer_counts: RefCell<FastUsizeMap<usize>>,
+    wikidot_list_accounting: Option<(std::rc::Rc<Vec<usize>>, std::rc::Rc<Vec<usize>>)>,
     wikidot_div_bounded_span: BTreeMap<usize, bool>,
     wikidot_cell_closer_reaches_row: RefCell<FastUsizeMap<bool>>,
     wikidot_cell_row_scan: RefCell<FastMemoMap<WikidotCellRowScanKey, bool>>,
@@ -882,43 +891,140 @@ fn wikidot_split_close_after_end_marker(rest: &str) -> bool {
 
 /// Count `[[/a]]` and `[[/anchor]]` closers from `from_byte` to EOF in source
 /// text (best-effort; matches the common Wikidot closer shape).
+fn wikidot_source_has_list_crossing_marker(lowered: &str) -> bool {
+    let bytes = lowered.as_bytes();
+    let mut index = 0usize;
+    while index + 2 < bytes.len() {
+        if bytes[index] == b'[' && bytes[index + 1] == b'[' {
+            let mut cursor = index + 2 + usize::from(bytes[index + 2] == b'/');
+            while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
+                cursor += 1;
+            }
+            let rest = &bytes[cursor..];
+            let named = ["li", "div", "note", "collapsible"].iter().any(|name| {
+                rest.starts_with(name.as_bytes())
+                    && matches!(
+                        bytes.get(cursor + name.len()),
+                        Some(b']' | b'_' | b' ' | b'\t' | b'\x0b' | b'\x0c')
+                    )
+            });
+            let align = matches!(rest.first(), Some(b'=' | b'>' | b'<'))
+                && matches!(
+                    bytes.get(cursor + 1),
+                    Some(b']' | b'_' | b'=' | b' ' | b'\t' | b'\x0b' | b'\x0c')
+                );
+            if named || align {
+                return true;
+            }
+        }
+        index += 1;
+    }
+    false
+}
+
 pub(crate) fn wikidot_remaining_anchor_closer_markers(
     parser: &Parser<'_, '_>,
     from_byte: usize,
     legacy: bool,
 ) -> usize {
     let source = parser.full_text().inner();
-    let mut count = 0usize;
+    // The scan is a deterministic walk over search positions, so the
+    // count from any position is a pure function of that position:
+    // memoize it per position and unwind the fresh tail of the walk.
+    // (This used to rescan to EOF for every anchor opener.)
+    let mut path: Vec<(usize, usize)> = Vec::new();
     let mut pos = from_byte.min(source.len());
-    while let Some(rel) = source.get(pos..).and_then(|suffix| suffix.find("[[/")) {
+    let base = loop {
+        if let Some(&cached) = parser
+            .shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_anchor_closer_counts
+            .borrow()
+            .get(&pos)
+        {
+            break cached;
+        }
+        let Some(rel) = source[pos..].find("[[/") else {
+            parser
+                .shared
+                .store
+                .memos
+                .borrow()
+                .wikidot_anchor_closer_counts
+                .borrow_mut()
+                .insert(pos, 0);
+            break 0;
+        };
         let marker_start = pos + rel;
         let start = marker_start + 3;
         let rest = &source[start..];
         if legacy && wikidot_split_close_after_end_marker(rest) {
+            path.push((pos, 0));
             pos = start;
             continue;
         }
         let Some(close_rel) = rest.find("]]") else {
-            break;
+            parser
+                .shared
+                .store
+                .memos
+                .borrow()
+                .wikidot_anchor_closer_counts
+                .borrow_mut()
+                .insert(pos, 0);
+            break 0;
         };
         let name = rest[..close_rel].trim();
-        if (name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor"))
+        let delta = if (name.eq_ignore_ascii_case("a")
+            || name.eq_ignore_ascii_case("anchor"))
             && !parser.wikidot_anchor_shielded_region_contains(marker_start)
         {
-            count += 1;
-        }
+            1
+        } else {
+            0
+        };
+        path.push((pos, delta));
         pos = start + close_rel + 2;
+    };
+    let mut acc = base;
+    for (step_pos, delta) in path.iter().rev() {
+        acc += delta;
+        parser
+            .shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_anchor_closer_counts
+            .borrow_mut()
+            .insert(*step_pos, acc);
     }
-    count
+    acc
 }
 
 pub(crate) fn wikidot_anchor_block_open_depth_before(
     parser: &Parser<'_, '_>,
     from_byte: usize,
 ) -> usize {
+    // Answered from the per-parse scan table: the prefix scan below is
+    // a single deterministic walk, so the depth for any prefix end is
+    // the depth recorded by the last step whose search position stayed
+    // within the prefix (steps past it either fail their `]]` search
+    // inside the prefix or never run; the steps it skips are exactly
+    // the table entries past that point). This used to rescan the
+    // whole prefix for every anchor opener.
+    let table = parser.wikidot_anchor_depth_table();
+    let end = from_byte.min(parser.full_text().inner().len());
+    let cut = table.partition_point(|&(search_after, _)| search_after <= end);
+    if cut == 0 { 0 } else { table[cut - 1].1 }
+}
+
+fn build_wikidot_anchor_depth_table(parser: &Parser<'_, '_>) -> Vec<(usize, usize)> {
     let source = parser.full_text().inner();
-    let end = from_byte.min(source.len());
-    let prefix = &source[..end];
+    let end = source.len();
+    let prefix = source;
+    let mut table = Vec::new();
     let mut depth = 0usize;
     let mut search = 0usize;
     while let Some(rel) = prefix[search..].find("[[") {
@@ -939,6 +1045,7 @@ pub(crate) fn wikidot_anchor_block_open_depth_before(
                 depth = depth.saturating_sub(1);
             }
             search = name_start + close_rel + 2;
+            table.push((search, depth));
             continue;
         }
         let after = &prefix[idx + 2..];
@@ -950,6 +1057,7 @@ pub(crate) fn wikidot_anchor_block_open_depth_before(
         let first = parts.next().expect("split yields first");
         if first.is_empty() {
             search = idx + 2;
+            table.push((search, depth));
             continue;
         }
         let anchor_name = first.strip_suffix('_').unwrap_or(first);
@@ -959,11 +1067,13 @@ pub(crate) fn wikidot_anchor_block_open_depth_before(
         {
             depth += 1;
             search = idx + 2 + head_rel + 2;
+            table.push((search, depth));
             continue;
         }
         search = idx + 2;
+        table.push((search, depth));
     }
-    depth
+    table
 }
 
 fn segment_has_tab_panel(elements: &[Element<'_>]) -> bool {
@@ -4621,6 +4731,46 @@ impl<'r, 't> Parser<'r, 't> {
             );
     }
 
+    /// Start positions of every list opener and list closer in the
+    /// lowered source, computed once per parse. The opener scan replays
+    /// the greedy byte walk used by the closer-accounting gate (a match
+    /// consumes four bytes and needs a delimiter byte after them), and
+    /// the closer scan records both `[[/ul]]` and `[[/ol]]` occurrences;
+    /// neither pattern can overlap itself, so prefix and suffix counts
+    /// are exact subcounts of these tables.
+    pub(crate) fn wikidot_list_accounting(
+        &self,
+    ) -> (std::rc::Rc<Vec<usize>>, std::rc::Rc<Vec<usize>>) {
+        if let Some(tables) = &self.shared.store.memos.borrow().wikidot_list_accounting {
+            return tables.clone();
+        }
+        let lowered = self.full_text_lowered();
+        let mut closers: Vec<usize> = Vec::new();
+        for pattern in ["[[/ul]]", "[[/ol]]"] {
+            closers.extend(lowered.match_indices(pattern).map(|(index, _)| index));
+        }
+        closers.sort_unstable();
+        let bytes = lowered.as_bytes();
+        let mut openers: Vec<usize> = Vec::new();
+        let mut index = 0usize;
+        while index + 4 <= bytes.len() {
+            if &bytes[index..index + 2] == b"[["
+                && (&bytes[index + 2..index + 4] == b"ul"
+                    || &bytes[index + 2..index + 4] == b"ol")
+                && matches!(bytes.get(index + 4), Some(b']' | b'_' | b' ' | b'\t'))
+            {
+                openers.push(index);
+                index += 4;
+            } else {
+                index += 1;
+            }
+        }
+        let tables = (std::rc::Rc::new(openers), std::rc::Rc::new(closers));
+        self.shared.store.memos.borrow_mut().wikidot_list_accounting =
+            Some(tables.clone());
+        tables
+    }
+
     pub(crate) fn wikidot_composite_span_close_outcome(
         &self,
         token_start: usize,
@@ -5235,17 +5385,63 @@ impl<'r, 't> Parser<'r, 't> {
             return cached;
         }
         let source = self.full_text().inner();
-        let mut cache = self.shared.store.memos.borrow_mut();
-        let literal = cache
-            .literal_region_index
-            .get_or_insert_with(|| crate::preproc::LiteralRegionIndex::new(source));
-        let outcome = crate::preproc::wikidot_outer_div_still_open_at_collapsible_close(
-            source,
-            literal,
-            collapsible_head_byte,
-            collapsible_close_byte,
-        );
-        cache
+        let head_line_start = source[..collapsible_head_byte.min(source.len())]
+            .rfind('\n')
+            .map_or(0, |i| i + 1);
+        // The enclosure state at a head line start is a pure function of
+        // the source prefix, so resume from the nearest checkpoint at or
+        // before it instead of rescanning the whole prefix per collapsible.
+        let (resume_from, resume_state) = self
+            .shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_div_enclosure_checkpoints
+            .range(..=head_line_start)
+            .next_back()
+            .map(|(_, &(exit, state))| (exit, state))
+            .unwrap_or((0, (0, 0)));
+        let enclosing_div = if resume_from >= head_line_start {
+            resume_state.0
+        } else {
+            let (exit, state) = {
+                let mut cache = self.shared.store.memos.borrow_mut();
+                let literal = cache.literal_region_index.get_or_insert_with(|| {
+                    crate::preproc::LiteralRegionIndex::new(source)
+                });
+                crate::preproc::wikidot_enclosing_div_state_before(
+                    source,
+                    literal,
+                    resume_from,
+                    resume_state,
+                    head_line_start,
+                )
+            };
+            self.shared
+                .store
+                .memos
+                .borrow_mut()
+                .wikidot_div_enclosure_checkpoints
+                .insert(head_line_start, (exit, state));
+            state.0
+        };
+        let outcome = {
+            let mut cache = self.shared.store.memos.borrow_mut();
+            let literal = cache
+                .literal_region_index
+                .get_or_insert_with(|| crate::preproc::LiteralRegionIndex::new(source));
+            crate::preproc::wikidot_outer_div_still_open_at_collapsible_close_with_enclosure(
+                source,
+                literal,
+                collapsible_head_byte,
+                collapsible_close_byte,
+                enclosing_div,
+            )
+        };
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
             .wikidot_collapsible_outer_div_memo
             .insert((collapsible_head_byte, collapsible_close_byte), outcome);
         outcome
@@ -5296,6 +5492,77 @@ impl<'r, 't> Parser<'r, 't> {
             .borrow_mut()
             .wikidot_footnote_span_plan = Some(Rc::clone(&plan));
         plan
+    }
+
+    /// The document's attribute-encoding tables (numbered raw escapes
+    /// and active code ranges), computed once per parse. Attribute-value
+    /// encoding used to rescan the whole source for these on every
+    /// attribute, which is quadratic on pages with many
+    /// attribute-bearing block heads.
+    pub(crate) fn wikidot_attribute_tables(
+        &self,
+    ) -> (
+        std::rc::Rc<Vec<crate::wikidot_raw_escape::NumberedEscape>>,
+        std::rc::Rc<Vec<std::ops::Range<usize>>>,
+    ) {
+        if let Some(tables) = self
+            .shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_attribute_tables
+            .as_ref()
+        {
+            return (std::rc::Rc::clone(&tables.0), std::rc::Rc::clone(&tables.1));
+        }
+        let source = self.full_text().inner();
+        let tables = (
+            std::rc::Rc::new(crate::wikidot_raw_escape::numbered_escapes(source)),
+            std::rc::Rc::new(crate::wikidot_code::active_ranges(source)),
+        );
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_attribute_tables =
+            Some((std::rc::Rc::clone(&tables.0), std::rc::Rc::clone(&tables.1)));
+        tables
+    }
+
+    pub(crate) fn wikidot_anchor_depth_table(&self) -> Rc<Vec<(usize, usize)>> {
+        if let Some(table) = &self.shared.store.memos.borrow().wikidot_anchor_depth_table
+        {
+            return Rc::clone(table);
+        }
+        let table = Rc::new(build_wikidot_anchor_depth_table(self));
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_anchor_depth_table = Some(Rc::clone(&table));
+        table
+    }
+
+    /// Whether the source can feed the li pairing / cross scans at
+    /// all: besides li heads and closes, the cross scan also tracks
+    /// div, collapsible, note, and alignment frames crossing a list,
+    /// so the scans can only be skipped when the source holds no
+    /// marker of any of those kinds in any form the tokenizer can
+    /// produce (optional spaces or tabs after `[[` / `[[/`, any case,
+    /// scored `_` heads included).
+    pub(crate) fn wikidot_list_pairing_needed(&self) -> bool {
+        if let Some(needed) = self.shared.store.memos.borrow().wikidot_list_pairing_needed
+        {
+            return needed;
+        }
+        let needed =
+            wikidot_source_has_list_crossing_marker(self.full_text_lowered().as_ref());
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_list_pairing_needed = Some(needed);
+        needed
     }
 
     pub(crate) fn raw_escapes(&self) -> Vec<crate::wikidot_raw_escape::RawEscape> {

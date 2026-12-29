@@ -996,3 +996,73 @@ fn malformed_ul_opener_storm_stays_bounded() {
         "malformed ul opener storm used {work} work units",
     );
 }
+
+#[test]
+fn repeated_literal_list_heads_stay_bounded() {
+    let count = 512usize;
+    let input = "[[ul]]]\n".repeat(count);
+    let (html, work) = render_counted(&input);
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "literal [[ul]]] x {count} used {work} work units",
+    );
+    assert_eq!(html.matches("[[ul]]]").count(), count);
+}
+
+#[test]
+fn literal_list_head_storm_stays_bounded() {
+    // Thousands of unclosed `[[ul]]` heads: the inline-marker pre-pass
+    // used to rescan the whole token stream from every list head while
+    // deciding whether it was a clean list barrier (and the list head
+    // gates used to recount openers and closers over the full text per
+    // head), which is quadratic in the head count. The markers render
+    // literally, exactly as before.
+    let count = 12000usize;
+    let input = "[[ul]]]\n".repeat(count);
+    let start = std::time::Instant::now();
+    let (html, _work) = render_counted(&input);
+    let elapsed = start.elapsed();
+    assert_eq!(html.matches("[[ul]]]").count(), count);
+    assert!(
+        elapsed < std::time::Duration::from_secs(3),
+        "literal [[ul]]] x {count} took {elapsed:?}",
+    );
+}
+
+#[test]
+fn repeated_multiline_collapsibles_stay_bounded() {
+    // The outer-div check for a collapsible used to rescan the whole
+    // document prefix from byte 0 for every collapsible head to find
+    // the enclosing div state, which is quadratic in the collapsible
+    // count (and charged as work). The scan now resumes from the
+    // nearest checkpoint on the same deterministic walk.
+    let count = 2048usize;
+    let input = "[[collapsible]]\n\n[[/collapsible]]\n".repeat(count);
+    let (html, work) = render_counted(&input);
+    assert!(
+        ftml::work_within_linear_bound(32, 8192),
+        "multiline collapsible x {count} used {work} work units",
+    );
+    assert!(
+        !html.contains("[[collapsible]]"),
+        "collapsible markers were left literal",
+    );
+}
+
+#[test]
+fn repeated_attribute_anchors_stay_bounded() {
+    // Every `[[a href=...]]` head used to rescan the whole document
+    // several times over: the numbered raw escapes and the active code
+    // ranges for attribute-value encoding, plus the remaining-closer
+    // count and the open-depth prefix scan for the anchor gate. All of
+    // them are now computed once per parse (or answered from per-parse
+    // tables), so the family is linear in the anchor count.
+    let count = 2048usize;
+    let input = "[[a href=\"x\"]]y[[/a]]\n".repeat(count);
+    let (html, work) = render_counted(&input);
+    assert!(
+        ftml::work_within_linear_bound(64, 8192),
+        "attribute anchor x {count} used {work} work units",
+    );
+    assert_eq!(html.matches("<a href=\"x\">y</a>").count(), count);
+}

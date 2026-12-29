@@ -146,7 +146,8 @@ pub(super) fn wikidot_list_opener_survives_closer_accounting<'r, 't>(
 where
     'r: 't,
 {
-    let lowered = parser.full_text_lowered();
+    let source = parser.full_text().inner();
+    let lowered = source.to_ascii_lowercase();
     let split = opener_start.min(lowered.len());
     let before = &lowered[..split];
     let after = &lowered[split..];

@@ -1,0 +1,11 @@
+[[div]]
+[[collapsible]]
+x
+[[/collapsible]]
+some text
+
+[[module CSS]]
+.x { color: red; }
+[[/module]]
+
+[[/div]]

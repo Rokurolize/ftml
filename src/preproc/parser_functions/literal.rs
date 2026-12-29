@@ -70,6 +70,18 @@ impl LiteralIndexCacheEntry {
     }
 }
 
+thread_local! {
+    static EARLIER_LITERAL_CACHE: std::cell::RefCell<Option<EarlierLiteralCacheEntry>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[derive(Debug)]
+struct EarlierLiteralCacheEntry {
+    text: Box<str>,
+    with_html: Option<Vec<Range<usize>>>,
+    without_html: Option<Vec<Range<usize>>>,
+}
+
 fn cached_literal_index(
     source: &str,
     kind: LiteralIndexKind,
@@ -1422,6 +1434,47 @@ fn collect_wikidot_html_ranges(
 }
 
 pub(crate) fn wikidot_earlier_literal_ranges(
+    source: &str,
+    include_html: bool,
+) -> Vec<Range<usize>> {
+    let hit = EARLIER_LITERAL_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .as_ref()
+            .filter(|entry| entry.text.as_ref() == source)
+            .and_then(|entry| {
+                if include_html {
+                    entry.with_html.clone()
+                } else {
+                    entry.without_html.clone()
+                }
+            })
+    });
+    if let Some(hit) = hit {
+        return hit;
+    }
+    let ranges = wikidot_earlier_literal_ranges_uncached(source, include_html);
+    EARLIER_LITERAL_CACHE.with(|cache| {
+        let mut borrowed = cache.borrow_mut();
+        if !matches!(borrowed.as_ref(), Some(entry) if entry.text.as_ref() == source) {
+            *borrowed = Some(EarlierLiteralCacheEntry {
+                text: source.into(),
+                with_html: None,
+                without_html: None,
+            });
+        }
+        if let Some(entry) = borrowed.as_mut() {
+            if include_html {
+                entry.with_html = Some(ranges.clone());
+            } else {
+                entry.without_html = Some(ranges.clone());
+            }
+        }
+    });
+    ranges
+}
+
+fn wikidot_earlier_literal_ranges_uncached(
     source: &str,
     include_html: bool,
 ) -> Vec<Range<usize>> {

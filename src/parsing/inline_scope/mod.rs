@@ -5397,8 +5397,13 @@ fn flush_root_pending<'t>(
         && sequence_has_inline_content(pending)
         && pending.iter().all(Element::paragraph_safe)
         && next.is_some_and(formed_chunk_wraps);
+    let keep_dying_heading_wrapper = !at_explicit_list
+        && paragraph_group
+            .as_ref()
+            .is_some_and(|group| group.ends_with_scored_span)
+        && active.heading.wrapper_dying;
     flush_paragraph_group(output, paragraph_group, keep_trailing_space);
-    if !(at_explicit_list && pending_has_format) {
+    if !(at_explicit_list && pending_has_format) && !keep_dying_heading_wrapper {
         active.sync_chain_to_istack();
     }
     let scope_before = active.outer_active_position();
@@ -5692,6 +5697,9 @@ fn flush_root_pending<'t>(
     let scope_continues =
         scope_before.is_some() && scope_before == active.outer_active_position();
     append_root_sequence(output, &mut sequence, scope_continues);
+    if keep_dying_heading_wrapper {
+        active.sync_chain_to_istack();
+    }
     PendingFlushOutcome {
         flushed: true,
         loose_split_paragraph,
@@ -14353,6 +14361,11 @@ fn form_wikidot_frame_paragraphs<'t>(children: &mut Vec<Element<'t>>) {
         )
         || children[stretch_end..].iter().all(is_void);
     if !qualifies {
+        return;
+    }
+    if stretch_end == children.len()
+        && matches!(children.last(), Some(Element::LineBreaks(count)) if count.get() == 1)
+    {
         return;
     }
     if matches!(

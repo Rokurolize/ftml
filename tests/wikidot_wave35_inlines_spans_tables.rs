@@ -76,10 +76,21 @@ fn empty_spans_pruned_and_id_spans_preserved() {
 }
 
 #[test]
-fn heading_footnoteblock_omits_empty_heading() {
+fn heading_footnoteblock_keeps_toc_heading_and_omits_notoc() {
     let source = "a[[footnote]]b[[/footnote]]\n+ [[footnoteblock]]";
     assert_eq!(
         render_wikidot(source),
+        concat!(
+            "<p>a<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p>",
+            "<h1 id=\"toc0\"></h1>",
+            "<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div>",
+            "<div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. b</div>",
+            "</div>",
+        ),
+    );
+    let notoc = "a[[footnote]]b[[/footnote]]\n+* [[footnoteblock]]";
+    assert_eq!(
+        render_wikidot(notoc),
         concat!(
             "<p>a<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup></p>",
             "<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div>",

@@ -483,6 +483,43 @@ impl Parser<'_, '_> {
             == self.wikidot.scored_div_direct_depth as usize + 1
     }
 
+    pub(crate) fn wikidot_line_flat_closer_byte(&self, from: usize) -> Option<usize> {
+        let source = self.full_text().inner();
+        let line_end = source[from..]
+            .find('\n')
+            .map_or(source.len(), |offset| from + offset);
+        let cache = self.shared.store.memos.borrow();
+        cache
+            .wikidot_block_pairs
+            .closers_between(from, line_end)
+            .find(|(_, pair)| {
+                pair.flat
+                    && pair.kind.emits_flat()
+                    && !(pair.kind
+                        == crate::parsing::parser::block_pairs::WikidotBlockKind::Div
+                        && pair.scored)
+            })
+            .map(|(byte, _)| byte)
+    }
+
+    pub(crate) fn wikidot_scored_div_trailing_trims_marker_space(
+        &self,
+        after_marker: usize,
+    ) -> bool {
+        if !self.wikidot_in_scored_div_direct_body() {
+            return false;
+        }
+        self.full_text()
+            .inner()
+            .get(after_marker..)
+            .is_some_and(|rest| {
+                let trimmed = rest.trim_start_matches([' ', '\t', '\r', '\n', '\x0b']);
+                trimmed
+                    .get(..8)
+                    .is_some_and(|head| head.eq_ignore_ascii_case("[[/div]]"))
+            })
+    }
+
     pub(crate) fn wikidot_scored_div_suppresses_align_at(
         &self,
         opener_start: usize,

@@ -94,6 +94,8 @@ fn parse_definition_list<'r, 't>(
     }
 
     if parser.wikidot_scored_div_first_line_suppresses_at(parser.current().span.start)
+        || parser
+            .wikidot_scored_div_trailing_trims_marker_space(parser.current().span.end)
         || (parser.settings().layout.legacy()
             && (wikidot_heading_scored_anchor_close_suppresses_at(
                 parser.full_text().inner(),
@@ -1573,8 +1575,17 @@ where
             ParseCondition::current(Token::InputEnd),
             ParseCondition::token_pair(Token::Colon, Token::Whitespace),
         ];
+        let mut closes_with_flat = [ParseCondition::current(Token::InputEnd); 6];
         let closes = if parser.settings().layout.legacy() {
-            &closes_all[..]
+            if let Some(closer_byte) =
+                parser.wikidot_line_flat_closer_byte(parser.current().span.start)
+            {
+                closes_with_flat[..5].copy_from_slice(&closes_all);
+                closes_with_flat[5] = ParseCondition::AtSourceByte(closer_byte);
+                &closes_with_flat[..]
+            } else {
+                &closes_all[..]
+            }
         } else {
             &closes_all[..4]
         };
@@ -2216,9 +2227,34 @@ where
         ParseCondition::current(Token::LineBreak),
         ParseCondition::current(Token::InputEnd),
     ];
+    let mut close_with_flat = [ParseCondition::current(Token::InputEnd); 4];
+    let flat_closer = if parser.settings().layout.legacy() {
+        parser.wikidot_line_flat_closer_byte(parser.current().span.start)
+    } else {
+        None
+    };
     let rule = RULE_DEFINITION_LIST;
 
-    let collected = collect_consume_keep_split(parser, rule, &close, &[], None)?;
+    let collected = if let Some(closer_byte) = flat_closer {
+        close_with_flat[..3].copy_from_slice(&close);
+        close_with_flat[3] = ParseCondition::AtSourceByte(closer_byte);
+        let success = crate::parsing::collect::collect_consume_before_keep_split(
+            parser,
+            rule,
+            &close_with_flat,
+            &[],
+            None,
+        )?;
+        if matches!(
+            success.item.1.token,
+            Token::LineBreak | Token::ParagraphBreak
+        ) {
+            parser.step()?;
+        }
+        success
+    } else {
+        collect_consume_keep_split(parser, rule, &close, &[], None)?
+    };
     let (mut value_elements, mut last, escape) = collected.chain(errors, paragraph_safe);
 
     if parser.settings().layout.legacy() {

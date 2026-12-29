@@ -1687,8 +1687,8 @@ impl<'t> ParagraphStack<'t> {
                 Some(Element::Container(container)) if container.ctype() == ContainerType::Div
             )
         {
-            self.current.push(Element::LineBreak);
-            self.current.push(Element::LineBreak);
+            self.current
+                .push(Element::LineBreaks(std::num::NonZeroU32::new(1).unwrap()));
         }
         self.end_wikidot_colon_line_vanished();
     }

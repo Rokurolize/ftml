@@ -1492,6 +1492,16 @@ fn normalize_wikidot_div_elements(
         *elements = cleaned;
         flatten_div_failed_align_marker_runs(elements);
         unwrap_wikidot_scored_div_paragraph_after_blockquote(elements);
+        if let Some(Element::Text(text)) = elements.last_mut()
+            && text.ends_with([' ', '\t'])
+        {
+            let trimmed = text.trim_end_matches([' ', '\t']);
+            if trimmed.is_empty() {
+                elements.pop();
+            } else {
+                *text = Cow::Owned(trimmed.to_owned());
+            }
+        }
         return;
     }
 

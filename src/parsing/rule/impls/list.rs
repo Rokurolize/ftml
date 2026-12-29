@@ -292,7 +292,10 @@ fn try_consume_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    if parser.wikidot_scored_div_first_line_suppresses_at(parser.current().span.start) {
+    if parser.wikidot_scored_div_first_line_suppresses_at(parser.current().span.start)
+        || parser
+            .wikidot_scored_div_trailing_trims_marker_space(parser.current().span.end)
+    {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     if parser.settings().layout.legacy()

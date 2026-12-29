@@ -844,13 +844,24 @@ impl<'a, 't> Scanner<'a, 't> {
         code_candidates: &'a BTreeMap<usize, WikidotCodeCandidate>,
         div_marks: &BTreeMap<usize, super::wikidot_state::WikidotDivStreamMark>,
     ) -> Self {
+        let mut zone_ranges: Vec<(usize, usize)> = literal
+            .ranges()
+            .iter()
+            .filter(|range| !non_opaque_literal_start(&source[range.start..]))
+            .map(|range| (range.start, range.end))
+            .collect();
+        if source.contains("``") {
+            zone_ranges.extend(
+                crate::wikidot_raw_escape::rawold_escapes(source)
+                    .into_iter()
+                    .map(|escape| (escape.start, escape.end)),
+            );
+            zone_ranges.sort_unstable_by_key(|&(start, _)| start);
+        }
         let mut zones: Vec<(usize, usize)> = Vec::new();
-        for range in literal.ranges() {
-            if non_opaque_literal_start(&source[range.start..]) {
-                continue;
-            }
-            let start = tokens.partition_point(|token| token.span.end <= range.start);
-            let end = tokens.partition_point(|token| token.span.start < range.end);
+        for (range_start, range_end) in zone_ranges {
+            let start = tokens.partition_point(|token| token.span.end <= range_start);
+            let end = tokens.partition_point(|token| token.span.start < range_end);
             if start < end {
                 if let Some(last) = zones.last_mut()
                     && start <= last.1

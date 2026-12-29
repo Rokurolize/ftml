@@ -164,6 +164,14 @@ fn parse_list_block<'r, 't>(
         parser.wikidot_li_cross_clear();
     }
     parser.set_wikidot_li_pairing_depth(depth);
+    if depth == 0
+        && result.is_ok()
+        && parser.settings().layout.legacy()
+        && parser.in_wikidot_heading_line()
+    {
+        parser.set_in_wikidot_heading_line(false);
+        parser.set_in_wikidot_single_line_content(false);
+    }
     let mut result = result;
     if parser.settings().layout.legacy()
         && !flag_score

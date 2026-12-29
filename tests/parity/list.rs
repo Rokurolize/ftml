@@ -5470,6 +5470,20 @@ fn open_implied_list_keeps_following_blocks_inside_a_div() {
 }
 
 #[test]
+fn heading_list_leaves_the_heading_line_to_following_blocks() {
+    assert_wikidot_html(&[
+        (
+            "+ [[ul]]\n[[li]]b[[/li]]\n[[/ul]][[div]]\nq\n[[/div]]",
+            "<h1 id=\"toc0\"></h1><ul>\n<li>b</li>\n</ul><div><p>q</p></div>",
+        ),
+        (
+            "+ [[UL]]\n[[li]]b[[/li]]\n[[/ul]][[note]]\nq\n[[/note]]",
+            "<h1 id=\"toc0\"></h1><ul>\n<li>b</li>\n</ul><div class=\"wiki-note\"><p>q</p></div>",
+        ),
+    ]);
+}
+
+#[test]
 fn never_close_list_inside_div_absorbs_the_rest_of_the_div() {
     assert_wikidot_html(&[
         (

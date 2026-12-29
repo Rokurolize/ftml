@@ -32,7 +32,7 @@ use crate::parsing::{ParagraphSplitKind, ParseSuccess};
 use crate::parsing::{Token, strip_whitespace};
 use crate::tree::{
     DefinitionListItem, ListType, PartialElement,
-    WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER,
+    WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER, WikidotBlockShell,
 };
 
 pub const RULE_DEFINITION_LIST: Rule = Rule {
@@ -2272,7 +2272,33 @@ where
                 Element::Partial(PartialElement::WikidotBlockOpen(_))
             )
         });
+        let head_followed_space = matches!(
+            value_elements.last(),
+            Some(Element::Text(text)) if text.ends_with([' ', '\t'])
+        );
         strip_wikidot_ascii_padding(&mut value_elements);
+        let flat_shell_renders = match &flat_div {
+            Some(Element::Partial(PartialElement::WikidotBlockOpen(shell))) => {
+                match shell {
+                    WikidotBlockShell::Div { attributes, .. } => {
+                        !attributes.get().is_empty()
+                    }
+                    WikidotBlockShell::Collapsible { .. }
+                    | WikidotBlockShell::Note { .. }
+                    | WikidotBlockShell::Align { .. } => true,
+                }
+            }
+            _ => false,
+        };
+        if flat_shell_renders
+            && head_followed_space
+            && !matches!(
+                value_elements.last(),
+                None | Some(Element::LineBreak | Element::LineBreaks(_))
+            )
+        {
+            value_elements.push(Element::Text(std::borrow::Cow::Borrowed("\n")));
+        }
         value_elements.extend(flat_div);
         trim_wikidot_spaces_around_aligned_images(&mut value_elements);
     } else {

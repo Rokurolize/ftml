@@ -151,9 +151,9 @@
       "The matching container is removed at the inspected index."
     ],
     [
-      1283,
+      1303,
       "remove_empty_inline_blocks",
-      "0647ee5c0b3bb40a",
+      "b0f97081c94419fd",
       "The replacement suffix comes only from the last text node and the output vector is unchanged before last_mut."
     ],
     [

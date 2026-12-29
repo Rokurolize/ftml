@@ -972,7 +972,64 @@ fn wikidot_numeric_size_value_ranges(text: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
+thread_local! {
+    static TYPOGRAPHY_PROTECTED_CACHE: std::cell::RefCell<
+        Option<TypographyProtectedCacheEntry>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+#[derive(Debug)]
+struct TypographyProtectedCacheEntry {
+    text: Box<str>,
+    wikidot_ranges: Option<Vec<Range<usize>>>,
+    native_ranges: Option<Vec<Range<usize>>>,
+}
+
+fn typography_protected_entry<'a>(
+    borrowed: &'a mut Option<TypographyProtectedCacheEntry>,
+    text: &str,
+) -> &'a mut TypographyProtectedCacheEntry {
+    if !matches!(borrowed.as_ref(), Some(entry) if entry.text.as_ref() == text) {
+        *borrowed = Some(TypographyProtectedCacheEntry {
+            text: text.into(),
+            wikidot_ranges: None,
+            native_ranges: None,
+        });
+    }
+    borrowed.as_mut().expect("cache entry just stored")
+}
+
 fn typography_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<usize>> {
+    let hit = TYPOGRAPHY_PROTECTED_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .as_ref()
+            .filter(|entry| entry.text.as_ref() == text)
+            .and_then(|entry| {
+                if wikidot {
+                    entry.wikidot_ranges.clone()
+                } else {
+                    entry.native_ranges.clone()
+                }
+            })
+    });
+    if let Some(hit) = hit {
+        return hit;
+    }
+    let ranges = typography_protected_ranges_uncached(text, wikidot);
+    TYPOGRAPHY_PROTECTED_CACHE.with(|cache| {
+        let mut borrowed = cache.borrow_mut();
+        let entry = typography_protected_entry(&mut borrowed, text);
+        if wikidot {
+            entry.wikidot_ranges = Some(ranges.clone());
+        } else {
+            entry.native_ranges = Some(ranges.clone());
+        }
+    });
+    ranges
+}
+
+fn typography_protected_ranges_uncached(text: &str, wikidot: bool) -> Vec<Range<usize>> {
     let mut ranges = wikidot_angle_quote_protected_ranges(text, wikidot);
     ranges.extend(wikidot_inline_math_ranges(text));
     ranges.extend(wikidot_block_attribute_ranges(text));
@@ -987,7 +1044,30 @@ fn typography_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<usize>> {
     super::merge_sorted_ranges(ranges)
 }
 
+thread_local! {
+    static INLINE_MATH_CACHE: std::cell::RefCell<Option<(Box<str>, Vec<Range<usize>>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 fn wikidot_inline_math_ranges(text: &str) -> Vec<Range<usize>> {
+    let hit = INLINE_MATH_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .as_ref()
+            .filter(|(key, _)| key.as_ref() == text)
+            .map(|(_, ranges)| ranges.clone())
+    });
+    if let Some(hit) = hit {
+        return hit;
+    }
+    let ranges = wikidot_inline_math_ranges_uncached(text);
+    INLINE_MATH_CACHE.with(|cache| {
+        *cache.borrow_mut() = Some((text.into(), ranges.clone()));
+    });
+    ranges
+}
+
+fn wikidot_inline_math_ranges_uncached(text: &str) -> Vec<Range<usize>> {
     let tokenization = crate::tokenize(text);
     let mut ranges = Vec::new();
     let mut start = None;

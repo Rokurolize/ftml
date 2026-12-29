@@ -1277,6 +1277,26 @@ fn wikidot_refcorr203_clearfloat_scored_anchor_parity() {
 }
 
 #[test]
+fn wikidot_scored_anchor_crossing_clearfloat_adopts_empty_copy() {
+    // MQ2-0742: a scored anchor still open at a clear-float div is closed
+    // before the div and an empty copy is adopted inside it; the dangling
+    // [[/a]] afterwards emits nothing, while content after the div is
+    // still adopted by the reopened anchor.
+    assert_eq!(
+        render("[[a_ href=\"https://example.com\"]]x\n~~~~\n[[/a]]"),
+        "<p><a href=\"https://example.com\">x</a></p><div style=\"clear:both; height: 0px; font-size: 1px\"><a href=\"https://example.com\"></a></div>",
+    );
+    assert_eq!(
+        render("[[a_ href=\"https://example.com\"]]x\n~~~~\ny\n[[/a]]"),
+        "<p><a href=\"https://example.com\">x</a></p><div style=\"clear:both; height: 0px; font-size: 1px\"><a href=\"https://example.com\"></a></div><a href=\"https://example.com\">y</a>",
+    );
+    assert_eq!(
+        render("[[a_ href=\"https://example.com\"]]\n  ----\nmid\n~~~~\n[[/a]]\n\nafter"),
+        "<p><a href=\"https://example.com\">&#8212;&#8212;<br />\nmid</a></p><div style=\"clear:both; height: 0px; font-size: 1px\"><a href=\"https://example.com\"></a></div>\nafter",
+    );
+}
+
+#[test]
 fn wikidot_refcorr207_scored_anchor_after_hr_clearfloat_parity() {
     const CF_BOTH: &str = "<div style=\"clear:both; height: 0px; font-size: 1px\"></div>";
     let render = |source: &str| {

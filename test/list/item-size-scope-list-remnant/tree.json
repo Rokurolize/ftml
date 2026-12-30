@@ -1,0 +1,59 @@
+{
+    "elements": [
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "container",
+                                "data": {
+                                    "type": "size",
+                                    "attributes": {
+                                        "style": "font-size: 90%;"
+                                    },
+                                    "elements": [
+                                        {
+                                            "element": "list",
+                                            "data": {
+                                                "type": "bullet",
+                                                "attributes": {},
+                                                "items": [
+                                                    {
+                                                        "item-type": "elements",
+                                                        "attributes": {},
+                                                        "elements": [
+                                                            {
+                                                                "element": "text",
+                                                                "data": "one"
+                                                            }
+                                                        ]
+                                                    },
+                                                    {
+                                                        "item-type": "elements",
+                                                        "attributes": {},
+                                                        "elements": [
+                                                            {
+                                                                "element": "text",
+                                                                "data": "two"
+                                                            }
+                                                        ]
+                                                    }
+                                                ]
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+    ]
+}

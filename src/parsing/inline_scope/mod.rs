@@ -358,6 +358,18 @@ struct ActiveScopes<'t> {
     scored_anchor_after_list_position: Option<usize>,
     pending_loose_lead: Option<LooseLeadKind>,
     enclosing_block_depth: usize,
+    /// Depth of explicit-list item bodies whose direct children sequence
+    /// is being lowered. A span/size scope that opens in such a body and
+    /// crosses a native list keeps a two-break remnant segment before the
+    /// list in live (cc/li/size/ul, cc/li/span/ul); the same shape at the
+    /// root or inside a frame keeps none. Entering any other element's
+    /// children clears the depth, so only the item's own sequence counts.
+    explicit_item_depth: usize,
+    /// Scope positions already active when the current explicit item
+    /// body began. The two-break remnant belongs to a span/size scope
+    /// opened inside the item; a scope that entered the item from
+    /// outside leaves no remnant before a native list in the item.
+    explicit_item_entry_scopes: Vec<usize>,
 }
 
 struct ActiveScopeRevIter<'a, 't> {
@@ -7579,6 +7591,41 @@ fn lower_list_child_in_sequence<'t>(
         state.run.push(Element::LineBreak);
         state.run.push(Element::LineBreak);
     }
+    // cc/li/size/ul, cc/li/span/ul: a span/size scope opened in an
+    // explicit item body with no inline content before the native list
+    // still leaves its two-break segment in live, where the run is empty
+    // because the opener's newline was trimmed. The segment is kept only
+    // when the item sequence so far is empty, ends in text plus a break,
+    // or ends in an explicit list; after a heading, rule, quote, frame,
+    // image, or a native list, live keeps no remnant.
+    let explicit_item_scope_remnant = matches!(
+        element,
+        Element::List {
+            wikidot_explicit_block: false,
+            ..
+        }
+    ) && active.explicit_item_depth > 0
+        && active.has_span_or_size_scope()
+        && active.active_scopes_all_span_size()
+        && active
+            .active_tail
+            .is_some_and(|tail| !active.explicit_item_entry_scopes.contains(&tail))
+        && state.run.is_empty()
+        && matches!(
+            state.output.as_slice(),
+            [] | [.., Element::Text(_), Element::LineBreak]
+                | [
+                    ..,
+                    Element::List {
+                        wikidot_explicit_block: true,
+                        ..
+                    },
+                ]
+        );
+    if explicit_item_scope_remnant {
+        state.run.push(Element::LineBreak);
+        state.run.push(Element::LineBreak);
+    }
     flush_run(
         &mut state.output,
         &mut state.run,
@@ -12018,8 +12065,24 @@ fn lower_children<'t>(
     let has_scored_span_scope = active.has_scored_span_scope();
     let mut retained_empty_children = Vec::new();
     let mut allocation_children = Vec::new();
+    let explicit_list_children = matches!(
+        element,
+        Element::List {
+            wikidot_explicit_block: true,
+            ..
+        }
+    );
     let mut visit = |children: &mut Vec<Element<'t>>| {
         lowered = true;
+        let outer_explicit_item_depth = active.explicit_item_depth;
+        let outer_explicit_item_entry_scopes =
+            std::mem::take(&mut active.explicit_item_entry_scopes);
+        if explicit_list_children {
+            active.explicit_item_depth = outer_explicit_item_depth + 1;
+            active.explicit_item_entry_scopes = active.active_positions();
+        } else {
+            active.explicit_item_depth = 0;
+        }
         active.list_crossing.post_list_crossed_close = false;
         if truncate_at_entry {
             active.sync_chain_to_istack();
@@ -12281,6 +12344,8 @@ fn lower_children<'t>(
         active.frame_entry = outer_entry;
         active.drop_empty_inline_owner_paragraph =
             outer_drop_empty_inline_owner_paragraph;
+        active.explicit_item_depth = outer_explicit_item_depth;
+        active.explicit_item_entry_scopes = outer_explicit_item_entry_scopes;
     };
     if let Element::List {
         wikidot_explicit_block: true,

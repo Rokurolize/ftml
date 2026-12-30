@@ -1942,3 +1942,50 @@ mod targeted_block_rule_residual_tests {
         ));
     }
 }
+
+#[cfg(all(test, feature = "html"))]
+mod tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::Token;
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    #[test]
+    fn wikidot_g3_3458_block_skip_consumes_comment_then_space_then_head() {
+        // G3 follow-up (#3458): the block-skip comment run steps over
+        // whitespace between a vanishing comment and the block head
+        // before the head check classifies the block.
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization =
+            crate::tokenize("[[div]]\nx\n[[/div]]\n[!-- c --] [[div]]\ny\n[[/div]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while !(parser.current().token == Token::LineBreak
+            && parser.look_ahead(0).map(|token| token.token) == Some(Token::LeftComment))
+        {
+            parser.step().unwrap();
+        }
+        let result = RULE_BLOCK_SKIP_NEWLINE.try_consume(&mut parser);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn wikidot_g3_3458_block_skip_consumes_two_comments_then_head() {
+        // G3 follow-up (#3458): the block-skip comment run iterates
+        // over two vanishing comments glued in a row before the head.
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(
+            "[[div]]\nx\n[[/div]]\n[!-- c --][!-- d --][[div]]\ny\n[[/div]]",
+        );
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while !(parser.current().token == Token::LineBreak
+            && parser.look_ahead(0).map(|token| token.token) == Some(Token::LeftComment))
+        {
+            parser.step().unwrap();
+        }
+        let result = RULE_BLOCK_SKIP_NEWLINE.try_consume(&mut parser);
+        assert!(result.is_ok());
+    }
+}

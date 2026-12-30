@@ -7506,6 +7506,21 @@ fn enable_test_logging() {
 }
 
 #[test]
+fn table_head_backtracking_memo_skips_hidden_body_contexts() {
+    use crate::layout::Layout;
+    use crate::settings::WikitextMode;
+
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let tokens = crate::tokenize("[[table]]");
+    let mut parser = Parser::new(&tokens, &page_info, &settings);
+    parser.discarding_hidden_body = true;
+    assert_eq!(parser.table_head_backtracking_outcome(0, 9, false), None);
+    parser.cache_table_head_backtracking_outcome(0, 9, false, None);
+    assert_eq!(parser.table_head_backtracking_outcome(0, 9, false), None);
+}
+
+#[test]
 fn parser_newline_flag() {
     use crate::layout::Layout;
     use crate::settings::WikitextMode;

@@ -4247,6 +4247,42 @@ mod coverage_tests {
     }
 
     #[test]
+    fn head_backtracking_cached_boundary_failure_keeps_boundary() {
+        // A recorded successful boundary is not overwritten by a later
+        // failing scan in the same context, on either failure exit.
+        for src in [
+            "[[table ]]junk[[row]][[cell]]a[[/cell]][[/row]][[/table]]",
+            "[[table ]][[row]][[cell]]a[[/cell]][[/row]][[rowx]][[row]][[cell]]b[[/cell]][[/row]]",
+        ] {
+            with_parser_mut(src, |parser| {
+                let head = parser.get_block_name(false).expect("table head");
+                let probe = parser.clone();
+                probe.cache_table_head_backtracking_outcome(
+                    0,
+                    src.len(),
+                    head.in_head,
+                    Some(usize::MAX),
+                );
+                assert!(
+                    try_recover_legacy_table_via_head_backtracking(
+                        parser,
+                        &probe,
+                        0,
+                        "table".len(),
+                        head.in_head,
+                        src.len(),
+                    )
+                    .is_none()
+                );
+                assert_eq!(
+                    probe.table_head_backtracking_outcome(0, src.len(), head.in_head),
+                    Some(Some(usize::MAX))
+                );
+            });
+        }
+    }
+
+    #[test]
     fn residual_table_helpers_cover_false_branches() {
         with_parser_mut("[[table]]", |parser| {
             let _ = legacy_table_region_end(parser, 0);

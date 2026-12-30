@@ -107,7 +107,7 @@ fn repeated_unclosed_block_heads_stay_bounded() {
     // name like `math`, argument collection stepping to InputEnd. Each
     // scan is now answered from a monotone cache or a one-pass table, so
     // counted work stays linear; the heads still render literally.
-    for unit in ["[[x ", "[[math "] {
+    for unit in ["[[x ", "[[math ", "[[aaaaaaaaaaaaaaaaaaaa", "[[aa", "[[a"] {
         let count = 2048;
         let input = unit.repeat(count);
         let (html, work) = render_counted(&input);
@@ -116,6 +116,18 @@ fn repeated_unclosed_block_heads_stay_bounded() {
             "{unit:?} x {count} used {work} work units",
         );
         assert_eq!(html.matches(unit.trim_end()).count(), count, "{unit:?}");
+    }
+    // Heads whose argument scan carries a comment, a quote, or an iftags
+    // segment take the plain head-extent scan; its InputEnd absence proof
+    // keeps repeated unclosed heads linear in counted work as well.
+    for unit in ["[[math [!--c--] ", "[[math \"q\" ", "[[math [[iftags +t]] "] {
+        let count = 2048;
+        let input = unit.repeat(count);
+        let (_html, work) = render_counted(&input);
+        assert!(
+            ftml::work_within_linear_bound(256, 4096),
+            "{unit:?} x {count} used {work} work units",
+        );
     }
 }
 

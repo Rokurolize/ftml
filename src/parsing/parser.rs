@@ -688,6 +688,8 @@ pub(super) struct ScanMemoCache<'t> {
     close_target_whitespace_stop: Option<(usize, Option<usize>)>,
     double_close_bracket_stop: Option<(usize, Option<usize>)>,
     label_close_or_break_stop: Option<(usize, Option<usize>)>,
+    extra_bracket_target_stop: [Option<(usize, Option<usize>)>; 2],
+    bracket_run: Option<(usize, usize)>,
     wikidot_footnote_label_scan: Option<(usize, Option<usize>, usize)>,
     collect_resolved_input_end: Vec<(Vec<Token>, Vec<Token>, u64, usize)>,
     closer_scan: CloserScanCache,
@@ -7316,6 +7318,49 @@ impl<'r, 't> Parser<'r, 't> {
             b"]\n",
             start,
         )
+    }
+
+    /// First extra-bracket link target stop (whitespace, plus `]` for a
+    /// triple opener) at or after `start`, monotone-cached like
+    /// `first_double_close_bracket_after`.
+    pub(crate) fn first_extra_bracket_target_stop_after(
+        &self,
+        start: usize,
+        triple: bool,
+    ) -> Option<usize> {
+        let (stop, slot): (&[u8], usize) = if triple {
+            (b" \t\n\r]", 1)
+        } else {
+            (b" \t\n\r", 0)
+        };
+        let mut cache = self.shared.store.memos.borrow_mut();
+        find_stop_byte_forward(
+            self.full_text().inner(),
+            &mut cache.extra_bracket_target_stop[slot],
+            stop,
+            start,
+        )
+    }
+
+    /// Length of the `[` run starting at `start`, monotone-cached: a
+    /// later start inside the same run answers from the recorded run end
+    /// instead of recounting the run per opener.
+    pub(crate) fn bracket_run_len(&self, start: usize) -> usize {
+        let source = self.full_text().inner();
+        let mut cache = self.shared.store.memos.borrow_mut();
+        if let Some((run_start, run_end)) = cache.bracket_run
+            && run_start <= start
+            && start < run_end
+        {
+            return run_end - start;
+        }
+        let run_end = start
+            + source[start..]
+                .bytes()
+                .take_while(|byte| *byte == b'[')
+                .count();
+        cache.bracket_run = Some((start, run_end));
+        run_end - start
     }
 
     /// Cached outcome of the extra-bracket label footnote scan: a scan from

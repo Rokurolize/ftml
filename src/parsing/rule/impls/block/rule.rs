@@ -234,18 +234,11 @@ where
     if bytes.first() != Some(&b'[') {
         return None;
     }
-    let open_count = source[start..]
-        .bytes()
-        .take_while(|byte| *byte == b'[')
-        .count();
+    let open_count = parser.bracket_run_len(start);
     let target_start = open_count - 1;
-    let mut index = target_start;
-    while index < bytes.len()
-        && !matches!(bytes[index], b' ' | b'\t' | b'\n' | b'\r')
-        && !(triple_open && bytes[index] == b']')
-    {
-        index += 1;
-    }
+    let mut index = parser
+        .first_extra_bracket_target_stop_after(start + 1 + target_start, triple_open)
+        .map_or(bytes.len(), |stop| stop - (start + 1));
     let target = &inner[target_start..index];
     if target.is_empty() {
         return None;

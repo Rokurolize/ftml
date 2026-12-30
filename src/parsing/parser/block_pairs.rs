@@ -737,8 +737,45 @@ fn table_gaps_have_stray_row_opener(
         && contains_stray_row_opener(source, gap_start..trimmed_end, nested, opaque)
 }
 
+/// First head-name terminator token at or after each index, for both
+/// terminator sets `segment_head_name` uses. Probing every unclosed
+/// no-whitespace head by scanning its name to the end of the document is
+/// quadratic; the table answers each probe in O(1).
+struct NameTerminators {
+    plain: Vec<usize>,
+    right_link: Vec<usize>,
+}
+
+impl NameTerminators {
+    fn build(tokens: &[ExtractedToken<'_>]) -> Self {
+        crate::work::record_work(tokens.len());
+        let mut plain = vec![tokens.len(); tokens.len() + 1];
+        let mut right_link = vec![tokens.len(); tokens.len() + 1];
+        let mut next_plain = tokens.len();
+        let mut next_right_link = tokens.len();
+        for (index, token) in tokens.iter().enumerate().rev() {
+            match token.token {
+                Token::Whitespace
+                | Token::LineBreak
+                | Token::ParagraphBreak
+                | Token::RightBlock
+                | Token::InputEnd => {
+                    next_plain = index;
+                    next_right_link = index;
+                }
+                Token::RightLink => next_right_link = index,
+                _ => {}
+            }
+            plain[index] = next_plain;
+            right_link[index] = next_right_link;
+        }
+        Self { plain, right_link }
+    }
+}
+
 fn segment_head_name(
     tokens: &[ExtractedToken<'_>],
+    terminators: &NameTerminators,
     start: usize,
     break_at_right_link: bool,
 ) -> Option<(Range<usize>, usize)> {
@@ -747,28 +784,23 @@ fn segment_head_name(
         index += 1;
     }
     let name_start = tokens.get(index)?.span.start;
-    let mut name_end = name_start;
-    loop {
-        let token = tokens.get(index)?;
-        match token.token {
-            Token::Whitespace
-            | Token::LineBreak
-            | Token::ParagraphBreak
-            | Token::RightBlock
-            | Token::InputEnd => break,
-            Token::RightLink if break_at_right_link => break,
-            _ => {
-                name_end = token.span.end;
-                index += 1;
-            }
-        }
+    let table = if break_at_right_link {
+        &terminators.right_link
+    } else {
+        &terminators.plain
+    };
+    let terminator = table[index];
+    if terminator >= tokens.len() || terminator == index {
+        return None;
     }
+    let name_end = tokens[terminator - 1].span.end;
     if name_end == name_start {
         return None;
     }
-    Some((name_start..name_end, index))
+    Some((name_start..name_end, terminator))
 }
 
+#[derive(Clone)]
 struct SegmentHit {
     include_body: bool,
     head_end: usize,
@@ -876,6 +908,9 @@ struct ScanMemos {
     tab_body_scan_depth: std::cell::Cell<u32>,
     scan_reach: std::cell::Cell<usize>,
     head_extent_index: std::cell::RefCell<Option<std::rc::Rc<HeadExtentIndex>>>,
+    segment_memo:
+        std::cell::RefCell<std::collections::HashMap<usize, Option<SegmentHit>>>,
+    head_extent_no_close_from: std::cell::Cell<Option<usize>>,
 }
 
 struct ScanWalkState {
@@ -923,6 +958,7 @@ struct ScanIndex<'a, 't> {
     tab_closers: Vec<usize>,
     footnote_zones: Vec<(usize, usize)>,
     bib_ranges: Vec<(usize, usize)>,
+    name_terminators: NameTerminators,
     comment_literal_regions: &'a LiteralRegionIndex,
 }
 
@@ -1017,6 +1053,7 @@ impl<'a, 't> Scanner<'a, 't> {
             line += 1;
         }
 
+        let name_terminators = NameTerminators::build(tokens);
         let mut head_dropped = vec![false; tokens.len()];
         for line_idx in 0..line_first.len() {
             let start = line_first[line_idx];
@@ -1071,17 +1108,17 @@ impl<'a, 't> Scanner<'a, 't> {
                     // flat); every other head on the fragment keeps the
                     // legacy drop. Downstream head_valid still enforces
                     // div-EOL-only.
-                    let keep = matches!(
-                        tokens[t].token,
-                        Token::LeftBlock | Token::LeftBlockStar
-                    ) && segment_head_name(tokens, t, false).is_some_and(
-                        |(name, _)| {
-                            let name = &source[name];
-                            let base = name.strip_suffix('_').unwrap_or(name);
-                            base.eq_ignore_ascii_case("div")
-                                || base.eq_ignore_ascii_case("collapsible")
-                        },
-                    );
+                    let keep =
+                        matches!(
+                            tokens[t].token,
+                            Token::LeftBlock | Token::LeftBlockStar
+                        ) && segment_head_name(tokens, &name_terminators, t, false)
+                            .is_some_and(|(name, _)| {
+                                let name = &source[name];
+                                let base = name.strip_suffix('_').unwrap_or(name);
+                                base.eq_ignore_ascii_case("div")
+                                    || base.eq_ignore_ascii_case("collapsible")
+                            });
                     if !keep {
                         head_dropped[t] = true;
                     }
@@ -1096,7 +1133,8 @@ impl<'a, 't> Scanner<'a, 't> {
         let mut tab_closers = Vec::new();
         for index in 0..tokens.len() {
             if tokens[index].token == Token::LeftBlockEnd
-                && let Some((name, _)) = segment_head_name(tokens, index, true)
+                && let Some((name, _)) =
+                    segment_head_name(tokens, &name_terminators, index, true)
             {
                 if source[name.clone()].eq_ignore_ascii_case("module") {
                     module_closers.push(index);
@@ -1130,6 +1168,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 tab_closers,
                 footnote_zones: Vec::new(),
                 bib_ranges: Vec::new(),
+                name_terminators,
                 comment_literal_regions,
             },
             memos: ScanMemos::default(),
@@ -1283,8 +1322,12 @@ impl<'a, 't> Scanner<'a, 't> {
         let mut index = 0usize;
         while index < self.tokens.len() {
             if self.tokens[index].token == Token::LeftBlock
-                && let Some((name, name_end)) =
-                    segment_head_name(self.tokens, index, false)
+                && let Some((name, name_end)) = segment_head_name(
+                    self.tokens,
+                    &self.index.name_terminators,
+                    index,
+                    false,
+                )
                 && name.start == self.tokens[index].span.end
                 && &self.source[name] == "footnote"
                 && self
@@ -1325,9 +1368,12 @@ impl<'a, 't> Scanner<'a, 't> {
                     continue;
                 }
                 Token::LeftBlock => {
-                    if let Some((name, name_end)) =
-                        segment_head_name(self.tokens, index, false)
-                        && name.start == token.span.end
+                    if let Some((name, name_end)) = segment_head_name(
+                        self.tokens,
+                        &self.index.name_terminators,
+                        index,
+                        false,
+                    ) && name.start == token.span.end
                         && &self.source[name] == "footnote"
                         && self
                             .tokens
@@ -1339,9 +1385,12 @@ impl<'a, 't> Scanner<'a, 't> {
                     }
                 }
                 Token::LeftBlockEnd => {
-                    if let Some((name, name_end)) =
-                        segment_head_name(self.tokens, index, true)
-                        && name.start == token.span.end
+                    if let Some((name, name_end)) = segment_head_name(
+                        self.tokens,
+                        &self.index.name_terminators,
+                        index,
+                        true,
+                    ) && name.start == token.span.end
                         && &self.source[name] == "footnote"
                         && self.tokens.get(name_end).is_some_and(|end| {
                             matches!(end.token, Token::RightBlock | Token::RightLink)
@@ -1381,9 +1430,12 @@ impl<'a, 't> Scanner<'a, 't> {
                     }
                 }
                 Token::LeftBlockEnd => {
-                    if let Some((name, name_end)) =
-                        segment_head_name(self.tokens, index, true)
-                        && name.start == token.span.end
+                    if let Some((name, name_end)) = segment_head_name(
+                        self.tokens,
+                        &self.index.name_terminators,
+                        index,
+                        true,
+                    ) && name.start == token.span.end
                         && &self.source[name] == "footnote"
                         && self.tokens.get(name_end).is_some_and(|end| {
                             matches!(end.token, Token::RightBlock | Token::RightLink)
@@ -1589,11 +1641,24 @@ impl<'a, 't> Scanner<'a, 't> {
     }
 
     fn segment_at(&self, start: usize) -> Option<SegmentHit> {
+        if let Some(cached) = self.memos.segment_memo.borrow().get(&start) {
+            return cached.clone();
+        }
+        let result = self.segment_at_uncached(start);
+        self.memos
+            .segment_memo
+            .borrow_mut()
+            .insert(start, result.clone());
+        result
+    }
+
+    fn segment_at_uncached(&self, start: usize) -> Option<SegmentHit> {
         let tokens = self.tokens;
         if tokens[start].token != Token::LeftBlock {
             return None;
         }
-        let (name, after_name) = segment_head_name(tokens, start, false)?;
+        let (name, after_name) =
+            segment_head_name(tokens, &self.index.name_terminators, start, false)?;
         if !self.source[name].eq_ignore_ascii_case("iftags") {
             return None;
         }
@@ -1632,15 +1697,23 @@ impl<'a, 't> Scanner<'a, 't> {
             match token.token {
                 Token::InputEnd => return None,
                 Token::LeftBlock => {
-                    if let Some((inner, _)) = segment_head_name(tokens, index, true)
-                        && self.source[inner].eq_ignore_ascii_case("iftags")
+                    if let Some((inner, _)) = segment_head_name(
+                        tokens,
+                        &self.index.name_terminators,
+                        index,
+                        true,
+                    ) && self.source[inner].eq_ignore_ascii_case("iftags")
                     {
                         depth += 1;
                     }
                 }
                 Token::LeftBlockEnd => {
-                    if let Some((inner, _)) = segment_head_name(tokens, index, true)
-                        && self.source[inner].eq_ignore_ascii_case("iftags")
+                    if let Some((inner, _)) = segment_head_name(
+                        tokens,
+                        &self.index.name_terminators,
+                        index,
+                        true,
+                    ) && self.source[inner].eq_ignore_ascii_case("iftags")
                     {
                         depth -= 1;
                         if depth == 0 {
@@ -1791,6 +1864,15 @@ impl<'a, 't> Scanner<'a, 't> {
             if j - start > 8192 {
                 return None;
             }
+            // No block name is anywhere near this long, and a name that
+            // already spans another opener can never classify; stop
+            // instead of collecting an unclosed no-whitespace tail as a
+            // name once per opener. A long single-head name (a URL in
+            // [[https://... label]]) must still read as a head so the
+            // scan skips it whole.
+            if text.len() > 64 && text.contains("[[") {
+                return None;
+            }
         };
         let trimmed = trim_wikidot_ascii(&text);
         if trimmed.is_empty() {
@@ -1834,6 +1916,18 @@ impl<'a, 't> Scanner<'a, 't> {
             Token::InputEnd => return None,
             _ => {}
         }
+        // A plain step-over scan that reached InputEnd without a close
+        // proves every later head extent also has no close: probing each
+        // unclosed comment/quote/iftags-bearing head would otherwise
+        // rescan the tail per opener.
+        if self
+            .memos
+            .head_extent_no_close_from
+            .get()
+            .is_some_and(|from| from <= name_end)
+        {
+            return None;
+        }
         // Fast path for long argument scans with no comment, quote, or
         // iftags segment before the first close token: the plain scan
         // below would step over every token to that close (or to the
@@ -1850,8 +1944,16 @@ impl<'a, 't> Scanner<'a, 't> {
             if index.special_prefix[close] == index.special_prefix[start] {
                 if close >= self.tokens.len()
                     || self.tokens[close].token == Token::InputEnd
-                    || close - name_end > 16384
                 {
+                    self.memos.head_extent_no_close_from.set(Some(
+                        self.memos
+                            .head_extent_no_close_from
+                            .get()
+                            .map_or(name_end, |from| from.min(name_end)),
+                    ));
+                    return None;
+                }
+                if close - name_end > 16384 {
                     return None;
                 }
                 let has_args = index.arg_prefix[close + 1] > index.arg_prefix[start];
@@ -1861,6 +1963,7 @@ impl<'a, 't> Scanner<'a, 't> {
         let mut has_args = false;
         let mut in_double = false;
         let mut previous = Token::Whitespace;
+        let mut plain_walk = true;
         let mut j = name_end + 1;
         loop {
             let token = self.tokens.get(j)?;
@@ -1871,11 +1974,22 @@ impl<'a, 't> Scanner<'a, 't> {
                 has_args = true;
             }
             match token.token {
-                Token::InputEnd => return None,
+                Token::InputEnd => {
+                    if plain_walk {
+                        self.memos.head_extent_no_close_from.set(Some(
+                            self.memos
+                                .head_extent_no_close_from
+                                .get()
+                                .map_or(name_end, |from| from.min(name_end)),
+                        ));
+                    }
+                    return None;
+                }
                 Token::RightBlock | Token::RightLink if !in_double => {
                     return Some((j + 1, has_args));
                 }
                 Token::RightBlock | Token::RightLink => {
+                    plain_walk = false;
                     let mut k = j + 1;
                     let closes_on_line = loop {
                         match self.tokens.get(k) {
@@ -1920,12 +2034,14 @@ impl<'a, 't> Scanner<'a, 't> {
                     j += 1;
                 }
                 Token::LeftComment if !in_double => {
+                    plain_walk = false;
                     previous = Token::LeftComment;
                     j = self.skip_comment(j)?;
                 }
                 Token::LeftBlock if !in_double => {
                     previous = Token::LeftBlock;
                     if let Some(segment) = self.segment_at(j) {
+                        plain_walk = false;
                         let straddle = self.tokens.get(segment.end.wrapping_sub(1));
                         let completes =
                             straddle.is_some_and(|token| {
@@ -1945,6 +2061,14 @@ impl<'a, 't> Scanner<'a, 't> {
                     }
                 }
                 _ => {
+                    // A close token passed inside quotes could close a
+                    // later head whose scan starts outside the quote, so
+                    // it breaks the absence proof.
+                    if in_double
+                        && matches!(token.token, Token::RightBlock | Token::RightLink)
+                    {
+                        plain_walk = false;
+                    }
                     previous = token.token;
                     j += 1;
                 }
@@ -8154,6 +8278,19 @@ mod tests {
                     .skip_tabview_content(1, scanner.tokens.len())
                     .is_some()
             );
+        });
+    }
+
+    #[test]
+    fn head_extent_fast_path_without_close_returns_none() {
+        let info = PageInfo::dummy();
+        // More than 512 tokens after the head name and no close token at
+        // all: the fast path answers None from its next-close index, and
+        // the absence proof answers later heads the same way.
+        let source = "[[math ".repeat(300);
+        with_scanner(&source, &info, |scanner| {
+            assert_eq!(scanner.head_extent(2, Token::Whitespace), None);
+            assert_eq!(scanner.head_extent(6, Token::Whitespace), None);
         });
     }
 

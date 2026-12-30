@@ -210,6 +210,7 @@ where
     let mut prev_nested_block_before_scored_anchor = false;
     let mut absorb_stray_break_neutralized = false;
     let mut line_prefix_whitespace_only = true;
+    let mut follows_line_rule = false;
     let mut saw_post_head_hoisted_row = false;
     while !finished {
         // REFCORR359: a deflist line that ends an explicit list item and
@@ -912,7 +913,14 @@ where
                             0,
                             spaced_prefix,
                         );
-                        if occ.is_some_and(|end| !wikidot_footnote_opener_at(window, end))
+                        let ends_body = follows_line_rule
+                            && occ
+                                .and_then(|end| window.get(end))
+                                .is_some_and(|token| token.token == Token::LeftBlockEnd);
+                        if !ends_body
+                            && occ.is_some_and(|end| {
+                                !wikidot_footnote_opener_at(window, end)
+                            })
                             && (spaced_prefix || stack.current_empty())
                         {
                             stack.mark_wikidot_invisible_line_occupancy();
@@ -1784,13 +1792,16 @@ where
         match iteration_token {
             Token::InputStart | Token::LineBreak | Token::ParagraphBreak => {
                 line_prefix_whitespace_only = true;
+                follows_line_rule = false;
             }
             Token::Whitespace
             | Token::LeftComment
             | Token::DiscardedControl
             | Token::InputEnd => {}
             _ => {
-                line_prefix_whitespace_only = false;
+                follows_line_rule = parser.settings().layout.legacy()
+                    && wikidot_line_rule_left_new_line(parser, iteration_token);
+                line_prefix_whitespace_only = follows_line_rule;
             }
         }
     }
@@ -2431,6 +2442,15 @@ fn wikidot_comment_chain_occupied_with_prefix(
         ) {
             return saw_whitespace.then_some(index);
         }
+    }
+}
+
+fn wikidot_line_rule_left_new_line(parser: &Parser<'_, '_>, first: Token) -> bool {
+    let before = &parser.full_text().inner()[..parser.current().span.start];
+    match first {
+        Token::BulletItem | Token::NumberedItem => before.ends_with("\n\n"),
+        Token::Heading | Token::Equals | Token::Quote => before.ends_with('\n'),
+        _ => false,
     }
 }
 

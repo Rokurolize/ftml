@@ -2008,6 +2008,29 @@ fn wikidot_scored_div_pipe_suffix_keeps_the_source_join() {
 }
 
 #[test]
+fn wikidot_div_extended_head_with_unterminated_attribute_keeps_its_body() {
+    let module_error = "<div class=\"error-block\">[[module <em>S</em>]] No such module, please <a href=\"https://www.wikidot.com/doc:modules\" target=\"_blank\">check available modules</a> and fix this page.</div>";
+    assert_eq!(
+        render_wikidot(
+            "[[div style=\"]]\n\n[!----][[#if } | |]]\n[[module S]]\n\"\n[[/module]]v]]\n[[/div]]\n",
+        ),
+        format!("<div><p>|</p>{module_error}<p>v]]</p></div>"),
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[div class=\"x\" style=\"]]\n\n[!----][[#if } | |]]\n[[module S]]\n\"\n[[/module]]v]]\n[[/div]]\n",
+        ),
+        format!("<div class=\"x\"><p>|</p>{module_error}<p>v]]</p></div>"),
+    );
+    assert_eq!(
+        render_wikidot(
+            "[[div style=\"]]\n\n[!----][[#if } | |]]\n[[module S]]\nx\n[[/module]]v]]\n[[/div]]\n",
+        ),
+        format!("<div><p>|</p>{module_error}<p>v]]</p></div>"),
+    );
+}
+
+#[test]
 fn wikidot_div_extended_head_ignores_quotes_inside_module_body() {
     assert_eq!(
         render_wikidot(

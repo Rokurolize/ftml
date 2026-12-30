@@ -217,14 +217,16 @@ fn mask_earlier_rules(text: &str) -> (Vec<u8>, Vec<usize>) {
 }
 
 /// The `name="value"` pairs of a head, split the way Wikidot splits them.
-fn attributes(text: &str) -> Vec<(&str, &str)> {
+/// The third element of each pair is whether a closing quote followed the
+/// value at all; without one the value is unterminated.
+fn attributes(text: &str) -> Vec<(&str, &str, bool)> {
     const TRIMMED: [char; 6] = [' ', '\t', '\n', '\r', '\0', '\u{b}'];
     let mut sections = text.trim_matches(TRIMMED).split("=\"");
     let mut key = sections.next().unwrap_or_default().trim_matches(TRIMMED);
     let mut pairs = Vec::new();
     for section in sections {
         let end = section.rfind('"');
-        pairs.push((key, &section[..end.unwrap_or(0)]));
+        pairs.push((key, &section[..end.unwrap_or(0)], end.is_some()));
         let skipped = end.map_or_else(
             || section.chars().next().map_or(0, char::len_utf8),
             |end| end + 1,
@@ -234,11 +236,23 @@ fn attributes(text: &str) -> Vec<(&str, &str)> {
     pairs
 }
 
+/// Whether a split head key reads as an attribute name rather than as the
+/// debris of a swallowed nested head or body line.
+fn attribute_like(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':' | b'.')
+        })
+}
+
 fn kept_attributes(text: &str) -> Option<String> {
     let mut kept = String::new();
     let given = attributes(text);
-    for (index, (name, value)) in given.iter().enumerate() {
-        let repeated = given[index + 1..].iter().any(|(later, _)| later == name);
+    for (index, (name, value, terminated)) in given.iter().enumerate() {
+        if !terminated && attribute_like(name) {
+            return None;
+        }
+        let repeated = given[index + 1..].iter().any(|(later, ..)| later == name);
         let allowed = KEPT_ATTRIBUTES.contains(name) || name.starts_with("data-");
         if repeated || !allowed || matches!(*value, "" | "0") {
             continue;

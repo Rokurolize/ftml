@@ -208,6 +208,14 @@ impl<'t> Bibliography<'t> {
         label == RESIDUAL_LABEL
     }
 
+    pub(crate) fn split_tail_next(&self) -> usize {
+        self.split_tail_next
+    }
+
+    pub(crate) fn set_split_tail_next(&mut self, value: usize) {
+        self.split_tail_next = value;
+    }
+
     pub(crate) fn allocate_split_tail_citation(&mut self) -> usize {
         if self.split_tail_next == 0 {
             let real = self
@@ -399,6 +407,16 @@ impl<'t> BibliographyList<'t> {
 
     pub(crate) fn last_mut(&mut self) -> Option<&mut Bibliography<'t>> {
         self.0.last_mut()
+    }
+
+    pub(crate) fn last_split_tail_next(&self) -> Option<usize> {
+        self.0.last().map(Bibliography::split_tail_next)
+    }
+
+    pub(crate) fn set_last_split_tail_next(&mut self, value: usize) {
+        if let Some(bibliography) = self.0.last_mut() {
+            bibliography.set_split_tail_next(value);
+        }
     }
 
     pub fn get_bibliography(&self, index: usize) -> &Bibliography<'t> {

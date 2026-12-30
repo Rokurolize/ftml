@@ -103,10 +103,10 @@ where
         return None;
     }
     let snapshot = parser.clone();
-    let registries = parser.snapshot_shared_registries();
+    let mutable_state = parser.get_mutable_state();
     let result = try_fuse_own_line_attempt(parser);
-    if result.is_none() || parser.shared_registries_differ(&registries) {
-        parser.restore_shared_registries(registries);
+    if result.is_none() || parser.get_mutable_state() != mutable_state {
+        parser.reset_mutable_state(mutable_state);
         *parser = snapshot;
         return None;
     }
@@ -218,7 +218,7 @@ fn line_break_candidate_may_start_own_line(parser: &Parser<'_, '_>) -> bool {
 }
 
 pub(crate) fn line_break_skipped_for_own_line_block<'r, 't>(
-    parser: &Parser<'r, 't>,
+    parser: &mut Parser<'r, 't>,
 ) -> bool
 where
     'r: 't,
@@ -230,7 +230,7 @@ where
     let spaced_empty_quote_row = parser
         .quote_body_empty_line_spaces()
         .is_some_and(|spaces| spaces > 1);
-    let snapshot = parser.snapshot_shared_registries();
+    let mutable_state = parser.get_mutable_state();
     let result = parser.evaluate_fn(|parser| {
         parser.step()?;
         let padded = parser.current().token == Token::Whitespace;
@@ -345,7 +345,7 @@ where
         let rules = own_line_rules(parser.current().token);
         Ok(rules.iter().any(|rule| rule.try_consume(parser).is_ok()))
     });
-    parser.restore_shared_registries(snapshot);
+    parser.reset_mutable_state(mutable_state);
     result
 }
 
@@ -532,7 +532,7 @@ mod tests {
         let mut parser = Parser::new(&truncated, &page_info, &settings);
         parser.step_n(2).unwrap();
         assert_eq!(parser.current().token, Token::LineBreak);
-        assert!(!line_break_skipped_for_own_line_block(&parser));
+        assert!(!line_break_skipped_for_own_line_block(&mut parser));
     }
 
     #[test]
@@ -554,7 +554,7 @@ mod tests {
         {
             parser.step().unwrap();
         }
-        assert!(!line_break_skipped_for_own_line_block(&parser));
+        assert!(!line_break_skipped_for_own_line_block(&mut parser));
     }
 
     #[test]
@@ -571,7 +571,7 @@ mod tests {
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.step_n(2).unwrap();
         assert_eq!(parser.current().token, Token::LineBreak);
-        assert!(line_break_skipped_for_own_line_block(&parser));
+        assert!(line_break_skipped_for_own_line_block(&mut parser));
     }
 
     #[test]

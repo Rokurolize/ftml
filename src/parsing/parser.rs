@@ -5853,6 +5853,7 @@ impl<'r, 't> Parser<'r, 't> {
             || after.code_block_index != before.code_block_index
             || after.table_of_contents_index != before.table_of_contents_index
             || after.bibliography_index != before.bibliography_index
+            || after.bibliography_split_tail_next != before.bibliography_split_tail_next
         {
             return;
         }
@@ -6811,6 +6812,11 @@ impl<'r, 't> Parser<'r, 't> {
             code_block_index: self.shared.code_blocks.borrow().len(),
             table_of_contents_index: self.shared.table_of_contents.borrow().entries.len(),
             bibliography_index: self.shared.bibliographies.borrow().next_index(),
+            bibliography_split_tail_next: self
+                .shared
+                .bibliographies
+                .borrow()
+                .last_split_tail_next(),
             has_footnote_block: self.boundary.has_footnote_block,
         }
     }
@@ -6823,6 +6829,7 @@ impl<'r, 't> Parser<'r, 't> {
             code_block_index,
             table_of_contents_index,
             bibliography_index,
+            bibliography_split_tail_next,
             has_footnote_block,
         }: ParserMutableState,
     ) {
@@ -6844,6 +6851,9 @@ impl<'r, 't> Parser<'r, 't> {
         table_of_contents.raw.truncate(table_of_contents_index);
         let mut bibliographies = self.shared.bibliographies.borrow_mut();
         bibliographies.truncate(bibliography_index);
+        if let Some(split_tail_next) = bibliography_split_tail_next {
+            bibliographies.set_last_split_tail_next(split_tail_next);
+        }
         self.boundary.has_footnote_block = has_footnote_block;
     }
 
@@ -6868,20 +6878,6 @@ impl<'r, 't> Parser<'r, 't> {
         table_of_contents.entries = snapshot.table_of_contents;
         table_of_contents.raw = snapshot.toc_label_elements;
         *self.shared.bibliographies.borrow_mut() = snapshot.bibliographies;
-    }
-
-    pub(crate) fn shared_registries_differ(
-        &self,
-        snapshot: &SharedRegistries<'t>,
-    ) -> bool {
-        *self.shared.footnotes.borrow() != snapshot.footnotes
-            || *self.shared.footnote_row_tails.borrow() != snapshot.footnote_row_tails
-            || *self.shared.html_blocks.borrow() != snapshot.html_blocks
-            || *self.shared.code_blocks.borrow() != snapshot.code_blocks
-            || self.shared.table_of_contents.borrow().entries
-                != snapshot.table_of_contents
-            || self.shared.table_of_contents.borrow().raw != snapshot.toc_label_elements
-            || *self.shared.bibliographies.borrow() != snapshot.bibliographies
     }
 
     pub fn check_page_syntax(&self) -> Result<(), ParseError> {
@@ -7803,13 +7799,14 @@ impl SharedRegistries<'_> {
     }
 }
 
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct ParserMutableState {
     footnote_index: usize,
     html_block_index: usize,
     code_block_index: usize,
     table_of_contents_index: usize,
     bibliography_index: usize,
+    bibliography_split_tail_next: Option<usize>,
     has_footnote_block: bool,
 }
 
@@ -8158,6 +8155,13 @@ fn parser_mutable_state_helpers_reset_and_remove_collections() {
     let mut bibliography = Bibliography::new();
     bibliography.add(cow!("alpha"), vec![text!("reference")]);
     assert_eq!(parser.push_bibliography(bibliography), 0);
+
+    let split_state = parser.get_mutable_state();
+    assert_eq!(parser.allocate_bibliography_split_citation(), 2);
+    assert_eq!(parser.allocate_bibliography_split_citation(), 3);
+    assert_ne!(parser.get_mutable_state(), split_state);
+    parser.reset_mutable_state(split_state);
+    assert_eq!(parser.allocate_bibliography_split_citation(), 2);
 
     let bibliographies = parser.remove_bibliographies();
     assert_eq!(bibliographies.next_index(), 1);

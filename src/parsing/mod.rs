@@ -3113,6 +3113,11 @@ where
                         &mut elements,
                         footnotes.is_empty(),
                     );
+                    if footnotes.is_empty() {
+                        footnote::drop_wikidot_empty_footnote_block_list_items(
+                            &mut elements,
+                        );
+                    }
                 }
                 inline_format::normalize_wikidot_inline_formats(&mut elements);
                 strip_typography_boundaries(&mut elements);
@@ -3143,6 +3148,7 @@ where
                     &mut elements,
                     tokenization.full_text().inner(),
                 );
+                explicit_list_repair::absorb_wikidot_list_item_breaks(&mut elements);
                 dissolve_wikidot_deflist_trailing_paragraph(
                     &mut elements,
                     tokenization.full_text().inner(),

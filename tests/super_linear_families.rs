@@ -1208,3 +1208,45 @@ fn dead_tail_head_ending_in_one_control_byte_fails_the_opener() {
     let (html, _) = render_counted("[[ul\n[[ul\n\u{1}");
     assert_eq!(html, "<p>[[ul<br />\n[[ul<br /></p>");
 }
+
+#[test]
+fn list_heads_inside_li_body_stay_bounded() {
+    // List heads inside an open `[[li]]` body used to rescan the body
+    // lines for the li gate's own-line close and deep-marker checks
+    // once per head: quadratic in the head count. Both the `[[/li]]`
+    // and the `[[/ul]]` must be present for the scans to engage;
+    // either closer alone was always flat. The heads still render
+    // exactly as before.
+    let count = 2048usize;
+    let mut input = String::from("[[ul]]\n[[li]]\n");
+    input.push_str(&"[[ul]]\n".repeat(count));
+    input.push_str("[[/li]]\n[[/ul]]\n");
+    let (html, work) = render_counted(&input);
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "[[ul]] x {count} inside an li body used {work} work units",
+    );
+    // The last head forms the nested list; every earlier head renders
+    // literally inside it.
+    assert_eq!(html.matches("[[ul]]").count(), count - 1);
+    assert_eq!(html.matches("<ul>").count(), 2);
+}
+
+#[test]
+fn nested_lists_inside_li_body_stay_bounded() {
+    // Well-formed nested lists inside an open `[[li]]` body hit the
+    // same per-head li gate rescans as bare heads, at roughly triple
+    // the rate. The nested lists still form, exactly as before.
+    let count = 2048usize;
+    let unit = "[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n";
+    let mut input = String::from("[[ul]]\n[[li]]\n");
+    input.push_str(&unit.repeat(count));
+    input.push_str("[[/li]]\n[[/ul]]\n");
+    let (html, work) = render_counted(&input);
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "nested lists x {count} inside an li body used {work} work units",
+    );
+    assert_eq!(html.matches("<li>x</li>").count(), count);
+    assert_eq!(html.matches("<ul>").count(), count + 1);
+}

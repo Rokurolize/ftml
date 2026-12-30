@@ -658,6 +658,9 @@ pub(super) struct ScanMemoCache<'t> {
     closer_scan: CloserScanCache,
     wikidot_size_scan: Option<WikidotSizeScan>,
     wikidot_div_spends_close_table: Option<DivSpendsCloseTable>,
+    wikidot_own_line_li_close_table: Option<Vec<(usize, usize)>>,
+    wikidot_deep_marker_line_table: Option<Vec<usize>>,
+    wikidot_li_gate_body_ends: FastMemoMap<usize, Option<usize>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2802,6 +2805,85 @@ impl<'r, 't> Parser<'r, 't> {
             .binary_search_by_key(&position, |close| close.pos)
             .ok()
             .map(|index| cache.wikidot_li_closes[index])
+    }
+
+    /// The first own-line `[[/li]]` closer at or after `from_byte`,
+    /// answered from a per-parse line table built on first use. List
+    /// gates ask this once per list head inside an li body, always with
+    /// the same enclosing li head, so the per-call line scan it replaces
+    /// made li bodies with many list heads quadratic.
+    pub(crate) fn wikidot_own_line_li_close_after(
+        &self,
+        from_byte: usize,
+    ) -> Option<usize> {
+        let mut memos = self.shared.store.memos.borrow_mut();
+        if memos.wikidot_own_line_li_close_table.is_none() {
+            memos.wikidot_own_line_li_close_table = Some(
+                crate::parsing::rule::impls::line_owner::own_line_li_close_table(
+                    self.full_text.inner(),
+                ),
+            );
+        }
+        let table = memos.wikidot_own_line_li_close_table.as_ref().unwrap();
+        crate::parsing::rule::impls::line_owner::own_line_li_close_after_in_table(
+            table,
+            self.full_text.inner(),
+            from_byte,
+        )
+    }
+
+    /// The li body end the list gates use for the enclosing li head:
+    /// its own-line closer when it has one, else the paired close from
+    /// the li stream. Memoized per head; the value is fixed for the
+    /// whole parse.
+    pub(crate) fn wikidot_li_gate_body_end(&self, head: usize) -> Option<usize> {
+        if let Some(result) = self
+            .shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_li_gate_body_ends
+            .get(&head)
+        {
+            return *result;
+        }
+        let result = self
+            .wikidot_own_line_li_close_after(head)
+            .or_else(|| self.wikidot_li_body_end_by_head(head));
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_li_gate_body_ends
+            .insert(head, result);
+        result
+    }
+
+    /// Whether a deep marker line appears in
+    /// `full_text()[from_byte..to_byte]`, answered from a per-parse
+    /// deep-marker line table built on first use (plus a direct check
+    /// of the segment `to_byte` cuts short). Same contract as
+    /// `line_owner::body_has_deep_marker`.
+    pub(crate) fn wikidot_body_has_deep_marker(
+        &self,
+        from_byte: usize,
+        to_byte: usize,
+    ) -> bool {
+        let mut memos = self.shared.store.memos.borrow_mut();
+        if memos.wikidot_deep_marker_line_table.is_none() {
+            memos.wikidot_deep_marker_line_table = Some(
+                crate::parsing::rule::impls::line_owner::deep_marker_line_table(
+                    self.full_text.inner(),
+                ),
+            );
+        }
+        let table = memos.wikidot_deep_marker_line_table.as_ref().unwrap();
+        crate::parsing::rule::impls::line_owner::body_has_deep_marker_in_table(
+            table,
+            self.full_text.inner(),
+            from_byte,
+            to_byte,
+        )
     }
 
     pub(crate) fn wikidot_li_body_end_by_head(&self, li_head: usize) -> Option<usize> {

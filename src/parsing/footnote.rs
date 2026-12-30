@@ -2947,7 +2947,8 @@ mod targeted_footnote_core_tests {
 /// `li/fnb` gap family (a lone block item under `[[ul]]` renders as a bare
 /// `<br />` after the list dissolves); the same block in a second item
 /// removes only that item; an item holding text plus the block keeps the
-/// text. Authored empty items carry no block and are never touched.
+/// text. Authored empty items carry no block and are never touched, and
+/// marker (star) lists are never dissolved: their items stay.
 pub(crate) fn drop_wikidot_empty_footnote_block_list_items<'t>(
     elements: &mut Vec<Element<'t>>,
 ) {
@@ -2965,8 +2966,12 @@ fn strip_empty_footnote_block_lists<'t>(elements: &mut Vec<Element<'t>>) -> bool
             Element::Container(container) => {
                 strip_empty_footnote_block_lists(container.elements_mut());
             }
-            Element::List { items, .. } => {
-                if drop_footnote_block_list(items) {
+            Element::List {
+                items,
+                wikidot_explicit_block,
+                ..
+            } => {
+                if strip_footnote_block_list_items(items, *wikidot_explicit_block) {
                     remove.push(index);
                 }
             }
@@ -2983,6 +2988,40 @@ fn strip_empty_footnote_block_lists<'t>(elements: &mut Vec<Element<'t>>) -> bool
         });
     }
     removed
+}
+
+/// Applies the dissolution to one list when it is an explicit
+/// `[[ul]]`/`[[ol]]` block, returning true when the list emptied and the
+/// caller should remove it. Marker lists keep their items: a star item
+/// holding only a spacer and the block stays as a break item in live,
+/// unlike an explicit `[[li]]`; nested explicit lists inside marker
+/// items are still visited.
+fn strip_footnote_block_list_items<'t>(
+    items: &mut Vec<ListItem<'t>>,
+    wikidot_explicit_block: bool,
+) -> bool {
+    if wikidot_explicit_block {
+        return drop_footnote_block_list(items);
+    }
+    for item in items.iter_mut() {
+        crate::work::record_work(1);
+        match item {
+            ListItem::Elements { elements, .. } => {
+                strip_empty_footnote_block_lists(elements);
+            }
+            ListItem::SubList { element } => {
+                if let Element::List {
+                    items: sub_items,
+                    wikidot_explicit_block: sub_explicit,
+                    ..
+                } = element.as_mut()
+                {
+                    strip_footnote_block_list_items(sub_items, *sub_explicit);
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Applies the empty-`[[footnoteblock]]` dissolution to one list's items.
@@ -3006,9 +3045,11 @@ fn drop_footnote_block_list<'t>(items: &mut Vec<ListItem<'t>>) -> bool {
             }
             ListItem::SubList { element } => {
                 if let Element::List {
-                    items: sub_items, ..
+                    items: sub_items,
+                    wikidot_explicit_block: sub_explicit,
+                    ..
                 } = element.as_mut()
-                    && drop_footnote_block_list(sub_items)
+                    && strip_footnote_block_list_items(sub_items, *sub_explicit)
                 {
                     dropped_any = true;
                     continue;

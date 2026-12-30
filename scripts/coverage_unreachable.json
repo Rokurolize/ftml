@@ -1927,16 +1927,16 @@
   ],
   "src/parsing/rule/impls/block/blocks/list/crossed_tail.rs": [
     [
-      202,
+      199,
       "wikidot_remaining_list_closers_ahead",
-      "358f3de01f9105d9",
+      "becae2c8c8ec09c9",
       "get_end_block() consumes at least [[/name]], advancing span.start."
     ],
     [
       208,
       "wikidot_remaining_list_closers_ahead",
       "5b3b1f76428fdd45",
-      "Line 191 breaks on Token::InputEnd, so scan.step() cannot fail."
+      "Line 184 breaks on Token::InputEnd, so scan.step() cannot fail."
     ],
     [
       269,

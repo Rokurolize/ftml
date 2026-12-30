@@ -3521,6 +3521,63 @@ struct CellParseConfig<'t> {
     nested_stray_outer_closer: Option<CellTrailingClosers>,
 }
 
+/// An indented cell closer line leaves a break at the end of a
+/// multi-paragraph cell body on live: inside the last paragraph, or
+/// bare after a trailing div. A single-paragraph cell unwraps its
+/// paragraph and keeps no break, and a closer at column zero or on the
+/// content line leaves none either. The body source here has the closer
+/// stripped, so an indented closer shows up as a trailing newline plus
+/// horizontal whitespace.
+fn restore_indented_cell_closer_break<'t>(
+    elements: &mut Vec<Element<'t>>,
+    body_source: &str,
+) {
+    // The closer is usually already stripped, leaving the indent as
+    // trailing horizontal whitespace; do not trim it away. Only when
+    // the closer is still present do we cut it (and anything after it).
+    let trimmed = body_source.trim_end();
+    let without_closer = ["[[/hcell]]", "[[/cell]]"]
+        .iter()
+        .find_map(|closer| {
+            let start = trimmed.len().checked_sub(closer.len())?;
+            trimmed.as_bytes()[start..]
+                .eq_ignore_ascii_case(closer.as_bytes())
+                .then(|| &trimmed[..start])
+        })
+        .unwrap_or(body_source);
+    let indent_len = without_closer
+        .bytes()
+        .rev()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    if indent_len == 0 {
+        return;
+    }
+    let before_indent = &without_closer[..without_closer.len() - indent_len];
+    if !before_indent.ends_with('\n') || !before_indent.contains("\n\n") {
+        return;
+    }
+    // The break itself is materialized late in the legacy pipeline
+    // (apply_wikidot_cell_indented_closer_breaks): block-edge trimming
+    // between here and there would strip a trailing break pushed now,
+    // and table assembly rebuilds containers, so the mark rides in an
+    // attribute rather than an internal flag.
+    if let Some(Element::Container(container)) = elements.last_mut()
+        && matches!(
+            container.ctype(),
+            ContainerType::Paragraph
+                | ContainerType::Div
+                | ContainerType::Note
+                | ContainerType::Align(_)
+        )
+    {
+        container.attributes_mut().insert(
+            crate::tree::WIKIDOT_CELL_INDENTED_CLOSER_BREAK_MARKER,
+            std::borrow::Cow::Borrowed(""),
+        );
+    }
+}
+
 fn parse_cell<'r, 't>(
     mut elements: Vec<Element<'t>>,
     mut attributes: AttributeMap<'t>,
@@ -3567,6 +3624,7 @@ fn parse_cell<'r, 't>(
                 );
                 restore_nested_table_cell_seams(&mut elements, body_source);
                 restore_nested_table_cell_text_seam_breaks(&mut elements, body_source);
+                restore_indented_cell_closer_break(&mut elements, body_source);
             }
             relocate_nested_failed_table_cell_residual(&mut elements);
             lift_triple_nested_table_stray_closer(&mut elements);

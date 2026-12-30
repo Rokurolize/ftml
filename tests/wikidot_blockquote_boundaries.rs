@@ -1309,3 +1309,21 @@ fn wikidot_p2_live_pinned_blockquote_in_explicit_li_2496() {
         "<div><ul>\n<li><blockquote><p>q1</p><blockquote><p>q2</p></blockquote></blockquote>\n<p>after<br /></p>\n</li>\n</ul></div>",
     );
 }
+
+#[test]
+fn literal_blockquote_head_stays_bare_before_explicit_ul() {
+    assert_eq!(
+        render(
+            "[[blockquote]]\n[[ul]]\n[[li]]\n+ Heading one\n[[/li]]\n[[/ul]]\n[[/blockquote]]"
+        ),
+        "[[blockquote]]<br />\n<ul>\n<li><h1 id=\"toc0\"><span>Heading one</span></h1></li>\n</ul>\n[[/blockquote]]",
+    );
+    assert_eq!(
+        render("[[blockquote]]\n[[ul]]\n[[li]]\nText\n[[/li]]\n[[/ul]]\n[[/blockquote]]"),
+        "<p>[[blockquote]]<br /></p><ul>\n<li>Text<br /></li>\n</ul>\n[[/blockquote]]",
+    );
+    assert_eq!(
+        render("[[blockquote]]\n[[ol]]\n[[li]]\nText\n[[/li]]\n[[/ol]]\n[[/blockquote]]"),
+        "<p>[[blockquote]]<br /></p><ol>\n<li>Text<br /></li>\n</ol>\n[[/blockquote]]",
+    );
+}

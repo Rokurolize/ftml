@@ -231,3 +231,15 @@ fn repeated_literal_and_empty_css_recovery_stays_bounded() {
         ftml::input_bytes(),
     );
 }
+
+#[test]
+fn sole_css_module_block_keeps_trailing_break_before_bare_text() {
+    let (body, _styles, _text) = render(
+        "Before\n[[div class=\"w\"]]\n[[module CSS]]\n.a { color: red; }\n[[/module]]\n[[/div]]\nAfter",
+    );
+    assert_eq!(body, "<p>Before</p><div class=\"w\"></div><br />\nAfter",);
+    let (body, _styles, _text) = render(
+        "Before\n[[div class=\"w\"]]\n[[module CSS]]\n.a { color: red; }\n[[/module]]\n[[/div]] After",
+    );
+    assert_eq!(body, "<p>Before</p><div class=\"w\"></div>\nAfter",);
+}

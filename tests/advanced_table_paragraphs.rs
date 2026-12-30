@@ -266,3 +266,19 @@ fn wikijump_layout_keeps_its_existing_cell_body_shape() {
         ),
     );
 }
+
+#[test]
+fn indented_cell_closer_keeps_trailing_break_in_multi_paragraph_cell() {
+    assert_eq!(
+        render(
+            "[[table]]\n[[row]]\n[[cell]]\nPara one.\n\nPara two.\n  [[/cell]]\n[[/row]]\n[[/table]]",
+        ),
+        "<table>\n<tr>\n<td><p>Para one.</p><p>Para two.<br /></p></td>\n</tr>\n</table>",
+    );
+    assert_eq!(
+        render(
+            "[[table]]\n[[row]]\n[[cell]]\nPara one.\n\nPara two.\n[[/cell]]\n[[/row]]\n[[/table]]",
+        ),
+        "<table>\n<tr>\n<td><p>Para one.</p><p>Para two.</p></td>\n</tr>\n</table>",
+    );
+}

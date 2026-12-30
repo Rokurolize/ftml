@@ -228,6 +228,7 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
             Element::TableOfContents {
                 attributes: AttributeMap::new(),
                 align: Some(Alignment::Right),
+                wikidot_label_spans: Vec::new(),
             },
             Element::Math(Box::new(MathElement {
                 name: Some(Cow::Borrowed("eq-main")),

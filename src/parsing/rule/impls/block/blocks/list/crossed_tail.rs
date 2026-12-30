@@ -170,9 +170,9 @@ where
     // `same_kind_closers_ahead`: one completed scan answers every
     // position on its path, so a run of list heads inside an enclosing
     // container pays for one tail scan instead of one per head. The
-    // boundary depth is captured before the scan runs, as in the
+    // stop signature is captured before the scan runs, as in the
     // same-kind scan.
-    let boundary_depth = parser.body_end_boundary_depth();
+    let stop_signature = parser.hard_body_end_stop_signature();
     if let Some(closers) = parser.wikidot_list_closer_scan_outcome(false, false) {
         return closers;
     }
@@ -210,7 +210,7 @@ where
             position,
             false,
             false,
-            boundary_depth,
+            stop_signature.clone(),
             closers - closers_before,
         );
     }

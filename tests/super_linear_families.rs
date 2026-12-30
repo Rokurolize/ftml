@@ -614,9 +614,7 @@ fn triple_links_still_render_as_links() {
     );
 }
 
-#[test]
-fn crossed_list_collapsible_prefix_stays_bounded() {
-    let source = r####"[[collapsible show="+ŉ" #FF0000𐐀𐐀
+const CROSSED_LIST_COLLAPSIBLE_SOURCE: &str = r####"[[collapsible show="+ŉ" #FF0000𐐀𐐀
 > [[collapsible show="+ŉ" #FF0000𐐀𐐀
 > [[collapsible show="+ŉ" #FF0000𐐀𐐀
 > [[collapsible show="+ŉ" #FF0000𐐀]
@@ -956,10 +954,34 @@ l]][[ul]]  # [[/li]]* [[/ol]]* [[/ul]][[ul]]# [[/ul]] *
 [[UL]][[/OL]][[/LI]][[OL]] *  * [[OL]][[LI]][[OL]]  # *  * * [[/OL]]  # [[/LI]]  # [[/LI]][[OL]][[/UL]]  # [[LI]] * # [[/OL]][[UL]][[OL]] * *   # [[LI]]
 
 #   # [[UL]][[UL]]# [[UL]] *  *   # [[UL]][[/OL]]* [[/LI]][[/OL]] * [[/LI]]"####;
+
+#[test]
+fn crossed_list_collapsible_prefix_stays_bounded() {
+    let source = CROSSED_LIST_COLLAPSIBLE_SOURCE;
     let (_html, work) = render_counted(source);
     assert!(
         ftml::work_within_linear_bound(256, 4096),
         "crossed list/collapsible prefix used {work} work units",
+    );
+}
+
+#[test]
+fn crossed_list_soup_scales_linearly() {
+    // The list-marker soup after the collapsible prefix used to scale
+    // super-linearly: list heads sit at many different body-end
+    // boundary depths, and the closer-scan memo was keyed by that
+    // depth, so heads whose effective stopping boundary was identical
+    // still each re-scanned the tail. The memo is now keyed by the
+    // effective stop signature, and the soup's counted work per byte
+    // stays flat as it repeats (about 13 units/byte at x4, versus
+    // about 73 before).
+    let source = CROSSED_LIST_COLLAPSIBLE_SOURCE;
+    let soup = &source[source.find("[[li]]").expect("soup start")..];
+    let input = soup.repeat(4);
+    let (_html, work) = render_counted(&input);
+    assert!(
+        ftml::work_within_linear_bound(32, 4096),
+        "crossed list soup x4 used {work} work units",
     );
 }
 

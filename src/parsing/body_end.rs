@@ -20,6 +20,54 @@
 
 use super::{Parser, Token};
 use crate::parsing::parser::block_pairs::{WikidotBlockKind, WikidotBlockPair};
+use std::rc::Rc;
+
+/// The effective stopping predicate of the current body-end boundary
+/// stack for a hard-boundary scan (`at_hard_body_end_boundary`): the set
+/// of closer names accepted by qualifying (hard, non-confined)
+/// boundaries in the footnote-shadowed suffix of the stack, plus how a
+/// `footnote` closer is matched (0 = not accepted, 1 = exact case only,
+/// 2 = case-insensitive). Two stacks with the same signature stop a
+/// hard-boundary scan at exactly the same tokens, whatever their depth,
+/// so closer-scan memo entries are keyed by this signature instead of
+/// boundary depth. Maintained incrementally beside the boundary stack:
+/// pushing a boundary that accepts `footnote` resets the shadowed
+/// suffix, and a qualifying boundary unions its names in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct BodyEndStopSignature {
+    footnote_mode: u8,
+    names: Rc<[&'static str]>,
+}
+
+impl BodyEndStopSignature {
+    fn pushed(&self, boundary: &BodyEndBoundary) -> Self {
+        let (mut footnote_mode, mut names) = if boundary.accepts("footnote") {
+            (0, Vec::new())
+        } else {
+            (self.footnote_mode, self.names.to_vec())
+        };
+        if boundary_qualifies(boundary, true) {
+            for &name in boundary.accepts_names {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            if boundary.accepts_names.contains(&"footnote") {
+                footnote_mode = if boundary.footnote_case_exact {
+                    footnote_mode.max(1)
+                } else {
+                    2
+                };
+            }
+        }
+        names.sort_unstable();
+        names.dedup();
+        Self {
+            footnote_mode,
+            names: names.into(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WikidotRowAbsorbStrayRun {
@@ -59,21 +107,32 @@ impl<'r, 't> Parser<'r, 't> {
             confined: self.in_wikidot_single_line_content() && !crosses_later_list_line,
             footnote_case_exact: self.settings().layout.legacy(),
         };
-        self.shared
-            .store
-            .cursor
-            .borrow_mut()
-            .body_end_boundaries
-            .push(boundary);
+        let mut cursor = self.shared.store.cursor.borrow_mut();
+        let signature = cursor
+            .body_end_stop_signatures
+            .last()
+            .cloned()
+            .unwrap_or_default()
+            .pushed(&boundary);
+        cursor.body_end_stop_signatures.push(signature);
+        cursor.body_end_boundaries.push(boundary);
     }
 
     pub(crate) fn pop_body_end_boundary(&mut self) {
+        let mut cursor = self.shared.store.cursor.borrow_mut();
+        cursor.body_end_boundaries.pop();
+        cursor.body_end_stop_signatures.pop();
+    }
+
+    pub(crate) fn hard_body_end_stop_signature(&self) -> BodyEndStopSignature {
         self.shared
             .store
             .cursor
-            .borrow_mut()
-            .body_end_boundaries
-            .pop();
+            .borrow()
+            .body_end_stop_signatures
+            .last()
+            .cloned()
+            .unwrap_or_default()
     }
 
     pub(crate) fn body_end_boundary_fingerprint(&self) -> u64 {
@@ -923,6 +982,35 @@ mod targeted_body_end_tests {
             body_start_byte: 0,
         };
         assert!(!wikidot_pair_accepts_close_name(&pair, "div"));
+    }
+
+    #[test]
+    fn stop_signature_ignores_depth_and_shadows_at_footnote() {
+        let boundary = |names: &'static [&'static str], hard: bool, confined: bool| {
+            BodyEndBoundary {
+                accepts_names: names,
+                hard,
+                confined,
+                footnote_case_exact: true,
+            }
+        };
+        let div = boundary(&["div"], true, false);
+        let soft_li = boundary(&["li"], false, false);
+        let confined_ul = boundary(&["ul"], true, true);
+        let shallow = BodyEndStopSignature::default().pushed(&div);
+        let deep = BodyEndStopSignature::default()
+            .pushed(&div)
+            .pushed(&soft_li)
+            .pushed(&confined_ul)
+            .pushed(&div);
+        assert_eq!(shallow, deep);
+        let footnote = boundary(&["footnote"], true, false);
+        let shadowed = deep.pushed(&footnote);
+        assert_ne!(shadowed, deep);
+        assert_eq!(shadowed, BodyEndStopSignature::default().pushed(&footnote));
+        let mut inexact = footnote;
+        inexact.footnote_case_exact = false;
+        assert_ne!(shadowed, BodyEndStopSignature::default().pushed(&inexact));
     }
 
     #[test]

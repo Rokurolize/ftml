@@ -19,7 +19,7 @@
  */
 
 use super::RULE_PAGE;
-use super::body_end::BodyEndBoundary;
+use super::body_end::{BodyEndBoundary, BodyEndStopSignature};
 use super::collect::{SegmentCtx, TokenWindow, split_delimiter_end};
 use super::condition::ParseCondition;
 use super::hidden_body::HiddenBodyBoundary;
@@ -674,7 +674,7 @@ pub(super) struct ScanMemoCache<'t> {
     pub(super) wikidot_end_head_scan: Option<(usize, Option<usize>)>,
     pub(super) block_close_named_scans: FastMemoMap<&'static str, (usize, Option<usize>)>,
     wikidot_list_closer_scans:
-        BTreeMap<(usize, bool, bool, BlockEndScanContext, usize), usize>,
+        BTreeMap<(usize, bool, bool, BlockEndScanContext, BodyEndStopSignature), usize>,
     wikidot_head_dead_tail: Vec<(WikidotHeadDeadKey, usize)>,
     wikidot_iftags_pairing_ends: FastMemoMap<usize, (Option<usize>, bool)>,
     wikidot_greedy_closer_positions: FastMemoMap<String, Rc<Vec<usize>>>,
@@ -754,6 +754,7 @@ pub(crate) struct ParseCursorState<'t> {
     gather_signals: GatherBoundarySignals,
     inline_container_body_names: Vec<&'static str>,
     pub(super) body_end_boundaries: Vec<BodyEndBoundary>,
+    pub(super) body_end_stop_signatures: Vec<BodyEndStopSignature>,
     advanced_cell_span_depths: Vec<u16>,
     advanced_cell_size_depths: Vec<u16>,
     cross_li_terminated_at: Option<usize>,
@@ -5102,7 +5103,7 @@ impl<'r, 't> Parser<'r, 't> {
                 same_kind,
                 ordered,
                 self.block_end_scan_context(),
-                self.body_end_boundary_depth(),
+                self.hard_body_end_stop_signature(),
             ))
             .copied()
     }
@@ -5192,7 +5193,7 @@ impl<'r, 't> Parser<'r, 't> {
         position: usize,
         same_kind: bool,
         ordered: bool,
-        boundary_depth: usize,
+        stop_signature: BodyEndStopSignature,
         count: usize,
     ) {
         self.shared
@@ -5206,7 +5207,7 @@ impl<'r, 't> Parser<'r, 't> {
                     same_kind,
                     ordered,
                     self.block_end_scan_context(),
-                    boundary_depth,
+                    stop_signature,
                 ),
                 count,
             );
@@ -5216,7 +5217,7 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         same_kind: bool,
         ordered: bool,
-        boundary_depth: usize,
+        stop_signature: BodyEndStopSignature,
         count: usize,
     ) {
         self.shared
@@ -5230,7 +5231,7 @@ impl<'r, 't> Parser<'r, 't> {
                     same_kind,
                     ordered,
                     self.block_end_scan_context(),
-                    boundary_depth,
+                    stop_signature,
                 ),
                 count,
             );

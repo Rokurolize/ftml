@@ -5346,7 +5346,7 @@ pub(super) fn same_kind_closers_ahead<'r, 't>(
 where
     'r: 't,
 {
-    let boundary_depth = parser.body_end_boundary_depth();
+    let stop_signature = parser.hard_body_end_stop_signature();
     let ordered = kind.eq_ignore_ascii_case("ol");
     if !parser.wikidot_list_closer_present(ordered) {
         return 0;
@@ -5409,8 +5409,8 @@ where
             unreachable!();
         }
     }
-    parser.cache_wikidot_list_closer_scan(true, ordered, boundary_depth, closers);
-    fill_same_kind_closer_scan_trace(parser, ordered, boundary_depth, &trace, balance);
+    parser.cache_wikidot_list_closer_scan(true, ordered, stop_signature.clone(), closers);
+    fill_same_kind_closer_scan_trace(parser, ordered, stop_signature, &trace, balance);
     closers
 }
 
@@ -5419,14 +5419,15 @@ where
 // from a position is `max(0, balance - suffix_min_balance)` over the rest
 // of the scanned range (the reflected-walk identity: a closer counts
 // exactly when the raw balance reaches a new minimum). Entries are keyed
-// with the requesting parser's body-end boundary depth, captured before
-// the scan runs (scan probes can push boundaries, so the depth read after
-// a scan is not the requester's), and a scan only ever serves positions
-// on its own path, whose fresh scans stop at the same boundary.
+// with the requesting parser's hard-boundary stop signature, captured
+// before the scan runs (scan probes can push boundaries, so the stack
+// read after a scan is not the requester's), and a scan only ever
+// serves positions on its own path, whose fresh scans stop at the same
+// tokens under the same signature.
 fn fill_same_kind_closer_scan_trace(
     parser: &Parser<'_, '_>,
     ordered: bool,
-    boundary_depth: usize,
+    stop_signature: crate::parsing::body_end::BodyEndStopSignature,
     trace: &[(usize, i32)],
     final_balance: i32,
 ) {
@@ -5437,7 +5438,7 @@ fn fill_same_kind_closer_scan_trace(
             position,
             true,
             ordered,
-            boundary_depth,
+            stop_signature.clone(),
             closers,
         );
         suffix_min = suffix_min.min(balance);

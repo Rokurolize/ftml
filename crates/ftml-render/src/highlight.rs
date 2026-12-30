@@ -214,7 +214,7 @@ fn compile_keywords(
         for rule in *rules {
             if let Some(groups) = rule.keywords {
                 for (group, pattern) in groups {
-                    map.entry((*group, *pattern)).or_insert_with(OnceLock::new);
+                    map.entry((*group, *pattern)).or_default();
                 }
             }
         }

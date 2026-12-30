@@ -128,9 +128,10 @@ fn escape_mode(buffer: &mut String, s: &str, mode: EscapeMode) {
         } else {
             // `index` is always on a char boundary: ASCII steps advance
             // one byte and non-ASCII steps advance by the char's length.
-            let Some(ch) = s[index..].chars().next() else {
-                break;
-            };
+            let ch = s[index..]
+                .chars()
+                .next()
+                .expect("a non-ASCII byte on a char boundary starts a char");
             let Some(escaped) = mode.char_escape(ch) else {
                 index += ch.len_utf8();
                 continue;

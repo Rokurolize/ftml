@@ -925,6 +925,12 @@ pub(super) fn anchor_closers_eaten_by_code_token(
 
 pub(super) fn wikidot_anchor_opener_end(source: &str, pos: usize) -> Option<usize> {
     let bytes = source.as_bytes();
+    // A position immediately after another `[` is inside a `[[[`
+    // triple link (or a longer bracket run), which the reference
+    // tokenizes as a link first; it is never an anchor opener.
+    if pos > 0 && bytes[pos - 1] == b'[' {
+        return None;
+    }
     if bytes.get(pos..pos + 2) != Some(b"[[".as_slice()) {
         return None;
     }

@@ -53,6 +53,12 @@ impl ScoredConstruct {
         source: &str,
         pos: usize,
     ) -> Option<(bool, usize)> {
+        // A position immediately after another `[` is inside a `[[[`
+        // triple link (or a longer bracket run), which the reference
+        // tokenizes as a link first; it is never a scored opener.
+        if pos > 0 && source.as_bytes()[pos - 1] == b'[' {
+            return None;
+        }
         let rest = source.get(pos..)?;
         if !rest.starts_with("[[") {
             return None;

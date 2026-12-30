@@ -2709,9 +2709,9 @@
   ],
   "src/parsing/rule/impls/block/rule.rs": [
     [
-      110,
+      131,
       "wikidot_label_opens_attributed_block",
-      "c73fa849a6139cb3",
+      "cc21fec303a19cc3",
       "head.match_indices(\"[[\") guarantees open + 2 <= head.len() on ASCII delimiter."
     ],
     [
@@ -2777,10 +2777,10 @@
       "The row slice matches a list followed by a break before removing the first item."
     ],
     [
-      4649,
+      4675,
       "merge_quoted_list_lines",
-      "34ad0fa4cd9dd804",
-      "is_single_item_native_list requires a list before ownership is taken."
+      "19e315f284d5513f",
+      "is_native_list requires a list before ownership is taken."
     ],
     [
       4650,
@@ -3461,9 +3461,9 @@
       "literal.contains(p) guarantees p < r.end for ranges[idx - 1]."
     ],
     [
-      1908,
+      2143,
       "split_list_item_collapsible_close",
-      "89451a03511a3c97",
+      "5a4242ee862b60e4",
       "trimmed.to_ascii_lowercase().ends_with(\"[[/collapsible]]\") succeeded on ASCII closer."
     ]
   ],

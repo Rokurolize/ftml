@@ -1663,11 +1663,9 @@ impl<'r, 't> Parser<'r, 't> {
         } else {
             states[complete - 1].1
         };
-        let line_start = if complete == 0 {
-            0
-        } else {
-            states[complete - 1].0
-        };
+        let line_start = complete
+            .checked_sub(1)
+            .map_or(0, |previous| states[previous].0);
         if let Some(partial) = self.full_text().inner().get(line_start..before_cut) {
             apply_alignment_marker_effect_for_line(&mut open, partial);
         }

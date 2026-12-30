@@ -553,6 +553,7 @@ mod targeted_iframe_tests {
             wikidot_greedy_tail("https://e.com]]\n[[html]]x", "https://e.com", 13, &[])
                 .is_none()
         );
+        assert_eq!(greedy_tail("]]abc["), None);
         assert!(code_spans("[[codex]]").is_empty());
         assert!(code_spans("[[code]]").is_empty());
         assert!(code_spans("[[code]]x[[/code]]").len() == 1);

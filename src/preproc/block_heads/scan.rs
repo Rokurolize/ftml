@@ -355,3 +355,15 @@ pub(super) fn replace_div(source: &mut [u8], pair: &Pair) {
         source[pair.closer.start] = b'\n';
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::find;
+
+    #[test]
+    fn find_matches_alphabetic_needle_in_either_case() {
+        assert_eq!(find(b"xxAbC", 0, b"abc"), Some(2));
+        assert_eq!(find(b"aXaBc", 0, b"ABC"), Some(2));
+        assert_eq!(find(b"xyz", 0, b"abc"), None);
+    }
+}

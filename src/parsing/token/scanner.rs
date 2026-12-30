@@ -1694,6 +1694,12 @@ mod tests {
     }
 
     #[test]
+    fn scan_email_rejects_empty_local_part() {
+        assert_eq!(scan_email(b"@example.com", 0), None);
+        assert_eq!(scan_email(b".a@example.com", 0), None);
+    }
+
+    #[test]
     fn url_scan_decodes_multibyte_characters_and_stops_at_unicode_whitespace() {
         let url = |input: &str| {
             extract_all(input)

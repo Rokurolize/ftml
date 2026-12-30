@@ -1108,7 +1108,9 @@ fn break_paragraph_before_wikidot_html(text: &mut String) {
                 .is_some_and(|&closer| closer >= end)
         };
         let after_anchor = previous.starts_with("[[/a");
-        if !previous.is_empty() && !continued && !in_form && !after_anchor {
+        let after_list = ["[[/ul]]", "[[/ol]]"].contains(&previous.trim_end());
+        if !previous.is_empty() && !continued && !in_form && !after_anchor && !after_list
+        {
             positions.push(start);
         }
     }

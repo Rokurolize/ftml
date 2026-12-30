@@ -1,0 +1,55 @@
+{
+    "elements": [
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "one"
+                            }
+                        ]
+                    },
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "two"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "image",
+            "data": {
+                "source": {
+                    "type": "direct",
+                    "data": {
+                        "type": "url",
+                        "data": "https://example.com/a.png"
+                    }
+                },
+                "link": null,
+                "alignment": {
+                    "align": "center",
+                    "float": false
+                },
+                "attributes": {
+                    "alt": "Alt",
+                    "width": "50px"
+                },
+                "target": null
+            }
+        }
+    ]
+}

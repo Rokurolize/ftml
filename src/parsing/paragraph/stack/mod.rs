@@ -998,7 +998,11 @@ impl<'t> ParagraphStack<'t> {
             // HMFOL: live drops the attached post-list break before math and
             // align (saved-page probes `muse-probe-hmfol-ul/ol-adj-math` and
             // `-adj-align`); every other `[[`-block follower keeps it.
-            Element::List { .. } | Element::Code(_) | Element::Math { .. } => true,
+            Element::List { .. }
+            | Element::Code(_)
+            | Element::Math { .. }
+            | Element::TableOfContents { .. } => true,
+            Element::Image(image) if image.alignment.is_some() => true,
             Element::Table(table) => table.table_type != TableType::Simple,
             Element::Container(container)
                 if matches!(container.ctype(), ContainerType::Align(_)) =>
@@ -2707,7 +2711,11 @@ impl<'t> ParagraphStack<'t> {
                 self.end_paragraph();
             }
             if !self.wikidot_current_has_run_content() {
-                self.wikidot_absorb_post_list_break_for_prose(!paragraph_break_separated);
+                if paragraph_break_separated {
+                    self.wikidot_handle_post_list_block_follower(&mut element, false);
+                } else {
+                    self.wikidot_absorb_post_list_break_for_prose(false);
+                }
             }
             self.current.push(element);
         } else if aligned_image {
@@ -3146,6 +3154,9 @@ impl<'t> ParagraphStack<'t> {
             } else {
                 None
             };
+            if matches!(element, Element::Math { .. }) {
+                self.wikidot_drop_image_line_separator();
+            }
             self.end_paragraph();
             if let Some(start) = scored_list_lead_start {
                 let end = self.finished.len();
@@ -4128,6 +4139,21 @@ impl<'t> ParagraphStack<'t> {
     pub(crate) fn mark_paragraph_break(&mut self) {
         self.wikidot_last_was_scored_div_native_list = false;
         self.paragraph_break_since_element = true;
+    }
+
+    fn wikidot_drop_image_line_separator(&mut self) {
+        if !self.wikidot
+            || !self.current.is_empty()
+            || !self.current_run.pending_unwrapped_separator
+        {
+            return;
+        }
+        if let [.., image, Element::Text(separator)] = self.finished.as_slice()
+            && separator == "\n"
+            && Self::wikidot_element_contains_unaligned_image(image)
+        {
+            self.finished.pop();
+        }
     }
 
     fn unwrap_bare_bold_before_explicit_list(&mut self) {

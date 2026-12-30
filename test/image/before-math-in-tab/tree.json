@@ -1,0 +1,37 @@
+{
+    "elements": [
+        {
+            "element": "tab-view",
+            "data": [
+                {
+                    "label": "T",
+                    "elements": [
+                        {
+                            "element": "image",
+                            "data": {
+                                "source": {
+                                    "type": "direct",
+                                    "data": {
+                                        "type": "url",
+                                        "data": "https://example.com/a.png"
+                                    }
+                                },
+                                "link": null,
+                                "alignment": null,
+                                "attributes": {},
+                                "target": null
+                            }
+                        },
+                        {
+                            "element": "math",
+                            "data": {
+                                "name": null,
+                                "latex-source": "x^2"
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

@@ -3190,6 +3190,10 @@ fn emit_explicit_list_result<'r, 't>(
                 && !wikidot_single_nl_followed_by_tabview(parser)
                 && !(parser.current().token == Token::ParagraphBreak
                     && parser
+                        .look_ahead(0)
+                        .is_some_and(|next| next.token == Token::InputEnd))
+                && !(parser.current().token == Token::ParagraphBreak
+                    && parser
                         .current()
                         .slice
                         .bytes()

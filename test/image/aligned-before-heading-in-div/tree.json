@@ -1,0 +1,93 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {
+                    "class": "w"
+                },
+                "elements": [
+                    {
+                        "element": "image",
+                        "data": {
+                            "source": {
+                                "type": "direct",
+                                "data": {
+                                    "type": "url",
+                                    "data": "https://example.com/a.png"
+                                }
+                            },
+                            "link": null,
+                            "alignment": {
+                                "align": "center",
+                                "float": false
+                            },
+                            "attributes": {
+                                "alt": "Alt",
+                                "width": "50px"
+                            },
+                            "target": null
+                        }
+                    },
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": {
+                                "header": {
+                                    "level": 2,
+                                    "has-toc": true
+                                }
+                            },
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "Heading"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }
+    ],
+    "table-of-contents": [
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "sub-list",
+                        "element": "list",
+                        "data": {
+                            "type": "bullet",
+                            "attributes": {},
+                            "items": [
+                                {
+                                    "item-type": "elements",
+                                    "attributes": {},
+                                    "elements": [
+                                        {
+                                            "element": "link",
+                                            "data": {
+                                                "type": "table-of-contents",
+                                                "link": "#toc0",
+                                                "label": {
+                                                    "text": "Heading"
+                                                },
+                                                "target": null
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

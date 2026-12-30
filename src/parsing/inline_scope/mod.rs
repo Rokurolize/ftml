@@ -341,6 +341,8 @@ struct ActiveScopes<'t> {
     /// take this path.
     frame_entry: Option<Vec<usize>>,
     drop_empty_inline_owner_paragraph: bool,
+    breaks_after_bare_lead_list: Option<usize>,
+    bare_lead_into_final_list: bool,
     hoist_trailing_space_at_end: bool,
     hoisted_trailing_space_out: bool,
     preserved_trailing_space_in_inline: bool,
@@ -1658,11 +1660,32 @@ pub(crate) fn scan_tree_features(elements: &[Element<'_>]) -> u32 {
     features
 }
 
+/// The number of breaks after a final explicit list whose preceding run stands
+/// outside any paragraph.
+fn breaks_after_final_list_with_bare_lead(elements: &[Element<'_>]) -> Option<usize> {
+    let list = elements
+        .iter()
+        .rposition(|element| *element != Element::LineBreak)?;
+    let bare_lead = matches!(
+        elements[list],
+        Element::List {
+            wikidot_explicit_block: true,
+            ..
+        }
+    ) && elements[..list].last().is_some_and(|lead| {
+        lead.paragraph_safe()
+            && scan_tree_features(std::slice::from_ref(lead)) & TREE_FEAT_EXPLICIT_LIST
+                == 0
+    });
+    bare_lead.then_some(elements.len() - list - 1)
+}
+
 pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     elements: &mut Vec<Element<'t>>,
     mut bibliographies: Option<&mut BibliographyList<'t>>,
     row_suffix: bool,
 ) -> Vec<bool> {
+    let breaks_after_bare_lead_list = breaks_after_final_list_with_bare_lead(elements);
     flatten_crossing_inline_containers(elements);
     if scan_tree_features(elements) & TREE_FEAT_ANCHOR_OPEN != 0 {
         collapse_empty_anchor_multiplicity(elements);
@@ -1689,6 +1712,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     let mut active = ActiveScopes {
         close_pairs,
         drop_empty_inline_owner_paragraph: true,
+        breaks_after_bare_lead_list,
         ..Default::default()
     };
     let mut trim_next_break = false;
@@ -4540,6 +4564,8 @@ fn lower_root_sequence<'t>(
             }) && state.pending.iter().any(|el| {
                 matches!(el, Element::Partial(PartialElement::InlineAnchorClose(_)))
             });
+        active.bare_lead_into_final_list =
+            active.breaks_after_bare_lead_list == Some(iter.len());
         let pending_flush = flush_root_pending(
             &mut state.output,
             &mut state.paragraph_group,
@@ -5714,6 +5740,7 @@ fn flush_root_pending<'t>(
         && sequence_has_inline_content(&sequence)
         && sequence.iter().all(Element::paragraph_safe)
         && formed_chunk_wraps
+        && !active.bare_lead_into_final_list
     {
         if group_flushed
             && let Some(Element::Container(paragraph)) = output.last_mut()
@@ -14564,6 +14591,11 @@ fn form_wikidot_frame_paragraphs<'t>(children: &mut Vec<Element<'t>>) {
             continue;
         }
         break_run = 0;
+        if is_wikidot_aligned_image(&element) {
+            flush(&mut run, &mut out);
+            out.push(element);
+            continue;
+        }
         run.push(element);
     }
     flush(&mut run, &mut out);

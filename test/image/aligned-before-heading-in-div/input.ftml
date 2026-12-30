@@ -1,0 +1,4 @@
+[[div class="w"]]
+[[=image https://example.com/a.png alt="Alt" width="50px"]]
+++ Heading
+[[/div]]

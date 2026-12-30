@@ -1,0 +1,16 @@
+[[module ThemePreviewer noUi="true" theme_url="https://cdn.scpwiki.com/theme/en/black-highlighter/css/min/normalize.min.css"]]
+
+[[module CSS]]
+/**/
+[[/module]]
+
+[[tabview]]
+[[tab One]]
+[[module ListPages prependLine="[[include component:listpages-table]]" appendLine="[[/table]]"]]
+%%title%%
+[[/module]]
+[[/tab]]
+[[tab Two]]
+Second.
+[[/tab]]
+[[/tabview]]

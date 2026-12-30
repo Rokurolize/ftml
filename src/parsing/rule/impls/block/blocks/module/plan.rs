@@ -202,9 +202,38 @@ fn parse_module_head_tail(
     }
 
     if cursor < end && bytes[cursor].is_ascii_whitespace() {
+        // The reference head regex backtracks its lazy attribute group, so
+        // a "]]" inside a quoted attribute value does not end the head;
+        // the head ends at the first "]]" that satisfies the end-of-line
+        // requirement below.
+        // Cap the backtracking scan at a generous line count so a page
+        // full of unterminated module heads stays linear; real attribute
+        // values span a handful of lines at most.
+        let mut lines_left = 128_usize;
         while cursor + 1 < end {
+            if require_newline && bytes[cursor] == b'\n' {
+                lines_left = lines_left.saturating_sub(1);
+                if lines_left == 0 {
+                    return None;
+                }
+            }
             if bytes[cursor] == b']' && bytes[cursor + 1] == b']' {
-                break;
+                if !require_newline {
+                    break;
+                }
+                let mut eol = cursor + 2;
+                while eol < end
+                    && (bytes[eol] == b' '
+                        || (tabs_allowed_before_nl && bytes[eol] == b'\t'))
+                {
+                    eol += 1;
+                }
+                if eol < end && bytes[eol] == b'\r' {
+                    eol += 1;
+                }
+                if eol < end && bytes[eol] == b'\n' {
+                    return Some((cursor + 2, eol + 1));
+                }
             }
             cursor += 1;
         }

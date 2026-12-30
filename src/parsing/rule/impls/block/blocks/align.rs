@@ -243,12 +243,6 @@ pub fn parse_alignment_block<'r, 't>(
     }
     let (mut elements, mut errors, _) = body?.into();
     if parser.settings().layout.legacy() {
-        if in_quote_rows {
-            crate::parsing::rule::impls::merge_quoted_body_lists(
-                &mut elements,
-                &parser.full_text().inner()[opener_start..parser.current().span.start],
-            );
-        }
         trim_wikidot_trailing_explicit_list_break(&mut elements);
         drop_wikidot_trailing_vanish_breaks(&mut elements);
         unwrap_wikidot_paragraph_after_explicit_list(&mut elements);

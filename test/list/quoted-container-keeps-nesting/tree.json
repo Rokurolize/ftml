@@ -27,37 +27,28 @@
                                                     {
                                                         "element": "text",
                                                         "data": "a"
-                                                    }
-                                                ]
-                                            }
-                                        ]
-                                    }
-                                },
-                                {
-                                    "element": "list",
-                                    "data": {
-                                        "type": "bullet",
-                                        "attributes": {},
-                                        "items": [
-                                            {
-                                                "item-type": "elements",
-                                                "attributes": {},
-                                                "elements": [
+                                                    },
                                                     {
-                                                        "element": "text",
-                                                        "data": "b"
+                                                        "element": "list",
+                                                        "data": {
+                                                            "type": "bullet",
+                                                            "attributes": {},
+                                                            "items": [
+                                                                {
+                                                                    "item-type": "elements",
+                                                                    "attributes": {},
+                                                                    "elements": [
+                                                                        {
+                                                                            "element": "text",
+                                                                            "data": "b"
+                                                                        }
+                                                                    ]
+                                                                }
+                                                            ]
+                                                        }
                                                     }
                                                 ]
-                                            }
-                                        ]
-                                    }
-                                },
-                                {
-                                    "element": "list",
-                                    "data": {
-                                        "type": "bullet",
-                                        "attributes": {},
-                                        "items": [
+                                            },
                                             {
                                                 "item-type": "elements",
                                                 "attributes": {},
@@ -123,25 +114,25 @@
                                                                 {
                                                                     "element": "text",
                                                                     "data": "a"
-                                                                }
-                                                            ]
-                                                        }
-                                                    ]
-                                                }
-                                            },
-                                            {
-                                                "element": "list",
-                                                "data": {
-                                                    "type": "bullet",
-                                                    "attributes": {},
-                                                    "items": [
-                                                        {
-                                                            "item-type": "elements",
-                                                            "attributes": {},
-                                                            "elements": [
+                                                                },
                                                                 {
-                                                                    "element": "text",
-                                                                    "data": "b"
+                                                                    "element": "list",
+                                                                    "data": {
+                                                                        "type": "bullet",
+                                                                        "attributes": {},
+                                                                        "items": [
+                                                                            {
+                                                                                "item-type": "elements",
+                                                                                "attributes": {},
+                                                                                "elements": [
+                                                                                    {
+                                                                                        "element": "text",
+                                                                                        "data": "b"
+                                                                                    }
+                                                                                ]
+                                                                            }
+                                                                        ]
+                                                                    }
                                                                 }
                                                             ]
                                                         }

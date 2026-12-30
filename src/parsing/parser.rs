@@ -3589,6 +3589,15 @@ impl<'r, 't> Parser<'r, 't> {
         self.quote_body_cursor.is_some()
     }
 
+    pub(crate) fn quote_body_owns_current_line(&self) -> bool {
+        self.quote_body_cursor.is_some_and(|cursor| {
+            let source = self.full_text.inner();
+            let before = &source[..self.current().span.start.min(source.len())];
+            let line = before.rsplit('\n').next().unwrap_or(before);
+            line.bytes().take_while(|byte| *byte == b'>').count() == cursor.required_depth
+        })
+    }
+
     #[inline]
     pub fn page_info(&self) -> &PageInfo<'t> {
         self.page_info

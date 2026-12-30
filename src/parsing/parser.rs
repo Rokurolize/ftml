@@ -9062,4 +9062,27 @@ mod targeted_batch3d_tests {
             [false, false, true, false]
         );
     }
+
+    #[test]
+    fn wikidot_quoted_list_line_classification() {
+        for rest in ["*", "#", "* item", "*\titem", "# item", "#\titem"] {
+            assert!(wikidot_line_is_list_item(rest), "{rest:?}");
+        }
+        for rest in ["", "text", "*item", "- item"] {
+            assert!(!wikidot_line_is_list_item(rest), "{rest:?}");
+        }
+
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let input = "> intro\n>  * nested\nplain\n> notlist\n";
+        let tokenization = crate::tokenize(input);
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        let nested_at = input.find("* nested").expect("nested marker");
+        assert_eq!(parser.wikidot_quoted_list_line_indent(nested_at), Some(1));
+        assert!(!parser.wikidot_previous_content_line_is_list(nested_at));
+        let plain_at = input.find("plain").expect("plain line");
+        assert_eq!(parser.wikidot_quoted_list_line_indent(plain_at), None);
+        let notlist_at = input.find("notlist").expect("notlist line");
+        assert_eq!(parser.wikidot_quoted_list_line_indent(notlist_at), None);
+    }
 }

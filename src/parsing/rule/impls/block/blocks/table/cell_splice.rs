@@ -1442,6 +1442,40 @@ pub(super) fn unwrap_single_cell_paragraph(elements: &mut Vec<Element<'_>>) {
     *elements = paragraph.into();
 }
 
+pub(super) fn unwrap_cell_paragraphs_around_aligned_images(
+    elements: &mut Vec<Element<'_>>,
+    body_source: &str,
+) {
+    let is_paragraph = |element: &Element<'_>| {
+        matches!(
+            element,
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+                    && container.attributes().get().is_empty()
+        )
+    };
+    let mut has_image = false;
+    let one_paragraph = elements.iter().all(|element| {
+        let image = matches!(element, Element::Image(image) if image.alignment.is_some());
+        has_image |= image;
+        image || is_paragraph(element)
+    });
+    let has_empty_quoted_row = body_source
+        .trim()
+        .lines()
+        .any(|line| line.starts_with('>') && line.trim_start_matches('>') == " ");
+    if !one_paragraph || !has_image || has_empty_quoted_row {
+        return;
+    }
+    for index in [elements.len() - 1, 0] {
+        if is_paragraph(&elements[index])
+            && let Element::Container(paragraph) = elements.remove(index)
+        {
+            elements.splice(index..index, Vec::from(paragraph));
+        }
+    }
+}
+
 pub(super) fn is_centered_paragraph(element: &Element<'_>) -> bool {
     let Element::Container(container) = element else {
         return false;

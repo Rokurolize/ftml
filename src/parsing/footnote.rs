@@ -2830,4 +2830,95 @@ mod targeted_footnote_core_tests {
         remove_empty_inline_blocks(&mut elements);
         assert_eq!(elements.len(), 2);
     }
+
+    #[test]
+    fn heading_split_remnant_only_drops_for_reopened_identical_container() {
+        use crate::tree::{Heading, HeadingLevel};
+
+        fn container(
+            ctype: ContainerType,
+            elements: Vec<Element<'static>>,
+        ) -> Element<'static> {
+            Element::Container(Container::new(ctype, elements, AttributeMap::new()))
+        }
+        fn header(elements: Vec<Element<'static>>) -> Element<'static> {
+            container(
+                ContainerType::Header(Heading {
+                    level: HeadingLevel::One,
+                    has_toc: true,
+                }),
+                elements,
+            )
+        }
+        fn remnant(ctype: ContainerType) -> Element<'static> {
+            container(ctype, vec![Element::LineBreak])
+        }
+        fn reopened_size_heading() -> Element<'static> {
+            header(vec![container(
+                ContainerType::Size,
+                vec![Element::Text(Cow::Borrowed("Heading"))],
+            )])
+        }
+
+        let cases: Vec<(Vec<Element<'static>>, usize)> = vec![
+            (
+                vec![remnant(ContainerType::Size), reopened_size_heading()],
+                1,
+            ),
+            (
+                vec![Element::Text(Cow::Borrowed("x")), reopened_size_heading()],
+                2,
+            ),
+            (
+                vec![
+                    container(ContainerType::Paragraph, vec![Element::LineBreak]),
+                    reopened_size_heading(),
+                ],
+                2,
+            ),
+            (
+                vec![
+                    container(
+                        ContainerType::Size,
+                        vec![Element::Text(Cow::Borrowed("x"))],
+                    ),
+                    reopened_size_heading(),
+                ],
+                2,
+            ),
+            (
+                vec![
+                    remnant(ContainerType::Size),
+                    Element::Text(Cow::Borrowed("x")),
+                ],
+                2,
+            ),
+            (
+                vec![
+                    remnant(ContainerType::Size),
+                    container(
+                        ContainerType::Paragraph,
+                        vec![Element::Text(Cow::Borrowed("x"))],
+                    ),
+                ],
+                2,
+            ),
+            (
+                vec![
+                    remnant(ContainerType::Size),
+                    header(vec![Element::Text(Cow::Borrowed("Heading"))]),
+                ],
+                2,
+            ),
+            (
+                vec![remnant(ContainerType::Span), reopened_size_heading()],
+                2,
+            ),
+        ];
+
+        for (mut elements, expected_len) in cases {
+            drop_footnote_heading_split_remnants(&mut elements);
+            assert_eq!(elements.len(), expected_len);
+        }
+    }
 }

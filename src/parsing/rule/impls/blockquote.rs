@@ -5992,9 +5992,6 @@ fn push_native_quote_row<'t>(
                 stack.mark_next_unwrapped();
             }
         }
-        if row.boundary.cut_boundary {
-            stack.mark_wikidot_simple_table_boundary();
-        }
         return;
     }
     let alignment_block = row.elements.iter().any(|element| {

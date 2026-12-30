@@ -2000,6 +2000,32 @@ mod tests {
     }
 
     #[test]
+    fn div_stream_second_unclosed_comment_reuses_no_close_proof() {
+        // Two div heads whose names run into unclosed comments: the first
+        // name scan proves no comment close exists from its comment on,
+        // so the second scan answers from that proof instead of walking
+        // to end of input again.
+        let tokens = [
+            token(Token::LeftBlock, "[[", 0, 2),
+            token(Token::Identifier, "div", 2, 5),
+            token(Token::LeftComment, "[!--", 5, 9),
+            token(Token::Identifier, "x", 9, 10),
+            token(Token::LeftBlock, "[[", 10, 12),
+            token(Token::Identifier, "div", 12, 15),
+            token(Token::LeftComment, "[!--", 15, 19),
+            token(Token::Identifier, "y", 19, 20),
+            token(Token::InputEnd, "", 20, 20),
+        ];
+        let tables = DivStreamTables::build(&tokens);
+        let (name, _) = div_stream_resolved_name(&tokens, &tables, 0)
+            .expect("first div head should resolve");
+        assert_eq!(name, "div");
+        let (name, _) = div_stream_resolved_name(&tokens, &tables, 4)
+            .expect("second div head should resolve");
+        assert_eq!(name, "div");
+    }
+
+    #[test]
     fn div_stream_user_head_rejects_truncated_line_and_long_scans() {
         let tokens = [
             token(Token::LeftBlock, "[[", 0, 2),

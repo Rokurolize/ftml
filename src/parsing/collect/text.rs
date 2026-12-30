@@ -694,6 +694,22 @@ mod tests {
         )
         .expect_err("missing close token should reach end of input");
         assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
+
+        // A token-pair close (the crossed bold/italics shape) is not a
+        // plain current-token condition, so the walk to end of input is
+        // never recorded in the absence-proof cache.
+        let tokenization = crate::tokenize("alpha");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step().expect("identifier should follow input start");
+        let error = collect_text_keep(
+            &mut parser,
+            RULE_TEXT,
+            &[ParseCondition::token_pair(Token::Italics, Token::Bold)],
+            &[ParseCondition::current(Token::ParagraphBreak)],
+            None,
+        )
+        .expect_err("missing token-pair close should reach end of input");
+        assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
     }
 
     #[test]

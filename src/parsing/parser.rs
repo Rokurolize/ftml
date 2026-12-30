@@ -1315,6 +1315,7 @@ impl<'r, 't> Parser<'r, 't> {
                             tokenization.tokens(),
                             source,
                             &literal,
+                            &comment_literal,
                         );
                     let block_pairs =
                         block_pairs::compute_wikidot_block_pairs_with_precomputed(
@@ -5996,6 +5997,22 @@ impl<'r, 't> Parser<'r, 't> {
             .contains(offset)
     }
 
+    pub(crate) fn module_body_literal_region_contains(&self, offset: usize) -> bool {
+        if !self.settings().layout.legacy() {
+            return false;
+        }
+        let source = self.full_text().inner();
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .comment_literal_region_index
+            .get_or_insert_with(|| {
+                crate::preproc::LiteralRegionIndex::for_comments(source)
+            })
+            .module_body_contains(offset)
+    }
+
     pub(crate) fn wikidot_footnote_span_plan(
         &self,
     ) -> Rc<footnote_spans::FootnoteSpanPlan> {
@@ -8627,6 +8644,7 @@ mod targeted_batch3d_tests {
         assert!(!parser.wikidot_byte_in_quote_run(0));
         assert!(!parser.wikidot_flat_close_splits_quote_run(0));
         assert!(!parser.comment_literal_region_contains(0));
+        assert!(!parser.module_body_literal_region_contains(0));
     }
 
     #[test]
@@ -8982,6 +9000,13 @@ mod targeted_batch3d_tests {
             .expect("collapsible closer should exist");
         let _ = parser.wikidot_outer_div_still_open_at_collapsible_close(head, close);
         assert!(!parser.comment_literal_region_contains(1));
+        parser
+            .shared
+            .store
+            .memos
+            .borrow_mut()
+            .comment_literal_region_index = None;
+        assert!(!parser.module_body_literal_region_contains(1));
         let _ = parser.wikidot_code_candidates();
     }
 

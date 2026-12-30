@@ -501,7 +501,10 @@ pub(crate) fn compute_wikidot_block_pairs<'t>(
     let comment_literal_regions =
         LiteralRegionIndex::for_comments_from_base(source, &literal);
     let div_marks = super::wikidot_state::compute_wikidot_div_stream_marks_with_literal(
-        tokens, source, &literal,
+        tokens,
+        source,
+        &literal,
+        &comment_literal_regions,
     );
     compute_wikidot_block_pairs_with_precomputed(
         tokens,
@@ -4224,6 +4227,17 @@ impl<'a, 't> Scanner<'a, 't> {
                 i = zone_end.min(end);
                 continue;
             }
+            if matches!(
+                self.tokens[i].token,
+                Token::LeftBlock | Token::LeftBlockStar | Token::LeftBlockEnd
+            ) && self
+                .index
+                .comment_literal_regions
+                .module_body_contains(self.tokens[i].span.start)
+            {
+                i += 1;
+                continue;
+            }
             match self.tokens[i].token {
                 Token::LeftComment => match self.skip_comment(i) {
                     Some(next) => i = next,
@@ -7783,6 +7797,7 @@ mod tests {
                 tokens,
                 source,
                 &literal,
+                &comment_literal_regions,
             );
         let scanner = Scanner::new(
             tokens,
@@ -7823,6 +7838,7 @@ mod tests {
                 tokens,
                 source,
                 &literal,
+                &comment_literal_regions,
             );
         let mut scanner = Scanner::new(
             tokens,
@@ -8335,6 +8351,7 @@ mod tests {
                 tokens,
                 source,
                 &literal,
+                &comment_literal_regions,
             );
         let mut scanner = Scanner::new(
             tokens,
@@ -8383,6 +8400,7 @@ mod tests {
             let marks = crate::parsing::parser::wikidot_state::compute_wikidot_div_stream_marks_with_literal(
                 scanner.tokens,
                 source,
+                &literal,
                 &literal,
             );
             let mark = marks.get(&head_byte).expect("head div mark");

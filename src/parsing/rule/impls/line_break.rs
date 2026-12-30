@@ -199,6 +199,9 @@ where
     'r: 't,
 {
     let quote_aware = parser.quote_body_cursor().is_some();
+    let spaced_empty_quote_row = parser
+        .quote_body_empty_line_spaces()
+        .is_some_and(|spaces| spaces > 1);
     let snapshot = parser.snapshot_shared_registries();
     let result = parser.evaluate_fn(|parser| {
         parser.step()?;
@@ -276,7 +279,7 @@ where
         // L85 scope-5: live keeps the break before a table in item bodies
         // (li-table-contained); the top-level path keeps it too.
         if parser.settings().layout.legacy()
-            && parser.wikidot_li_inside_item_body()
+            && (parser.wikidot_li_inside_item_body() || spaced_empty_quote_row)
             && matches!(
                 parser.current().token,
                 Token::TableColumn

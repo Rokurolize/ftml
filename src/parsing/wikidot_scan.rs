@@ -492,13 +492,16 @@ impl<'a> TablePoisonIndex<'a> {
                     let live_lo = self.item_opens.iter().copied().min().unwrap_or(0);
                     let live_hi =
                         self.item_opens.get(good + 1).copied().unwrap_or(usize::MAX);
-                    if live_lo < live_hi {
-                        self.records.push(PoisonRecord {
-                            landing,
-                            live_lo,
-                            live_hi,
-                        });
-                    }
+                    // live_lo < live_hi always holds here: head ends are
+                    // nondecreasing in walk order, so live_lo is at most
+                    // the governing open's head end, which is at most
+                    // last_real, while the next open's head end (live_hi)
+                    // is past last_real by the choice of `good`.
+                    self.records.push(PoisonRecord {
+                        landing,
+                        live_lo,
+                        live_hi,
+                    });
                 }
                 self.item_opens.clear();
                 self.scan = pos + 7;
@@ -933,6 +936,64 @@ pub(crate) fn table_span_skip_end(
 
 /// Scan `src[range]` for REFCORR358 `ROW` matches, treating `nested` table spans
 /// and `opaque` byte ranges as atomic tokens.
+/// One structural `[[/h?cell]]\s*[[/row]]` close pair in a scanned range,
+/// precomputed once per quote depth so each row attempt answers its close
+/// search with a `partition_point` instead of rescanning every remaining
+/// close candidate. The poison check stays per row attempt because it
+/// depends on the row start.
+#[derive(Debug, Clone, Copy)]
+struct RowClosePair {
+    cand: usize,
+    after_cell_close: usize,
+    after_ws: usize,
+    close_end: usize,
+    match_end: usize,
+}
+
+fn row_close_pairs(
+    src: &str,
+    range: &Range<usize>,
+    nested: &[PairedTableMatch],
+    opaque: &[(usize, usize)],
+    quote_depth: usize,
+) -> Vec<RowClosePair> {
+    let bytes = src.as_bytes();
+    let end = range.end;
+    let mut out = Vec::new();
+    let mut scan = range.start;
+    while scan < end {
+        let Some(rel) = src[scan..end].find("[[/") else {
+            break;
+        };
+        crate::work::record_work(1);
+        let cand = scan + rel;
+        if table_span_skip_end(nested, opaque, cand).is_none()
+            && let Some((after_cell_close, _)) = match_cell_close_tag(bytes, cand)
+            && after_cell_close <= end
+            && let Some(after_ws) = skip_table_ws(bytes, after_cell_close, quote_depth)
+            && after_ws + 8 <= end
+            && table_span_skip_end(nested, opaque, after_ws).is_none()
+            && starts_with_ascii_ci(bytes, after_ws, b"[[/row]]")
+        {
+            let close_end = after_ws + 8;
+            let match_end = if close_end < end && bytes[close_end] == b'\n' {
+                close_end + 1
+            } else {
+                close_end
+            };
+            out.push(RowClosePair {
+                cand,
+                after_cell_close,
+                after_ws,
+                close_end,
+                match_end,
+            });
+        }
+        scan = cand + 3;
+    }
+    out
+}
+
 pub(crate) fn scan_table_rows(
     src: &str,
     range: Range<usize>,
@@ -942,6 +1003,10 @@ pub(crate) fn scan_table_rows(
     let bytes = src.as_bytes();
     let end = range.end;
     let mut out = Vec::new();
+    // Close pairs depend on the row line's quote depth through
+    // `skip_table_ws`; cache a few depths and rebuild past the cap rather
+    // than letting an adversarial depth spread force unbounded tables.
+    let mut pair_cache: Vec<(usize, Vec<RowClosePair>)> = Vec::new();
     let mut pos = range.start;
     while pos < end {
         if let Some(skip_end) = table_span_skip_end(nested, opaque, pos) {
@@ -977,55 +1042,47 @@ pub(crate) fn scan_table_rows(
         if first_cell_head_end > end {
             break;
         }
-        // Find the earliest `[[/h?cell]]\s*[[/row]]` outside nested tables.
+        // Find the earliest `[[/h?cell]]\s*[[/row]]` outside nested tables
+        // from the precomputed pairs for this quote depth; only the poison
+        // check remains per candidate, in the same order the rescan
+        // visited them.
+        let uncached;
+        let pairs: &[RowClosePair] = if let Some(index) = pair_cache
+            .iter()
+            .position(|(depth, _)| *depth == quote_depth)
+        {
+            &pair_cache[index].1
+        } else if pair_cache.len() < 8 {
+            pair_cache.push((
+                quote_depth,
+                row_close_pairs(src, &range, nested, opaque, quote_depth),
+            ));
+            &pair_cache.last().expect("just pushed").1
+        } else {
+            uncached = row_close_pairs(src, &range, nested, opaque, quote_depth);
+            &uncached
+        };
         let mut poison = TablePoisonIndex::new(src, row_start);
-        let mut scan = first_cell_head_end;
+        let first = pairs.partition_point(|pair| pair.cand < first_cell_head_end);
         let mut found = None;
-        while scan < end {
-            if let Some(skip_end) = table_span_skip_end(nested, opaque, scan) {
-                scan = skip_end.min(end);
-                continue;
-            }
-            let Some(rel_close) = src[scan..end].find("[[/") else {
+        for pair in &pairs[first..] {
+            crate::work::record_work(1);
+            // REFCORR359: a deflist line inside the row whose extent lands
+            // between this cell close and the row close breaks the pair the
+            // same way it breaks a table close; the row walk continues to a
+            // later cell/row close pair.
+            if !poison.poisoned(pair.after_cell_close, pair.close_end) {
+                found = Some(PairedRowMatch {
+                    start: row_start,
+                    head_end,
+                    inner_start,
+                    inner_end: pair.after_ws,
+                    close_start: pair.after_ws,
+                    close_end: pair.close_end,
+                    match_end: pair.match_end,
+                });
                 break;
-            };
-            let cand = scan + rel_close;
-            if let Some(skip_end) = table_span_skip_end(nested, opaque, cand) {
-                scan = skip_end.min(end);
-                continue;
             }
-            if let Some((after_cell_close, _)) = match_cell_close_tag(bytes, cand)
-                && after_cell_close <= end
-                && let Some(after_ws) =
-                    skip_table_ws(bytes, after_cell_close, quote_depth)
-                && after_ws + 8 <= end
-                && table_span_skip_end(nested, opaque, after_ws).is_none()
-                && starts_with_ascii_ci(bytes, after_ws, b"[[/row]]")
-            {
-                let close_end = after_ws + 8;
-                let match_end = if close_end < end && bytes[close_end] == b'\n' {
-                    close_end + 1
-                } else {
-                    close_end
-                };
-                // REFCORR359: a deflist line inside the row whose extent
-                // lands between this cell close and the row close breaks
-                // the pair the same way it breaks a table close; the row
-                // walk continues to a later cell/row close pair.
-                if !poison.poisoned(after_cell_close, close_end) {
-                    found = Some(PairedRowMatch {
-                        start: row_start,
-                        head_end,
-                        inner_start,
-                        inner_end: after_ws,
-                        close_start: after_ws,
-                        close_end,
-                        match_end,
-                    });
-                    break;
-                }
-            }
-            scan = cand + 3;
         }
         if let Some(row) = found {
             pos = row.match_end;
@@ -1033,6 +1090,47 @@ pub(crate) fn scan_table_rows(
         } else {
             pos = row_start + 5;
         }
+    }
+    out
+}
+
+/// One usable `[[/h?cell]]` close in a scanned range, precomputed once so
+/// each cell attempt answers its close search with a `partition_point`
+/// instead of rescanning the remaining range for the next close.
+#[derive(Debug, Clone, Copy)]
+struct CellClose {
+    cand: usize,
+    close_end: usize,
+    is_header: bool,
+}
+
+fn cell_closes(
+    src: &str,
+    range: &Range<usize>,
+    nested: &[PairedTableMatch],
+    opaque: &[(usize, usize)],
+) -> Vec<CellClose> {
+    let bytes = src.as_bytes();
+    let end = range.end;
+    let mut out = Vec::new();
+    let mut scan = range.start;
+    while scan < end {
+        let Some(rel) = src[scan..end].find("[[/") else {
+            break;
+        };
+        crate::work::record_work(1);
+        let cand = scan + rel;
+        if table_span_skip_end(nested, opaque, cand).is_none()
+            && let Some((close_end, is_header)) = match_cell_close_tag(bytes, cand)
+            && close_end <= end
+        {
+            out.push(CellClose {
+                cand,
+                close_end,
+                is_header,
+            });
+        }
+        scan = cand + 3;
     }
     out
 }
@@ -1047,6 +1145,7 @@ pub(crate) fn scan_table_cells(
 ) -> Vec<PairedCellMatch> {
     let bytes = src.as_bytes();
     let end = range.end;
+    let closes = cell_closes(src, &range, nested, opaque);
     let mut out = Vec::new();
     let mut pos = range.start;
     while pos < end {
@@ -1069,43 +1168,25 @@ pub(crate) fn scan_table_cells(
         if head_end > end {
             break;
         }
-        let mut scan = head_end;
-        let mut found = None;
-        while scan < end {
-            if let Some(skip_end) = table_span_skip_end(nested, opaque, scan) {
-                scan = skip_end.min(end);
-                continue;
-            }
-            let Some(rel_close) = src[scan..end].find("[[/") else {
-                break;
+        let first = closes.partition_point(|close| close.cand < head_end);
+        let found = closes.get(first).map(|close| {
+            crate::work::record_work(1);
+            let match_end = if close.close_end < end && bytes[close.close_end] == b'\n' {
+                close.close_end + 1
+            } else {
+                close.close_end
             };
-            let cand = scan + rel_close;
-            if let Some(skip_end) = table_span_skip_end(nested, opaque, cand) {
-                scan = skip_end.min(end);
-                continue;
+            PairedCellMatch {
+                start: cell_start,
+                head_end,
+                body_start: head_end,
+                body_end: close.cand,
+                close_start: close.cand,
+                close_end: close.close_end,
+                match_end,
+                is_header: close.is_header,
             }
-            if let Some((close_end, is_header)) = match_cell_close_tag(bytes, cand)
-                && close_end <= end
-            {
-                let match_end = if close_end < end && bytes[close_end] == b'\n' {
-                    close_end + 1
-                } else {
-                    close_end
-                };
-                found = Some(PairedCellMatch {
-                    start: cell_start,
-                    head_end,
-                    body_start: head_end,
-                    body_end: cand,
-                    close_start: cand,
-                    close_end,
-                    match_end,
-                    is_header,
-                });
-                break;
-            }
-            scan = cand + 3;
-        }
+        });
         if let Some(cell) = found {
             pos = cell.match_end;
             out.push(cell);
@@ -1511,6 +1592,63 @@ mod tests {
             Some(src.find("ww").unwrap() - 1),
         );
     }
+    #[test]
+    fn table_row_close_search_stays_bounded_over_failed_rows() {
+        // Rows whose cell closes are never followed by a row close: every
+        // row attempt used to rescan all remaining close candidates.
+        let unit = "[[row]][[cell]]x[[/cell]]\n";
+        let src = unit.repeat(512);
+        crate::reset_work();
+        let rows = scan_table_rows(&src, 0..src.len(), &[], &[]);
+        eprintln!("rows storm: len={} work={}", src.len(), crate::work_units());
+        assert!(rows.is_empty());
+        assert!(
+            crate::work_units() <= 4 * src.len() + 1024,
+            "work {} for {} bytes",
+            crate::work_units(),
+            src.len()
+        );
+    }
+
+    #[test]
+    fn table_cell_close_search_stays_bounded_over_unclosed_cells() {
+        // No usable cell close anywhere: every cell attempt used to examine
+        // every remaining close candidate.
+        let src = format!("{}{}", "[[cell]]".repeat(512), "[[/div]]".repeat(512));
+        crate::reset_work();
+        let cells = scan_table_cells(&src, 0..src.len(), &[], &[]);
+        eprintln!(
+            "cells storm: len={} work={}",
+            src.len(),
+            crate::work_units()
+        );
+        assert!(cells.is_empty());
+        assert!(
+            crate::work_units() <= 4 * src.len() + 1024,
+            "work {} for {} bytes",
+            crate::work_units(),
+            src.len()
+        );
+    }
+
+    #[test]
+    fn table_row_close_pairs_cache_across_quote_depths() {
+        // One row per quote depth past the pair-cache cap, then a repeat of
+        // the first depth for the cache-hit path; every row still pairs
+        // with its own cell/row close.
+        let mut src = String::new();
+        for depth in 0..9 {
+            src.push_str(&">".repeat(depth));
+            if depth > 0 {
+                src.push(' ');
+            }
+            src.push_str("[[row]][[cell]]x[[/cell]][[/row]]\n");
+        }
+        src.push_str("[[row]][[cell]]y[[/cell]][[/row]]\n");
+        let rows = scan_table_rows(&src, 0..src.len(), &[], &[]);
+        assert_eq!(rows.len(), 10);
+    }
+
     #[test]
     fn targeted_source_cursor_and_table_scan_bounds() {
         let mut cursor = SourceCursor::from_start(" \t\r\nx");

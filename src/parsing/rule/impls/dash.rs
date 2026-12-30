@@ -178,6 +178,14 @@ mod tests {
         HtmlRender.render(&tree, &page_info, &settings).body
     }
 
+    fn render_html_with_errors(input: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(input);
+        let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
     #[test]
     fn wikidot_long_dash_runs_use_five_hyphen_strikethrough_chunks() {
         for (count, expected) in [
@@ -263,6 +271,30 @@ mod tests {
         assert_eq!(
             render_html("----[x]--"),
             "<p><span style=\"text-decoration: line-through;\">&#8212;[x]</span></p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_quad_dash_opens_strikethrough_before_table_delimiter() {
+        assert_eq!(
+            render_html_with_errors("---- --a b-- || x"),
+            "<p><span style=\"text-decoration: line-through;\">&#8212; &#8212;a b</span> || x</p>",
+        );
+        assert_eq!(
+            render_html_with_errors("[[a href=\"/x\"]]---- --a b-- || x[[/a]]"),
+            "<p><a href=\"/x\"><span style=\"text-decoration: line-through;\">&#8212; &#8212;a b</span> || x</a></p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_quad_dash_line_start_close_and_paragraph_break_rejection() {
+        assert_eq!(
+            render_html_with_errors("---- --a b || x\n-- c--"),
+            "<p><span style=\"text-decoration: line-through;\">&#8212; &#8212;a b || x<br /></span> c&#8212;</p>",
+        );
+        assert_eq!(
+            render_html_with_errors("---- --a || x\n\nb--"),
+            "<p>&#8212;&#8212; &#8212;a || x</p><p>b&#8212;</p>",
         );
     }
 }

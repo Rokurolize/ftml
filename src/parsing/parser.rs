@@ -3618,6 +3618,14 @@ impl<'r, 't> Parser<'r, 't> {
             && usize::from(self.accepts_partial_depth) == self.depth
     }
 
+    /// Whether the current rule runs inside a block nested in the partial's
+    /// body, rather than directly in that body.
+    #[inline]
+    pub(crate) fn in_block_within_partial(&self) -> bool {
+        self.accepts_partial_depth != 0
+            && self.depth > usize::from(self.accepts_partial_depth) + 1
+    }
+
     #[inline]
     pub fn in_note(&self) -> bool {
         self.boundary.in_note

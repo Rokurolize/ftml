@@ -4992,8 +4992,8 @@ where
     /// Whether the line after the current line break opens one of the
     /// formed blocks live precedes with a break after a nested list in
     /// an item body: a div, note, or collapsible block head, a heading,
-    /// or a horizontal rule (probes muse-probe-colmod-*). Code, align,
-    /// tabview, and list heads do not qualify.
+    /// a leaf quote, or a horizontal rule (probes muse-probe-colmod-*).
+    /// Code, align, tabview, and list heads do not qualify.
     pub(crate) fn wikidot_next_line_opens_list_break_block(&self) -> bool {
         if !matches!(
             self.current().token,
@@ -5010,6 +5010,9 @@ where
         }
         match probe.current().token {
             Token::Heading | Token::TripleDash => true,
+            Token::Quote => {
+                Self::wikidot_post_list_quote_head_is_leaf(probe.remaining().iter())
+            }
             Token::LeftBlock => probe.block_head_name_here().is_some_and(|name| {
                 matches!(
                     name.trim_end_matches('_').to_ascii_lowercase().as_str(),

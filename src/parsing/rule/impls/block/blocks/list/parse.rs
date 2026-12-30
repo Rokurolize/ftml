@@ -141,6 +141,7 @@ struct ExplicitListContext<'a> {
     flag_score: bool,
     in_head: bool,
     nested: bool,
+    in_item_body_block: bool,
     wikidot: bool,
     never_close: bool,
     is_list_container: bool,
@@ -3008,6 +3009,7 @@ fn emit_explicit_list_result<'r, 't>(
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let wikidot = ctx.wikidot;
     let nested = ctx.nested;
+    let continues_item = nested && !ctx.in_item_body_block;
     let flag_score = ctx.flag_score;
     let list_type = ctx.list_type;
     let opener_start = ctx.opener_start;
@@ -3119,7 +3121,7 @@ fn emit_explicit_list_result<'r, 't>(
         parser.record_wikidot_post_list_follower_wrap(stash_formed);
     }
     if parser.settings().layout.legacy()
-        && !nested
+        && !continues_item
         && !flag_score
         && !closer_has_same_line_residual
         && !content_after_list
@@ -3272,13 +3274,21 @@ fn emit_explicit_list_result<'r, 't>(
         return success_elements_with_paragraph_safety(false, output, errors);
     }
     if wikidot
-        && !nested
+        && !continues_item
         && !follower_wrap
         && parser.current().token == Token::LineBreak
         && parser.wikidot_next_line_is_post_list_keep_head()
     {
         parser.step()?;
         return ok!(false; vec![element, Element::LineBreak], errors);
+    }
+    if wikidot
+        && flag_score
+        && continues_item
+        && parser.current().token == Token::LineBreak
+        && parser.wikidot_next_line_opens_list_break_block()
+    {
+        parser.step()?;
     }
     if scored_trailing_space_blank {
         while parser.current().token == Token::Whitespace {
@@ -3412,6 +3422,10 @@ pub(super) fn parse_list_block_impl<'r, 't>(
     );
 
     let nested = parser.accepts_partial() == AcceptsPartial::ListItem;
+    let in_item_body_block = nested
+        && parser.in_block_within_partial()
+        && !parser.in_wikidot_span_body()
+        && !parser.in_wikidot_size_body();
     let wikidot = parser.settings().layout.legacy();
     let parser = &mut ParserWrap::new(parser, AcceptsPartial::ListItem);
 
@@ -3426,6 +3440,7 @@ pub(super) fn parse_list_block_impl<'r, 't>(
         flag_score,
         in_head,
         nested,
+        in_item_body_block,
         wikidot,
         never_close: wikidot && name != block_rule.accepts_names[0],
         is_list_container: block_rule.is_list_container(),
@@ -7189,7 +7204,10 @@ pub(super) fn wikidot_li_break_kept_before_block(element: &Element) -> bool {
     match element {
         Element::Container(container) => matches!(
             container.ctype(),
-            ContainerType::Div | ContainerType::Note | ContainerType::Header(_)
+            ContainerType::Div
+                | ContainerType::Note
+                | ContainerType::Header(_)
+                | ContainerType::Blockquote
         ),
         Element::Collapsible { .. } | Element::HorizontalRule => true,
         _ => false,
@@ -10514,6 +10532,7 @@ mod crossed_pipe_follower_tests {
             flag_score: true,
             in_head: false,
             nested: false,
+            in_item_body_block: false,
             wikidot: true,
             never_close: false,
             is_list_container: true,
@@ -10589,6 +10608,7 @@ mod crossed_pipe_follower_tests {
             flag_score: false,
             in_head: false,
             nested: false,
+            in_item_body_block: false,
             wikidot: true,
             never_close: false,
             is_list_container: true,
@@ -10655,6 +10675,7 @@ mod crossed_pipe_follower_tests {
             flag_score,
             in_head: false,
             nested: false,
+            in_item_body_block: false,
             wikidot: true,
             never_close: false,
             is_list_container: true,
@@ -11661,6 +11682,7 @@ mod crossed_pipe_follower_tests {
             flag_score: false,
             in_head: false,
             nested: false,
+            in_item_body_block: false,
             wikidot: true,
             never_close: false,
             is_list_container: true,

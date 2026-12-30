@@ -4777,6 +4777,19 @@ mod targeted_div_tests {
     }
 
     #[test]
+    fn div_body_end_ahead_finds_closer_inside_multiline_raw_run() {
+        // `has_body_end_block` skips over a raw run whose continuation
+        // line starts with `@@`, jumping past the `[[/div]]` inside it,
+        // so it reports no body end for this source. The body-end-ahead
+        // scan only skips same-line raw segments, so it steps through
+        // the run and finds the closer itself.
+        let (tokenization, page_info, settings) =
+            parser_for("[[div]]\n@@ [[/div]]\n@@ rest @@");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(wikidot_div_body_end_ahead(&parser, &BLOCK_DIV));
+    }
+
+    #[test]
     fn div_parser_helpers_cover_list_line_heads_and_iftags_scan() {
         let (tokenization, page_info, settings) = parser_for(" \n[[div]]");
         let mut parser = Parser::new(&tokenization, &page_info, &settings);

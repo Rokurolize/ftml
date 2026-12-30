@@ -49,6 +49,40 @@ fn wikidot_literal_div_line_text(text: &str) -> bool {
     lower.contains("[[div") && lower.contains("[[/div]]")
 }
 
+fn wikidot_compat_html_placeholder(text: &str) -> bool {
+    // Deepwell's preparation replaces runtime modules and html blocks with
+    // a generated placeholder token: the literal prefix, 32 hex chars, then
+    // I<index>X. Authored wikitext does not contain this shape.
+    let Some(rest) = text.strip_prefix("WIKIJUMPWIKIDOTCOMPATHTML") else {
+        return false;
+    };
+    let bytes = rest.as_bytes();
+    if bytes.len() < 35 {
+        return false;
+    }
+    bytes[..32].iter().all(|byte| byte.is_ascii_hexdigit())
+        && bytes[32] == b'I'
+        && bytes[bytes.len() - 1] == b'X'
+        && bytes[33..bytes.len() - 1]
+            .iter()
+            .all(|byte| byte.is_ascii_digit())
+}
+
+fn wikidot_lone_compat_placeholder_body(elements: &[Element<'_>]) -> bool {
+    match elements {
+        [Element::Text(text)] => wikidot_compat_html_placeholder(text),
+        [Element::Container(paragraph)]
+            if paragraph.ctype() == ContainerType::Paragraph =>
+        {
+            matches!(
+                paragraph.elements(),
+                [Element::Text(text)] if wikidot_compat_html_placeholder(text)
+            )
+        }
+        _ => false,
+    }
+}
+
 fn wikidot_bare_block_end_run(elements: &[Element<'_>]) -> bool {
     let mut joined = String::new();
     for element in elements {
@@ -2284,12 +2318,28 @@ impl<'t> ParagraphStack<'t> {
         // elements too (Deepwell E2E overhaul 2026-12-29: [[/ul]] followed
         // by [[module CSS]] rendered </ul><br><div> against the reference's
         // </ul><div>; FTML alone reproduces).
+        // An align container whose whole body is one generated placeholder
+        // (Deepwell's prepared form of [[module Rate]]) is the same seam
+        // once removed: on the reference's own expansion of these pages a
+        // hidden iftags documentation block sits between the list and the
+        // align container and its suppression seam absorbs the break, while
+        // Deepwell's preparation drops that block outright, leaving the
+        // placeholder-bearing align container as the first follower. The
+        // placeholder body is what identifies the prepared configuration;
+        // an authored align container with real content keeps the break,
+        // exactly as the reference renders it (Deepwell E2E-85 G2-B).
         let keep_post_list_break = self.suppression_seams.take_keep_post_list_break();
         if self.wikidot
             && (matches!(
                 &element,
                 Element::Delayed(delayed) if delayed.is_suppression_seam()
-            ) || matches!(&element, Element::Module(_) | Element::Style(_)))
+            ) || matches!(&element, Element::Module(_) | Element::Style(_))
+                || matches!(
+                    &element,
+                    Element::Container(container)
+                        if matches!(container.ctype(), ContainerType::Align(_))
+                            && wikidot_lone_compat_placeholder_body(container.elements())
+                ))
             && self.current.is_empty()
             && matches!(self.finished.last(), Some(Element::LineBreak))
             && matches!(

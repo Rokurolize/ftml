@@ -416,3 +416,65 @@ fn module_body_is_opaque_to_div_pairing() {
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
     assert!(html.contains("module ListPages"), "{html}");
 }
+
+#[test]
+fn scored_div_with_comment_inside_list_pages_body_keeps_its_closer() {
+    // Reduced from en/fragment:peppo-card-collection: a comment inside a
+    // ListPages body is literal-region text, so comment consumption during
+    // the scored-div closer scan must stop at that comment's own closer
+    // instead of swallowing through the standalone comment after the div.
+    let html = render_wikidot(concat!(
+        "[[div]]\n",
+        "[[div_]]\n",
+        "[[module ListPages]]\n",
+        "[[div]]\n",
+        "[!-- a --]\n",
+        "[[/div]]\n",
+        "[[/module]]\n",
+        "[[/div]]\n",
+        "\n",
+        "[!-- x --]\n",
+        "\n",
+        "[[div_]]\n",
+        "y\n",
+        "[[/div]]\n",
+        "[[/div]]\n",
+    ));
+    assert_eq!(
+        html,
+        "<div><div><p>TODO: module ListPages</p></div><div>y</div></div>",
+    );
+}
+
+#[test]
+fn scored_div_with_comment_in_module_body_div_head_keeps_its_closer() {
+    // The en/fragment:peppo-card-collection shape itself: div tags inside a
+    // ListPages body are template text, so the scored-div closer scan must
+    // not count them, and a comment inside such a div head must not make
+    // the scan jump to a later standalone comment.
+    let html = render_wikidot(concat!(
+        "[[div class=\"card-box\"]]\n",
+        "\n",
+        "[[div_ class=\"card\"]]\n",
+        "\n",
+        "[[module ListPages fullname=\"x\" category=\"*\"]]\n",
+        "[[div class=\"floater\"]]\n",
+        "[[div class=\"[!-- --]pic [!----]\"]]\n",
+        "body\n",
+        "[[/div]]\n",
+        "[[/div]]\n",
+        "[[/module]]\n",
+        "[[/div]]\n",
+        "\n",
+        "[!-- bookmark --]\n",
+        "\n",
+        "[[div_ class=\"card\"]]\n",
+        "y\n",
+        "[[/div]]\n",
+        "[[/div]]\n",
+    ));
+    assert_eq!(
+        html,
+        "<div class=\"card-box\"><div class=\"card\"><p>TODO: module ListPages</p></div><div class=\"card\">y</div></div>",
+    );
+}

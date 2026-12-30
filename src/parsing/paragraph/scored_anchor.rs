@@ -3121,13 +3121,15 @@ mod tests {
                 .any(|e| matches!(e, Element::Text(t) if t == "next"))
         );
 
-        let unscored_div = Element::Container(Container::new(
-            ContainerType::Div,
-            vec![paragraph(vec![text!("p")])],
-            AttributeMap::new(),
-        ));
+        let unscored_div = || {
+            Element::Container(Container::new(
+                ContainerType::Div,
+                vec![paragraph(vec![text!("p")])],
+                AttributeMap::new(),
+            ))
+        };
         let mut elements = vec![
-            Element::DefinitionList(vec![deflist_item("k", vec![unscored_div])]),
+            Element::DefinitionList(vec![deflist_item("k", vec![unscored_div()])]),
             paragraph(vec![text!("next")]),
         ];
         lower_wikidot_deflist_div_breaks(&mut elements);
@@ -3136,6 +3138,26 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, Element::Text(t) if t == "next"))
         );
+
+        // Unscored div value with a trailing item: the div body leaks out
+        // and the trailing item resumes as its own definition list
+        // (rc295-09 shape at this lowering stage).
+        let mut elements = vec![Element::DefinitionList(vec![
+            deflist_item("k1", vec![unscored_div()]),
+            deflist_item("k2", vec![text!("v2")]),
+        ])];
+        lower_wikidot_deflist_div_breaks(&mut elements);
+        assert_eq!(elements.len(), 4);
+        assert!(matches!(
+            &elements[1],
+            Element::Container(p) if p.ctype() == ContainerType::Paragraph
+        ));
+        assert!(matches!(elements[2], Element::LineBreak));
+        assert!(matches!(
+            &elements[3],
+            Element::DefinitionList(items)
+                if items.len() == 1 && items[0].key_string == "k2"
+        ));
     }
 
     #[test]

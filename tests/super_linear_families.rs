@@ -1342,3 +1342,20 @@ fn iftags_matching_keeps_nested_and_opaque_boundaries() {
     assert!(html.contains("[[iftags +x]]"), "{html}");
     assert!(html.contains("[[/iftags]]"), "{html}");
 }
+
+#[test]
+fn deeply_nested_iftags_past_the_scan_depth_limit_stay_bounded() {
+    // Nesting past the scanner depth limit is treated as unmatched at
+    // that depth instead of recursing until the stack overflows; the
+    // inner blocks still match and the body still renders.
+    let count = 1100usize;
+    let mut input = "[[iftags -x]]".repeat(count);
+    input.push_str("CORE");
+    input.push_str(&"[[/iftags]]".repeat(count));
+    let (html, work) = render_counted(&input);
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "nested iftags x {count} used {work} work units",
+    );
+    assert!(html.contains("CORE"), "{html}");
+}

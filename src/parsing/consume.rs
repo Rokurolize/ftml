@@ -2732,6 +2732,37 @@ fn wikidot_trailing_space_after_scored_alias_close(parser: &Parser<'_, '_>) -> b
     name.eq_ignore_ascii_case("span") || name.eq_ignore_ascii_case("a")
 }
 
+/// G3: if the line after the current break opens with a comment glued to
+/// its head, the offset (into the remaining tokens) of the first token
+/// after the comment run, skipping whitespace between and after comments.
+/// The reference deletes such comments before line classification, so the
+/// follower line classifies by what follows them. Returns `None` when no
+/// comment is glued to the break (a space-led line keeps its padded
+/// classification) or when a comment has no terminator (the comment then
+/// stays opaque and classifies as itself).
+fn glued_comment_follower_offset(parser: &Parser<'_, '_>) -> Option<usize> {
+    if !parser.settings().layout.legacy() {
+        return None;
+    }
+    if parser.look_ahead(0).map(|token| token.token) != Some(Token::LeftComment) {
+        return None;
+    }
+    let remaining = parser.remaining();
+    let mut index = 0;
+    loop {
+        match remaining.get(index).map(|token| token.token) {
+            Some(Token::LeftComment) => {
+                let window = crate::parsing::collect::TokenWindow::from_slice(
+                    &remaining[index..],
+                )?;
+                index += crate::parsing::collect::comment_bridge_end(window)?;
+            }
+            Some(Token::Whitespace) => index += 1,
+            _ => return Some(index),
+        }
+    }
+}
+
 fn try_consume_line_break<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError>
@@ -2790,15 +2821,22 @@ where
     }
 
     let next = parser.next_three_tokens();
+    // G3: the reference deletes a comment before line classification, so
+    // a comment glued to the follower line classifies by the first token
+    // after the comment run rather than by the comment itself.
+    let comment_follower = glued_comment_follower_offset(parser);
+    let head_offset = comment_follower.unwrap_or(0);
+    let follower = parser.look_ahead(head_offset).map(|token| token.token);
+    let follower_next = parser.look_ahead(head_offset + 1).map(|token| token.token);
     let starts_definition =
-        next.1 == Some(Token::Colon) && next.2 == Some(Token::Whitespace);
-    let starts_block = matches!(next.1, Some(Token::LeftBlock | Token::LeftBlockStar));
+        follower == Some(Token::Colon) && follower_next == Some(Token::Whitespace);
+    let starts_block = matches!(follower, Some(Token::LeftBlock | Token::LeftBlockStar));
     if starts_definition
         || (starts_block && !upcoming_block_ends_with_single_bracket(parser))
     {
         if parser.settings().layout.legacy()
             && parser.current().slice != "\\"
-            && matches!(next.1, Some(Token::LeftBlock))
+            && follower == Some(Token::LeftBlock)
         {
             if wikidot_upcoming_scored_explicit_list(parser) {
                 parser.step()?;
@@ -2810,7 +2848,7 @@ where
             }
         }
         let keep_for_explicit_list = parser.settings().layout.legacy()
-            && matches!(next.1, Some(Token::LeftBlock))
+            && follower == Some(Token::LeftBlock)
             && wikidot_upcoming_explicit_list(parser);
         if !keep_for_explicit_list {
             return Ok(None);
@@ -2849,9 +2887,12 @@ where
     } else {
         0
     };
+    let follower_offset = comment_follower.unwrap_or(next_offset);
     let leading_space_keeps_break = parser.settings().layout.legacy() && next_offset == 1;
-    let looks_skippable = parser.look_ahead(next_offset).is_some_and(|token| {
-        let following = parser.look_ahead(next_offset + 1).map(|next| next.token);
+    let looks_skippable = parser.look_ahead(follower_offset).is_some_and(|token| {
+        let following = parser
+            .look_ahead(follower_offset + 1)
+            .map(|next| next.token);
         let valid_shape = match token.token {
             Token::Heading => {
                 !leading_space_keeps_break && following == Some(Token::Whitespace)
@@ -2869,7 +2910,7 @@ where
                         && !(parser.settings().layout.legacy()
                             && matches!(
                                 parser
-                                    .look_ahead(next_offset + 2)
+                                    .look_ahead(follower_offset + 2)
                                     .map(|token| token.token),
                                 None | Some(Token::InputEnd)
                             )))
@@ -2877,11 +2918,11 @@ where
                             let equals_after = parser
                                 .remaining()
                                 .iter()
-                                .skip(next_offset + 1)
+                                .skip(follower_offset + 1)
                                 .take_while(|next| next.token == Token::Equals)
                                 .count();
                             equals_after >= 3 && {
-                                let mut index = next_offset + 1 + equals_after;
+                                let mut index = follower_offset + 1 + equals_after;
                                 if !parser.settings().layout.legacy()
                                     && parser.look_ahead(index).is_some_and(|token| {
                                         token.token == Token::Whitespace
@@ -2911,7 +2952,9 @@ where
                 !leading_space_keeps_break
                     && (!parser.settings().layout.legacy()
                         || matches!(
-                            parser.look_ahead(next_offset + 1).map(|next| next.token),
+                            parser
+                                .look_ahead(follower_offset + 1)
+                                .map(|next| next.token),
                             Some(
                                 Token::LineBreak
                                     | Token::ParagraphBreak
@@ -2946,7 +2989,7 @@ where
         false
     } else if looks_skippable
         && matches!(
-            parser.look_ahead(next_offset).map(|token| token.token),
+            parser.look_ahead(follower_offset).map(|token| token.token),
             Some(Token::BulletItem | Token::NumberedItem)
         )
     {
@@ -2972,7 +3015,7 @@ where
         && parser.wikidot_top_boundary_is_li()
         && (parser.in_wikidot_span_body() || parser.in_wikidot_size_body())
         && matches!(
-            parser.look_ahead(next_offset).map(|token| token.token),
+            parser.look_ahead(follower_offset).map(|token| token.token),
             Some(Token::Heading | Token::Quote | Token::Equals | Token::TripleDash)
         );
 

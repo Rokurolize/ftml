@@ -20,8 +20,8 @@
 
 use super::prelude::*;
 use super::{
-    RULE_BLOCKQUOTE, RULE_CENTER, RULE_CLEAR_FLOAT, RULE_HEADER, RULE_HORIZONTAL_RULE,
-    RULE_LIST, RULE_SECTION_MARKER, RULE_TABLE,
+    RULE_BLOCKQUOTE, RULE_CENTER, RULE_CLEAR_FLOAT, RULE_COMMENT, RULE_HEADER,
+    RULE_HORIZONTAL_RULE, RULE_LIST, RULE_SECTION_MARKER, RULE_TABLE,
 };
 
 pub const RULE_LINE_BREAK: Rule = Rule {
@@ -208,6 +208,28 @@ where
             parser.prepare_quote_body_line()?;
         }
 
+        // G3: the reference deletes a comment before line classification,
+        // so a comment glued to an own-line head must not keep the break:
+        // consume the comment run (each comment must vanish) and classify
+        // by the head that follows it.
+        if parser.settings().layout.legacy()
+            && parser.current().token == Token::LeftComment
+        {
+            loop {
+                let comment = match RULE_COMMENT.try_consume(parser) {
+                    Ok(comment) => comment,
+                    Err(_) => return Ok(false),
+                };
+                if !matches!(comment.item, Elements::None) {
+                    return Ok(false);
+                }
+                parser.get_optional_space()?;
+                if parser.current().token != Token::LeftComment {
+                    break;
+                }
+            }
+        }
+
         if parser.settings().layout.legacy()
             && padded
             && matches!(
@@ -343,6 +365,43 @@ mod tests {
         assert_eq!(
             render_wikidot("[[size]]a[[/size]] [[size foo]]b[[/size]]"),
             "<p>[[size]]a[<a href=\"/size]]\">[[size foo</a>]b[[/size]]</p>"
+        );
+    }
+
+    #[test]
+    fn wikidot_comment_glued_block_follower_drops_residue_break() {
+        // G3: the reference deletes a comment before line classification,
+        // so a comment glued to the follower block's head after a blank
+        // line leaves no residue break (the no-comment shape renders the
+        // same way).
+        assert_eq!(
+            render_wikidot(
+                "[[div class=\"article\"]]\nx\n[[/div]]\n\n[!-- c --][[div class=\"article\"]]\nz\n[[/div]]"
+            ),
+            "<div class=\"article\"><p>x</p></div><div class=\"article\"><p>z</p></div>"
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[div class=\"article\"]]\nx\n[[/div]]\n\n[!-- c --]+ Heading"
+            ),
+            "<div class=\"article\"><p>x</p></div><h1 id=\"toc0\"><span>Heading</span></h1>"
+        );
+    }
+
+    #[test]
+    fn wikidot_comment_glued_follower_after_list_keeps_break() {
+        // G3 mirror: after a list the same comment-glued follower keeps
+        // the break the reference keeps; the comment must not classify
+        // the follower line as same-paragraph content.
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n\n[!-- c --][[div class=\"article\"]]\nz\n[[/div]]"
+            ),
+            "<ul>\n<li>x</li>\n</ul><br />\n<div class=\"article\"><p>z</p></div>"
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n\n[!-- c --]+ Heading"),
+            "<ul>\n<li>x</li>\n</ul><br />\n<h1 id=\"toc0\"><span>Heading</span></h1>"
         );
     }
 

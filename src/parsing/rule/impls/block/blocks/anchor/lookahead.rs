@@ -925,6 +925,9 @@ pub(super) fn anchor_closers_eaten_by_code_token(
 
 pub(super) fn wikidot_anchor_opener_end(source: &str, pos: usize) -> Option<usize> {
     let bytes = source.as_bytes();
+    if crate::parsing::wikidot_scored::inside_triple_link(source, pos) {
+        return None;
+    }
     if bytes.get(pos..pos + 2) != Some(b"[[".as_slice()) {
         return None;
     }

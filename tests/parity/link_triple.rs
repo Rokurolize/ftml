@@ -628,3 +628,13 @@ fn wikidot_triple_link_label_crossline_raw_pair_stays_literal() {
         "<p><a href=\"/page\">a@@x y@@b</a></p>",
     );
 }
+
+/// The second bracket of a triple link is not an anchor opener: the
+/// reference tokenizes `[[[` as a triple link first, so a following
+/// real `[[a href=...]]` still claims its own `[[/a]]` closer.
+#[test]
+fn wikidot_triple_link_does_not_shadow_following_anchor() {
+    let html = render("[[[a b|]]] [[a href=\"stop-me\"]]label[[/a]]");
+    assert!(html.contains(r#"href="stop-me">label</a>"#), "{html}");
+    assert!(!html.contains("[[a href"), "{html}");
+}

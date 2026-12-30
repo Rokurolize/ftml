@@ -31,6 +31,24 @@ pub(crate) enum ScoredConstruct {
     Size,
 }
 
+/// Whether `pos` is the second bracket of a complete `[[[...]]]`
+/// triple link, which the reference tokenizes as a link first, so
+/// the `[[<tag>` at `pos` is never a scored opener. An incomplete
+/// `[[[` (no `]]]` before the next `[[`) leaves the inner opener
+/// live, matching the reference's spare-bracket anchor pairing.
+pub(crate) fn inside_triple_link(source: &str, pos: usize) -> bool {
+    if pos == 0 || source.as_bytes()[pos - 1] != b'[' {
+        return false;
+    }
+    let Some(rest) = source.get(pos + 2..) else {
+        return false;
+    };
+    let Some(close) = rest.find("]]]") else {
+        return false;
+    };
+    !rest[..close].contains("[[")
+}
+
 impl ScoredConstruct {
     /// Canonical lowercase Wikidot tag name for this construct.
     pub(crate) const fn tag_name(self) -> &'static str {
@@ -53,6 +71,9 @@ impl ScoredConstruct {
         source: &str,
         pos: usize,
     ) -> Option<(bool, usize)> {
+        if inside_triple_link(source, pos) {
+            return None;
+        }
         let rest = source.get(pos..)?;
         if !rest.starts_with("[[") {
             return None;

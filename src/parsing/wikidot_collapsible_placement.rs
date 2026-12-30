@@ -1432,6 +1432,19 @@ mod targeted_collapsible_placement_tests {
     }
 
     #[test]
+    fn repair_swapped_walk_descends_into_color_children() {
+        let mut colored = Element::Color(Box::new(ColorElement {
+            color: cow!("red"),
+            background: false,
+            elements: vec![collapsible(vec![paragraph(vec![Element::Text(cow!("x"))])])],
+            attributes: AttributeMap::new(),
+        }));
+        let mut region = 0;
+        repair_swapped_walk_into(&mut colored, &[false], &mut region);
+        assert_eq!(region, 1);
+    }
+
+    #[test]
     fn collapsible_placement_vector_helpers_cover_shape_branches() {
         let mut elements = vec![list(vec![ListItem::Elements {
             elements: vec![collapsible(vec![paragraph(vec![Element::Text(cow!(

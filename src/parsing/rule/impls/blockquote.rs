@@ -5786,6 +5786,8 @@ fn push_native_quote_row<'t>(
     if wikidot_block_open_row {
         stack.record_next_element_line_start(true);
     }
+    let inline_break_row =
+        note_block || wikidot && (alignment_block || wikidot_tabview_row_end);
     if let Some(counts) = split_counts {
         let leaves_following_content_unwrapped = row
             .elements
@@ -5829,7 +5831,7 @@ fn push_native_quote_row<'t>(
                 }))
                 || wikidot_block_close_row;
             for element in slice {
-                let element_safe = if note_block && element == Element::LineBreak {
+                let element_safe = if inline_break_row && element == Element::LineBreak {
                     true
                 } else if per_element {
                     element.paragraph_safe()
@@ -5917,7 +5919,7 @@ fn push_native_quote_row<'t>(
             && row_has_quote_residue(&row.elements);
     let mut before_fused_list = wrap_fused_leading;
     for element in row.elements {
-        let paragraph_safe = if note_block && element == Element::LineBreak {
+        let paragraph_safe = if inline_break_row && element == Element::LineBreak {
             true
         } else if per_element
             || (before_fused_list && !matches!(element, Element::List { .. }))

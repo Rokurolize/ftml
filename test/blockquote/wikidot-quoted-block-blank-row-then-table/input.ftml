@@ -1,0 +1,51 @@
+> [[div]]
+> a
+> [[/div]]
+> 
+> || c || d ||
+
+next
+
+> [[note]]
+> a
+> [[/note]]
+> 
+> || c || d ||
+
+next
+
+> [[collapsible]]
+> a
+> [[/collapsible]]
+> 
+> || c || d ||
+
+next
+
+> [[div]]
+> [[div]]
+> a
+> [[/div]]
+> 
+> || c || d ||
+> [[/div]]
+
+next
+
+> [[div]]
+> [[note]]
+> a
+> [[/note]]
+> 
+> || c || d ||
+> [[/div]]
+
+next
+
+> [[div]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+> 
+> || c || d ||
+> [[/div]]

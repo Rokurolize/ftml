@@ -2664,11 +2664,11 @@ impl<'t> ParagraphStack<'t> {
                     Some(Element::Container(container))
                         if matches!(
                             container.ctype(),
-                            ContainerType::Note | ContainerType::Align(_)
+                            ContainerType::Div | ContainerType::Note | ContainerType::Align(_)
                         )
                 ) || matches!(
                     self.finished.last(),
-                    Some(Element::Collapsible { .. })
+                    Some(Element::Collapsible { .. } | Element::TabView(_))
                 ))
             {
                 self.current.push(Element::LineBreak);

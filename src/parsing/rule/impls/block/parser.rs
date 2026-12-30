@@ -14578,6 +14578,11 @@ mod tests {
 
     #[test]
     fn pairing_scan_work_is_linear_in_gate_count() {
+        // Closed `[[iftags]]` gates: the pairing scan runs once per gate
+        // head during the legacy block parse. The parser is driven
+        // directly because `crate::parse` runs on a scoped worker thread
+        // and the scan-step counter is thread-local, so counting through
+        // the public pipeline always reads zero and proves nothing.
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let mut previous = None;
@@ -14585,10 +14590,18 @@ mod tests {
             let input = "[[iftags -x]]\nshown\n[[/iftags]]\n".repeat(count);
             let tokenization = crate::tokenize(&input);
             reset_iftags_pairing_scan_steps();
-            let (_, errors): (_, Vec<ParseError>) =
-                crate::parse(&tokenization, &page_info, &settings).into();
-            assert!(errors.is_empty(), "{count}: {errors:?}");
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            loop {
+                let _ = parser.wikidot_iftags_pairing_end();
+                if parser.current().token == Token::InputEnd || parser.step().is_err() {
+                    break;
+                }
+            }
             let steps = iftags_pairing_scan_steps();
+            assert!(
+                steps > 0,
+                "{count} gates recorded no scan steps; the counter is not observing the scan",
+            );
             assert!(
                 steps <= input.len() * 2,
                 "{count} gates took {steps} scan steps for {} bytes",

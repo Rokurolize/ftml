@@ -4542,10 +4542,17 @@ where
                                     })
                             {
                                 let open_byte = stack[index].1;
-                                let crossed = li_events
-                                    .range(open_byte + 1..close_pos)
-                                    .next()
-                                    .is_some();
+                                let balanced_note = frame == CrossFrame::Note
+                                    && index + 1 == stack.len()
+                                    && redundant
+                                        .range(open_byte + 1..close_pos)
+                                        .next()
+                                        .is_none();
+                                let crossed = !balanced_note
+                                    && li_events
+                                        .range(open_byte + 1..close_pos)
+                                        .next()
+                                        .is_some();
                                 let crossed_borrow_only =
                                     matches!(frame, CrossFrame::Div | CrossFrame::Note)
                                         && stack[index + 1..]

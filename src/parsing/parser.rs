@@ -2902,6 +2902,19 @@ impl<'r, 't> Parser<'r, 't> {
                 }
             }
         }
+        if pair.kind == block_pairs::WikidotBlockKind::Note
+            && self
+                .shared
+                .store
+                .memos
+                .borrow()
+                .wikidot_li_cross_scan
+                .as_ref()
+                .and_then(|scan| scan.divcoll_pairs.get(&pair.closer_byte))
+                .is_some_and(|(_, crossed)| !crossed)
+        {
+            return false;
+        }
         let cursor = self.shared.store.cursor.borrow();
         let boundaries = &cursor.wikidot_li_body_boundaries;
         let (lo, hi) = if pair.head_byte < pair.closer_byte {

@@ -1,0 +1,9 @@
+> b[[embed]]http://example.com/x[[/embed]]
+
+next
+
+[[div]]
+> a
+> b[[embed]]http://example.com/x[[/embed]]
+> c
+[[/div]]

@@ -96,7 +96,7 @@ fn trim_space_around_error_blocks(elements: &mut Vec<Element<'_>>) {
     elements.retain(|element| !matches!(element, Element::Text(text) if text.is_empty()));
 }
 
-fn is_error_block(element: &Element<'_>) -> bool {
+pub(crate) fn is_error_block(element: &Element<'_>) -> bool {
     matches!(
         element,
         Element::Container(container)

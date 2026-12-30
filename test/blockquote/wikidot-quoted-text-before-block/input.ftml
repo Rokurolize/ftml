@@ -1,0 +1,77 @@
+> pre
+> post: [[div]]
+> a
+> [[/div]]
+> after
+
+next
+
+> pre
+> post: [[collapsible]]
+> a
+> [[/collapsible]]
+> after
+
+next
+
+> pre
+> post: [[note]]
+> a
+> [[/note]]
+> after
+
+next
+
+> pre
+> post: [[table]]
+> [[row]]
+> [[cell]]a[[/cell]]
+> [[/row]]
+> [[/table]]
+> after
+
+next
+
+> one
+> 
+> two
+> post: [[div]]
+> a
+> [[/div]]
+> 
+> after
+
+next
+
+> one
+> 
+> two
+> post: [[collapsible]]
+> a
+> [[/collapsible]]
+> 
+> after
+
+next
+
+> one
+> 
+> two
+> post: [[note]]
+> a
+> [[/note]]
+> 
+> after
+
+next
+
+> one
+> 
+> two
+> post: [[table]]
+> [[row]]
+> [[cell]]a[[/cell]]
+> [[/row]]
+> [[/table]]
+> 
+> after

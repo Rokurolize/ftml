@@ -1716,4 +1716,15 @@ fn wikidot_blockquote_indented_list_marker_after_prose_stays_literal() {
     );
     assert_eq!(nested.matches("<ul>").count(), 2, "{nested}");
     assert!(nested.contains("<li>nested</li>"), "{nested}");
+
+    for (source, literal) in [
+        ("> [[div]]\n> intro\n>  #\titem\n> [[/div]]", "# item"),
+        ("> [[div]]\n> intro\n>  *\titem\n> [[/div]]", "* item"),
+        ("> [[div]]\n> intro\n>  *\n> [[/div]]", "*"),
+        ("> [[div]]\n> intro\n>  #\n> [[/div]]", "#"),
+    ] {
+        let html = render(source);
+        let expected = format!("<p>intro<br />\n{literal}</p>");
+        assert!(html.contains(&expected), "{html}");
+    }
 }

@@ -22,11 +22,12 @@ use super::arguments::{Arguments, wikidot_attribute_control_only_is_preserved};
 use super::{BlockKind, BlockRule};
 use crate::layout::Layout;
 use crate::parsing::collect::{
-    CommentElidedText, ResolvedText, collect_comment_elided_keep, collect_text_keep,
-    collect_text_resolved_fused, collect_text_resolved_fused_tracked,
+    CommentElidedText, ResolvedText, TokenWindow, collect_comment_elided_keep,
+    collect_text_keep, collect_text_resolved_fused, collect_text_resolved_fused_tracked,
     collect_text_resolved_fused_tracked_asserted,
-    collect_text_resolved_fused_tracked_quoted, consume_iftags_segment,
-    consume_iftags_segment_fused, consume_valid_comment, iftags_segment_fused,
+    collect_text_resolved_fused_tracked_quoted, comment_bridge_end,
+    consume_iftags_segment, consume_iftags_segment_fused, consume_valid_comment,
+    iftags_segment_fused,
 };
 use crate::parsing::condition::ParseCondition;
 use crate::parsing::consume::consume;
@@ -5003,7 +5004,11 @@ where
         if self.current().token != Token::LineBreak {
             return false;
         }
-        for extracted in self.remaining() {
+        let legacy = self.settings().layout.legacy();
+        let remaining = self.remaining();
+        let mut index = 0;
+        while let Some(extracted) = remaining.get(index) {
+            index += 1;
             match extracted.token {
                 Token::Whitespace => {}
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
@@ -5014,6 +5019,20 @@ where
                 // before a following div: explicit-pre-dissolves-before-div).
                 Token::LeftBlock | Token::LeftBlockStar | Token::LeftBlockEnd => {
                     return false;
+                }
+                // G3: the reference deletes a comment before classification,
+                // so a comment glued to the follower line classifies by what
+                // follows it, not as content itself. A comment with no
+                // terminator stays opaque and counts as content, as before.
+                Token::LeftComment if legacy => {
+                    let Some(window) = TokenWindow::from_slice(&remaining[index - 1..])
+                    else {
+                        return true;
+                    };
+                    match comment_bridge_end(window) {
+                        Some(end) => index += end - 1,
+                        None => return true,
+                    }
                 }
                 _ => return true,
             }
@@ -5069,11 +5088,14 @@ where
         if self.current().token != Token::LineBreak {
             return false;
         }
-        let mut remaining = self.remaining().iter();
+        let legacy = self.settings().layout.legacy();
+        let remaining = self.remaining();
+        let mut index = 0;
         loop {
-            let Some(extracted) = remaining.next() else {
+            let Some(extracted) = remaining.get(index) else {
                 return false;
             };
+            index += 1;
             match extracted.token {
                 Token::Whitespace => {}
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
@@ -5081,7 +5103,23 @@ where
                 }
                 Token::Heading | Token::TripleDash => return true,
                 Token::Quote => {
-                    return Self::wikidot_post_list_quote_head_is_leaf(remaining);
+                    return Self::wikidot_post_list_quote_head_is_leaf(
+                        remaining[index..].iter(),
+                    );
+                }
+                // G3: the reference deletes a comment before classification,
+                // so a comment glued to a keep-class head still keeps the
+                // break. A comment with no terminator stays opaque and is
+                // not a keep head, as before.
+                Token::LeftComment if legacy => {
+                    let Some(window) = TokenWindow::from_slice(&remaining[index - 1..])
+                    else {
+                        return false;
+                    };
+                    match comment_bridge_end(window) {
+                        Some(end) => index += end - 1,
+                        None => return false,
+                    }
                 }
                 _ => return false,
             }

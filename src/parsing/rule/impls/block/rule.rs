@@ -522,6 +522,30 @@ fn block_skip<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elemen
     parser.step()?;
     let quote_body = parser.quote_body_cursor().is_some();
 
+    // G3: the reference deletes a comment before block classification, so
+    // a comment glued to the follower block's head must not defeat the
+    // skip. Consume the comment run here (each comment must vanish;
+    // anything else keeps the ordinary line-break path) and let the head
+    // check below classify the block itself.
+    if parser.settings().layout.legacy()
+        && !quote_body
+        && parser.current().token == Token::LeftComment
+    {
+        loop {
+            let comment =
+                crate::parsing::rule::impls::RULE_COMMENT.try_consume(parser)?;
+            if !matches!(comment.item, Elements::None) {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
+            while parser.current().token == Token::Whitespace {
+                parser.step()?;
+            }
+            if parser.current().token != Token::LeftComment {
+                break;
+            }
+        }
+    }
+
     let result = parser.evaluate_fn(|parser| {
         if quote_body {
             match parser.prepare_quote_body_line()? {

@@ -108,7 +108,7 @@ mod tests {
         assert!(!wikidot_footnote_div_body_literalizes("x", 3));
         assert!(!wikidot_footnote_div_body_literalizes("x\nbody", 0));
         assert!(wikidot_footnote_div_body_literalizes("\n \n[[/div]]", 0));
-        assert!(wikidot_footnote_div_body_literalizes(
+        assert!(!wikidot_footnote_div_body_literalizes(
             "\r\n[[code x]][[/div]]",
             0
         ));

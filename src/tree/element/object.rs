@@ -231,6 +231,11 @@ pub enum Element<'t> {
     TableOfContents {
         attributes: AttributeMap<'t>,
         align: Option<Alignment>,
+        /// Span/size scopes crossing a floated table of contents wrap its
+        /// action bar and title in live Wikidot. Renderer-owned
+        /// compatibility wrappers, not authored attributes.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        wikidot_label_spans: Vec<AttributeMap<'t>>,
     },
 
     /// A footnote reference.
@@ -945,9 +950,17 @@ impl<'t> Element<'t> {
                     outer_close_eof: frame.outer_close_eof,
                 }))
             }
-            Element::TableOfContents { align, attributes } => Element::TableOfContents {
+            Element::TableOfContents {
+                align,
+                attributes,
+                wikidot_label_spans,
+            } => Element::TableOfContents {
                 align: *align,
                 attributes: attributes.to_owned(),
+                wikidot_label_spans: wikidot_label_spans
+                    .iter()
+                    .map(|spans| spans.to_owned())
+                    .collect(),
             },
             Element::Footnote(reference) => Element::Footnote(*reference),
             Element::FootnoteBlock {

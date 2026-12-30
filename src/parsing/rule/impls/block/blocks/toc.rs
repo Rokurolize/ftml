@@ -207,7 +207,11 @@ fn parse_fn<'r, 't>(
     }
     let attributes = arguments.to_attribute_map(parser.settings());
     let align = FloatAlignment::parse(name).map(|float| float.align);
-    let element = Element::TableOfContents { align, attributes };
+    let element = Element::TableOfContents {
+        align,
+        attributes,
+        wikidot_label_spans: Vec::new(),
+    };
     if parser.settings().layout.legacy()
         && let Some(clear_float) = legacy_toc_suffix_clear_float(parser)
     {
@@ -337,7 +341,7 @@ mod tests {
         assert_eq!(tree.elements.len(), 1);
         assert!(matches!(
             &tree.elements[0],
-            Element::TableOfContents { align, attributes }
+            Element::TableOfContents { align, attributes, .. }
                 if *align == Some(Alignment::Right)
                     && attributes.get().get("id").map(|value| value.as_ref())
                         == Some("u-contents")

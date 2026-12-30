@@ -18,7 +18,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::iframe::{render_wikidot_heading_contents, render_wikidot_inline_html_run};
+use super::iframe::{
+    render_legacy_iframe, render_wikidot_heading_contents, render_wikidot_inline_html_run,
+};
 use super::prelude::*;
 use crate::tree::{
     ColorElement, Container, ContainerType, Embed, HtmlTag, WIKIDOT_EMPTY_QUOTE_MARKER,
@@ -432,6 +434,13 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
             );
         });
     } else if layout.legacy()
+        && matches!(container.ctype(), ContainerType::Span | ContainerType::Size)
+        && wikidot_iframe_break_tail(container.elements()).is_some()
+    {
+        tag.inner(|ctx| {
+            render_wikidot_span_iframe_tail(ctx, container.elements());
+        });
+    } else if layout.legacy()
         && container_trailing_break_drops_newline(container.ctype())
         && !footnote_literal_div_format
     {
@@ -441,6 +450,39 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
     } else {
         tag.contents(container.elements());
     }
+}
+
+/// In a span/size container, an iframe whose following siblings are only
+/// line breaks swallows those breaks as its inner content in live
+/// Wikidot: the breaks render inside the iframe element, not after it
+/// (opus-med-1 wf-sizespan iframe family).
+fn wikidot_iframe_break_tail<'a, 't>(
+    elements: &'a [Element<'t>],
+) -> Option<(&'a [Element<'t>], &'a Element<'t>, &'a [Element<'t>])> {
+    let index = elements
+        .iter()
+        .position(|element| matches!(element, Element::Iframe { .. }))?;
+    let tail = &elements[index + 1..];
+    let has_break = tail
+        .iter()
+        .any(|element| matches!(element, Element::LineBreak | Element::LineBreaks(_)));
+    let break_only = tail.iter().all(|element| {
+        matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            || matches!(element, Element::Text(text) if text.trim().is_empty())
+    });
+    (has_break && break_only).then_some((&elements[..index], &elements[index], tail))
+}
+
+fn render_wikidot_span_iframe_tail(ctx: &mut HtmlContext, elements: &[Element]) {
+    let Some((prefix, iframe, tail)) = wikidot_iframe_break_tail(elements) else {
+        render_elements(ctx, elements);
+        return;
+    };
+    render_elements(ctx, prefix);
+    let Element::Iframe { url, attributes } = iframe else {
+        unreachable!()
+    };
+    render_legacy_iframe(ctx, url, attributes, false, tail);
 }
 
 /// A Wikidot blockquote whose whole body is one paragraph of line breaks is

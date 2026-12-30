@@ -1734,6 +1734,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     }
     drop_empty_inline_scopes(elements);
     drop_vanished_paragraphs(elements);
+    repair_wikidot_scope_block_seams(elements);
     wrap_post_module_span_size_runs(elements);
     if features & TREE_FEAT_EXPLICIT_LIST != 0 {
         split_lists_out_of_paragraphs(elements);
@@ -10604,10 +10605,9 @@ fn attach_wikidot_block_label_spans<'t>(
         .any(|scope| scope.kind == ScopeKind::Size);
     match element {
         Element::Code(code_block) => {
-            if label_spans.is_empty() {
-                return;
+            if let Some(outermost) = label_spans.first() {
+                code_block.wikidot_label_spans = vec![outermost.clone()];
             }
-            code_block.wikidot_label_spans = label_spans;
             if has_size && wikidot_code_is_highlighted(code_block.language.as_deref()) {
                 active.retire_size_scopes();
             }
@@ -10621,9 +10621,20 @@ fn attach_wikidot_block_label_spans<'t>(
                 *trim_next_break = true;
             }
         }
-        Element::TableOfContents { .. } if has_size => {
-            active.retire_size_scopes();
-            *trim_next_break = true;
+        Element::TableOfContents {
+            align,
+            wikidot_label_spans,
+            ..
+        } => {
+            if align.is_some()
+                && let Some(outermost) = label_spans.first()
+            {
+                *wikidot_label_spans = vec![outermost.clone()];
+            }
+            if has_size {
+                active.retire_size_scopes();
+                *trim_next_break = true;
+            }
         }
         Element::TabView(items) => {
             if label_spans.is_empty() {
@@ -12204,6 +12215,15 @@ fn lower_children<'t>(
     {
         trim_explicit_list_middle_paragraph_span_breaks(items);
     }
+    if had_span_or_size_scope
+        && let Element::List {
+            wikidot_explicit_block: false,
+            items,
+            ..
+        } = element
+    {
+        trim_wikitext_list_scope_breaks_before_nested_list(items);
+    }
     if is_enclosing_block {
         active.enclosing_block_depth -= 1;
         active.mark_crossed_enclosing_block();
@@ -12815,6 +12835,220 @@ fn trim_explicit_list_middle_paragraph_span_breaks<'t>(items: &mut [ListItem<'t>
             ListItem::SubList { element } => {
                 if let Element::List { items, .. } = element.as_mut() {
                     trim_explicit_list_middle_paragraph_span_breaks(items);
+                }
+            }
+        }
+    }
+}
+
+/// In a wikitext (non-explicit) list item, a span/size container that is
+/// immediately followed by a nested list loses its trailing line breaks:
+/// live drops the breaks at the seam where the item's inline run meets the
+/// nested list, exactly as it does for the unscoped item, instead of
+/// wrapping them into the span (opus-med-1 wf-sizespan ulnest/olul family).
+/// Whether every element is a line break or whitespace-only text, with at
+/// least one break present: the shape of a span/size segment that only
+/// carries the newlines around a block it surrounds.
+fn is_break_only_segment(elements: &[Element<'_>]) -> bool {
+    let mut breaks = 0usize;
+    for element in elements {
+        match element {
+            Element::LineBreak => breaks += 1,
+            Element::LineBreaks(count) => breaks += count.get() as usize,
+            Element::Text(text) if text.trim().is_empty() => {}
+            _ => return false,
+        }
+    }
+    breaks > 0
+}
+
+fn span_or_size_elements<'a, 't>(element: &'a Element<'t>) -> Option<&'a [Element<'t>]> {
+    match element {
+        Element::Container(container)
+            if matches!(container.ctype(), ContainerType::Span | ContainerType::Size) =>
+        {
+            Some(container.elements())
+        }
+        _ => None,
+    }
+}
+
+/// Post-lowering seam repairs for span/size scopes crossing block
+/// boundaries (opus-med-1 wf-sizespan family), mirroring how live treats
+/// the scope at each seam:
+/// - a heading label wrapped by nested span/size scopes keeps only the
+///   outermost scope;
+/// - a break-only span/size segment immediately before a heading
+///   inside a table cell is dropped (at root the segment survives
+///   folded into a paragraph, inside an align block it stays bare);
+/// - a break-only span/size segment immediately after a definition list
+///   or a table of contents is dropped;
+/// - after a code block the crossed scopes' break-only segments go bare,
+///   except that a plain (unhighlighted) block keeps its outermost
+///   segment wrapped.
+fn repair_wikidot_scope_block_seams(elements: &mut Vec<Element<'_>>) {
+    repair_scope_seams_in_vec(elements);
+}
+
+/// Inside a table cell, a break-only span/size segment immediately
+/// before a heading is dropped entirely: live emits the heading as the
+/// cell's first node, while at root the same segment survives folded
+/// into a paragraph and inside an align block it stays bare
+/// (opus-med-1 wf-sizespan cell family).
+fn drop_break_segment_before_heading(elements: &mut Vec<Element<'_>>) {
+    let mut idx = 0;
+    while idx + 1 < elements.len() {
+        let drop_segment = span_or_size_elements(&elements[idx])
+            .is_some_and(is_break_only_segment)
+            && matches!(
+                &elements[idx + 1],
+                Element::Container(container)
+                    if matches!(container.ctype(), ContainerType::Header(_))
+            );
+        if drop_segment {
+            elements.remove(idx);
+        } else {
+            idx += 1;
+        }
+    }
+}
+
+fn repair_scope_seams_in_vec(elements: &mut Vec<Element<'_>>) {
+    for element in elements.iter_mut() {
+        if let Element::Container(container) = element
+            && matches!(container.ctype(), ContainerType::Header(_))
+        {
+            collapse_heading_scope_chain(container.elements_mut());
+        }
+        if let Element::Table(table) = element {
+            for row in &mut table.rows {
+                for cell in &mut row.cells {
+                    drop_break_segment_before_heading(&mut cell.elements);
+                }
+            }
+        }
+        visit_children_mut(element, &mut |children| {
+            repair_scope_seams_in_vec(children);
+        });
+    }
+    let mut idx = 0;
+    while idx + 1 < elements.len() {
+        // After a code block, live unwraps the break-only segments of the
+        // scopes it crossed: for a highlighted block every segment goes
+        // bare; for a plain block the outermost segment stays wrapped and
+        // only the inner ones go bare.
+        let code_highlighted = match &elements[idx] {
+            Element::Code(code_block) => {
+                Some(wikidot_code_is_highlighted(code_block.language.as_deref()))
+            }
+            _ => None,
+        };
+        if let Some(highlighted) = code_highlighted {
+            let mut j = idx + 1;
+            let mut first = true;
+            while j < elements.len()
+                && span_or_size_elements(&elements[j]).is_some_and(is_break_only_segment)
+            {
+                if highlighted || !first {
+                    let Element::Container(container) = &mut elements[j] else {
+                        unreachable!()
+                    };
+                    let breaks = std::mem::take(container.elements_mut());
+                    elements.remove(j);
+                    let count = breaks.len();
+                    for (offset, br) in breaks.into_iter().enumerate() {
+                        elements.insert(j + offset, br);
+                    }
+                    j += count;
+                } else {
+                    j += 1;
+                }
+                first = false;
+            }
+        }
+        let drop_segment = matches!(
+            elements[idx],
+            Element::DefinitionList(_) | Element::TableOfContents { .. }
+        ) && span_or_size_elements(&elements[idx + 1])
+            .is_some_and(is_break_only_segment);
+        if drop_segment {
+            elements.remove(idx + 1);
+            continue;
+        }
+        idx += 1;
+    }
+}
+
+/// Unwrap nested span/size containers in a heading's label chain, keeping
+/// only the outermost: live applies a single scope to a heading label no
+/// matter how many span/size scopes surround the heading. The chain must
+/// end in the heading-label container: scopes authored inside the heading
+/// line form a similar chain ending in bare text, and live keeps every
+/// authored level there.
+fn collapse_heading_scope_chain(children: &mut Vec<Element<'_>>) {
+    fn chain_ends_in_heading_label(elements: &[Element<'_>]) -> bool {
+        match elements {
+            [Element::Container(container)]
+                if matches!(
+                    container.ctype(),
+                    ContainerType::Span | ContainerType::Size
+                ) =>
+            {
+                chain_ends_in_heading_label(container.elements())
+            }
+            [Element::Container(container)] => {
+                container.ctype() == ContainerType::HeadingLabel
+            }
+            _ => false,
+        }
+    }
+
+    let [Element::Container(outer)] = &mut children[..] else {
+        return;
+    };
+    if !matches!(outer.ctype(), ContainerType::Span | ContainerType::Size) {
+        return;
+    }
+    if !chain_ends_in_heading_label(outer.elements()) {
+        return;
+    }
+    loop {
+        let [Element::Container(outer)] = &mut children[..] else {
+            return;
+        };
+        let inner = outer.elements_mut();
+        let [Element::Container(inner_container)] = &mut inner[..] else {
+            return;
+        };
+        if !matches!(
+            inner_container.ctype(),
+            ContainerType::Span | ContainerType::Size
+        ) {
+            return;
+        }
+        let innermost = std::mem::take(inner_container.elements_mut());
+        *inner = innermost;
+    }
+}
+
+fn trim_wikitext_list_scope_breaks_before_nested_list<'t>(items: &mut [ListItem<'t>]) {
+    for item in items.iter_mut() {
+        let ListItem::Elements { elements, .. } = item else {
+            continue;
+        };
+        for idx in 0..elements.len().saturating_sub(1) {
+            if !matches!(elements[idx + 1], Element::List { .. }) {
+                continue;
+            }
+            if let Element::Container(container) = &mut elements[idx]
+                && matches!(container.ctype(), ContainerType::Span | ContainerType::Size)
+            {
+                let children = container.elements_mut();
+                while matches!(
+                    children.last(),
+                    Some(Element::LineBreak | Element::LineBreaks(_))
+                ) {
+                    children.pop();
                 }
             }
         }

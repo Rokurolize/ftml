@@ -520,6 +520,7 @@ fn text_render_skips_non_textual_elements_and_expands_include_variables() {
             Element::TableOfContents {
                 align: Some(Alignment::Left),
                 attributes: AttributeMap::new(),
+                wikidot_label_spans: Vec::new(),
             },
             Element::Footnote(1.into()),
             Element::FootnoteBlock {

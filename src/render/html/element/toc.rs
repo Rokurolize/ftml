@@ -31,10 +31,11 @@ pub fn render_table_of_contents(
     ctx: &mut HtmlContext,
     align: Option<Alignment>,
     attributes: &AttributeMap,
+    label_spans: &[AttributeMap],
 ) {
     debug!("Creating table of contents");
     if ctx.layout().legacy() {
-        render_wikidot_table_of_contents(ctx, align, attributes);
+        render_wikidot_table_of_contents(ctx, align, attributes, label_spans);
         return;
     }
     let use_true_ids = ctx.settings().use_true_ids;
@@ -92,6 +93,7 @@ fn render_wikidot_table_of_contents(
     ctx: &mut HtmlContext,
     align: Option<Alignment>,
     attributes: &AttributeMap,
+    label_spans: &[AttributeMap],
 ) {
     if align.is_none() {
         ctx.html()
@@ -102,11 +104,11 @@ fn render_wikidot_table_of_contents(
                     ctx.html()
                         .table_cell(false)
                         .attr(attr!("style" => "margin:0; padding:0"))
-                        .inner(|ctx| render_wikidot_toc_box(ctx, align, attributes));
+                        .inner(|ctx| render_wikidot_toc_box(ctx, align, attributes, &[]));
                 });
             });
     } else {
-        render_wikidot_toc_box(ctx, align, attributes);
+        render_wikidot_toc_box(ctx, align, attributes, label_spans);
     }
 }
 
@@ -114,6 +116,7 @@ fn render_wikidot_toc_box(
     ctx: &mut HtmlContext,
     align: Option<Alignment>,
     attributes: &AttributeMap,
+    label_spans: &[AttributeMap],
 ) {
     let class_value = align.map(|align| {
         FloatAlignment {
@@ -137,21 +140,23 @@ fn render_wikidot_toc_box(
                 .div()
                 .attr(attr!("id" => "toc-action-bar"))
                 .inner(|ctx| {
-                    ctx.html()
-                        .a()
-                        .attr(attr!(
-                            "href" => "javascript:;",
-                            "onclick" => "WIKIDOT.page.listeners.foldToc(event)",
-                        ))
-                        .contents(fold_label);
-                    ctx.html()
-                        .a()
-                        .attr(attr!(
-                            "style" => "display: none",
-                            "href" => "javascript:;",
-                            "onclick" => "WIKIDOT.page.listeners.unfoldToc(event)",
-                        ))
-                        .contents(unfold_label);
+                    render_with_label_spans(ctx, label_spans, &|ctx| {
+                        ctx.html()
+                            .a()
+                            .attr(attr!(
+                                "href" => "javascript:;",
+                                "onclick" => "WIKIDOT.page.listeners.foldToc(event)",
+                            ))
+                            .contents(fold_label);
+                        ctx.html()
+                            .a()
+                            .attr(attr!(
+                                "style" => "display: none",
+                                "href" => "javascript:;",
+                                "onclick" => "WIKIDOT.page.listeners.unfoldToc(event)",
+                            ))
+                            .contents(unfold_label);
+                    });
                 });
             let title = match attributes.get().get("title") {
                 Some(title) => title.as_ref(),
@@ -159,10 +164,21 @@ fn render_wikidot_toc_box(
                     .handle()
                     .get_message(ctx.language(), "table-of-contents"),
             };
-            ctx.html()
-                .div()
-                .attr(attr!("class" => "title"))
-                .contents(title);
+            if label_spans.is_empty() {
+                ctx.html()
+                    .div()
+                    .attr(attr!("class" => "title"))
+                    .contents(title);
+            } else {
+                ctx.html()
+                    .div()
+                    .attr(attr!("class" => "title"))
+                    .inner(|ctx| {
+                        render_with_label_spans(ctx, label_spans, &|ctx| {
+                            ctx.push_escaped_text(title);
+                        });
+                    });
+            }
             ctx.html()
                 .div()
                 .attr(attr!("id" => "toc-list"))
@@ -173,6 +189,25 @@ fn render_wikidot_toc_box(
                     });
                 });
         });
+}
+
+/// Wrap `body` in the given label spans, outermost first, the way live
+/// Wikidot applies a crossing span/size scope to a floated table of
+/// contents' chrome (opus-med-1 wf-sizespan ftoc family).
+fn render_with_label_spans(
+    ctx: &mut HtmlContext,
+    label_spans: &[AttributeMap],
+    body: &dyn Fn(&mut HtmlContext),
+) {
+    match label_spans.split_first() {
+        Some((attributes, remaining)) => {
+            ctx.html()
+                .span()
+                .attr(attr!(;; attributes))
+                .inner(|ctx| render_with_label_spans(ctx, remaining, body));
+        }
+        None => body(ctx),
+    }
 }
 
 fn render_wikidot_toc_entries(ctx: &mut HtmlContext, elements: &[Element], depth: usize) {
@@ -281,7 +316,7 @@ mod tests {
         let mut attributes = AttributeMap::new();
         assert!(attributes.insert("class", cow!("custom-toc")));
 
-        render_table_of_contents(&mut ctx, Some(Alignment::Left), &attributes);
+        render_table_of_contents(&mut ctx, Some(Alignment::Left), &attributes, &[]);
 
         let output = HtmlOutput::from(ctx);
         assert!(output.body.contains(r#"id="wj-toc""#));
@@ -319,7 +354,7 @@ mod tests {
             &bibliographies,
             0,
         );
-        render_table_of_contents(&mut ctx, align, attributes);
+        render_table_of_contents(&mut ctx, align, attributes, &[]);
         HtmlOutput::from(ctx).body
     }
 
@@ -462,9 +497,9 @@ mod tests {
         );
         let attributes = AttributeMap::new();
 
-        render_table_of_contents(&mut ctx, None, &attributes);
-        render_table_of_contents(&mut ctx, None, &attributes);
-        render_table_of_contents(&mut ctx, None, &attributes);
+        render_table_of_contents(&mut ctx, None, &attributes, &[]);
+        render_table_of_contents(&mut ctx, None, &attributes, &[]);
+        render_table_of_contents(&mut ctx, None, &attributes, &[]);
 
         let output = HtmlOutput::from(ctx);
         let toc_lists = output

@@ -320,6 +320,13 @@ mod targeted_footnote_first_tests {
         assert!(!remove_first_footnote_from_element(&mut element));
         let mut line_break = Element::LineBreak;
         assert!(!remove_first_footnote_from_element(&mut line_break));
+        let mut colored = Element::Color(Box::new(ColorElement {
+            color: cow!("red"),
+            background: false,
+            elements: vec![Element::Footnote(1.into())],
+            attributes: crate::tree::AttributeMap::new(),
+        }));
+        assert!(remove_first_footnote_from_element(&mut colored));
 
         assert!(!footnote_closes_on_line("x", 5, 2));
         assert!(!footnote_closes_on_line("[!--x", 0, 5));

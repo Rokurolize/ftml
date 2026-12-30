@@ -1057,6 +1057,22 @@ mod tests {
         assert!(explicit_list_element_starts_with_block(&anchor));
     }
 
+    #[test]
+    fn holds_deflist_sees_through_anchor() {
+        let anchor = Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: vec![deflist_element()],
+        };
+        assert!(explicit_list_element_holds_deflist(&anchor));
+        let anchor = Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: vec![Element::Text(std::borrow::Cow::Borrowed("x"))],
+        };
+        assert!(!explicit_list_element_holds_deflist(&anchor));
+    }
+
     fn deflist_element() -> Element<'static> {
         Element::DefinitionList(vec![crate::tree::DefinitionListItem {
             key_string: std::borrow::Cow::Borrowed("a"),

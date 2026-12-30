@@ -4447,6 +4447,35 @@ mod tests {
         Element::Container(Container::new(ctype, elements, AttributeMap::new()))
     }
 
+    #[test]
+    fn anchor_wrappers_are_seen_through_by_block_predicates() {
+        fn anchor(elements: Vec<Element<'static>>) -> Element<'static> {
+            Element::Anchor {
+                target: None,
+                attributes: AttributeMap::new(),
+                elements,
+            }
+        }
+
+        let div = anchor(vec![container(ContainerType::Div, Vec::new())]);
+        assert!(ParagraphStack::wikidot_element_holds_nondissolving_block(
+            &div
+        ));
+        assert!(ParagraphStack::wikidot_element_starts_with_block(&div));
+        assert!(element_shields_leading_bold(&div));
+
+        let quote = anchor(vec![container(ContainerType::Blockquote, Vec::new())]);
+        assert!(ParagraphStack::wikidot_element_holds_blockquote(&quote));
+
+        let plain = anchor(vec![text!("x")]);
+        assert!(!ParagraphStack::wikidot_element_holds_nondissolving_block(
+            &plain
+        ));
+        assert!(!ParagraphStack::wikidot_element_starts_with_block(&plain));
+        assert!(!ParagraphStack::wikidot_element_holds_blockquote(&plain));
+        assert!(!element_shields_leading_bold(&plain));
+    }
+
     fn explicit_list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,

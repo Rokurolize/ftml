@@ -44,8 +44,11 @@ pub struct AttributeMap<'t> {
     order: Vec<Cow<'t, str>>,
     #[serde(skip)]
     wikidot_ordered: bool,
+    // Boxed because it is almost always empty: an inline Vec would cost
+    // 24 bytes in every AttributeMap, and through it in every Container
+    // and Element, for a marker only raw-NUL block controls ever set.
     #[serde(skip)]
-    raw_nul_attributes: Vec<Cow<'t, str>>,
+    raw_nul_attributes: Option<Box<Vec<Cow<'t, str>>>>,
 }
 
 impl PartialEq for AttributeMap<'_> {
@@ -129,20 +132,19 @@ impl<'t> AttributeMap<'t> {
 
     pub(crate) fn mark_attribute_raw_nul(&mut self, attribute: &str) {
         let attribute = attribute.to_ascii_lowercase();
-        if !self
+        let marked = self
             .raw_nul_attributes
-            .iter()
-            .any(|existing| existing.as_ref() == attribute)
-        {
-            self.raw_nul_attributes.push(Cow::Owned(attribute));
+            .get_or_insert_with(|| Box::new(Vec::new()));
+        if !marked.iter().any(|existing| existing.as_ref() == attribute) {
+            marked.push(Cow::Owned(attribute));
         }
     }
 
     #[cfg(any(feature = "html", test))]
     pub(crate) fn attribute_has_raw_nul(&self, attribute: &str) -> bool {
-        self.raw_nul_attributes
-            .iter()
-            .any(|existing| existing.as_ref() == attribute)
+        self.raw_nul_attributes.as_deref().is_some_and(|marked| {
+            marked.iter().any(|existing| existing.as_ref() == attribute)
+        })
     }
 
     pub(crate) fn insert_wikidot_relative_href(&mut self, value: Cow<'t, str>) {
@@ -286,11 +288,9 @@ impl<'t> AttributeMap<'t> {
         }
 
         let order = self.order.iter().map(|key| string_to_owned(key)).collect();
-        let raw_nul_attributes = self
-            .raw_nul_attributes
-            .iter()
-            .map(|key| string_to_owned(key))
-            .collect();
+        let raw_nul_attributes = self.raw_nul_attributes.as_ref().map(|marked| {
+            Box::new(marked.iter().map(|key| string_to_owned(key)).collect())
+        });
 
         AttributeMap {
             inner,
@@ -630,7 +630,7 @@ mod targeted_edge_tests {
         map.mark_attribute_raw_nul("data-mixed");
         map.mark_attribute_raw_nul("DATA-MIXED");
         assert!(map.attribute_has_raw_nul("data-mixed"));
-        assert_eq!(map.raw_nul_attributes.len(), 1);
+        assert_eq!(map.raw_nul_attributes.as_ref().map(|m| m.len()), Some(1));
     }
 
     #[test]

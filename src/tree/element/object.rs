@@ -1090,8 +1090,50 @@ mod tests {
         eprintln!("Embed: {}", size_of::<Embed<'static>>());
         eprintln!("PartialElement: {}", size_of::<PartialElement<'static>>());
         eprintln!("AttributeMap: {}", size_of::<AttributeMap<'static>>());
+        eprintln!("ContainerType: {}", size_of::<crate::tree::ContainerType>());
+        eprintln!("ListItem: {}", size_of::<ListItem<'static>>());
+        eprintln!(
+            "WikidotBlockShell: {}",
+            size_of::<crate::tree::WikidotBlockShell<'static>>()
+        );
+        eprintln!(
+            "WikidotBlockCloseKind: {}",
+            size_of::<crate::tree::WikidotBlockCloseKind<'static>>()
+        );
+        eprintln!("TableRow: {}", size_of::<crate::tree::TableRow<'static>>());
+        eprintln!(
+            "TableCell: {}",
+            size_of::<crate::tree::TableCell<'static>>()
+        );
+        eprintln!("Tab: {}", size_of::<crate::tree::Tab<'static>>());
+        eprintln!("RubyText: {}", size_of::<crate::tree::RubyText<'static>>());
         eprintln!("Cow<str>: {}", size_of::<Cow<'static, str>>());
-        assert!(size_of::<Element<'static>>() <= 128);
+        assert!(size_of::<Element<'static>>() <= 112);
+    }
+
+    #[test]
+    fn visit_child_slices_mut_descends_into_color_children() {
+        let mut colored = Element::Color(Box::new(ColorElement {
+            color: Cow::Borrowed("red"),
+            background: false,
+            elements: vec![Element::Text(Cow::Borrowed("x"))],
+            attributes: AttributeMap::new(),
+        }));
+        let mut visited = 0;
+        colored.visit_child_slices_mut(|children| {
+            visited += children.len();
+            children[0] = Element::LineBreak;
+        });
+        assert_eq!(visited, 1);
+        assert_eq!(
+            colored,
+            Element::Color(Box::new(ColorElement {
+                color: Cow::Borrowed("red"),
+                background: false,
+                elements: vec![Element::LineBreak],
+                attributes: AttributeMap::new(),
+            }))
+        );
     }
 
     #[test]

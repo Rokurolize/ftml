@@ -1067,3 +1067,53 @@ fn projcov_repair_heading_and_list_host_reject_wrong_hosts() {
     }];
     assert!(!repair_list_host(&mut ctx, &mut sublist_only, 0));
 }
+
+#[test]
+fn remove_donated_paragraph_descends_into_anchor_and_color() {
+    fn donated() -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Borrowed("donated"))],
+            AttributeMap::new(),
+        ))
+    }
+
+    let mut elements = vec![Element::Anchor {
+        target: None,
+        attributes: AttributeMap::new(),
+        elements: vec![donated()],
+    }];
+    assert!(remove_donated_paragraph(&mut elements, "donated"));
+    assert_eq!(
+        elements,
+        [Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: Vec::new(),
+        }]
+    );
+
+    let mut elements = vec![Element::Color(Box::new(ColorElement {
+        color: Cow::Borrowed("red"),
+        background: false,
+        elements: vec![donated()],
+        attributes: AttributeMap::new(),
+    }))];
+    assert!(remove_donated_paragraph(&mut elements, "donated"));
+    assert_eq!(
+        elements,
+        [Element::Color(Box::new(ColorElement {
+            color: Cow::Borrowed("red"),
+            background: false,
+            elements: Vec::new(),
+            attributes: AttributeMap::new(),
+        }))]
+    );
+
+    let mut elements = vec![Element::Anchor {
+        target: None,
+        attributes: AttributeMap::new(),
+        elements: vec![donated()],
+    }];
+    assert!(!remove_donated_paragraph(&mut elements, "other"));
+}

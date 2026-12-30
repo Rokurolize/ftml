@@ -15427,6 +15427,51 @@ mod targeted_inline_scope_tests {
     }
 
     #[test]
+    fn color_tail_scope_helpers_descend_into_color_children() {
+        fn colored(elements: Vec<Element<'static>>) -> Element<'static> {
+            Element::Color(Box::new(ColorElement {
+                color: cow!("red"),
+                background: false,
+                elements,
+                attributes: AttributeMap::new(),
+            }))
+        }
+
+        // amend_scope_tail recurses through a color tail to the matching
+        // span container and appends the break inside it.
+        let mut elements = vec![colored(vec![span_container(
+            AttributeMap::new(),
+            vec![text("x")],
+        )])];
+        let chain = [(ContainerType::Span, AttributeMap::new())];
+        assert!(amend_scope_tail(&mut elements, &chain));
+        assert_eq!(
+            elements,
+            [colored(vec![span_container(
+                AttributeMap::new(),
+                vec![text("x"), Element::LineBreak],
+            )])]
+        );
+
+        // retain_tail_scope_container marks the identical span nested
+        // inside a color tail.
+        let mut elements = vec![colored(vec![span_container(
+            AttributeMap::new(),
+            Vec::new(),
+        )])];
+        assert!(retain_tail_scope_container(
+            &mut elements,
+            &span_wrapper(AttributeMap::new())
+        ));
+
+        // wrapper_elements_mut exposes the color children for mutation.
+        let mut color = colored(vec![text("x")]);
+        let children = wrapper_elements_mut(&mut color).expect("color children");
+        children.push(text("y"));
+        assert_eq!(children.len(), 2);
+    }
+
+    #[test]
     fn list_and_visibility_helpers_cover_subtree_branches() {
         let mut non_list = text("x");
         wrap_explicit_list_items(&mut non_list, ContainerType::Bold);
@@ -15446,6 +15491,16 @@ mod targeted_inline_scope_tests {
                 attributes: AttributeMap::new(),
             }
         ))));
+        assert!(element_has_visible_content(&Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: vec![text("x")],
+        }));
+        assert!(!element_has_visible_content(&Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements: Vec::new(),
+        }));
         assert!(element_has_visible_content(&Element::WikidotBlockFrame(
             Box::new(WikidotBlockFrameElement {
                 attributes: AttributeMap::new(),

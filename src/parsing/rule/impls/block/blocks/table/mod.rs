@@ -2464,6 +2464,17 @@ where
         return None;
     }
 
+    // A repeat attempt at the same table in the same context reuses the
+    // recorded outcome: a proven failure returns at once, and a recorded
+    // successful boundary skips the candidates that already failed instead
+    // of reparsing each candidate body again.
+    let cached_outcome =
+        probe.table_head_backtracking_outcome(opener_start, table_source_end, in_head);
+    if let Some(None) = cached_outcome {
+        return None;
+    }
+    let cached_boundary = cached_outcome.flatten();
+
     let mut scan = probe.clone();
     scan.get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)
         .ok()?;
@@ -2509,10 +2520,21 @@ where
                                     .is_none())
                                 || !skipped_trimmed.ends_with("]]"))
                         {
+                            if cached_boundary.is_none() {
+                                probe.cache_table_head_backtracking_outcome(
+                                    opener_start,
+                                    table_source_end,
+                                    in_head,
+                                    None,
+                                );
+                            }
                             return None;
                         }
                         saw_first_row = true;
-                        if skipped_trimmed.ends_with("]]") {
+                        if skipped_trimmed.ends_with("]]")
+                            && cached_boundary
+                                .is_none_or(|boundary| row_start >= boundary)
+                        {
                             let skipped_end = body_start_byte + skipped_trimmed.len();
                             let gap_has_newline = full_source[skipped_end..row_start]
                                 .contains(['\n', '\r']);
@@ -2521,6 +2543,7 @@ where
                             } else {
                                 crate::parsing::rule::impls::block::BlockBodyStart::Inline
                             };
+                            crate::work::record_work(1);
                             let mut candidate = scan.clone();
                             let body_result = {
                                 let mut wrapped = ParserWrap::new(
@@ -2573,6 +2596,12 @@ where
                                     skipped_foster.extend(foster);
                                     rows = skipped_rows;
                                     foster = skipped_foster;
+                                    probe.cache_table_head_backtracking_outcome(
+                                        opener_start,
+                                        table_source_end,
+                                        in_head,
+                                        Some(row_start),
+                                    );
                                     parser.update(&candidate);
                                     return Some((
                                         attributes, rows, residuals, foster, errors,
@@ -2596,6 +2625,14 @@ where
         scan.step().expect("non-InputEnd scan token");
     }
 
+    if cached_boundary.is_none() {
+        probe.cache_table_head_backtracking_outcome(
+            opener_start,
+            table_source_end,
+            in_head,
+            None,
+        );
+    }
     None
 }
 
@@ -4125,6 +4162,88 @@ mod coverage_tests {
             Vec::new(),
         );
         assert!(outcome.is_ok());
+    }
+
+    #[test]
+    fn close_tag_helpers_match_triple_bracket_and_absent_closers() {
+        assert!(source_ends_with_close_tag("x[[/TABLE]]]", "table"));
+        assert!(!source_ends_with_close_tag("x[[/table]]", "table"));
+        assert!(!source_ends_with_close_tag("[[/t]]]", "table"));
+        assert!(source_contains_close_tag("a[[/Row]]b", "row"));
+        assert!(!source_contains_close_tag("a[[/row]b", "row"));
+        assert!(!source_contains_close_tag("a[[/ro", "row"));
+    }
+
+    #[test]
+    fn head_backtracking_failure_is_memoized_across_attempts() {
+        // No `[[/table]]` anywhere, so the one candidate row body reparse
+        // fails; a second attempt at the same table must reuse the recorded
+        // failure instead of reparsing the candidate.
+        let src = "[[table ]][[row]][[cell]]a[[/cell]][[/row]][[rowx]][[row]][[cell]]b[[/cell]][[/row]]";
+        with_parser_mut(src, |parser| {
+            let head = parser.get_block_name(false).expect("table head");
+            let probe = parser.clone();
+            crate::reset_work();
+            assert!(
+                try_recover_legacy_table_via_head_backtracking(
+                    parser,
+                    &probe,
+                    0,
+                    "table".len(),
+                    head.in_head,
+                    src.len(),
+                )
+                .is_none()
+            );
+            assert!(
+                crate::work_units() > 0,
+                "first attempt should reparse a candidate"
+            );
+            crate::reset_work();
+            assert!(
+                try_recover_legacy_table_via_head_backtracking(
+                    parser,
+                    &probe,
+                    0,
+                    "table".len(),
+                    head.in_head,
+                    src.len(),
+                )
+                .is_none()
+            );
+            assert_eq!(
+                crate::work_units(),
+                0,
+                "second attempt should hit the failure memo"
+            );
+        });
+    }
+
+    #[test]
+    fn head_backtracking_success_boundary_is_reused_across_attempts() {
+        let src = "[[table ]][[row]][[cell]]a[[/cell]][[/row]][[rowx]][[foo[!--c--]bar]][[row]][[cell]]b[[/cell]][[/row]][[/table]]";
+        with_parser_mut(src, |parser| {
+            let head = parser.get_block_name(false).expect("table head");
+            let probe = parser.clone();
+            let first = try_recover_legacy_table_via_head_backtracking(
+                parser,
+                &probe,
+                0,
+                "table".len(),
+                head.in_head,
+                src.len(),
+            );
+            assert!(first.is_some(), "first attempt should recover");
+            let second = try_recover_legacy_table_via_head_backtracking(
+                parser,
+                &probe,
+                0,
+                "table".len(),
+                head.in_head,
+                src.len(),
+            );
+            assert!(second.is_some(), "second attempt should recover");
+        });
     }
 
     #[test]

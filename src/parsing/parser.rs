@@ -620,6 +620,12 @@ pub(super) struct ScanMemoCache<'t> {
     #[cfg(test)]
     composite_span_close_scan_token_visits: Cell<usize>,
     underclosed_block_failures: BTreeMap<(&'static str, usize), ()>,
+    /// Legacy-table head-backtracking outcomes by (opener start, table
+    /// source end, in-head, attempt context): `None` is a proven failure,
+    /// `Some(row_start)` is the successful candidate boundary, so a repeat
+    /// attempt skips the candidates that already failed.
+    table_head_backtracking:
+        FastMemoMap<(usize, usize, bool, RuleAttemptKey), Option<usize>>,
     deterministic_block_failures: BTreeMap<(&'static str, usize), ParseError>,
     recursion_depth_failures: FastMemoMap<RecursionDepthFailureKey, ParseError>,
     partial_rejections: BTreeMap<PartialRejectionKey, ParseError>,
@@ -5262,6 +5268,40 @@ impl<'r, 't> Parser<'r, 't> {
             .borrow_mut()
             .underclosed_block_failures
             .insert((rule, owner_start), ());
+    }
+
+    pub(crate) fn table_head_backtracking_outcome(
+        &self,
+        opener_start: usize,
+        table_source_end: usize,
+        in_head: bool,
+    ) -> Option<Option<usize>> {
+        let context = self.rule_attempt_context()?;
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .table_head_backtracking
+            .get(&(opener_start, table_source_end, in_head, context))
+            .copied()
+    }
+
+    pub(crate) fn cache_table_head_backtracking_outcome(
+        &self,
+        opener_start: usize,
+        table_source_end: usize,
+        in_head: bool,
+        outcome: Option<usize>,
+    ) {
+        let Some(context) = self.rule_attempt_context() else {
+            return;
+        };
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .table_head_backtracking
+            .insert((opener_start, table_source_end, in_head, context), outcome);
     }
 
     pub(crate) fn partial_rejection(

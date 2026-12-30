@@ -164,8 +164,41 @@ fn mask_earlier_rules(text: &str) -> (Vec<u8>, Vec<usize>) {
             break;
         };
         at = close + 3;
-        let line = usize::from(open > 0 && source[open - 1] == b'\n');
+        // The fill takes the newline before a comment that fills the rest of
+        // its line, joining that line to the one above. A remainder after the
+        // closer keeps the line separate: the head above still ends its own
+        // line, and the remainder stays body text.
+        let joins_line = open > 0
+            && source[open - 1] == b'\n'
+            && source[at..]
+                .iter()
+                .take_while(|&&byte| byte != b'\n')
+                .all(|&byte| matches!(byte, b' ' | b'\t' | b'\r'));
+        let line = usize::from(joins_line);
         source[open - line..at].fill(b' ');
+        // A comment after a completed head on the same line, with text after
+        // the closer, hides that head's end from the line scan. Blank the
+        // rest of the line in the snapshot so the head still ends there.
+        if line == 0 && open > 0 {
+            let line_start = source[..open]
+                .iter()
+                .rposition(|&byte| byte == b'\n')
+                .map_or(0, |newline| newline + 1);
+            let before = source[line_start..open]
+                .iter()
+                .rposition(|&byte| !matches!(byte, b' ' | b'\t'))
+                .map_or(line_start, |last| line_start + last + 1);
+            if before >= line_start + 2 && &source[before - 2..before] == b"]]".as_slice()
+            {
+                let line_end = find(&source, at, b"\n").unwrap_or(source.len());
+                if source[at..line_end]
+                    .iter()
+                    .any(|&byte| !matches!(byte, b' ' | b'\t' | b'\r'))
+                {
+                    source[at..line_end].fill(b' ');
+                }
+            }
+        }
     }
     mask_hosted_bodies(&mut source);
     mask_footnotes(&mut source);
@@ -245,11 +278,17 @@ fn attribute_like(name: &str) -> bool {
         })
 }
 
-fn kept_attributes(text: &str) -> Option<String> {
+fn kept_attributes(text: &str, head_crosses_lines: bool) -> Option<String> {
     let mut kept = String::new();
     let given = attributes(text);
     for (index, (name, value, terminated)) in given.iter().enumerate() {
-        if !terminated && attribute_like(name) {
+        // An unterminated value vetoes the rewrite only when the head reaches
+        // past its own line: the rewrite range then covers lines the head
+        // swallowed, and the masked snapshot can hide the quote that ends
+        // the value, so the kept set cannot be trusted. A head confined to
+        // its line rewrites only head text, and dropping the malformed
+        // attribute is what Wikidot does with it.
+        if head_crosses_lines && !terminated && attribute_like(name) {
             return None;
         }
         let repeated = given[index + 1..].iter().any(|(later, ..)| later == name);
@@ -304,9 +343,10 @@ fn div_edits(
             continue;
         }
         if let Some(name) = div_name_end(text.as_bytes(), open)
-            && let Some(kept) = kept_attributes(&String::from_utf8_lossy(
-                &pristine[name..pair.brackets - 2],
-            ))
+            && let Some(kept) = kept_attributes(
+                &String::from_utf8_lossy(&pristine[name..pair.brackets - 2]),
+                text[open..pair.brackets].contains('\n'),
+            )
         {
             edits.push((name..pair.brackets, format!("{kept}]]")));
         }

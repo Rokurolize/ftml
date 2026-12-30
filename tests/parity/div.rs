@@ -2031,6 +2031,26 @@ fn wikidot_div_extended_head_with_unterminated_attribute_keeps_its_body() {
 }
 
 #[test]
+fn wikidot_div_keeps_body_after_comment_line_with_residue() {
+    assert_eq!(
+        render_wikidot(
+            "[[div style=\"display: none;\"]]\n\n[!-- [[#if {$code} | --] |  ]][[#if {$custom} | --] |  ]]\n[[div class=\"parade\"]]\n[[/div]]\n",
+        ),
+        "<div style=\"display: none;\"><p>&#8212;]<br />\n[[div class=&quot;parade&quot;]]</p></div>",
+    );
+}
+
+#[test]
+fn wikidot_div_single_line_head_with_unterminated_attribute_is_rewritten() {
+    assert_eq!(
+        render_wikidot(
+            "[[div style=\"text-align: center; ]]]]\n[[/div]]\n[[div id=\"t\n",
+        ),
+        "[[div id=&quot;t",
+    );
+}
+
+#[test]
 fn wikidot_div_extended_head_ignores_quotes_inside_module_body() {
     assert_eq!(
         render_wikidot(

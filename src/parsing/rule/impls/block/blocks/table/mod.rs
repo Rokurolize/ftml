@@ -3553,7 +3553,7 @@ fn restore_indented_cell_closer_break<'t>(
     if indent_len == 0 {
         return;
     }
-    let before_indent = &without_closer[..without_closer.len() - indent_len];
+    let before_indent = without_closer.trim_end_matches([' ', '\t']);
     if !before_indent.ends_with('\n') || !before_indent.contains("\n\n") {
         return;
     }

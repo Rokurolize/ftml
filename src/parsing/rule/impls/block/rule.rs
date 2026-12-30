@@ -98,6 +98,7 @@ fn append_fused_residual_bracket(elements: Elements<'_>) -> Elements<'_> {
     Elements::Multiple(elements)
 }
 
+#[allow(clippy::disallowed_methods)]
 fn wikidot_label_opens_attributed_block(
     parser: &Parser<'_, '_>,
     source: &str,

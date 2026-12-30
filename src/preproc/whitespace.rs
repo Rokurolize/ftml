@@ -3327,23 +3327,19 @@ fn join_continued_lines(
     };
     let mut pre_concatlines_block_barrier_index = 0usize;
 
-    let raw_body_ranges = if wikidot_compatibility {
-        let mut ranges = wikidot_math_body_ranges(text);
+    let mut raw_body_ranges = wikidot_math_body_ranges(text);
+    if wikidot_compatibility {
+        let ranges = &mut raw_body_ranges;
         ranges.extend(crate::wikidot_code::active_body_ranges(text));
         ranges.extend(wikidot_rawold_body_ranges(text));
         if text.contains("[[/") {
             let base = LiteralRegionIndex::new(text);
             crate::preproc::parser_functions::collect_wikidot_module_body_ranges(
-                text,
-                &base,
-                &mut ranges,
+                text, &base, ranges,
             );
         }
         ranges.sort_by_key(|range| range.start);
-        ranges
-    } else {
-        Vec::new()
-    };
+    }
     let mut raw_body_index = 0usize;
 
     let date_head_ranges = if wikidot_compatibility {
@@ -3407,7 +3403,8 @@ fn join_continued_lines(
             }
             let in_raw_body = raw_body_ranges
                 .get(raw_body_index)
-                .is_some_and(|range| range.contains(&index));
+                .is_some_and(|range| range.contains(&index))
+                && (wikidot_compatibility || ends_with_paired_backslashes(buffer));
             while date_head_ranges
                 .get(date_head_index)
                 .is_some_and(|range| range.end <= index)
@@ -3752,6 +3749,10 @@ pub(super) fn wikidot_literal_body_ranges(source: &str) -> Vec<Range<usize>> {
     ranges.extend(crate::wikidot_code::active_body_ranges(source));
     ranges.sort_by_key(|range| range.start);
     ranges
+}
+
+fn ends_with_paired_backslashes(text: &str) -> bool {
+    (text.len() - text.trim_end_matches('\\').len()).is_multiple_of(2)
 }
 
 fn wikidot_math_body_ranges(source: &str) -> Vec<Range<usize>> {

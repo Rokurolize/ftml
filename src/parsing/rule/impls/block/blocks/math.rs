@@ -225,21 +225,30 @@ where
     'r: 't,
 {
     if !parser.settings().layout.legacy() {
-        let name = parser.get_head_value_resolved(&BLOCK_MATH, in_head, |_, value| {
-            Ok(value.and_then(|source| match source {
-                Cow::Borrowed(text) => {
-                    let name = text.trim();
-                    (!name.is_empty()).then_some(Cow::Borrowed(name))
-                }
-                Cow::Owned(text) => {
-                    let name = text.trim();
-                    (!name.is_empty()).then_some(Cow::Owned(name.to_owned()))
-                }
-            }))
-        })?;
-        return Ok(MathHead {
-            name,
-            environment: None,
+        return parser.get_head_value_resolved(&BLOCK_MATH, in_head, |_, value| {
+            Ok(value.map_or(
+                MathHead {
+                    name: None,
+                    environment: None,
+                },
+                |source| match source {
+                    Cow::Borrowed(text) => {
+                        let (name, environment) = split_wikijump_math_head(text);
+                        MathHead {
+                            name: name.map(Cow::Borrowed),
+                            environment: environment.map(Cow::Borrowed),
+                        }
+                    }
+                    Cow::Owned(text) => {
+                        let (name, environment) = split_wikijump_math_head(&text);
+                        MathHead {
+                            name: name.map(|name| Cow::Owned(name.to_owned())),
+                            environment: environment
+                                .map(|environment| Cow::Owned(environment.to_owned())),
+                        }
+                    }
+                },
+            ))
         });
     }
 
@@ -278,6 +287,14 @@ where
             },
         })
     })
+}
+
+fn split_wikijump_math_head(text: &str) -> (Option<&str>, Option<&str>) {
+    let text = text.trim();
+    match parse_wikidot_math_head(text) {
+        Some((name, Some(environment))) => (name, Some(environment)),
+        _ => ((!text.is_empty()).then_some(text), None),
+    }
 }
 
 /// Parse a resolved legacy `[[math ...]]` head.
@@ -914,6 +931,44 @@ mod tests {
         assert!(html.contains(r#"class="wj-math wj-math-block""#), "{html}");
         assert!(html.contains(r#"data-name="named-equation""#), "{html}");
         assert!(!html.contains(r#"class="math-equation""#), "{html}");
+    }
+
+    #[cfg(feature = "mathml")]
+    #[test]
+    fn wikijump_math_lays_out_the_environment_rows() {
+        let body = "a &= b + c \\\\\nd &= \\sqrt{e}";
+        for source in [
+            format!("[[math type=\"align\"]]\n{body}\n[[/math]]"),
+            format!("[[math type=\"align*\"]]\n{body}\n[[/math]]"),
+            format!("[[math type=\"gather\"]]\n{body}\n[[/math]]"),
+            format!("[[math type=\"unknown\"]]\n{body}\n[[/math]]"),
+            format!("[[math]]\n{body}\n[[/math]]"),
+            format!("[[math]]\n\\begin{{align*}}{body}\\end{{align*}}\n[[/math]]"),
+        ] {
+            let (html, errors) = render(Layout::Wikijump, &source);
+            assert!(errors.is_empty(), "{errors:#?}");
+            assert!(!html.contains("PARSE ERROR"), "{source}: {html}");
+            assert!(!html.contains("wj-error-block"), "{source}: {html}");
+            assert_eq!(html.matches("<mtr>").count(), 2, "{source}: {html}");
+            assert_eq!(html.matches("<mtd>").count(), 4, "{source}: {html}");
+        }
+
+        let (html, _) = render(
+            Layout::Wikijump,
+            "[[math m type=\"pmatrix\"]]\na & b \\\\\nc & d\n[[/math]]",
+        );
+        assert!(html.contains(r#"data-name="m""#), "{html}");
+        assert!(html.contains(r#"form="prefix">(</mo>"#), "{html}");
+        assert_eq!(html.matches("<mtr>").count(), 2, "{html}");
+
+        let (html, _) = render(
+            Layout::Wikijump,
+            "[[math type=\"align\"]]\na &= b \\\\ c\n[[/math]]",
+        );
+        assert!(
+            html.contains(r#"aria-hidden="true">a &amp;= b \\ c</code>"#),
+            "{html}"
+        );
     }
 
     #[test]

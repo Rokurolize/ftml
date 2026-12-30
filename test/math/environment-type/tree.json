@@ -3,43 +3,49 @@
         {
             "element": "math",
             "data": {
-                "name": "type=\"align\"",
-                "latex-source": "x"
+                "name": null,
+                "latex-source": "x",
+                "environment": "align"
             }
         },
         {
             "element": "math",
             "data": {
-                "name": "a type=\"gather\"",
-                "latex-source": "x"
+                "name": "a",
+                "latex-source": "x",
+                "environment": "gather"
             }
         },
         {
             "element": "math",
             "data": {
-                "name": "type=\"equation\"",
-                "latex-source": "A&B"
+                "name": null,
+                "latex-source": "A&B",
+                "environment": "equation"
             }
         },
         {
             "element": "math",
             "data": {
-                "name": "type=\"foo\"",
-                "latex-source": "x"
+                "name": null,
+                "latex-source": "x",
+                "environment": "foo"
             }
         },
         {
             "element": "math",
             "data": {
-                "name": "type=\"ALIGN\"",
-                "latex-source": "x"
+                "name": null,
+                "latex-source": "x",
+                "environment": "ALIGN"
             }
         },
         {
             "element": "math",
             "data": {
-                "name": "type=\"align*\"",
-                "latex-source": "x"
+                "name": null,
+                "latex-source": "x",
+                "environment": "align*"
             }
         }
     ]

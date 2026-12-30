@@ -784,6 +784,85 @@ struct CachedTabViewMeasure {
     result: Option<Measure>,
 }
 
+/// Lazily built tables answering `head_extent` in O(1) for heads whose
+/// argument scan contains no comment, quote, or iftags segment: the first
+/// close token at or after each index, prefix counts of those special
+/// tokens, and prefix counts of argument tokens. Probing every unclosed
+/// `[[` head with the plain scan rescans the tail per opener.
+struct HeadExtentIndex {
+    next_close: Vec<usize>,
+    special_prefix: Vec<u32>,
+    arg_prefix: Vec<u32>,
+}
+
+impl HeadExtentIndex {
+    fn build(tokens: &[ExtractedToken<'_>]) -> Self {
+        crate::work::record_work(tokens.len());
+        let mut next_close = vec![tokens.len(); tokens.len() + 1];
+        let mut close = tokens.len();
+        for (index, token) in tokens.iter().enumerate().rev() {
+            if matches!(
+                token.token,
+                Token::RightBlock | Token::RightLink | Token::InputEnd
+            ) {
+                close = index;
+            }
+            next_close[index] = close;
+        }
+        let mut special_prefix = vec![0_u32; tokens.len() + 1];
+        let mut arg_prefix = vec![0_u32; tokens.len() + 1];
+        for (index, token) in tokens.iter().enumerate() {
+            let special = matches!(token.token, Token::LeftComment | Token::DoubleQuote)
+                || (token.token == Token::LeftBlock
+                    && head_name_may_be_iftags(tokens, index));
+            special_prefix[index + 1] = special_prefix[index] + u32::from(special);
+            let arg = !matches!(
+                token.token,
+                Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
+            );
+            arg_prefix[index + 1] = arg_prefix[index] + u32::from(arg);
+        }
+        Self {
+            next_close,
+            special_prefix,
+            arg_prefix,
+        }
+    }
+}
+
+/// Whether the head at `start` could read as `iftags` (so `segment_at`
+/// might jump): the name tokens after optional whitespace, collected only
+/// while they stay a prefix of `iftags`. Over-approximating is safe; it
+/// only disables the `head_extent` fast path for that head.
+fn head_name_may_be_iftags(tokens: &[ExtractedToken<'_>], start: usize) -> bool {
+    let mut index = start + 1;
+    while tokens
+        .get(index)
+        .is_some_and(|t| t.token == Token::Whitespace)
+    {
+        index += 1;
+    }
+    let mut name = String::new();
+    while let Some(token) = tokens.get(index) {
+        if matches!(
+            token.token,
+            Token::Whitespace
+                | Token::LineBreak
+                | Token::ParagraphBreak
+                | Token::RightBlock
+                | Token::InputEnd
+        ) {
+            break;
+        }
+        name.push_str(token.slice);
+        if name.len() > "iftags".len() {
+            return false;
+        }
+        index += 1;
+    }
+    !name.is_empty() && "iftags".starts_with(&name.to_ascii_lowercase())
+}
+
 #[derive(Default)]
 struct ScanMemos {
     module_skip_memo: std::cell::RefCell<std::collections::HashMap<usize, Option<usize>>>,
@@ -796,6 +875,7 @@ struct ScanMemos {
     measure_guard_trips: std::cell::Cell<usize>,
     tab_body_scan_depth: std::cell::Cell<u32>,
     scan_reach: std::cell::Cell<usize>,
+    head_extent_index: std::cell::RefCell<Option<std::rc::Rc<HeadExtentIndex>>>,
 }
 
 struct ScanWalkState {
@@ -1753,6 +1833,30 @@ impl<'a, 't> Scanner<'a, 't> {
             Token::RightBlock | Token::RightLink => return Some((name_end + 1, false)),
             Token::InputEnd => return None,
             _ => {}
+        }
+        // Fast path for long argument scans with no comment, quote, or
+        // iftags segment before the first close token: the plain scan
+        // below would step over every token to that close (or to the
+        // 16384-token cap / InputEnd) for each unclosed head.
+        if self.tokens.len() - (name_end + 1) > 512 {
+            let index = {
+                let mut slot = self.memos.head_extent_index.borrow_mut();
+                std::rc::Rc::clone(slot.get_or_insert_with(|| {
+                    std::rc::Rc::new(HeadExtentIndex::build(self.tokens))
+                }))
+            };
+            let start = name_end + 1;
+            let close = index.next_close[start];
+            if index.special_prefix[close] == index.special_prefix[start] {
+                if close >= self.tokens.len()
+                    || self.tokens[close].token == Token::InputEnd
+                    || close - name_end > 16384
+                {
+                    return None;
+                }
+                let has_args = index.arg_prefix[close + 1] > index.arg_prefix[start];
+                return Some((close + 1, has_args));
+            }
         }
         let mut has_args = false;
         let mut in_double = false;

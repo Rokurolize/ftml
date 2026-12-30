@@ -7648,6 +7648,7 @@ where
                     BlockKind::Note => true,
                     BlockKind::Div
                     | BlockKind::Collapsible
+                    | BlockKind::TabView
                     | BlockKind::AlignCenter
                     | BlockKind::AlignLeft
                     | BlockKind::AlignRight

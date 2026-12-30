@@ -1064,19 +1064,9 @@ mod tests {
         // Controls: inline math and the Wikijump layout stay allowed and
         // never carry the rejection kind.
         let (_, errors) = render_wikidot("[[$ \\include{x} $]]");
-        assert!(
-            errors
-                .iter()
-                .all(|error| error.kind() != ParseErrorKind::InvalidLatex),
-            "{errors:#?}"
-        );
+        assert!(errors.is_empty(), "{errors:#?}");
         let (_, errors) = render(Layout::Wikijump, "[[math]]\n\\input{x}\n[[/math]]");
-        assert!(
-            errors
-                .iter()
-                .all(|error| error.kind() != ParseErrorKind::InvalidLatex),
-            "{errors:#?}"
-        );
+        assert!(errors.is_empty(), "{errors:#?}");
     }
 
     #[test]

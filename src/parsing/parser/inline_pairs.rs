@@ -405,24 +405,65 @@ fn mark_rawold_opaque_ranges(
     }
 }
 
-fn bracket_close_at(tokens: &[ExtractedToken<'_>], start: usize) -> Option<usize> {
-    (start..tokens.len())
-        .find(|&index| {
-            matches!(
-                tokens[index].token,
-                Token::RightBracket
-                    | Token::RightBlock
-                    | Token::RightLink
-                    | Token::ParagraphBreak
-                    | Token::InputEnd
-            )
-        })
-        .filter(|&index| {
-            matches!(
-                tokens[index].token,
-                Token::RightBracket | Token::RightBlock | Token::RightLink
-            )
-        })
+#[derive(Debug, Clone, Copy, Default)]
+struct InlineCloserSet {
+    bracket: Option<usize>,
+    link: Option<usize>,
+    block: Option<usize>,
+    math: Option<usize>,
+    parentheses: Option<usize>,
+}
+
+#[derive(Debug)]
+struct NextInlineClosers {
+    next: Vec<InlineCloserSet>,
+}
+
+impl NextInlineClosers {
+    fn build(tokens: &[ExtractedToken<'_>]) -> Self {
+        crate::work::record_work(tokens.len());
+        let mut next = vec![InlineCloserSet::default(); tokens.len() + 1];
+        let mut current = InlineCloserSet::default();
+        for index in (0..tokens.len()).rev() {
+            match tokens[index].token {
+                Token::ParagraphBreak | Token::InputEnd => {
+                    current = InlineCloserSet::default();
+                }
+                Token::RightBracket => current.bracket = Some(index),
+                Token::RightLink => current.link = Some(index),
+                Token::RightBlock => current.block = Some(index),
+                Token::RightMath => current.math = Some(index),
+                Token::RightParentheses => current.parentheses = Some(index),
+                _ => {}
+            }
+            next[index] = current;
+        }
+        Self { next }
+    }
+
+    fn bracket_close(&self, start: usize) -> Option<usize> {
+        let set = self.next.get(start)?;
+        [set.bracket, set.block, set.link]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
+    fn link_close(&self, start: usize) -> Option<usize> {
+        self.next.get(start).and_then(|set| set.link)
+    }
+
+    fn block_close(&self, start: usize) -> Option<usize> {
+        self.next.get(start).and_then(|set| set.block)
+    }
+
+    fn math_close(&self, start: usize) -> Option<usize> {
+        self.next.get(start).and_then(|set| set.math)
+    }
+
+    fn parentheses_close(&self, start: usize) -> Option<usize> {
+        self.next.get(start).and_then(|set| set.parentheses)
+    }
 }
 
 fn target_source(tokens: &[ExtractedToken<'_>], start: usize, end: usize) -> String {
@@ -492,10 +533,11 @@ fn mark_link_like_opaque_ranges(
     opaque_tokens: &mut [bool],
     opaque_representatives: &mut [bool],
 ) {
+    let next_closers = NextInlineClosers::build(tokens);
     for index in 0..tokens.len() {
         match tokens[index].token {
             Token::LeftBracket | Token::LeftBracketStar | Token::LeftBracketAnchor => {
-                if let Some(close) = bracket_close_at(tokens, index + 1)
+                if let Some(close) = next_closers.bracket_close(index + 1)
                     && valid_single_link_target(tokens, index, close)
                 {
                     mark_opaque_range(
@@ -507,13 +549,7 @@ fn mark_link_like_opaque_ranges(
                 }
             }
             Token::LeftLink | Token::LeftLinkStar => {
-                if let Some(close) = (index + 1..tokens.len()).find(|&close| {
-                    matches!(
-                        tokens[close].token,
-                        Token::RightLink | Token::ParagraphBreak | Token::InputEnd
-                    )
-                }) && tokens[close].token == Token::RightLink
-                {
+                if let Some(close) = next_closers.link_close(index + 1) {
                     let interior_valid = (index + 1..close).all(|inner| {
                         !matches!(
                             tokens[inner].token,
@@ -543,13 +579,7 @@ fn mark_link_like_opaque_ranges(
                 }
             }
             Token::LeftBlockAnchor => {
-                if let Some(close) = (index + 1..tokens.len()).find(|&close| {
-                    matches!(
-                        tokens[close].token,
-                        Token::RightBlock | Token::ParagraphBreak | Token::InputEnd
-                    )
-                }) && tokens[close].token == Token::RightBlock
-                {
+                if let Some(close) = next_closers.block_close(index + 1) {
                     mark_opaque_range(
                         opaque_tokens,
                         opaque_representatives,
@@ -559,13 +589,7 @@ fn mark_link_like_opaque_ranges(
                 }
             }
             Token::LeftMath => {
-                if let Some(close) = (index + 1..tokens.len()).find(|&close| {
-                    matches!(
-                        tokens[close].token,
-                        Token::RightMath | Token::ParagraphBreak | Token::InputEnd
-                    )
-                }) && tokens[close].token == Token::RightMath
-                {
+                if let Some(close) = next_closers.math_close(index + 1) {
                     mark_opaque_range(
                         opaque_tokens,
                         opaque_representatives,
@@ -580,13 +604,7 @@ fn mark_link_like_opaque_ranges(
                         && token.slice.eq_ignore_ascii_case("bibcite")
                 }) =>
             {
-                if let Some(close) = (index + 2..tokens.len()).find(|&close| {
-                    matches!(
-                        tokens[close].token,
-                        Token::RightParentheses | Token::ParagraphBreak | Token::InputEnd
-                    )
-                }) && tokens[close].token == Token::RightParentheses
-                {
+                if let Some(close) = next_closers.parentheses_close(index + 2) {
                     mark_opaque_range(
                         opaque_tokens,
                         opaque_representatives,
@@ -1632,6 +1650,82 @@ mod tests {
     use crate::data::PageInfo;
     use crate::parsing::parser::block_pairs;
 
+    #[test]
+    fn next_inline_closers_respect_barriers_and_kinds() {
+        fn tokens_of<'a>(source: &'a str) -> Vec<ExtractedToken<'a>> {
+            let tok = crate::tokenize(source);
+            tok.tokens().to_vec()
+        }
+        fn index_of(tokens: &[ExtractedToken<'_>], kind: Token) -> usize {
+            tokens
+                .iter()
+                .position(|t| t.token == kind)
+                .expect("kind present")
+        }
+        let tokens = tokens_of("[[[one two]]]");
+        let open = index_of(&tokens, Token::LeftLink);
+        let close = index_of(&tokens, Token::RightLink);
+        assert_eq!(
+            NextInlineClosers::build(&tokens).link_close(open + 1),
+            Some(close)
+        );
+        let tokens = tokens_of("[[[one two\n\n]]]");
+        let open = index_of(&tokens, Token::LeftLink);
+        assert_eq!(NextInlineClosers::build(&tokens).link_close(open + 1), None);
+        let tokens = tokens_of("[one two]");
+        let open = index_of(&tokens, Token::LeftBracket);
+        let close = index_of(&tokens, Token::RightBracket);
+        assert_eq!(
+            NextInlineClosers::build(&tokens).bracket_close(open + 1),
+            Some(close)
+        );
+        let tokens = tokens_of("[one two\n\n]");
+        let open = index_of(&tokens, Token::LeftBracket);
+        assert_eq!(
+            NextInlineClosers::build(&tokens).bracket_close(open + 1),
+            None
+        );
+        let tokens = tokens_of("[[# anchor]]");
+        let open = index_of(&tokens, Token::LeftBlockAnchor);
+        let close = index_of(&tokens, Token::RightBlock);
+        assert_eq!(
+            NextInlineClosers::build(&tokens).block_close(open + 1),
+            Some(close)
+        );
+        let tokens = tokens_of("((bibcite key))");
+        let open = index_of(&tokens, Token::LeftParentheses);
+        let close = index_of(&tokens, Token::RightParentheses);
+        assert_eq!(
+            NextInlineClosers::build(&tokens).parentheses_close(open + 2),
+            Some(close)
+        );
+        let tokens = tokens_of("[[[x ]]] [[[y");
+        let first_close = index_of(&tokens, Token::RightLink);
+        let table = NextInlineClosers::build(&tokens);
+        assert_eq!(table.link_close(1), Some(first_close));
+        assert_eq!(table.link_close(first_close + 1), None);
+    }
+
+    #[test]
+    fn opaque_scan_work_is_linear_for_unmatched_opener_storms() {
+        for unit in ["[[x ", "[[math ", "((bibcite x ", "[[# ", "[x "] {
+            let input = format!("{}\n\nend", unit.repeat(4096));
+            let tok = crate::tokenize(&input);
+            let tokens: Vec<_> = tok.tokens().to_vec();
+            crate::work::reset_work();
+            let (opaque, _) = opaque_inline_tokens(&input, &tokens);
+            assert!(
+                crate::work::work_units() <= tokens.len() * 16,
+                "unit {unit:?}: work {} for {} tokens",
+                crate::work::work_units(),
+                tokens.len()
+            );
+            assert!(
+                opaque.iter().filter(|&&marked| marked).count() <= 1,
+                "unit {unit:?}"
+            );
+        }
+    }
     #[test]
     fn bold_does_not_pair_across_ul_head() {
         let source = "**** \u{5b}\u{5b}ul]]\n\u{5b}\u{5b}li]]\nx\n\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ul]]**";

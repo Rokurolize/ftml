@@ -632,6 +632,7 @@ pub(crate) fn unwrap_wikidot_paragraph_after_explicit_list(
                 element,
                 Element::Container(container)
                     if container.ctype() == crate::tree::ContainerType::Paragraph
+                        && !container.attributes().get().contains_key("style")
                         && !matches!(
                             container.elements().first(),
                             Some(Element::Delayed(delayed))

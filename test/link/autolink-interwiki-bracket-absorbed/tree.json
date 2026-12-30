@@ -1,0 +1,33 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "link",
+                        "data": {
+                            "type": "direct",
+                            "link": "https://example.com/a",
+                            "label": "url",
+                            "target": null
+                        }
+                    },
+                    {
+                        "element": "link",
+                        "data": {
+                            "type": "interwiki",
+                            "link": "https://wikipedia.org/wiki/Test",
+                            "label": {
+                                "text": "x"
+                            },
+                            "target": null
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

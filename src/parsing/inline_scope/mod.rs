@@ -1348,6 +1348,30 @@ struct BibliographyLowering<'b, 't> {
     lowered: &'b mut Vec<bool>,
 }
 
+/// Whether an element ends an open anchor scope during lowering.
+///
+/// This follows `wikidot_inline_closes_anchor`, with one refinement: a
+/// bibliography citation renders as a link only when its label resolves
+/// to an item in the page's bibliographies. An unresolved citation
+/// renders as an error span, which live keeps inside an open anchor
+/// instead of closing the anchor before it. When no bibliography
+/// context is available (footnote and bibliography-item lowering),
+/// citations keep the unconditional behavior.
+fn wikidot_element_closes_anchor_scope<'t>(
+    element: &Element<'t>,
+    bib: &Option<BibliographyLowering<'_, 't>>,
+) -> bool {
+    if !wikidot_inline_closes_anchor(element) {
+        return false;
+    }
+    if let Element::BibliographyCite { label, .. } = element
+        && let Some(bib) = bib
+    {
+        return bib.bibliographies.get_reference(label).is_some();
+    }
+    true
+}
+
 fn wrap_post_module_span_size_runs<'t>(elements: &mut [Element<'t>]) {
     let mut index = 1;
     while index < elements.len() {
@@ -8585,7 +8609,9 @@ fn lower_sequence<'t>(
             if inline_scope_parts(&element).is_some() {
                 active.apply_subtree_istack(&mut element);
             }
-            if active.has_anchor_scope() && wikidot_inline_closes_anchor(&element) {
+            if active.has_anchor_scope()
+                && wikidot_element_closes_anchor_scope(&element, bib)
+            {
                 let closed_scored_anchor = active
                     .anchor_position()
                     .is_some_and(|position| active.scope_is_scored(position));

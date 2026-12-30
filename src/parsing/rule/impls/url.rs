@@ -655,10 +655,39 @@ where
                 parser.current().token,
                 Token::LeftBracket | Token::LeftBracketAnchor | Token::LeftBracketStar
             )
-            && super::link_single::wikidot_single_link_matches(parser)
+            && let Some(link_class) =
+                super::link_single::wikidot_single_link_class(parser)
         {
-            stopped_before_inline_link = true;
-            break;
+            match link_class {
+                // Described references are claimed before the inline URL
+                // pass in live, so the URL ends here.
+                super::link_single::WikidotSingleLinkClass::Described => {
+                    stopped_before_inline_link = true;
+                    break;
+                }
+                // Any other bracket form is claimed only by later rules:
+                // live's inline URL match absorbs the bracket run, so the
+                // URL continues over it instead of stopping.
+                super::link_single::WikidotSingleLinkClass::Other => {
+                    if let Some(absorb_end) =
+                        crate::parsing::token::wikidot_scan_url_body_with_bracket_run(
+                            source.as_bytes(),
+                            end,
+                        )
+                        && !source[end..absorb_end].contains("[!--")
+                    {
+                        let mut probe = parser.clone();
+                        while probe.current().span.start < absorb_end
+                            && probe.current().token != Token::InputEnd
+                        {
+                            probe.step()?;
+                        }
+                        parser.update(&probe);
+                        end = absorb_end;
+                        break;
+                    }
+                }
+            }
         }
 
         let token = parser.current();
@@ -1343,6 +1372,26 @@ mod tests {
             .expect("URL rule should consume the URL")
             .item;
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn wikidot_url_rule_fallthrough_when_bracket_run_cannot_be_absorbed() {
+        // A bracket run with no URL-terminal byte is not absorbed: the
+        // URL ends before it and the bracket stays as text, as the
+        // reference renders it.
+        assert_url_rule(
+            "https://example.com/a[--- x]",
+            Layout::Wikidot,
+            Elements::Multiple(vec![link("https://example.com/a"), text!("[---")]),
+        );
+        // A comment inside the bracket run blocks the absorb scan, so the
+        // rule falls through to token-by-token handling and the URL ends
+        // at the comment, matching the reference render.
+        assert_url_rule(
+            "https://example.com/a[wikipedia:Test[!--x--] label]",
+            Layout::Wikidot,
+            link("https://example.com/a[wikipedia:Test").into(),
+        );
     }
 
     fn link(url: &'static str) -> Element<'static> {

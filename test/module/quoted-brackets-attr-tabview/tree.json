@@ -1,0 +1,149 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "[["
+                    },
+                    {
+                        "element": "text",
+                        "data": "module"
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "text",
+                        "data": "ThemePreviewer"
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "text",
+                        "data": "noUi"
+                    },
+                    {
+                        "element": "text",
+                        "data": "="
+                    },
+                    {
+                        "element": "text",
+                        "data": "\""
+                    },
+                    {
+                        "element": "text",
+                        "data": "true"
+                    },
+                    {
+                        "element": "text",
+                        "data": "\""
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "text",
+                        "data": "theme"
+                    },
+                    {
+                        "element": "text",
+                        "data": "_"
+                    },
+                    {
+                        "element": "text",
+                        "data": "url"
+                    },
+                    {
+                        "element": "text",
+                        "data": "="
+                    },
+                    {
+                        "element": "text",
+                        "data": "\""
+                    },
+                    {
+                        "element": "link",
+                        "data": {
+                            "type": "direct",
+                            "link": "https://cdn.scpwiki.com/theme/en/black-highlighter/css/min/normalize.min.css",
+                            "label": "url",
+                            "target": null
+                        }
+                    },
+                    {
+                        "element": "text",
+                        "data": "\""
+                    },
+                    {
+                        "element": "text",
+                        "data": "]]"
+                    }
+                ]
+            }
+        },
+        {
+            "element": "style",
+            "data": "/**/"
+        },
+        {
+            "element": "tab-view",
+            "data": [
+                {
+                    "label": "One",
+                    "elements": [
+                        {
+                            "element": "module",
+                            "data": {
+                                "module": "list-pages",
+                                "data": {
+                                    "arguments": [
+                                        {
+                                            "name": "prependLine",
+                                            "value": "[[include component:listpages-table]]"
+                                        },
+                                        {
+                                            "name": "appendLine",
+                                            "value": "[[/table]]"
+                                        }
+                                    ],
+                                    "body": "%%title%%"
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "label": "Two",
+                    "elements": [
+                        {
+                            "element": "container",
+                            "data": {
+                                "type": "paragraph",
+                                "attributes": {},
+                                "elements": [
+                                    {
+                                        "element": "text",
+                                        "data": "Second"
+                                    },
+                                    {
+                                        "element": "text",
+                                        "data": "."
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

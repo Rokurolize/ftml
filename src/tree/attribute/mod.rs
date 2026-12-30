@@ -48,6 +48,7 @@ pub struct AttributeMap<'t> {
     // 24 bytes in every AttributeMap, and through it in every Container
     // and Element, for a marker only raw-NUL block controls ever set.
     #[serde(skip)]
+    #[allow(clippy::box_collection)]
     raw_nul_attributes: Option<Box<Vec<Cow<'t, str>>>>,
 }
 

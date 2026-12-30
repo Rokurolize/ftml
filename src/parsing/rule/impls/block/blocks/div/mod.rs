@@ -1235,7 +1235,7 @@ fn wikidot_div_has_plain_opener_listed_close(
         }
         if closer_positions
             .get(&name.to_ascii_lowercase())
-            .is_some_and(|position| *position >= index + 1)
+            .is_some_and(|position| *position > *index)
         {
             return true;
         }

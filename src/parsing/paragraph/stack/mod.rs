@@ -4301,6 +4301,64 @@ mod tests {
     }
 
     #[test]
+    fn compat_html_placeholder_accepts_only_the_generated_shape() {
+        const PREFIX: &str = "WIKIJUMPWIKIDOTCOMPATHTML";
+        const HEX: &str = "0123456789abcdef0123456789abcdef";
+
+        // The generated shape: prefix, 32 hex chars, then I<index>X.
+        assert!(wikidot_compat_html_placeholder(&format!(
+            "{PREFIX}{HEX}I0X"
+        )));
+        assert!(wikidot_compat_html_placeholder(&format!(
+            "{PREFIX}{HEX}I123X"
+        )));
+
+        // No prefix at all.
+        assert!(!wikidot_compat_html_placeholder("plain authored text"));
+        assert!(!wikidot_compat_html_placeholder(&format!("{HEX}I0X")));
+
+        // Prefix with a tail shorter than the 32-char hex run.
+        assert!(!wikidot_compat_html_placeholder(PREFIX));
+        assert!(!wikidot_compat_html_placeholder(&format!("{PREFIX}abc123")));
+        // A multibyte char straddling byte 32 of the tail fails the
+        // bounded slice the same way.
+        assert!(!wikidot_compat_html_placeholder(&format!(
+            "{PREFIX}{}éI0X",
+            "a".repeat(31)
+        )));
+
+        // Prefix plus a non-hex byte inside the 32-char run.
+        assert!(!wikidot_compat_html_placeholder(&format!(
+            "{PREFIX}g{}I0X",
+            "a".repeat(31)
+        )));
+        assert!(!wikidot_compat_html_placeholder(&format!(
+            "{PREFIX}{}zI0X",
+            "a".repeat(31)
+        )));
+
+        // Prefix plus the hex run, but the tail lacks the I marker or the
+        // X terminator.
+        assert!(!wikidot_compat_html_placeholder(&format!("{PREFIX}{HEX}")));
+        assert!(!wikidot_compat_html_placeholder(&format!(
+            "{PREFIX}{HEX}0X"
+        )));
+        assert!(!wikidot_compat_html_placeholder(&format!(
+            "{PREFIX}{HEX}I0"
+        )));
+        assert!(!wikidot_compat_html_placeholder(&format!("{PREFIX}{HEX}0")));
+
+        // Prefix plus hex run plus both markers, but the index is empty
+        // or contains a non-digit.
+        assert!(!wikidot_compat_html_placeholder(&format!(
+            "{PREFIX}{HEX}IX"
+        )));
+        assert!(!wikidot_compat_html_placeholder(&format!(
+            "{PREFIX}{HEX}I1aX"
+        )));
+    }
+
+    #[test]
     fn current_run_is_plain_prose_shapes() {
         let mut stack = ParagraphStack::new_wikidot();
         assert!(!stack.wikidot_current_run_is_plain_prose());

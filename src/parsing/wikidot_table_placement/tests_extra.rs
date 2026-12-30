@@ -320,36 +320,42 @@ fn projcov_nested_absorbing_list_marks_outer_item() {
         projcov_para("[[/cell]][[/row]][[/table]] z"),
     ])];
     repair_host_tables(&mut elements, &page, &settings);
-    let Element::List { items, .. } = &elements[0] else {
-        panic!("outer list");
-    };
-    let ListItem::Elements {
-        elements: outer_elements,
-        ..
-    } = &items[0]
-    else {
-        panic!("outer item");
-    };
-    assert_eq!(outer_elements.len(), 1);
-    let Element::List {
-        items: inner_items, ..
-    } = &outer_elements[0]
-    else {
-        panic!("inner list");
-    };
-    let ListItem::Elements {
-        elements: inner_elements,
-        ..
-    } = &inner_items[0]
-    else {
-        panic!("inner item");
-    };
-    assert!(
-        inner_elements
-            .iter()
-            .any(|element| matches!(element, Element::Table(_))),
-        "inner item should hold the claimed table: {inner_elements:?}"
-    );
+    assert!(matches!(&elements[0], Element::List { .. }), "outer list");
+    if let Element::List { items, .. } = &elements[0] {
+        assert!(matches!(&items[0], ListItem::Elements { .. }), "outer item");
+        if let ListItem::Elements {
+            elements: outer_elements,
+            ..
+        } = &items[0]
+        {
+            assert_eq!(outer_elements.len(), 1);
+            assert!(
+                matches!(&outer_elements[0], Element::List { .. }),
+                "inner list"
+            );
+            if let Element::List {
+                items: inner_items, ..
+            } = &outer_elements[0]
+            {
+                assert!(
+                    matches!(&inner_items[0], ListItem::Elements { .. }),
+                    "inner item"
+                );
+                if let ListItem::Elements {
+                    elements: inner_elements,
+                    ..
+                } = &inner_items[0]
+                {
+                    assert!(
+                        inner_elements
+                            .iter()
+                            .any(|element| matches!(element, Element::Table(_))),
+                        "inner item should hold the claimed table: {inner_elements:?}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

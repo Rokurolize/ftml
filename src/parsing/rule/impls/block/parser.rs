@@ -5047,7 +5047,7 @@ where
                 Token::LeftComment if legacy => {
                     let Some(window) = TokenWindow::from_slice(&remaining[index - 1..])
                     else {
-                        return true;
+                        unreachable!();
                     };
                     match comment_bridge_end(window) {
                         Some(end) => index += end - 1,
@@ -5134,7 +5134,7 @@ where
                 Token::LeftComment if legacy => {
                     let Some(window) = TokenWindow::from_slice(&remaining[index - 1..])
                     else {
-                        return false;
+                        unreachable!();
                     };
                     match comment_bridge_end(window) {
                         Some(end) => index += end - 1,
@@ -9356,9 +9356,7 @@ where
                         })
                     }),
             };
-            if let Some(outcome) = outcome {
-                entries.push((step.start, outcome));
-            }
+            entries.extend(outcome.map(|outcome| (step.start, outcome)));
             if step.kind == IftagsPairingStepKind::End {
                 nearest_end_at_depth
                     .insert(step.depth_before, (step.start, step.heads_before));
@@ -19150,5 +19148,147 @@ mod residual_batch4_tests {
             None,
         );
         p_cmt.pop_hidden_body_boundary();
+    }
+}
+
+#[cfg(test)]
+mod projcov2_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::parsing::rule::impls::block::blocks::{
+        BLOCK_BOLD, BLOCK_IFTAGS, BLOCK_LI, BLOCK_SPAN,
+    };
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::AcceptsPartial;
+
+    fn wikidot_parser<'t>(
+        tokenization: &'t crate::Tokenization<'t>,
+        page_info: &'t PageInfo<'t>,
+        settings: &'t WikitextSettings,
+    ) -> Parser<'t, 't> {
+        Parser::new(tokenization, page_info, settings)
+    }
+
+    #[test]
+    fn projcov2_nested_module_trailing_text_and_zero_byte_inner() {
+        assert_eq!(
+            classify_wikidot_nested_module("[[module ListPages]] tail"),
+            WikidotNestedModuleKind::NonEmptyInner,
+        );
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("[[/module]]");
+        let parser = wikidot_parser(&tokenization, &page_info, &settings);
+        assert!(wikidot_nested_module_disqualifies_body(
+            "[[module ListPages]]",
+            &parser,
+        ));
+    }
+
+    #[test]
+    fn projcov2_encoded_values_without_provided_tables() {
+        let source = "a @@x@@ b";
+        let field = CommentElidedText::new(source, 0..source.len(), Vec::new());
+        assert!(
+            wikidot_encoded_attribute_value(&field, 0..source.len(), &|| None).is_some()
+        );
+        let source = "@@@@x@@";
+        let field = CommentElidedText::new(source, 0..source.len(), Vec::new());
+        assert!(
+            wikidot_encoded_href_atrun_value(&field, 0..source.len(), &|| None).is_some()
+        );
+    }
+
+    #[test]
+    fn projcov2_iftags_segments_terminate_at_list_close() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("[[/li]]");
+        let mut parser = wikidot_parser(&tokenization, &page_info, &settings);
+        parser.set_accepts_partial(AcceptsPartial::ListItem);
+        assert!(
+            parser
+                .get_body_element_segments_iftags(&BLOCK_IFTAGS)
+                .is_ok()
+        );
+        let mut parser = wikidot_parser(&tokenization, &page_info, &settings);
+        parser.set_accepts_partial(AcceptsPartial::ListItem);
+        assert!(
+            parser
+                .get_body_element_segments_iftags_in_quote(&BLOCK_IFTAGS, 1)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn projcov2_legacy_inline_container_body() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x[[/b]]");
+        let mut parser = wikidot_parser(&tokenization, &page_info, &settings);
+        let result = parser.get_body_elements_inline_container(
+            &BLOCK_BOLD,
+            ContainerType::Bold,
+            AttributeMap::new(),
+        );
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn projcov2_dead_tail_head_control_start_and_single_control() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization = crate::tokenize("\u{1}abc");
+        let mut parser = wikidot_parser(&tokenization, &page_info, &settings);
+        while parser.current().span.start < 1 {
+            parser.step().expect("control token");
+        }
+        let key = parser.wikidot_head_dead_key(BlockKind::Span, true);
+        parser.record_wikidot_head_dead_tail(key, 0);
+        let error = parser
+            .try_wikidot_dead_tail_head(&BLOCK_SPAN, true, parse_wikidot_attribute_field)
+            .expect_err("dead tail has no head terminator");
+        assert_eq!(error.kind(), ParseErrorKind::BlockMissingCloseBrackets);
+
+        let tokenization = crate::tokenize("\u{1}");
+        let mut parser = wikidot_parser(&tokenization, &page_info, &settings);
+        let key = parser.wikidot_head_dead_key(BlockKind::Span, true);
+        parser.record_wikidot_head_dead_tail(key, 0);
+        let error = parser
+            .try_wikidot_dead_tail_head(&BLOCK_SPAN, true, parse_wikidot_attribute_field)
+            .expect_err("single discarded control is not a head");
+        assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
+    }
+
+    #[test]
+    fn projcov2_same_line_attrs_missing_name() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x");
+        let mut parser = wikidot_parser(&tokenization, &page_info, &settings);
+        let error = parser
+            .get_head_name_map_wikidot_same_line_attrs(&BLOCK_SPAN, false)
+            .expect_err("not in head");
+        assert_eq!(error.kind(), ParseErrorKind::BlockMissingName);
+    }
+
+    #[test]
+    fn projcov2_quoted_li_body_literal_residual_line_break() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x\n[[/div]]");
+        let mut parser = wikidot_parser(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("line break");
+        }
+        parser.install_quote_body_cursor_with_literal_residuals(1);
+        let error = parser
+            .consume_wikidot_li_body_segments(&BLOCK_LI, None)
+            .expect_err(
+                "a foreign close after the residual line break ends the body scan",
+            );
+        assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
     }
 }

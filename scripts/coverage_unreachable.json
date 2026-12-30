@@ -2581,6 +2581,18 @@
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
+      5050,
+      "wikidot_next_line_has_content",
+      "b332588b8f987131",
+      "remaining[index - 1] is the extracted comment token, so the slice passed to TokenWindow::from_slice is non-empty."
+    ],
+    [
+      5137,
+      "wikidot_next_line_is_post_list_keep_head",
+      "a67e9957ab08bb45",
+      "remaining[index - 1] is the extracted comment token, so the slice passed to TokenWindow::from_slice is non-empty."
+    ],
+    [
       5357,
       "wikidot_li_cross_skip_redundant_here",
       "059deab2f535e382",

@@ -98,8 +98,11 @@ fn drop_heading_split_remnants_in_element<'t>(
                 drop_heading_split_remnants_in(tab.elements_mut(), in_cell, in_list);
             }
         }
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => {
             drop_heading_split_remnants_in(elements, in_cell, in_list);
+        }
+        Element::Color(color) => {
+            drop_heading_split_remnants_in(&mut color.elements, in_cell, in_list);
         }
         Element::Include(include) => {
             drop_heading_split_remnants_in(&mut include.elements, in_cell, in_list);

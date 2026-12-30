@@ -938,12 +938,16 @@ fn native_head_value_ranges(text: &str) -> Vec<Range<usize>> {
 }
 
 fn typography_owner_ranges(text: &str) -> Vec<Range<usize>> {
+    // One tokenization serves both the inline-math ranges and the link
+    // ranges; computing the math ranges from the text separately would
+    // tokenize the whole text a second time.
+    let tokenization = crate::tokenize(text);
+    let tokens = tokenization.tokens();
     let mut ranges = wikidot_head_value_ranges(text);
     ranges.extend(wikidot_block_attribute_ranges(text));
-    ranges.extend(wikidot_inline_math_ranges(text));
+    ranges.extend(inline_math_ranges_from_tokens(tokens));
     ranges.extend(wikidot_local_link_separator_ranges(text));
-    let tokenization = crate::tokenize(text);
-    collect_link_ranges(tokenization.tokens(), &mut ranges, false);
+    collect_link_ranges(tokens, &mut ranges, false);
     super::merge_sorted_ranges(ranges)
 }
 
@@ -1044,36 +1048,6 @@ fn typography_protected_ranges_uncached(text: &str, wikidot: bool) -> Vec<Range<
         ranges.extend(native_head_value_ranges(text));
     }
     super::merge_sorted_ranges(ranges)
-}
-
-type InlineMathCacheEntry = (Box<str>, Vec<Range<usize>>);
-
-thread_local! {
-    static INLINE_MATH_CACHE: std::cell::RefCell<Option<InlineMathCacheEntry>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-fn wikidot_inline_math_ranges(text: &str) -> Vec<Range<usize>> {
-    let hit = INLINE_MATH_CACHE.with(|cache| {
-        cache
-            .borrow()
-            .as_ref()
-            .filter(|(key, _)| key.as_ref() == text)
-            .map(|(_, ranges)| ranges.clone())
-    });
-    if let Some(hit) = hit {
-        return hit;
-    }
-    let ranges = wikidot_inline_math_ranges_uncached(text);
-    INLINE_MATH_CACHE.with(|cache| {
-        *cache.borrow_mut() = Some((text.into(), ranges.clone()));
-    });
-    ranges
-}
-
-fn wikidot_inline_math_ranges_uncached(text: &str) -> Vec<Range<usize>> {
-    let tokenization = crate::tokenize(text);
-    inline_math_ranges_from_tokens(tokenization.tokens())
 }
 
 fn inline_math_ranges_from_tokens(

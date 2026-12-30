@@ -646,6 +646,7 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_list_closer_scans:
         BTreeMap<(usize, bool, bool, BlockEndScanContext, usize), usize>,
     wikidot_head_dead_tail: Vec<(WikidotHeadDeadKey, usize)>,
+    wikidot_iftags_pairing_ends: FastMemoMap<usize, (Option<usize>, bool)>,
     wikidot_list_closer_presence: Option<(bool, bool)>,
     pub(super) wikidot_line_break_scan: Option<(usize, Option<usize>)>,
     pub(super) wikidot_lf_line_bounds: Option<(usize, usize)>,
@@ -4850,6 +4851,29 @@ impl<'r, 't> Parser<'r, 't> {
             *stored = (*stored).min(position);
         } else {
             memos.wikidot_head_dead_tail.push((key, position));
+        }
+    }
+
+    pub(crate) fn wikidot_iftags_pairing_end_memo(
+        &self,
+        start: usize,
+    ) -> Option<(Option<usize>, bool)> {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_iftags_pairing_ends
+            .get(&start)
+            .copied()
+    }
+
+    pub(crate) fn record_wikidot_iftags_pairing_ends(
+        &self,
+        entries: impl IntoIterator<Item = (usize, (Option<usize>, bool))>,
+    ) {
+        let mut memos = self.shared.store.memos.borrow_mut();
+        for (start, outcome) in entries {
+            memos.wikidot_iftags_pairing_ends.insert(start, outcome);
         }
     }
 

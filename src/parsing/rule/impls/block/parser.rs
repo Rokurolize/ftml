@@ -31,8 +31,9 @@ use crate::parsing::collect::{
 use crate::parsing::condition::ParseCondition;
 use crate::parsing::consume::consume;
 use crate::parsing::parser::{
-    QuoteBodyLineStatus, QuoteEscapedUnit, QuoteScanOutcome, UnquotedCloseAftermath,
-    UnquotedListKind, WikidotAttributeTables, WikidotLiClose, WikidotLiHead,
+    FastMemoMap, QuoteBodyLineStatus, QuoteEscapedUnit, QuoteScanOutcome,
+    UnquotedCloseAftermath, UnquotedListKind, WikidotAttributeTables, WikidotLiClose,
+    WikidotLiHead,
 };
 use crate::parsing::rule::impls::wikidot_code_token_at;
 use crate::parsing::{
@@ -226,6 +227,25 @@ impl<'r, 't> IftagsPairingWindow<'r, 't> {
     fn token(&self, index: usize) -> &'r ExtractedToken<'t> {
         self.tokens[index]
     }
+}
+
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum IftagsPairingStepKind {
+    Other,
+    Head,
+    End,
+}
+
+/// One visited position of a `wikidot_iftags_pairing_end` walk, recorded so
+/// the walk can fill the pairing memo for every position it passed: a scan
+/// starting on the trace follows the same steps, so its outcome is
+/// determined by the recorded depths once the walk itself finishes.
+#[derive(Copy, Clone)]
+struct IftagsPairingStep {
+    start: usize,
+    kind: IftagsPairingStepKind,
+    depth_before: usize,
+    heads_before: usize,
 }
 
 /// [`named_block_head_end`] over a lazily materialized window.
@@ -9188,6 +9208,10 @@ where
     }
 
     pub(crate) fn wikidot_iftags_pairing_end(&self) -> (Option<usize>, bool) {
+        let start = self.current().span.start;
+        if let Some(outcome) = self.wikidot_iftags_pairing_end_memo(start) {
+            return outcome;
+        }
         let source = self.full_text().inner();
         let mut window = IftagsPairingWindow::new(self);
         let mut depth = 0_usize;
@@ -9196,10 +9220,17 @@ where
         let mut nested_at_last_end_head = false;
         let mut open_head_end = None;
         let mut index = 0_usize;
+        let mut trace: Vec<IftagsPairingStep> = Vec::new();
+        let mut heads_seen = 0_usize;
+        let mut bailed = false;
+        let mut terminated = false;
 
-        loop {
+        let result = loop {
             if !window.ensure(index) {
-                break;
+                break match last_end_head {
+                    Some(end_head) => (Some(end_head), nested_at_last_end_head),
+                    None => (None, false),
+                };
             }
             #[cfg(test)]
             count_iftags_pairing_scan_step();
@@ -9209,8 +9240,15 @@ where
             }
 
             if lazy_iftags_end_head_end(&mut window, index).is_some() {
+                trace.push(IftagsPairingStep {
+                    start: token.span.start,
+                    kind: IftagsPairingStepKind::End,
+                    depth_before: depth,
+                    heads_before: heads_seen,
+                });
                 if depth == 0 {
-                    return (Some(token.span.start), nested);
+                    terminated = true;
+                    break (Some(token.span.start), nested);
                 }
                 depth -= 1;
                 last_end_head = Some(token.span.start);
@@ -9218,23 +9256,85 @@ where
             } else if let Some(head_end) =
                 lazy_named_block_head_end(&mut window, index, "iftags")
             {
+                trace.push(IftagsPairingStep {
+                    start: token.span.start,
+                    kind: IftagsPairingStepKind::Head,
+                    depth_before: depth,
+                    heads_before: heads_seen,
+                });
                 depth += 1;
                 nested = true;
+                heads_seen += 1;
                 open_head_end = Some(head_end);
+            } else {
+                trace.push(IftagsPairingStep {
+                    start: token.span.start,
+                    kind: IftagsPairingStepKind::Other,
+                    depth_before: depth,
+                    heads_before: heads_seen,
+                });
             }
 
             let step_to =
                 lazy_protected_span_end(source, &mut window, index).unwrap_or(index + 1);
             if open_head_end.is_some_and(|head_end| step_to > head_end) {
-                return self.wikidot_iftags_pairing_end_reference();
+                bailed = true;
+                break self.wikidot_iftags_pairing_end_reference();
             }
             index = step_to;
+        };
+
+        if bailed {
+            // The reference fallback answers for this start only; the
+            // abandoned walk proves nothing about later positions.
+            self.record_wikidot_iftags_pairing_ends([(start, result)]);
+            return result;
         }
 
-        match last_end_head {
-            Some(end_head) => (Some(end_head), nested_at_last_end_head),
-            None => (None, false),
+        // Fill the pairing memo from the trace, walking it backwards. A
+        // scan starting at a recorded step pairs with the nearest recorded
+        // end head whose own depth_before equals the step's, since that is
+        // where its depth first returns to zero; if there is none and the
+        // walk ran out of input, it pairs with the last end head on the
+        // trace (or not at all), exactly like the walk itself.
+        let exhausted = !terminated;
+        let mut nearest_end_at_depth: FastMemoMap<usize, (usize, usize)> =
+            FastMemoMap::default();
+        let mut last_end: Option<(usize, usize)> = None;
+        let mut entries: Vec<(usize, (Option<usize>, bool))> =
+            Vec::with_capacity(trace.len() + 1);
+        for step in trace.iter().rev() {
+            let outcome = match step.kind {
+                IftagsPairingStepKind::End => Some((Some(step.start), false)),
+                _ => nearest_end_at_depth
+                    .get(&step.depth_before)
+                    .map(|&(end, end_heads)| (Some(end), end_heads > step.heads_before))
+                    .or_else(|| {
+                        exhausted.then_some(match last_end {
+                            Some((end, end_heads)) => {
+                                (Some(end), end_heads > step.heads_before)
+                            }
+                            None => (None, false),
+                        })
+                    }),
+            };
+            if let Some(outcome) = outcome {
+                entries.push((step.start, outcome));
+            }
+            if step.kind == IftagsPairingStepKind::End {
+                nearest_end_at_depth
+                    .insert(step.depth_before, (step.start, step.heads_before));
+                // The fallback for a step is the trace's last end head,
+                // which is the first end met on this backward walk; it
+                // must not move as the walk continues.
+                if last_end.is_none() {
+                    last_end = Some((step.start, step.heads_before));
+                }
+            }
         }
+        entries.push((start, result));
+        self.record_wikidot_iftags_pairing_ends(entries);
+        result
     }
 
     fn wikidot_iftags_pairing_end_reference(&self) -> (Option<usize>, bool) {
@@ -14463,6 +14563,36 @@ mod tests {
                 );
             }
             previous = Some(steps);
+        }
+    }
+
+    #[test]
+    fn pairing_scan_work_is_linear_in_unclosed_gate_count() {
+        // Unclosed `[[iftags]]` heads: the pairing scan used to walk the
+        // rest of the token stream for every head, so its counted steps
+        // grew quadratically in the head count. One walk now fills the
+        // pairing memo for every position it visited, so repeating the
+        // scan at each successive head stays linear. The parser is driven
+        // directly so the thread-local scan-step counter is observable.
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for count in [64_usize, 256, 1024] {
+            let input = "[[iftags +x]]\n".repeat(count);
+            let tokenization = crate::tokenize(&input);
+            reset_iftags_pairing_scan_steps();
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            loop {
+                let _ = parser.wikidot_iftags_pairing_end();
+                if parser.current().token == Token::InputEnd || parser.step().is_err() {
+                    break;
+                }
+            }
+            let steps = iftags_pairing_scan_steps();
+            assert!(
+                steps <= input.len() * 2,
+                "{count} unclosed gates took {steps} scan steps for {} bytes",
+                input.len(),
+            );
         }
     }
 

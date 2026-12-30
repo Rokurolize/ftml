@@ -1,0 +1,9 @@
+Before
+[[tabview]]
+[[tab One]]
+[[module CSS]]
+.a { color: red; }
+[[/module]]
+[[/tab]]
+[[/tabview]]
+After

@@ -1,0 +1,8 @@
+Before
+[[div]]
+Inside
+[[module CSS]]
+.a { color: red; }
+[[/module]]
+[[/div]]
+After

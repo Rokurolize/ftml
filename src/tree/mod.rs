@@ -300,6 +300,8 @@ pub(crate) const WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER: &str = "data-ftml-block-chun
 /// marker cannot close a scope opened in an earlier cell. Consumed by
 /// inline-format segment normalization; never rendered.
 pub(crate) const WIKIDOT_CELL_EDGE_LEAD_MARKER: &str = "data-ftml-cell-edge-lead";
+pub(crate) const WIKIDOT_CELL_INDENTED_CLOSER_BREAK_MARKER: &str =
+    "data-ftml-cell-indented-closer-break";
 pub(crate) const WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER: &str =
     "data-ftml-understrike-list-close-tail-break";
 pub(crate) const WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BARE_MARKER: &str =

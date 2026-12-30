@@ -3187,6 +3187,12 @@ where
                 {
                     heading::normalize_wikidot_headings(&mut elements);
                 }
+                if inline_scope::scan_tree_features(&elements)
+                    & inline_scope::TREE_FEAT_HEADER
+                    != 0
+                {
+                    heading::drop_table_cell_heading_split_remnants(&mut elements);
+                }
                 inline_format::lower_wikidot_root_dash_runs(&mut elements);
                 for footnote in &mut footnotes {
                     inline_scope::lower_wikidot_inline_size_scopes_inline(
@@ -3236,6 +3242,8 @@ where
                     &mut elements,
                     tokenization.full_text().inner(),
                 );
+                restore_wikidot_sole_style_block_trailing_break(&mut elements);
+                unwrap_wikidot_literal_blockquote_before_explicit_ul(&mut elements);
                 restore_wikidot_quoted_div_residuals(
                     &mut elements,
                     tokenization.full_text().inner(),
@@ -3305,6 +3313,15 @@ where
                         rule::impls::block::blocks::lower_wikidot_button_error_blocks(
                             items,
                         );
+                    }
+                }
+                apply_wikidot_cell_indented_closer_breaks(&mut elements);
+                for footnote in &mut footnotes {
+                    apply_wikidot_cell_indented_closer_breaks(footnote);
+                }
+                for bibliography in bibliographies.slice_mut() {
+                    for (_, items) in bibliography.slice_mut() {
+                        apply_wikidot_cell_indented_closer_breaks(items);
                     }
                 }
             }
@@ -4743,6 +4760,287 @@ fn wrap_wikidot_center_owned_div_close_trailer<'t>(elements: &mut Vec<Element<'t
             )),
         );
         index = start + 1;
+    }
+}
+
+/// Materialize the trailing break an indented cell closer leaves in a
+/// multi-paragraph cell (marked at cell parse time with
+/// WIKIDOT_CELL_INDENTED_CLOSER_BREAK_MARKER): inside a trailing
+/// paragraph, or bare
+/// after a trailing div-like container. Runs after block-edge trimming,
+/// which would strip the break if it were pushed at parse time.
+fn apply_wikidot_cell_indented_closer_breaks<'t>(elements: &mut Vec<Element<'t>>) {
+    let mut index = 0;
+    while index < elements.len() {
+        crate::work::record_work(1);
+        let mut insert_after = false;
+        if let Element::Container(container) = &mut elements[index]
+            && container
+                .attributes()
+                .get()
+                .contains_key(crate::tree::WIKIDOT_CELL_INDENTED_CLOSER_BREAK_MARKER)
+        {
+            container
+                .attributes_mut()
+                .remove(crate::tree::WIKIDOT_CELL_INDENTED_CLOSER_BREAK_MARKER);
+            if container.ctype() == ContainerType::Paragraph {
+                if !matches!(container.elements().last(), Some(Element::LineBreak)) {
+                    container.elements_mut().push(Element::LineBreak);
+                }
+            } else {
+                insert_after = true;
+            }
+        }
+        if insert_after {
+            elements.insert(index + 1, Element::LineBreak);
+            index += 1;
+        }
+        index += 1;
+    }
+    for element in elements.iter_mut() {
+        crate::work::record_work(1);
+        match element {
+            Element::Container(container) => {
+                apply_wikidot_cell_indented_closer_breaks(container.elements_mut());
+            }
+            Element::Collapsible(collapsible) => {
+                apply_wikidot_cell_indented_closer_breaks(&mut collapsible.elements);
+            }
+            Element::TabView(tabs) => {
+                for tab in tabs.iter_mut() {
+                    apply_wikidot_cell_indented_closer_breaks(tab.elements_mut());
+                }
+            }
+            Element::Table(table) => {
+                for row in &mut table.rows {
+                    for cell in &mut row.cells {
+                        apply_wikidot_cell_indented_closer_breaks(&mut cell.elements);
+                    }
+                }
+            }
+            Element::List { items, .. } => {
+                for item in items.iter_mut() {
+                    match item {
+                        crate::tree::ListItem::Elements { elements, .. } => {
+                            apply_wikidot_cell_indented_closer_breaks(elements);
+                        }
+                        crate::tree::ListItem::SubList { element } => {
+                            let mut single = vec![std::mem::replace(
+                                element.as_mut(),
+                                Element::LineBreak,
+                            )];
+                            apply_wikidot_cell_indented_closer_breaks(&mut single);
+                            *element.as_mut() = single
+                                .into_iter()
+                                .next()
+                                .expect("one element in, one out");
+                        }
+                    }
+                }
+            }
+            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+                apply_wikidot_cell_indented_closer_breaks(elements);
+            }
+            Element::Include(include) => {
+                apply_wikidot_cell_indented_closer_breaks(&mut include.elements);
+            }
+            Element::WikidotBlockFrame(frame) => {
+                apply_wikidot_cell_indented_closer_breaks(&mut frame.children);
+            }
+            Element::DefinitionList(items) => {
+                for item in items.iter_mut() {
+                    apply_wikidot_cell_indented_closer_breaks(&mut item.key_elements);
+                    apply_wikidot_cell_indented_closer_breaks(&mut item.value_elements);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A block container whose only content is a CSS module leaves a lone
+/// Style element, and the paragraph gathering then joins the following
+/// bare text line straight onto the container with no break. Live keeps
+/// the break that every other block container leaves before a bare text
+/// follower (the census cl/*/css shapes: div, collapsible, tabview,
+/// note and align containers holding only [[module CSS]]). Restore it
+/// only for that exact shape: a sole-Style block followed by bare text
+/// that starts with visible content. A same-line follower keeps its
+/// separator text elements and a blank-line follower is a paragraph, so
+/// neither matches.
+fn restore_wikidot_sole_style_block_trailing_break<'t>(elements: &mut Vec<Element<'t>>) {
+    restore_sole_style_break_in(elements);
+}
+
+fn restore_sole_style_break_in<'t>(elements: &mut Vec<Element<'t>>) {
+    fn sole_style(elements: &[Element<'_>]) -> bool {
+        matches!(elements, [Element::Style(_)])
+    }
+    fn is_sole_style_block(element: &Element<'_>) -> bool {
+        match element {
+            Element::Container(container) => {
+                matches!(
+                    container.ctype(),
+                    ContainerType::Div | ContainerType::Note | ContainerType::Align(_)
+                ) && sole_style(container.elements())
+            }
+            Element::Collapsible(collapsible) => sole_style(&collapsible.elements),
+            Element::TabView(tabs) => tabs.len() == 1 && sole_style(tabs[0].elements()),
+            _ => false,
+        }
+    }
+    let mut index = 0;
+    while index + 1 < elements.len() {
+        crate::work::record_work(1);
+        let applies = is_sole_style_block(&elements[index])
+            && matches!(
+                &elements[index + 1],
+                Element::Text(text)
+                    if text
+                        .chars()
+                        .next()
+                        .is_some_and(|character| !character.is_whitespace())
+            );
+        if applies {
+            elements.insert(index + 1, Element::LineBreak);
+            index += 2;
+        } else {
+            index += 1;
+        }
+    }
+    for element in elements.iter_mut() {
+        crate::work::record_work(1);
+        match element {
+            Element::Container(container) => {
+                restore_sole_style_break_in(container.elements_mut());
+            }
+            Element::Collapsible(collapsible) => {
+                restore_sole_style_break_in(&mut collapsible.elements);
+            }
+            Element::TabView(tabs) => {
+                for tab in tabs.iter_mut() {
+                    restore_sole_style_break_in(tab.elements_mut());
+                }
+            }
+            Element::Table(table) => {
+                for row in &mut table.rows {
+                    for cell in &mut row.cells {
+                        restore_sole_style_break_in(&mut cell.elements);
+                    }
+                }
+            }
+            Element::List { items, .. } => {
+                for item in items.iter_mut() {
+                    match item {
+                        crate::tree::ListItem::Elements { elements, .. } => {
+                            restore_sole_style_break_in(elements);
+                        }
+                        crate::tree::ListItem::SubList { element } => {
+                            restore_sole_style_break_in_element(element);
+                        }
+                    }
+                }
+            }
+            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+                restore_sole_style_break_in(elements);
+            }
+            Element::Include(include) => {
+                restore_sole_style_break_in(&mut include.elements);
+            }
+            Element::WikidotBlockFrame(frame) => {
+                restore_sole_style_break_in(&mut frame.children);
+            }
+            Element::DefinitionList(items) => {
+                for item in items.iter_mut() {
+                    restore_sole_style_break_in(&mut item.key_elements);
+                    restore_sole_style_break_in(&mut item.value_elements);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn restore_sole_style_break_in_element<'t>(element: &mut Element<'t>) {
+    let mut single = vec![std::mem::replace(element, Element::LineBreak)];
+    restore_sole_style_break_in(&mut single);
+    *element = single.into_iter().next().expect("one element in, one out");
+}
+
+/// [[blockquote]] is not a Wikidot block, so live leaves it literal.
+/// Before an explicit [[ul]] live also leaves the literal head line
+/// bare, with no paragraph wrapper, while the paragraph gathering wraps
+/// it because blockquote is a known block name in the native syntax.
+/// Unwrap only the exact literal head paragraph before an explicit
+/// bullet list: an attributed head, a blank line before the list, or an
+/// ordered list all keep the paragraph on live.
+fn unwrap_wikidot_literal_blockquote_before_explicit_ul<'t>(
+    elements: &mut Vec<Element<'t>>,
+) {
+    let mut index = 0;
+    while index + 1 < elements.len() {
+        crate::work::record_work(1);
+        let is_literal_head = matches!(
+            &elements[index],
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph
+                    && matches!(
+                        container.elements(),
+                        [
+                            Element::Text(open),
+                            Element::Text(name),
+                            Element::Text(close),
+                            Element::LineBreak,
+                        ] if open.as_ref() == "[["
+                            && name.as_ref() == "blockquote"
+                            && close.as_ref() == "]]"
+                    )
+        );
+        // Live only leaves the head bare when some item starts with a
+        // block-level construct (heading, image, div, note,
+        // collapsible); a text-only list, or one starting with a table,
+        // centered block or inline scope, keeps the paragraph.
+        let before_explicit_ul = matches!(
+            &elements[index + 1],
+            Element::List {
+                ltype: crate::tree::ListType::Bullet,
+                wikidot_explicit_block: true,
+                items,
+                ..
+            } if items.iter().any(|item| match item {
+                crate::tree::ListItem::Elements { elements, .. } => {
+                    elements.iter().find(|element| {
+                        !matches!(element, Element::Text(text) if text.trim().is_empty())
+                    }).is_some_and(|first| {
+                        matches!(first, Element::Image(_) | Element::Collapsible(_))
+                            || matches!(
+                                first,
+                                Element::Container(container)
+                                    if matches!(
+                                        container.ctype(),
+                                        ContainerType::Header(_)
+                                            | ContainerType::Div
+                                            | ContainerType::Note
+                                    )
+                            )
+                    })
+                }
+                crate::tree::ListItem::SubList { .. } => false,
+            })
+        );
+        if is_literal_head && before_explicit_ul {
+            let Element::Container(container) =
+                std::mem::replace(&mut elements[index], Element::LineBreak)
+            else {
+                unreachable!();
+            };
+            let children: Vec<Element<'t>> = Vec::from(container);
+            let count = children.len();
+            elements.splice(index..index + 1, children).for_each(drop);
+            index += count;
+        } else {
+            index += 1;
+        }
     }
 }
 

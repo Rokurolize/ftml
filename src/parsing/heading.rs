@@ -28,6 +28,122 @@ pub(crate) fn normalize_wikidot_headings<'t>(elements: &mut Vec<Element<'t>>) {
     });
 }
 
+/// A heading inside an inline size/span scope leaves the scope behind as
+/// a break-only remnant before the heading when the body is gathered as
+/// paragraphs. Live drops that remnant inside table cells (including
+/// containers nested in the cell), exactly as it does in footnote
+/// bodies, but keeps it inside list items, so the walk tracks both
+/// contexts and only drops outside lists.
+pub(crate) fn drop_table_cell_heading_split_remnants<'t>(
+    elements: &mut Vec<Element<'t>>,
+) {
+    drop_heading_split_remnants_in(elements, false, false);
+}
+
+fn drop_heading_split_remnants_in<'t>(
+    elements: &mut Vec<Element<'t>>,
+    in_cell: bool,
+    in_list: bool,
+) {
+    if in_cell && !in_list {
+        let mut index = 0;
+        while index + 1 < elements.len() {
+            crate::work::record_work(1);
+            if heading_split_remnant(&elements[index], &elements[index + 1]) {
+                elements.remove(index);
+            } else {
+                index += 1;
+            }
+        }
+    }
+    for element in elements.iter_mut() {
+        crate::work::record_work(1);
+        drop_heading_split_remnants_in_element(element, in_cell, in_list);
+    }
+}
+
+fn drop_heading_split_remnants_in_element<'t>(
+    element: &mut Element<'t>,
+    in_cell: bool,
+    in_list: bool,
+) {
+    match element {
+        Element::Table(table) => {
+            for row in &mut table.rows {
+                for cell in &mut row.cells {
+                    drop_heading_split_remnants_in(&mut cell.elements, true, false);
+                }
+            }
+        }
+        Element::List { items, .. } => {
+            for item in items.iter_mut() {
+                match item {
+                    crate::tree::ListItem::Elements { elements, .. } => {
+                        drop_heading_split_remnants_in(elements, in_cell, true);
+                    }
+                    crate::tree::ListItem::SubList { element } => {
+                        drop_heading_split_remnants_in_element(element, in_cell, true);
+                    }
+                }
+            }
+        }
+        Element::Container(container) => {
+            drop_heading_split_remnants_in(container.elements_mut(), in_cell, in_list);
+        }
+        Element::Collapsible(collapsible) => {
+            drop_heading_split_remnants_in(&mut collapsible.elements, in_cell, in_list);
+        }
+        Element::TabView(tabs) => {
+            for tab in tabs.iter_mut() {
+                drop_heading_split_remnants_in(tab.elements_mut(), in_cell, in_list);
+            }
+        }
+        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            drop_heading_split_remnants_in(elements, in_cell, in_list);
+        }
+        Element::Include(include) => {
+            drop_heading_split_remnants_in(&mut include.elements, in_cell, in_list);
+        }
+        Element::WikidotBlockFrame(frame) => {
+            drop_heading_split_remnants_in(&mut frame.children, in_cell, in_list);
+        }
+        Element::DefinitionList(items) => {
+            for item in items.iter_mut() {
+                drop_heading_split_remnants_in(&mut item.key_elements, in_cell, true);
+                drop_heading_split_remnants_in(&mut item.value_elements, in_cell, true);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn heading_split_remnant(first: &Element<'_>, second: &Element<'_>) -> bool {
+    let Element::Container(remnant) = first else {
+        return false;
+    };
+    if !matches!(remnant.ctype(), ContainerType::Span | ContainerType::Size)
+        || remnant.elements().is_empty()
+        || !remnant
+            .elements()
+            .iter()
+            .all(|element| matches!(element, Element::LineBreak))
+    {
+        return false;
+    }
+    let Element::Container(header) = second else {
+        return false;
+    };
+    if !matches!(header.ctype(), ContainerType::Header(_)) {
+        return false;
+    }
+    match header.elements().first() {
+        Some(Element::Container(inner)) => {
+            inner.ctype() == remnant.ctype() && inner.attributes() == remnant.attributes()
+        }
+        _ => false,
+    }
+}
+
 /// A no-TOC heading whose body was a spaced empty-inline allocation
 /// (REFCORR351 l11: `+* @<>@ @@@@`) keeps the allocation's separator as
 /// its sole element after the units vanish; live keeps the heading with
@@ -93,6 +209,40 @@ mod tests {
 
     fn span<'t>(elements: Vec<Element<'t>>, attributes: AttributeMap<'t>) -> Element<'t> {
         Element::Container(Container::new(ContainerType::Span, elements, attributes))
+    }
+
+    #[cfg(feature = "html")]
+    fn render_wikidot(source: &str) -> String {
+        use crate::data::PageInfo;
+        use crate::layout::Layout;
+        use crate::render::Render;
+        use crate::render::html::HtmlRender;
+        use crate::settings::{WikitextMode, WikitextSettings};
+
+        let mut text = source.to_string();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let info = PageInfo::dummy();
+        let (tree, _) = crate::parse(&tokenization, &info, &settings).into();
+        HtmlRender.render(&tree, &info, &settings).body
+    }
+
+    #[test]
+    #[cfg(feature = "html")]
+    fn table_cell_heading_split_remnant_is_dropped_but_list_item_keeps_it() {
+        assert_eq!(
+            render_wikidot(
+                "[[table]]\n[[row]]\n[[cell]]\n[[size 90%]]\n+ Heading one\n[[/size]]\n[[/cell]]\n[[/row]]\n[[/table]]",
+            ),
+            "<table>\n<tr>\n<td><h1 id=\"toc0\"><span style=\"font-size:90%;\"><span>Heading one</span></span></h1></td>\n</tr>\n</table>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[ul]]\n[[li]]\n[[size 90%]]\n+ Heading one\n[[/size]]\n[[/li]]\n[[/ul]]",
+            ),
+            "<ul>\n<li><span style=\"font-size:90%;\"><br />\n<br /></span><h1 id=\"toc0\"><span style=\"font-size:90%;\"><span>Heading one</span></span></h1><br /></li>\n</ul><br />\n",
+        );
     }
 
     #[test]

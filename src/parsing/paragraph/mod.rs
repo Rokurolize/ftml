@@ -1422,6 +1422,9 @@ where
                         &elements,
                     ) {
                         stack.suppress_wikidot_explicit_pre_dissolve();
+                    } else if explicit_list_elements_start_with_block(&elements) {
+                        stack.clear_wikidot_explicit_pre_suppression();
+                        stack.mark_current_unwrapped();
                     } else if wikidot_unscored_explicit_list_bare_lead_at_boundary(
                         full_text,
                         rule_start,

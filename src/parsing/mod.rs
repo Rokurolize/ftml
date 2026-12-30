@@ -3191,6 +3191,7 @@ where
                     footnote::repair_wikidot_blank_footnote_spans(footnote);
                 }
                 for footnote in &mut footnotes {
+                    footnote::drop_footnote_heading_split_remnants(footnote);
                     footnote::drop_empty_footnote_list_items_deep(footnote);
                 }
                 wikidot_table_placement::repair_host_tables(

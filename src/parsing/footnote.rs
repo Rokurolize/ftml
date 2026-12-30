@@ -29,15 +29,58 @@ pub(crate) fn repair_wikidot_footnote_list_chrome<'t>(
     changed
 }
 
+pub(crate) fn drop_footnote_heading_split_remnants<'t>(elements: &mut Vec<Element<'t>>) {
+    let mut index = 0;
+    while index + 1 < elements.len() {
+        crate::work::record_work(1);
+        if heading_split_remnant(&elements[index], &elements[index + 1]) {
+            elements.remove(index);
+        } else {
+            index += 1;
+        }
+    }
+}
+
+fn heading_split_remnant(first: &Element<'_>, second: &Element<'_>) -> bool {
+    let Element::Container(remnant) = first else {
+        return false;
+    };
+    if !matches!(remnant.ctype(), ContainerType::Span | ContainerType::Size)
+        || !remnant
+            .elements()
+            .iter()
+            .all(|element| matches!(element, Element::LineBreak))
+    {
+        return false;
+    }
+    let Element::Container(header) = second else {
+        return false;
+    };
+    if !matches!(header.ctype(), ContainerType::Header(_)) {
+        return false;
+    }
+    match header.elements().first() {
+        Some(Element::Container(inner)) => {
+            inner.ctype() == remnant.ctype() && inner.attributes() == remnant.attributes()
+        }
+        _ => false,
+    }
+}
+
 fn repair_footnote_list_element<'t>(element: &mut Element<'t>) -> bool {
-    let Element::List { items, .. } = element else {
+    let Element::List {
+        items,
+        wikidot_explicit_block,
+        ..
+    } = element
+    else {
         if let Element::Container(container) = element {
             return repair_wikidot_footnote_list_chrome(container.elements_mut());
         }
         return false;
     };
 
-    let mut changed = lift_footnote_list_items(items);
+    let mut changed = !*wikidot_explicit_block && lift_footnote_list_items(items);
     changed |= drop_empty_footnote_list_items(items);
     for item in items.iter_mut() {
         crate::work::record_work(1);

@@ -1522,3 +1522,6 @@ A[[/cell]]
 
 #[cfg(all(test, feature = "html"))]
 mod tests;
+
+#[cfg(all(test, feature = "html"))]
+mod tests_extra;

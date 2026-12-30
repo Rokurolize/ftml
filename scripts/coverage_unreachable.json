@@ -849,6 +849,36 @@
       "dissolve_span_children",
       "2d9c2e21b5408198",
       "Inside Element::List arm."
+    ],
+    [
+      13194,
+      "split_module_scope_paragraphs",
+      "220d4e162829be6f",
+      "Some(0) is set only for a paragraph container at the same index without mutation."
+    ],
+    [
+      13208,
+      "split_module_scope_paragraphs",
+      "e96f6054c4201e65",
+      "Some(1) is set only for a paragraph container at the same index without mutation."
+    ],
+    [
+      13219,
+      "split_module_scope_paragraphs",
+      "5c46f1017e3ab73c",
+      "Some(2) is set only for a paragraph container at the same index without mutation."
+    ],
+    [
+      13447,
+      "collapse_heading_scope_chain",
+      "92cab4dd2e96fcad",
+      "An empty format chain means the outer scope holds only the heading label, which chain_ends_in_heading_label already accepted above."
+    ],
+    [
+      13452,
+      "collapse_heading_scope_chain",
+      "1135755e0e2efed5",
+      "take_label_content runs only after format_label_chain matched a single-container chain ending in the heading label."
     ]
   ],
   "src/parsing/mod.rs": [

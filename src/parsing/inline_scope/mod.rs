@@ -13184,14 +13184,16 @@ pub(crate) fn split_module_scope_paragraphs(elements: &mut Vec<Element<'_>>) {
         };
         match action {
             Some(0) => {
-                if let Element::Container(container) = &mut elements[index] {
+                let scope = if let Element::Container(container) = &mut elements[index] {
                     let mut inner = std::mem::take(container.elements_mut());
-                    let scope = inner
+                    inner
                         .drain(..)
                         .find(|child| lone_module_scope(child))
-                        .expect("lone module scope checked");
-                    elements[index] = scope;
-                }
+                        .expect("lone module scope checked")
+                } else {
+                    unreachable!()
+                };
+                elements[index] = scope;
                 index += 1;
             }
             Some(1) => {
@@ -13442,12 +13444,12 @@ fn collapse_heading_scope_chain(children: &mut [Element<'_>]) {
             return;
         };
         if formats.is_empty() {
-            return;
+            unreachable!();
         }
         // Detach the label content from the innermost end of the chain.
         fn take_label_content<'x>(elements: &mut [Element<'x>]) -> Vec<Element<'x>> {
             let [Element::Container(container)] = &mut elements[..] else {
-                return Vec::new();
+                unreachable!()
             };
             if container.ctype() == ContainerType::HeadingLabel {
                 return std::mem::take(container.elements_mut());

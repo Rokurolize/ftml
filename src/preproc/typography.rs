@@ -833,9 +833,8 @@ fn next_index_at_or_after(
 fn wikidot_head_value_ranges(text: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut cursor = 0usize;
-    while let Some(relative_open) = text[cursor..].find("[[") {
+    while let Some(open) = crate::text::find_double_left_bracket(text, cursor) {
         crate::work::record_work(1);
-        let open = cursor + relative_open;
         let Some(relative_close) = text[open + 2..].find("]]") else {
             break;
         };
@@ -911,9 +910,8 @@ fn wikidot_head_value_ranges(text: &str) -> Vec<Range<usize>> {
 fn native_head_value_ranges(text: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut cursor = 0usize;
-    while let Some(relative_open) = text[cursor..].find("[[") {
+    while let Some(open) = crate::text::find_double_left_bracket(text, cursor) {
         crate::work::record_work(1);
-        let open = cursor + relative_open;
         let Some(relative_close) = text[open + 2..].find("]]") else {
             break;
         };
@@ -972,9 +970,70 @@ fn wikidot_numeric_size_value_ranges(text: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
+thread_local! {
+    static TYPOGRAPHY_PROTECTED_CACHE: std::cell::RefCell<
+        Option<TypographyProtectedCacheEntry>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+#[derive(Debug)]
+struct TypographyProtectedCacheEntry {
+    text: Box<str>,
+    wikidot_ranges: Option<Vec<Range<usize>>>,
+    native_ranges: Option<Vec<Range<usize>>>,
+}
+
+fn typography_protected_entry<'a>(
+    borrowed: &'a mut Option<TypographyProtectedCacheEntry>,
+    text: &str,
+) -> &'a mut TypographyProtectedCacheEntry {
+    if !matches!(borrowed.as_ref(), Some(entry) if entry.text.as_ref() == text) {
+        *borrowed = Some(TypographyProtectedCacheEntry {
+            text: text.into(),
+            wikidot_ranges: None,
+            native_ranges: None,
+        });
+    }
+    borrowed.as_mut().expect("cache entry just stored")
+}
+
 fn typography_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<usize>> {
-    let mut ranges = wikidot_angle_quote_protected_ranges(text, wikidot);
-    ranges.extend(wikidot_inline_math_ranges(text));
+    let hit = TYPOGRAPHY_PROTECTED_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .as_ref()
+            .filter(|entry| entry.text.as_ref() == text)
+            .and_then(|entry| {
+                if wikidot {
+                    entry.wikidot_ranges.clone()
+                } else {
+                    entry.native_ranges.clone()
+                }
+            })
+    });
+    if let Some(hit) = hit {
+        return hit;
+    }
+    let ranges = typography_protected_ranges_uncached(text, wikidot);
+    TYPOGRAPHY_PROTECTED_CACHE.with(|cache| {
+        let mut borrowed = cache.borrow_mut();
+        let entry = typography_protected_entry(&mut borrowed, text);
+        if wikidot {
+            entry.wikidot_ranges = Some(ranges.clone());
+        } else {
+            entry.native_ranges = Some(ranges.clone());
+        }
+    });
+    ranges
+}
+
+fn typography_protected_ranges_uncached(text: &str, wikidot: bool) -> Vec<Range<usize>> {
+    let tokenization = crate::tokenize(text);
+    let tokens = tokenization.tokens();
+    let math_ranges = inline_math_ranges_from_tokens(tokens);
+    let mut ranges =
+        wikidot_angle_quote_protected_ranges_impl(text, wikidot, tokens, &math_ranges);
+    ranges.extend(math_ranges.iter().cloned());
     ranges.extend(wikidot_block_attribute_ranges(text));
     ranges.extend(wikidot_local_link_separator_ranges(text));
     if wikidot {
@@ -987,11 +1046,40 @@ fn typography_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<usize>> {
     super::merge_sorted_ranges(ranges)
 }
 
+thread_local! {
+    static INLINE_MATH_CACHE: std::cell::RefCell<Option<(Box<str>, Vec<Range<usize>>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 fn wikidot_inline_math_ranges(text: &str) -> Vec<Range<usize>> {
+    let hit = INLINE_MATH_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .as_ref()
+            .filter(|(key, _)| key.as_ref() == text)
+            .map(|(_, ranges)| ranges.clone())
+    });
+    if let Some(hit) = hit {
+        return hit;
+    }
+    let ranges = wikidot_inline_math_ranges_uncached(text);
+    INLINE_MATH_CACHE.with(|cache| {
+        *cache.borrow_mut() = Some((text.into(), ranges.clone()));
+    });
+    ranges
+}
+
+fn wikidot_inline_math_ranges_uncached(text: &str) -> Vec<Range<usize>> {
     let tokenization = crate::tokenize(text);
+    inline_math_ranges_from_tokens(tokenization.tokens())
+}
+
+fn inline_math_ranges_from_tokens(
+    tokens: &[crate::parsing::ExtractedToken<'_>],
+) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut start = None;
-    for token in tokenization.tokens() {
+    for token in tokens {
         crate::work::record_work(1);
         match token.token {
             Token::LeftMath if start.is_none() => start = Some(token.span.start),
@@ -1017,9 +1105,8 @@ fn wikidot_block_attribute_ranges(text: &str) -> Vec<Range<usize>> {
     }
     let mut ranges = Vec::new();
     let mut cursor = 0usize;
-    while let Some(relative_open) = text[cursor..].find("[[") {
+    while let Some(open) = crate::text::find_double_left_bracket(text, cursor) {
         crate::work::record_work(1);
-        let open = cursor + relative_open;
         let head_end = text[open + 2..]
             .find("]]")
             .map_or(text.len(), |relative| open + 2 + relative + 2);
@@ -1057,12 +1144,25 @@ fn digit_space_positions(text: &str) -> Vec<usize> {
         .collect()
 }
 
+fn shift_ranges_after_edits(
+    ranges: &mut [Range<usize>],
+    edits: &[usize],
+    delta_per_edit: usize,
+) {
+    for range in ranges.iter_mut() {
+        let shift = |position: usize| {
+            position + delta_per_edit * edits.partition_point(|&edit| edit < position)
+        };
+        *range = shift(range.start)..shift(range.end);
+    }
+}
+
 fn replace_number_spaces(
     text: &mut String,
     protected: &[Range<usize>],
     digit_spaces: &[usize],
     nbsp: char,
-) -> bool {
+) -> Vec<usize> {
     let mut spaces = Vec::new();
     for &space_index in digit_spaces {
         crate::work::record_work(1);
@@ -1079,12 +1179,12 @@ fn replace_number_spaces(
         spaces.push(space_index);
     }
     if spaces.is_empty() {
-        return false;
+        return spaces;
     }
 
     let mut buffer = String::with_capacity(text.len() + spaces.len());
     let mut last_copied = 0;
-    for space_index in spaces {
+    for &space_index in &spaces {
         crate::work::record_work(1);
         buffer.push_str(&text[last_copied..space_index]);
         buffer.push(nbsp);
@@ -1092,7 +1192,7 @@ fn replace_number_spaces(
     }
     buffer.push_str(&text[last_copied..]);
     *text = buffer;
-    true
+    spaces
 }
 
 fn replace_unit_spaces(text: &mut String, protected: &[Range<usize>], nbsp: char) {
@@ -1238,32 +1338,38 @@ pub(crate) fn substitute_wikidot_after_iftags(text: &mut String) {
 }
 
 fn remove_empty_inline_tokens_in_typography_runs(text: &mut String) {
-    if !text.contains("{{}}")
-        && !text.contains("****")
-        && !text.contains("////")
-        && !text.contains("____")
-        && !text.contains("^^^^")
-        && !text.contains(",,,,")
+    const TOKENS: &[&[u8; 4]] = &[b"{{}}", b"****", b"////", b"____", b"^^^^", b",,,,"];
+
+    if !TOKENS
+        .iter()
+        .any(|token| text.contains(std::str::from_utf8(*token).expect("ascii token")))
     {
         return;
     }
     let literal_regions = LiteralRegionIndex::for_typography(text);
     let protected_ranges = typography_protected_ranges(text, true);
+    let mut enclosed_ranges: Vec<Range<usize>> = literal_regions.ranges().to_vec();
+    enclosed_ranges.extend_from_slice(&protected_ranges);
+    enclosed_ranges.sort_unstable_by_key(|range| range.start);
     let bytes = text.as_bytes();
+    let mut candidates: Vec<usize> = Vec::new();
+    for token in TOKENS {
+        let needle = std::str::from_utf8(*token).expect("ascii token");
+        let mut scan = 0usize;
+        while let Some(relative) = text[scan..].find(needle) {
+            crate::work::record_work(1);
+            let at = scan + relative;
+            candidates.push(at);
+            scan = at + 1;
+        }
+    }
+    candidates.sort_unstable();
     let mut output = String::with_capacity(text.len());
     let mut cursor = 0usize;
-    let mut index = 0usize;
-    while index + 4 <= bytes.len() {
+    let mut consumed_until = 0usize;
+    for &index in &candidates {
         crate::work::record_work(1);
-        let token = &bytes[index..index + 4];
-        if token != b"{{}}"
-            && token != b"****"
-            && token != b"////"
-            && token != b"____"
-            && token != b"^^^^"
-            && token != b",,,,"
-        {
-            index += 1;
+        if index < consumed_until {
             continue;
         }
         let previous = index.checked_sub(1).and_then(|at| bytes.get(at)).copied();
@@ -1272,17 +1378,13 @@ fn remove_empty_inline_tokens_in_typography_runs(text: &mut String) {
             (previous, next),
             (Some(b'-'), Some(b'-')) | (Some(b'.'), Some(b'.'))
         );
-        let enclosed = literal_regions
-            .ranges()
+        let enclosed = enclosed_ranges
             .iter()
-            .chain(protected_ranges.iter())
             .any(|range| range.start < index && index + 4 < range.end);
         if typography_pair && !enclosed {
             output.push_str(&text[cursor..index]);
             cursor = index + 4;
-            index += 4;
-        } else {
-            index += 1;
+            consumed_until = index + 4;
         }
     }
     if cursor == 0 {
@@ -1311,15 +1413,18 @@ fn substitute_wikidot_impl(text: &mut String, defer_conditionals: bool) {
         let mut protected_ranges = typography_protected_ranges(text, true);
         protected_ranges.extend(wikidot_url_boundary_space_ranges(text));
         protected_ranges = super::merge_sorted_ranges(protected_ranges);
-        if replace_number_spaces(
+        let space_edits = replace_number_spaces(
             text,
             &protected_ranges,
             &digit_spaces,
             WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
-        ) {
-            protected_ranges = typography_protected_ranges(text, true);
-            protected_ranges.extend(wikidot_url_boundary_space_ranges(text));
-            protected_ranges = super::merge_sorted_ranges(protected_ranges);
+        );
+        if !space_edits.is_empty() {
+            shift_ranges_after_edits(
+                &mut protected_ranges,
+                &space_edits,
+                WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL.len_utf8() - 1,
+            );
         }
         replace_unit_spaces(text, &protected_ranges, WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL);
     }
@@ -1874,12 +1979,22 @@ fn wikidot_url_protected_angle_end(text: &str, start: usize, end: usize) -> usiz
 }
 
 fn wikidot_angle_quote_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<usize>> {
-    let mut ranges = LiteralRegionIndex::for_typography(text).ranges().to_vec();
-    ranges.extend(wikidot_inline_math_ranges(text));
-    ranges.extend(wikidot_block_attribute_ranges(text));
-    ranges.extend(wikidot_head_value_ranges(text));
     let tokenization = crate::tokenize(text);
     let tokens = tokenization.tokens();
+    let math_ranges = inline_math_ranges_from_tokens(tokens);
+    wikidot_angle_quote_protected_ranges_impl(text, wikidot, tokens, &math_ranges)
+}
+
+fn wikidot_angle_quote_protected_ranges_impl(
+    text: &str,
+    wikidot: bool,
+    tokens: &[crate::parsing::ExtractedToken<'_>],
+    math_ranges: &[Range<usize>],
+) -> Vec<Range<usize>> {
+    let mut ranges = LiteralRegionIndex::for_typography(text).ranges().to_vec();
+    ranges.extend(math_ranges.iter().cloned());
+    ranges.extend(wikidot_block_attribute_ranges(text));
+    ranges.extend(wikidot_head_value_ranges(text));
 
     for token in tokens {
         crate::work::record_work(1);
@@ -3140,4 +3255,19 @@ mod targeted_typography_edge_tests {
         assert_eq!(math_head_chunks("a b "), vec!["a", "b"]);
         assert_eq!(math_head_chunks("a b"), vec!["a", "b"]);
     }
+}
+
+#[test]
+fn shift_ranges_after_edits_tracks_cumulative_deltas() {
+    let mut ranges = vec![0..5, 10..12, 20..25];
+    shift_ranges_after_edits(&mut ranges, &[7, 15], 2);
+    assert_eq!(ranges, vec![0..5, 12..14, 24..29]);
+
+    let mut boundary = vec![3..7, 9..15];
+    shift_ranges_after_edits(&mut boundary, &[7, 15], 2);
+    assert_eq!(boundary, vec![3..7, 11..17]);
+
+    let mut empty: Vec<std::ops::Range<usize>> = Vec::new();
+    shift_ranges_after_edits(&mut empty, &[3], 2);
+    assert!(empty.is_empty());
 }

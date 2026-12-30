@@ -105,18 +105,19 @@ fn candidate_at_inner(
 
 #[inline]
 fn find_byte_pair(bytes: &[u8], b0: u8, b1: u8) -> Option<usize> {
-    let mut index = 0;
-    while index + 1 < bytes.len() {
+    let mut offset = 0usize;
+    while let Some(relative) = memchr::memchr(b0, bytes.get(offset..)?) {
         crate::work::record_work(1);
-        if bytes[index] == b0 && bytes[index + 1] == b1 {
+        let index = offset + relative;
+        if bytes.get(index + 1) == Some(&b1) {
             return Some(index);
         }
-        index += 1;
+        offset = index + 1;
     }
     None
 }
 
-pub fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> {
+fn candidates_scan(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> {
     #[derive(Debug)]
     struct OpenCode {
         opener_start: usize,
@@ -204,9 +205,60 @@ pub fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> {
     output
 }
 
+thread_local! {
+    static CODE_SCAN_CACHE: std::cell::RefCell<Option<CodeScanCacheEntry>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[derive(Debug)]
+struct CodeScanCacheEntry {
+    text: Box<str>,
+    candidates: BTreeMap<usize, WikidotCodeCandidate>,
+    active: Vec<Range<usize>>,
+}
+
+fn code_scan_entry(source: &str) -> CodeScanCacheEntry {
+    let candidates = candidates_scan(source);
+    let active = active_ranges_from_candidates(source, &candidates);
+    CodeScanCacheEntry {
+        text: source.into(),
+        candidates,
+        active,
+    }
+}
+
+pub fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> {
+    let hit = CODE_SCAN_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .as_ref()
+            .filter(|entry| entry.text.as_ref() == source)
+            .map(|entry| entry.candidates.clone())
+    });
+    if let Some(candidates) = hit {
+        return candidates;
+    }
+    let entry = code_scan_entry(source);
+    let candidates = entry.candidates.clone();
+    CODE_SCAN_CACHE.with(|cache| *cache.borrow_mut() = Some(entry));
+    candidates
+}
+
 pub fn active_ranges(source: &str) -> Vec<Range<usize>> {
-    let candidates = candidates(source);
-    active_ranges_from_candidates(source, &candidates)
+    let hit = CODE_SCAN_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .as_ref()
+            .filter(|entry| entry.text.as_ref() == source)
+            .map(|entry| entry.active.clone())
+    });
+    if let Some(active) = hit {
+        return active;
+    }
+    let entry = code_scan_entry(source);
+    let active = entry.active.clone();
+    CODE_SCAN_CACHE.with(|cache| *cache.borrow_mut() = Some(entry));
+    active
 }
 
 pub fn active_ranges_from_candidates(
@@ -648,5 +700,20 @@ mod targeted_tests {
         assert_eq!(marker_at("not", 0), None);
         assert_eq!(marker_at("[[unclosed", 0), None);
         assert_eq!(candidates("[[code]]\nbody\n[[/code]][[/bold]]").len(), 0);
+    }
+
+    #[test]
+    fn memoized_scans_hit_and_evict_on_exact_text() {
+        let text = "x[[code]]\nbody\n[[/code]]\ny";
+        let first = candidates(text);
+        let second = candidates(text);
+        assert_eq!(first, second);
+        let first_active = active_ranges(text);
+        let second_active = active_ranges(text);
+        assert_eq!(first_active, second_active);
+        let other = candidates("plain text without markers");
+        assert!(other.is_empty());
+        let third = candidates(text);
+        assert_eq!(first, third);
     }
 }

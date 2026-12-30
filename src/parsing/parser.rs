@@ -582,6 +582,27 @@ pub(crate) type AnchorShields = (
     Vec<std::ops::Range<usize>>,
 );
 
+pub(crate) fn apply_alignment_marker_effect_for_line(open: &mut [bool; 4], line: &str) {
+    let trimmed = line.trim_start_matches([' ', '\t']).trim_end_matches('\r');
+    if trimmed == "[[<]]" {
+        open[0] = true;
+    } else if trimmed == "[[/<]]" {
+        open[0] = false;
+    } else if trimmed == "[[>]]" {
+        open[1] = true;
+    } else if trimmed == "[[/>]]" {
+        open[1] = false;
+    } else if trimmed == "[[=]]" {
+        open[2] = true;
+    } else if trimmed == "[[/=]]" {
+        open[2] = false;
+    } else if trimmed == "[[==]]" {
+        open[3] = true;
+    } else if trimmed == "[[/==]]" {
+        open[3] = false;
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct ScanMemoCache<'t> {
     peak_depth: Cell<usize>,
@@ -619,6 +640,7 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_anchor_closer_counts: RefCell<FastUsizeMap<usize>>,
     wikidot_list_accounting: Option<WikidotListAccounting>,
     wikidot_last_alignment_closers: Option<[Option<usize>; 4]>,
+    wikidot_alignment_line_states: Option<Rc<Vec<(usize, [bool; 4])>>>,
     wikidot_last_footnote_open: Option<Option<usize>>,
     wikidot_list_marker_lines: Option<Rc<Vec<ListMarkerLine>>>,
     wikidot_anchor_shields: Option<Option<Rc<AnchorShields>>>,
@@ -647,6 +669,7 @@ pub(super) struct ScanMemoCache<'t> {
         BTreeMap<(usize, bool, bool, BlockEndScanContext, usize), usize>,
     wikidot_head_dead_tail: Vec<(WikidotHeadDeadKey, usize)>,
     wikidot_iftags_pairing_ends: FastMemoMap<usize, (Option<usize>, bool)>,
+    wikidot_greedy_closer_positions: FastMemoMap<String, Rc<Vec<usize>>>,
     wikidot_list_closer_presence: Option<(bool, bool)>,
     pub(super) wikidot_line_break_scan: Option<(usize, Option<usize>)>,
     pub(super) wikidot_lf_line_bounds: Option<(usize, usize)>,
@@ -1520,31 +1543,54 @@ impl<'r, 't> Parser<'r, 't> {
 
     /// Whether every legacy closer marker of one of the given names after the
     /// opener lies inside a greedy iframe URL tail, so no pair can survive.
+    fn wikidot_greedy_closer_positions(&self, name: &str) -> Rc<Vec<usize>> {
+        if let Some(positions) = self
+            .shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_greedy_closer_positions
+            .get(name)
+        {
+            return Rc::clone(positions);
+        }
+        let source = self.full_text().inner();
+        let lower = self.full_text_lowered();
+        let needle = format!("[[/{}", name);
+        let mut positions = Vec::new();
+        let mut search_from = 0;
+        while let Some(rel) = lower[search_from..].find(&needle) {
+            let byte = search_from + rel;
+            let after = source.get(byte + needle.len()..);
+            let closes = after.is_some_and(|rest| {
+                rest.starts_with("]]") || rest.starts_with(' ') || rest.starts_with('\t')
+            });
+            if closes {
+                positions.push(byte);
+            }
+            search_from = byte + needle.len();
+        }
+        let positions = Rc::new(positions);
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_greedy_closer_positions
+            .insert(name.to_owned(), Rc::clone(&positions));
+        positions
+    }
+
     pub(crate) fn wikidot_greedy_tail_eats_closers(
         &self,
         opener_start: usize,
         names: &[&str],
     ) -> bool {
-        let source = self.full_text().inner();
-        let lower = self.full_text_lowered();
         for name in names {
-            let needle = format!("[[/{}", name);
-            let mut search_from = opener_start;
-            while let Some(rel) = lower[search_from..].find(&needle) {
-                let byte = search_from + rel;
-                let after = source.get(byte + needle.len()..);
-                let closes = after.is_some_and(|rest| {
-                    rest.starts_with("]]")
-                        || rest.starts_with(' ')
-                        || rest.starts_with('\t')
-                });
-                if closes {
-                    if !self.wikidot_greedy_tail_covers(byte) {
-                        return false;
-                    }
-                    search_from = byte + needle.len();
-                } else {
-                    search_from = byte + needle.len();
+            let positions = self.wikidot_greedy_closer_positions(name);
+            let first = positions.partition_point(|&byte| byte < opener_start);
+            for &byte in &positions[first..] {
+                if !self.wikidot_greedy_tail_covers(byte) {
+                    return false;
                 }
             }
         }
@@ -1570,6 +1616,58 @@ impl<'r, 't> Parser<'r, 't> {
                 ["[[/<]]", "[[/>]]", "[[/=]]", "[[/==]]"]
                     .map(|closer| self.full_text().inner().rfind(closer))
             })
+    }
+
+    pub(crate) fn wikidot_alignment_line_states(&self) -> Rc<Vec<(usize, [bool; 4])>> {
+        if let Some(states) = &self
+            .shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_alignment_line_states
+        {
+            return Rc::clone(states);
+        }
+        let mut open = [false; 4];
+        let mut states = Vec::new();
+        let text = self.full_text().inner();
+        for piece in text.split_inclusive('\n') {
+            let without_newline = piece.strip_suffix('\n').unwrap_or(piece);
+            let line = without_newline
+                .strip_suffix('\r')
+                .unwrap_or(without_newline);
+            apply_alignment_marker_effect_for_line(&mut open, line);
+            states.push((piece.len() + states.last().map_or(0, |(end, _)| *end), open));
+        }
+        let states = Rc::new(states);
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_alignment_line_states = Some(Rc::clone(&states));
+        states
+    }
+
+    pub(crate) fn wikidot_alignment_state_at(&self, before_cut: usize) -> [bool; 4] {
+        if self.full_text().inner().get(..before_cut).is_none() {
+            return [false; 4];
+        }
+        let states = self.wikidot_alignment_line_states();
+        let complete = states.partition_point(|(end, _)| *end <= before_cut);
+        let mut open = if complete == 0 {
+            [false; 4]
+        } else {
+            states[complete - 1].1
+        };
+        let line_start = if complete == 0 {
+            0
+        } else {
+            states[complete - 1].0
+        };
+        if let Some(partial) = self.full_text().inner().get(line_start..before_cut) {
+            apply_alignment_marker_effect_for_line(&mut open, partial);
+        }
+        open
     }
 
     pub(crate) fn wikidot_anchor_shields(
@@ -8688,5 +8786,86 @@ mod targeted_batch3d_tests {
         let mut parser = simple_parser(&tokenization, &page_info, &settings);
         parser.set_quote_body_literal_residuals(true);
         assert_eq!(parser.quote_body_literal_residuals(), None);
+    }
+
+    #[test]
+    fn alignment_marker_effect_covers_each_marker_and_trim() {
+        let mut open = [false; 4];
+        apply_alignment_marker_effect_for_line(&mut open, "[[<]]");
+        assert_eq!(open, [true, false, false, false]);
+        apply_alignment_marker_effect_for_line(&mut open, "  [[>]]\r");
+        assert_eq!(open, [true, true, false, false]);
+        apply_alignment_marker_effect_for_line(&mut open, "\t[[=]]");
+        assert_eq!(open, [true, true, true, false]);
+        apply_alignment_marker_effect_for_line(&mut open, "[[==]]");
+        assert_eq!(open, [true, true, true, true]);
+        apply_alignment_marker_effect_for_line(&mut open, "[[/<]]");
+        assert_eq!(open, [false, true, true, true]);
+        apply_alignment_marker_effect_for_line(&mut open, "[[/>]]");
+        assert_eq!(open, [false, false, true, true]);
+        apply_alignment_marker_effect_for_line(&mut open, "[[/=]]");
+        assert_eq!(open, [false, false, false, true]);
+        apply_alignment_marker_effect_for_line(&mut open, "[[/==]]");
+        assert_eq!(open, [false, false, false, false]);
+        apply_alignment_marker_effect_for_line(&mut open, "plain text");
+        apply_alignment_marker_effect_for_line(&mut open, "x[[<]]");
+        apply_alignment_marker_effect_for_line(&mut open, "[[<]] trailing");
+        assert_eq!(open, [false, false, false, false]);
+        open[0] = true;
+        apply_alignment_marker_effect_for_line(&mut open, "");
+        assert_eq!(open, [true, false, false, false]);
+    }
+
+    #[test]
+    fn wikidot_alignment_state_at_matches_line_scan_semantics() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let input = "[[<]]\ntext one\n[[/<]]\ntext two\n[[>]]\nend";
+        let tokenization = crate::tokenize(input);
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+
+        assert_eq!(parser.wikidot_alignment_state_at(0), [false; 4]);
+        let after_first_line = "[[<]]\n".len();
+        assert_eq!(
+            parser.wikidot_alignment_state_at(after_first_line),
+            [true, false, false, false]
+        );
+        let mid_second_line = after_first_line + 3;
+        assert_eq!(
+            parser.wikidot_alignment_state_at(mid_second_line),
+            [true, false, false, false]
+        );
+        let after_closer_line = "[[<]]\ntext one\n[[/<]]\n".len();
+        assert_eq!(
+            parser.wikidot_alignment_state_at(after_closer_line),
+            [false; 4]
+        );
+        assert_eq!(
+            parser.wikidot_alignment_state_at(input.len()),
+            [false, true, false, false]
+        );
+        assert_eq!(
+            parser.wikidot_alignment_state_at(input.len() + 10),
+            [false; 4]
+        );
+        let before_newline = "[[<]]".len();
+        assert_eq!(
+            parser.wikidot_alignment_state_at(before_newline),
+            [true, false, false, false]
+        );
+    }
+
+    #[test]
+    fn wikidot_alignment_state_at_handles_non_boundary_cut() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let input = "あいう\n[[=]]\n";
+        let tokenization = crate::tokenize(input);
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        assert_eq!(parser.wikidot_alignment_state_at(1), [false; 4]);
+        assert_eq!(
+            parser.wikidot_alignment_state_at(input.len()),
+            [false, false, true, false]
+        );
     }
 }

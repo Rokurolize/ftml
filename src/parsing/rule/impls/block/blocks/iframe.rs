@@ -243,7 +243,14 @@ fn greedy_tail(rest: &str) -> Option<(String, usize)> {
     let mut candidates = Vec::new();
     let mut index = 0;
     while index + 2 <= bytes.len() {
-        if bytes[index] == b'[' && bytes[index + 1] == b'[' {
+        let Some(found) = memchr::memchr(b'[', &bytes[index..]) else {
+            break;
+        };
+        index += found;
+        if index + 2 > bytes.len() {
+            break;
+        }
+        if bytes[index + 1] == b'[' {
             let candidate = if bytes.get(index + 2) == Some(&b'/') {
                 let mut name_end = index + 3;
                 while name_end < bytes.len()

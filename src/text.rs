@@ -174,3 +174,65 @@ fn slice_partial_invalid() {
 
     let _ = full_text.slice_partial(range!(8..9), range!(2..4));
 }
+
+pub(crate) fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    find_ascii_case_insensitive(haystack.as_bytes(), needle.as_bytes(), 0).is_some()
+}
+
+pub(crate) fn find_ascii_case_insensitive(
+    haystack: &[u8],
+    needle: &[u8],
+    from: usize,
+) -> Option<usize> {
+    let (&first, rest) = needle.split_first()?;
+    let mut cursor = from;
+    loop {
+        if cursor + needle.len() > haystack.len() {
+            return None;
+        }
+        let window = &haystack[cursor..];
+        let found = if first.is_ascii_alphabetic() {
+            memchr::memchr2(
+                first.to_ascii_lowercase(),
+                first.to_ascii_uppercase(),
+                window,
+            )
+        } else {
+            memchr::memchr(first, window)
+        }?;
+        let pos = cursor + found;
+        if pos + needle.len() > haystack.len() {
+            return None;
+        }
+        if haystack[pos + 1..pos + needle.len()].eq_ignore_ascii_case(rest) {
+            return Some(pos);
+        }
+        cursor = pos + 1;
+    }
+}
+
+pub(crate) fn find_double_left_bracket(text: &str, from: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut pos = from;
+    while pos < bytes.len() {
+        let found = memchr::memchr(b'[', &bytes[pos..])? + pos;
+        if bytes.get(found + 1) == Some(&b'[') {
+            return Some(found);
+        }
+        pos = found + 1;
+    }
+    None
+}
+
+#[test]
+fn find_double_left_bracket_covers_pair_single_overlap_and_absent() {
+    assert_eq!(find_double_left_bracket("[[x", 0), Some(0));
+    assert_eq!(find_double_left_bracket("ab[[x", 0), Some(2));
+    assert_eq!(find_double_left_bracket("a[b]c", 0), None);
+    assert_eq!(find_double_left_bracket("ab[[", 0), Some(2));
+    assert_eq!(find_double_left_bracket("ab[", 0), None);
+    assert_eq!(find_double_left_bracket("[[[x", 0), Some(0));
+    assert_eq!(find_double_left_bracket("[[a[[", 1), Some(3));
+    assert_eq!(find_double_left_bracket("", 0), None);
+    assert_eq!(find_double_left_bracket("[[", 2), None);
+}

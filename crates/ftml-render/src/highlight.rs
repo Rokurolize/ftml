@@ -161,18 +161,18 @@ fn full_class_name(class: &str) -> String {
 }
 
 struct CompiledState {
-    regex: Option<Regex>,
+    regex: OnceLock<Option<Regex>>,
 }
 
 enum CompiledEnd {
-    Pattern(Regex),
+    Pattern(&'static str, OnceLock<Regex>),
     Custom(HlCustomEnd),
 }
 
 struct CompiledLang {
     states: HashMap<i32, CompiledState>,
     ends: HashMap<i32, CompiledEnd>,
-    keywords: HashMap<(&'static str, &'static str), Regex>,
+    keywords: HashMap<(&'static str, &'static str), OnceLock<Regex>>,
     def_class: &'static str,
     kwmap: HashMap<&'static str, &'static str>,
     disabled: Vec<&'static str>,
@@ -208,16 +208,13 @@ fn strip_preg_delimiters(pattern: &str) -> String {
 
 fn compile_keywords(
     lang: &'static HlLang,
-    map: &mut HashMap<(&'static str, &'static str), Regex>,
+    map: &mut HashMap<(&'static str, &'static str), OnceLock<Regex>>,
 ) {
     for (_, rules) in lang.states {
         for rule in *rules {
             if let Some(groups) = rule.keywords {
                 for (group, pattern) in groups {
-                    map.entry((*group, *pattern)).or_insert_with(|| {
-                        let stripped = strip_preg_delimiters(pattern);
-                        compile_pattern(&format!("(?:{stripped})"))
-                    });
+                    map.entry((*group, *pattern)).or_insert_with(OnceLock::new);
                 }
             }
         }
@@ -226,24 +223,18 @@ fn compile_keywords(
 
 fn compile_lang(lang: &'static HlLang) -> CompiledLang {
     let mut states = HashMap::new();
-    for (state_id, rules) in lang.states {
-        let mut alts = Vec::with_capacity(rules.len());
-        for rule in rules.iter() {
-            alts.push(format!("(?:{})", rule.pattern));
-        }
-        let regex = if alts.is_empty() {
-            None
-        } else {
-            Some(compile_pattern(&format!("(?:{})", alts.join("|"))))
-        };
-        states.insert(*state_id, CompiledState { regex });
+    for (state_id, _rules) in lang.states {
+        states.insert(
+            *state_id,
+            CompiledState {
+                regex: OnceLock::new(),
+            },
+        );
     }
     let mut ends = HashMap::with_capacity(lang.ends.len());
     for (state_id, end) in lang.ends {
         let compiled = match end {
-            HlEnd::Pattern(pattern) => {
-                CompiledEnd::Pattern(compile_pattern(&format!("(?:{pattern})")))
-            }
+            HlEnd::Pattern(pattern) => CompiledEnd::Pattern(pattern, OnceLock::new()),
             HlEnd::Custom(id) => CompiledEnd::Custom(*id),
         };
         ends.insert(*state_id, compiled);
@@ -645,7 +636,18 @@ fn find_rule(
             });
         }
     };
-    if let Some(re) = &state.regex
+    let state_regex = state.regex.get_or_init(|| {
+        let mut alts = Vec::with_capacity(table_rules.len());
+        for rule in table_rules.iter() {
+            alts.push(format!("(?:{})", rule.pattern));
+        }
+        if alts.is_empty() {
+            None
+        } else {
+            Some(compile_pattern(&format!("(?:{})", alts.join("|"))))
+        }
+    });
+    if let Some(re) = state_regex
         && let Some(caps) = re.captures_at(text.as_bytes(), pos)
     {
         let mut offset = 0;
@@ -774,8 +776,13 @@ fn resolve_keyword_class(
         if compiled.disabled.iter().any(|d| d == group) {
             continue;
         }
-        if let Some(re) = compiled.keywords.get(&(*group, *pattern))
-            && re.is_match(whole.as_bytes())
+        if let Some(slot) = compiled.keywords.get(&(*group, *pattern))
+            && slot
+                .get_or_init(|| {
+                    let stripped = strip_preg_delimiters(pattern);
+                    compile_pattern(&format!("(?:{stripped})"))
+                })
+                .is_match(whole.as_bytes())
         {
             class = compiled.kwmap.get(group).copied().unwrap_or(class);
             break;
@@ -803,7 +810,11 @@ fn tokenize(compiled: &CompiledLang, table: &HlLang, text: &str) -> Vec<RawToken
     let state_end = |state: i32| -> EndState {
         match compiled.ends.get(&state) {
             None => EndState::Top,
-            Some(CompiledEnd::Pattern(regex)) => EndState::State(regex.clone()),
+            Some(CompiledEnd::Pattern(pattern, compiled_end)) => EndState::State(
+                compiled_end
+                    .get_or_init(|| compile_pattern(&format!("(?:{pattern})")))
+                    .clone(),
+            ),
             Some(CompiledEnd::Custom(id)) => EndState::Custom(*id),
         }
     };
@@ -1222,7 +1233,7 @@ mod matcher_tests {
             keywords: None,
         };
         let state = CompiledState {
-            regex: Some(compile_pattern("(.)")),
+            regex: OnceLock::from(Some(compile_pattern("(.)"))),
         };
         assert!(find_rule(&[rule], &state, "é", 0).is_none());
     }
@@ -1272,7 +1283,7 @@ mod matcher_tests {
         states.insert(
             -1,
             CompiledState {
-                regex: Some(compile_pattern("(?:((a)))")),
+                regex: OnceLock::from(Some(compile_pattern("(?:((a)))"))),
             },
         );
         let compiled = CompiledLang {
@@ -1297,7 +1308,7 @@ mod matcher_tests {
         states.insert(
             -1,
             CompiledState {
-                regex: Some(compile_pattern("(?:())")),
+                regex: OnceLock::from(Some(compile_pattern("(?:())"))),
             },
         );
         let compiled = CompiledLang {

@@ -456,8 +456,11 @@ pub(crate) fn wikidot_outer_div_still_open_at_collapsible_close(
     )
 }
 
-fn split_merged_div_close_opener_lines(lines: &mut Vec<String>, literal_lines: &[bool]) {
-    let mut out: Vec<String> = Vec::with_capacity(lines.len() + 4);
+fn split_merged_div_close_opener_lines(
+    lines: &mut Vec<std::borrow::Cow<'_, str>>,
+    literal_lines: &[bool],
+) {
+    let mut out: Vec<std::borrow::Cow<'_, str>> = Vec::with_capacity(lines.len() + 4);
     for (line, &literal) in lines.iter().zip(literal_lines.iter()) {
         crate::work::record_work(1);
         if literal {
@@ -474,8 +477,8 @@ fn split_merged_div_close_opener_lines(lines: &mut Vec<String>, literal_lines: &
             && let Some(pos) = lower.find("[[/div]][[div")
         {
             let split_at = pos + "[[/div]]".len();
-            out.push(format!("{}{}", &body[..split_at], ending));
-            out.push(format!("{}{}", &body[split_at..], ending));
+            out.push(format!("{}{}", &body[..split_at], ending).into());
+            out.push(format!("{}{}", &body[split_at..], ending).into());
         } else {
             out.push(line.clone());
         }
@@ -484,7 +487,7 @@ fn split_merged_div_close_opener_lines(lines: &mut Vec<String>, literal_lines: &
 }
 
 fn centered_collapsible_opener(
-    lines: &[String],
+    lines: &[std::borrow::Cow<'_, str>],
     literal_lines: &[bool],
     center_index: usize,
     prefix: &str,
@@ -516,7 +519,7 @@ fn centered_collapsible_opener(
 }
 
 fn crossed_center_close_insertion_line(
-    lines: &[String],
+    lines: &[std::borrow::Cow<'_, str>],
     literal_lines: &[bool],
     collapsible_close: usize,
     prefix: &str,
@@ -583,18 +586,15 @@ pub(super) fn substitute_for_layout(
         }
         trim_wikidot_module_opener_controls(text);
     }
-    let mut lines = text
+    let source = std::mem::take(text);
+    let mut lines: Vec<std::borrow::Cow<'_, str>> = source
         .split_inclusive('\n')
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
+        .map(std::borrow::Cow::Borrowed)
+        .collect();
     let literal_lines = literal_line_mask(&lines);
     canonicalize_quote_prefixed_iftags(&mut lines, &literal_lines);
 
-    lines = lines
-        .concat()
-        .split_inclusive('\n')
-        .map(str::to_owned)
-        .collect();
+    resplit_lines_if_needed(&mut lines);
     let literal_lines = literal_line_mask(&lines);
     if !wikidot {
         canonicalize_unquoted_collapsible_closers(&mut lines, &literal_lines);
@@ -637,21 +637,26 @@ pub(super) fn substitute_for_layout(
             .windows(b"collapsible".len())
             .any(|word| word.eq_ignore_ascii_case(b"collapsible"))
     {
-        lines = text.split_inclusive('\n').map(str::to_owned).collect();
-        split_div_collapsible_div_lines(&mut lines);
-        canonicalize_early_closed_div_wrapped_collapsible(&mut lines);
-        canonicalize_early_closed_align_wrapped_collapsible(&mut lines);
-        canonicalize_collapsible_closers_sharing_lines(&mut lines);
-        close_unclosed_divs_before_collapsible_close(&mut lines);
-        *text = lines.concat();
+        let source2 = std::mem::take(text);
+        let mut lines2: Vec<std::borrow::Cow<'_, str>> = source2
+            .split_inclusive('\n')
+            .map(std::borrow::Cow::Borrowed)
+            .collect();
+        split_div_collapsible_div_lines(&mut lines2);
+        canonicalize_early_closed_div_wrapped_collapsible(&mut lines2);
+        canonicalize_early_closed_align_wrapped_collapsible(&mut lines2);
+        canonicalize_collapsible_closers_sharing_lines(&mut lines2);
+        close_unclosed_divs_before_collapsible_close(&mut lines2);
+        *text = lines2.concat();
     }
 }
 
 pub(super) fn substitute_wikidot(text: &mut String) {
-    let mut lines = text
+    let source = std::mem::take(text);
+    let mut lines: Vec<std::borrow::Cow<'_, str>> = source
         .split_inclusive('\n')
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
+        .map(std::borrow::Cow::Borrowed)
+        .collect();
     let literal_lines = literal_line_mask(&lines);
     strip_leading_vanished_control_ws_raw_spans(&mut lines, &literal_lines);
     close_unclosed_div_after_literal_iftags(&mut lines, &literal_lines);
@@ -747,7 +752,7 @@ fn starts_with_wikidot_line_block_syntax(tail: &str) -> bool {
 }
 
 fn strip_leading_vanished_control_ws_raw_spans(
-    lines: &mut [String],
+    lines: &mut [std::borrow::Cow<'_, str>],
     literal_lines: &[bool],
 ) {
     for (index, line) in lines.iter_mut().enumerate() {
@@ -777,7 +782,7 @@ fn strip_leading_vanished_control_ws_raw_spans(
             && !rest.is_empty()
             && !starts_with_wikidot_line_block_syntax(rest)
         {
-            *line = format!("{rest}{ending}");
+            *line = format!("{rest}{ending}").into();
         }
     }
 }
@@ -1448,7 +1453,10 @@ fn has_wikidot_footnote_reference(
     false
 }
 
-fn canonicalize_extra_block_head_closers(lines: &mut [String], literal_lines: &[bool]) {
+fn canonicalize_extra_block_head_closers(
+    lines: &mut [std::borrow::Cow<'_, str>],
+    literal_lines: &[bool],
+) {
     const BARRIER: &str = "]][!--ftml-residual-bracket--]]";
 
     for (line, literal) in lines.iter_mut().zip(literal_lines) {
@@ -1494,7 +1502,7 @@ fn canonicalize_extra_block_head_closers(lines: &mut [String], literal_lines: &[
         }
         rewritten.push_str(&body[copied..]);
         rewritten.push_str(ending);
-        *line = rewritten;
+        *line = rewritten.clone().into();
     }
 }
 
@@ -1581,7 +1589,7 @@ fn extra_block_head_close(body: &str, open: usize) -> Option<usize> {
 }
 
 fn close_unclosed_div_after_literal_iftags(
-    lines: &mut Vec<String>,
+    lines: &mut Vec<std::borrow::Cow<'_, str>>,
     literal_lines: &[bool],
 ) {
     if lines.len() != 5 || literal_lines.iter().any(|literal| *literal) {
@@ -1602,12 +1610,15 @@ fn close_unclosed_div_after_literal_iftags(
         return;
     }
     if lines.last().is_some_and(|line| !line.ends_with('\n')) {
-        lines.push("\n".to_owned());
+        lines.push("\n".into());
     }
-    lines.push("[[/div]]".to_owned());
+    lines.push("[[/div]]".into());
 }
 
-fn canonicalize_quote_prefixed_iftags(lines: &mut [String], literal_lines: &[bool]) {
+fn canonicalize_quote_prefixed_iftags(
+    lines: &mut [std::borrow::Cow<'_, str>],
+    literal_lines: &[bool],
+) {
     let mut openers = Vec::new();
     let mut pairs = Vec::new();
     let mut tight_unquoted_closers = Vec::new();
@@ -1737,7 +1748,7 @@ fn marker_and_ending(line: &str) -> (&str, &str) {
     (&body[marker_start..], ending)
 }
 
-fn hoist_tight_iftags_marker(line: &mut String) {
+fn hoist_tight_iftags_marker(line: &mut std::borrow::Cow<'_, str>) {
     let (body, _) = split_line(line);
     let indentation_len = body
         .bytes()
@@ -1745,13 +1756,16 @@ fn hoist_tight_iftags_marker(line: &mut String) {
         .count();
     let indentation = body[..indentation_len].to_owned();
     let (marker, ending) = marker_and_ending(line);
-    *line = format!("{indentation}{marker}{ending}");
+    *line = format!("{indentation}{marker}{ending}").into();
 }
 
-fn normalize_iftags_marker_prefix(line: &mut String, native_prefix: &str) {
+fn normalize_iftags_marker_prefix(
+    line: &mut std::borrow::Cow<'_, str>,
+    native_prefix: &str,
+) {
     let native_prefix = native_prefix.to_owned();
     let (marker, ending) = marker_and_ending(line);
-    *line = format!("{native_prefix}{marker}{ending}");
+    *line = format!("{native_prefix}{marker}{ending}").into();
 }
 
 /// Move a root collapsible's closer out of a quoted content line.
@@ -1762,7 +1776,7 @@ fn normalize_iftags_marker_prefix(line: &mut String, native_prefix: &str) {
 /// blockquote makes the tree parser treat each following collapsible as a
 /// child and repeatedly reparse the remaining page.
 fn canonicalize_root_collapsible_inline_quoted_closers(
-    lines: &mut Vec<String>,
+    lines: &mut Vec<std::borrow::Cow<'_, str>>,
     literal_lines: &[bool],
 ) {
     const CLOSE: &str = "[[/collapsible]]";
@@ -1795,8 +1809,8 @@ fn canonicalize_root_collapsible_inline_quoted_closers(
                 }
                 let trailing = quoted_body.len() - trimmed.len();
                 let close_start = body.len() - trailing - CLOSE.len();
-                output.push(format!("{}{ending}", &body[..close_start]));
-                output.push(format!("{CLOSE}{ending}"));
+                output.push(format!("{}{ending}", &body[..close_start]).into());
+                output.push(format!("{CLOSE}{ending}").into());
                 opener_depths.pop();
                 continue;
             }
@@ -1822,16 +1836,26 @@ fn line_opens_collapsible(line: &str) -> bool {
         && after.contains("]]")
 }
 
-fn resplit_lines(lines: &mut Vec<String>) -> Vec<bool> {
-    *lines = lines
-        .concat()
-        .split_inclusive('\n')
-        .map(str::to_owned)
-        .collect();
+fn resplit_lines_if_needed(lines: &mut Vec<std::borrow::Cow<'_, str>>) {
+    let needs_resplit = lines.iter().enumerate().any(|(index, line)| {
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        body.contains('\n') || (index + 1 < lines.len() && !line.ends_with('\n'))
+    });
+    if needs_resplit {
+        *lines = lines
+            .concat()
+            .split_inclusive('\n')
+            .map(|piece| std::borrow::Cow::Owned(piece.to_owned()))
+            .collect();
+    }
+}
+
+fn resplit_lines(lines: &mut Vec<std::borrow::Cow<'_, str>>) -> Vec<bool> {
+    resplit_lines_if_needed(lines);
     literal_line_mask(lines)
 }
 
-fn split_div_collapsible_div_lines(lines: &mut [String]) {
+fn split_div_collapsible_div_lines(lines: &mut [std::borrow::Cow<'_, str>]) {
     let literal_lines = literal_line_mask(lines);
     for (line, literal) in lines.iter_mut().zip(literal_lines.iter()) {
         if *literal {
@@ -1859,13 +1883,15 @@ fn split_div_collapsible_div_lines(lines: &mut [String]) {
         }
         let div_head = &trimmed[..div_head_end + 2];
         let collapsible_head = &rest[..head_end + 2];
-        *line = format!("{div_head}\n{collapsible_head}\n[[/div]]{ending}");
+        *line = format!("{div_head}\n{collapsible_head}\n[[/div]]{ending}").into();
     }
 }
 
-fn canonicalize_early_closed_div_wrapped_collapsible(lines: &mut Vec<String>) {
+fn canonicalize_early_closed_div_wrapped_collapsible(
+    lines: &mut Vec<std::borrow::Cow<'_, str>>,
+) {
     let literal_lines = resplit_lines(lines);
-    let lines: &mut [String] = lines;
+    let lines: &mut [std::borrow::Cow<'_, str>] = lines;
     let literal_lines: &[bool] = &literal_lines;
     let mut index = 0;
     while index + 3 < lines.len() {
@@ -1931,17 +1957,19 @@ fn canonicalize_early_closed_div_wrapped_collapsible(lines: &mut Vec<String>) {
         }
 
         let early_ending = split_line(&lines[index + 2]).1.to_owned();
-        lines[index + 2] = format!("{prefix}{early_ending}");
+        lines[index + 2] = format!("{prefix}{early_ending}").into();
         let close_ending = split_line(&lines[collapsible_close]).1.to_owned();
         lines[collapsible_close] =
-            format!("{prefix}[[/div]]\n{prefix}[[/collapsible]]{close_ending}");
+            format!("{prefix}[[/div]]\n{prefix}[[/collapsible]]{close_ending}").into();
         index = div_close + 1;
     }
 }
 
-fn canonicalize_early_closed_align_wrapped_collapsible(lines: &mut Vec<String>) {
+fn canonicalize_early_closed_align_wrapped_collapsible(
+    lines: &mut Vec<std::borrow::Cow<'_, str>>,
+) {
     let literal_lines = resplit_lines(lines);
-    let lines: &mut [String] = lines;
+    let lines: &mut [std::borrow::Cow<'_, str>] = lines;
     let literal_lines: &[bool] = &literal_lines;
     for align in [">", "<"] {
         let mut index = 0;
@@ -2011,18 +2039,23 @@ fn canonicalize_early_closed_align_wrapped_collapsible(lines: &mut Vec<String>) 
             };
 
             let early_ending = split_line(&lines[index + 2]).1.to_owned();
-            lines[index + 2] = format!("{prefix}{early_ending}");
+            lines[index + 2] = format!("{prefix}{early_ending}").into();
             let close_ending = split_line(&lines[collapsible_close]).1.to_owned();
-            lines[collapsible_close] = format!("{prefix}[[/{reopened}]]{close_ending}");
+            lines[collapsible_close] =
+                format!("{prefix}[[/{reopened}]]{close_ending}").into();
             let after_ending = split_line(&lines[collapsible_close + 1]).1.to_owned();
             lines[collapsible_close + 1] =
-                format!("{prefix}[[/collapsible]]\n{prefix}[[/{align}]]{after_ending}");
+                format!("{prefix}[[/collapsible]]\n{prefix}[[/{align}]]{after_ending}")
+                    .to_owned()
+                    .into();
             index = collapsible_close + 2;
         }
     }
 }
 
-fn canonicalize_collapsible_closers_sharing_lines(lines: &mut Vec<String>) {
+fn canonicalize_collapsible_closers_sharing_lines(
+    lines: &mut Vec<std::borrow::Cow<'_, str>>,
+) {
     let literal_lines = resplit_lines(lines);
     let mut open_depths: Vec<(usize, bool)> = Vec::new();
     let mut output = Vec::with_capacity(lines.len());
@@ -2068,7 +2101,7 @@ fn canonicalize_collapsible_closers_sharing_lines(lines: &mut Vec<String>) {
                     && !run_has_content;
                 open_depths.pop();
                 if unquote {
-                    output.push(format!("[[/collapsible]]{ending}"));
+                    output.push(format!("[[/collapsible]]{ending}").into());
                 } else {
                     output.push(line.clone());
                 }
@@ -2095,7 +2128,7 @@ fn canonicalize_collapsible_closers_sharing_lines(lines: &mut Vec<String>) {
 }
 
 fn split_list_item_collapsible_close(
-    output: &mut Vec<String>,
+    output: &mut Vec<std::borrow::Cow<'_, str>>,
     body: &str,
     ending: &str,
 ) -> bool {
@@ -2119,8 +2152,8 @@ fn split_list_item_collapsible_close(
     if !item_text.starts_with([' ', '\t']) || item_text.trim().is_empty() {
         return false;
     }
-    output.push(format!("{head}{ending}"));
-    output.push(format!("{CLOSE}{ending}"));
+    output.push(format!("{head}{ending}").into());
+    output.push(format!("{CLOSE}{ending}").into());
     true
 }
 
@@ -2128,7 +2161,9 @@ fn inline_div_closer_count(body: &str) -> usize {
     body.to_ascii_lowercase().matches("[[/div]]").count()
 }
 
-fn close_unclosed_divs_before_collapsible_close(lines: &mut Vec<String>) {
+fn close_unclosed_divs_before_collapsible_close(
+    lines: &mut Vec<std::borrow::Cow<'_, str>>,
+) {
     let literal_lines = resplit_lines(lines);
     let mut div_depth = 0usize;
     let mut baselines: Vec<usize> = Vec::new();
@@ -2178,7 +2213,7 @@ fn close_unclosed_divs_before_collapsible_close(lines: &mut Vec<String>) {
                         }
                         if tight_tail {
                             while div_depth > baseline {
-                                output.push("[[/div]]\n".to_owned());
+                                output.push("[[/div]]\n".into());
                                 div_depth -= 1;
                             }
                         }
@@ -2204,7 +2239,10 @@ fn close_unclosed_divs_before_collapsible_close(lines: &mut Vec<String>) {
     *lines = output;
 }
 
-fn split_tight_quote_footnote_closers(lines: &mut Vec<String>, literal_lines: &[bool]) {
+fn split_tight_quote_footnote_closers(
+    lines: &mut Vec<std::borrow::Cow<'_, str>>,
+    literal_lines: &[bool],
+) {
     fn update_open(body: &str, open: &mut bool) {
         let mut position = 0;
         while position < body.len() {
@@ -2246,8 +2284,8 @@ fn split_tight_quote_footnote_closers(lines: &mut Vec<String>, literal_lines: &[
         {
             let close_at = body.rfind("[[/footnote]]").unwrap();
             let first_ending = if ending.is_empty() { "\n" } else { ending };
-            out.push(format!("{}{}", &body[..close_at], first_ending));
-            out.push(format!("[[/footnote]]{ending}"));
+            out.push(format!("{}{}", &body[..close_at], first_ending).into());
+            out.push(format!("[[/footnote]]{ending}").into());
         } else {
             out.push(line.clone());
         }
@@ -2256,7 +2294,7 @@ fn split_tight_quote_footnote_closers(lines: &mut Vec<String>, literal_lines: &[
 }
 
 fn split_wikidot_quoted_div_footnote_closers(
-    lines: &mut Vec<String>,
+    lines: &mut Vec<std::borrow::Cow<'_, str>>,
     literal_lines: &[bool],
 ) {
     fn update_open(body: &str, open: &mut bool) {
@@ -2301,8 +2339,8 @@ fn split_wikidot_quoted_div_footnote_closers(
         {
             let at = close_at.unwrap();
             let first_ending = if ending.is_empty() { "\n" } else { ending };
-            out.push(format!("{}[[/div]]{}", &body[..at], first_ending));
-            out.push(format!("[[/footnote]]{ending}"));
+            out.push(format!("{}[[/div]]{}", &body[..at], first_ending).into());
+            out.push(format!("[[/footnote]]{ending}").into());
         } else {
             out.push(line.clone());
         }
@@ -2310,7 +2348,10 @@ fn split_wikidot_quoted_div_footnote_closers(
     *lines = out;
 }
 
-fn mark_footnote_first_body_lines(lines: &[String], literal_lines: &mut [bool]) {
+fn mark_footnote_first_body_lines(
+    lines: &[std::borrow::Cow<'_, str>],
+    literal_lines: &mut [bool],
+) {
     for index in 1..lines.len() {
         let (body, _) = split_line(&lines[index]);
         if !body.starts_with('>') || valid_quote_depth(body) > 0 {
@@ -2326,7 +2367,10 @@ fn mark_footnote_first_body_lines(lines: &[String], literal_lines: &mut [bool]) 
     }
 }
 
-fn remove_tight_quote_lines(lines: &mut [String], literal_lines: &[bool]) {
+fn remove_tight_quote_lines(
+    lines: &mut [std::borrow::Cow<'_, str>],
+    literal_lines: &[bool],
+) {
     const MAX_SYNTHESIZED_QUOTE_DEPTH: usize = 30;
 
     let mut active_quote_depth = 0;
@@ -2361,7 +2405,8 @@ fn remove_tight_quote_lines(lines: &mut [String], literal_lines: &[bool]) {
             let depth = marker_depth
                 .max(active_quote_depth)
                 .clamp(1, MAX_SYNTHESIZED_QUOTE_DEPTH);
-            *line = format!("{} {}{ending}", ">".repeat(depth), &body[marker_depth..]);
+            *line =
+                format!("{} {}{ending}", ">".repeat(depth), &body[marker_depth..]).into();
             active_quote_depth = depth;
             continue;
         }
@@ -2373,15 +2418,17 @@ fn remove_tight_quote_lines(lines: &mut [String], literal_lines: &[bool]) {
                 "{} {}{ending}",
                 ">".repeat(depth),
                 &body[marker_depth + footnote..]
-            );
+            )
+            .to_owned()
+            .into();
             active_quote_depth = depth;
             continue;
         }
         if active_quote_depth == 0 {
-            *line = ending.to_owned();
+            *line = ending.to_owned().into();
         } else {
             let synthesized_depth = active_quote_depth.min(MAX_SYNTHESIZED_QUOTE_DEPTH);
-            *line = format!("{}{ending}", ">".repeat(synthesized_depth));
+            *line = format!("{}{ending}", ">".repeat(synthesized_depth)).into();
         }
     }
 }
@@ -2399,7 +2446,10 @@ fn valid_quote_depth(body: &str) -> usize {
     }
 }
 
-fn canonicalize_crossed_bold_size_closers(lines: &mut [String], literal_lines: &[bool]) {
+fn canonicalize_crossed_bold_size_closers(
+    lines: &mut [std::borrow::Cow<'_, str>],
+    literal_lines: &[bool],
+) {
     const OPEN: &str = "**[[size ";
     const CROSSED_CLOSE: &str = "**[[/size]]";
 
@@ -2425,7 +2475,7 @@ fn canonicalize_crossed_bold_size_closers(lines: &mut [String], literal_lines: &
                 continue;
             }
 
-            line.replace_range(
+            line.to_mut().replace_range(
                 close_start..close_start + CROSSED_CLOSE.len(),
                 "[[/size]]**",
             );
@@ -2441,7 +2491,7 @@ struct QuotedCollapsible {
 }
 
 fn canonicalize_unquoted_collapsible_closers(
-    lines: &mut [String],
+    lines: &mut [std::borrow::Cow<'_, str>],
     literal_lines: &[bool],
 ) {
     let mut openers: Vec<QuotedCollapsible> = Vec::new();
@@ -2468,7 +2518,7 @@ fn canonicalize_unquoted_collapsible_closers(
         let marker = marker_line(line);
         if marker == Some(("", Marker::CollapsibleClose)) {
             if let Some(opener) = openers.pop() {
-                *line = format!("{}[[/collapsible]]{ending}", opener.prefix);
+                *line = format!("{}[[/collapsible]]{ending}", opener.prefix).into();
             }
             continue;
         }
@@ -2519,7 +2569,7 @@ struct CrossedClose {
 }
 
 fn first_substantive_line_after_open_div(
-    lines: &[String],
+    lines: &[std::borrow::Cow<'_, str>],
     literal_lines: &[bool],
     div_open: usize,
     required_quote_depth: usize,
@@ -2550,7 +2600,7 @@ fn first_substantive_line_after_open_div(
 /// final two markers were in stack order. Repeated instances otherwise make
 /// the tree parser reconsider the remaining siblings as nested collapsibles.
 fn canonicalize_crossed_collapsible_div_closers(
-    lines: &mut [String],
+    lines: &mut [std::borrow::Cow<'_, str>],
     literal_lines: &[bool],
     wikidot: bool,
 ) {
@@ -2652,9 +2702,9 @@ fn canonicalize_crossed_collapsible_div_closers(
                                 split_line(&lines[close]).1.to_owned();
                             let div_ending = split_line(&lines[div_close]).1.to_owned();
                             lines[close] =
-                                format!("{prefix}[[/div]]{collapsible_ending}");
+                                format!("{prefix}[[/div]]{collapsible_ending}").into();
                             lines[div_close] =
-                                format!("{prefix}[[/collapsible]]{div_ending}");
+                                format!("{prefix}[[/collapsible]]{div_ending}").into();
                             index = div_close + 1;
                             rewritten = true;
                         }
@@ -2738,7 +2788,10 @@ fn crossed_tail_keeps_break(line: &str) -> bool {
 /// Blank lines between a crossed owner closer and the swallowed list closer
 /// are invisible to live (BRIEF-RMRES blank grid: every j* row renders as its
 /// unblanked twin), so the canonicalizer skips them.
-fn first_nonblank_line_after(lines: &[String], from: usize) -> Option<usize> {
+fn first_nonblank_line_after(
+    lines: &[std::borrow::Cow<'_, str>],
+    from: usize,
+) -> Option<usize> {
     lines
         .iter()
         .enumerate()
@@ -2796,7 +2849,10 @@ fn crossed_tail_list_head(line: &str, prefix: &str) -> bool {
 /// the alignment rule's own break accounting (and the sibling li-closed pin
 /// list/wikidot-li-align-cross-heading-close is not touched: its crossed
 /// closer is followed by a li closer, not a list closer).
-fn lower_crossed_align_frames(lines: &mut [String], literal_lines: &[bool]) {
+fn lower_crossed_align_frames(
+    lines: &mut [std::borrow::Cow<'_, str>],
+    literal_lines: &[bool],
+) {
     const HEADS: &[(&str, &str)] = &[
         ("=", "center"),
         (">", "right"),
@@ -2858,15 +2914,19 @@ fn lower_crossed_align_frames(lines: &mut [String], literal_lines: &[bool]) {
             };
             let opener_ending = split_line(&lines[index]).1.to_owned();
             lines[index] =
-                format!("{prefix}[[div style=\"text-align: {align};\"]]{opener_ending}");
+                format!("{prefix}[[div style=\"text-align: {align};\"]]{opener_ending}")
+                    .into();
             let closer_ending = split_line(&lines[cursor]).1.to_owned();
-            lines[cursor] = format!("{prefix}[[/div]]{closer_ending}");
+            lines[cursor] = format!("{prefix}[[/div]]{closer_ending}").into();
             index = cursor + 1;
         }
     }
 }
 
-fn formed_collapsible_open_before(lines: &[String], literal_lines: &[bool]) -> Vec<bool> {
+fn formed_collapsible_open_before(
+    lines: &[std::borrow::Cow<'_, str>],
+    literal_lines: &[bool],
+) -> Vec<bool> {
     let mut open: std::collections::HashMap<String, bool> =
         std::collections::HashMap::new();
     let mut before = vec![false; lines.len()];
@@ -2889,7 +2949,7 @@ fn formed_collapsible_open_before(lines: &[String], literal_lines: &[bool]) -> V
 }
 
 fn canonicalize_list_cross_div_heading_close(
-    lines: &mut [String],
+    lines: &mut [std::borrow::Cow<'_, str>],
     literal_lines: &[bool],
 ) {
     let mut index = 0;
@@ -2931,13 +2991,15 @@ fn canonicalize_list_cross_div_heading_close(
             break;
         }
         if let Some((close_index, close_at)) = close_index {
-            lines[index] = ending.to_owned();
+            lines[index] = ending.to_owned().into();
             let (close_body, close_ending) = split_line(&lines[close_index]);
             let head = close_body[..close_at].to_owned();
             let tail = &close_body[close_at + "[[/div]]".len()..];
             lines[close_index] = format!(
                 "{head}{WIKIDOT_CROSSED_HEADING_CLOSE_SENTINEL}{tail}{close_ending}"
-            );
+            )
+            .to_owned()
+            .into();
         }
         index += 1;
     }
@@ -2954,7 +3016,7 @@ fn crossed_close_joins_footnote(line: &str, owner: &str) -> bool {
 }
 
 fn canonicalize_delayed_crossed_list_close(
-    lines: &mut [String],
+    lines: &mut [std::borrow::Cow<'_, str>],
     literal_lines: &[bool],
     owner_close: usize,
     list: &str,
@@ -3003,23 +3065,27 @@ fn canonicalize_delayed_crossed_list_close(
         split_line(&lines[list_close]).1
     };
     let (last_body, _) = split_line(&lines[list_close - 1]);
-    lines[list_close - 1] = format!("{last_body}{tail_marker}{tail_ending}");
-    lines[owner_close].insert_str(0, &format!("[[/{list}]]"));
+    lines[list_close - 1] = format!("{last_body}{tail_marker}{tail_ending}").into();
+    lines[owner_close]
+        .to_mut()
+        .insert_str(0, &format!("[[/{list}]]"));
     if bare {
         if let Some(end) = cell_close {
             let name = &lines[first][3..end - 2];
             let marker = format!("{WIKIDOT_CROSSED_BARE_CELL_PREFIX}{name}--]");
-            lines[first].replace_range(..end, &marker);
+            lines[first].to_mut().replace_range(..end, &marker);
         } else {
-            lines[first].insert_str(0, WIKIDOT_CROSSED_BARE_TAIL_SENTINEL);
+            lines[first]
+                .to_mut()
+                .insert_str(0, WIKIDOT_CROSSED_BARE_TAIL_SENTINEL);
         }
     }
-    lines[list_close].clear();
+    lines[list_close].to_mut().clear();
     Some(list_close)
 }
 
 fn canonicalize_crossed_outer_owner_closers(
-    lines: &mut [String],
+    lines: &mut [std::borrow::Cow<'_, str>],
     literal_lines: &[bool],
 ) {
     lower_crossed_align_frames(lines, literal_lines);
@@ -3124,7 +3190,7 @@ fn canonicalize_crossed_outer_owner_closers(
                         let outer_ending = split_line(&lines[cursor]).1.to_owned();
                         let inner_ending = split_line(&lines[inner_at]).1.to_owned();
                         if retain_outer_break {
-                            let follower_line = follower_at.map(|f| lines[f].as_str());
+                            let follower_line = follower_at.map(|f| lines[f].as_ref());
                             // BRIEF-RM83 shapes 2/3 plus the BRIEF-RMRES
                             // blank grid: live keeps the crossed frame's
                             // post-close break before EOF, prose, a plain
@@ -3154,11 +3220,11 @@ fn canonicalize_crossed_outer_owner_closers(
                                 };
                                 lines[cursor] = format!(
                                     "{prefix}[[/{inner}]][[/{outer}]]{sentinel}{inner_ending}"
-                                );
+                                ).to_owned().into();
                                 for line in
                                     lines.iter_mut().take(inner_at + 1).skip(cursor + 1)
                                 {
-                                    line.clear();
+                                    line.to_mut().clear();
                                 }
                                 if inner == "ul"
                                     && let Some(follower_at) = follower_at
@@ -3168,7 +3234,7 @@ fn canonicalize_crossed_outer_owner_closers(
                                         .take(follower_at)
                                         .skip(inner_at + 1)
                                     {
-                                        line.clear();
+                                        line.to_mut().clear();
                                     }
                                 }
                                 next_index = follower_at.unwrap_or(inner_at + 1);
@@ -3181,13 +3247,13 @@ fn canonicalize_crossed_outer_owner_closers(
                                 // swapped closer order reproduces that shape
                                 // without a sentinel.
                                 lines[cursor] =
-                                    format!("{prefix}[[/{inner}]]{outer_ending}");
+                                    format!("{prefix}[[/{inner}]]{outer_ending}").into();
                                 lines[inner_at] =
-                                    format!("{prefix}[[/{outer}]]{inner_ending}");
+                                    format!("{prefix}[[/{outer}]]{inner_ending}").into();
                                 for line in
                                     lines.iter_mut().take(inner_at).skip(cursor + 1)
                                 {
-                                    line.clear();
+                                    line.to_mut().clear();
                                 }
                                 next_index = inner_at + 1;
                             } else if inner == "ol"
@@ -3203,11 +3269,11 @@ fn canonicalize_crossed_outer_owner_closers(
                                 // nest inside its open item.
                                 lines[cursor] = format!(
                                     "{prefix}[[/{inner}]][[/{outer}]]{WIKIDOT_CROSSED_OL_OPEN_SENTINEL}{inner_ending}"
-                                );
+                                ).to_owned().into();
                                 for line in
                                     lines.iter_mut().take(inner_at + 1).skip(cursor + 1)
                                 {
-                                    line.clear();
+                                    line.to_mut().clear();
                                 }
                                 next_index = follower_at.unwrap_or(inner_at + 1);
                             } else if let Some(follower_at) = follower_at {
@@ -3215,24 +3281,25 @@ fn canonicalize_crossed_outer_owner_closers(
                                     split_line(&lines[follower_at]);
                                 lines[cursor] = format!(
                                     "{prefix}[[/{inner}]][[/{outer}]]{follower_body}{follower_ending}"
-                                );
+                                ).to_owned().into();
                                 for line in lines
                                     .iter_mut()
                                     .take(follower_at + 1)
                                     .skip(cursor + 1)
                                 {
-                                    line.clear();
+                                    line.to_mut().clear();
                                 }
                                 next_index = follower_at + 1;
                             } else {
                                 break;
                             }
                         } else {
-                            lines[cursor] = format!("{prefix}[[/{inner}]]{outer_ending}");
+                            lines[cursor] =
+                                format!("{prefix}[[/{inner}]]{outer_ending}").into();
                             lines[inner_at] =
-                                format!("{prefix}[[/{outer}]]{inner_ending}");
+                                format!("{prefix}[[/{outer}]]{inner_ending}").into();
                             for line in lines.iter_mut().take(inner_at).skip(cursor + 1) {
-                                line.clear();
+                                line.to_mut().clear();
                             }
                             next_index = inner_at + 1;
                         }
@@ -3265,7 +3332,10 @@ fn canonicalize_crossed_outer_owner_closers(
     }
 }
 
-fn canonicalize_crossed_div_center_closers(lines: &mut [String], literal_lines: &[bool]) {
+fn canonicalize_crossed_div_center_closers(
+    lines: &mut [std::borrow::Cow<'_, str>],
+    literal_lines: &[bool],
+) {
     let mut index = 0;
     while index + 1 < lines.len() {
         if literal_lines[index] {
@@ -3323,9 +3393,9 @@ fn canonicalize_crossed_div_center_closers(lines: &mut [String], literal_lines: 
                             let div_ending = split_line(&lines[close]).1.to_owned();
                             let center_ending =
                                 split_line(&lines[center_close]).1.to_owned();
-                            lines[close] = format!("{prefix}[[/=]]{div_ending}");
+                            lines[close] = format!("{prefix}[[/=]]{div_ending}").into();
                             lines[center_close] =
-                                format!("{prefix}[[/div]]{center_ending}");
+                                format!("{prefix}[[/div]]{center_ending}").into();
                             index = center_close + 1;
                             rewritten = true;
                         }
@@ -3343,7 +3413,10 @@ fn canonicalize_crossed_div_center_closers(lines: &mut [String], literal_lines: 
     }
 }
 
-fn canonicalize_crossed_center_div_closers(lines: &mut [String], literal_lines: &[bool]) {
+fn canonicalize_crossed_center_div_closers(
+    lines: &mut [std::borrow::Cow<'_, str>],
+    literal_lines: &[bool],
+) {
     let mut index = 0;
     while index + 1 < lines.len() {
         if literal_lines[index] {
@@ -3387,9 +3460,10 @@ fn canonicalize_crossed_center_div_closers(lines: &mut [String], literal_lines: 
                     && standalone_div_marker(&lines[div_close], &prefix) == Some(false)
                 {
                     let (_, early_ending) = split_line(&lines[center_close]);
-                    lines[center_close] = format!("{prefix}{early_ending}");
+                    lines[center_close] = format!("{prefix}{early_ending}").into();
                     let (div_body, div_ending) = split_line(&lines[div_close]);
-                    lines[div_close] = format!("{div_body}\n{prefix}[[/=]]{div_ending}");
+                    lines[div_close] =
+                        format!("{div_body}\n{prefix}[[/=]]{div_ending}").into();
                     index = div_close + 1;
                     rewritten = true;
                 }
@@ -3404,7 +3478,7 @@ fn canonicalize_crossed_center_div_closers(lines: &mut [String], literal_lines: 
 }
 
 fn canonicalize_crossed_center_collapsible_closers(
-    lines: &mut [String],
+    lines: &mut [std::borrow::Cow<'_, str>],
     literal_lines: &[bool],
     preserve_early_close: bool,
 ) {
@@ -3480,9 +3554,10 @@ fn canonicalize_crossed_center_collapsible_closers(
                             let early_ending = split_line(&lines[early]).1.to_owned();
                             let reopened_ending =
                                 split_line(&lines[reopened]).1.to_owned();
-                            lines[early] = format!("{}{early_ending}", candidate.prefix);
+                            lines[early] =
+                                format!("{}{early_ending}", candidate.prefix).into();
                             lines[reopened] =
-                                format!("{}{reopened_ending}", candidate.prefix);
+                                format!("{}{reopened_ending}", candidate.prefix).into();
                             pending = None;
                             index += 1;
                             continue;
@@ -3511,14 +3586,16 @@ fn canonicalize_crossed_center_collapsible_closers(
                         continue;
                     };
                     let (_, early_ending) = split_line(&lines[early]);
-                    lines[early] = format!("{}{early_ending}", candidate.prefix);
+                    lines[early] = format!("{}{early_ending}", candidate.prefix).into();
 
                     let (insertion_body, insertion_ending) =
                         split_line(&lines[insertion_line]);
                     lines[insertion_line] = format!(
                         "{insertion_body}\n{}[[/=]]{insertion_ending}",
                         candidate.prefix,
-                    );
+                    )
+                    .to_owned()
+                    .into();
                     pending = None;
                     index = insertion_line + 1;
                     continue;
@@ -3558,7 +3635,7 @@ fn canonicalize_crossed_center_collapsible_closers(
 }
 
 fn canonicalize_unmatched_quoted_tab_closers(
-    lines: &mut [String],
+    lines: &mut [std::borrow::Cow<'_, str>],
     literal_lines: &[bool],
 ) {
     let has_tab_open = lines.iter().zip(literal_lines).any(|(line, literal)| {
@@ -3592,12 +3669,12 @@ fn canonicalize_unmatched_quoted_tab_closers(
         let unmatched = (marker.eq_ignore_ascii_case("[[/tab]]") && !has_tab_open)
             || (marker.eq_ignore_ascii_case("[[/tabview]]") && !has_tabview_open);
         if unmatched {
-            *line = format!("{prefix}{ending}");
+            *line = format!("{prefix}{ending}").into();
         }
     }
 }
 
-fn literal_line_mask(lines: &[String]) -> Vec<bool> {
+fn literal_line_mask(lines: &[std::borrow::Cow<'_, str>]) -> Vec<bool> {
     #[derive(Clone, Copy)]
     struct LiteralBlock {
         close: &'static str,
@@ -3612,7 +3689,6 @@ fn literal_line_mask(lines: &[String]) -> Vec<bool> {
     for (line_index, line) in lines.iter().enumerate() {
         let (body, _) = split_line(line);
         let (quote_depth, logical) = quote_depth_and_body(body);
-        let lower = logical.to_ascii_lowercase();
 
         if let Some(literal) = block {
             if literal.quote_depth > 0 && quote_depth < literal.quote_depth {
@@ -3621,7 +3697,9 @@ fn literal_line_mask(lines: &[String]) -> Vec<bool> {
                 mask.push(true);
                 let close_depth_matches =
                     literal.quote_depth == 0 || quote_depth == literal.quote_depth;
-                if close_depth_matches && lower.contains(literal.close) {
+                if close_depth_matches
+                    && contains_ascii_case_insensitive(logical, literal.close)
+                {
                     block = None;
                 }
                 continue;
@@ -3636,9 +3714,9 @@ fn literal_line_mask(lines: &[String]) -> Vec<bool> {
             continue;
         }
 
-        if let Some(close) = literal_block_close(&lower) {
+        if let Some(close) = literal_block_close(logical) {
             mask.push(true);
-            if !lower.contains(close) {
+            if !contains_ascii_case_insensitive(logical, close) {
                 block = Some(LiteralBlock { close, quote_depth });
             }
             continue;
@@ -3706,19 +3784,34 @@ fn is_tight_first_quote(body: &str) -> bool {
     !rest.is_empty() && !rest.starts_with([' ', '\t', '\r'])
 }
 
-fn literal_block_close(lower: &str) -> Option<&'static str> {
-    let marker = lower.strip_prefix("[[")?.trim_start();
+fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    crate::text::contains_ascii_case_insensitive(haystack, needle)
+}
+
+fn literal_block_close(logical: &str) -> Option<&'static str> {
+    let marker = logical.strip_prefix("[[")?.trim_start();
     let head = marker.split_once("]]")?.0.trim_end();
     let mut words = head.split_ascii_whitespace();
 
-    match words.next()? {
-        "code" => Some("[[/code]]"),
-        "raw" => Some("[[/raw]]"),
-        "html" => Some("[[/html]]"),
-        "math" => Some("[[/math]]"),
-        "embed" if words.next().is_none() => Some("[[/embed]]"),
-        "module" if words.next() == Some("css") => Some("[[/module]]"),
-        _ => None,
+    let first = words.next()?;
+    if first.eq_ignore_ascii_case("code") {
+        Some("[[/code]]")
+    } else if first.eq_ignore_ascii_case("raw") {
+        Some("[[/raw]]")
+    } else if first.eq_ignore_ascii_case("html") {
+        Some("[[/html]]")
+    } else if first.eq_ignore_ascii_case("math") {
+        Some("[[/math]]")
+    } else if first.eq_ignore_ascii_case("embed") && words.next().is_none() {
+        Some("[[/embed]]")
+    } else if first.eq_ignore_ascii_case("module")
+        && words
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("css"))
+    {
+        Some("[[/module]]")
+    } else {
+        None
     }
 }
 
@@ -4115,9 +4208,9 @@ mod tests {
     #[test]
     fn wikidot_div_prefilter_skips_literal_bodies() {
         for source in [
-            "[[code]]\n[[/div]]\n[[div]]\n[[/code]]",
-            "[[math]]\n[[/div]]\n[[div]]\n[[/math]]",
-            "[[div]]\n[[code]]\n[[/div]]\n[[div]]\n[[/code]]",
+            "[[code]]\n[[/div]]\n[[div]]\n[[/code]]".to_owned(),
+            "[[math]]\n[[/div]]\n[[div]]\n[[/math]]".to_owned(),
+            "[[div]]\n[[code]]\n[[/div]]\n[[div]]\n[[/code]]".to_owned(),
         ] {
             let mut preprocessed = source.to_owned();
             substitute_wikidot(&mut preprocessed);
@@ -4215,19 +4308,18 @@ mod tests {
 
     #[test]
     fn incompatible_crossing_candidates_remain_unmodified() {
-        let quoted_lines = vec![
-            "> [[=]]\n".to_owned(),
-            "[[collapsible show=\"open\"]]\n".to_owned(),
-        ];
+        let quoted_lines: Vec<std::borrow::Cow<'static, str>> =
+            vec!["> [[=]]\n".into(), "[[collapsible show=\"open\"]]\n".into()];
         assert_eq!(
             centered_collapsible_opener(&quoted_lines, &[false, false], 0, "> "),
             None,
         );
         assert_eq!(iftags_marker_line("[[/iftags extra]]"), None);
 
-        let mut ambiguous_size = vec!["**[[size 110%]]a**b**[[/size]]".to_owned()];
+        let mut ambiguous_size: Vec<std::borrow::Cow<'static, str>> =
+            vec!["**[[size 110%]]a**b**[[/size]]".into()];
         canonicalize_crossed_bold_size_closers(&mut ambiguous_size, &[false]);
-        assert_eq!(ambiguous_size, ["**[[size 110%]]a**b**[[/size]]"]);
+        assert_eq!(ambiguous_size[0].as_ref(), "**[[size 110%]]a**b**[[/size]]");
     }
 
     #[test]
@@ -4397,19 +4489,19 @@ mod tests {
         for (mut source, expected) in [
             (
                 "> [[iftags -missing]]\n> INCLUDED\n> [[/iftags]]\nAFTER".to_owned(),
-                "> [[iftags -missing]]\n> INCLUDED\n> [[/iftags]]\nAFTER",
+                "> [[iftags -missing]]\n> INCLUDED\n> [[/iftags]]\nAFTER".to_owned(),
             ),
             (
                 ">[[iftags +missing]]\nHIDDEN\n>[[/iftags]]\nAFTER".to_owned(),
-                "[[iftags +missing]]\nHIDDEN\n[[/iftags]]\nAFTER",
+                "[[iftags +missing]]\nHIDDEN\n[[/iftags]]\nAFTER".into(),
             ),
             (
                 ">> [[iftags +missing]]\n>> HIDDEN\n> [[/iftags]]\nAFTER".to_owned(),
-                ">> [[iftags +missing]]\n>> HIDDEN\n>> [[/iftags]]\nAFTER",
+                ">> [[iftags +missing]]\n>> HIDDEN\n>> [[/iftags]]\nAFTER".into(),
             ),
             (
                 "> > [[iftags +missing]]\n> > HIDDEN\n> > [[/iftags]]\nAFTER".to_owned(),
-                "> > [[iftags +missing]]\n> > HIDDEN\n> > [[/iftags]]\nAFTER",
+                "> > [[iftags +missing]]\n> > HIDDEN\n> > [[/iftags]]\nAFTER".into(),
             ),
         ] {
             substitute(&mut source);
@@ -5197,7 +5289,7 @@ mod tests {
     fn root_literal_block_accepts_a_quote_prefixed_closer() {
         let lines = concat!("[[code]]\n", "> [[/code]]\n", "[[/tab]]\n",)
             .split_inclusive('\n')
-            .map(str::to_owned)
+            .map(|piece| std::borrow::Cow::Owned(piece.to_owned()))
             .collect::<Vec<_>>();
 
         assert_eq!(literal_line_mask(&lines), [true, true, false]);
@@ -5206,14 +5298,14 @@ mod tests {
     #[test]
     fn literal_block_detection_requires_an_exact_block_name_and_shape() {
         for lookalike in [
-            "[[codeexample]]",
-            "[[raw-data]]",
-            "[[html5]]",
-            "[[mathref theorem]]",
-            "[[equation theorem]]",
-            "[[equationref theorem]]",
-            "[[embed youtube video=abc]]",
-            "[[module css-reset]]",
+            "[[codeexample]]".into(),
+            "[[raw-data]]".into(),
+            "[[html5]]".into(),
+            "[[mathref theorem]]".into(),
+            "[[equation theorem]]".into(),
+            "[[equationref theorem]]".into(),
+            "[[embed youtube video=abc]]".into(),
+            "[[module css-reset]]".into(),
         ] {
             assert_eq!(literal_block_close(lookalike), None, "{lookalike}");
         }
@@ -5389,46 +5481,46 @@ mod tests {
             ),
         );
 
-        let mut tight = vec![
-            "[[collapsible show=\"Breach\"]]\n".to_owned(),
-            "[[div class=\"blockquote\"]]\n".to_owned(),
-            "body text\n".to_owned(),
-            "[[/collapsible]]\n".to_owned(),
-            "[[/div]]\n".to_owned(),
+        let mut tight: Vec<std::borrow::Cow<'static, str>> = vec![
+            "[[collapsible show=\"Breach\"]]\n".into(),
+            "[[div class=\"blockquote\"]]\n".into(),
+            "body text\n".into(),
+            "[[/collapsible]]\n".into(),
+            "[[/div]]\n".into(),
         ];
         close_unclosed_divs_before_collapsible_close(&mut tight);
         assert_eq!(
             tight,
             vec![
-                "[[collapsible show=\"Breach\"]]\n".to_owned(),
-                "[[div class=\"blockquote\"]]\n".to_owned(),
-                "body text\n".to_owned(),
-                "[[/div]]\n".to_owned(),
-                "[[/collapsible]]\n".to_owned(),
-                "[[/div]]\n".to_owned(),
+                std::borrow::Cow::Borrowed("[[collapsible show=\"Breach\"]]\n"),
+                std::borrow::Cow::Borrowed("[[div class=\"blockquote\"]]\n"),
+                std::borrow::Cow::Borrowed("body text\n"),
+                std::borrow::Cow::Borrowed("[[/div]]\n"),
+                std::borrow::Cow::Borrowed("[[/collapsible]]\n"),
+                std::borrow::Cow::Borrowed("[[/div]]\n"),
             ],
         );
 
-        let mut crossed = vec![
-            "[[collapsible]]\n".to_owned(),
-            "A\n".to_owned(),
-            "[[div]]\n".to_owned(),
-            "B\n".to_owned(),
-            "[[/collapsible]]\n".to_owned(),
-            "C\n".to_owned(),
-            "[[/div]]\n".to_owned(),
+        let mut crossed: Vec<std::borrow::Cow<'static, str>> = vec![
+            std::borrow::Cow::Borrowed("[[collapsible]]\n"),
+            std::borrow::Cow::Borrowed("A\n"),
+            std::borrow::Cow::Borrowed("[[div]]\n"),
+            std::borrow::Cow::Borrowed("B\n"),
+            std::borrow::Cow::Borrowed("[[/collapsible]]\n"),
+            std::borrow::Cow::Borrowed("C\n"),
+            std::borrow::Cow::Borrowed("[[/div]]\n"),
         ];
         close_unclosed_divs_before_collapsible_close(&mut crossed);
         assert_eq!(
             crossed,
             vec![
-                "[[collapsible]]\n".to_owned(),
-                "A\n".to_owned(),
-                "[[div]]\n".to_owned(),
-                "B\n".to_owned(),
-                "[[/collapsible]]\n".to_owned(),
-                "C\n".to_owned(),
-                "[[/div]]\n".to_owned(),
+                std::borrow::Cow::Borrowed("[[collapsible]]\n"),
+                std::borrow::Cow::Borrowed("A\n"),
+                std::borrow::Cow::Borrowed("[[div]]\n"),
+                std::borrow::Cow::Borrowed("B\n"),
+                std::borrow::Cow::Borrowed("[[/collapsible]]\n"),
+                std::borrow::Cow::Borrowed("C\n"),
+                std::borrow::Cow::Borrowed("[[/div]]\n"),
             ],
         );
     }
@@ -5502,13 +5594,13 @@ mod tests {
     #[test]
     fn formed_collapsible_open_before_tracks_first_fit_owners() {
         let lines = [
-            "[[collapsible]]\n".to_owned(),
-            "A\n".to_owned(),
-            "[[collapsible]]\n".to_owned(),
-            "B\n".to_owned(),
-            "[[/collapsible]]\n".to_owned(),
-            "C\n".to_owned(),
-            "[[/collapsible]]\n".to_owned(),
+            std::borrow::Cow::Borrowed("[[collapsible]]\n"),
+            std::borrow::Cow::Borrowed("A\n"),
+            std::borrow::Cow::Borrowed("[[collapsible]]\n"),
+            std::borrow::Cow::Borrowed("B\n"),
+            std::borrow::Cow::Borrowed("[[/collapsible]]\n"),
+            std::borrow::Cow::Borrowed("C\n"),
+            std::borrow::Cow::Borrowed("[[/collapsible]]\n"),
         ];
         let literal_lines = [false; 7];
 
@@ -5519,11 +5611,11 @@ mod tests {
 
         let literal_lines = [false, true, true, true, false];
         let lines = [
-            "[[collapsible]]\n".to_owned(),
-            "[[code]]\n".to_owned(),
-            "[[collapsible]]\n".to_owned(),
-            "[[/code]]\n".to_owned(),
-            "[[/collapsible]]\n".to_owned(),
+            "[[collapsible]]\n".into(),
+            "[[code]]\n".into(),
+            "[[collapsible]]\n".into(),
+            "[[/code]]\n".into(),
+            "[[/collapsible]]\n".into(),
         ];
 
         assert_eq!(
@@ -5584,8 +5676,8 @@ mod tests {
     #[test]
     fn footnoteblock_split_multibyte_window_start() {
         for source in [
-            "éaaaaaaa[[/code]][[footnoteblock]]",
-            "é漢🦀\u{200b}\u{00a0}[[/code]][[footnoteblock]]",
+            "éaaaaaaa[[/code]][[footnoteblock]]".to_owned(),
+            "é漢🦀\u{200b}\u{00a0}[[/code]][[footnoteblock]]".to_owned(),
         ] {
             let mut text = source.to_owned();
             let before = &text[..text.find("[[footnoteblock]]").unwrap()];
@@ -5623,8 +5715,11 @@ mod targeted_compatibility_tests {
     use super::*;
     use crate::preproc::LiteralRegionIndex;
 
-    fn lines(items: &[&str]) -> Vec<String> {
-        items.iter().map(|line| (*line).to_owned()).collect()
+    fn lines(items: &[&str]) -> Vec<std::borrow::Cow<'static, str>> {
+        items
+            .iter()
+            .map(|line| std::borrow::Cow::Owned((*line).to_owned()))
+            .collect()
     }
 
     #[test]
@@ -5645,28 +5740,28 @@ mod targeted_compatibility_tests {
         );
         assert_eq!(
             matching_bibliography_opener(
-                "[[bibliography]]\n[[/bibliography]]",
+                "[[bibliography]]\n[[/bibliography]]".into(),
                 "[[bibliography]]\n".len(),
             ),
             Some(0)
         );
         assert_eq!(
             matching_bibliography_opener(
-                "x[[bibliography]][[/bibliography]]",
+                "x[[bibliography]][[/bibliography]]".into(),
                 "x[[bibliography]]".len(),
             ),
             None
         );
         assert_eq!(
             matching_bibliography_opener(
-                "[[bibliographyx]][[/bibliography]]",
+                "[[bibliographyx]][[/bibliography]]".into(),
                 "[[bibliographyx]]".len(),
             ),
             None
         );
         assert_eq!(
             matching_bibliography_opener(
-                "[[bibliography]][[/bibliography]] extra [[/bibliography]]",
+                "[[bibliography]][[/bibliography]] extra [[/bibliography]]".into(),
                 "[[bibliography]][[/bibliography]] extra ".len(),
             ),
             None
@@ -5702,11 +5797,11 @@ mod targeted_compatibility_tests {
     #[test]
     fn center_close_and_early_closed_canonicalizers_cover_shapes() {
         let source_lines = lines(&[
-            "> body\n",
-            "> [[div]]\n",
-            "> [[/div]]\n",
-            "> [[/div]]\n",
-            "> tail\n",
+            "> body\n".into(),
+            "> [[div]]\n".into(),
+            "> [[/div]]\n".into(),
+            "> [[/div]]\n".into(),
+            "> tail\n".into(),
         ]);
         let literal = vec![false; source_lines.len()];
         assert_eq!(
@@ -5730,7 +5825,7 @@ mod targeted_compatibility_tests {
                 &marker_lines,
                 &marker_literal,
                 0,
-                "> ",
+                "> ".into(),
                 1,
             ),
             None
@@ -5742,88 +5837,88 @@ mod targeted_compatibility_tests {
                 &shallow_lines,
                 &shallow_literal,
                 0,
-                "> ",
+                "> ".into(),
                 1,
             ),
             None
         );
 
         let mut div_lines = lines(&[
-            "[[div]]\n",
-            "[[collapsible]]\n",
-            "[[/div]]\n",
-            "[[div]]\n",
-            "body\n",
-            "[[/collapsible]]\n",
-            "[[/div]]\n",
+            "[[div]]\n".into(),
+            "[[collapsible]]\n".into(),
+            "[[/div]]\n".into(),
+            "[[div]]\n".into(),
+            "body\n".into(),
+            "[[/collapsible]]\n".into(),
+            "[[/div]]\n".into(),
         ]);
         canonicalize_early_closed_div_wrapped_collapsible(&mut div_lines);
         let debug = format!("{div_lines:?}");
         assert!(debug.contains("[[/div]]"), "{debug}");
 
         let mut missing_close = lines(&[
-            "[[div]]\n",
-            "[[collapsible]]\n",
-            "[[/div]]\n",
-            "[[div]]\n",
-            "body\n",
-            "[[/div]]\n",
+            "[[div]]\n".into(),
+            "[[collapsible]]\n".into(),
+            "[[/div]]\n".into(),
+            "[[div]]\n".into(),
+            "body\n".into(),
+            "[[/div]]\n".into(),
         ]);
         canonicalize_early_closed_div_wrapped_collapsible(&mut missing_close);
         let mut bad_div_close = lines(&[
-            "[[div]]\n",
-            "[[collapsible]]\n",
-            "[[/div]]\n",
-            "[[div]]\n",
-            "body\n",
-            "[[/collapsible]]\n",
-            "not a div close\n",
+            "[[div]]\n".into(),
+            "[[collapsible]]\n".into(),
+            "[[/div]]\n".into(),
+            "[[div]]\n".into(),
+            "body\n".into(),
+            "[[/collapsible]]\n".into(),
+            "not a div close\n".into(),
         ]);
         canonicalize_early_closed_div_wrapped_collapsible(&mut bad_div_close);
 
         let mut align_lines = lines(&[
-            "> [[>]]\n",
-            "> [[collapsible]]\n",
-            "> [[/>]]\n",
-            "> body\n",
-            "> [[/collapsible]]\n",
-            "> [[>]]\n",
-            "> [[/>]]\n",
+            "> [[>]]\n".into(),
+            "> [[collapsible]]\n".into(),
+            "> [[/>]]\n".into(),
+            "> body\n".into(),
+            "> [[/collapsible]]\n".into(),
+            "> [[>]]\n".into(),
+            "> [[/>]]\n".into(),
         ]);
         canonicalize_early_closed_align_wrapped_collapsible(&mut align_lines);
         let mut align_no_pair = lines(&[
-            "> [[>]]\n",
-            "> [[collapsible]]\n",
-            "> [[/>]]\n",
-            "> body\n",
-            "> [[/collapsible]]\n",
-            "> plain\n",
-            "> plain\n",
+            "> [[>]]\n".into(),
+            "> [[collapsible]]\n".into(),
+            "> [[/>]]\n".into(),
+            "> body\n".into(),
+            "> [[/collapsible]]\n".into(),
+            "> plain\n".into(),
+            "> plain\n".into(),
         ]);
         canonicalize_early_closed_align_wrapped_collapsible(&mut align_no_pair);
         let mut align_break = lines(&[
-            "> [[>]]\n",
-            "> [[collapsible]]\n",
-            "> [[/>]]\n",
-            "> [[/>]]\n",
-            "> [[/collapsible]]\n",
+            "> [[>]]\n".into(),
+            "> [[collapsible]]\n".into(),
+            "> [[/>]]\n".into(),
+            "> [[/>]]\n".into(),
+            "> [[/collapsible]]\n".into(),
         ]);
         canonicalize_early_closed_align_wrapped_collapsible(&mut align_break);
 
         let mut unquoted = lines(&[
-            "> [[collapsible]]\n",
-            ">> [[/collapsible]]\n",
-            "> [[/collapsible]]\n",
-            "\n",
-            "> [[collapsible]]\n",
-            "> [[/collapsible]]\n",
+            "> [[collapsible]]\n".into(),
+            ">> [[/collapsible]]\n".into(),
+            "> [[/collapsible]]\n".into(),
+            "\n".into(),
+            "> [[collapsible]]\n".into(),
+            "> [[/collapsible]]\n".into(),
         ]);
         let literal_lines = vec![false; unquoted.len()];
         canonicalize_unquoted_collapsible_closers(&mut unquoted, &literal_lines);
         let mut unquoted_with_diff_prefix = lines(&[
-            "> [[collapsible]]\n",
-            "> [[collapsible]]\n",
-            ">> [[/collapsible]]\n",
+            "> [[collapsible]]\n".into(),
+            "> [[collapsible]]\n".into(),
+            ">> [[/collapsible]]\n".into(),
         ]);
         let literal_lines = vec![false; unquoted_with_diff_prefix.len()];
         canonicalize_unquoted_collapsible_closers(
@@ -5831,9 +5926,9 @@ mod targeted_compatibility_tests {
             &literal_lines,
         );
         let mut unquoted_literal = lines(&[
-            "> [[collapsible]]\n",
-            "[!-- literal --]\n",
-            "[[/collapsible]]\n",
+            "> [[collapsible]]\n".into(),
+            "[!-- literal --]\n".into(),
+            "[[/collapsible]]\n".into(),
         ]);
         canonicalize_unquoted_collapsible_closers(
             &mut unquoted_literal,
@@ -5841,11 +5936,11 @@ mod targeted_compatibility_tests {
         );
 
         let substantive = lines(&[
-            "[[div]]\n",
-            "[!-- literal --]\n",
-            "> blank\n",
-            "   \n",
-            "content\n",
+            "[[div]]\n".into(),
+            "[!-- literal --]\n".into(),
+            "> blank\n".into(),
+            "   \n".into(),
+            "content\n".into(),
         ]);
         assert_eq!(
             first_substantive_line_after_open_div(
@@ -5877,7 +5972,7 @@ mod targeted_compatibility_tests {
         let empty_literal = LiteralRegionIndex::for_parser_functions("[[div]]\n");
         assert_eq!(
             wikidot_outer_div_still_open_at_collapsible_close(
-                "[[div]]\n",
+                "[[div]]\n".into(),
                 &empty_literal,
                 100,
                 100,
@@ -5917,8 +6012,11 @@ mod targeted_compatibility_edge_tests {
     use super::*;
     use crate::preproc::LiteralRegionIndex;
 
-    fn lines(items: &[&str]) -> Vec<String> {
-        items.iter().map(|line| (*line).to_owned()).collect()
+    fn lines(items: &[&str]) -> Vec<std::borrow::Cow<'static, str>> {
+        items
+            .iter()
+            .map(|line| std::borrow::Cow::Owned((*line).to_owned()))
+            .collect()
     }
 
     #[test]
@@ -6033,11 +6131,11 @@ mod targeted_compatibility_edge_tests {
     #[test]
     fn center_close_insertion_handles_extra_divs_and_shortfall() {
         let source_lines = lines(&[
-            "> body\n",
-            "> [[div]]\n",
-            "> [[/div]]\n",
-            "> [[/div]]\n",
-            "> tail\n",
+            "> body\n".into(),
+            "> [[div]]\n".into(),
+            "> [[/div]]\n".into(),
+            "> [[/div]]\n".into(),
+            "> tail\n".into(),
         ]);
         let literal = vec![false; source_lines.len()];
         assert_eq!(
@@ -6057,8 +6155,8 @@ mod targeted_compatibility_edge_tests {
     #[test]
     fn math_closer_split_skips_block_heads_after_space() {
         for source in [
-            "[[math]]\n[[/math]] [[code x]]\n",
-            "[[math]]\n[[/math]] [[code]]\n",
+            "[[math]]\n[[/math]] [[code x]]\n".to_owned(),
+            "[[math]]\n[[/math]] [[code]]\n".to_owned(),
         ] {
             let mut text = source.to_owned();
             split_wikidot_math_closer_trailing_space(&mut text);
@@ -6073,7 +6171,7 @@ mod targeted_compatibility_edge_tests {
         split_wikidot_bibliography_footnoteblock(&mut text);
         assert_eq!(
             text,
-            "  [[footnoteblock]]\n[[bibliography]]x[[/bibliography]]\n",
+            "  [[footnoteblock]]\n[[bibliography]]x[[/bibliography]]\n".to_owned(),
         );
 
         let mut trailing =
@@ -6081,7 +6179,7 @@ mod targeted_compatibility_edge_tests {
         split_wikidot_bibliography_footnoteblock(&mut trailing);
         assert_eq!(
             trailing,
-            "  [[footnoteblock]]\n[[bibliography]]x[[/bibliography]] \n",
+            "  [[footnoteblock]]\n[[bibliography]]x[[/bibliography]] \n".to_owned(),
         );
 
         let mut orphan = "[[/bibliography]] [[footnoteblock]]\n".to_owned();
@@ -6093,7 +6191,7 @@ mod targeted_compatibility_edge_tests {
         split_wikidot_bibliography_footnoteblock(&mut text);
         assert_eq!(
             text,
-            "[[bibliography]]\nx\n[[/bibliography]]\n[[footnoteblock]]\n",
+            "[[bibliography]]\nx\n[[/bibliography]]\n[[footnoteblock]]\n".to_owned(),
         );
 
         let source = concat!(
@@ -6111,9 +6209,9 @@ mod targeted_compatibility_edge_tests {
     #[test]
     fn unquoted_collapsible_closers_cover_mismatched_prefix_pop() {
         let original = lines(&[
-            "> [[collapsible]]\n",
-            ">  [[collapsible]]\n",
-            "> [[/collapsible]]\n",
+            "> [[collapsible]]\n".into(),
+            ">  [[collapsible]]\n".into(),
+            "> [[/collapsible]]\n".into(),
         ]);
         let mut source_lines = original.clone();
         let literal = vec![false; source_lines.len()];
@@ -6124,38 +6222,38 @@ mod targeted_compatibility_edge_tests {
     #[test]
     fn crossed_outer_owner_closers_cover_ol_and_follower_branches() {
         let mut ol_open = lines(&[
-            "[[div]]\n",
-            "[[ol]]\n",
-            "* item\n",
-            "[[/div]]\n",
-            "[[/ol]]\n",
-            "\n",
-            "tail\n",
+            "[[div]]\n".into(),
+            "[[ol]]\n".into(),
+            "* item\n".into(),
+            "[[/div]]\n".into(),
+            "[[/ol]]\n".into(),
+            "\n".into(),
+            "tail\n".into(),
         ]);
         let literal = vec![false; ol_open.len()];
         canonicalize_crossed_outer_owner_closers(&mut ol_open, &literal);
         assert!(ol_open[3].contains(WIKIDOT_CROSSED_OL_OPEN_SENTINEL));
 
         let mut blank_follower = lines(&[
-            "[[div]]\n",
-            "[[ul]]\n",
-            "* item\n",
-            "[[/div]]\n",
-            "\n",
-            "[[/ul]]\n",
-            "\n",
-            "+ H\n",
+            "[[div]]\n".into(),
+            "[[ul]]\n".into(),
+            "* item\n".into(),
+            "[[/div]]\n".into(),
+            "\n".into(),
+            "[[/ul]]\n".into(),
+            "\n".into(),
+            "+ H\n".into(),
         ]);
         let literal = vec![false; blank_follower.len()];
         canonicalize_crossed_outer_owner_closers(&mut blank_follower, &literal);
         assert!(blank_follower[4].is_empty());
 
         let mut eof_follower = lines(&[
-            "> [[div]]\n",
-            "> [[ul]]\n",
-            "> * item\n",
-            "> [[/div]]\n",
-            "> [[/ul]]\n",
+            "> [[div]]\n".into(),
+            "> [[ul]]\n".into(),
+            "> * item\n".into(),
+            "> [[/div]]\n".into(),
+            "> [[/ul]]\n".into(),
         ]);
         let original = eof_follower.clone();
         let literal = vec![false; eof_follower.len()];
@@ -6163,12 +6261,12 @@ mod targeted_compatibility_edge_tests {
         assert_eq!(eof_follower, original);
 
         let mut collapsible_cross = lines(&[
-            "[[div]]\n",
-            "[[collapsible]]\n",
-            "body\n",
-            "[[/div]]\n",
-            "\n",
-            "[[/collapsible]]\n",
+            "[[div]]\n".into(),
+            "[[collapsible]]\n".into(),
+            "body\n".into(),
+            "[[/div]]\n".into(),
+            "\n".into(),
+            "[[/collapsible]]\n".into(),
         ]);
         let literal = vec![false; collapsible_cross.len()];
         canonicalize_crossed_outer_owner_closers(&mut collapsible_cross, &literal);
@@ -6183,12 +6281,12 @@ mod targeted_compatibility_edge_tests {
         assert_eq!(nested_inner, original);
 
         let mut deep_outer = lines(&[
-            "[[div]]\n",
-            "[[ul]]\n",
-            "[[ul]]\n",
-            "body\n",
-            "[[/div]]\n",
-            "tail\n",
+            "[[div]]\n".into(),
+            "[[ul]]\n".into(),
+            "[[ul]]\n".into(),
+            "body\n".into(),
+            "[[/div]]\n".into(),
+            "tail\n".into(),
         ]);
         let original = deep_outer.clone();
         let literal = vec![false; deep_outer.len()];
@@ -6208,13 +6306,13 @@ mod targeted_compatibility_edge_tests {
     #[test]
     fn crossed_center_collapsible_closers_cover_tail_failure_and_early_rewrite() {
         let mut mismatch = lines(&[
-            "[[=]]\n",
-            "[[div]]\n",
-            "[[collapsible]]\n",
-            "[[/=]]\n",
-            "[[=]]\n",
-            "[[/collapsible]]\n",
-            "plain\n",
+            "[[=]]\n".into(),
+            "[[div]]\n".into(),
+            "[[collapsible]]\n".into(),
+            "[[/=]]\n".into(),
+            "[[=]]\n".into(),
+            "[[/collapsible]]\n".into(),
+            "plain\n".into(),
         ]);
         let original = mismatch.clone();
         let literal = vec![false; mismatch.len()];
@@ -6222,14 +6320,28 @@ mod targeted_compatibility_edge_tests {
         assert_eq!(mismatch, original);
 
         let mut early = lines(&[
-            "[[=]]\n",
-            "[[collapsible]]\n",
-            "[[/=]]\n",
-            "[[/collapsible]]\n",
+            "[[=]]\n".into(),
+            "[[collapsible]]\n".into(),
+            "[[/=]]\n".into(),
+            "[[/collapsible]]\n".into(),
         ]);
         let literal = vec![false; early.len()];
         canonicalize_crossed_center_collapsible_closers(&mut early, &literal, false);
         assert_eq!(early[2], "\n");
         assert_eq!(early[3], "[[/collapsible]]\n[[/=]]\n");
+    }
+    #[test]
+    fn resplit_lines_if_needed_splits_only_merged_lines() {
+        let mut plain = lines(&["a\n", "b\n"]);
+        resplit_lines_if_needed(&mut plain);
+        assert_eq!(plain, lines(&["a\n", "b\n"]));
+
+        let mut merged = lines(&["a\nb\n", "c\n"]);
+        resplit_lines_if_needed(&mut merged);
+        assert_eq!(merged, lines(&["a\n", "b\n", "c\n"]));
+
+        let mut missing_newline = lines(&["a", "b\n"]);
+        resplit_lines_if_needed(&mut missing_newline);
+        assert_eq!(missing_newline, lines(&["ab\n"]));
     }
 }

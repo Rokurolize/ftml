@@ -2325,18 +2325,6 @@
   ],
   "src/parsing/rule/impls/block/blocks/mod.rs": [
     [
-      528,
-      "merge_adjacent_native_lists",
-      "d0fb621a90f29806",
-      "The mergeable predicate requires two adjacent native lists. Removing the second preserves the first."
-    ],
-    [
-      531,
-      "merge_adjacent_native_lists",
-      "3e73d537adc97dfb",
-      "The mergeable predicate requires two adjacent native lists. Removing the second preserves the first."
-    ],
-    [
       649,
       "unwrap_wikidot_paragraph_after_explicit_list",
       "d759dbc90f9b0db3",
@@ -2817,12 +2805,6 @@
       "demote_indented_list_row",
       "1626ec6437b5ba65",
       "The row slice matches a list followed by a break before removing the first item."
-    ],
-    [
-      4675,
-      "merge_quoted_list_lines",
-      "19e315f284d5513f",
-      "is_native_list requires a list before ownership is taken."
     ],
     [
       4650,

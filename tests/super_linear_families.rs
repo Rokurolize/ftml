@@ -1359,3 +1359,23 @@ fn deeply_nested_iftags_past_the_scan_depth_limit_stay_bounded() {
     );
     assert!(html.contains("CORE"), "{html}");
 }
+
+#[test]
+fn url_format_lookahead_storms_stay_bounded() {
+    // A URL body full of format openers with no valid terminal used to
+    // rescan the suffix from every opener: unclosed `{{` searched for
+    // `}}` to end of input per opener, `**a` runs probed the rest of
+    // the line for a dash-split tail per opener, and repeated
+    // `((bibcite ` heads probed for `))` per head.
+    let units = ["{{", "**a", "((bibcite x"];
+    for unit in units {
+        let count = 2048;
+        let input = format!("http://example.com/{}", unit.repeat(count));
+        let (_html, work) = render_counted(&input);
+        eprintln!("{unit:?} x {count} used {work} work units");
+        assert!(
+            ftml::work_within_linear_bound(256, 4096),
+            "{unit:?} x {count} used {work} work units",
+        );
+    }
+}

@@ -1156,53 +1156,250 @@ pub(crate) fn wikidot_url_terminal_follows(source: &str, start: usize) -> bool {
         .any(|byte| is_wikidot_url_terminal_byte(*byte))
 }
 
+/// Monotone lookahead state for one URL body scan.
+///
+/// The format-pair, dash-split, and bibcite probes below each search
+/// forward from the current scan position, and the scan position only
+/// moves forward, so every search can resume where the previous one
+/// stopped instead of rescanning the suffix from every opener. A URL
+/// body full of unclosed `{{` openers, `**a` runs, or `((bibcite `
+/// heads used to cost quadratic counted work; with these cursors each
+/// pattern and predicate scans the body once per URL scan. Standalone
+/// callers construct a fresh lookahead and query it once, which
+/// preserves their exact previous semantics.
+#[derive(Default)]
+struct UrlLookahead {
+    bold: OccurrenceCursor,
+    caret: OccurrenceCursor,
+    comma: OccurrenceCursor,
+    brace_close: OccurrenceCursor,
+    dash: OccurrenceCursor,
+    dots: OccurrenceCursor,
+    bibcite_close: OccurrenceCursor,
+    terminal: FirstPositionCursor,
+    format_break: FirstPositionCursor,
+    dash_invalid: FirstPositionCursor,
+    newline: FirstPositionCursor,
+    non_space_tab: FirstPositionCursor,
+}
+
+/// First occurrence of a fixed byte pattern at or after a query
+/// position, with the search frontier shared across queries.
+#[derive(Default)]
+struct OccurrenceCursor {
+    searched_from: usize,
+    found: Option<usize>,
+    exhausted: bool,
+}
+
+impl OccurrenceCursor {
+    fn next(&mut self, bytes: &[u8], pattern: &[u8], from: usize) -> Option<usize> {
+        if self.searched_from <= from {
+            if let Some(found) = self.found
+                && found >= from
+            {
+                return Some(found);
+            }
+            if self.exhausted {
+                return None;
+            }
+        }
+        if from >= bytes.len() {
+            return None;
+        }
+        let limit = match self.found {
+            Some(found) if found >= from => (found + pattern.len()).min(bytes.len()),
+            _ => bytes.len(),
+        };
+        let mut scanned = 0usize;
+        let result = bytes[from..limit]
+            .windows(pattern.len())
+            .position(|window| {
+                scanned += 1;
+                window == pattern
+            })
+            .map(|offset| from + offset);
+        crate::work::record_work(scanned);
+        self.searched_from = from;
+        self.found = result;
+        self.exhausted = result.is_none() && limit == bytes.len();
+        result
+    }
+}
+
+/// First position satisfying a predicate at or after a query position,
+/// with the search frontier shared across queries.
+#[derive(Default)]
+struct FirstPositionCursor {
+    searched_from: usize,
+    found: Option<usize>,
+    exhausted: bool,
+}
+
+impl FirstPositionCursor {
+    fn next(
+        &mut self,
+        bytes: &[u8],
+        from: usize,
+        predicate: fn(&[u8], usize) -> bool,
+    ) -> Option<usize> {
+        if self.searched_from <= from {
+            if let Some(found) = self.found
+                && found >= from
+            {
+                return Some(found);
+            }
+            if self.exhausted {
+                return None;
+            }
+        }
+        if from >= bytes.len() {
+            return None;
+        }
+        let limit = match self.found {
+            Some(found) if found >= from => found + 1,
+            _ => bytes.len(),
+        };
+        let mut position = from;
+        let result = loop {
+            if position >= limit {
+                break None;
+            }
+            if predicate(bytes, position) {
+                break Some(position);
+            }
+            position += 1;
+        };
+        crate::work::record_work(position - from + usize::from(result.is_some()));
+        self.searched_from = from;
+        self.found = result;
+        self.exhausted = result.is_none() && limit == bytes.len();
+        result
+    }
+}
+
+fn url_terminal_at(bytes: &[u8], index: usize) -> bool {
+    is_wikidot_url_terminal_byte(bytes[index])
+}
+
+fn url_format_break_at(bytes: &[u8], index: usize) -> bool {
+    matches!(
+        bytes[index],
+        b'\n' | b'\r' | b' ' | b'\t' | b'"' | b'\'' | b'|'
+    ) || has(bytes, index, b"[[")
+        || has(bytes, index, b"]]")
+        || has(bytes, index, b"@@")
+        || has(bytes, index, b">@")
+        || (!bytes[index].is_ascii()
+            && char_at(bytes, index).is_some_and(char::is_whitespace))
+}
+
+fn url_dash_invalid_at(bytes: &[u8], index: usize) -> bool {
+    let byte = bytes[index];
+    byte.is_ascii_whitespace()
+        || matches!(byte, b'"' | b'\'' | b'|' | b'[' | b']' | 0x1b)
+        || has(bytes, index, b">@")
+        || has(bytes, index, b"@@")
+        || is_discarded_control(byte)
+        || char_at(bytes, index).is_some_and(char::is_whitespace)
+}
+
+fn url_newline_at(bytes: &[u8], index: usize) -> bool {
+    matches!(bytes[index], b'\n' | b'\r')
+}
+
+fn url_non_space_tab_at(bytes: &[u8], index: usize) -> bool {
+    !matches!(bytes[index], b' ' | b'\t')
+}
+
+impl UrlLookahead {
+    fn dash_split_bold_pair_end(&mut self, bytes: &[u8], start: usize) -> Option<usize> {
+        if bytes.get(start..start + 2) != Some(&b"**"[..]) {
+            return None;
+        }
+        let close = self.bold.next(bytes, b"**", start + 2)?;
+        if close == start + 2 {
+            return None;
+        }
+        if self
+            .dash_invalid
+            .next(bytes, start + 2, url_dash_invalid_at)
+            .is_some_and(|invalid| invalid < close)
+        {
+            return None;
+        }
+        if self
+            .dash
+            .next(bytes, b"--", start + 2)
+            .is_some_and(|dash| dash + 2 <= close)
+            || self
+                .dots
+                .next(bytes, b"...", start + 2)
+                .is_some_and(|dots| dots + 3 <= close)
+        {
+            return None;
+        }
+        let probe = self.bold.next(bytes, b"**", close + 2)?;
+        if self
+            .newline
+            .next(bytes, close + 2, url_newline_at)
+            .is_some_and(|newline| newline < probe)
+        {
+            return None;
+        }
+        let after_has_dash_or_dots = self
+            .dash
+            .next(bytes, b"--", close + 2)
+            .is_some_and(|dash| dash + 2 <= probe)
+            || self
+                .dots
+                .next(bytes, b"...", close + 2)
+                .is_some_and(|dots| dots + 3 <= probe);
+        after_has_dash_or_dots.then_some(close)
+    }
+
+    fn trailing_format_pair_end(&mut self, bytes: &[u8], start: usize) -> Option<usize> {
+        let close = match bytes.get(start..start + 2) {
+            Some(b"**") => self.bold.next(bytes, b"**", start + 2),
+            Some(b"^^") => self.caret.next(bytes, b"^^", start + 2),
+            Some(b",,") => self.comma.next(bytes, b",,", start + 2),
+            Some(b"{{") => self.brace_close.next(bytes, b"}}", start + 2),
+            _ => return None,
+        }?;
+        let close_end = close + 2;
+        let terminal = self.terminal.next(bytes, start, url_terminal_at);
+        let break_at = self.format_break.next(bytes, start, url_format_break_at);
+        if let Some(terminal) = terminal
+            && break_at.is_none_or(|break_at| terminal < break_at)
+        {
+            return None;
+        }
+        let probe = break_at.unwrap_or(bytes.len());
+        (close_end <= probe).then_some(close_end)
+    }
+
+    fn bibcite_closed(&mut self, bytes: &[u8], probe_start: usize) -> bool {
+        let Some(close) = self.bibcite_close.next(bytes, b"))", probe_start) else {
+            return false;
+        };
+        if self
+            .newline
+            .next(bytes, probe_start, url_newline_at)
+            .is_some_and(|newline| newline < close)
+        {
+            return false;
+        }
+        self.non_space_tab
+            .next(bytes, probe_start, url_non_space_tab_at)
+            .is_some_and(|non_space| non_space < close)
+    }
+}
+
 pub(crate) fn wikidot_dash_split_bold_pair_end(
     bytes: &[u8],
     start: usize,
 ) -> Option<usize> {
-    if bytes.get(start..start + 2) != Some(&b"**"[..]) {
-        return None;
-    }
-    let mut cursor = start + 2;
-    let mut close = None;
-    while cursor < bytes.len() {
-        if has(bytes, cursor, b"**") {
-            close = Some(cursor);
-            break;
-        }
-        let byte = bytes[cursor];
-        if byte.is_ascii_whitespace()
-            || matches!(byte, b'"' | b'\'' | b'|' | b'[' | b']' | 0x1b)
-            || has(bytes, cursor, b">@")
-            || has(bytes, cursor, b"@@")
-            || is_discarded_control(byte)
-            || char_at(bytes, cursor).is_some_and(char::is_whitespace)
-        {
-            return None;
-        }
-        cursor += 1;
-    }
-    let close = close?;
-    if close == start + 2 {
-        return None;
-    }
-    let inner = &bytes[start + 2..close];
-    if inner.windows(2).any(|window| window == b"--")
-        || inner.windows(3).any(|window| window == b"...")
-    {
-        return None;
-    }
-    let mut probe = close + 2;
-    while probe < bytes.len() && !matches!(bytes[probe], b'\n' | b'\r') {
-        if has(bytes, probe, b"**") {
-            let after = &bytes[close + 2..probe];
-            return (after.windows(2).any(|window| window == b"--")
-                || after.windows(3).any(|window| window == b"..."))
-            .then_some(close);
-        }
-        probe += 1;
-    }
-    None
+    UrlLookahead::default().dash_split_bold_pair_end(bytes, start)
 }
 
 pub(crate) fn wikidot_trailing_format_pair(bytes: &[u8], start: usize) -> bool {
@@ -1215,6 +1412,7 @@ fn wikidot_trailing_del(bytes: &[u8], start: usize) -> bool {
     }
     let mut probe = start + 1;
     while let Some(byte) = bytes.get(probe).copied() {
+        crate::work::record_work(1);
         if is_wikidot_url_terminal_byte(byte) {
             return false;
         }
@@ -1245,38 +1443,7 @@ pub(crate) fn wikidot_trailing_format_pair_end(
     bytes: &[u8],
     start: usize,
 ) -> Option<usize> {
-    let close: &[u8] = match bytes.get(start..start + 2) {
-        Some(b"**") => b"**",
-        Some(b"^^") => b"^^",
-        Some(b",,") => b",,",
-        Some(b"{{") => b"}}",
-        _ => return None,
-    };
-    let relative_close = bytes[start + 2..]
-        .windows(2)
-        .position(|window| window == close)?;
-    let close_end = start + 2 + relative_close + 2;
-    let mut probe = start;
-    while let Some(byte) = bytes.get(probe).copied() {
-        if is_wikidot_url_terminal_byte(byte) {
-            return None;
-        }
-        if matches!(byte, b'\n' | b'\r' | b' ' | b'\t' | b'"' | b'\'' | b'|') {
-            break;
-        }
-        if has(bytes, probe, b"[[")
-            || has(bytes, probe, b"]]")
-            || has(bytes, probe, b"@@")
-            || has(bytes, probe, b">@")
-        {
-            break;
-        }
-        if !byte.is_ascii() && char_at(bytes, probe).is_some_and(char::is_whitespace) {
-            break;
-        }
-        probe += 1;
-    }
-    (close_end <= probe).then_some(close_end)
+    UrlLookahead::default().trailing_format_pair_end(bytes, start)
 }
 
 pub(crate) fn wikidot_scan_url_body_past_bold_dash_tail(
@@ -1296,6 +1463,7 @@ fn scan_url_body_impl(
     let mut end = start;
     let mut extended_bold_dash_tail = false;
     let mut raw_alt_checked = false;
+    let mut lookahead = UrlLookahead::default();
     while end < bytes.len() {
         let character = char_at(bytes, end)?;
         if has(bytes, end, b"((bibcite")
@@ -1303,23 +1471,8 @@ fn scan_url_body_impl(
                 .get(end + "((bibcite".len())
                 .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
         {
-            let mut probe = end + "((bibcite".len() + 1;
-            let mut has_non_ws = false;
-            let mut closed = false;
-            while probe < bytes.len() {
-                if matches!(bytes[probe], b'\n' | b'\r') {
-                    break;
-                }
-                if has(bytes, probe, b"))") {
-                    closed = has_non_ws;
-                    break;
-                }
-                if !matches!(bytes[probe], b' ' | b'\t') {
-                    has_non_ws = true;
-                }
-                probe += 1;
-            }
-            if closed {
+            let probe_start = end + "((bibcite".len() + 1;
+            if lookahead.bibcite_closed(bytes, probe_start) {
                 break;
             }
         }
@@ -1342,12 +1495,14 @@ fn scan_url_body_impl(
             }
         }
         if has(bytes, end, b"**")
-            && let Some(relative_close) = bytes[end + 2..]
-                .windows(2)
-                .position(|window| window == b"**")
+            && let Some(close) = lookahead.bold.next(bytes, b"**", end + 2)
         {
-            let inner = &bytes[end + 2..end + 2 + relative_close];
-            let dash_tail = inner.windows(2).position(|window| window == b"--");
+            let inner = &bytes[end + 2..close];
+            let dash_tail = lookahead
+                .dash
+                .next(bytes, b"--", end + 2)
+                .filter(|dash| dash + 2 <= close)
+                .map(|dash| dash - (end + 2));
             if let Some(offset) = dash_tail.filter(|offset| {
                 extend_bold_dash_tail
                     && *offset > 0
@@ -1360,12 +1515,17 @@ fn scan_url_body_impl(
                 extended_bold_dash_tail = true;
                 break;
             }
-            if dash_tail.is_some() || inner.windows(3).any(|window| window == b"...") {
+            if dash_tail.is_some()
+                || lookahead
+                    .dots
+                    .next(bytes, b"...", end + 2)
+                    .is_some_and(|dots| dots + 3 <= close)
+            {
                 break;
             }
         }
-        if wikidot_dash_split_bold_pair_end(bytes, end).is_some()
-            || wikidot_trailing_format_pair(bytes, end)
+        if lookahead.dash_split_bold_pair_end(bytes, end).is_some()
+            || lookahead.trailing_format_pair_end(bytes, end).is_some()
             || wikidot_trailing_del(bytes, end)
         {
             break;

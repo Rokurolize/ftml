@@ -44,7 +44,6 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write};
 use std::num::NonZeroUsize;
-use std::ops::Range;
 
 const MIN_BODY_CAPACITY: usize = 4096;
 const MAX_BODY_CAPACITY: usize = 1024 * 1024;
@@ -99,7 +98,7 @@ where
     bibliographies: &'e BibliographyList<'t>,
 
     pages_exists: HashMap<PageRef, bool>,
-    table_of_contents_html_range: Option<Range<usize>>,
+    table_of_contents_html: Option<String>,
 
     code_snippet_index: NonZeroUsize,
     code_block_names: HashSet<String>,
@@ -248,7 +247,7 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
             footnotes,
             bibliographies,
             pages_exists: HashMap::new(),
-            table_of_contents_html_range: None,
+            table_of_contents_html: None,
             code_snippet_index: NonZeroUsize::new(1).unwrap(),
             code_block_names: HashSet::new(),
             code_block_owners,
@@ -682,14 +681,18 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
     where
         F: FnOnce(&mut Self),
     {
-        if let Some(range) = self.table_of_contents_html_range.clone() {
-            let table_of_contents_html = self.body[range].to_owned();
+        // The rendered TOC is cached as its own string, not as a range
+        // into the body: replaying appends the cache directly, with no
+        // intermediate copy, and later body edits cannot shift the
+        // cached content the way they could shift a stored range.
+        if let Some(table_of_contents_html) = self.table_of_contents_html.take() {
             self.push_raw_str(&table_of_contents_html);
+            self.table_of_contents_html = Some(table_of_contents_html);
         } else {
             let start = self.body.len();
             render(self);
             let end = self.body.len();
-            self.table_of_contents_html_range = Some(start..end);
+            self.table_of_contents_html = Some(self.body[start..end].to_owned());
         }
     }
 
@@ -959,6 +962,19 @@ mod tests {
             output.body,
             "before<ul><li>A</li></ul>middle<ul><li>A</li></ul>after"
         );
+    }
+
+    #[test]
+    fn html_context_replays_cached_empty_table_of_contents() {
+        let info = PageInfo::dummy();
+        let mut ctx = context(&info);
+
+        ctx.push_cached_table_of_contents(|_| {});
+        ctx.push_raw_str("body");
+        ctx.push_cached_table_of_contents(|ctx| ctx.push_raw_str("different"));
+
+        let output = HtmlOutput::from(ctx);
+        assert_eq!(output.body, "body");
     }
 }
 

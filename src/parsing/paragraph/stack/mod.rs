@@ -361,6 +361,8 @@ pub struct ParagraphStack<'t> {
     wikidot_after_empty_raw_prefix: bool,
 
     paragraph_break_since_element: bool,
+    quoted_explicit_list_gap: Option<usize>,
+    quoted_explicit_list_breaks_end: Option<usize>,
 
     pending_aligned_image_separator: Option<usize>,
     suppression_seams: SuppressionSeamState<'t>,
@@ -850,6 +852,7 @@ impl<'t> ParagraphStack<'t> {
 
     fn wikidot_poppable_post_list_break(&self) -> bool {
         self.wikidot_post_explicit_list_break()
+            && self.quoted_explicit_list_breaks_end != Some(self.finished.len())
             || (self.wikidot_post_empty_list_break
                 && matches!(self.finished.last(), Some(Element::LineBreak)))
     }
@@ -1874,6 +1877,77 @@ impl<'t> ParagraphStack<'t> {
         self.wikidot_leading_empty_line_at = None;
     }
 
+    pub(crate) fn begin_quoted_explicit_list_gap(&mut self) -> bool {
+        let begins = self.wikidot
+            && self.quoted_explicit_list_gap.is_none()
+            && self.current.is_empty()
+            && !self.paragraph_break_since_element
+            && self.wikidot_finished_ends_with_explicit_list();
+        if begins {
+            self.quoted_explicit_list_gap = Some(0);
+        }
+        begins
+    }
+
+    pub(crate) fn extend_quoted_explicit_list_gap(&mut self, single_space: bool) -> bool {
+        let Some(rows) = self.quoted_explicit_list_gap.as_mut() else {
+            return false;
+        };
+        if single_space && *rows > 0 {
+            let breaks = *rows - 1;
+            self.quoted_explicit_list_gap = None;
+            self.push_quoted_explicit_list_breaks(breaks);
+            self.wikidot_clear_post_explicit_list_state();
+            self.current_run.unwrapped = false;
+            return false;
+        }
+        *rows += 1;
+        true
+    }
+
+    fn end_quoted_explicit_list_gap(&mut self, follower: &Element<'_>) {
+        let Some(rows) = self.quoted_explicit_list_gap.take() else {
+            return;
+        };
+        let (keeps_attached_break, absorbs_break) = match follower {
+            Element::Container(container) => match container.ctype() {
+                ContainerType::Div => {
+                    let scored = container
+                        .attributes()
+                        .get()
+                        .contains_key(crate::tree::WIKIDOT_SCORED_DIV_MARKER);
+                    (!scored, true)
+                }
+                ContainerType::Note | ContainerType::Header(_) => (true, true),
+                _ => (false, false),
+            },
+            Element::Collapsible { .. } | Element::HorizontalRule => (true, true),
+            Element::List {
+                wikidot_explicit_block: false,
+                ..
+            }
+            | Element::TableOfContents { .. }
+            | Element::Partial(PartialElement::WikidotBlockClose(_)) => (false, true),
+            Element::Table(table) => (false, table.table_type != TableType::Simple),
+            Element::Image(image) => (false, image.alignment.is_some()),
+            _ => (false, false),
+        };
+        let breaks = match rows {
+            0 => usize::from(keeps_attached_break),
+            _ => rows - usize::from(absorbs_break),
+        };
+        self.push_quoted_explicit_list_breaks(breaks);
+    }
+
+    fn push_quoted_explicit_list_breaks(&mut self, breaks: usize) {
+        if breaks > 0 {
+            self.finished
+                .extend(std::iter::repeat_n(Element::LineBreak, breaks));
+            self.quoted_explicit_list_breaks_end = Some(self.finished.len());
+            self.current_run.unwrapped = true;
+        }
+    }
+
     pub(crate) fn push_wikidot_empty_line(&mut self) {
         let first_line = Some(self.finished.len());
         if self.current_run.unwrapped || self.wikidot_leading_empty_line_at == first_line
@@ -2221,6 +2295,7 @@ impl<'t> ParagraphStack<'t> {
 
     #[inline]
     pub fn push_element(&mut self, mut element: Element<'t>, paragraph_safe: bool) {
+        self.end_quoted_explicit_list_gap(&element);
         let underscore_break_before_pre_break_line =
             mem::take(&mut self.current_run.underscore_break_before_pre_break_line);
         if paragraph_safe
@@ -4259,6 +4334,9 @@ impl<'t> ParagraphStack<'t> {
             self.wikidot_dissolve_empty_list_pre_candidate();
         }
         self.end_paragraph();
+        if let Some(rows) = self.quoted_explicit_list_gap.take() {
+            self.push_quoted_explicit_list_breaks(rows.saturating_sub(1));
+        }
         self.remove_pending_aligned_image_separator();
         self.close_wikidot_div_literal_run(false);
 

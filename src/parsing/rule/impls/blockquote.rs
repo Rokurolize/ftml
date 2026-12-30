@@ -73,6 +73,10 @@ impl QuoteRowKind {
         self == Self::EmptySpaced
     }
 
+    fn is_empty(self) -> bool {
+        self.is_empty_spaced() || self.is_empty_space_padded()
+    }
+
     fn is_empty_space_padded(self) -> bool {
         self == Self::EmptySpacePadded
     }
@@ -3671,6 +3675,7 @@ fn build_blockquote_element(
     let mut has_retained_empty_quote = false;
     let mut prev_row_prose_break = false;
     let mut prev_row_div_break = false;
+    let mut prev_row_scored_explicit_list = false;
     let skip_empty_spaced_before_scored_anchor: Vec<bool> = if wikidot {
         let mut flags = vec![false; list.len()];
         let mut next_is_scored_anchor = false;
@@ -3830,6 +3835,11 @@ fn build_blockquote_element(
                 let wrap_fused_leading =
                     wikidot && quote_row_fused_explicit_list(&row.elements);
                 let crossed_div_tail = wikidot && row_has_crossed_div_tail(&row.elements);
+                if !prev_row_scored_explicit_list {
+                    stack.begin_quoted_explicit_list_gap();
+                }
+                prev_row_scored_explicit_list = row_scored_explicit_list
+                    || prev_row_scored_explicit_list && row.kind.is_empty();
                 push_native_quote_row(&mut stack, row, wikidot, wrap_fused_leading);
                 if crossed_div_tail {
                     stack.push_element(Element::LineBreak, true);
@@ -5654,6 +5664,11 @@ fn push_native_quote_row<'t>(
     wikidot: bool,
     wrap_fused_leading: bool,
 ) {
+    if row.kind.is_empty()
+        && stack.extend_quoted_explicit_list_gap(row.kind.is_empty_spaced())
+    {
+        return;
+    }
     if row.kind.is_empty_spaced() {
         stack.pop_line_break();
         stack.end_paragraph();

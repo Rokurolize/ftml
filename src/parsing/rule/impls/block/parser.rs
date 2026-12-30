@@ -7655,6 +7655,12 @@ where
                     | BlockKind::AlignJustify => {
                         self.settings().layout.legacy() && previous_cursor.is_some()
                     }
+                    BlockKind::ListUnordered | BlockKind::ListOrdered => {
+                        self.settings().layout.legacy()
+                            && previous_cursor
+                                .is_some_and(|cursor| !cursor.literal_residual_quotes)
+                            && !crate::parsing::rule::impls::table::wikidot_current_explicit_list_is_scored(self)
+                    }
                     _ => false,
                 };
                 if parent_owns_break && self.current().token == Token::LineBreak {

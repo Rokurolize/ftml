@@ -515,6 +515,17 @@ where
             }
             return Err(parser.make_err(ParseErrorKind::EndOfInput));
         }
+        if quote_line_status == QuoteBodyLineStatus::Prepared
+            && parser.current().token == Token::LineBreak
+            && match parser.quote_body_empty_line_spaces() {
+                Some(spaces) => stack.extend_quoted_explicit_list_gap(spaces == 1),
+                None => stack.begin_quoted_explicit_list_gap(),
+            }
+        {
+            parser.step()?;
+            line_prefix_whitespace_only = true;
+            continue;
+        }
         if parser.settings().layout.legacy()
             && quote_line_status == QuoteBodyLineStatus::Prepared
             && parser.quote_body_line_is_empty_spaced()

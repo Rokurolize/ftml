@@ -161,7 +161,14 @@ pub(crate) enum QuoteBodyLineState {
 pub(crate) struct QuoteBodyCursor {
     required_depth: usize,
     line_state: QuoteBodyLineState,
-    literal_residual_quotes: bool,
+    pub(crate) literal_residual_quotes: bool,
+}
+
+fn quoted_line_break_only(gap: &str) -> bool {
+    let mut rows = gap.rsplit('\n');
+    rows.next().is_some_and(|row| {
+        row.starts_with('>') && row.trim_start_matches(['>', ' ']).is_empty()
+    }) && rows.all(|row| !row.is_empty() && row.trim_start_matches('>').is_empty())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -2181,9 +2188,18 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn wikidot_line_follows_explicit_list(&self, position: usize) -> bool {
         let cache = self.shared.store.cursor.borrow();
         let text = self.full_text().inner();
-        cache.wikidot_explicit_list_ends.iter().any(|end| {
-            *end < position && matches!(text.get(*end..position), Some("\n" | "\r\n"))
-        })
+        cache
+            .wikidot_explicit_list_ends
+            .range(..position)
+            .next_back()
+            .is_some_and(|end| {
+                let gap = &text[*end..position];
+                let list_end = text[..*end].trim_end_matches('\n');
+                let line_start = list_end.rfind('\n').map_or(0, |index| index + 1);
+                matches!(gap, "\n" | "\r\n")
+                    || list_end[line_start..].starts_with('>')
+                        && quoted_line_break_only(gap.trim_start_matches('\n'))
+            })
     }
 
     pub(crate) fn wikidot_explicit_list_ends_between(

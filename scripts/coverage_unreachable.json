@@ -2055,40 +2055,40 @@
       "Immediately preceded by matches!(items.last(), Some(ListItem::SubList { .. })) without mutation."
     ],
     [
-      1314,
+      1342,
       "finalize_explicit_list_trailing_literals",
-      "d821d738c5099b5f",
-      "Preceded by matches!(blank_segments.first(), Some(WikidotBlankSegment::Run { .. }))."
+      "bd1171ccc44d8e95",
+      "Preceded by matches!(blank_plan.first(), Some(WikidotBlankSegmentPlan::Run { .. })) and the plan builds the same first segment."
     ],
     [
-      1317,
+      1345,
       "finalize_explicit_list_trailing_literals",
-      "05e96eb8f7f9ddfc",
+      "651c0b5dbe39f873",
       "Preceded by item_elements.last() matching Container(Paragraph)."
     ],
     [
-      1354,
+      1386,
       "finalize_explicit_list_trailing_literals",
-      "c05c809ec0812d27",
-      "Preceded by blank_segments.len() >= 2 with blank_segments[0] matching Run."
+      "7055f83a3884cc8d",
+      "Preceded by blank_plan.len() >= 2 with blank_plan[0] matching Run, and the plan builds the same first segment."
     ],
     [
-      1357,
+      1389,
       "finalize_explicit_list_trailing_literals",
-      "41d3a5c3bb839076",
+      "806d74b2522610b5",
       "Preceded by item_elements.last() matching Container(Paragraph)."
     ],
     [
-      1453,
+      1443,
       "finalize_explicit_list_trailing_literals",
-      "4510d281404e6075",
-      "Preceded by blank_segments.len() >= 2 with blank_segments[0] matching Run."
+      "f1c375544000a846",
+      "Preceded by blank_plan.len() == 1 with blank_plan[0] matching Run; wikidot_build_blank_segments yields exactly that planned run."
     ],
     [
-      1511,
+      1495,
       "finalize_explicit_list_trailing_literals",
-      "22c890dc8b50e6a1",
-      "blank_segments.len() >= 2 and blank_segments[0] matched WikidotBlankSegment::Run."
+      "f7da5081d488eb67",
+      "Preceded by blank_plan.len() >= 2 with blank_plan[0] matching Run, and the plan builds the same first segment."
     ],
     [
       1525,
@@ -2103,6 +2103,12 @@
       "wikidot_split_blank_runs only emits Other when !element.paragraph_safe(), excluded above."
     ],
     [
+      1565,
+      "finalize_explicit_list_trailing_literals",
+      "b2da7d0a84e5826d",
+      "blank_plan.len() >= 2 and blank_plan[0] matched WikidotBlankSegmentPlan::Run; the plan builds the same first segment."
+    ],
+    [
       2918,
       "try_rejoin_following_native_list",
       "866453d744c7efcb",
@@ -2115,16 +2121,16 @@
       "rejoin_marker only returns Some when *element matches Element::List."
     ],
     [
-      4265,
-      "wikidot_assemble_blank_runs",
-      "9140707c79b3ca79",
-      "wikidot_split_blank_runs only emits Other when !element.paragraph_safe(), so all_paragraph_safe rules it out."
-    ],
-    [
       4284,
       "wikidot_assemble_blank_runs",
       "6be6f7fd916eb979",
       "WikidotBlankSegment::Other is never emitted when all_paragraph_safe is true."
+    ],
+    [
+      4384,
+      "wikidot_assemble_blank_runs",
+      "d27a9fa7d1f06821",
+      "wikidot_split_blank_runs only emits Other when !element.paragraph_safe(), so all_paragraph_safe rules it out."
     ],
     [
       4759,

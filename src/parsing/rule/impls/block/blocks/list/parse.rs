@@ -30,10 +30,13 @@ pub(super) fn restore_wikidot_li_underscore_break_before_heading(
     {
         return;
     }
-    let lines: Vec<&str> = source.split('\n').collect();
-    let has_underscore_before_heading = lines.windows(2).any(|pair| {
-        let prev = pair[0].trim_end_matches('\r');
-        let next = pair[1].trim_start_matches([' ', '\t']);
+    let mut previous_line: Option<&str> = None;
+    let has_underscore_before_heading = source.split('\n').any(|line| {
+        let Some(prev) = previous_line.replace(line) else {
+            return false;
+        };
+        let prev = prev.trim_end_matches('\r');
+        let next = line.trim_start_matches([' ', '\t']);
         (prev.ends_with(" _") || prev.ends_with("\t_") || prev == "_")
             && next.starts_with('+')
     });
@@ -55,20 +58,22 @@ pub(super) fn restore_wikidot_li_underscore_break_before_heading(
 }
 
 pub(super) fn wikidot_li_source_has_blank_after_deflist(source: &str) -> bool {
-    let lines: Vec<&str> = source.split('\n').collect();
-    let mut last_dl = None;
-    for (idx, line) in lines.iter().enumerate() {
+    // One pass: only the line immediately after the last definition-list
+    // line decides, so no line vector is materialized.
+    let mut awaiting_after_line = false;
+    let mut blank_after_last_deflist = false;
+    for line in source.split('\n') {
+        if awaiting_after_line {
+            blank_after_last_deflist = line.trim_matches([' ', '\t', '\r']).is_empty();
+            awaiting_after_line = false;
+        }
         let trimmed = line.trim_matches([' ', '\t', '\r']);
         if trimmed.starts_with(':') && trimmed[1..].contains(':') {
-            last_dl = Some(idx);
+            blank_after_last_deflist = false;
+            awaiting_after_line = true;
         }
     }
-    let Some(dl_idx) = last_dl else {
-        return false;
-    };
-    lines
-        .get(dl_idx + 1)
-        .is_some_and(|next| next.trim_matches([' ', '\t', '\r']).is_empty())
+    blank_after_last_deflist
 }
 
 pub(super) fn wikidot_explicit_list_ends_with_same_line_heading(
@@ -472,6 +477,10 @@ fn collect_explicit_list_body<'r: 't, 't>(
                 break;
             }
         }
+        // An empty borrowed segment records the same split twice; the
+        // assembly cursor relies on strictly increasing splits, and
+        // membership semantics are unchanged by deduplication.
+        borrowed_closer_splits.dedup();
     }
     // BRIEF-UE57b: pre-li soft-end left the body empty. Live dissolves
     // the list entirely — emit nothing instead of the
@@ -642,6 +651,20 @@ fn build_empty_explicit_list_result<'r, 't>(
     ok!(false; Element::LineBreak, errors)
 }
 
+/// Drops the leading elements matching `predicate` with one bulk
+/// removal. The list assembly paths used to remove them one at a time
+/// with `Vec::remove(0)`, shifting the whole remainder per element and
+/// turning a long leading run into quadratic copying.
+fn drain_leading_matches<T>(elements: &mut Vec<T>, predicate: impl Fn(&T) -> bool) {
+    let count = elements
+        .iter()
+        .take_while(|element| predicate(element))
+        .count();
+    if count > 0 {
+        elements.drain(..count).for_each(drop);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn assemble_explicit_list_items<'r, 't>(
     parser: &mut ParserWrap<'_, 'r, 't>,
@@ -706,9 +729,15 @@ fn assemble_explicit_list_items<'r, 't>(
     let mut nested_explicit_list_idx = 0usize;
     let mut borrowed_split_no_append = false;
     let mut never_close_loose_prefix: Vec<Element<'t>> = Vec::new();
+    // `borrowed_closer_splits` is built in increasing order (each entry
+    // is the running element count when a borrowed segment was appended,
+    // deduplicated at construction), so one cursor replaces the
+    // per-element membership scan.
+    let mut split_cursor = 0usize;
 
     for (element_idx, element) in elements.into_iter().enumerate() {
-        if borrowed_closer_splits.contains(&element_idx) {
+        if borrowed_closer_splits.get(split_cursor) == Some(&element_idx) {
+            split_cursor += 1;
             push_literal_list_item(
                 &mut items,
                 &mut literal_elements,
@@ -837,11 +866,9 @@ fn assemble_explicit_list_items<'r, 't>(
                             &mut literal_elements,
                         );
                     } else {
-                        while literal_elements.first().is_some_and(|el| {
+                        drain_leading_matches(&mut literal_elements, |el| {
                             matches!(el, Element::LineBreak | Element::LineBreaks(_))
-                        }) {
-                            literal_elements.remove(0);
-                        }
+                        });
                         while literal_elements.last().is_some_and(|el| {
                             matches!(el, Element::LineBreak | Element::LineBreaks(_))
                         }) {
@@ -890,15 +917,13 @@ fn assemble_explicit_list_items<'r, 't>(
                         }) = items.last_mut()
                     {
                         let mut tail = std::mem::take(&mut literal_elements);
-                        while tail.first().is_some_and(|el| {
+                        drain_leading_matches(&mut tail, |el| {
                             el.is_whitespace()
                                 || matches!(
                                     el,
                                     Element::LineBreak | Element::LineBreaks(_)
                                 )
-                        }) {
-                            tail.remove(0);
-                        }
+                        });
                         while tail.last().is_some_and(|el| {
                             el.is_whitespace()
                                 || matches!(
@@ -1168,9 +1193,9 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
                 let bare_edge = if assembled.wrap_gates.frame_wraps {
                     let has_three_plus_runs = flag_score
                         && literal_elements.iter().all(Element::paragraph_safe)
-                        && wikidot_split_blank_runs(
+                        && wikidot_plan_blank_runs(
                             parser.full_text().inner(),
-                            literal_elements.clone(),
+                            literal_elements,
                         )
                         .len()
                             >= 3;
@@ -1295,14 +1320,18 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
         )
     {
         if scored_trailing_space_blank || scored_span_tail_merge {
-            let blank_segments = wikidot_split_blank_runs(
+            let blank_plan = wikidot_plan_blank_runs(
                 parser.full_text().inner(),
-                literal_elements.clone(),
+                literal_elements,
             );
             if matches!(
-                blank_segments.first(),
-                Some(WikidotBlankSegment::Run { .. })
+                blank_plan.first(),
+                Some(WikidotBlankSegmentPlan::Run { .. })
             ) {
+                let blank_segments = wikidot_build_blank_segments(
+                    std::mem::take(literal_elements),
+                    &blank_plan,
+                );
                 let mut seg_iter = blank_segments.into_iter();
                 let Some(WikidotBlankSegment::Run {
                     elements: first_run,
@@ -1327,22 +1356,26 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
                 *literal_elements = rebuilt;
             }
         } else {
-            let blank_segments = wikidot_split_blank_runs(
+            let blank_plan = wikidot_plan_blank_runs(
                 parser.full_text().inner(),
-                literal_elements.clone(),
+                literal_elements,
             );
-            if blank_segments.len() >= 2
+            if blank_plan.len() >= 2
                 && matches!(
-                    (&blank_segments[0], &blank_segments[1]),
+                    (&blank_plan[0], &blank_plan[1]),
                     (
-                        WikidotBlankSegment::Run { .. },
-                        WikidotBlankSegment::Run {
+                        WikidotBlankSegmentPlan::Run { .. },
+                        WikidotBlankSegmentPlan::Run {
                             blank_before: true,
                             ..
                         }
                     )
                 )
             {
+                let blank_segments = wikidot_build_blank_segments(
+                    std::mem::take(literal_elements),
+                    &blank_plan,
+                );
                 let mut seg_iter = blank_segments.into_iter();
                 let Some(WikidotBlankSegment::Run {
                     elements: first_run,
@@ -1393,16 +1426,22 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
                 loose_tail_merged = true;
             } else if !flag_score
                 && parser.in_wikidot_span_body()
-                && blank_segments.len() == 1
-                && matches!(blank_segments[0], WikidotBlankSegment::Run { .. })
-                && let Some(WikidotBlankSegment::Run {
+                && blank_plan.len() == 1
+                && matches!(blank_plan[0], WikidotBlankSegmentPlan::Run { .. })
+                && let Some(Element::Container(container)) = item_elements.last_mut()
+            {
+                let blank_segments = wikidot_build_blank_segments(
+                    std::mem::take(literal_elements),
+                    &blank_plan,
+                );
+                let Some(WikidotBlankSegment::Run {
                     elements: first_run,
                     ..
                 }) = blank_segments.into_iter().next()
-                && let Some(Element::Container(container)) = item_elements.last_mut()
-            {
+                else {
+                    unreachable!("planned single blank run");
+                };
                 container.elements_mut().extend(first_run);
-                literal_elements.clear();
                 loose_tail_merged = true;
             }
         }
@@ -1424,23 +1463,27 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
             ))
             || matches!(item_elements.last(), Some(Element::Math { .. })))
     {
-        let blank_segments = wikidot_split_blank_runs(
+        let blank_plan = wikidot_plan_blank_runs(
             parser.full_text().inner(),
-            literal_elements.clone(),
+            literal_elements,
         );
-        if blank_segments.len() >= 2
+        if blank_plan.len() >= 2
             && matches!(
-                (&blank_segments[0], &blank_segments[1]),
+                (&blank_plan[0], &blank_plan[1]),
                 (
-                    WikidotBlankSegment::Run { .. },
-                    WikidotBlankSegment::Other(_)
-                        | WikidotBlankSegment::Run {
+                    WikidotBlankSegmentPlan::Run { .. },
+                    WikidotBlankSegmentPlan::Other { .. }
+                        | WikidotBlankSegmentPlan::Run {
                             blank_before: true,
                             ..
                         }
                 )
             )
         {
+            let blank_segments = wikidot_build_blank_segments(
+                std::mem::take(literal_elements),
+                &blank_plan,
+            );
             let mut seg_iter = blank_segments.into_iter();
             let mut rebuilt = Vec::new();
             let Some(WikidotBlankSegment::Run {
@@ -1491,22 +1534,26 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
         })
     {
         if !flag_score && content_follows {
-            let blank_segments = wikidot_split_blank_runs(
+            let blank_plan = wikidot_plan_blank_runs(
                 parser.full_text().inner(),
-                literal_elements.clone(),
+                literal_elements,
             );
-            if blank_segments.len() >= 2
+            if blank_plan.len() >= 2
                 && matches!(
-                    (&blank_segments[0], &blank_segments[1]),
+                    (&blank_plan[0], &blank_plan[1]),
                     (
-                        WikidotBlankSegment::Run { .. },
-                        WikidotBlankSegment::Run {
+                        WikidotBlankSegmentPlan::Run { .. },
+                        WikidotBlankSegmentPlan::Run {
                             blank_before: true,
                             ..
                         }
                     )
                 )
             {
+                let blank_segments = wikidot_build_blank_segments(
+                    std::mem::take(literal_elements),
+                    &blank_plan,
+                );
                 let mut seg_iter = blank_segments.into_iter();
                 let mut rebuilt = Vec::new();
                 let Some(WikidotBlankSegment::Run {
@@ -1564,12 +1611,9 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
         })
     {
         let mut tail = literal_elements.split_off(table_idx + 1);
-        while tail
-            .first()
-            .is_some_and(|el| matches!(el, Element::LineBreak | Element::LineBreaks(_)))
-        {
-            tail.remove(0);
-        }
+        drain_leading_matches(&mut tail, |el| {
+            matches!(el, Element::LineBreak | Element::LineBreaks(_))
+        });
         push_wikidot_mid_list_paragraph(literal_elements, &mut tail);
         preserved_math_tail_paragraph = true;
     } else if wikidot
@@ -1593,12 +1637,9 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
         })
     {
         let mut tail = literal_elements.split_off(dl_idx + 1);
-        while tail
-            .first()
-            .is_some_and(|el| matches!(el, Element::LineBreak | Element::LineBreaks(_)))
-        {
-            tail.remove(0);
-        }
+        drain_leading_matches(&mut tail, |el| {
+            matches!(el, Element::LineBreak | Element::LineBreaks(_))
+        });
         trim_trailing_horizontal_ws(&mut tail);
         push_wikidot_mid_list_paragraph(literal_elements, &mut tail);
         preserved_math_tail_paragraph = true;
@@ -1628,12 +1669,10 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
                 )
             {
                 let mut tail = std::mem::take(literal_elements);
-                while tail.first().is_some_and(|el| {
+                drain_leading_matches(&mut tail, |el| {
                     el.is_whitespace()
                         || matches!(el, Element::LineBreak | Element::LineBreaks(_))
-                }) {
-                    tail.remove(0);
-                }
+                });
                 trim_trailing_horizontal_ws(&mut tail);
                 push_wikidot_mid_list_paragraph(literal_elements, &mut tail);
             } else if items.is_empty()
@@ -1652,11 +1691,9 @@ fn finalize_explicit_list_trailing_literals<'r, 't>(
                 })
             {
                 let mut tail = literal_elements.split_off(block_idx + 1);
-                while tail.first().is_some_and(|el| {
+                drain_leading_matches(&mut tail, |el| {
                     matches!(el, Element::LineBreak | Element::LineBreaks(_))
-                }) {
-                    tail.remove(0);
-                }
+                });
                 trim_trailing_horizontal_ws(&mut tail);
                 push_wikidot_mid_list_paragraph(literal_elements, &mut tail);
             }
@@ -4094,6 +4131,154 @@ pub(super) enum WikidotBlankSegment<'t> {
     Other(Box<Element<'t>>),
 }
 
+/// MIDBLANK: the borrowed shape of one blank-delimited piece of pending
+/// mid literals, expressed as index ranges into the element slice the
+/// plan was computed from. Planning borrows the elements, so speculative
+/// callers can inspect the segmentation (segment count, leading segment
+/// kinds, blank flags) without cloning the vector; the owning split
+/// builds real segments from the plan only when the shape matches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WikidotBlankSegmentPlan {
+    Run {
+        start: usize,
+        end: usize,
+        blank_before: bool,
+    },
+    Other {
+        index: usize,
+    },
+}
+
+/// MIDBLANK: computes the blank-run segmentation of `elements` without
+/// moving them. A break cluster between two content elements joins the
+/// surrounding run unless the next content element starts its line after
+/// a blank line, in which case the cluster belongs to no segment and the
+/// following run is marked `blank_before`. Leading and trailing
+/// separators belong to no segment either.
+pub(super) fn wikidot_plan_blank_runs(
+    source: &str,
+    elements: &[Element<'_>],
+) -> Vec<WikidotBlankSegmentPlan> {
+    fn is_separator(element: &Element<'_>) -> bool {
+        element.is_whitespace() || matches!(element, Element::LineBreaks(_))
+    }
+    let start = elements
+        .iter()
+        .position(|element| !is_separator(element))
+        .unwrap_or(elements.len());
+    let end = elements
+        .iter()
+        .rposition(|element| !is_separator(element))
+        .map_or(start, |index| index + 1);
+    let mut plan = Vec::new();
+    let mut run_start: Option<usize> = None;
+    let mut run_blank_before = false;
+    let mut cluster_start: Option<usize> = None;
+    for (offset, element) in elements[start..end].iter().enumerate() {
+        let index = start + offset;
+        if is_separator(element) {
+            if cluster_start.is_none() {
+                cluster_start = Some(index);
+            }
+            continue;
+        }
+        if !element.paragraph_safe() {
+            if let Some(run) = run_start.take() {
+                plan.push(WikidotBlankSegmentPlan::Run {
+                    start: run,
+                    end: cluster_start.unwrap_or(index),
+                    blank_before: run_blank_before,
+                });
+            }
+            run_blank_before = false;
+            cluster_start = None;
+            plan.push(WikidotBlankSegmentPlan::Other { index });
+            continue;
+        }
+        if let Some(cluster) = cluster_start.take() {
+            let blank = element_source_offset(source, element)
+                .is_some_and(|offset| wikidot_blank_line_before(source, offset));
+            if blank {
+                if let Some(run) = run_start.take() {
+                    plan.push(WikidotBlankSegmentPlan::Run {
+                        start: run,
+                        end: cluster,
+                        blank_before: run_blank_before,
+                    });
+                }
+                run_blank_before = true;
+            } else if run_start.is_none() {
+                run_start = Some(cluster);
+            }
+        }
+        if run_start.is_none() {
+            run_start = Some(index);
+        }
+    }
+    if let Some(run) = run_start.take() {
+        plan.push(WikidotBlankSegmentPlan::Run {
+            start: run,
+            end: cluster_start.unwrap_or(end),
+            blank_before: run_blank_before,
+        });
+    }
+    plan
+}
+
+/// Builds the owning segments described by `plan` out of `pending`.
+/// Elements the plan does not cover (trimmed separators and dropped
+/// break clusters) are discarded.
+pub(super) fn wikidot_build_blank_segments<'t>(
+    pending: Vec<Element<'t>>,
+    plan: &[WikidotBlankSegmentPlan],
+) -> Vec<WikidotBlankSegment<'t>> {
+    let mut segments = Vec::with_capacity(plan.len());
+    let mut plan_iter = plan.iter();
+    let mut current = plan_iter.next();
+    let mut open_run: Option<(Vec<Element<'t>>, bool)> = None;
+    for (index, element) in pending.into_iter().enumerate() {
+        while let Some(entry) = current {
+            let entry_end = match *entry {
+                WikidotBlankSegmentPlan::Run { end, .. } => end,
+                WikidotBlankSegmentPlan::Other { index } => index + 1,
+            };
+            if index < entry_end {
+                break;
+            }
+            if let Some((elements, blank_before)) = open_run.take() {
+                segments.push(WikidotBlankSegment::Run {
+                    elements,
+                    blank_before,
+                });
+            }
+            current = plan_iter.next();
+        }
+        match current {
+            Some(WikidotBlankSegmentPlan::Run {
+                start,
+                blank_before,
+                ..
+            }) if index >= *start => {
+                open_run
+                    .get_or_insert_with(|| (Vec::new(), *blank_before))
+                    .0
+                    .push(element);
+            }
+            Some(WikidotBlankSegmentPlan::Other { index: other }) if index == *other => {
+                segments.push(WikidotBlankSegment::Other(Box::new(element)));
+            }
+            _ => {}
+        }
+    }
+    if let Some((elements, blank_before)) = open_run.take() {
+        segments.push(WikidotBlankSegment::Run {
+            elements,
+            blank_before,
+        });
+    }
+    segments
+}
+
 /// MIDBLANK: splits pending mid literals at source-anchored blank lines
 /// (saved-page probes muse-probe-midblank-*: each blank-separated run is
 /// its own paragraph). The blank-line distinction is lost during body
@@ -4107,58 +4292,8 @@ pub(super) fn wikidot_split_blank_runs<'t>(
     source: &str,
     pending: Vec<Element<'t>>,
 ) -> Vec<WikidotBlankSegment<'t>> {
-    let mut pending = pending;
-    while pending.first().is_some_and(|element| {
-        element.is_whitespace() || matches!(element, Element::LineBreaks(_))
-    }) {
-        pending.remove(0);
-    }
-    while pending.last().is_some_and(|element| {
-        element.is_whitespace() || matches!(element, Element::LineBreaks(_))
-    }) {
-        pending.pop();
-    }
-    let mut segments = Vec::new();
-    let mut run: Vec<Element<'t>> = Vec::new();
-    let mut run_blank_before = false;
-    let mut cluster: Vec<Element<'t>> = Vec::new();
-    let flush_run = |segments: &mut Vec<WikidotBlankSegment<'t>>,
-                     run: &mut Vec<Element<'t>>,
-                     run_blank_before: &mut bool| {
-        if !run.is_empty() {
-            segments.push(WikidotBlankSegment::Run {
-                elements: std::mem::take(run),
-                blank_before: *run_blank_before,
-            });
-        }
-        *run_blank_before = false;
-    };
-    for element in pending {
-        if element.is_whitespace() || matches!(element, Element::LineBreaks(_)) {
-            cluster.push(element);
-            continue;
-        }
-        if !element.paragraph_safe() {
-            flush_run(&mut segments, &mut run, &mut run_blank_before);
-            cluster.clear();
-            segments.push(WikidotBlankSegment::Other(Box::new(element)));
-            continue;
-        }
-        if !cluster.is_empty() {
-            let blank = element_source_offset(source, &element)
-                .is_some_and(|start| wikidot_blank_line_before(source, start));
-            if blank {
-                flush_run(&mut segments, &mut run, &mut run_blank_before);
-                cluster.clear();
-                run_blank_before = true;
-            } else {
-                run.append(&mut cluster);
-            }
-        }
-        run.push(element);
-    }
-    flush_run(&mut segments, &mut run, &mut run_blank_before);
-    segments
+    let plan = wikidot_plan_blank_runs(source, &pending);
+    wikidot_build_blank_segments(pending, &plan)
 }
 
 /// MIDBLANK: appends one run bare (no paragraph wrap), dropping its
@@ -4219,24 +4354,23 @@ pub(super) fn wikidot_assemble_blank_runs(
         return;
     }
     if only_safe_or_table {
-        let mut probe_segments = wikidot_split_blank_runs(source, pending.clone());
+        let probe_plan = wikidot_plan_blank_runs(source, pending);
         let saw_blank_run_after_table = {
             let mut saw_table = false;
-            probe_segments.iter().any(|seg| match seg {
-                WikidotBlankSegment::Other(el)
-                    if matches!(el.as_ref(), Element::Table(_)) =>
+            probe_plan.iter().any(|entry| match entry {
+                WikidotBlankSegmentPlan::Other { index }
+                    if matches!(pending[*index], Element::Table(_)) =>
                 {
                     saw_table = true;
                     false
                 }
-                WikidotBlankSegment::Run {
+                WikidotBlankSegmentPlan::Run {
                     blank_before: true, ..
                 } if saw_table => true,
                 _ => false,
             })
         };
         if !saw_blank_run_after_table {
-            probe_segments.clear();
             return;
         }
     }

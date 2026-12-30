@@ -219,3 +219,239 @@ fn explicit_list_unterminated_deflist_trailing_break_shapes() {
         )
     );
 }
+
+#[test]
+fn blank_run_plan_covers_joins_drops_and_other_segments() {
+    fn describe(segments: &[parse::WikidotBlankSegment<'_>]) -> Vec<String> {
+        segments
+            .iter()
+            .map(|segment| match segment {
+                parse::WikidotBlankSegment::Run {
+                    elements,
+                    blank_before,
+                } => format!(
+                    "run({:?}, blank={blank_before})",
+                    elements
+                        .iter()
+                        .map(|element| match element {
+                            Element::Text(text) => text.as_ref(),
+                            Element::LineBreak => "<br>",
+                            _ => "<other>",
+                        })
+                        .collect::<Vec<_>>()
+                ),
+                parse::WikidotBlankSegment::Other(_) => "other".to_owned(),
+            })
+            .collect()
+    }
+
+    // A single break between texts joins the run; a break cluster in
+    // front of a blank-separated text is dropped and flags the next run.
+    let source = "alpha\nbeta\n\ngamma";
+    let elements = vec![
+        Element::Text(Cow::Borrowed(&source[0..5])),
+        Element::LineBreak,
+        Element::Text(Cow::Borrowed(&source[6..10])),
+        Element::LineBreak,
+        Element::Text(Cow::Borrowed(&source[12..17])),
+    ];
+    let plan = parse::wikidot_plan_blank_runs(source, &elements);
+    assert_eq!(
+        plan,
+        vec![
+            parse::WikidotBlankSegmentPlan::Run {
+                start: 0,
+                end: 3,
+                blank_before: false,
+            },
+            parse::WikidotBlankSegmentPlan::Run {
+                start: 4,
+                end: 5,
+                blank_before: true,
+            },
+        ]
+    );
+    let segments = parse::wikidot_build_blank_segments(elements, &plan);
+    assert_eq!(
+        describe(&segments),
+        [
+            "run([\"alpha\", \"<br>\", \"beta\"], blank=false)",
+            "run([\"gamma\"], blank=true)",
+        ]
+    );
+
+    // A non-paragraph-safe element is its own segment and drops the
+    // break cluster in front of it.
+    let source = "alpha\n\ngamma";
+    let elements = vec![
+        Element::Text(Cow::Borrowed(&source[0..5])),
+        Element::LineBreak,
+        Element::ContentSeparator,
+        Element::Text(Cow::Borrowed(&source[7..12])),
+    ];
+    let plan = parse::wikidot_plan_blank_runs(source, &elements);
+    assert_eq!(
+        plan,
+        vec![
+            parse::WikidotBlankSegmentPlan::Run {
+                start: 0,
+                end: 1,
+                blank_before: false,
+            },
+            parse::WikidotBlankSegmentPlan::Other { index: 2 },
+            parse::WikidotBlankSegmentPlan::Run {
+                start: 3,
+                end: 4,
+                blank_before: false,
+            },
+        ]
+    );
+    let segments = parse::wikidot_build_blank_segments(elements, &plan);
+    assert_eq!(
+        describe(&segments),
+        [
+            "run([\"alpha\"], blank=false)",
+            "other",
+            "run([\"gamma\"], blank=false)"
+        ]
+    );
+
+    // A break cluster after an Other segment joins the following run
+    // when the next content does not start after a blank line.
+    let source = "alpha\n!\nbeta";
+    let elements = vec![
+        Element::Text(Cow::Borrowed(&source[0..5])),
+        Element::LineBreak,
+        Element::ContentSeparator,
+        Element::LineBreak,
+        Element::Text(Cow::Borrowed(&source[8..12])),
+    ];
+    let plan = parse::wikidot_plan_blank_runs(source, &elements);
+    assert_eq!(
+        plan,
+        vec![
+            parse::WikidotBlankSegmentPlan::Run {
+                start: 0,
+                end: 1,
+                blank_before: false,
+            },
+            parse::WikidotBlankSegmentPlan::Other { index: 2 },
+            parse::WikidotBlankSegmentPlan::Run {
+                start: 3,
+                end: 5,
+                blank_before: false,
+            },
+        ]
+    );
+    let segments = parse::wikidot_build_blank_segments(elements, &plan);
+    assert_eq!(
+        describe(&segments),
+        [
+            "run([\"alpha\"], blank=false)",
+            "other",
+            "run([\"<br>\", \"beta\"], blank=false)"
+        ]
+    );
+
+    // Leading and trailing separators belong to no segment, and an
+    // all-separator input plans no segments at all.
+    let source = "\nalpha\n";
+    let elements = vec![
+        Element::LineBreak,
+        Element::Text(Cow::Borrowed(&source[1..6])),
+        Element::LineBreak,
+    ];
+    assert_eq!(
+        parse::wikidot_plan_blank_runs(source, &elements),
+        vec![parse::WikidotBlankSegmentPlan::Run {
+            start: 1,
+            end: 2,
+            blank_before: false,
+        }]
+    );
+    assert!(
+        parse::wikidot_plan_blank_runs(
+            source,
+            &[
+                Element::LineBreak,
+                Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap())
+            ]
+        )
+        .is_empty()
+    );
+    assert!(parse::wikidot_plan_blank_runs(source, &[]).is_empty());
+}
+
+#[test]
+fn deflist_blank_after_uses_only_the_line_after_the_last_deflist_line() {
+    for (source, expected) in [
+        ("", false),
+        ("no deflist here", false),
+        (": term : def", false),
+        (": term : def\n", true),
+        (": term : def\ntext", false),
+        (": a : b\n\n: c : d\ntext", false),
+        (": a : b\ntext\n: c : d\n\n", true),
+        (": a : b\r\n\r\nx", true),
+        (" : spaced : dl \n \n", true),
+    ] {
+        assert_eq!(
+            parse::wikidot_li_source_has_blank_after_deflist(source),
+            expected,
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn underscore_break_restore_only_fires_before_a_heading_line() {
+    fn header() -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Header(crate::tree::Heading {
+                level: crate::tree::HeadingLevel::One,
+                has_toc: false,
+            }),
+            vec![Element::Text(Cow::Borrowed("Head"))],
+            AttributeMap::new(),
+        ))
+    }
+
+    // A trailing-underscore line directly before the heading line earns
+    // the header a second break.
+    let mut elements = vec![
+        Element::Text(Cow::Borrowed("foo _")),
+        Element::LineBreak,
+        header(),
+    ];
+    parse::restore_wikidot_li_underscore_break_before_heading(
+        &mut elements,
+        "foo _\n+ Head",
+    );
+    assert_eq!(elements.len(), 4);
+    assert!(matches!(elements[2], Element::LineBreak));
+
+    // Without the underscore line nothing is inserted.
+    let mut elements = vec![
+        Element::Text(Cow::Borrowed("foo")),
+        Element::LineBreak,
+        header(),
+    ];
+    parse::restore_wikidot_li_underscore_break_before_heading(
+        &mut elements,
+        "foo\n+ Head",
+    );
+    assert_eq!(elements.len(), 3);
+
+    // A header already preceded by two breaks is not given a third.
+    let mut elements = vec![
+        Element::Text(Cow::Borrowed("foo _")),
+        Element::LineBreak,
+        Element::LineBreak,
+        header(),
+    ];
+    parse::restore_wikidot_li_underscore_break_before_heading(
+        &mut elements,
+        "foo _\n+ Head",
+    );
+    assert_eq!(elements.len(), 4);
+}

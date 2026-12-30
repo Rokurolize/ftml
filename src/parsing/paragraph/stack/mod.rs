@@ -2636,11 +2636,17 @@ impl<'t> ParagraphStack<'t> {
                 }
                 self.current_run.unwrapped = true;
             } else if !paragraph_break_separated
-                && matches!(
+                && (matches!(
                     self.finished.last(),
                     Some(Element::Container(container))
-                        if container.ctype() == ContainerType::Note
-                )
+                        if matches!(
+                            container.ctype(),
+                            ContainerType::Note | ContainerType::Align(_)
+                        )
+                ) || matches!(
+                    self.finished.last(),
+                    Some(Element::Collapsible { .. })
+                ))
             {
                 self.current.push(Element::LineBreak);
                 self.current_run.unwrapped = true;
@@ -2668,17 +2674,19 @@ impl<'t> ParagraphStack<'t> {
                                 | ContainerType::Align(_)
                                 | ContainerType::Note
                         )
-                ) || matches!(last, Element::Collapsible { .. })
-                    || matches!(
-                        last,
-                        Element::Partial(PartialElement::WikidotBlockClose(
-                            WikidotBlockCloseKind::Div { .. }
-                                | WikidotBlockCloseKind::Align { .. }
-                                | WikidotBlockCloseKind::Note { .. }
-                                | WikidotBlockCloseKind::Collapsible { .. }
-                                | WikidotBlockCloseKind::CollapsibleCrossedBottom { .. }
-                        ))
-                    )
+                ) || matches!(
+                    last,
+                    Element::Collapsible { .. } | Element::Code(_) | Element::TabView(_)
+                ) || matches!(
+                    last,
+                    Element::Partial(PartialElement::WikidotBlockClose(
+                        WikidotBlockCloseKind::Div { .. }
+                            | WikidotBlockCloseKind::Align { .. }
+                            | WikidotBlockCloseKind::Note { .. }
+                            | WikidotBlockCloseKind::Collapsible { .. }
+                            | WikidotBlockCloseKind::CollapsibleCrossedBottom { .. }
+                    ))
+                )
             })
         {
             self.finished.push(Element::LineBreak);

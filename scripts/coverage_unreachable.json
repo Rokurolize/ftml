@@ -1287,9 +1287,9 @@
       "paragraph_index matched ContainerType::Paragraph immediately above."
     ],
     [
-      331,
+      336,
       "wikidot_dissolve_empty_list_pre_candidate",
-      "478a271a81436199",
+      "3e9c3c9c972c12c4",
       "paragraph_index matched ContainerType::Paragraph immediately above."
     ]
   ],
@@ -2301,9 +2301,9 @@
       "The mergeable predicate requires two adjacent native lists. Removing the second preserves the first."
     ],
     [
-      647,
+      645,
       "unwrap_wikidot_paragraph_after_explicit_list",
-      "3863da11d0d28b51",
+      "2036206b823a5c8e",
       "The paragraph flag requires a container at next."
     ],
     [

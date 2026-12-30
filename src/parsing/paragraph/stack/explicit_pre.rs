@@ -80,6 +80,11 @@ impl ExplicitPreState {
     }
 }
 
+fn is_unstyled_paragraph(container: &Container<'_>) -> bool {
+    container.ctype() == ContainerType::Paragraph
+        && !container.attributes().get().contains_key("style")
+}
+
 impl<'t> ParagraphStack<'t> {
     pub(super) fn wikidot_explicit_pre_dissolver(
         element: &Element<'_>,
@@ -142,7 +147,7 @@ impl<'t> ParagraphStack<'t> {
         if !matches!(
             self.finished.get(paragraph_index),
             Some(Element::Container(container))
-                if container.ctype() == ContainerType::Paragraph
+                if is_unstyled_paragraph(container)
         ) || !matches!(
             self.finished.get(paragraph_index + 1),
             Some(Element::List {
@@ -281,7 +286,7 @@ impl<'t> ParagraphStack<'t> {
         else {
             return None;
         };
-        if paragraph.ctype() != ContainerType::Paragraph
+        if !is_unstyled_paragraph(paragraph)
             || paragraph_is_only_quote_residue(paragraph)
             || (!paragraph.elements().is_empty()
                 && paragraph.elements().iter().all(|el| {
@@ -316,7 +321,7 @@ impl<'t> ParagraphStack<'t> {
         if !matches!(
             self.finished.get(paragraph_index),
             Some(Element::Container(container))
-                if container.ctype() == ContainerType::Paragraph
+                if is_unstyled_paragraph(container)
         ) {
             return;
         }

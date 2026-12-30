@@ -2145,9 +2145,9 @@
       "Preceding guard requires non-overlapping \"[[\" prefix and \"]]\" suffix."
     ],
     [
-      5255,
+      5257,
       "same_kind_closers_ahead",
-      "2125008b0d8dcec3",
+      "47760240e35b669b",
       "get_end_block() consumes [[/name]], advancing span.start."
     ],
     [

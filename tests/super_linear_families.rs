@@ -1162,3 +1162,30 @@ fn repeated_unclosed_list_heads_stay_bounded() {
     );
     assert_eq!(html.matches("[[ul").count(), count);
 }
+
+#[test]
+fn dead_tail_head_with_control_prefix_reuses_the_recorded_tail() {
+    // The first unclosed head walk reaches the end of input over a plain
+    // stretch and records the tail; the second head starts after a
+    // discarded control byte, so the shortcut rebuilds its start token
+    // from the control run instead of re-walking. Both heads still render
+    // literally, exactly as the walk renders them.
+    for input in [
+        "[[ul\n\u{1} [[ul x",
+        "[[ul\n\u{1}[[ul x",
+        "[[ul\n[[ul \u{1}x",
+    ] {
+        let (html, _) = render_counted(input);
+        assert_eq!(html, "<p>[[ul<br />\n[[ul x</p>", "{input:?}");
+    }
+}
+
+#[test]
+fn dead_tail_head_ending_in_one_control_byte_fails_the_opener() {
+    // A later head whose whole remaining tail is a single discarded
+    // control byte fails the opener (the per-kind opener needs something
+    // after the separator), and the recorded-tail shortcut reproduces
+    // that failure instead of re-walking. The heads render literally.
+    let (html, _) = render_counted("[[ul\n[[ul\n\u{1}");
+    assert_eq!(html, "<p>[[ul<br />\n[[ul<br /></p>");
+}

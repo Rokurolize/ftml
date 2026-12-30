@@ -249,15 +249,6 @@ fn check_list_block_head_gates<'r, 't>(
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    if wikidot
-        && parser.wikidot_li_pairing_depth() == 1
-        && parser.wikidot_list_pairing_needed()
-        && (parser.wikidot_list_closer_present(false)
-            || parser.wikidot_list_closer_present(true))
-    {
-        parser.compute_wikidot_li_pairing();
-        parser.compute_wikidot_li_cross_scan();
-    }
     if parser.settings().layout.legacy() && !parser.has_body_end_block(block_rule) {
         let survives = wikidot
             && block_rule.is_list_container()
@@ -337,6 +328,15 @@ fn check_list_block_head_gates<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    if wikidot
+        && parser.wikidot_li_pairing_depth() == 1
+        && parser.wikidot_list_pairing_needed()
+        && (parser.wikidot_list_closer_present(false)
+            || parser.wikidot_list_closer_present(true))
+    {
+        parser.compute_wikidot_li_pairing();
+        parser.compute_wikidot_li_cross_scan();
+    }
     let this_list_ordinal = if wikidot
         && parser.wikidot_li_pairing_depth() == 1
         && parser.in_wikidot_advanced_table_cell_body()
@@ -5202,6 +5202,7 @@ pub(super) fn same_kind_closers_ahead<'r, 't>(
 where
     'r: 't,
 {
+    let boundary_depth = parser.body_end_boundary_depth();
     let ordered = kind.eq_ignore_ascii_case("ol");
     if !parser.wikidot_list_closer_present(ordered) {
         return 0;
@@ -5212,10 +5213,18 @@ where
     let mut scan = parser.clone();
     let mut nested = 0i32;
     let mut closers = 0usize;
+    // Suffix-fill trace: one entry per token the scan starts on, holding
+    // (token start, same-kind raw balance before the token). A completed
+    // scan can answer every later position on its path from this trace
+    // alone (see `fill_same_kind_closer_scan_trace`), so a run of sibling
+    // list heads pays for one tail scan instead of one per head.
+    let mut trace: Vec<(usize, i32)> = Vec::new();
+    let mut balance = 0i32;
     loop {
         if scan.current().token == Token::InputEnd || scan.at_hard_body_end_boundary() {
             break;
         }
+        trace.push((scan.current().span.start, balance));
         let before = scan.current().span.start;
         match scan.current().token {
             Token::LeftBlock => {
@@ -5228,6 +5237,7 @@ where
                     let name = name.strip_suffix('_').unwrap_or(&name);
                     if name.eq_ignore_ascii_case(kind) {
                         nested += 1;
+                        balance += 1;
                     }
                 }
             }
@@ -5235,6 +5245,7 @@ where
                 let mut probe = scan.clone();
                 if let Ok(name) = probe.get_end_block() {
                     if !name.ends_with('_') && name.eq_ignore_ascii_case(kind) {
+                        balance -= 1;
                         if nested == 0 {
                             closers += 1;
                         } else {
@@ -5254,8 +5265,39 @@ where
             unreachable!();
         }
     }
-    parser.cache_wikidot_list_closer_scan(true, ordered, closers);
+    parser.cache_wikidot_list_closer_scan(true, ordered, boundary_depth, closers);
+    fill_same_kind_closer_scan_trace(parser, ordered, boundary_depth, &trace, balance);
     closers
+}
+
+// Answers every position on a completed `same_kind_closers_ahead` scan's
+// trace and stores them in the closer-scan memo. The scan's counted result
+// from a position is `max(0, balance - suffix_min_balance)` over the rest
+// of the scanned range (the reflected-walk identity: a closer counts
+// exactly when the raw balance reaches a new minimum). Entries are keyed
+// with the requesting parser's body-end boundary depth, captured before
+// the scan runs (scan probes can push boundaries, so the depth read after
+// a scan is not the requester's), and a scan only ever serves positions
+// on its own path, whose fresh scans stop at the same boundary.
+fn fill_same_kind_closer_scan_trace(
+    parser: &Parser<'_, '_>,
+    ordered: bool,
+    boundary_depth: usize,
+    trace: &[(usize, i32)],
+    final_balance: i32,
+) {
+    let mut suffix_min = final_balance;
+    for &(position, balance) in trace.iter().rev() {
+        let closers = balance.saturating_sub(suffix_min).max(0) as usize;
+        parser.cache_wikidot_list_closer_scan_at(
+            position,
+            true,
+            ordered,
+            boundary_depth,
+            closers,
+        );
+        suffix_min = suffix_min.min(balance);
+    }
 }
 
 pub(super) fn list_marker_at(text: &str, start: usize, kind: &str) -> Option<bool> {

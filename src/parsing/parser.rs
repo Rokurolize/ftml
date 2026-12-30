@@ -422,6 +422,15 @@ impl WikidotTableScanIndex {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WikidotHeadDeadKey {
+    kind: crate::parsing::rule::impls::block::BlockKind,
+    in_head: bool,
+    boundary_depth: usize,
+    context: BlockEndScanContext,
+    accepts_partial: u8,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct BlockEndScanContext {
     discarding_hidden_body: bool,
@@ -634,7 +643,9 @@ pub(super) struct ScanMemoCache<'t> {
     pub(super) wikidot_source_end_heads: Vec<(usize, usize)>,
     pub(super) wikidot_end_head_scan: Option<(usize, Option<usize>)>,
     pub(super) block_close_named_scans: FastMemoMap<&'static str, (usize, Option<usize>)>,
-    wikidot_list_closer_scans: BTreeMap<(usize, bool, bool, BlockEndScanContext), usize>,
+    wikidot_list_closer_scans:
+        BTreeMap<(usize, bool, bool, BlockEndScanContext, usize), usize>,
+    wikidot_head_dead_tail: Vec<(WikidotHeadDeadKey, usize)>,
     wikidot_list_closer_presence: Option<(bool, bool)>,
     pub(super) wikidot_line_break_scan: Option<(usize, Option<usize>)>,
     pub(super) wikidot_lf_line_bounds: Option<(usize, usize)>,
@@ -4780,6 +4791,7 @@ impl<'r, 't> Parser<'r, 't> {
                 same_kind,
                 ordered,
                 self.block_end_scan_context(),
+                self.body_end_boundary_depth(),
             ))
             .copied()
     }
@@ -4796,10 +4808,81 @@ impl<'r, 't> Parser<'r, 't> {
         if ordered { presence.1 } else { presence.0 }
     }
 
+    pub(crate) fn wikidot_head_dead_key(
+        &self,
+        kind: crate::parsing::rule::impls::block::BlockKind,
+        in_head: bool,
+    ) -> WikidotHeadDeadKey {
+        WikidotHeadDeadKey {
+            kind,
+            in_head,
+            boundary_depth: self.body_end_boundary_depth(),
+            context: self.block_end_scan_context(),
+            accepts_partial: self.accepts_partial as u8,
+        }
+    }
+
+    pub(crate) fn wikidot_head_dead_tail(
+        &self,
+        key: WikidotHeadDeadKey,
+    ) -> Option<usize> {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_head_dead_tail
+            .iter()
+            .find(|(stored, _)| *stored == key)
+            .map(|(_, position)| *position)
+    }
+
+    pub(crate) fn record_wikidot_head_dead_tail(
+        &self,
+        key: WikidotHeadDeadKey,
+        position: usize,
+    ) {
+        let mut memos = self.shared.store.memos.borrow_mut();
+        if let Some((_, stored)) = memos
+            .wikidot_head_dead_tail
+            .iter_mut()
+            .find(|(stored, _)| *stored == key)
+        {
+            *stored = (*stored).min(position);
+        } else {
+            memos.wikidot_head_dead_tail.push((key, position));
+        }
+    }
+
+    pub(crate) fn cache_wikidot_list_closer_scan_at(
+        &self,
+        position: usize,
+        same_kind: bool,
+        ordered: bool,
+        boundary_depth: usize,
+        count: usize,
+    ) {
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_list_closer_scans
+            .insert(
+                (
+                    position,
+                    same_kind,
+                    ordered,
+                    self.block_end_scan_context(),
+                    boundary_depth,
+                ),
+                count,
+            );
+    }
+
     pub(crate) fn cache_wikidot_list_closer_scan(
         &self,
         same_kind: bool,
         ordered: bool,
+        boundary_depth: usize,
         count: usize,
     ) {
         self.shared
@@ -4813,6 +4896,7 @@ impl<'r, 't> Parser<'r, 't> {
                     same_kind,
                     ordered,
                     self.block_end_scan_context(),
+                    boundary_depth,
                 ),
                 count,
             );

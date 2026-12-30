@@ -1106,3 +1106,59 @@ fn repeated_closed_lists_stay_bounded() {
         assert_eq!(html.matches(list).count(), count, "{unit:?}");
     }
 }
+
+#[test]
+fn repeated_triple_list_heads_with_trailing_closer_stay_bounded() {
+    // A run of malformed `[[ul]]]` heads in front of a single `[[/ul]]`
+    // used to rescan the whole tail for same-kind closers once per head:
+    // quadratic in the head count. The heads still render literally,
+    // exactly as before.
+    let count = 512usize;
+    let mut input = "[[ul]]]\n".repeat(count);
+    input.push_str("[[/ul]]\n");
+    let (html, work) = render_counted(&input);
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "triple [[ul]]] x {count} with trailing closer used {work} work units",
+    );
+    // The final head pairs with the trailing closer and forms a list;
+    // every earlier head renders literally.
+    assert_eq!(html.matches("[[ul]]]").count(), count - 1);
+    assert_eq!(html.matches("<ul>").count(), 1);
+}
+
+#[test]
+fn repeated_list_heads_after_closed_list_stay_bounded() {
+    // After one well-formed list, the LI pairing and cross scans used to
+    // be recomputed from every later list head, each walking the rest of
+    // the document: quadratic in the head count. Plain and triple heads
+    // alike still render literally, exactly as before.
+    let prefix = "[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n";
+    for unit in ["[[ul]]\n", "[[ul]]]\n"] {
+        let count = 512usize;
+        let mut input = String::from(prefix);
+        input.push_str(&unit.repeat(count));
+        let (html, work) = render_counted(&input);
+        assert!(
+            ftml::work_within_linear_bound(256, 4096),
+            "{unit:?} x {count} after a closed list used {work} work units",
+        );
+        assert_eq!(html.matches("[[ul").count(), count, "{unit:?}");
+        assert_eq!(html.matches("<li>x</li>").count(), 1, "{unit:?}");
+    }
+}
+
+#[test]
+fn repeated_unclosed_list_heads_stay_bounded() {
+    // A run of `[[ul` heads with no `]]` anywhere used to re-walk the
+    // whole tail inside every head parse: quadratic in the head count.
+    // The heads still render literally, exactly as before.
+    let count = 1024usize;
+    let input = "[[ul\n".repeat(count);
+    let (html, work) = render_counted(&input);
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "unclosed [[ul x {count} used {work} work units",
+    );
+    assert_eq!(html.matches("[[ul").count(), count);
+}

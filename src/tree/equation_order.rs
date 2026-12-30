@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::{BibliographyList, Element, ListItem, PartialElement};
+use super::{BibliographyList, ColorElement, Element, ListItem, PartialElement};
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 
@@ -122,7 +122,10 @@ impl WikidotEquationOrder {
                 Element::WikidotBlockFrame(frame) => {
                     stack.push((frame.children.as_slice(), 0))
                 }
-                Element::Color { elements, .. } => stack.push((elements.as_slice(), 0)),
+                Element::Color(color) => {
+                    let ColorElement { elements, .. } = color.as_ref();
+                    stack.push((elements.as_slice(), 0))
+                }
                 Element::Include(include) => stack.push((include.elements.as_slice(), 0)),
                 Element::Footnote(reference) => {
                     let number = reference.index;

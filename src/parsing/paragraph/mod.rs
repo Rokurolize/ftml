@@ -50,8 +50,8 @@ use super::prelude::*;
 use super::rule::Rule;
 use super::token::Token;
 use crate::tree::{
-    AttributeMap, Container, ContainerType, ListItem, ListType, PartialElement,
-    WIKIDOT_QUOTE_LIST_REPAIR_MARKER,
+    AttributeMap, ColorElement, Container, ContainerType, ListItem, ListType,
+    PartialElement, WIKIDOT_QUOTE_LIST_REPAIR_MARKER,
 };
 use std::borrow::Cow;
 
@@ -2199,7 +2199,10 @@ fn batch_contains_tail_stamp(elements: &Elements<'_>) -> bool {
                 has_marker(container.attributes())
                     || container.elements().iter().any(element_contains)
             }
-            Element::Color { attributes, .. } => has_marker(attributes),
+            Element::Color(color) => {
+                let ColorElement { attributes, .. } = color.as_ref();
+                has_marker(attributes)
+            }
             _ => false,
         }
     }

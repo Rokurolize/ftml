@@ -23,8 +23,8 @@ mod transitions;
 
 use crate::parsing::prelude::*;
 use crate::tree::{
-    AttributeMap, Container, ContainerType, ListItem, ListType, PartialElement,
-    TableType, WikidotBlockCloseKind, WikidotBlockShell,
+    AttributeMap, ColorElement, Container, ContainerType, ListItem, ListType,
+    PartialElement, TableType, WikidotBlockCloseKind, WikidotBlockShell,
 };
 use std::borrow::Cow;
 use std::mem;
@@ -1111,7 +1111,11 @@ impl<'t> ParagraphStack<'t> {
                 .elements()
                 .iter()
                 .any(Self::wikidot_element_contains_unaligned_image),
-            Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+            Element::Anchor { elements, .. } => elements
+                .iter()
+                .any(Self::wikidot_element_contains_unaligned_image),
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
                 elements
                     .iter()
                     .any(Self::wikidot_element_contains_unaligned_image)
@@ -3300,7 +3304,11 @@ impl<'t> ParagraphStack<'t> {
             Element::List { items, .. } => items
                 .iter()
                 .any(Self::wikidot_list_item_holds_nondissolving_block),
-            Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+            Element::Anchor { elements, .. } => elements
+                .iter()
+                .any(Self::wikidot_element_holds_nondissolving_block),
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
                 elements
                     .iter()
                     .any(Self::wikidot_element_holds_nondissolving_block)
@@ -3350,7 +3358,11 @@ impl<'t> ParagraphStack<'t> {
             // dissolves the pre-list paragraph there. A collapsible at item
             // start does too (muse-probe-ad75-n7).
             Element::Code(_) | Element::Collapsible { .. } => true,
-            Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+            Element::Anchor { elements, .. } => elements
+                .first()
+                .is_some_and(Self::wikidot_element_starts_with_block),
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
                 elements
                     .first()
                     .is_some_and(Self::wikidot_element_starts_with_block)
@@ -3394,7 +3406,11 @@ impl<'t> ParagraphStack<'t> {
             Element::List { items, .. } => items
                 .iter()
                 .any(Self::wikidot_list_item_holds_table_tabview),
-            Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+            Element::Anchor { elements, .. } => elements
+                .iter()
+                .any(Self::wikidot_element_holds_table_tabview),
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
                 elements
                     .iter()
                     .any(Self::wikidot_element_holds_table_tabview)
@@ -3432,7 +3448,11 @@ impl<'t> ParagraphStack<'t> {
             // A collapsible does too (muse-probe-ad75-n7: collapsible-first
             // keeps the head bare via its own presence, no div needed).
             Element::Code(_) | Element::Collapsible { .. } => true,
-            Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+            Element::Anchor { elements, .. } => {
+                elements.iter().any(Self::wikidot_element_holds_item_block)
+            }
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
                 elements.iter().any(Self::wikidot_element_holds_item_block)
             }
             _ => false,
@@ -3474,7 +3494,11 @@ impl<'t> ParagraphStack<'t> {
             Element::List { items, .. } => {
                 items.iter().any(Self::wikidot_list_item_holds_blockquote)
             }
-            Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+            Element::Anchor { elements, .. } => {
+                elements.iter().any(Self::wikidot_element_holds_blockquote)
+            }
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
                 elements.iter().any(Self::wikidot_element_holds_blockquote)
             }
             _ => false,
@@ -4289,7 +4313,11 @@ fn element_shields_leading_bold(element: &Element<'_>) -> bool {
                 .iter()
                 .any(element_shields_leading_bold)
         }
-        Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+        Element::Anchor { elements, .. } => {
+            elements.iter().any(element_shields_leading_bold)
+        }
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             elements.iter().any(element_shields_leading_bold)
         }
         _ => false,
@@ -4656,12 +4684,12 @@ mod tests {
         let bq = container(ContainerType::Blockquote, Vec::new());
         let nested = container(ContainerType::Div, vec![bq.clone()]);
         assert!(ParagraphStack::wikidot_element_holds_blockquote(&nested));
-        let colored = Element::Color {
+        let colored = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![bq],
             attributes: AttributeMap::new(),
-        };
+        }));
         assert!(ParagraphStack::wikidot_element_holds_blockquote(&colored));
         assert!(!ParagraphStack::wikidot_element_holds_blockquote(
             &Element::LineBreak

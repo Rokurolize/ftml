@@ -191,17 +191,9 @@ pub enum Element<'t> {
     /// The "link" field is what the `<a>` points to, when the user clicks on the image.
     Image(Box<ImageElement<'t>>),
 
-    Audio {
-        source: FileSource<'t>,
-        alignment: Option<FloatAlignment>,
-        attributes: AttributeMap<'t>,
-    },
+    Audio(Box<AudioElement<'t>>),
 
-    Video {
-        source: FileSource<'t>,
-        alignment: Option<FloatAlignment>,
-        attributes: AttributeMap<'t>,
-    },
+    Video(Box<VideoElement<'t>>),
 
     List {
         #[serde(rename = "type")]
@@ -303,13 +295,7 @@ pub enum Element<'t> {
         hover: bool,
     },
 
-    Color {
-        color: Cow<'t, str>,
-        background: bool,
-        elements: Vec<Element<'t>>,
-        #[serde(default)]
-        attributes: AttributeMap<'t>,
-    },
+    Color(Box<ColorElement<'t>>),
 
     Code(Box<CodeBlock<'t>>),
 
@@ -353,6 +339,32 @@ pub enum Element<'t> {
     ///
     /// See [`WJ-816`](https://scuttle.atlassian.net/browse/WJ-816).
     Partial(PartialElement<'t>),
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub struct ColorElement<'t> {
+    pub color: Cow<'t, str>,
+    pub background: bool,
+    pub elements: Vec<Element<'t>>,
+    #[serde(default)]
+    pub attributes: AttributeMap<'t>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub struct AudioElement<'t> {
+    pub source: FileSource<'t>,
+    pub alignment: Option<FloatAlignment>,
+    pub attributes: AttributeMap<'t>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub struct VideoElement<'t> {
+    pub source: FileSource<'t>,
+    pub alignment: Option<FloatAlignment>,
+    pub attributes: AttributeMap<'t>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -554,9 +566,8 @@ impl<'t> Element<'t> {
                     visit(item.elements());
                 }
             }
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
-                visit(elements);
-            }
+            Element::Anchor { elements, .. } => visit(elements),
+            Element::Color(color) => visit(&color.elements),
             Element::Collapsible(collapsible) => visit(&collapsible.elements),
             Element::Include(include) => visit(&include.elements),
             Element::WikidotBlockFrame(frame) => visit(&frame.children),
@@ -631,9 +642,8 @@ impl<'t> Element<'t> {
                     visit(item.elements_mut());
                 }
             }
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
-                visit(elements);
-            }
+            Element::Anchor { elements, .. } => visit(elements),
+            Element::Color(color) => visit(&mut color.elements),
             Element::Collapsible(collapsible) => visit(&mut collapsible.elements),
             Element::Include(include) => visit(&mut include.elements),
             Element::WikidotBlockFrame(frame) => visit(&mut frame.children),
@@ -870,24 +880,16 @@ impl<'t> Element<'t> {
                 attributes: image.attributes.to_owned(),
                 target: image.target,
             })),
-            Element::Audio {
-                source,
-                alignment,
-                attributes,
-            } => Element::Audio {
-                source: source.to_owned(),
-                alignment: *alignment,
-                attributes: attributes.to_owned(),
-            },
-            Element::Video {
-                source,
-                alignment,
-                attributes,
-            } => Element::Video {
-                source: source.to_owned(),
-                alignment: *alignment,
-                attributes: attributes.to_owned(),
-            },
+            Element::Audio(audio) => Element::Audio(Box::new(AudioElement {
+                source: audio.source.to_owned(),
+                alignment: audio.alignment,
+                attributes: audio.attributes.to_owned(),
+            })),
+            Element::Video(video) => Element::Video(Box::new(VideoElement {
+                source: video.source.to_owned(),
+                alignment: video.alignment,
+                attributes: video.attributes.to_owned(),
+            })),
             Element::DefinitionList(items) => Element::DefinitionList(
                 items.iter().map(|item| item.to_owned()).collect(),
             ),
@@ -995,17 +997,12 @@ impl<'t> Element<'t> {
                 format: option_string_to_owned(format),
                 hover: *hover,
             },
-            Element::Color {
-                color,
-                background,
-                elements,
-                attributes,
-            } => Element::Color {
-                color: string_to_owned(color),
-                background: *background,
-                elements: elements_to_owned(elements),
-                attributes: attributes.to_owned(),
-            },
+            Element::Color(color) => Element::Color(Box::new(ColorElement {
+                color: string_to_owned(&color.color),
+                background: color.background,
+                elements: elements_to_owned(&color.elements),
+                attributes: color.attributes.to_owned(),
+            })),
             Element::Code(code_block) => {
                 Element::Code(Box::new(CodeBlock::to_owned(code_block)))
             }
@@ -1081,7 +1078,73 @@ mod tests {
         eprintln!("PartialElement: {}", size_of::<PartialElement<'static>>());
         eprintln!("AttributeMap: {}", size_of::<AttributeMap<'static>>());
         eprintln!("Cow<str>: {}", size_of::<Cow<'static, str>>());
-        assert!(size_of::<Element<'static>>() <= 160);
+        assert!(size_of::<Element<'static>>() <= 128);
+    }
+
+    #[test]
+    fn boxed_payload_serde_shape_is_unchanged() {
+        // The boxed payload structs for Color, Audio, and Video must keep
+        // the exact JSON shape the struct variants produced before boxing.
+        // The expected strings below were captured from the pre-boxing
+        // struct-variant serialization.
+        fn attrs_with_class() -> AttributeMap<'static> {
+            let mut map = AttributeMap::new();
+            map.insert("class", Cow::Borrowed("player"));
+            map
+        }
+        let color_empty = Element::Color(Box::new(ColorElement {
+            color: Cow::Borrowed("red"),
+            background: false,
+            elements: vec![Element::Text(Cow::Borrowed("a"))],
+            attributes: AttributeMap::new(),
+        }));
+        let color_attrs = Element::Color(Box::new(ColorElement {
+            color: Cow::Borrowed("blue"),
+            background: true,
+            elements: vec![],
+            attributes: attrs_with_class(),
+        }));
+        let audio = Element::Audio(Box::new(AudioElement {
+            source: FileSource::File1 {
+                file: Cow::Borrowed("song.mp3"),
+            },
+            alignment: None,
+            attributes: AttributeMap::new(),
+        }));
+        let video = Element::Video(Box::new(VideoElement {
+            source: FileSource::Url(Cow::Borrowed("https://example.com/v.mp4")),
+            alignment: None,
+            attributes: attrs_with_class(),
+        }));
+        let cases: [(&str, &Element<'static>, &str); 4] = [
+            (
+                "color_empty",
+                &color_empty,
+                r#"{"element":"color","data":{"color":"red","background":false,"elements":[{"element":"text","data":"a"}],"attributes":{}}}"#,
+            ),
+            (
+                "color_attrs",
+                &color_attrs,
+                r#"{"element":"color","data":{"color":"blue","background":true,"elements":[],"attributes":{"class":"player"}}}"#,
+            ),
+            (
+                "audio",
+                &audio,
+                r#"{"element":"audio","data":{"source":{"type":"file1","data":{"file":"song.mp3"}},"alignment":null,"attributes":{}}}"#,
+            ),
+            (
+                "video",
+                &video,
+                r#"{"element":"video","data":{"source":{"type":"url","data":"https://example.com/v.mp4"},"alignment":null,"attributes":{"class":"player"}}}"#,
+            ),
+        ];
+        for (name, element, expected) in cases {
+            let json = serde_json::to_string(element).expect("serialize");
+            assert_eq!(json, expected, "serialized shape changed for {name}");
+            let back: Element<'static> =
+                serde_json::from_str(expected).expect("deserialize");
+            assert_eq!(&back, element, "round trip mismatch for {name}");
+        }
     }
 }
 

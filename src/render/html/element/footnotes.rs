@@ -20,7 +20,9 @@
 
 use super::prelude::*;
 use crate::render::text::TextRender;
-use crate::tree::{BibliographyScopeWrapper, ContainerType, HtmlTag, ListItem};
+use crate::tree::{
+    BibliographyScopeWrapper, ColorElement, ContainerType, HtmlTag, ListItem,
+};
 use std::num::NonZeroUsize;
 
 pub fn render_footnote(ctx: &mut HtmlContext, index: usize, broke_anchor: bool) {
@@ -582,7 +584,9 @@ fn footnote_element_contains_frame(element: &Element) -> bool {
             }
             ListItem::SubList { element } => footnote_element_contains_frame(element),
         }),
-        Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+        Element::Anchor { elements, .. } => footnote_elements_contain_frame(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             footnote_elements_contain_frame(elements)
         }
         Element::Collapsible(collapsible) => {

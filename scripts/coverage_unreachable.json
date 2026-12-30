@@ -387,9 +387,9 @@
       "Container shells derive from container types. Color has a separate FormatShell variant."
     ],
     [
-      6372,
+      6433,
       "expand_dash_format_container",
-      "eacbc38ca66bc442",
+      "715d1aafd243691a",
       "dash_flatten_shell only returns Some for Element::Container and Element::Color."
     ],
     [
@@ -445,51 +445,51 @@
   ],
   "src/parsing/inline_scope/format_scope.rs": [
     [
-      511,
+      514,
       "format_explicit_list_segments",
-      "c436fa46d14a5106",
+      "3f05578d5e6bb5eb",
       "Enclosing match already confirmed Element::Color."
     ],
     [
-      515,
+      521,
       "format_explicit_list_segments",
-      "2dc88cccea4f7666",
+      "dca2a9829be78c0f",
       "Enclosing match already confirmed Element::Color."
     ],
     [
-      519,
+      525,
       "format_explicit_list_segments",
-      "b4bbf5b4ef6cf752",
+      "cbb33a4ef0324eee",
       "Enclosing match already confirmed Element::Color."
     ],
     [
-      542,
+      553,
       "format_explicit_list_segments",
-      "16d2af8ef73bdd68",
+      "bdd04d0720cbb9ee",
       "Enclosing match already confirmed Element::Color."
     ],
     [
-      565,
+      579,
       "format_explicit_list_segments",
-      "59153024e53851a9",
+      "b208edff3447281c",
       "Enclosing match already confirmed Element::Color."
     ],
     [
-      576,
+      585,
       "format_explicit_list_segments",
-      "134bc32da6f20543",
+      "f779798f0de86f75",
       "The color arm already matched the element before taking the color payload."
     ],
     [
-      588,
+      600,
       "format_explicit_list_segments",
-      "5319dd67f50b8475",
+      "90be225596762366",
       "The color arm already matched the element before taking the color payload."
     ],
     [
-      622,
+      635,
       "format_explicit_list_segments",
-      "3594e52b93ab2eab",
+      "a041fafe1e0f7d64",
       "Enclosing match already confirmed Element::Color."
     ],
     [
@@ -623,9 +623,9 @@
       "tail is Some only when derived from Element::List."
     ],
     [
-      2548,
+      2486,
       "flatten_crossing_inline_containers",
-      "776547464a505bae",
+      "1d0b6aac74db743b",
       "The flatten predicate accepts only the wrapper variants handled by the following match."
     ],
     [
@@ -653,9 +653,9 @@
       "Immediately preceded by matches!(output.last(), Some(Element::Container(p)) if p.ctype() == Paragraph)."
     ],
     [
-      5896,
+      5882,
       "paragraph_scope_tail_continues",
-      "6d501290b0655ec0",
+      "5c6875ebca8f5cd0",
       "same_scope_wrapper returns true only for Container, Color, or Anchor."
     ],
     [
@@ -665,15 +665,15 @@
       "sequence_has_inline_content(&children[..list_index]) requires list_index > 0, so chunk is non-empty."
     ],
     [
-      6072,
+      6066,
       "deep_scope_sibling_merge",
-      "ecce9215017c1ebb",
+      "77e3a4973aa5aafd",
       "same_scope_wrapper(previous, &next) allows only Container, Color, or Anchor."
     ],
     [
-      6077,
+      6075,
       "deep_scope_sibling_merge",
-      "6ae50cec61dd052c",
+      "8749bd3018ee3d73",
       "same_scope_wrapper(previous, &next) allows only Container, Color, or Anchor."
     ],
     [
@@ -695,9 +695,9 @@
       "Immediately after active.push(...), so active.scopes.last_mut() is always Some."
     ],
     [
-      7430,
+      7439,
       "lower_self_contained_inline_scope_element",
-      "7f1b4f4301f361c8",
+      "6c58fa5823af79ea",
       "lowered inline scope is guaranteed container or color."
     ],
     [
@@ -725,9 +725,9 @@
       "lowered bitmap length matches bibliographies.slice().len() checked above."
     ],
     [
-      9034,
+      9093,
       "scope_children_mut",
-      "5b3ea66670348775",
+      "c981218adf357d04",
       "deep_scope_merge descends through same_scope_wrapper matches only. The children accessor covers container, color and anchor wrappers."
     ],
     [
@@ -3525,9 +3525,9 @@
   ],
   "src/render/html/element/bibliography.rs": [
     [
-      467,
+      481,
       "bibliography_merge_into",
-      "33a554dd867d7ad7",
+      "df9c94d77c882882",
       "shared matches BibliographyScopeWrapper (Container or Color only) on both elements."
     ]
   ],

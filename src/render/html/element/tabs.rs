@@ -20,8 +20,8 @@
 
 use super::prelude::*;
 use crate::tree::{
-    AttributeMap, ContainerType, ListItem, PartialElement, SyntaxTree, TabViewItem,
-    WikidotRowCut,
+    AttributeMap, ColorElement, ContainerType, ListItem, PartialElement, SyntaxTree,
+    TabViewItem, WikidotRowCut,
 };
 use std::iter;
 
@@ -203,7 +203,10 @@ pub(crate) fn preregister_wikidot_tabview_navs<'t>(
                     stack.push((elements, 0));
                     stack.push((collapsible.wikidot_block_open_elements.as_slice(), 0));
                 }
-                Element::Color { elements, .. } => stack.push((elements.as_slice(), 0)),
+                Element::Color(color) => {
+                    let ColorElement { elements, .. } = color.as_ref();
+                    stack.push((elements.as_slice(), 0))
+                }
                 Element::Include(include) => stack.push((include.elements.as_slice(), 0)),
                 Element::WikidotBlockFrame(frame) => {
                     stack.push((frame.children.as_slice(), 0))
@@ -674,10 +677,13 @@ fn element_contains_row_tail_view(element: &Element<'_>) -> bool {
         Element::Include(include) => elements_contain_row_tail_run(&include.elements),
         Element::Anchor {
             elements: children, ..
-        }
-        | Element::Color {
-            elements: children, ..
         } => elements_contain_row_tail_run(children),
+        Element::Color(color) => {
+            let ColorElement {
+                elements: children, ..
+            } = color.as_ref();
+            elements_contain_row_tail_run(children)
+        }
         Element::Table(table) => table.rows.iter().any(|row| {
             row.cells
                 .iter()
@@ -1487,7 +1493,9 @@ fn elements_contain_stray_tab_close(elements: &[Element]) -> bool {
                 .iter()
                 .any(|cell| elements_contain_stray_tab_close(&cell.elements))
         }),
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => elements_contain_stray_tab_close(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             elements_contain_stray_tab_close(elements)
         }
         Element::Include(include) => elements_contain_stray_tab_close(&include.elements),

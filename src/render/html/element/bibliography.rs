@@ -20,7 +20,8 @@
 
 use super::prelude::*;
 use crate::tree::{
-    Bibliography, BibliographyScopeWrapper, Container, Element, ListItem, PartialElement,
+    Bibliography, BibliographyScopeWrapper, ColorElement, Container, Element, ListItem,
+    PartialElement,
 };
 use std::borrow::Cow;
 
@@ -35,7 +36,10 @@ fn element_contains_outer_table(element: &Element<'_>) -> bool {
             elements_contain_outer_table(&collapsible.elements)
         }
         Element::Anchor { elements, .. } => elements_contain_outer_table(elements),
-        Element::Color { elements, .. } => elements_contain_outer_table(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements_contain_outer_table(elements)
+        }
         Element::DefinitionList(items) => items.iter().any(|item| {
             elements_contain_outer_table(&item.key_elements)
                 || elements_contain_outer_table(&item.value_elements)
@@ -75,7 +79,10 @@ fn element_contains_outer_list(element: &Element<'_>) -> bool {
             elements_contain_outer_list(&collapsible.elements)
         }
         Element::Anchor { elements, .. } => elements_contain_outer_list(elements),
-        Element::Color { elements, .. } => elements_contain_outer_list(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements_contain_outer_list(elements)
+        }
         Element::DefinitionList(items) => items.iter().any(|item| {
             elements_contain_outer_list(&item.key_elements)
                 || elements_contain_outer_list(&item.value_elements)
@@ -376,12 +383,14 @@ fn bibliography_build_wrapper<'t>(
         BibliographyScopeWrapper::Container { ctype, attributes } => {
             Element::Container(Container::new(*ctype, children, attributes.clone()))
         }
-        BibliographyScopeWrapper::Color { color, background } => Element::Color {
-            color: color.clone(),
-            background: *background,
-            elements: children,
-            attributes: Default::default(),
-        },
+        BibliographyScopeWrapper::Color { color, background } => {
+            Element::Color(Box::new(ColorElement {
+                color: color.clone(),
+                background: *background,
+                elements: children,
+                attributes: Default::default(),
+            }))
+        }
     }
 }
 
@@ -395,14 +404,17 @@ fn bibliography_element_matches_wrapper(
             BibliographyScopeWrapper::Container { ctype, attributes },
         ) => container.ctype() == *ctype && container.attributes() == attributes,
         (
-            Element::Color {
-                color, background, ..
-            },
+            Element::Color(color),
             BibliographyScopeWrapper::Color {
                 color: w_color,
                 background: w_background,
             },
-        ) => color == w_color && background == w_background,
+        ) => {
+            let ColorElement {
+                color, background, ..
+            } = color.as_ref();
+            color == w_color && background == w_background
+        }
         _ => false,
     }
 }
@@ -410,7 +422,10 @@ fn bibliography_element_matches_wrapper(
 fn bibliography_scope_children<'a, 't>(element: &'a Element<'t>) -> &'a [Element<'t>] {
     match element {
         Element::Container(container) => container.elements(),
-        Element::Color { elements, .. } => elements,
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements
+        }
         _ => &[],
     }
 }
@@ -451,16 +466,15 @@ fn bibliography_merge_into<'t>(
             previous.elements_mut().extend(Vec::from(next));
             true
         }
-        (
-            Element::Color {
+        (Element::Color(prev_color), Element::Color(next_color)) => {
+            let ColorElement {
                 elements: previous_elements,
                 ..
-            },
-            Element::Color {
+            } = prev_color.as_mut();
+            let ColorElement {
                 elements: next_elements,
                 ..
-            },
-        ) => {
+            } = *next_color;
             previous_elements.extend(next_elements);
             true
         }
@@ -820,12 +834,12 @@ mod targeted_tests {
                 attributes: AttributeMap::new(),
                 elements: both(),
             },
-            Element::Color {
+            Element::Color(Box::new(ColorElement {
                 color: cow!("red"),
                 background: false,
                 elements: both(),
                 attributes: AttributeMap::new(),
-            },
+            })),
             Element::DefinitionList(vec![DefinitionListItem {
                 key_string: cow!("k"),
                 key_elements: vec![table()],
@@ -920,12 +934,12 @@ mod targeted_tests {
                     vec![text!("inside")],
                     attributes.clone(),
                 )),
-                Element::Color {
+                Element::Color(Box::new(ColorElement {
                     color: cow!("red"),
                     background: true,
                     elements: vec![text!("color")],
                     attributes: AttributeMap::new(),
-                },
+                })),
             ],
             &[container_wrapper.clone(), color_wrapper.clone()],
             "3. ".to_owned(),
@@ -1086,12 +1100,12 @@ mod targeted_bibliography_tests {
             value_elements: vec![table],
         }]);
         assert!(element_contains_outer_table(&deflist));
-        let color = Element::Color {
+        let color = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![Element::Text(cow!("x"))],
             attributes: AttributeMap::new(),
-        };
+        }));
         assert_eq!(bibliography_scope_children(&color).len(), 1);
 
         let info = PageInfo::dummy();

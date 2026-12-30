@@ -102,7 +102,8 @@ use self::video::render_video;
 use super::HtmlContext;
 use super::attributes::AddedAttributes;
 use crate::tree::{
-    CodeBlock, ContainerType, Element, ListItem, PartialElement, WikidotBlockCloseKind,
+    CodeBlock, ColorElement, ContainerType, Element, ListItem, PartialElement,
+    WikidotBlockCloseKind,
 };
 use ref_map::*;
 
@@ -711,16 +712,12 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             &image.attributes,
             image.target,
         ),
-        Element::Audio {
-            source,
-            alignment,
-            attributes,
-        } => render_audio(ctx, source, *alignment, attributes),
-        Element::Video {
-            source,
-            alignment,
-            attributes,
-        } => render_video(ctx, source, *alignment, attributes),
+        Element::Audio(audio) => {
+            render_audio(ctx, &audio.source, audio.alignment, &audio.attributes)
+        }
+        Element::Video(video) => {
+            render_video(ctx, &video.source, video.alignment, &video.attributes)
+        }
         Element::List {
             ltype,
             items,
@@ -809,12 +806,15 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             format,
             hover,
         } => render_date(ctx, *value, ref_cow!(format), *hover),
-        Element::Color {
-            color,
-            background,
-            elements,
-            ..
-        } => render_color(ctx, color, *background, elements),
+        Element::Color(color) => {
+            let ColorElement {
+                color,
+                background,
+                elements,
+                ..
+            } = color.as_ref();
+            render_color(ctx, color, *background, elements)
+        }
         Element::Code(code_block) => {
             let CodeBlock {
                 contents,

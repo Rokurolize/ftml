@@ -5075,8 +5075,11 @@ fn strip_typography_boundaries(elements: &mut Vec<crate::tree::Element<'_>>) {
                     strip_typography_boundaries(tab.elements_mut());
                 }
             }
-            crate::tree::Element::Anchor { elements, .. }
-            | crate::tree::Element::Color { elements, .. } => {
+            crate::tree::Element::Anchor { elements, .. } => {
+                strip_typography_boundaries(elements)
+            }
+            crate::tree::Element::Color(color) => {
+                let crate::tree::ColorElement { elements, .. } = color.as_mut();
                 strip_typography_boundaries(elements)
             }
             crate::tree::Element::Collapsible(collapsible) => {

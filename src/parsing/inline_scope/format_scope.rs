@@ -372,12 +372,12 @@ pub(super) fn segment_color_run<'t>(
                 strip_leading_breaks(&mut run);
             }
             if format_segment_has_content(&run) {
-                output.push(Element::Color {
+                output.push(Element::Color(Box::new(ColorElement {
                     color: color.clone(),
                     background,
                     elements: mem::take(&mut run),
                     attributes: AttributeMap::new(),
-                });
+                })));
             } else {
                 run.clear();
             }
@@ -393,12 +393,12 @@ pub(super) fn segment_color_run<'t>(
         strip_leading_breaks(&mut run);
     }
     if format_segment_has_content(&run) {
-        output.push(Element::Color {
+        output.push(Element::Color(Box::new(ColorElement {
             color: color.clone(),
             background,
             elements: run,
             attributes: AttributeMap::new(),
-        });
+        })));
     }
     output
 }
@@ -499,25 +499,32 @@ pub(super) fn format_explicit_list_segments<'t>(
 ) -> Option<Vec<Element<'t>>> {
     if matches!(element, Element::Color { .. }) {
         let crosses_list = match element {
-            Element::Color { elements, .. } => elements.iter().any(|child| {
-                matches!(
-                    child,
-                    Element::List {
-                        wikidot_explicit_block: true,
-                        ..
-                    }
-                )
-            }),
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
+                elements.iter().any(|child| {
+                    matches!(
+                        child,
+                        Element::List {
+                            wikidot_explicit_block: true,
+                            ..
+                        }
+                    )
+                })
+            }
             _ => unreachable!(),
         };
         let has_flow = match element {
-            Element::Color { elements, .. } => elements.iter().any(is_wikidot_flow_block),
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
+                elements.iter().any(is_wikidot_flow_block)
+            }
             _ => unreachable!(),
         };
         if !crosses_list || has_flow {
-            let Element::Color { attributes, .. } = element else {
+            let Element::Color(color) = element else {
                 unreachable!();
             };
+            let ColorElement { attributes, .. } = color.as_mut();
             strip_span_list_close_tail_markers(attributes);
             strip_understrike_list_close_tail_markers(attributes);
             strip_format_label_list_close_tail_markers(attributes);
@@ -529,17 +536,20 @@ pub(super) fn format_explicit_list_segments<'t>(
         // the container formats: the markers stay literal. The stopped color
         // inside a span/size/anchor body keeps its own segmentation below.
         let crosses_poison_list = match element {
-            Element::Color { elements, .. } => elements.iter().any(|child| {
-                matches!(
-                    child,
-                    Element::List {
-                        wikidot_explicit_block: true,
-                        ..
-                    }
-                ) && (subtree_contains_blank_line_item(child)
-                    || subtree_contains_early_pairing_block(child)
-                    || subtree_contains_flow_block(child))
-            }),
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
+                elements.iter().any(|child| {
+                    matches!(
+                        child,
+                        Element::List {
+                            wikidot_explicit_block: true,
+                            ..
+                        }
+                    ) && (subtree_contains_blank_line_item(child)
+                        || subtree_contains_early_pairing_block(child)
+                        || subtree_contains_flow_block(child))
+                })
+            }
             _ => unreachable!(),
         };
         let (
@@ -549,33 +559,36 @@ pub(super) fn format_explicit_list_segments<'t>(
             understrike_blank,
             stops_at_list,
         ) = match element {
-            Element::Color {
-                color,
-                background,
-                attributes,
-                ..
-            } => (
-                color.clone(),
-                *background,
-                understrike_list_close_tail_of(attributes),
-                understrike_tail_blank_of(attributes),
-                attributes
-                    .get()
-                    .contains_key(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER),
-            ),
+            Element::Color(color) => {
+                let ColorElement {
+                    color,
+                    background,
+                    attributes,
+                    ..
+                } = color.as_ref();
+                (
+                    color.clone(),
+                    *background,
+                    understrike_list_close_tail_of(attributes),
+                    understrike_tail_blank_of(attributes),
+                    attributes
+                        .get()
+                        .contains_key(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER),
+                )
+            }
             _ => unreachable!(),
         };
         if (subtree_contains_native_list(element) || crosses_poison_list)
             && !stops_at_list
         {
-            let Element::Color {
+            let Element::Color(color) = element else {
+                unreachable!("color element checked above")
+            };
+            let ColorElement {
                 elements,
                 attributes,
                 ..
-            } = element
-            else {
-                unreachable!("color element checked above")
-            };
+            } = color.as_mut();
             strip_span_list_close_tail_markers(attributes);
             strip_understrike_list_close_tail_markers(attributes);
             strip_format_label_list_close_tail_markers(attributes);
@@ -583,14 +596,14 @@ pub(super) fn format_explicit_list_segments<'t>(
             return Some(literalised_color(&color_clone, bg_clone, children));
         }
         if !stops_at_list {
-            let Element::Color {
+            let Element::Color(color) = element else {
+                unreachable!("color element checked above")
+            };
+            let ColorElement {
                 elements,
                 attributes,
                 ..
-            } = element
-            else {
-                unreachable!("color element checked above")
-            };
+            } = color.as_mut();
             strip_span_list_close_tail_markers(attributes);
             strip_understrike_list_close_tail_markers(attributes);
             strip_format_label_list_close_tail_markers(attributes);
@@ -618,9 +631,10 @@ pub(super) fn format_explicit_list_segments<'t>(
             }
             return Some(cleaned);
         }
-        let Element::Color { elements, .. } = element else {
+        let Element::Color(color) = element else {
             unreachable!();
         };
+        let ColorElement { elements, .. } = color.as_mut();
         let children = std::mem::take(elements);
         let mut segmented: Vec<Element<'t>> = Vec::new();
         let mut current_run: Vec<Element<'t>> = Vec::new();
@@ -658,12 +672,12 @@ pub(super) fn format_explicit_list_segments<'t>(
                             let trailing = split_trailing_breaks_after_anchor_close(
                                 &mut segment_children,
                             );
-                            segmented.push(Element::Color {
+                            segmented.push(Element::Color(Box::new(ColorElement {
                                 color: color_clone.clone(),
                                 background: bg_clone,
                                 elements: segment_children,
                                 attributes: seg_attrs,
-                            });
+                            })));
                             segmented.extend(trailing);
                             current_run.clear();
                         }
@@ -1042,7 +1056,10 @@ pub(super) fn sequence_has_formed_format(elements: &[Element<'_>]) -> bool {
             (format_kind_of(container.ctype()).is_some() && !stopped_pre_segment(element))
                 || sequence_has_formed_format(container.elements())
         }
-        Element::Color { elements, .. } => sequence_has_formed_format(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            sequence_has_formed_format(elements)
+        }
         Element::Anchor { elements, .. } => sequence_has_formed_format(elements),
         _ => false,
     })
@@ -1089,8 +1106,8 @@ pub(super) fn subtree_has_color<'t>(elements: &[Element<'t>]) -> bool {
 mod targeted_format_scope_tests {
     use super::*;
     use crate::tree::{
-        AttributeMap, CodeBlock, Container, ContainerType, Element, InlineFormatKind,
-        ListItem, ListType, PartialElement,
+        AttributeMap, CodeBlock, ColorElement, Container, ContainerType, Element,
+        InlineFormatKind, ListItem, ListType, PartialElement,
     };
 
     fn list(items: Vec<ListItem<'static>>, explicit: bool) -> Element<'static> {
@@ -1277,21 +1294,21 @@ mod targeted_format_scope_tests {
         );
         let _ = sequence_has_formed_format(&[
             Element::Text(cow!("x")),
-            Element::Color {
+            Element::Color(Box::new(ColorElement {
                 color: cow!("red"),
                 background: false,
                 elements: vec![Element::Text(cow!("y"))],
                 attributes: AttributeMap::new(),
-            },
+            })),
         ]);
         let nested = Container::new(
             ContainerType::Hidden,
-            vec![Element::Color {
+            vec![Element::Color(Box::new(ColorElement {
                 color: cow!("red"),
                 background: false,
                 elements: Vec::new(),
                 attributes: AttributeMap::new(),
-            }],
+            }))],
             AttributeMap::new(),
         );
         assert!(subtree_has_color(&[Element::Container(nested)]));
@@ -1423,12 +1440,12 @@ mod targeted_format_scope_branch_tests {
 
     #[test]
     fn format_explicit_list_segments_returns_none_for_non_crossing_color() {
-        let mut color = Element::Color {
+        let mut color = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![text!("plain")],
             attributes: AttributeMap::new(),
-        };
+        }));
         assert!(format_explicit_list_segments(&mut color).is_none());
     }
 
@@ -1436,7 +1453,7 @@ mod targeted_format_scope_branch_tests {
     fn format_explicit_list_segments_segments_stopped_color_lists() {
         let mut attributes = AttributeMap::new();
         attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
-        let mut color = Element::Color {
+        let mut color = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![
@@ -1445,7 +1462,7 @@ mod targeted_format_scope_branch_tests {
                 list(vec![item(vec![text!("two")])], true),
             ],
             attributes,
-        };
+        }));
         let output = format_explicit_list_segments(&mut color)
             .expect("stopped color crossing a list was not segmented");
         assert_eq!(output.len(), 3);
@@ -1460,12 +1477,12 @@ mod targeted_format_scope_branch_tests {
             WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_LEAD_MARKER,
             Cow::Borrowed(""),
         );
-        let mut color = Element::Color {
+        let mut color = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![list(vec![item(vec![text!("one")])], true)],
             attributes,
-        };
+        }));
         let output = format_explicit_list_segments(&mut color)
             .expect("stopped color did not segment");
         assert_eq!(output.len(), 1);

@@ -29,8 +29,8 @@ use crate::render::email::{
     wikidot_obfuscated_email_described,
 };
 use crate::tree::{
-    ContainerType, DefinitionListItem, Element, ListItem, Module, PartialElement,
-    TabViewItem,
+    ColorElement, ContainerType, DefinitionListItem, Element, ListItem, Module,
+    PartialElement, TabViewItem,
 };
 
 pub fn render_elements(ctx: &mut TextContext, elements: &[Element]) {
@@ -329,7 +329,10 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
             };
             ctx.push_str(&formatted);
         }
-        Element::Color { elements, .. } => render_elements(ctx, elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            render_elements(ctx, elements)
+        }
         Element::Code(code_block) => {
             ctx.add_newline();
             ctx.push_str(&code_block.contents);

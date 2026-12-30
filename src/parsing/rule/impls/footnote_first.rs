@@ -1,5 +1,5 @@
 use super::prelude::*;
-use crate::tree::PartialElement;
+use crate::tree::{ColorElement, PartialElement};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 enum WikidotContent {
@@ -74,7 +74,9 @@ pub(super) fn remove_first_footnote(elements: &mut Vec<Element<'_>>) -> bool {
                 WikidotContent::Empty
             }
             Element::Container(container) => wikidot_content(container.elements()),
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            Element::Anchor { elements, .. } => wikidot_content(elements),
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
                 wikidot_content(elements)
             }
             Element::Footnote(_) => WikidotContent::FootnoteFirst,
@@ -103,7 +105,9 @@ pub(super) fn remove_first_footnote(elements: &mut Vec<Element<'_>>) -> bool {
 fn remove_first_footnote_from_element(element: &mut Element<'_>) -> bool {
     match element {
         Element::Container(container) => remove_first_footnote(container.elements_mut()),
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => remove_first_footnote(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_mut();
             remove_first_footnote(elements)
         }
         _ => false,
@@ -119,7 +123,9 @@ fn wikidot_content(elements: &[Element<'_>]) -> WikidotContent {
                 WikidotContent::Empty
             }
             Element::Container(container) => wikidot_content(container.elements()),
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            Element::Anchor { elements, .. } => wikidot_content(elements),
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
                 wikidot_content(elements)
             }
             Element::Footnote(_) => WikidotContent::FootnoteFirst,
@@ -250,7 +256,7 @@ mod targeted_footnote_first_tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;
     use crate::settings::{WikitextMode, WikitextSettings};
-    use crate::tree::{Element, PartialElement};
+    use crate::tree::{ColorElement, Element, PartialElement};
 
     #[test]
     fn footnote_first_helper_edges() {
@@ -291,12 +297,12 @@ mod targeted_footnote_first_tests {
             elements: vec![Element::Footnote(1.into())],
         }];
         assert!(remove_first_footnote(&mut elements));
-        let mut elements = vec![Element::Color {
+        let mut elements = vec![Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![Element::Text(cow!("x"))],
             attributes: crate::tree::AttributeMap::new(),
-        }];
+        }))];
         assert!(!remove_first_footnote(&mut elements));
         let mut elements = vec![Element::Text(cow!("x"))];
         assert!(!remove_first_footnote(&mut elements));

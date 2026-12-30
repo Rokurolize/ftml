@@ -192,9 +192,12 @@ pub(super) fn stopped_pre_segment(element: &Element<'_>) -> bool {
             .attributes()
             .get()
             .contains_key(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER),
-        Element::Color { attributes, .. } => attributes
-            .get()
-            .contains_key(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER),
+        Element::Color(color) => {
+            let ColorElement { attributes, .. } = color.as_ref();
+            attributes
+                .get()
+                .contains_key(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER)
+        }
         _ => false,
     }
 }
@@ -206,7 +209,8 @@ pub(super) fn clear_stop_marker(element: &mut Element<'_>) {
                 .attributes_mut()
                 .remove(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER);
         }
-        Element::Color { attributes, .. } => {
+        Element::Color(color) => {
+            let ColorElement { attributes, .. } = color.as_mut();
             attributes.remove(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER);
         }
         _ => {}
@@ -443,12 +447,12 @@ mod targeted_marker_tests {
                 .contains_key(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER)
         );
 
-        let mut color = Element::Color {
+        let mut color = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: Vec::new(),
             attributes,
-        };
+        }));
         clear_stop_marker(&mut color);
         let attributes = test_color_attributes(&color).unwrap();
         assert!(

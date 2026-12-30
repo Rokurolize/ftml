@@ -34,8 +34,8 @@ use crate::parsing::{
     DepthItem, DepthList, ParagraphSplitEntry, ParagraphSplitKind, process_depths,
 };
 use crate::tree::{
-    AttributeMap, Container, ContainerType, ListItem, ListType, PartialElement, Tab,
-    TabViewItem, WikidotBlockShell,
+    AttributeMap, ColorElement, Container, ContainerType, ListItem, ListType,
+    PartialElement, Tab, TabViewItem, WikidotBlockShell,
 };
 
 const MAX_BLOCKQUOTE_DEPTH: usize = 128;
@@ -3484,7 +3484,8 @@ fn is_wikidot_multiline_inline_token(element: &Element<'_>) -> bool {
         Element::Anchor { elements, .. } => {
             elements.iter().any(is_wikidot_multiline_inline_token)
         }
-        Element::Color { elements, .. } => {
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             elements.iter().any(is_wikidot_multiline_inline_token)
         }
         _ => false,

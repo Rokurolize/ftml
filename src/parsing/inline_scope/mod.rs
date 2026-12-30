@@ -1,7 +1,7 @@
 use crate::tree::{
     Alignment, AnchorTarget, AttributeMap, Bibliography, BibliographyList,
-    BibliographyScopeWrapper, Container, ContainerType, Element, Heading, HeadingReopen,
-    InlineFormatKind, LinkLabel, LinkLocation, LinkType, ListItem, Module,
+    BibliographyScopeWrapper, ColorElement, Container, ContainerType, Element, Heading,
+    HeadingReopen, InlineFormatKind, LinkLabel, LinkLocation, LinkType, ListItem, Module,
     PartialElement, TabViewItem, TableType, WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER,
     WIKIDOT_CENTER_MONO_LEADING_SPACE_MARKER,
     WIKIDOT_CENTERED_DIV_CLOSE_PARAGRAPH_MARKER, WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER,
@@ -120,12 +120,14 @@ impl<'t> ScopeWrapper<'t> {
             ScopeWrapper::Container { ctype, attributes } => {
                 Element::Container(Container::new(*ctype, elements, attributes.clone()))
             }
-            ScopeWrapper::Color { color, background } => Element::Color {
-                color: color.clone(),
-                background: *background,
-                elements,
-                attributes: AttributeMap::new(),
-            },
+            ScopeWrapper::Color { color, background } => {
+                Element::Color(Box::new(ColorElement {
+                    color: color.clone(),
+                    background: *background,
+                    elements,
+                    attributes: AttributeMap::new(),
+                }))
+            }
             ScopeWrapper::Anchor { attributes, target } => Element::Anchor {
                 target: *target,
                 attributes: attributes.clone(),
@@ -1576,7 +1578,9 @@ fn scan_element_features(element: &Element<'_>, features: &mut u32) {
                 scan_slice_features(item.elements(), features);
             }
         }
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => scan_slice_features(elements, features),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             scan_slice_features(elements, features)
         }
         Element::Include(include) => scan_slice_features(&include.elements, features),
@@ -2489,12 +2493,13 @@ fn flatten_crossing_inline_containers<'t>(elements: &mut Vec<Element<'t>>) {
                         .push(Element::Partial(PartialElement::InlineFormatClose(kind)));
                 }
             }
-            Element::Color {
-                color,
-                background,
-                elements: children,
-                ..
-            } => {
+            Element::Color(color) => {
+                let ColorElement {
+                    color,
+                    background,
+                    elements: children,
+                    ..
+                } = color.as_mut();
                 output.push(Element::Partial(PartialElement::InlineColorOpen(
                     color.clone(),
                     *background,
@@ -2985,7 +2990,11 @@ fn element_has_visible_content(element: &Element<'_>) -> bool {
         Element::Container(container) => {
             container.elements().iter().any(element_has_visible_content)
         }
-        Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+        Element::Anchor { elements, .. } => {
+            elements.iter().any(element_has_visible_content)
+        }
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             elements.iter().any(element_has_visible_content)
         }
         Element::Collapsible(collapsible) => {
@@ -4645,8 +4654,11 @@ fn scope_tail_ends_with_break(elements: &[Element<'_>]) -> bool {
             {
                 current = container.elements().last();
             }
-            Some(Element::Color { elements, .. })
-            | Some(Element::Anchor { elements, .. }) => {
+            Some(Element::Anchor { elements, .. }) => {
+                current = elements.last();
+            }
+            Some(Element::Color(color)) => {
+                let ColorElement { elements, .. } = color.as_ref();
                 current = elements.last();
             }
             _ => return false,
@@ -4681,9 +4693,15 @@ fn deep_tail_is_break_unit(
                     .is_some_and(|last| deep_tail_is_break_unit(last, chain))
             }
         }
-        Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements
+        Element::Anchor { elements, .. } => elements
             .last()
             .is_some_and(|last| deep_tail_is_break_unit(last, chain)),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements
+                .last()
+                .is_some_and(|last| deep_tail_is_break_unit(last, chain))
+        }
         _ => false,
     }
 }
@@ -4754,7 +4772,9 @@ fn amend_scope_tail<'t>(
         {
             amend_scope_tail(container.elements_mut(), &chain[1..])
         }
-        Some(Element::Anchor { elements, .. } | Element::Color { elements, .. }) => {
+        Some(Element::Anchor { elements, .. }) => amend_scope_tail(elements, chain),
+        Some(Element::Color(color)) => {
+            let ColorElement { elements, .. } = color.as_mut();
             amend_scope_tail(elements, chain)
         }
         _ => false,
@@ -5746,7 +5766,10 @@ fn strip_leading_line_break(elements: &mut Vec<Element<'_>>) -> bool {
                 strip_leading_line_break(container.elements_mut())
             }
         }
-        Some(Element::Color { elements, .. }) => strip_leading_line_break(elements),
+        Some(Element::Color(color)) => {
+            let ColorElement { elements, .. } = color.as_mut();
+            strip_leading_line_break(elements)
+        }
         _ => false,
     }
 }
@@ -5755,7 +5778,10 @@ fn sequence_has_content(elements: &[Element<'_>]) -> bool {
     elements.iter().any(|element| match element {
         Element::LineBreak | Element::LineBreaks(_) => false,
         Element::Container(container) => sequence_has_content(container.elements()),
-        Element::Color { elements, .. } => sequence_has_content(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            sequence_has_content(elements)
+        }
         Element::Text(text) => !text.is_empty(),
         _ => true,
     })
@@ -5765,7 +5791,10 @@ fn sequence_has_inline_content(elements: &[Element<'_>]) -> bool {
     elements.iter().any(|element| match element {
         Element::LineBreak | Element::LineBreaks(_) | Element::Partial(_) => false,
         Element::Container(container) => !container.elements().is_empty(),
-        Element::Color { elements, .. } => !elements.is_empty(),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            !elements.is_empty()
+        }
         _ => true,
     })
 }
@@ -5822,7 +5851,10 @@ fn append_root_sequence<'t>(
                 let tail_elements: &[Element<'t>] = match tail {
                     Element::Container(tail_container) => tail_container.elements(),
                     Element::Anchor { elements, .. } => elements,
-                    Element::Color { elements, .. } => elements,
+                    Element::Color(color) => {
+                        let ColorElement { elements, .. } = color.as_ref();
+                        elements
+                    }
                     _ => return false,
                 };
                 let is_break_or_empty_owner = |element: &Element<'_>| {
@@ -5867,7 +5899,10 @@ fn paragraph_scope_tail_continues<'t>(tail: &Element<'t>, next: &Element<'t>) ->
     let tail_elements: &[Element<'t>] = match tail {
         Element::Container(tail_container) => tail_container.elements(),
         Element::Anchor { elements, .. } => elements,
-        Element::Color { elements, .. } => elements,
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements
+        }
         _ => unreachable!(),
     };
     let is_break_or_empty_owner = |element: &Element<'_>| {
@@ -5929,7 +5964,11 @@ fn prelist_inline_element(element: &Element<'_>) -> bool {
 fn trim_prelist_scope_tail_space(element: &mut Element<'_>) {
     let children = match element {
         Element::Container(container) => container.elements_mut(),
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => elements,
+        Element::Anchor { elements, .. } => elements,
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_mut();
+            elements
+        }
         _ => return,
     };
     while matches!(
@@ -6043,12 +6082,20 @@ fn deep_scope_sibling_merge<'t>(
     }
     let next_children = match next {
         Element::Container(c) => Vec::from(c),
-        Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements,
+        Element::Anchor { elements, .. } => elements,
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = *color;
+            elements
+        }
         _ => unreachable!(),
     };
     let prev_children = match previous {
         Element::Container(c) => c.elements_mut(),
-        Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements,
+        Element::Anchor { elements, .. } => elements,
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_mut();
+            elements
+        }
         _ => unreachable!(),
     };
     for child in next_children {
@@ -7409,7 +7456,10 @@ fn lower_self_contained_inline_scope_element<'t, I>(
                 );
                 let children = match &mut element {
                     Element::Container(data) => std::mem::take(data.elements_mut()),
-                    Element::Color { elements, .. } => std::mem::take(elements),
+                    Element::Color(color) => {
+                        let ColorElement { elements, .. } = color.as_mut();
+                        std::mem::take(elements)
+                    }
                     _ => unreachable!("lowered inline scope is container or color"),
                 };
                 state.run.extend(children);
@@ -8817,15 +8867,18 @@ fn inline_scope_parts<'t>(
                 },
             ))
         }
-        Element::Color {
-            color, background, ..
-        } => Some((
-            InlineTag::Span,
-            ScopeWrapper::Color {
-                color: color.clone(),
-                background: *background,
-            },
-        )),
+        Element::Color(color) => {
+            let ColorElement {
+                color, background, ..
+            } = color.as_ref();
+            Some((
+                InlineTag::Span,
+                ScopeWrapper::Color {
+                    color: color.clone(),
+                    background: *background,
+                },
+            ))
+        }
         Element::Raw(_) | Element::AngleRaw(_) => Some((
             InlineTag::Span,
             ScopeWrapper::Container {
@@ -8840,7 +8893,10 @@ fn inline_scope_parts<'t>(
 fn subtree_children<'a, 't>(element: &'a Element<'t>) -> Option<&'a [Element<'t>]> {
     match element {
         Element::Container(container) => Some(container.elements()),
-        Element::Color { elements, .. } => Some(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            Some(elements)
+        }
         _ => None,
     }
 }
@@ -8850,7 +8906,10 @@ fn subtree_children_mut<'a, 't>(
 ) -> Option<&'a mut [Element<'t>]> {
     match element {
         Element::Container(container) => Some(container.elements_mut()),
-        Element::Color { elements, .. } => Some(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_mut();
+            Some(elements)
+        }
         _ => None,
     }
 }
@@ -9020,18 +9079,19 @@ fn same_scope_wrapper(a: &Element<'_>, b: &Element<'_>) -> bool {
                 && x.attributes() == y.attributes()
                 && is_inline_scope_ctype(x.ctype())
         }
-        (
-            Element::Color {
+        (Element::Color(color_x), Element::Color(color_y)) => {
+            let ColorElement {
                 color: x_color,
                 background: x_background,
                 ..
-            },
-            Element::Color {
+            } = color_x.as_ref();
+            let ColorElement {
                 color: y_color,
                 background: y_background,
                 ..
-            },
-        ) => x_color == y_color && x_background == y_background,
+            } = color_y.as_ref();
+            x_color == y_color && x_background == y_background
+        }
         (
             Element::Anchor {
                 target: x_target,
@@ -9051,7 +9111,10 @@ fn same_scope_wrapper(a: &Element<'_>, b: &Element<'_>) -> bool {
 fn scope_children_mut<'a, 't>(element: &'a mut Element<'t>) -> &'a mut Vec<Element<'t>> {
     match element {
         Element::Container(container) => container.elements_mut(),
-        Element::Color { elements, .. } => elements,
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_mut();
+            elements
+        }
         Element::Anchor { elements, .. } => elements,
         _ => unreachable!("scope wrapper element"),
     }
@@ -9067,23 +9130,19 @@ fn scope_sibling_merge<'t>(previous: &mut Element<'t>, next: Element<'t>) -> boo
             previous.elements_mut().extend(Vec::from(next));
             true
         }
-        (
-            Element::Color {
-                color: previous_color,
-                background: previous_background,
-                elements: previous_elements,
-                attributes: previous_attributes,
-            },
-            Element::Color {
-                color: next_color,
-                background: next_background,
-                elements: next_elements,
-                attributes: next_attributes,
-            },
-        ) if previous_color == &next_color
-            && previous_background == &next_background
-            && previous_attributes == &next_attributes =>
+        (Element::Color(prev_color), Element::Color(next_color))
+            if prev_color.color == next_color.color
+                && prev_color.background == next_color.background
+                && prev_color.attributes == next_color.attributes =>
         {
+            let ColorElement {
+                elements: previous_elements,
+                ..
+            } = prev_color.as_mut();
+            let ColorElement {
+                elements: next_elements,
+                ..
+            } = *next_color;
             previous_elements.extend(next_elements);
             true
         }
@@ -9120,7 +9179,10 @@ fn elements_render_empty(elements: &[Element<'_>]) -> bool {
 fn scope_wrapper_is_empty(element: &Element<'_>) -> bool {
     match element {
         Element::Container(container) => elements_render_empty(container.elements()),
-        Element::Color { elements, .. } => elements_render_empty(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements_render_empty(elements)
+        }
         Element::Anchor { elements, .. } => elements_render_empty(elements),
         _ => false,
     }
@@ -9147,7 +9209,10 @@ fn empty_inline_scope_vanishes(element: &Element<'_>) -> bool {
                         .get()
                         .contains_key("data-ftml-retain-control-format"))
         }
-        Element::Color { elements, .. } => elements_render_empty(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements_render_empty(elements)
+        }
         _ => false,
     }
 }
@@ -9411,7 +9476,11 @@ fn strip_vanish_run_tail(element: &mut Element) {
         {
             strip_scope_run_tail(container.elements_mut());
         }
-        Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+        Element::Anchor { elements, .. } => {
+            strip_scope_run_tail(elements);
+        }
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_mut();
             strip_scope_run_tail(elements);
         }
         _ => {}
@@ -9435,7 +9504,8 @@ fn vanished_scope_deletes_preceding_run(elements: &[Element], index: usize) -> b
     while next < elements.len()
         && matches!(
             &elements[next],
-            Element::Color { elements, .. } if elements_render_empty(elements)
+            Element::Color(color)
+                if elements_render_empty(&color.elements)
         )
     {
         next += 1;
@@ -9757,7 +9827,8 @@ fn drop_vanished_paragraphs(elements: &mut Vec<Element>) {
             container
                 .attributes_mut()
                 .remove("data-ftml-control-only-format");
-        } else if let Element::Color { attributes, .. } = element {
+        } else if let Element::Color(color) = element {
+            let ColorElement { attributes, .. } = color.as_mut();
             attributes.remove(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER);
         }
     }
@@ -9875,7 +9946,8 @@ fn mark_preserve_trailing_space(element: &mut Element<'_>) {
                 .attributes_mut()
                 .insert(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER, Cow::Borrowed(""));
         }
-        Element::Color { attributes, .. } => {
+        Element::Color(color) => {
+            let ColorElement { attributes, .. } = color.as_mut();
             attributes.insert(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER, Cow::Borrowed(""));
         }
         _ => {}
@@ -9894,11 +9966,12 @@ fn strip_scope_trailing_space(element: &mut Element<'_>) -> bool {
             }
             strip_trailing_space_from_vec(container.elements_mut())
         }
-        Element::Color {
-            elements,
-            attributes,
-            ..
-        } => {
+        Element::Color(color) => {
+            let ColorElement {
+                elements,
+                attributes,
+                ..
+            } = color.as_mut();
             if attributes
                 .get()
                 .contains_key(WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER)
@@ -10202,7 +10275,8 @@ fn element_is_whitespace_only(element: &Element<'_>) -> bool {
         Element::Container(container) => {
             container.elements().iter().all(element_is_whitespace_only)
         }
-        Element::Color { elements, .. } => {
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             elements.iter().all(element_is_whitespace_only)
         }
         _ => false,
@@ -10387,7 +10461,9 @@ fn wrapper_elements_mut<'a, 't>(
         Element::Container(container) if is_inline_scope_ctype(container.ctype()) => {
             Some(container.elements_mut())
         }
-        Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+        Element::Anchor { elements, .. } => Some(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_mut();
             Some(elements)
         }
         _ => None,
@@ -10622,7 +10698,11 @@ fn retain_tail_scope_container(
                         true
                     })
         }
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => {
+            retain_tail_scope_container(elements, wrapper)
+        }
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_mut();
             retain_tail_scope_container(elements, wrapper)
         }
         _ => false,
@@ -10805,7 +10885,10 @@ fn element_has_real_content(element: &Element<'_>) -> bool {
         Element::Container(container) => {
             container.elements().iter().any(element_has_real_content)
         }
-        Element::Color { elements, .. } => elements.iter().any(element_has_real_content),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements.iter().any(element_has_real_content)
+        }
         Element::Anchor { elements, .. } => elements.iter().any(element_has_real_content),
         Element::Partial(_) => false,
         _ => true,
@@ -10823,7 +10906,8 @@ fn element_has_visible_size_content(element: &Element<'_>) -> bool {
             .elements()
             .iter()
             .any(element_has_visible_size_content),
-        Element::Color { elements, .. } => {
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             elements.iter().any(element_has_visible_size_content)
         }
         Element::Anchor { elements, .. } => {
@@ -10863,10 +10947,10 @@ fn trim_trailing_space(elements: &mut Vec<Element<'_>>) {
         }
         return;
     }
-    if let Element::Color {
-        elements: inner, ..
-    } = last
-    {
+    if let Element::Color(color) = last {
+        let ColorElement {
+            elements: inner, ..
+        } = color.as_mut();
         let was_empty = inner.is_empty();
         trim_trailing_space(inner);
         if inner.is_empty() {
@@ -12235,7 +12319,9 @@ pub(crate) fn visit_children<'t>(
                 visit(item.elements());
             }
         }
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => visit(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             visit(elements)
         }
         Element::Collapsible(collapsible) => visit(&collapsible.elements),
@@ -12338,7 +12424,9 @@ fn visit_children_mut_inner<'t>(
                 visit(item.elements_mut());
             }
         }
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => visit(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_mut();
             visit(elements)
         }
         Element::Collapsible(collapsible) => visit(&mut collapsible.elements),
@@ -14159,7 +14247,10 @@ fn subtree_has_closer_literal(element: &Element<'_>) -> bool {
             elements_have_closer_literal(container.elements())
         }
         Element::Anchor { elements, .. } => elements_have_closer_literal(elements),
-        Element::Color { elements, .. } => elements_have_closer_literal(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements_have_closer_literal(elements)
+        }
         _ => false,
     }
 }
@@ -15078,12 +15169,14 @@ mod targeted_inline_scope_tests {
         ]));
         assert!(!list_items_close_inline_scope(&text("x")));
 
-        assert!(!element_has_visible_content(&Element::Color {
-            color: cow!("red"),
-            background: false,
-            elements: Vec::new(),
-            attributes: AttributeMap::new(),
-        }));
+        assert!(!element_has_visible_content(&Element::Color(Box::new(
+            ColorElement {
+                color: cow!("red"),
+                background: false,
+                elements: Vec::new(),
+                attributes: AttributeMap::new(),
+            }
+        ))));
         assert!(element_has_visible_content(&Element::WikidotBlockFrame(
             Box::new(WikidotBlockFrameElement {
                 attributes: AttributeMap::new(),
@@ -15157,12 +15250,12 @@ mod targeted_inline_scope_tests {
     #[test]
     fn small_lowering_helpers_cover_guards_and_wrappers() {
         assert!(matches!(
-            element_wrapper_tag(&Element::Color {
+            element_wrapper_tag(&Element::Color(Box::new(ColorElement {
                 color: cow!("red"),
                 background: false,
                 elements: Vec::new(),
                 attributes: AttributeMap::new(),
-            }),
+            }))),
             Some(InlineTag::Span)
         ));
         let mut plain = text("x");
@@ -15396,12 +15489,12 @@ mod targeted_inline_scope_tests {
             ScopeKind::Anchor
         ));
 
-        let color = Element::Color {
+        let color = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![text("inner")],
             attributes: AttributeMap::new(),
-        };
+        }));
         assert!(subtree_children(&color).is_some());
 
         let wrapper = span_wrapper(AttributeMap::new());
@@ -16030,12 +16123,12 @@ mod targeted_inline_scope_edge_tests {
         ];
         assert_eq!(count_trailing_breaks(&elements), 3);
 
-        let color = Element::Color {
+        let color = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![Element::LineBreak],
             attributes: AttributeMap::new(),
-        };
+        }));
         assert!(deep_tail_is_break_unit(&color, &[]));
         let anchor = Element::Anchor {
             target: None,
@@ -16241,12 +16334,12 @@ mod targeted_inline_scope_edge_tests {
 
     #[test]
     fn append_and_tail_helpers_cover_text_tails_and_paragraphs() {
-        let mut colored = vec![Element::Color {
+        let mut colored = vec![Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![Element::LineBreak],
             attributes: AttributeMap::new(),
-        }];
+        }))];
         assert!(strip_leading_line_break(&mut colored));
 
         let mut output = vec![paragraph(vec![text("tail")])];
@@ -16254,18 +16347,18 @@ mod targeted_inline_scope_edge_tests {
         append_root_sequence(&mut output, &mut sequence, true);
         assert_eq!(output.len(), 2);
 
-        let color_tail = Element::Color {
+        let color_tail = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![text("a")],
             attributes: AttributeMap::new(),
-        };
-        let color_next = Element::Color {
+        }));
+        let color_next = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: Vec::new(),
             attributes: AttributeMap::new(),
-        };
+        }));
         assert!(!paragraph_scope_tail_continues(&color_tail, &color_next));
 
         let mut previous = text("not a paragraph");
@@ -16623,12 +16716,12 @@ mod targeted_inline_scope_edge_tests {
 
     #[test]
     fn vanish_and_space_helpers_cover_color_anchor_and_empty_tails() {
-        let mut color = Element::Color {
+        let mut color = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![text(" ")],
             attributes: AttributeMap::new(),
-        };
+        }));
         strip_vanish_run_tail(&mut color);
         let elements = test_color_elements(&color).unwrap();
         assert!(elements.is_empty());
@@ -16650,12 +16743,12 @@ mod targeted_inline_scope_edge_tests {
 
         let elements = vec![
             text("start"),
-            Element::Color {
+            Element::Color(Box::new(ColorElement {
                 color: cow!("red"),
                 background: false,
                 elements: Vec::new(),
                 attributes: AttributeMap::new(),
-            },
+            })),
         ];
         assert!(vanished_scope_deletes_preceding_run(&elements, 0));
     }
@@ -17040,14 +17133,14 @@ mod targeted_inline_scope_helper_tests {
             attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
             attributes
         };
-        let stopped = Element::Color {
+        let stopped = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![Element::Partial(PartialElement::InlineAnchorClose(cow!(
                 "[[/a]]"
             )))],
             attributes: stopped_attributes,
-        };
+        }));
         let mut elements = vec![stopped, Element::LineBreak];
         let mut ordinal = 0;
         let mut active = ActiveScopes::default();
@@ -17126,7 +17219,7 @@ mod targeted_inline_scope_helper_tests {
             },
         );
 
-        let color = Element::Color {
+        let color = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![Element::Partial(PartialElement::InlineSpanOpen(
@@ -17135,7 +17228,7 @@ mod targeted_inline_scope_helper_tests {
                 false,
             ))],
             attributes: AttributeMap::new(),
-        };
+        }));
         let mut elements = vec![color];
         let mut ordinal = 0;
         let mut active = ActiveScopes::default();
@@ -17165,12 +17258,12 @@ mod targeted_inline_scope_helper_tests {
         let mut ordinal = 0;
         let mut active = ActiveScopes::default();
         let mut trim_next_break = false;
-        let color = Element::Color {
+        let color = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: Vec::new(),
             attributes: AttributeMap::new(),
-        };
+        }));
         lower_self_contained_inline_scope_element(
             &mut state,
             &mut source,
@@ -17188,7 +17281,7 @@ mod targeted_inline_scope_helper_tests {
         let mut source = Vec::new().into_iter().peekable();
         let mut ordinal = 0;
         let mut active = ActiveScopes::default();
-        let color = Element::Color {
+        let color = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![
@@ -17199,7 +17292,7 @@ mod targeted_inline_scope_helper_tests {
                 Element::Partial(PartialElement::InlineColorOpen(cow!("blue"), false)),
             ],
             attributes: AttributeMap::new(),
-        };
+        }));
         lower_self_contained_inline_scope_element(
             &mut state,
             &mut source,
@@ -17299,7 +17392,10 @@ fn test_item_subelement<'a, 't>(item: &'a ListItem<'t>) -> Option<&'a Element<'t
 #[cfg(test)]
 fn test_color_elements<'a, 't>(element: &'a Element<'t>) -> Option<&'a [Element<'t>]> {
     match element {
-        Element::Color { elements, .. } => Some(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            Some(elements)
+        }
         _ => None,
     }
 }
@@ -17309,7 +17405,10 @@ fn test_color_attributes<'a, 't>(
     element: &'a Element<'t>,
 ) -> Option<&'a AttributeMap<'t>> {
     match element {
-        Element::Color { attributes, .. } => Some(attributes),
+        Element::Color(color) => {
+            let ColorElement { attributes, .. } = color.as_ref();
+            Some(attributes)
+        }
         _ => None,
     }
 }
@@ -17398,12 +17497,12 @@ mod targeted_test_helper_checks {
         assert!(test_item_subelement(&items[0]).is_none());
         assert!(test_item_subelement(&items[1]).is_some());
 
-        let color = Element::Color {
+        let color = Element::Color(Box::new(ColorElement {
             color: Cow::Borrowed("red"),
             background: false,
             elements: Vec::new(),
             attributes: AttributeMap::new(),
-        };
+        }));
         assert!(test_color_elements(&color).is_some());
         assert!(test_color_attributes(&color).is_some());
 
@@ -18722,12 +18821,12 @@ mod coverage_batch5_inline_scope_tests {
             ..Default::default()
         };
         let mut trim_next_break = false;
-        let color = Element::Color {
+        let color = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: span_sequence(),
             attributes: AttributeMap::new(),
-        };
+        }));
         lower_self_contained_inline_scope_element(
             &mut state,
             &mut source,

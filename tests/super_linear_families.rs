@@ -99,6 +99,27 @@ fn repeated_unclosed_div_openers_stay_bounded() {
 }
 
 #[test]
+fn repeated_unclosed_block_heads_stay_bounded() {
+    // A `[[name ` head with no `]]` anywhere after it used to rescan the
+    // tail once per opener in several places: the extra-bracket link
+    // probe (closer search, label scan, footnote scan), the block-pairs
+    // head-extent scan, the inline-marker head-end scan, and, for a known
+    // name like `math`, argument collection stepping to InputEnd. Each
+    // scan is now answered from a monotone cache or a one-pass table, so
+    // counted work stays linear; the heads still render literally.
+    for unit in ["[[x ", "[[math "] {
+        let count = 2048;
+        let input = unit.repeat(count);
+        let (html, work) = render_counted(&input);
+        assert!(
+            ftml::work_within_linear_bound(256, 4096),
+            "{unit:?} x {count} used {work} work units",
+        );
+        assert_eq!(html.matches(unit.trim_end()).count(), count, "{unit:?}");
+    }
+}
+
+#[test]
 fn unclosed_body_blocks_render_literally_without_closers() {
     for input in [
         "[[note]]\nx",

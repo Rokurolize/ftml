@@ -655,6 +655,10 @@ pub(super) struct ScanMemoCache<'t> {
     link_target_stop: [Option<(usize, Option<usize>)>; 2],
     raw_forbids_stop: Option<(usize, Option<usize>)>,
     close_target_whitespace_stop: Option<(usize, Option<usize>)>,
+    double_close_bracket_stop: Option<(usize, Option<usize>)>,
+    label_close_or_break_stop: Option<(usize, Option<usize>)>,
+    wikidot_footnote_label_scan: Option<(usize, Option<usize>, usize)>,
+    collect_resolved_input_end: Vec<(Vec<Token>, Vec<Token>, u64, usize)>,
     closer_scan: CloserScanCache,
     wikidot_size_scan: Option<WikidotSizeScan>,
     wikidot_div_spends_close_table: Option<DivSpendsCloseTable>,
@@ -7038,12 +7042,130 @@ impl<'r, 't> Parser<'r, 't> {
             start,
         )
     }
+
+    /// First `]]` at or after `start`, monotone-cached: successive starts
+    /// only move forward, so the document is scanned once. Callers probing
+    /// every unclosed `[[` head for its closer would otherwise rescan the
+    /// tail per opener.
+    pub(crate) fn first_double_close_bracket_after(&self, start: usize) -> Option<usize> {
+        let mut cache = self.shared.store.memos.borrow_mut();
+        find_substring_forward(
+            self.full_text().inner(),
+            &mut cache.double_close_bracket_stop,
+            b"]]",
+            start,
+        )
+    }
+
+    /// First `]` or line break at or after `start`, monotone-cached like
+    /// `first_double_close_bracket_after`.
+    pub(crate) fn first_label_close_or_break_after(&self, start: usize) -> Option<usize> {
+        let mut cache = self.shared.store.memos.borrow_mut();
+        find_stop_byte_forward(
+            self.full_text().inner(),
+            &mut cache.label_close_or_break_stop,
+            b"]\n",
+            start,
+        )
+    }
+
+    /// Cached outcome of the extra-bracket label footnote scan: a scan from
+    /// `from` either found a complete footnote opener at `found` before any
+    /// barrier token, or reached the barrier at `barrier` without one. A
+    /// later start visits a subset of the same tokens, so it shares the
+    /// outcome while it stays at or before the found opener / barrier.
+    pub(crate) fn wikidot_footnote_label_scan(&self, start: usize) -> Option<bool> {
+        let cache = self.shared.store.memos.borrow();
+        let (from, found, barrier) = cache.wikidot_footnote_label_scan?;
+        if start < from {
+            return None;
+        }
+        match found {
+            Some(found) if start <= found => Some(true),
+            None if start <= barrier => Some(false),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn record_wikidot_footnote_label_scan(
+        &self,
+        from: usize,
+        found: Option<usize>,
+        barrier: usize,
+    ) {
+        let mut cache = self.shared.store.memos.borrow_mut();
+        match cache.wikidot_footnote_label_scan {
+            Some((existing, _, _)) if existing <= from => {}
+            _ => cache.wikidot_footnote_label_scan = Some((from, found, barrier)),
+        }
+    }
+
+    /// Whether a resolved-text collect with this condition key, started at
+    /// or after the recorded start, provably steps to `InputEnd`: an
+    /// earlier collect with the same key reached `InputEnd` without
+    /// consuming a comment or an iftags segment, and a later start visits
+    /// a subset of the same tokens.
+    pub(crate) fn collect_resolved_reaches_input_end(
+        &self,
+        key: &(Vec<Token>, Vec<Token>, u64),
+        start: usize,
+    ) -> bool {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .collect_resolved_input_end
+            .iter()
+            .any(|(closes, invalids, mode, from)| {
+                *closes == key.0 && *invalids == key.1 && *mode == key.2 && start >= *from
+            })
+    }
+
+    pub(crate) fn record_collect_resolved_input_end(
+        &self,
+        key: &(Vec<Token>, Vec<Token>, u64),
+        from: usize,
+    ) {
+        let mut cache = self.shared.store.memos.borrow_mut();
+        match cache.collect_resolved_input_end.iter_mut().find(
+            |(closes, invalids, mode, _)| {
+                *closes == key.0 && *invalids == key.1 && *mode == key.2
+            },
+        ) {
+            Some((_, _, _, existing)) => *existing = (*existing).min(from),
+            None => cache.collect_resolved_input_end.push((
+                key.0.clone(),
+                key.1.clone(),
+                key.2,
+                from,
+            )),
+        }
+    }
 }
 
 fn source_has_ascii_marker(source: &[u8], marker: &[u8]) -> bool {
     source
         .windows(marker.len())
         .any(|window| window.eq_ignore_ascii_case(marker))
+}
+
+fn find_substring_forward(
+    source: &str,
+    slot: &mut Option<(usize, Option<usize>)>,
+    needle: &[u8],
+    start: usize,
+) -> Option<usize> {
+    if let Some((scanned_from, found)) = *slot
+        && scanned_from <= start
+        && found.is_none_or(|found| found >= start)
+    {
+        return found;
+    }
+    let bytes = source.as_bytes();
+    let found = (start..bytes.len().saturating_sub(needle.len() - 1))
+        .find(|&offset| &bytes[offset..offset + needle.len()] == needle);
+    *slot = Some((start, found));
+    found
 }
 
 fn find_stop_byte_forward(

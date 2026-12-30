@@ -76,13 +76,11 @@ fn wikidot_extra_bracket_complete_block_open(parser: &Parser<'_, '_>) -> bool {
         return false;
     }
     let source = parser.full_text().inner();
-    let Some(rest) = source.get(parser.current().span.end..) else {
+    let rest_start = parser.current().span.end;
+    let Some(close) = parser.first_double_close_bracket_after(rest_start) else {
         return false;
     };
-    let Some(close) = rest.find("]]") else {
-        return false;
-    };
-    let head = &rest[..close];
+    let head = &source[rest_start..close];
     if head.is_empty() || head.bytes().any(|byte| byte.is_ascii_whitespace()) {
         return false;
     }
@@ -108,10 +106,23 @@ fn wikidot_label_opens_attributed_block(
     let Some(rest) = source.get(start..) else {
         return false;
     };
-    let Some(close) = rest.find("]]") else {
-        return false;
+    // In production `source` is a suffix of the full text (the text after
+    // the opener's first bracket), so the closer search can use the
+    // parser's monotone cache; a detached `source` falls back to a plain
+    // search of the slice itself.
+    let full = parser.full_text().inner();
+    let offset = (source.as_ptr() as usize).wrapping_sub(full.as_ptr() as usize);
+    let head = if offset <= full.len() && source.len() <= full.len() - offset {
+        let Some(close) = parser.first_double_close_bracket_after(offset + start) else {
+            return false;
+        };
+        &source[start..start + (close - (offset + start))]
+    } else {
+        let Some(close) = rest.find("]]") else {
+            return false;
+        };
+        &rest[..close]
     };
-    let head = &rest[..close];
     if head.contains(['\n', '\r']) {
         return false;
     }
@@ -135,6 +146,10 @@ where
     if parser.in_footnote() {
         return false;
     }
+    let scan_start = parser.current().span.start;
+    if let Some(cached) = parser.wikidot_footnote_label_scan(scan_start) {
+        return cached;
+    }
     let mut scan = parser.clone();
     loop {
         match scan.current().token {
@@ -153,6 +168,12 @@ where
                     )
                     && opener.has_body_end_block(&super::blocks::BLOCK_FOOTNOTE)
                 {
+                    let found = scan.current().span.start;
+                    parser.record_wikidot_footnote_label_scan(
+                        scan_start,
+                        Some(found),
+                        found,
+                    );
                     return true;
                 }
             }
@@ -161,10 +182,22 @@ where
             | Token::RightLink
             | Token::LineBreak
             | Token::ParagraphBreak
-            | Token::InputEnd => return false,
+            | Token::InputEnd => {
+                parser.record_wikidot_footnote_label_scan(
+                    scan_start,
+                    None,
+                    scan.current().span.start,
+                );
+                return false;
+            }
             _ => {}
         }
         if scan.step().is_err() {
+            parser.record_wikidot_footnote_label_scan(
+                scan_start,
+                None,
+                scan.current().span.start,
+            );
             return false;
         }
     }
@@ -239,9 +272,11 @@ where
     if wikidot_label_has_complete_footnote(&label_probe) {
         return None;
     }
-    while index < bytes.len() && !matches!(bytes[index], b']' | b'\n') {
-        index += 1;
-    }
+    // The label runs to the first `]` or line break; probing that stop
+    // per opener would rescan an unclosed label tail every time.
+    index = parser
+        .first_label_close_or_break_after(start + 1 + label_start)
+        .map_or(bytes.len(), |stop| stop - (start + 1));
     let label = crate::parsing::trim_wikidot_ascii(&inner[label_start..index]);
     let close_start = index;
     while index < bytes.len() && bytes[index] == b']' {

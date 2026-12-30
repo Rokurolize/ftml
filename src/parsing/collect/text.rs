@@ -26,6 +26,31 @@ use super::iftags::{
 use super::prelude::*;
 use std::borrow::Cow;
 
+/// Cache key for the collect-to-`InputEnd` absence proof, or `None` when a
+/// condition is not a plain current-token test (those can depend on more
+/// than the token stream ahead, so their walks are never short-circuited).
+fn collect_input_end_key(
+    parser: &Parser<'_, '_>,
+    closes: &[ParseCondition],
+    invalids: &[ParseCondition],
+    mode: u64,
+) -> Option<(Vec<Token>, Vec<Token>, u64)> {
+    fn tokens(conditions: &[ParseCondition]) -> Option<Vec<Token>> {
+        conditions
+            .iter()
+            .map(|condition| match condition {
+                ParseCondition::CurrentToken(token) => Some(*token),
+                _ => None,
+            })
+            .collect()
+    }
+    Some((
+        tokens(closes)?,
+        tokens(invalids)?,
+        mode * 2 + u64::from(parser.settings().layout.legacy()),
+    ))
+}
+
 #[inline]
 pub fn collect_text<'p, 'r, 't>(
     parser: &'p mut Parser<'r, 't>,
@@ -53,6 +78,13 @@ where
     'r: 't,
 {
     let (start, mut end) = (parser.current(), None);
+    let input_end_key = collect_input_end_key(parser, closes, invalids, 1);
+    if let Some(key) = &input_end_key
+        && parser.collect_resolved_reaches_input_end(key, start.span.start)
+    {
+        parser.jump_to_input_end();
+        return Err(parser.make_err(ParseErrorKind::EndOfInput));
+    }
 
     loop {
         if matches!(
@@ -82,6 +114,9 @@ where
         }
 
         if parser.current().token == Token::InputEnd {
+            if let Some(key) = &input_end_key {
+                parser.record_collect_resolved_input_end(key, start.span.start);
+            }
             return Err(parser.make_err(ParseErrorKind::EndOfInput));
         }
 
@@ -306,6 +341,21 @@ where
     let mut segment_consumed = false;
     let mut fused_close = None::<(usize, usize)>;
     let mut in_quote = false;
+    let mut seen_double_quote = false;
+    let input_end_key = collect_input_end_key(
+        parser,
+        closes,
+        invalids,
+        2 + u64::from(collect.allow_fused_closer) * 4
+            + (collect.fused_name_close as u64) * 8
+            + u64::from(collect.quote_terminator) * 32,
+    );
+    if let Some(key) = &input_end_key
+        && parser.collect_resolved_reaches_input_end(key, start)
+    {
+        parser.jump_to_input_end();
+        return Err(parser.make_err(ParseErrorKind::EndOfInput));
+    }
 
     loop {
         let quoted = collect.quote_terminator && in_quote;
@@ -385,6 +435,16 @@ where
         }
 
         if parser.current().token == Token::InputEnd {
+            // Record the absence proof only for a plain step-over walk: a
+            // consumed comment or segment, or a quote that suppressed a
+            // closer, means a later start could behave differently.
+            if let Some(key) = &input_end_key
+                && output.is_none()
+                && !segment_consumed
+                && !(collect.quote_terminator && seen_double_quote)
+            {
+                parser.record_collect_resolved_input_end(key, start);
+            }
             return Err(parser.make_err(ParseErrorKind::EndOfInput));
         }
 
@@ -452,6 +512,7 @@ where
         }
 
         if parser.current().token == Token::DoubleQuote {
+            seen_double_quote = true;
             in_quote = !in_quote;
         }
         parser.step()?;

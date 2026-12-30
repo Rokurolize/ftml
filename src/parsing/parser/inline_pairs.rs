@@ -110,19 +110,46 @@ fn inline_pairing_splits_at_paired_block(name: &str) -> bool {
         || name == "=="
 }
 
-fn head_end(tokens: &[ExtractedToken<'_>], index: usize) -> Option<usize> {
-    let abort_on_marker = tokens
-        .get(index)
-        .is_some_and(|t| t.token == Token::LeftBlock);
-    for (offset, token) in tokens[index..].iter().enumerate() {
-        match token.token {
-            Token::RightBlock => return Some(index + offset + 1),
-            Token::ParagraphBreak | Token::InputEnd => return None,
-            token if abort_on_marker && is_marker(token) => return None,
-            _ => {}
+/// `head_end` for every token index, from one reverse pass. Probing each
+/// unclosed `[[` head separately rescans the tail per opener, so the
+/// first close / barrier / marker at or after each index is tabulated
+/// once and each head answers in O(1).
+struct HeadEnds {
+    ends: Vec<Option<usize>>,
+}
+
+impl HeadEnds {
+    fn build(tokens: &[ExtractedToken<'_>]) -> Self {
+        crate::work::record_work(tokens.len());
+        let mut ends = vec![None; tokens.len()];
+        let mut next_close = None;
+        let mut next_barrier = None;
+        let mut next_marker = None;
+        for (index, token) in tokens.iter().enumerate().rev() {
+            match token.token {
+                Token::RightBlock => next_close = Some(index),
+                Token::ParagraphBreak | Token::InputEnd => next_barrier = Some(index),
+                token if is_marker(token) => next_marker = Some(index),
+                _ => {}
+            }
+            let abort_on_marker = token.token == Token::LeftBlock;
+            ends[index] = match next_close {
+                Some(close)
+                    if next_barrier.is_none_or(|barrier| close < barrier)
+                        && (!abort_on_marker
+                            || next_marker.is_none_or(|marker| close < marker)) =>
+                {
+                    Some(close + 1)
+                }
+                _ => None,
+            };
         }
+        Self { ends }
     }
-    None
+
+    fn at(&self, index: usize) -> Option<usize> {
+        self.ends.get(index).copied().flatten()
+    }
 }
 
 /// Wikidot's image rule writes an aligned image as a token between two blank
@@ -143,20 +170,30 @@ fn aligned_image_head(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
         .any(|aligned| head.eq_ignore_ascii_case(aligned))
 }
 
+#[cfg(test)]
 fn classify_block(
     tokens: &[ExtractedToken<'_>],
     index: usize,
     pairs: &WikidotBlockPairs,
 ) -> TokenClass {
+    classify_block_with_head_ends(tokens, index, pairs, &HeadEnds::build(tokens))
+}
+
+fn classify_block_with_head_ends(
+    tokens: &[ExtractedToken<'_>],
+    index: usize,
+    pairs: &WikidotBlockPairs,
+    head_ends: &HeadEnds,
+) -> TokenClass {
     if aligned_image_head(tokens, index)
-        && let Some(end) = head_end(tokens, index)
+        && let Some(end) = head_ends.at(index)
     {
         return TokenClass::ImageBarrier(end);
     }
     let Some(name) = block_name(tokens, index) else {
         return TokenClass::Opaque;
     };
-    let Some(end) = head_end(tokens, index) else {
+    let Some(end) = head_ends.at(index) else {
         return TokenClass::Opaque;
     };
     if name.eq_ignore_ascii_case("span") || name.eq_ignore_ascii_case("size") {
@@ -250,11 +287,14 @@ fn classify(
     index: usize,
     line_start: bool,
     pairs: &WikidotBlockPairs,
+    head_ends: &HeadEnds,
 ) -> TokenClass {
     let token = tokens[index].token;
     match token {
         Token::ParagraphBreak | Token::InputEnd => TokenClass::Barrier(index + 1),
-        Token::LeftBlock | Token::LeftBlockEnd => classify_block(tokens, index, pairs),
+        Token::LeftBlock | Token::LeftBlockEnd => {
+            classify_block_with_head_ends(tokens, index, pairs, head_ends)
+        }
         Token::Equals | Token::Colon if line_start => TokenClass::Opaque,
         Token::TableColumn
         | Token::TableColumnTitle
@@ -722,6 +762,7 @@ pub(crate) fn compute_wikidot_inline_markers(
     let mut markers = WikidotInlineMarkers::default();
     let (opaque_tokens, opaque_representatives) = opaque_inline_tokens(source, tokens);
     let clean_barriers = clean_list_barriers(tokens);
+    let head_ends = HeadEnds::build(tokens);
     let mut start = 0;
     let mut opaque = false;
     let mut after_image = false;
@@ -731,7 +772,7 @@ pub(crate) fn compute_wikidot_inline_markers(
     let mut at_line_content_start = true;
     while index < tokens.len() {
         let line_start = at_line_content_start;
-        match classify(tokens, index, line_start, pairs) {
+        match classify(tokens, index, line_start, pairs, &head_ends) {
             TokenClass::Inert => {
                 if tokens[index].token == Token::LineBreak {
                     at_line_content_start = true;
@@ -758,7 +799,7 @@ pub(crate) fn compute_wikidot_inline_markers(
                     continue;
                 }
                 let image = matches!(
-                    classify(tokens, index, line_start, pairs),
+                    classify(tokens, index, line_start, pairs, &head_ends),
                     TokenClass::ImageBarrier(_)
                 );
                 let block_structure_barrier = image

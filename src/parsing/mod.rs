@@ -331,6 +331,7 @@ where
         match self::wikidot_iftags::resolve_wikidot_iftags(
             tokenization.full_text().inner(),
             page_info,
+            settings.enable_html_blocks,
         ) {
             self::wikidot_iftags::WikidotIftagsResolution::NotApplicable => {}
             self::wikidot_iftags::WikidotIftagsResolution::Unchanged => {

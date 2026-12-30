@@ -146,8 +146,8 @@ pub use ftml_core::work::{
 pub use self::parsing::parse;
 pub use self::preproc::{
     WikidotParserFunctionOptions, WikidotZeroOperatorPolicy, preprocess,
-    preprocess_for_layout, resolve_wikidot_parser_functions,
-    resolve_wikidot_parser_functions_with_options,
+    preprocess_for_layout, preprocess_for_layout_with_html_blocks,
+    resolve_wikidot_parser_functions, resolve_wikidot_parser_functions_with_options,
 };
 pub use self::tokenizer::{Tokenization, tokenize};
 pub use self::utf16::Utf16IndexMap;

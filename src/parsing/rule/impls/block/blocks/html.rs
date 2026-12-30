@@ -594,6 +594,45 @@ mod tests {
             "<p>before<br />\n[[html]]<br />\n&lt;b&gt;X&lt;/b&gt;<br />\n[[/html]]</p>",
         );
     }
+
+    #[test]
+    fn preprocessed_adjacent_html_blocks_stay_one_paragraph_when_disabled() {
+        let page_info = PageInfo::dummy();
+        let source = concat!(
+            "[[html]]\n<b>X</b>\n[[/html]]\n",
+            "[[html]]\n<i>Y</i>\n[[/html]]",
+        );
+        for enable_html_blocks in [false, true] {
+            let mut settings =
+                WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+            settings.enable_html_blocks = enable_html_blocks;
+            let mut preprocessed = source.to_owned();
+            crate::preprocess_for_layout_with_html_blocks(
+                &mut preprocessed,
+                Layout::Wikidot,
+                enable_html_blocks,
+            );
+            let tokenization = crate::tokenize(&preprocessed);
+            let (tree, _errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+            let body = crate::render::html::HtmlRender
+                .render(&tree, &page_info, &settings)
+                .body;
+            if enable_html_blocks {
+                assert_eq!(tree.html_blocks.len(), 2, "{body}");
+            } else {
+                assert!(tree.html_blocks.is_empty(), "{tree:#?}");
+                assert_eq!(
+                    body,
+                    concat!(
+                        "<p>[[html]]<br />\n&lt;b&gt;X&lt;/b&gt;<br />\n",
+                        "[[/html]]<br />\n[[html]]<br />\n&lt;i&gt;Y&lt;/i&gt;<br />\n",
+                        "[[/html]]</p>",
+                    ),
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]

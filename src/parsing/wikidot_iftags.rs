@@ -40,6 +40,7 @@ struct MatchedBlock {
 pub(crate) fn resolve_wikidot_iftags(
     source: &str,
     page_info: &PageInfo<'_>,
+    enable_html_blocks: bool,
 ) -> WikidotIftagsResolution {
     if !contains_iftags_opener(source) {
         if crate::preproc::has_comment_interrupted_iftags_opener(source) {
@@ -134,7 +135,7 @@ pub(crate) fn resolve_wikidot_iftags(
     neutralize_newly_formed_pre_iftags(&mut output, &surviving_pre_iftags_starts);
     preserve_post_iftags_space_only_para_leads(&mut output);
 
-    crate::preproc::substitute_wikidot_post_iftags(&mut output);
+    crate::preproc::substitute_wikidot_post_iftags(&mut output, enable_html_blocks);
     WikidotIftagsResolution::Rewritten(output)
 }
 
@@ -540,38 +541,39 @@ mod targeted_tests {
     fn targeted_iftags_helpers_cover_edges() {
         let page = page();
         assert!(matches!(
-            resolve_wikidot_iftags("plain", &page),
+            resolve_wikidot_iftags("plain", &page, true),
             WikidotIftagsResolution::NotApplicable
         ));
         assert!(matches!(
-            resolve_wikidot_iftags("[[iftags +x]]gone[[/iftags]]", &page),
+            resolve_wikidot_iftags("[[iftags +x]]gone[[/iftags]]", &page, true),
             WikidotIftagsResolution::Rewritten(_)
         ));
         assert!(matches!(
-            resolve_wikidot_iftags("[[iftags +x]]gone[[/iftags]]", &page),
+            resolve_wikidot_iftags("[[iftags +x]]gone[[/iftags]]", &page, true),
             WikidotIftagsResolution::Rewritten(_)
         ));
         assert!(matches!(
             resolve_wikidot_iftags(
                 "a@[[iftags +x]]b[[/iftags]]@[[iftags -x]]c[[/iftags]]",
-                &page
+                &page,
+                true
             ),
             WikidotIftagsResolution::Rewritten(_)
         ));
         assert!(matches!(
-            resolve_wikidot_iftags("a@[[iftags -x]]@b[[/iftags]]", &page),
+            resolve_wikidot_iftags("a@[[iftags -x]]@b[[/iftags]]", &page, true),
             WikidotIftagsResolution::Rewritten(_)
         ));
         assert!(matches!(
-            resolve_wikidot_iftags("[[iftags +x]]unclosed", &page),
+            resolve_wikidot_iftags("[[iftags +x]]unclosed", &page, true),
             WikidotIftagsResolution::Unchanged
         ));
         assert!(matches!(
-            resolve_wikidot_iftags("[[iftags +x]]unclosed [!-- x --]", &page),
+            resolve_wikidot_iftags("[[iftags +x]]unclosed [!-- x --]", &page, true),
             WikidotIftagsResolution::Rewritten(_)
         ));
         assert!(matches!(
-            resolve_wikidot_iftags("plain [!-- comment --]", &page),
+            resolve_wikidot_iftags("plain [!-- comment --]", &page, true),
             WikidotIftagsResolution::NotApplicable
         ));
         for source in [
@@ -579,7 +581,7 @@ mod targeted_tests {
             "[[iftags[!--x--]",
             "[!--[[if[!--x--]tags--]",
         ] {
-            let _ = resolve_wikidot_iftags(source, &page);
+            let _ = resolve_wikidot_iftags(source, &page, true);
         }
         assert_eq!(match_iftags_opener("nope", 0), None);
         assert_eq!(match_iftags_opener("[[iftags", 0), None);

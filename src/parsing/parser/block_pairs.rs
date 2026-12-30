@@ -7115,6 +7115,7 @@ mod tests {
                 match crate::parsing::wikidot_iftags::resolve_wikidot_iftags(
                     &case.source,
                     info,
+                    settings.enable_html_blocks,
                 ) {
                     crate::parsing::wikidot_iftags::WikidotIftagsResolution::Rewritten(
                         rewritten,

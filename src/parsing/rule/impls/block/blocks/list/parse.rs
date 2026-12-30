@@ -2590,6 +2590,7 @@ where
             source,
             parser.page_info(),
             parser.settings(),
+            Some(parser.snapshot_shared_registries()),
             row_start,
             insert_at,
             &source[shape.closer_start..shape.closer_end],
@@ -2598,14 +2599,22 @@ where
             shape.closer_end,
         )
     });
-    let Some((next_table, next_errors, native_list, fragment_errors)): Option<(
+    let Some((
+        next_table,
+        next_errors,
+        native_list,
+        fragment_errors,
+        registries,
+    )): Option<(
         crate::tree::Table<'t>,
         Vec<ParseError>,
         Element<'t>,
         Vec<ParseError>,
+        crate::parsing::parser::SharedRegistries<'static>,
     )> = pieces.flatten() else {
         return false;
     };
+    parser.restore_shared_registries(registries);
 
     {
         table.rows.last_mut().into_iter().for_each(|last_row| {
@@ -2649,6 +2658,7 @@ fn crossed_follower_candidate_pieces<'p>(
     source: &str,
     page_info: &crate::data::PageInfo<'p>,
     settings: &crate::settings::WikitextSettings,
+    registries: Option<crate::parsing::parser::SharedRegistries<'_>>,
     row_start: usize,
     insert_at: usize,
     closer_text: &str,
@@ -2660,6 +2670,7 @@ fn crossed_follower_candidate_pieces<'p>(
     Vec<ParseError>,
     Element<'static>,
     Vec<ParseError>,
+    crate::parsing::parser::SharedRegistries<'static>,
 )> {
     let shift = closer_text.len();
     let mut synthetic = String::with_capacity(source.len() + shift);
@@ -2702,6 +2713,9 @@ fn crossed_follower_candidate_pieces<'p>(
     let row_tokenization = tokenization.with_tokens(row_tokens);
     let mut row_parser =
         crate::parsing::parser::Parser::new(&row_tokenization, page_info, settings);
+    if let Some(registries) = registries {
+        row_parser.restore_shared_registries(registries);
+    }
     for _ in 0..row_index {
         row_parser.step().ok()?;
     }
@@ -2736,6 +2750,7 @@ fn crossed_follower_candidate_pieces<'p>(
     let native_tokenization = tokenization.with_tokens(native_tokens);
     let mut native_parser =
         crate::parsing::parser::Parser::new(&native_tokenization, page_info, settings);
+    native_parser.restore_shared_registries(row_parser.snapshot_shared_registries());
     for _ in 0..native_index {
         native_parser.step().ok()?;
     }
@@ -2811,6 +2826,7 @@ fn crossed_follower_candidate_pieces<'p>(
         remap_errors(next_errors),
         native_list,
         remap_errors(fragment_errors),
+        native_parser.snapshot_shared_registries().to_owned(),
     ))
 }
 
@@ -9419,6 +9435,28 @@ mod crossed_pipe_follower_tests {
         WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
     }
 
+    #[test]
+    fn crossed_pipe_follower_keeps_footnote_registries() {
+        use crate::render::{Render, html::HtmlRender};
+
+        let page_info = PageInfo::dummy();
+        let settings = settings();
+        // The spliced native list is parsed by a candidate parser; its
+        // footnote must register in the main registry with the next index,
+        // between the footnotes before and after the crossed tail.
+        let mut source = "before[[footnote]]n1[[/footnote]]\n[[ul]][[li]]0[[/li]][[li]]text\n|| h ||[[/li]][[/ul]]\n|| a [[ul]] b ||\n* || c[[footnote]]n2[[/footnote]] ||\n* d [[/ul]]\nafter[[footnote]]n3[[/footnote]]".to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert_eq!(tree.footnotes.len(), 3, "{source}");
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        for id in ["footnote-1", "footnote-2", "footnote-3"] {
+            assert!(html.contains(id), "{id}: {html}");
+        }
+        assert!(!html.contains("footnote-4"), "{html}");
+        assert_eq!(html.matches("id=\"footnoteref-2\"").count(), 1, "{html}");
+    }
+
     fn base_li_flags() -> LiSegmentFlags {
         LiSegmentFlags {
             in_bibliography_body: false,
@@ -10211,6 +10249,7 @@ mod crossed_pipe_follower_tests {
             source,
             &page_info,
             &settings,
+            None,
             row_start,
             insert_at,
             closer_text,
@@ -10218,19 +10257,21 @@ mod crossed_pipe_follower_tests {
             closer_start,
             closer_end,
         )
-        .map(|(table, next_errors, _list, fragment_errors)| {
-            (
-                table.rows.len(),
-                next_errors
-                    .iter()
-                    .map(|error| (error.span().start, error.span().end))
-                    .collect(),
-                fragment_errors
-                    .iter()
-                    .map(|error| (error.span().start, error.span().end))
-                    .collect(),
-            )
-        })
+        .map(
+            |(table, next_errors, _list, fragment_errors, _registries)| {
+                (
+                    table.rows.len(),
+                    next_errors
+                        .iter()
+                        .map(|error| (error.span().start, error.span().end))
+                        .collect(),
+                    fragment_errors
+                        .iter()
+                        .map(|error| (error.span().start, error.span().end))
+                        .collect(),
+                )
+            },
+        )
     }
 
     fn round20_args(source: &str) -> (usize, usize, usize, usize, usize) {

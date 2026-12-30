@@ -6093,6 +6093,80 @@ mod targeted_div_tests {
     }
 
     #[test]
+    fn scored_flat_div_reject_paths_roll_back_registries() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[div_ class=\"o\"]]\npara[[footnote]]n1[[/footnote]]\n[[/div]]";
+        let closer_byte = source.find("[[/div]]").expect("closer");
+        let body_start = source.find('\n').expect("body newline") + 1;
+
+        // Gap mismatch: the gather stops at an early InputEnd before the
+        // closer byte, so the speculative body is rejected.
+        let base = crate::tokenize(source);
+        let mut gap_tokens: Vec<_> = base
+            .tokens()
+            .iter()
+            .filter(|token| token.span.start < closer_byte)
+            .cloned()
+            .collect();
+        gap_tokens.push(crate::parsing::ExtractedToken {
+            token: Token::InputEnd,
+            slice: "",
+            span: closer_byte - 1..closer_byte - 1,
+        });
+        let gap_custom = base.with_tokens(gap_tokens);
+
+        // End-block error: a whitespace token after the closer marker makes
+        // get_end_block fail in the Wikidot layout.
+        let base = crate::tokenize(source);
+        let mut end_tokens = Vec::new();
+        for token in base.tokens() {
+            end_tokens.push(token.clone());
+            if token.token == Token::LeftBlockEnd {
+                end_tokens.push(crate::parsing::ExtractedToken {
+                    token: Token::Whitespace,
+                    slice: " ",
+                    span: closer_byte + 3..closer_byte + 3,
+                });
+            }
+        }
+        let end_custom = base.with_tokens(end_tokens);
+
+        for tokenization in [&gap_custom, &end_custom] {
+            let mut parser = Parser::new(tokenization, &info, &settings);
+            let pair = crate::parsing::parser::block_pairs::WikidotBlockPair {
+                kind: crate::parsing::parser::block_pairs::WikidotBlockKind::Div,
+                scored: true,
+                head: 0,
+                head_end: 0,
+                head_byte: 0,
+                closer: 0,
+                closer_end: 0,
+                closer_byte,
+                flat: true,
+                exhibited: false,
+                body_start_byte: body_start,
+            };
+            while parser.current().span.start < body_start {
+                parser.step().expect("advance to body");
+            }
+            let mut arguments = Arguments::new();
+            let parsed = try_parse_self_contained_wikidot_scored_flat_div(
+                &mut parser,
+                0,
+                BlockBodyStart::NextPhysicalLine,
+                pair,
+                &mut arguments,
+            )
+            .expect("scored flat helper");
+            assert!(parsed.is_none());
+            // The speculative gather reached the footnote; the reject must
+            // have rolled the registry back to empty.
+            assert_eq!(parser.push_footnote(Vec::new()), 1);
+        }
+    }
+
+    #[test]
     fn unscored_flat_div_returns_none_when_closer_precedes_cursor() {
         let info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);

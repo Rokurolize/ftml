@@ -167,6 +167,12 @@ fn head_name(
             _ => {
                 name_end = token.span.end;
                 index += 1;
+                // Callers only compare the name against "iftags"; a longer
+                // name cannot match, and scanning an unclosed
+                // no-whitespace head to its end per opener is quadratic.
+                if name_end - name_start > 6 {
+                    break;
+                }
             }
         }
     }

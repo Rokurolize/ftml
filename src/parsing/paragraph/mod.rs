@@ -1964,9 +1964,20 @@ where
     let candidate = &source[parser.current().span.start..];
     let after_open = candidate.strip_prefix("[[")?;
     let after_open = after_open.trim_start_matches([' ', '\t']);
-    let name_end = after_open
-        .find(|character: char| character.is_whitespace() || character == ']')
-        .unwrap_or(after_open.len());
+    // Callers only compare the name against "note" and "embed", so a
+    // longer name can be truncated instead of scanning an unclosed
+    // no-whitespace head to its end per opener.
+    let mut name_end = after_open.len();
+    for (offset, character) in after_open.char_indices() {
+        if character.is_whitespace() || character == ']' {
+            name_end = offset;
+            break;
+        }
+        if offset > 5 {
+            name_end = offset + character.len_utf8();
+            break;
+        }
+    }
     Some(&after_open[..name_end])
 }
 

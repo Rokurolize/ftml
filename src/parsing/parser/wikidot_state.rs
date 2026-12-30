@@ -1333,6 +1333,7 @@ fn simple_table_closer_bit(token: Token) -> u16 {
     }
 }
 
+#[cfg(test)]
 fn div_stream_skip_segment(tokens: &[ExtractedToken<'_>], index: usize) -> Option<usize> {
     let mut depth = 0_usize;
     let mut head_closed = false;
@@ -1401,8 +1402,103 @@ fn div_stream_skip_comment(tokens: &[ExtractedToken<'_>], index: usize) -> Optio
     None
 }
 
+/// Bracket-match tables for `div_stream_resolved_name`, built once per
+/// marks computation: the matching `]]` for each `[[`/`[[/` opener, and
+/// the next bracket token at or after each index. Skipping a segment
+/// inside a head name by depth-counting to the end of the document, once
+/// per unclosed opener, is quadratic.
+struct DivStreamTables {
+    match_close: Vec<Option<usize>>,
+    next_bracket: Vec<usize>,
+    comment_no_close_from: std::cell::Cell<Option<usize>>,
+}
+
+impl DivStreamTables {
+    fn build(tokens: &[ExtractedToken<'_>]) -> Self {
+        crate::work::record_work(tokens.len());
+        let mut match_close = vec![None; tokens.len()];
+        let mut stack: Vec<usize> = Vec::new();
+        for (index, token) in tokens.iter().enumerate() {
+            match token.token {
+                Token::LeftBlock | Token::LeftBlockEnd => stack.push(index),
+                Token::RightBlock => {
+                    if let Some(open) = stack.pop() {
+                        match_close[open] = Some(index);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut next_bracket = vec![tokens.len(); tokens.len() + 1];
+        let mut next = tokens.len();
+        for (index, token) in tokens.iter().enumerate().rev() {
+            if matches!(
+                token.token,
+                Token::LeftBlock
+                    | Token::LeftBlockEnd
+                    | Token::RightBlock
+                    | Token::InputEnd
+            ) {
+                next = index;
+            }
+            next_bracket[index] = next;
+        }
+        Self {
+            match_close,
+            next_bracket,
+            comment_no_close_from: std::cell::Cell::new(None),
+        }
+    }
+
+    /// Table form of `div_stream_skip_segment`: the segment's head close,
+    /// then the first top-level end head after it and its close.
+    fn skip_segment(&self, tokens: &[ExtractedToken<'_>], index: usize) -> Option<usize> {
+        let head_close = self.match_close.get(index).copied().flatten()?;
+        let mut cursor = head_close + 1;
+        loop {
+            cursor = *self.next_bracket.get(cursor)?;
+            match tokens.get(cursor)?.token {
+                Token::LeftBlockEnd => {
+                    return self
+                        .match_close
+                        .get(cursor)
+                        .copied()
+                        .flatten()
+                        .map(|close| close + 1);
+                }
+                Token::LeftBlock => {
+                    cursor = self.match_close.get(cursor).copied().flatten()? + 1;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn skip_comment(&self, tokens: &[ExtractedToken<'_>], index: usize) -> Option<usize> {
+        // A comment scan that reaches InputEnd without a close proves
+        // later comment starts also have no close.
+        if self
+            .comment_no_close_from
+            .get()
+            .is_some_and(|from| from <= index)
+        {
+            return None;
+        }
+        let result = div_stream_skip_comment(tokens, index);
+        if result.is_none() {
+            self.comment_no_close_from.set(Some(
+                self.comment_no_close_from
+                    .get()
+                    .map_or(index, |from| from.min(index)),
+            ));
+        }
+        result
+    }
+}
+
 fn div_stream_resolved_name<'a>(
     tokens: &[ExtractedToken<'a>],
+    tables: &DivStreamTables,
     index: usize,
 ) -> Option<(std::borrow::Cow<'a, str>, usize)> {
     let mut name = std::borrow::Cow::Borrowed("");
@@ -1411,14 +1507,23 @@ fn div_stream_resolved_name<'a>(
         crate::work::record_work(1);
         match token.token {
             Token::Identifier => {
-                name.to_mut().push_str(token.slice);
+                // Callers only compare the resolved name against "div", so
+                // stop accumulating once it is longer than that: an
+                // unclosed no-whitespace head would otherwise collect the
+                // whole tail as its name, once per opener.
+                for character in token.slice.chars() {
+                    name.to_mut().push(character);
+                    if name.len() > 3 {
+                        return Some((name, index + 1));
+                    }
+                }
                 index += 1;
             }
-            Token::LeftComment => match div_stream_skip_comment(tokens, index) {
+            Token::LeftComment => match tables.skip_comment(tokens, index) {
                 Some(next) => index = next,
                 None => break,
             },
-            Token::LeftBlock => match div_stream_skip_segment(tokens, index) {
+            Token::LeftBlock => match tables.skip_segment(tokens, index) {
                 Some(next) => index = next,
                 None => break,
             },
@@ -1504,13 +1609,15 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
             .and_then(|token| (token.token == Token::Identifier).then_some(token.slice))
     }
 
-    fn is_div_name(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
-        div_stream_resolved_name(tokens, index)
+    let tables = DivStreamTables::build(tokens);
+    let is_div_name = |index: usize| {
+        div_stream_resolved_name(tokens, &tables, index)
             .is_some_and(|(name, _)| name.eq_ignore_ascii_case("div"))
-    }
+    };
 
-    fn is_div_closer(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
-        let Some((name, after_name)) = div_stream_resolved_name(tokens, index) else {
+    let is_div_closer = |index: usize| {
+        let Some((name, after_name)) = div_stream_resolved_name(tokens, &tables, index)
+        else {
             return false;
         };
         if !name.eq_ignore_ascii_case("div") {
@@ -1526,7 +1633,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
                     | Token::ParagraphBreak
             )
         )
-    }
+    };
 
     let mut resolved: Vec<(usize, u32, u32)> = Vec::new();
     let mut counted_closers: Vec<usize> = Vec::new();
@@ -1610,13 +1717,13 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
                     }
                     index = scan;
                 }
-                _ if is_div_name(tokens, index) => {
+                _ if is_div_name(index) => {
                     region.push((token.span.start, balance, region_ends));
                     balance += 1;
                 }
                 _ => {}
             }
-        } else if token.token == Token::LeftBlockEnd && is_div_closer(tokens, index) {
+        } else if token.token == Token::LeftBlockEnd && is_div_closer(index) {
             // Every real closer token is recorded for the document-wide
             // counts, including ones the balance walk cannot use (an
             // orphan past a balanced region still counts as surplus on

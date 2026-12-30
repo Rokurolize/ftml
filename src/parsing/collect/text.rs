@@ -114,8 +114,11 @@ where
         }
 
         if parser.current().token == Token::InputEnd {
-            if let Some(key) = &input_end_key {
-                parser.record_collect_resolved_input_end(key, start.span.start);
+            match &input_end_key {
+                Some(key) => {
+                    parser.record_collect_resolved_input_end(key, start.span.start)
+                }
+                None => {}
             }
             return Err(parser.make_err(ParseErrorKind::EndOfInput));
         }

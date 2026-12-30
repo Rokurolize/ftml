@@ -116,6 +116,8 @@ pub enum ParseErrorKind {
 
     InvalidInclude,
 
+    InvalidLatex,
+
     ListEmpty,
 
     ListContainsNonItem,
@@ -243,6 +245,7 @@ mod test {
             "BlockMalformedArguments",
         );
         assert_eq!(ParseErrorKind::InvalidUrl.name(), "InvalidUrl");
+        assert_eq!(ParseErrorKind::InvalidLatex.name(), "InvalidLatex");
     }
 
     #[test]

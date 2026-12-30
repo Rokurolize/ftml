@@ -112,7 +112,11 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy()
         && wikidot_math_has_forbidden_latex(latex_source.as_ref())
     {
-        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        // Live Wikidot refuses to save these pages outright (the reference
+        // throws "Invalid LaTeX expression(s) found."), so this rejection
+        // carries its own kind: callers on a save path can refuse the save
+        // while preview contexts keep the literal fallback below.
+        return Err(parser.make_err(ParseErrorKind::InvalidLatex));
     }
     if latex_source.is_empty() && !parser.settings().layout.legacy() {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -1010,8 +1014,11 @@ mod tests {
         for source in rejected {
             let (html, errors) = render_wikidot(source);
             assert!(
-                !errors.is_empty(),
-                "expected parse error for {source:?}, got none ({html})"
+                errors
+                    .iter()
+                    .any(|error| error.kind()
+                        == crate::parsing::ParseErrorKind::InvalidLatex),
+                "expected InvalidLatex parse error for {source:?}, got {errors:#?} ({html})"
             );
             assert!(
                 !html.contains("math-equation"),
@@ -1022,6 +1029,44 @@ mod tests {
                 "forbidden math block must not emit equation number for {source:?}: {html}"
             );
         }
+    }
+
+    #[test]
+    fn wikidot_math_forbidden_latex_carries_invalid_latex_kind() {
+        use crate::parsing::ParseErrorKind;
+
+        // MQ2-0270 and MQ2-0250 exact sources: live Wikidot refuses to save
+        // both (savePage not_ok), so the rejection must be distinguishable
+        // from an ordinary rule failure while the rendered fallback stays
+        // the literal source for preview contexts.
+        let (html, errors) = render_wikidot("[[math]]\\input{x}\n[[/math]]");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.kind() == ParseErrorKind::InvalidLatex),
+            "{errors:#?}"
+        );
+        assert!(html.contains("[[math]]\\input{x}"), "{html}");
+        assert!(html.contains("[[/math]]"), "{html}");
+        assert!(!html.contains("math-equation"), "{html}");
+
+        let (html, errors) = render_wikidot("[[$ $]]\n[[math]]\\input{x}\n[[/math]]");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.kind() == ParseErrorKind::InvalidLatex),
+            "{errors:#?}"
+        );
+        assert!(html.contains("math-inline"), "{html}");
+        assert!(html.contains("[[math]]\\input{x}"), "{html}");
+        assert!(!html.contains("math-equation"), "{html}");
+
+        // Controls: inline math and the Wikijump layout stay allowed and
+        // never carry the rejection kind.
+        let (_, errors) = render_wikidot("[[$ \\include{x} $]]");
+        assert!(errors.is_empty(), "{errors:#?}");
+        let (_, errors) = render(Layout::Wikijump, "[[math]]\n\\input{x}\n[[/math]]");
+        assert!(errors.is_empty(), "{errors:#?}");
     }
 
     #[test]

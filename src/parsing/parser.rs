@@ -577,6 +577,8 @@ pub(crate) struct ParserShared<'t> {
     block_end_scan_token_visits: Cell<usize>,
 }
 
+type WikidotAlignmentLineStates = Rc<Vec<(usize, [bool; 4])>>;
+
 pub(crate) type AnchorShields = (
     crate::preproc::LiteralRegionIndex,
     Vec<std::ops::Range<usize>>,
@@ -640,7 +642,7 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_anchor_closer_counts: RefCell<FastUsizeMap<usize>>,
     wikidot_list_accounting: Option<WikidotListAccounting>,
     wikidot_last_alignment_closers: Option<[Option<usize>; 4]>,
-    wikidot_alignment_line_states: Option<Rc<Vec<(usize, [bool; 4])>>>,
+    wikidot_alignment_line_states: Option<WikidotAlignmentLineStates>,
     wikidot_last_footnote_open: Option<Option<usize>>,
     wikidot_list_marker_lines: Option<Rc<Vec<ListMarkerLine>>>,
     wikidot_anchor_shields: Option<Option<Rc<AnchorShields>>>,

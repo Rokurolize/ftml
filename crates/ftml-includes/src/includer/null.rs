@@ -90,7 +90,7 @@ fn panic_infallible() -> Infallible {
 #[test]
 #[should_panic(expected = "missing page")]
 fn null_includer_invalid_return_callback_panics() {
-    let _ = panic_infallible();
+    match panic_infallible() {}
 }
 
 #[test]

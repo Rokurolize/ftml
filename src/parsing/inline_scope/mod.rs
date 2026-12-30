@@ -12985,7 +12985,7 @@ fn repair_scope_seams_in_vec(elements: &mut Vec<Element<'_>>) {
 /// end in the heading-label container: scopes authored inside the heading
 /// line form a similar chain ending in bare text, and live keeps every
 /// authored level there.
-fn collapse_heading_scope_chain(children: &mut Vec<Element<'_>>) {
+fn collapse_heading_scope_chain(children: &mut [Element<'_>]) {
     fn chain_ends_in_heading_label(elements: &[Element<'_>]) -> bool {
         match elements {
             [Element::Container(container)]

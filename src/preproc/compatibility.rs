@@ -5300,14 +5300,14 @@ mod tests {
     #[test]
     fn literal_block_detection_requires_an_exact_block_name_and_shape() {
         for lookalike in [
-            "[[codeexample]]".into(),
-            "[[raw-data]]".into(),
-            "[[html5]]".into(),
-            "[[mathref theorem]]".into(),
-            "[[equation theorem]]".into(),
-            "[[equationref theorem]]".into(),
-            "[[embed youtube video=abc]]".into(),
-            "[[module css-reset]]".into(),
+            "[[codeexample]]",
+            "[[raw-data]]",
+            "[[html5]]",
+            "[[mathref theorem]]",
+            "[[equation theorem]]",
+            "[[equationref theorem]]",
+            "[[embed youtube video=abc]]",
+            "[[module css-reset]]",
         ] {
             assert_eq!(literal_block_close(lookalike), None, "{lookalike}");
         }
@@ -5742,28 +5742,28 @@ mod targeted_compatibility_tests {
         );
         assert_eq!(
             matching_bibliography_opener(
-                "[[bibliography]]\n[[/bibliography]]".into(),
+                "[[bibliography]]\n[[/bibliography]]",
                 "[[bibliography]]\n".len(),
             ),
             Some(0)
         );
         assert_eq!(
             matching_bibliography_opener(
-                "x[[bibliography]][[/bibliography]]".into(),
+                "x[[bibliography]][[/bibliography]]",
                 "x[[bibliography]]".len(),
             ),
             None
         );
         assert_eq!(
             matching_bibliography_opener(
-                "[[bibliographyx]][[/bibliography]]".into(),
+                "[[bibliographyx]][[/bibliography]]",
                 "[[bibliographyx]]".len(),
             ),
             None
         );
         assert_eq!(
             matching_bibliography_opener(
-                "[[bibliography]][[/bibliography]] extra [[/bibliography]]".into(),
+                "[[bibliography]][[/bibliography]] extra [[/bibliography]]",
                 "[[bibliography]][[/bibliography]] extra ".len(),
             ),
             None
@@ -5799,11 +5799,11 @@ mod targeted_compatibility_tests {
     #[test]
     fn center_close_and_early_closed_canonicalizers_cover_shapes() {
         let source_lines = lines(&[
-            "> body\n".into(),
-            "> [[div]]\n".into(),
-            "> [[/div]]\n".into(),
-            "> [[/div]]\n".into(),
-            "> tail\n".into(),
+            "> body\n",
+            "> [[div]]\n",
+            "> [[/div]]\n",
+            "> [[/div]]\n",
+            "> tail\n",
         ]);
         let literal = vec![false; source_lines.len()];
         assert_eq!(
@@ -5827,7 +5827,7 @@ mod targeted_compatibility_tests {
                 &marker_lines,
                 &marker_literal,
                 0,
-                "> ".into(),
+                "> ",
                 1,
             ),
             None
@@ -5839,88 +5839,88 @@ mod targeted_compatibility_tests {
                 &shallow_lines,
                 &shallow_literal,
                 0,
-                "> ".into(),
+                "> ",
                 1,
             ),
             None
         );
 
         let mut div_lines = lines(&[
-            "[[div]]\n".into(),
-            "[[collapsible]]\n".into(),
-            "[[/div]]\n".into(),
-            "[[div]]\n".into(),
-            "body\n".into(),
-            "[[/collapsible]]\n".into(),
-            "[[/div]]\n".into(),
+            "[[div]]\n",
+            "[[collapsible]]\n",
+            "[[/div]]\n",
+            "[[div]]\n",
+            "body\n",
+            "[[/collapsible]]\n",
+            "[[/div]]\n",
         ]);
         canonicalize_early_closed_div_wrapped_collapsible(&mut div_lines);
         let debug = format!("{div_lines:?}");
         assert!(debug.contains("[[/div]]"), "{debug}");
 
         let mut missing_close = lines(&[
-            "[[div]]\n".into(),
-            "[[collapsible]]\n".into(),
-            "[[/div]]\n".into(),
-            "[[div]]\n".into(),
-            "body\n".into(),
-            "[[/div]]\n".into(),
+            "[[div]]\n",
+            "[[collapsible]]\n",
+            "[[/div]]\n",
+            "[[div]]\n",
+            "body\n",
+            "[[/div]]\n",
         ]);
         canonicalize_early_closed_div_wrapped_collapsible(&mut missing_close);
         let mut bad_div_close = lines(&[
-            "[[div]]\n".into(),
-            "[[collapsible]]\n".into(),
-            "[[/div]]\n".into(),
-            "[[div]]\n".into(),
-            "body\n".into(),
-            "[[/collapsible]]\n".into(),
-            "not a div close\n".into(),
+            "[[div]]\n",
+            "[[collapsible]]\n",
+            "[[/div]]\n",
+            "[[div]]\n",
+            "body\n",
+            "[[/collapsible]]\n",
+            "not a div close\n",
         ]);
         canonicalize_early_closed_div_wrapped_collapsible(&mut bad_div_close);
 
         let mut align_lines = lines(&[
-            "> [[>]]\n".into(),
-            "> [[collapsible]]\n".into(),
-            "> [[/>]]\n".into(),
-            "> body\n".into(),
-            "> [[/collapsible]]\n".into(),
-            "> [[>]]\n".into(),
-            "> [[/>]]\n".into(),
+            "> [[>]]\n",
+            "> [[collapsible]]\n",
+            "> [[/>]]\n",
+            "> body\n",
+            "> [[/collapsible]]\n",
+            "> [[>]]\n",
+            "> [[/>]]\n",
         ]);
         canonicalize_early_closed_align_wrapped_collapsible(&mut align_lines);
         let mut align_no_pair = lines(&[
-            "> [[>]]\n".into(),
-            "> [[collapsible]]\n".into(),
-            "> [[/>]]\n".into(),
-            "> body\n".into(),
-            "> [[/collapsible]]\n".into(),
-            "> plain\n".into(),
-            "> plain\n".into(),
+            "> [[>]]\n",
+            "> [[collapsible]]\n",
+            "> [[/>]]\n",
+            "> body\n",
+            "> [[/collapsible]]\n",
+            "> plain\n",
+            "> plain\n",
         ]);
         canonicalize_early_closed_align_wrapped_collapsible(&mut align_no_pair);
         let mut align_break = lines(&[
-            "> [[>]]\n".into(),
-            "> [[collapsible]]\n".into(),
-            "> [[/>]]\n".into(),
-            "> [[/>]]\n".into(),
-            "> [[/collapsible]]\n".into(),
+            "> [[>]]\n",
+            "> [[collapsible]]\n",
+            "> [[/>]]\n",
+            "> [[/>]]\n",
+            "> [[/collapsible]]\n",
         ]);
         canonicalize_early_closed_align_wrapped_collapsible(&mut align_break);
 
         let mut unquoted = lines(&[
-            "> [[collapsible]]\n".into(),
-            ">> [[/collapsible]]\n".into(),
-            "> [[/collapsible]]\n".into(),
-            "\n".into(),
-            "> [[collapsible]]\n".into(),
-            "> [[/collapsible]]\n".into(),
+            "> [[collapsible]]\n",
+            ">> [[/collapsible]]\n",
+            "> [[/collapsible]]\n",
+            "\n",
+            "> [[collapsible]]\n",
+            "> [[/collapsible]]\n",
         ]);
         let literal_lines = vec![false; unquoted.len()];
         canonicalize_unquoted_collapsible_closers(&mut unquoted, &literal_lines);
         let mut unquoted_with_diff_prefix = lines(&[
-            "> [[collapsible]]\n".into(),
-            "> [[collapsible]]\n".into(),
-            ">> [[/collapsible]]\n".into(),
+            "> [[collapsible]]\n",
+            "> [[collapsible]]\n",
+            ">> [[/collapsible]]\n",
         ]);
         let literal_lines = vec![false; unquoted_with_diff_prefix.len()];
         canonicalize_unquoted_collapsible_closers(
@@ -5928,9 +5928,9 @@ mod targeted_compatibility_tests {
             &literal_lines,
         );
         let mut unquoted_literal = lines(&[
-            "> [[collapsible]]\n".into(),
-            "[!-- literal --]\n".into(),
-            "[[/collapsible]]\n".into(),
+            "> [[collapsible]]\n",
+            "[!-- literal --]\n",
+            "[[/collapsible]]\n",
         ]);
         canonicalize_unquoted_collapsible_closers(
             &mut unquoted_literal,
@@ -5938,11 +5938,11 @@ mod targeted_compatibility_tests {
         );
 
         let substantive = lines(&[
-            "[[div]]\n".into(),
-            "[!-- literal --]\n".into(),
-            "> blank\n".into(),
-            "   \n".into(),
-            "content\n".into(),
+            "[[div]]\n",
+            "[!-- literal --]\n",
+            "> blank\n",
+            "   \n",
+            "content\n",
         ]);
         assert_eq!(
             first_substantive_line_after_open_div(
@@ -5974,7 +5974,7 @@ mod targeted_compatibility_tests {
         let empty_literal = LiteralRegionIndex::for_parser_functions("[[div]]\n");
         assert_eq!(
             wikidot_outer_div_still_open_at_collapsible_close(
-                "[[div]]\n".into(),
+                "[[div]]\n",
                 &empty_literal,
                 100,
                 100,
@@ -6133,11 +6133,11 @@ mod targeted_compatibility_edge_tests {
     #[test]
     fn center_close_insertion_handles_extra_divs_and_shortfall() {
         let source_lines = lines(&[
-            "> body\n".into(),
-            "> [[div]]\n".into(),
-            "> [[/div]]\n".into(),
-            "> [[/div]]\n".into(),
-            "> tail\n".into(),
+            "> body\n",
+            "> [[div]]\n",
+            "> [[/div]]\n",
+            "> [[/div]]\n",
+            "> tail\n",
         ]);
         let literal = vec![false; source_lines.len()];
         assert_eq!(
@@ -6211,9 +6211,9 @@ mod targeted_compatibility_edge_tests {
     #[test]
     fn unquoted_collapsible_closers_cover_mismatched_prefix_pop() {
         let original = lines(&[
-            "> [[collapsible]]\n".into(),
-            ">  [[collapsible]]\n".into(),
-            "> [[/collapsible]]\n".into(),
+            "> [[collapsible]]\n",
+            ">  [[collapsible]]\n",
+            "> [[/collapsible]]\n",
         ]);
         let mut source_lines = original.clone();
         let literal = vec![false; source_lines.len()];
@@ -6224,38 +6224,38 @@ mod targeted_compatibility_edge_tests {
     #[test]
     fn crossed_outer_owner_closers_cover_ol_and_follower_branches() {
         let mut ol_open = lines(&[
-            "[[div]]\n".into(),
-            "[[ol]]\n".into(),
-            "* item\n".into(),
-            "[[/div]]\n".into(),
-            "[[/ol]]\n".into(),
-            "\n".into(),
-            "tail\n".into(),
+            "[[div]]\n",
+            "[[ol]]\n",
+            "* item\n",
+            "[[/div]]\n",
+            "[[/ol]]\n",
+            "\n",
+            "tail\n",
         ]);
         let literal = vec![false; ol_open.len()];
         canonicalize_crossed_outer_owner_closers(&mut ol_open, &literal);
         assert!(ol_open[3].contains(WIKIDOT_CROSSED_OL_OPEN_SENTINEL));
 
         let mut blank_follower = lines(&[
-            "[[div]]\n".into(),
-            "[[ul]]\n".into(),
-            "* item\n".into(),
-            "[[/div]]\n".into(),
-            "\n".into(),
-            "[[/ul]]\n".into(),
-            "\n".into(),
-            "+ H\n".into(),
+            "[[div]]\n",
+            "[[ul]]\n",
+            "* item\n",
+            "[[/div]]\n",
+            "\n",
+            "[[/ul]]\n",
+            "\n",
+            "+ H\n",
         ]);
         let literal = vec![false; blank_follower.len()];
         canonicalize_crossed_outer_owner_closers(&mut blank_follower, &literal);
         assert!(blank_follower[4].is_empty());
 
         let mut eof_follower = lines(&[
-            "> [[div]]\n".into(),
-            "> [[ul]]\n".into(),
-            "> * item\n".into(),
-            "> [[/div]]\n".into(),
-            "> [[/ul]]\n".into(),
+            "> [[div]]\n",
+            "> [[ul]]\n",
+            "> * item\n",
+            "> [[/div]]\n",
+            "> [[/ul]]\n",
         ]);
         let original = eof_follower.clone();
         let literal = vec![false; eof_follower.len()];
@@ -6263,12 +6263,12 @@ mod targeted_compatibility_edge_tests {
         assert_eq!(eof_follower, original);
 
         let mut collapsible_cross = lines(&[
-            "[[div]]\n".into(),
-            "[[collapsible]]\n".into(),
-            "body\n".into(),
-            "[[/div]]\n".into(),
-            "\n".into(),
-            "[[/collapsible]]\n".into(),
+            "[[div]]\n",
+            "[[collapsible]]\n",
+            "body\n",
+            "[[/div]]\n",
+            "\n",
+            "[[/collapsible]]\n",
         ]);
         let literal = vec![false; collapsible_cross.len()];
         canonicalize_crossed_outer_owner_closers(&mut collapsible_cross, &literal);
@@ -6283,12 +6283,12 @@ mod targeted_compatibility_edge_tests {
         assert_eq!(nested_inner, original);
 
         let mut deep_outer = lines(&[
-            "[[div]]\n".into(),
-            "[[ul]]\n".into(),
-            "[[ul]]\n".into(),
-            "body\n".into(),
-            "[[/div]]\n".into(),
-            "tail\n".into(),
+            "[[div]]\n",
+            "[[ul]]\n",
+            "[[ul]]\n",
+            "body\n",
+            "[[/div]]\n",
+            "tail\n",
         ]);
         let original = deep_outer.clone();
         let literal = vec![false; deep_outer.len()];
@@ -6308,13 +6308,13 @@ mod targeted_compatibility_edge_tests {
     #[test]
     fn crossed_center_collapsible_closers_cover_tail_failure_and_early_rewrite() {
         let mut mismatch = lines(&[
-            "[[=]]\n".into(),
-            "[[div]]\n".into(),
-            "[[collapsible]]\n".into(),
-            "[[/=]]\n".into(),
-            "[[=]]\n".into(),
-            "[[/collapsible]]\n".into(),
-            "plain\n".into(),
+            "[[=]]\n",
+            "[[div]]\n",
+            "[[collapsible]]\n",
+            "[[/=]]\n",
+            "[[=]]\n",
+            "[[/collapsible]]\n",
+            "plain\n",
         ]);
         let original = mismatch.clone();
         let literal = vec![false; mismatch.len()];
@@ -6322,10 +6322,10 @@ mod targeted_compatibility_edge_tests {
         assert_eq!(mismatch, original);
 
         let mut early = lines(&[
-            "[[=]]\n".into(),
-            "[[collapsible]]\n".into(),
-            "[[/=]]\n".into(),
-            "[[/collapsible]]\n".into(),
+            "[[=]]\n",
+            "[[collapsible]]\n",
+            "[[/=]]\n",
+            "[[/collapsible]]\n",
         ]);
         let literal = vec![false; early.len()];
         canonicalize_crossed_center_collapsible_closers(&mut early, &literal, false);

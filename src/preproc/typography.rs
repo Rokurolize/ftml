@@ -1046,8 +1046,10 @@ fn typography_protected_ranges_uncached(text: &str, wikidot: bool) -> Vec<Range<
     super::merge_sorted_ranges(ranges)
 }
 
+type InlineMathCacheEntry = (Box<str>, Vec<Range<usize>>);
+
 thread_local! {
-    static INLINE_MATH_CACHE: std::cell::RefCell<Option<(Box<str>, Vec<Range<usize>>)>> =
+    static INLINE_MATH_CACHE: std::cell::RefCell<Option<InlineMathCacheEntry>> =
         const { std::cell::RefCell::new(None) };
 }
 

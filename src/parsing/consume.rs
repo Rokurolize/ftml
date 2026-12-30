@@ -4376,7 +4376,54 @@ pub(crate) fn wikidot_underscore_after_stripped_lead(parser: &Parser<'_, '_>) ->
         || (parser.in_wikidot_center_line() && spaces >= 2 && marker.ends_with('='))
 }
 
+fn try_consume_isolated_malformed_list_run<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<ParseResult<'r, 't, Elements<'t>>> {
+    if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlock {
+        return None;
+    }
+    let mut end =
+        parser.wikidot_isolated_malformed_list_head_end(parser.current().span.start)?;
+    let mut elements = Vec::new();
+    loop {
+        let start = parser.current().span.start;
+        while parser.current().span.end < end {
+            if let Err(error) = parser.step() {
+                return Some(Err(error));
+            }
+        }
+        elements.push(text!(&parser.full_text().inner()[start..end]));
+        if let Err(error) = parser.step() {
+            return Some(Err(error));
+        }
+        if parser.current().token != Token::LineBreak {
+            break;
+        }
+        if let Err(error) = parser.step() {
+            return Some(Err(error));
+        }
+        elements.push(Element::LineBreak);
+        if parser.current().token != Token::LeftBlock {
+            break;
+        }
+        let Some(next_end) =
+            parser.wikidot_isolated_malformed_list_head_end(parser.current().span.start)
+        else {
+            break;
+        };
+        end = next_end;
+    }
+    Some(Ok(ParseSuccess::new(
+        Elements::Multiple(elements),
+        Vec::new(),
+        true,
+    )))
+}
+
 pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {
+    if let Some(result) = try_consume_isolated_malformed_list_run(parser) {
+        return result;
+    }
     if parser.prepare_quote_body_line()? == QuoteBodyLineStatus::Boundary {
         return Err(parser.make_err(ParseErrorKind::EndOfInput));
     }
@@ -4435,9 +4482,9 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
         parser.clear_wikidot_literal_triple_links();
     }
 
+    let current_token = parser.current().token;
     parser.depth_increment()?;
 
-    let current_token = parser.current().token;
     if matches!(current_token, Token::Subscript | Token::Other) {
         let comma_run = try_consume_comma_run_subscript(parser)?;
         if let Some((elements, paragraph_safe)) = comma_run.item {
@@ -4750,6 +4797,45 @@ mod tests {
             parser.step().expect("test token step should succeed");
         }
         parser
+    }
+
+    #[test]
+    fn isolated_malformed_list_run_covers_truncated_steps_and_continuation() {
+        let source = "[[ul]]]";
+        let base = crate::tokenize(source);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization = base.with_tokens(base.tokens()[..2].to_vec());
+        let mut parser = parser_at(&tokenization, &page_info, &settings, 1);
+        let error = try_consume_isolated_malformed_list_run(&mut parser)
+            .expect("isolated malformed list should use the fast path")
+            .expect_err("truncated list token should report end of input");
+        assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
+
+        let mut tokens = base.tokens()[..2].to_vec();
+        tokens[1].span = 0..source.len();
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = parser_at(&tokenization, &page_info, &settings, 1);
+        let error = try_consume_isolated_malformed_list_run(&mut parser)
+            .expect("isolated malformed list should use the fast path")
+            .expect_err("truncated list token should report end of input");
+        assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
+
+        let base = crate::tokenize("[[ul]]]\n");
+        let tokenization = base.with_tokens(base.tokens()[..5].to_vec());
+        let mut parser = parser_at(&tokenization, &page_info, &settings, 1);
+        let error = try_consume_isolated_malformed_list_run(&mut parser)
+            .expect("isolated malformed list should use the fast path")
+            .expect_err("truncated line break should report end of input");
+        assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
+
+        let base = crate::tokenize("[[ul]]]\n[[ol]]]");
+        let mut parser = parser_at(&base, &page_info, &settings, 1);
+        let result = try_consume_isolated_malformed_list_run(&mut parser)
+            .expect("adjacent malformed lists should use the fast path")
+            .expect("complete malformed list run should parse");
+        assert!(matches!(result.item, Elements::Multiple(_)));
     }
 
     #[test]
@@ -5550,6 +5636,29 @@ mod tests {
             RowSuffixCut::Div
         ));
         assert!(!wikidot_flat_align_crossed_blockquote("abc", 5, 2));
+    }
+
+    #[test]
+    fn isolated_malformed_list_run_covers_consecutive_heads_and_step_errors() {
+        let (tokens, page_info, mut settings) = parser_for("[[ul]]]\n[[ol]]]\ntext");
+        settings.layout = Layout::Wikidot;
+        let mut parser = parser_at(&tokens, &page_info, &settings, 1);
+        let result = try_consume_isolated_malformed_list_run(&mut parser)
+            .expect("consecutive malformed heads should engage the run")
+            .expect("consecutive malformed heads should consume cleanly");
+        assert!(matches!(result.item, Elements::Multiple(_)));
+
+        // Truncating the token stream at every length drives each
+        // defensive step-error return in the run consumer: inside the
+        // head, after the head, and after the line break.
+        for source in ["[[ul]]]", "[[ul]]]\n[[ol]]]"] {
+            let base = crate::tokenize(source);
+            for keep in 2..base.tokens().len() {
+                let tokenization = base.with_tokens(base.tokens()[..keep].to_vec());
+                let mut parser = parser_at(&tokenization, &page_info, &settings, 1);
+                let _ = try_consume_isolated_malformed_list_run(&mut parser);
+            }
+        }
     }
 
     #[test]

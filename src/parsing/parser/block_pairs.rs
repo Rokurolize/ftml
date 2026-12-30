@@ -968,6 +968,7 @@ struct ScanIndex<'a, 't> {
     bib_ranges: Vec<(usize, usize)>,
     name_terminators: NameTerminators,
     comment_literal_regions: &'a LiteralRegionIndex,
+    head_terminator_after: Vec<bool>,
 }
 
 struct Scanner<'a, 't> {
@@ -1019,6 +1020,11 @@ impl<'a, 't> Scanner<'a, 't> {
         }
 
         let mut line_of = vec![0_usize; tokens.len()];
+        let mut head_terminator_after = vec![false; tokens.len() + 1];
+        for index in (0..tokens.len()).rev() {
+            head_terminator_after[index] = head_terminator_after[index + 1]
+                || matches!(tokens[index].token, Token::RightBlock | Token::RightLink);
+        }
         let mut line_first: Vec<usize> = Vec::new();
         let mut heading_line: Vec<bool> = Vec::new();
         let mut heading_line_end_bytes: Vec<usize> = Vec::new();
@@ -1178,6 +1184,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 bib_ranges: Vec::new(),
                 name_terminators,
                 comment_literal_regions,
+                head_terminator_after,
             },
             memos: ScanMemos::default(),
             walk: ScanWalkState::new(line_count),
@@ -1933,6 +1940,12 @@ impl<'a, 't> Scanner<'a, 't> {
             .head_extent_no_close_from
             .get()
             .is_some_and(|from| from <= name_end)
+            || !self
+                .index
+                .head_terminator_after
+                .get(name_end + 1)
+                .copied()
+                .unwrap_or(false)
         {
             return None;
         }

@@ -2725,6 +2725,14 @@ fn wikidot_definition_list_follower_behind_glued_comment() {
         HtmlRender.render(&tree, &page_info, &settings).body
     }
 
+    fn render_prepared(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize(source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
     // The reference deletes a comment glued to a follower line's head, together with one preceding break, before classification, so after a blank line the follower still opens or continues the definition list.
     assert_eq!(
         render("text\n\n[!-- c --]: term : def"),
@@ -2732,6 +2740,16 @@ fn wikidot_definition_list_follower_behind_glued_comment() {
     );
     assert_eq!(
         render(": t1 : d1\n\n[!-- c --]: t2 : d2"),
+        "<dl>\n<dt>t1</dt>\n<dd>d1</dd>\n<dt>t2</dt>\n<dd>d2</dd>\n</dl>\n",
+    );
+    // A run of glued comments is deleted as one follower-head run, both
+    // when it opens the list after prose and when it continues one.
+    assert_eq!(
+        render_prepared("text\n[!-- a --][!-- b --]: term : def"),
+        "text<br />\n<dl>\n<dt>term</dt>\n<dd>def</dd>\n</dl>\n",
+    );
+    assert_eq!(
+        render_prepared(": t1 : d1\n[!-- a --][!-- b --]: t2 : d2"),
         "<dl>\n<dt>t1</dt>\n<dd>d1</dd>\n<dt>t2</dt>\n<dd>d2</dd>\n</dl>\n",
     );
     // A space after the comment keeps the follower literal: only a comment
@@ -2743,6 +2761,95 @@ fn wikidot_definition_list_follower_behind_glued_comment() {
     // At the very start of the input no preceding break is deleted with
     // the comment, so the follower stays literal.
     assert_eq!(render("[!-- c --]: term : def"), "<p>: term : def</p>",);
+}
+
+#[cfg(feature = "html")]
+#[test]
+fn wikidot_definition_list_glued_comment_with_generated_value_does_not_vanish() {
+    use crate::data::{PageInfo, PageRef};
+    use crate::delayed::{
+        DelayedInput, GeneratedInput, GeneratedKind, GeneratedValue, InputSegment,
+        SlotBindings, SlotId, TextOrigin, parse_delayed_list,
+    };
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use std::borrow::Cow;
+
+    fn render(source: &str) -> String {
+        let marker = "%%title_linked%%";
+        let start = source.find(marker).expect("generated marker");
+        let end = start + marker.len();
+        let input = DelayedInput::new(
+            source,
+            vec![
+                InputSegment::text(0..start, TextOrigin::Authored),
+                InputSegment::generated(GeneratedInput {
+                    source_range: start..end,
+                    id: SlotId::new(1),
+                    kind: GeneratedKind::PageLink,
+                    occurrence: 0,
+                }),
+                InputSegment::text(end..source.len(), TextOrigin::Authored),
+            ],
+        )
+        .expect("valid delayed fixture");
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
+        let delayed =
+            parse_delayed_list(&input, &page_info, &settings).expect("delayed parse");
+        let bindings = SlotBindings::new(vec![(
+            SlotId::new(1),
+            GeneratedValue::PageLink {
+                page: PageRef::page_only("component:image-block"),
+                label: Cow::Borrowed("Standard Image Block"),
+            },
+        )])
+        .expect("unique bindings");
+        delayed
+            .bind(&bindings)
+            .expect("matching bindings")
+            .render_html(&page_info, &settings)
+            .body()
+            .to_owned()
+    }
+
+    // A comment carrying a generated ListPages value does not vanish as
+    // Elements::None, so it cannot make the follower skip the break or
+    // continue the preceding definition list.
+    assert_eq!(
+        render("text\n[!-- %%title_linked%% --]: term : def"),
+        "text<br />\n<dl>\n<dt>term</dt>\n<dd>def</dd>\n</dl>\n",
+    );
+    assert_eq!(
+        render(": t1 : d1\n\n[!-- %%title_linked%% --]: t2 : d2"),
+        "<dl>\n<dt>t1</dt>\n<dd>d1</dd>\n</dl>\n<dl>\n<dt>t2</dt>\n<dd>d2</dd>\n</dl>\n",
+    );
+
+    // The skip-newline rule itself rejects the non-vanishing comment
+    // instead of treating the follower as comment-glued.
+    let source = "text\n[!-- %%title_linked%% --]: term : def";
+    let marker = "%%title_linked%%";
+    let start = source.find(marker).expect("generated marker");
+    let end = start + marker.len();
+    let segments = vec![
+        InputSegment::text(0..start, TextOrigin::Authored),
+        InputSegment::generated(GeneratedInput {
+            source_range: start..end,
+            id: SlotId::new(1),
+            kind: GeneratedKind::PageLink,
+            occurrence: 0,
+        }),
+        InputSegment::text(end..source.len(), TextOrigin::Authored),
+    ];
+    let tokenization = crate::tokenizer::tokenize_delayed_segments(source, &segments);
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut parser = Parser::new(&tokenization, &page_info, &settings);
+    while parser.current().token != Token::LineBreak {
+        parser.step().expect("advance to line break");
+    }
+    let err = skip_newline(&mut parser).expect_err("non-vanishing comment");
+    assert_eq!(err.kind(), ParseErrorKind::RuleFailed);
 }
 
 #[cfg(test)]

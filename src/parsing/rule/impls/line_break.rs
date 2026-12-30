@@ -406,6 +406,138 @@ mod tests {
     }
 
     #[test]
+    fn wikidot_g3_3458_unterminated_comment_follower_stays_opaque() {
+        // G3 follow-up (#3458): a comment with no terminator cannot be
+        // seen through (the comment rule fails on it), so the follower
+        // keeps the ordinary line-break path and renders literally.
+        assert_eq!(render_wikidot("x\n[!-- c"), "<p>x<br />\n[!&#8212; c</p>");
+        assert_eq!(
+            render_wikidot("[[div]]\nx\n[[/div]]\n[!-- c"),
+            "<div><p>x</p></div><br />\n[!&#8212; c"
+        );
+        assert_eq!(
+            render_wikidot("[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n[!-- c"),
+            "<ul>\n<li>x</li>\n</ul>\n[!&#8212; c"
+        );
+    }
+
+    #[test]
+    fn wikidot_g3_3458_comment_run_before_block_head_classifies_by_head() {
+        // G3 follow-up (#3458): a vanishing comment run (with a space
+        // after the comment, or two comments in a row) glued to a block
+        // head after a block close classifies by the head itself.
+        assert_eq!(
+            render_wikidot("[[div]]\nx\n[[/div]]\n[!-- c --] [[div]]\ny\n[[/div]]"),
+            "<div><p>x</p></div>\n\n<div><p>y</p></div>"
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[div]]\nx\n[[/div]]\n[!-- c --][!-- d --][[div]]\ny\n[[/div]]"
+            ),
+            "<div><p>x</p></div>\n\n<div><p>y</p></div>"
+        );
+        assert_eq!(
+            render_wikidot("x\n[!-- c --]\n|| a || b ||"),
+            "x<br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>"
+        );
+        assert_eq!(
+            render_wikidot(
+                "[[div]]\nx\n[[/div]]\n\n[!-- c --][!-- d --][[div]]\ny\n[[/div]]"
+            ),
+            "<div><p>x</p></div><div><p>y</p></div>"
+        );
+        assert_eq!(
+            render_wikidot("x\n[!-- c --][!-- d --]+ Heading"),
+            "<p>x+ Heading</p>"
+        );
+    }
+
+    #[test]
+    fn wikidot_g3_3458_own_line_eval_unterminated_comment_keeps_break() {
+        use super::line_break_skipped_for_own_line_block;
+        use crate::parsing::{Parser, Token};
+
+        // G3 follow-up (#3458): with the comment's closer not
+        // token-visible (truncated stream, the boundary modelled in
+        // the parser predicate test), the comment rule fails inside
+        // the own-line evaluation, so the break is not skipped.
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let original = crate::tokenize("x\n[!-- c --]y");
+        let mut token_vec = original.tokens().to_vec();
+        let comment_index = token_vec
+            .iter()
+            .position(|token| token.token == Token::LeftComment)
+            .expect("comment token should exist");
+        let input_end = token_vec
+            .last()
+            .cloned()
+            .expect("input end token should exist");
+        token_vec.truncate(comment_index + 2);
+        token_vec.push(input_end);
+        let truncated = original.with_tokens(token_vec);
+        let mut parser = Parser::new(&truncated, &page_info, &settings);
+        parser.step_n(2).unwrap();
+        assert_eq!(parser.current().token, Token::LineBreak);
+        assert!(!line_break_skipped_for_own_line_block(&parser));
+    }
+
+    #[test]
+    fn wikidot_g3_3458_own_line_eval_indented_comment_is_not_transparent() {
+        use super::line_break_skipped_for_own_line_block;
+        use crate::parsing::{Parser, Token};
+
+        // G3 follow-up (#3458): an indented comment before a table
+        // makes the comment rule yield a bare break instead of
+        // vanishing, so the own-line evaluation must not see through
+        // it and the break stays.
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("|| a || b ||\n  [!-- c --]\n|| c || d ||");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while !(parser.current().token == Token::LineBreak
+            && parser.look_ahead(0).map(|token| token.token) == Some(Token::Whitespace)
+            && parser.look_ahead(1).map(|token| token.token) == Some(Token::LeftComment))
+        {
+            parser.step().unwrap();
+        }
+        assert!(!line_break_skipped_for_own_line_block(&parser));
+    }
+
+    #[test]
+    fn wikidot_g3_3458_own_line_eval_comment_run_iterates() {
+        use super::line_break_skipped_for_own_line_block;
+        use crate::parsing::{Parser, Token};
+
+        // G3 follow-up (#3458): two vanishing comments in a row glued
+        // to an own-line head are both consumed by the evaluation
+        // loop before the head classifies the break as skipped.
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("x\n[!-- c --][!-- d --]+ Heading");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step_n(2).unwrap();
+        assert_eq!(parser.current().token, Token::LineBreak);
+        assert!(line_break_skipped_for_own_line_block(&parser));
+    }
+
+    #[test]
+    fn wikidot_g3_3458_indented_comment_before_table_or_deflist_is_not_seen_through() {
+        // G3 follow-up (#3458): an indented comment line before a table
+        // or definition list makes the comment rule yield a bare break
+        // instead of vanishing, so the own-line evaluation must not treat
+        // the comment as transparent; the separator break stays.
+        assert_eq!(
+            render_wikidot("|| a || b ||\n  [!-- c --]\n|| c || d ||"),
+            "<table class=\"wiki-content-table\">\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table><br />\n<table class=\"wiki-content-table\">\n<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n</table>"
+        );
+        assert_eq!(
+            render_wikidot(": t1 : d1\n  [!-- c --]\n: t2 : d2"),
+            "<dl>\n<dt>t1</dt>\n<dd>d1</dd>\n</dl>\n<br />\n<dl>\n<dt>t2</dt>\n<dd>d2</dd>\n</dl>\n"
+        );
+    }
+
+    #[test]
     fn wikidot_literal_unicode_punctuation_stays_literal() {
         assert_eq!(
             render_wikidot("先生……と…… and ‘a’ “b” „c” —"),

@@ -15740,6 +15740,59 @@ mod targeted_parser_helpers_tests {
     }
 
     #[test]
+    fn wikidot_g3_3458_next_line_predicates_opaque_comment_arms() {
+        use crate::data::PageInfo;
+        use crate::layout::Layout;
+        use crate::settings::{WikitextMode, WikitextSettings};
+
+        // G3 follow-up (#3458): the post-list scans classify a comment
+        // follower by what follows the comment (comment_bridge_end
+        // returns Some), but a comment whose closer never appears in the
+        // token stream stays opaque (None): it counts as content and is
+        // not a keep-class head. The scanner only emits a comment token
+        // when a closer exists in the source bytes, so the opaque case
+        // is the boundary where the closer is not token-visible; model
+        // it with a truncated token stream, the same technique as the
+        // truncated boundary predicates test above.
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let original = crate::tokenize("x\n[!-- c --]y");
+        let mut token_vec = original.tokens().to_vec();
+        let comment_index = token_vec
+            .iter()
+            .position(|token| token.token == Token::LeftComment)
+            .expect("comment token should exist");
+        let input_end = token_vec
+            .last()
+            .cloned()
+            .expect("input end token should exist");
+        token_vec.truncate(comment_index + 2);
+        token_vec.push(input_end);
+        let truncated = original.with_tokens(token_vec);
+        let mut parser = Parser::new(&truncated, &page_info, &settings);
+        parser.step_n(2).unwrap();
+        assert_eq!(parser.current().token, Token::LineBreak);
+        assert!(parser.wikidot_next_line_has_content());
+        assert!(!parser.wikidot_next_line_is_post_list_keep_head());
+
+        // A terminated comment glued to a block head classifies by the
+        // head: a div head is a structural boundary, not content.
+        let tokenization = crate::tokenize("x\n[!-- c --][[div]]");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step_n(2).unwrap();
+        assert_eq!(parser.current().token, Token::LineBreak);
+        assert!(!parser.wikidot_next_line_has_content());
+        assert!(!parser.wikidot_next_line_is_post_list_keep_head());
+
+        // A terminated comment glued to a heading stays a keep head.
+        let tokenization = crate::tokenize("x\n[!-- c --]+ Heading");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        parser.step_n(2).unwrap();
+        assert_eq!(parser.current().token, Token::LineBreak);
+        assert!(parser.wikidot_next_line_is_post_list_keep_head());
+    }
+
+    #[test]
     fn targeted_parser_math_and_module_helper_edges() {
         use crate::data::PageInfo;
         use crate::layout::Layout;

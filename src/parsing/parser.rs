@@ -856,6 +856,14 @@ pub(crate) struct WikidotLiClose {
     pub(crate) prev_paired: Option<usize>,
 }
 
+fn wikidot_line_is_list_item(rest: &str) -> bool {
+    matches!(rest, "*" | "#")
+        || rest.starts_with("* ")
+        || rest.starts_with("*\t")
+        || rest.starts_with("# ")
+        || rest.starts_with("#\t")
+}
+
 fn token_starts_line(token: Token) -> bool {
     token == Token::InputStart
         || token == Token::LineBreak
@@ -3688,6 +3696,72 @@ impl<'r, 't> Parser<'r, 't> {
             .rfind('\n')
             .map_or(0, |offset| offset + 1);
         source[line_start..content_start].ends_with([' ', '\t'])
+    }
+
+    /// Indent of a quoted list-item line: the whitespace run after the
+    /// quote markers minus the one separator space. `None` when the line
+    /// containing `byte` is not a quoted list-item line. The quote-body
+    /// preparation consumes the whole whitespace run, so this source scan
+    /// is the only place the authored indent survives.
+    pub(crate) fn wikidot_quoted_list_line_indent(&self, byte: usize) -> Option<usize> {
+        let source = self.full_text.inner();
+        let line_start = source[..byte.min(source.len())]
+            .rfind('\n')
+            .map_or(0, |index| index + 1);
+        let line_end = source[line_start..]
+            .find('\n')
+            .map_or(source.len(), |index| line_start + index);
+        let line = &source[line_start..line_end];
+        let after_markers = line.trim_start_matches('>');
+        if after_markers.len() == line.len() {
+            return None;
+        }
+        let rest = after_markers.trim_start_matches([' ', '\t']);
+        let whitespace = after_markers.len() - rest.len();
+        if !wikidot_line_is_list_item(rest) {
+            return None;
+        }
+        Some(whitespace.saturating_sub(1))
+    }
+
+    /// Whether the previous content lines before the line containing
+    /// `byte` form a real list run: consecutive list-item lines reaching
+    /// back to an unindented item, skipping bare quote lines (which
+    /// vanish in live Wikidot). A spaced empty quote line is content for
+    /// this purpose: it breaks list adjacency. An indented marker line
+    /// after prose is literal text, so a run of indented markers with no
+    /// unindented item behind them is not a list.
+    pub(crate) fn wikidot_previous_content_line_is_list(&self, byte: usize) -> bool {
+        let source = self.full_text.inner();
+        let line_start = source[..byte.min(source.len())]
+            .rfind('\n')
+            .map_or(0, |index| index + 1);
+        // Bounded: a run longer than this is treated as a list run
+        // rather than rescanning it for every following line.
+        for line in source[..line_start].lines().rev().take(128) {
+            let line = line.trim_end_matches('\r');
+            if !line.is_empty() && line.bytes().all(|byte| byte == b'>') {
+                continue;
+            }
+            let after_markers = line.trim_start_matches('>');
+            let quoted = after_markers.len() != line.len();
+            let rest = after_markers.trim_start_matches([' ', '\t']);
+            if !wikidot_line_is_list_item(rest) {
+                return false;
+            }
+            let whitespace = after_markers.len() - rest.len();
+            let indent = if quoted {
+                whitespace.saturating_sub(1)
+            } else {
+                whitespace
+            };
+            if indent == 0 {
+                return true;
+            }
+        }
+        // Either no previous content line, or the bounded scan ran out
+        // inside a long indented run; the latter is treated as a list.
+        source[..line_start].lines().rev().take(129).count() > 128
     }
 
     pub(crate) fn prepare_quote_body_line(
@@ -9089,5 +9163,61 @@ mod targeted_batch3d_tests {
             parser.wikidot_alignment_state_at(input.len()),
             [false, false, true, false]
         );
+    }
+
+    #[test]
+    fn wikidot_quoted_list_line_classification() {
+        for rest in ["*", "#", "* item", "*\titem", "# item", "#\titem"] {
+            assert!(wikidot_line_is_list_item(rest), "{rest:?}");
+        }
+        for rest in ["", "text", "*item", "- item"] {
+            assert!(!wikidot_line_is_list_item(rest), "{rest:?}");
+        }
+
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let input = "> intro\n>  * nested\nplain\n> notlist\n";
+        let tokenization = crate::tokenize(input);
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        let nested_at = input.find("* nested").expect("nested marker");
+        assert_eq!(parser.wikidot_quoted_list_line_indent(nested_at), Some(1));
+        assert!(!parser.wikidot_previous_content_line_is_list(nested_at));
+        let plain_at = input.find("plain").expect("plain line");
+        assert_eq!(parser.wikidot_quoted_list_line_indent(plain_at), None);
+        let notlist_at = input.find("notlist").expect("notlist line");
+        assert_eq!(parser.wikidot_quoted_list_line_indent(notlist_at), None);
+
+        for (input, expected) in [
+            ("> * one\n>\n>  * nested\n", true),
+            ("> * one\n> \n>  * nested\n", false),
+        ] {
+            let tokenization = crate::tokenize(input);
+            let parser = simple_parser(&tokenization, &page_info, &settings);
+            let nested_at = input.find("* nested").expect("nested marker");
+            assert_eq!(
+                parser.wikidot_previous_content_line_is_list(nested_at),
+                expected,
+                "{input:?}"
+            );
+        }
+
+        let mut long_run = String::from("> intro\n");
+        for _ in 0..130 {
+            long_run.push_str(">  * item\n");
+        }
+        let tokenization = crate::tokenize(&long_run);
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        assert!(parser.wikidot_previous_content_line_is_list(long_run.len() - 1));
+
+        for (input, expected) in [("> * item", Some(0)), (">  * item", Some(1))] {
+            let tokenization = crate::tokenize(input);
+            let parser = simple_parser(&tokenization, &page_info, &settings);
+            let marker_at = input.find('*').expect("marker");
+            assert_eq!(
+                parser.wikidot_quoted_list_line_indent(marker_at),
+                expected,
+                "{input:?}"
+            );
+        }
     }
 }

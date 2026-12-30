@@ -249,6 +249,24 @@ where
             return Ok(false);
         }
 
+        // An indented list marker inside a quoted block only forms a
+        // nested item when it directly follows a list line; after prose
+        // it stays literal in live, so the break before it is content,
+        // like the padded plain-text shape above. Quote preparation
+        // consumed the indent, so classify from the source line.
+        if quote_aware
+            && matches!(
+                parser.current().token,
+                Token::BulletItem | Token::NumberedItem
+            )
+            && parser
+                .wikidot_quoted_list_line_indent(parser.current().span.start)
+                .is_some_and(|indent| indent >= 1)
+            && !parser.wikidot_previous_content_line_is_list(parser.current().span.start)
+        {
+            return Ok(false);
+        }
+
         if parser.current().token == Token::Heading
             && parser.look_ahead(0).map(|token| token.token) != Some(Token::Whitespace)
         {

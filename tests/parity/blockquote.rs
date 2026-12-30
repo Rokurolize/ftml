@@ -1651,3 +1651,80 @@ fn wikidot_blockquote_text_before_quoted_collapsible_wraps() {
     assert!(html.contains("<p>intro</p>"), "{html}");
     assert!(html.contains("<br />\noutro</blockquote>"), "{html}");
 }
+
+#[test]
+fn wikidot_blockquote_collapsible_inside_quoted_div_break_seams() {
+    use ftml::render::Render;
+    use ftml::render::html::HtmlRender;
+
+    let page_info = dummy_page_info();
+    let settings = WikitextSettings::from_mode(
+        ftml::settings::WikitextMode::Page,
+        ftml::layout::Layout::Wikidot,
+    );
+    let render = |input: &str| {
+        let mut source = input.to_string();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    let html = render(
+        "> [[div]]\n> intro\n> [[collapsible]]\n> body\n> [[/collapsible]]\n> outro\n> [[/div]]",
+    );
+    assert!(html.contains("<p>intro</p>"), "{html}");
+    assert!(!html.contains("<p>intro<br />"), "{html}");
+    assert!(html.contains("<br />\noutro</div>"), "{html}");
+    assert!(!html.contains("<p><br />"), "{html}");
+
+    let tab = render(
+        "> [[tabview]]\n> [[tab A]]\n> intro\n> [[collapsible]]\n> body\n> [[/collapsible]]\n> [[/tab]]\n> [[/tabview]]",
+    );
+    assert!(tab.contains("<p>intro</p>"), "{tab}");
+}
+
+#[test]
+fn wikidot_blockquote_indented_list_marker_after_prose_stays_literal() {
+    use ftml::render::Render;
+    use ftml::render::html::HtmlRender;
+
+    let page_info = dummy_page_info();
+    let settings = WikitextSettings::from_mode(
+        ftml::settings::WikitextMode::Page,
+        ftml::layout::Layout::Wikidot,
+    );
+    let render = |input: &str| {
+        let mut source = input.to_string();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    let tab = render(
+        "> [[tabview]]\n> [[tab A]]\n> * one\n>   continuation\n>  * nested\n> [[/tab]]\n> [[/tabview]]",
+    );
+    assert!(tab.contains("<p>continuation<br />\n* nested</p>"), "{tab}");
+    assert_eq!(tab.matches("<ul>").count(), 1, "{tab}");
+
+    let div = render("> [[div]]\n> intro\n>  * nested\n> [[/div]]");
+    assert!(div.contains("<p>intro<br />\n* nested</p>"), "{div}");
+
+    let nested = render(
+        "> [[tabview]]\n> [[tab A]]\n> * one\n>  * nested\n> [[/tab]]\n> [[/tabview]]",
+    );
+    assert_eq!(nested.matches("<ul>").count(), 2, "{nested}");
+    assert!(nested.contains("<li>nested</li>"), "{nested}");
+
+    for (source, literal) in [
+        ("> [[div]]\n> intro\n>  #\titem\n> [[/div]]", "# item"),
+        ("> [[div]]\n> intro\n>  *\titem\n> [[/div]]", "* item"),
+        ("> [[div]]\n> intro\n>  *\n> [[/div]]", "*"),
+        ("> [[div]]\n> intro\n>  #\n> [[/div]]", "#"),
+    ] {
+        let html = render(source);
+        let expected = format!("<p>intro<br />\n{literal}</p>");
+        assert!(html.contains(&expected), "{html}");
+    }
+}

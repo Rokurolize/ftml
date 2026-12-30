@@ -211,6 +211,7 @@ where
     let mut absorb_stray_break_neutralized = false;
     let mut line_prefix_whitespace_only = true;
     let mut follows_line_rule = false;
+    let mut quote_collapsible_break_pending = false;
     let mut saw_post_head_hoisted_row = false;
     while !finished {
         // REFCORR359: a deflist line that ends an explicit list item and
@@ -681,6 +682,24 @@ where
                 .is_some_and(|pair| pair.exhibited);
         let inline_note_opener =
             is_left_block && !parser.start_of_line() && wikidot_note_opener(parser);
+        // An indented list marker inside a quoted block forms a nested
+        // item only directly after a list line; after prose (or at the
+        // block start) live keeps it literal. Quote preparation consumed
+        // the indent and marked the line start, so restore the plain-text
+        // classification from the source line before dispatch.
+        if parser.settings().layout.legacy()
+            && parser.quote_body_cursor().is_some()
+            && matches!(
+                parser.current().token,
+                Token::BulletItem | Token::NumberedItem
+            )
+            && parser
+                .wikidot_quoted_list_line_indent(parser.current().span.start)
+                .is_some_and(|indent| indent >= 1)
+            && !parser.wikidot_previous_content_line_is_list(parser.current().span.start)
+        {
+            parser.clear_start_of_line();
+        }
         stack.record_next_element_joined(wikidot_joins_previous_line(parser));
         stack.record_next_element_line_start(
             parser.start_of_line()
@@ -1035,6 +1054,56 @@ where
             let mut consumed = consumed;
             let paragraph_split = consumed.paragraph_split.take();
             let (mut elements, mut errors, mut paragraph_safe) = consumed.into();
+            if parser.settings().layout.legacy() && parser.quote_body_cursor().is_some() {
+                // Inside a block container in a quote, the break before a
+                // collapsible line stays in the run where the plain shape
+                // drops it, leaving a trailing break in the paragraph;
+                // and the break after the closer line is eaten where the
+                // plain shape keeps it before following prose. Restore
+                // both seams to the plain behaviour.
+                let batch_ends_with_collapsible = match &elements {
+                    Elements::Single(element) => {
+                        matches!(element, Element::Collapsible { .. })
+                    }
+                    Elements::Multiple(items) => {
+                        matches!(items.last(), Some(Element::Collapsible { .. }))
+                    }
+                    Elements::None => false,
+                };
+                let batch_has_collapsible = match &elements {
+                    Elements::Single(element) => {
+                        matches!(element, Element::Collapsible { .. })
+                    }
+                    Elements::Multiple(items) => items
+                        .iter()
+                        .any(|element| matches!(element, Element::Collapsible { .. })),
+                    Elements::None => false,
+                };
+                if batch_has_collapsible && !stack.current_empty() {
+                    stack.pop_line_break();
+                }
+                let batch_is_prose = paragraph_safe
+                    && match &elements {
+                        Elements::Single(element) => {
+                            matches!(element, Element::Text(_))
+                        }
+                        Elements::Multiple(items) => {
+                            matches!(items.first(), Some(Element::Text(_)))
+                        }
+                        Elements::None => false,
+                    };
+                if quote_collapsible_break_pending
+                    && batch_is_prose
+                    && stack.current_empty()
+                    && stack.wikidot_line_break_follows_block()
+                {
+                    stack.mark_next_unwrapped_after_block();
+                    stack.push_element(Element::LineBreak, true);
+                }
+                quote_collapsible_break_pending = batch_ends_with_collapsible;
+            } else {
+                quote_collapsible_break_pending = false;
+            }
             if parser.settings().layout.legacy()
                 && let Elements::Single(Element::Partial(
                     crate::tree::PartialElement::WikidotBlockClose(

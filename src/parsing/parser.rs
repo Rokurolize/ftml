@@ -7404,6 +7404,51 @@ pub(crate) struct SharedRegistries<'t> {
     bibliographies: BibliographyList<'t>,
 }
 
+impl SharedRegistries<'_> {
+    pub(crate) fn to_owned(&self) -> SharedRegistries<'static> {
+        SharedRegistries {
+            footnotes: self
+                .footnotes
+                .iter()
+                .map(|elements| {
+                    elements.iter().map(|element| element.to_owned()).collect()
+                })
+                .collect(),
+            footnote_row_tails: self
+                .footnote_row_tails
+                .iter()
+                .map(|elements| {
+                    elements.iter().map(|element| element.to_owned()).collect()
+                })
+                .collect(),
+            html_blocks: self
+                .html_blocks
+                .iter()
+                .map(|block| Cow::Owned(block.clone().into_owned()))
+                .collect(),
+            code_blocks: self
+                .code_blocks
+                .iter()
+                .map(|block| block.to_owned())
+                .collect(),
+            table_of_contents: self.table_of_contents.clone(),
+            toc_label_elements: self
+                .toc_label_elements
+                .iter()
+                .map(|entry| crate::parsing::toc_labels::RawTocEntry {
+                    elements: entry
+                        .elements
+                        .iter()
+                        .map(|element| element.to_owned())
+                        .collect(),
+                    delayed: entry.delayed,
+                })
+                .collect(),
+            bibliographies: self.bibliographies.to_owned(),
+        }
+    }
+}
+
 #[derive(Debug, Copy, Clone)]
 pub struct ParserMutableState {
     footnote_index: usize,

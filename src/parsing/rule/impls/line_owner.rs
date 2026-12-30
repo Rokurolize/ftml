@@ -1182,6 +1182,7 @@ fn absorb_post_close_lazy_lines<'r, 't>(
         ) {
             return;
         }
+        let state = parser.get_mutable_state();
         let mut candidate = parser.clone();
         let success = match collect_consume_keep_split(
             &mut candidate,
@@ -1191,13 +1192,17 @@ fn absorb_post_close_lazy_lines<'r, 't>(
             None,
         ) {
             Ok(success) => success,
-            Err(_) => return,
+            Err(_) => {
+                parser.reset_mutable_state(state);
+                return;
+            }
         };
         let ((elements, _, _), line_errors, _) = success.into();
         if elements.is_empty()
             || elements.iter().all(Element::is_whitespace)
             || !elements.iter().all(Element::paragraph_safe)
         {
+            parser.reset_mutable_state(state);
             return;
         }
         parser.update(&candidate);
@@ -2490,6 +2495,27 @@ mod tests {
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.step().unwrap();
         test(try_consume_lost_owner_block(&mut parser, owner).unwrap());
+    }
+
+    #[test]
+    fn rejected_lazy_line_candidate_collects_footnotes_once() {
+        use crate::render::{Render, html::HtmlRender};
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        // The heading line after the list-owned collapsible close is parsed
+        // speculatively as a lazy continuation and rejected as not
+        // paragraph-safe; the real parse must still collect each footnote
+        // exactly once.
+        let mut source = "* [[collapsible show=\"+\" hide=\"-\"]]\nbody\n[[/collapsible]]\n++ head [[footnote]]n1[[/footnote]]\nafter[[footnote]]n2[[/footnote]]".to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert_eq!(tree.footnotes.len(), 2, "{source}");
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(html.contains("footnote-1"), "{html}");
+        assert!(html.contains("footnote-2"), "{html}");
+        assert!(!html.contains("footnote-3"), "{html}");
     }
 
     #[test]

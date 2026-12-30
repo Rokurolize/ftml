@@ -5748,6 +5748,11 @@ fn push_native_quote_row<'t>(
         && !empty_list_break_row
         && !explicit_list_row
         && !row.boundary.quoted_close_paragraph_follower
+        && !matches!(
+            row.elements.first(),
+            Some(Element::Table(table))
+                if table.table_type == crate::tree::TableType::Simple
+        )
     {
         stack.pop_line_break();
     }

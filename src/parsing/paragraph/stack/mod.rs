@@ -2631,6 +2631,12 @@ impl<'t> ParagraphStack<'t> {
             self.current_run.unwrapped = true;
         }
 
+        if wikidot_simple_table
+            && self.wikidot_leading_empty_line_at.take() == Some(self.finished.len())
+        {
+            self.current.insert(0, Element::LineBreak);
+        }
+
         let current_has_visible_content = self.current.iter().any(|element| {
             !matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
         });

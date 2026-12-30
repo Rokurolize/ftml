@@ -1757,15 +1757,15 @@
       "sub.step() is only reached on Whitespace/LineBreak/ParagraphBreak before closer_byte."
     ],
     [
-      3903,
+      4050,
       "try_parse_self_contained_wikidot_scored_flat_div",
-      "51d5dc78d8412d68",
+      "231986b279e4038d",
       "ScoredConstruct::Div.match_closer_at matched at closer_byte immediately above."
     ],
     [
-      4022,
+      4174,
       "try_parse_self_contained_wikidot_unscored_flat_div",
-      "333f320782631996",
+      "f4264681fba5547f",
       "ScoredConstruct::Div.match_closer_at matched at closer_byte immediately above."
     ]
   ],

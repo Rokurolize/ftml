@@ -4006,6 +4006,7 @@ where
     {
         return Ok(None);
     }
+    let state = parser.get_mutable_state();
     let mut sub = parser.clone();
     if in_simple_table_cell {
         sub.set_in_wikidot_simple_table_cell(false);
@@ -4033,13 +4034,16 @@ where
         sub.set_in_wikidot_simple_table_cell(true);
     }
     let Ok(body) = collected else {
+        parser.reset_mutable_state(state);
         return Ok(None);
     };
     advance_flat_div_closer_gap(&mut sub, closer_byte);
     if sub.current().span.start != closer_byte {
+        parser.reset_mutable_state(state);
         return Ok(None);
     }
     let Ok(name) = sub.get_end_block() else {
+        parser.reset_mutable_state(state);
         return Ok(None);
     };
     if !name.eq_ignore_ascii_case("div") {
@@ -4062,6 +4066,7 @@ where
             )
         });
     if !in_simple_table_cell && !starts_with_paragraph_before_heading {
+        parser.reset_mutable_state(state);
         return Ok(None);
     }
     let trailing_raw =
@@ -4138,6 +4143,7 @@ where
     {
         return Ok(None);
     }
+    let state = parser.get_mutable_state();
     let mut sub = parser.clone();
     sub.enter_wikidot_div_body();
     let rule = sub.rule();
@@ -4152,13 +4158,16 @@ where
     );
     sub.leave_wikidot_div_body();
     let Ok(body) = collected else {
+        parser.reset_mutable_state(state);
         return Ok(None);
     };
     advance_flat_div_closer_gap(&mut sub, closer_byte);
     if sub.current().span.start != closer_byte {
+        parser.reset_mutable_state(state);
         return Ok(None);
     }
     let Ok(name) = sub.get_end_block() else {
+        parser.reset_mutable_state(state);
         return Ok(None);
     };
     if !name.eq_ignore_ascii_case("div") {
@@ -4180,6 +4189,7 @@ where
         )
     });
     if !has_unwrapped_before_heading {
+        parser.reset_mutable_state(state);
         return Ok(None);
     }
     let trailing_raw =

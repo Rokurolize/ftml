@@ -336,3 +336,34 @@ fn div_spends_close_table_walk_matches_reference_walk() {
         );
     }
 }
+#[test]
+fn flat_div_rejected_speculative_parse_collects_footnotes_once() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+    // Rejected shape: [nested div, heading, plain footnote] inside a scored
+    // flat div. The speculative gather reaches the footnote but rejects the
+    // body shape, so the real parse must still collect each footnote once.
+    // Accepted shape: [paragraph, heading, nested div with footnote] commits
+    // through the speculative path; footnotes must likewise appear once.
+    for (id, raw_source) in [
+        (
+            "rejected",
+            "[[div_ class=\"outer\"]]\n[[div_ class=\"t\"]]\n++* head\n[[/div]]\n[[div class=\"c\"]]\ntext[[footnote]]n1[[/footnote]]\n[[/div]]\n[[/div]]\nafter[[footnote]]n2[[/footnote]]",
+        ),
+        (
+            "accepted",
+            "[[div_ class=\"outer\"]]\npara\n++* head\n[[div class=\"c\"]]\ntext[[footnote]]n1[[/footnote]]\n[[/div]]\n[[/div]]\nafter[[footnote]]n2[[/footnote]]",
+        ),
+    ] {
+        let mut source = raw_source.to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        assert_eq!(tree.footnotes.len(), 2, "{id}: {raw_source}");
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(html.contains("footnote-1"), "{id}: {html}");
+        assert!(html.contains("footnote-2"), "{id}: {html}");
+        assert!(!html.contains("footnote-3"), "{id}: {html}");
+    }
+}

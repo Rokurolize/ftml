@@ -522,6 +522,7 @@ where
             stack.pop_line_break();
             stack.end_paragraph();
             stack.clear_wikidot_empty_line();
+            stack.mark_paragraph_break_separated();
             parser.step()?;
             line_prefix_whitespace_only = true;
             continue;
@@ -2744,7 +2745,16 @@ fn push_elements<'t>(
                 );
             let per_element = batch_is_seam_bounded(&elements)
                 && elements.iter().any(|element| !element.paragraph_safe());
+            let mut follows_div = false;
             for element in elements {
+                if follows_div && matches!(element, Element::Table(_)) {
+                    stack.mark_paragraph_break_separated();
+                }
+                follows_div = matches!(
+                    &element,
+                    Element::Container(container)
+                        if container.ctype() == ContainerType::Div
+                );
                 let element_safe = if per_element {
                     element.paragraph_safe()
                 } else {

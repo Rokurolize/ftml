@@ -3589,6 +3589,15 @@ impl<'r, 't> Parser<'r, 't> {
         self.quote_body_cursor.is_some()
     }
 
+    pub(crate) fn quote_body_owns_current_line(&self) -> bool {
+        self.quote_body_cursor.is_some_and(|cursor| {
+            let source = self.full_text.inner();
+            let before = &source[..self.current().span.start.min(source.len())];
+            let line = before.rsplit('\n').next().unwrap_or(before);
+            line.bytes().take_while(|byte| *byte == b'>').count() == cursor.required_depth
+        })
+    }
+
     #[inline]
     pub fn page_info(&self) -> &PageInfo<'t> {
         self.page_info
@@ -3806,25 +3815,26 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn quote_body_line_is_empty_spaced(&self) -> bool {
+        self.quote_body_empty_line_spaces() == Some(1)
+    }
+
+    pub(crate) fn quote_body_empty_line_spaces(&self) -> Option<usize> {
         if self.current.token != Token::LineBreak {
-            return false;
+            return None;
         }
-        let Some(QuoteBodyCursor {
-            line_state: QuoteBodyLineState::PreparedContent { content_start },
-            ..
-        }) = self.quote_body_cursor
+        let QuoteBodyLineState::PreparedContent { content_start } =
+            self.quote_body_cursor?.line_state
         else {
-            return false;
+            return None;
         };
         if content_start != self.current.span.start {
-            return false;
+            return None;
         }
 
         let source = self.full_text.inner();
-        let line_start = source[..content_start]
-            .rfind('\n')
-            .map_or(0, |offset| offset + 1);
-        source[line_start..content_start].ends_with([' ', '\t'])
+        let before = &source[..content_start];
+        let line = before.rsplit('\n').next().unwrap_or(before);
+        Some(line.len() - line.trim_end_matches([' ', '\t']).len())
     }
 
     /// Indent of a quoted list-item line: the whitespace run after the

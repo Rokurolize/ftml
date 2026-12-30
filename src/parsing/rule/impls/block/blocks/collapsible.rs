@@ -812,12 +812,6 @@ fn parse_fn<'r, 't>(
     {
         elements.append(container.elements_mut());
     }
-    if parser.settings().layout.legacy() && in_quote_rows {
-        crate::parsing::rule::impls::merge_quoted_body_lists(
-            &mut elements,
-            &parser.full_text().inner()[opener_start..parser.current().span.start],
-        );
-    }
     if wikidot_trailing_space_break && !elements.is_empty() {
         // L85: live keeps the trailing-space break inside the opening
         // paragraph (z-head-trail-space-c), not before the content.

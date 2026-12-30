@@ -1,0 +1,97 @@
+> [[tabview]]
+> [[tab A]]
+> * a
+>  * b
+>   * c
+>  * d
+> * e
+>  # f
+> [[/tab]]
+> [[/tabview]]
+
+next
+
+> [[collapsible]]
+> [[<]]
+> [[tabview]]
+> [[tab A]]
+> * a
+>  * b
+>   * c
+>  * d
+> * e
+>  # f
+> [[/tab]]
+> [[/tabview]]
+> [[/<]]
+> [[/collapsible]]
+
+next
+
+> [[note]]
+> * a
+>  * b
+>   * c
+>  * d
+> * e
+>  # f
+> [[/note]]
+
+next
+
+> [[table]]
+> [[row]]
+> [[cell]]
+> * a
+>  * b
+>   * c
+>  * d
+> * e
+>  # f
+> [[/cell]]
+> [[/row]]
+> [[/table]]
+
+next
+
+> [[ul]]
+> [[li]]
+> * a
+>  * b
+>   * c
+>  * d
+> * e
+>  # f
+> [[/li]]
+> [[/ul]]
+
+next
+
+> [[div]]
+> * a
+>  * b
+> [[div]]
+> * c
+>  * d
+> [[/div]]
+> * e
+>  * f
+> [[/div]]
+
+next
+
+> [[div]]
+> * a
+>  * b
+> 
+> * c
+>  * d
+> [[/div]]
+
+next
+
+> [[div]]
+> * a _
+> b
+>  * c
+> [[/div]]

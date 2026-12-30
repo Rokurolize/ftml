@@ -356,15 +356,30 @@ fn try_consume_fn<'r, 't>(
 
     let mut paragraph_safe = false;
 
+    let quote_rows = parser.in_note() || parser.quote_body_owns_current_line();
+    let quote_base_indent = quoted_item_indent(parser).unwrap_or(0);
     let mut ended = false;
     while !ended {
         if !depths.is_empty() && skip_wikidot_list_comment_lines(parser, &depths)? {
             continue;
         }
         if !depths.is_empty()
-            && parser.in_note()
+            && quote_rows
             && parser.prepare_quote_body_line()? == QuoteBodyLineStatus::Boundary
         {
+            ended = true;
+            continue;
+        }
+        if !depths.is_empty()
+            && parser.settings().layout.legacy()
+            && parser
+                .quote_body_empty_line_spaces()
+                .is_some_and(|spaces| spaces > 1)
+        {
+            parser.step()?;
+            continue;
+        }
+        if !depths.is_empty() && !parser.in_note() && quoted_item_closes_body(parser) {
             ended = true;
             continue;
         }
@@ -373,13 +388,14 @@ fn try_consume_fn<'r, 't>(
             &mut errors,
             &mut paragraph_safe,
             !depths.is_empty(),
+            quote_base_indent,
             &mut unclosed_list,
         )? {
             ListItemStep::End => ended = true,
             ListItemStep::Item(item, ends_run) => {
                 depths.push(item);
-                ended = ends_run
-                    || parser.native_blockquote_depth().is_some() && !parser.in_note();
+                ended =
+                    ends_run || parser.native_blockquote_depth().is_some() && !quote_rows;
             }
             ListItemStep::Fallback(elements) => {
                 debug_assert!(depths.is_empty());
@@ -949,6 +965,7 @@ fn parse_next_list_item<'r, 't>(
     errors: &mut Vec<ParseError>,
     paragraph_safe: &mut bool,
     has_prior_items: bool,
+    quote_base_indent: usize,
     unclosed_list: &mut bool,
 ) -> Result<ListItemStep<'t>, ParseError>
 where
@@ -961,9 +978,12 @@ where
     let parser_state = parser.get_mutable_state();
     let mut sub_parser = parser.clone();
 
-    let Some(depth) = parse_list_depth(&mut sub_parser)? else {
+    let Some(source_depth) = parse_list_depth(&mut sub_parser)? else {
         return Ok(ListItemStep::End);
     };
+    let depth = quoted_item_indent(parser).map_or(source_depth, |indent| {
+        indent.saturating_sub(quote_base_indent)
+    });
 
     if depth > MAX_LIST_DEPTH {
         return Err(parser.make_err(ParseErrorKind::ListDepthExceeded));
@@ -2239,6 +2259,25 @@ fn parse_list_depth<'r, 't>(
     Ok(Some(depth))
 }
 
+fn quoted_item_closes_body<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+    parser.in_quote_body()
+        && list_item_marker_here(parser).is_some()
+        && parser
+            .look_ahead(1)
+            .is_some_and(|token| token.token == Token::LeftBlockEnd)
+        && {
+            let mut closer = parser.clone();
+            closer.step_n(2).is_ok() && closer.at_body_end_boundary()
+        }
+}
+
+fn quoted_item_indent(parser: &Parser) -> Option<usize> {
+    if !parser.in_quote_body() {
+        return None;
+    }
+    parser.wikidot_quoted_list_line_indent(parser.current().span.start)
+}
+
 pub(crate) fn list_item_marker_here(parser: &Parser) -> Option<ListType> {
     let list_type = get_list_type(parser.current().token)?;
     let mut step = parser.clone();
@@ -2446,10 +2485,19 @@ fn collect_wikidot_quoted_list_item_elements<'r, 't>(
             if line_end_token == Token::LineBreak
                 && escape.is_none()
                 && matches!(elements.last(), Some(Element::LineBreak))
-                && advance_wikidot_quoted_list_continuation(parser, required_depth)?
             {
-                continued = true;
-                continue;
+                if advance_wikidot_quoted_list_continuation(parser, required_depth)? {
+                    continued = true;
+                    continue;
+                }
+                if parser.in_quote_body() && parser.current().token == Token::LineBreak {
+                    parser.step()?;
+                    return Ok(ParseSuccess::new(
+                        (elements, false, true, escape),
+                        errors,
+                        paragraph_safe,
+                    ));
+                }
             }
             return Ok(ParseSuccess::new(
                 (elements, true, false, escape),
@@ -2493,6 +2541,16 @@ fn advance_wikidot_quoted_list_continuation<'r, 't>(
     parser: &mut Parser<'r, 't>,
     required_depth: usize,
 ) -> Result<bool, ParseError> {
+    if parser.in_quote_body() && parser.current().token != Token::Quote {
+        let continues = !matches!(
+            parser.current().token,
+            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+        );
+        if continues {
+            parser.clear_start_of_line();
+        }
+        return Ok(continues);
+    }
     let mut probe = parser.clone();
     while probe.current().token == Token::Quote
         && probe

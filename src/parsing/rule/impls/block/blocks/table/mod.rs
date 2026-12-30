@@ -18,7 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::merge_adjacent_native_lists;
 use super::prelude::*;
 use super::unwrap_wikidot_paragraph_after_explicit_list;
 use crate::parsing::ParserWrap;
@@ -3216,9 +3215,6 @@ fn parse_cell_regular<'r, 't>(
     }
     let (mut cell_elements, foster, had_foster) =
         split_wikidot_foster(parser, parsed.elements);
-    if legacy && parser.native_blockquote_depth().is_some() {
-        merge_adjacent_native_lists(&mut cell_elements);
-    }
     if legacy {
         cross_relocate_div_break(parser, &mut cell_elements);
     }
@@ -3344,9 +3340,6 @@ fn parse_cell_header<'r, 't>(
     }
     let (mut cell_elements, foster, had_foster) =
         split_wikidot_foster(parser, parsed.elements);
-    if legacy && parser.native_blockquote_depth().is_some() {
-        merge_adjacent_native_lists(&mut cell_elements);
-    }
     if legacy {
         cross_relocate_div_break(parser, &mut cell_elements);
     }

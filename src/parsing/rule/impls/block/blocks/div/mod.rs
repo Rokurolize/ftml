@@ -3255,7 +3255,6 @@ fn parse_fn<'r, 't>(
     } else {
         None
     };
-    let in_quote_rows = parser.in_native_blockquote_line();
     let parse_as_paragraphs =
         wrap_paragraphs || parser.settings().layout.legacy() && flag_score;
     let absorb_before_body = parser.wikidot_row_absorb_div_close();
@@ -3395,12 +3394,6 @@ fn parse_fn<'r, 't>(
             }
             None => hoisted = Some(ejected),
         }
-    }
-    if parser.settings().layout.legacy() && in_quote_rows {
-        crate::parsing::rule::impls::merge_quoted_body_lists(
-            &mut elements,
-            &parser.full_text().inner()[opener_start..parser.current().span.start],
-        );
     }
     let mut row_suffix =
         crate::parsing::rule::impls::eject_wikidot_row_suffix(parser, &mut elements);

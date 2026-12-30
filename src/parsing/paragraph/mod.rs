@@ -521,6 +521,16 @@ where
         {
             stack.pop_line_break();
             stack.end_paragraph();
+            stack.clear_wikidot_empty_line();
+            parser.step()?;
+            line_prefix_whitespace_only = true;
+            continue;
+        }
+        if parser.settings().layout.legacy()
+            && stack.current_empty()
+            && parser.quote_body_empty_line_spaces().is_some()
+        {
+            stack.push_wikidot_empty_line();
             parser.step()?;
             line_prefix_whitespace_only = true;
             continue;

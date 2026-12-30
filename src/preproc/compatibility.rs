@@ -5992,6 +5992,11 @@ mod targeted_compatibility_tests {
     }
 
     #[test]
+    fn standalone_malformed_list_head_ignores_truncated_close() {
+        assert!(!standalone_malformed_list_head("[[ul]]", 0, 4));
+    }
+
+    #[test]
     fn center_close_and_early_closed_canonicalizers_cover_shapes() {
         let source_lines = lines(&[
             "> body\n",

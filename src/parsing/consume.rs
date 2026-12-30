@@ -4800,6 +4800,45 @@ mod tests {
     }
 
     #[test]
+    fn isolated_malformed_list_run_covers_truncated_steps_and_continuation() {
+        let source = "[[ul]]]";
+        let base = crate::tokenize(source);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let tokenization = base.with_tokens(base.tokens()[..2].to_vec());
+        let mut parser = parser_at(&tokenization, &page_info, &settings, 1);
+        let error = try_consume_isolated_malformed_list_run(&mut parser)
+            .expect("isolated malformed list should use the fast path")
+            .expect_err("truncated list token should report end of input");
+        assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
+
+        let mut tokens = base.tokens()[..2].to_vec();
+        tokens[1].span = 0..source.len();
+        let tokenization = base.with_tokens(tokens);
+        let mut parser = parser_at(&tokenization, &page_info, &settings, 1);
+        let error = try_consume_isolated_malformed_list_run(&mut parser)
+            .expect("isolated malformed list should use the fast path")
+            .expect_err("truncated list token should report end of input");
+        assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
+
+        let base = crate::tokenize("[[ul]]]\n");
+        let tokenization = base.with_tokens(base.tokens()[..5].to_vec());
+        let mut parser = parser_at(&tokenization, &page_info, &settings, 1);
+        let error = try_consume_isolated_malformed_list_run(&mut parser)
+            .expect("isolated malformed list should use the fast path")
+            .expect_err("truncated line break should report end of input");
+        assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
+
+        let base = crate::tokenize("[[ul]]]\n[[ol]]]");
+        let mut parser = parser_at(&base, &page_info, &settings, 1);
+        let result = try_consume_isolated_malformed_list_run(&mut parser)
+            .expect("adjacent malformed lists should use the fast path")
+            .expect("complete malformed list run should parse");
+        assert!(matches!(result.item, Elements::Multiple(_)));
+    }
+
+    #[test]
     fn direct_text_fast_path_preserves_structural_starts() {
         let (tokens, page_info, settings) = parser_for("word text");
         let parser = parser_at(&tokens, &page_info, &settings, 1);

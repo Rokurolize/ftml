@@ -56,16 +56,20 @@ fn wikidot_compat_html_placeholder(text: &str) -> bool {
     let Some(rest) = text.strip_prefix("WIKIJUMPWIKIDOTCOMPATHTML") else {
         return false;
     };
-    let bytes = rest.as_bytes();
-    if bytes.len() < 35 {
+    let Some(hex) = rest.get(..32) else {
+        return false;
+    };
+    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return false;
     }
-    bytes[..32].iter().all(|byte| byte.is_ascii_hexdigit())
-        && bytes[32] == b'I'
-        && bytes[bytes.len() - 1] == b'X'
-        && bytes[33..bytes.len() - 1]
-            .iter()
-            .all(|byte| byte.is_ascii_digit())
+    let Some(index) = rest
+        .get(32..)
+        .and_then(|tail| tail.strip_prefix('I'))
+        .and_then(|tail| tail.strip_suffix('X'))
+    else {
+        return false;
+    };
+    !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn wikidot_lone_compat_placeholder_body(elements: &[Element<'_>]) -> bool {

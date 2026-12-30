@@ -477,6 +477,10 @@ fn collect_explicit_list_body<'r: 't, 't>(
                 break;
             }
         }
+        // An empty borrowed segment records the same split twice; the
+        // assembly cursor relies on strictly increasing splits, and
+        // membership semantics are unchanged by deduplication.
+        borrowed_closer_splits.dedup();
     }
     // BRIEF-UE57b: pre-li soft-end left the body empty. Live dissolves
     // the list entirely — emit nothing instead of the
@@ -725,18 +729,13 @@ fn assemble_explicit_list_items<'r, 't>(
     let mut nested_explicit_list_idx = 0usize;
     let mut borrowed_split_no_append = false;
     let mut never_close_loose_prefix: Vec<Element<'t>> = Vec::new();
-    // `borrowed_closer_splits` is built in non-decreasing order (each
-    // entry is the running element count when a borrowed segment was
-    // appended), so one cursor replaces the per-element membership scan.
+    // `borrowed_closer_splits` is built in increasing order (each entry
+    // is the running element count when a borrowed segment was appended,
+    // deduplicated at construction), so one cursor replaces the
+    // per-element membership scan.
     let mut split_cursor = 0usize;
 
     for (element_idx, element) in elements.into_iter().enumerate() {
-        while borrowed_closer_splits
-            .get(split_cursor)
-            .is_some_and(|&split| split < element_idx)
-        {
-            split_cursor += 1;
-        }
         if borrowed_closer_splits.get(split_cursor) == Some(&element_idx) {
             split_cursor += 1;
             push_literal_list_item(

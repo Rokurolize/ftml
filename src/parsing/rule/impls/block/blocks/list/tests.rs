@@ -316,6 +316,43 @@ fn blank_run_plan_covers_joins_drops_and_other_segments() {
         ]
     );
 
+    // A break cluster after an Other segment joins the following run
+    // when the next content does not start after a blank line.
+    let source = "alpha\n!\nbeta";
+    let elements = vec![
+        Element::Text(Cow::Borrowed(&source[0..5])),
+        Element::LineBreak,
+        Element::ContentSeparator,
+        Element::LineBreak,
+        Element::Text(Cow::Borrowed(&source[8..12])),
+    ];
+    let plan = parse::wikidot_plan_blank_runs(source, &elements);
+    assert_eq!(
+        plan,
+        vec![
+            parse::WikidotBlankSegmentPlan::Run {
+                start: 0,
+                end: 1,
+                blank_before: false,
+            },
+            parse::WikidotBlankSegmentPlan::Other { index: 2 },
+            parse::WikidotBlankSegmentPlan::Run {
+                start: 3,
+                end: 5,
+                blank_before: false,
+            },
+        ]
+    );
+    let segments = parse::wikidot_build_blank_segments(elements, &plan);
+    assert_eq!(
+        describe(&segments),
+        [
+            "run([\"alpha\"], blank=false)",
+            "other",
+            "run([\"<br>\", \"beta\"], blank=false)"
+        ]
+    );
+
     // Leading and trailing separators belong to no segment, and an
     // all-separator input plans no segments at all.
     let source = "\nalpha\n";

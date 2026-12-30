@@ -65,72 +65,170 @@ use std::borrow::Cow;
 
 const WIKIJUMP_DIV_FAILURE_CACHE: &str = "wikijump-div-parse-failure";
 
-fn wikidot_attributed_inner_div_spends_outer_close(
-    source: &str,
-    head_end: usize,
-) -> bool {
-    fn line_opener_is_attributed(bytes: &[u8], mut index: usize) -> Option<usize> {
-        while matches!(bytes.get(index), Some(b' ' | b'\t')) {
-            index += 1;
-        }
-        if !bytes
-            .get(index..index + 5)
-            .is_some_and(|slice| slice.eq_ignore_ascii_case(b"[[div"))
-            || !matches!(bytes.get(index + 5), Some(b' ' | b'\t' | b']'))
-        {
-            return None;
-        }
-        let mut end = index + 5;
-        while end + 1 < bytes.len() && !(bytes[end] == b']' && bytes[end + 1] == b']') {
-            if bytes[end] == b'\n' || bytes[end] == b'\r' {
-                return None;
-            }
-            end += 1;
-        }
-        if end + 1 >= bytes.len() {
-            return None;
-        }
-        let bare = index + 5 == end;
-        let line_tail = &bytes[end + 2..]
-            .iter()
-            .take_while(|byte| **byte != b'\n' && **byte != b'\r')
-            .copied()
-            .collect::<Vec<_>>();
-        let trailing = line_tail.iter().any(|byte| !byte.is_ascii_whitespace());
-        let closes_on_line = line_tail
-            .windows(8)
-            .any(|window| window.eq_ignore_ascii_case(b"[[/div]]"));
-        (!bare && trailing && !closes_on_line).then_some(end + 2)
-    }
-
-    let bytes = source.as_bytes();
-    let mut index = head_end;
-    let mut inner_open = 0usize;
-    let mut spent_inner_close = false;
-    let mut line_start = true;
-    while index < bytes.len() {
-        if line_start && let Some(next) = line_opener_is_attributed(bytes, index) {
-            inner_open += 1;
-            index = next;
-            line_start = false;
-            continue;
-        }
-        if ScoredConstruct::Div
-            .match_closer_at(source, index)
-            .is_some()
-        {
-            if inner_open == 0 {
-                return false;
-            }
-            inner_open -= 1;
-            spent_inner_close = true;
-            index += 8;
-            continue;
-        }
-        line_start = bytes[index] == b'\n';
+fn line_opener_is_attributed(bytes: &[u8], mut index: usize) -> Option<usize> {
+    while matches!(bytes.get(index), Some(b' ' | b'\t')) {
         index += 1;
     }
-    inner_open > 0 || spent_inner_close
+    if !bytes
+        .get(index..index + 5)
+        .is_some_and(|slice| slice.eq_ignore_ascii_case(b"[[div"))
+        || !matches!(bytes.get(index + 5), Some(b' ' | b'\t' | b']'))
+    {
+        return None;
+    }
+    let mut end = index + 5;
+    while end + 1 < bytes.len() && !(bytes[end] == b']' && bytes[end + 1] == b']') {
+        if bytes[end] == b'\n' || bytes[end] == b'\r' {
+            return None;
+        }
+        end += 1;
+    }
+    if end + 1 >= bytes.len() {
+        return None;
+    }
+    let bare = index + 5 == end;
+    let line_tail = &bytes[end + 2..]
+        .iter()
+        .take_while(|byte| **byte != b'\n' && **byte != b'\r')
+        .copied()
+        .collect::<Vec<_>>();
+    let trailing = line_tail.iter().any(|byte| !byte.is_ascii_whitespace());
+    let closes_on_line = line_tail
+        .windows(8)
+        .any(|window| window.eq_ignore_ascii_case(b"[[/div]]"));
+    (!bare && trailing && !closes_on_line).then_some(end + 2)
+}
+
+/// Event table for the `wikidot_attributed_inner_div_spends_outer_close`
+/// walk, built once per parse.
+///
+/// The walk only changes state at two kinds of events: an attributed
+/// `[[div ...]]` head at a line start (+1) and a `[[/div]]` closer (-1).
+/// Which positions are events does not depend on the running count, so a
+/// single pass from the start of the source records them all. A query then
+/// resolves the walk from any line-start position with prefix sums: the
+/// walk fails exactly when the lowest prefix sum seen at a closer, relative
+/// to the query position, cancels the open count carried in, and otherwise
+/// ends positive exactly when a closer was spent or opens remain.
+#[derive(Debug)]
+pub(crate) struct DivSpendsCloseTable {
+    positions: Vec<usize>,
+    prefix_before: Vec<i64>,
+    closer_suffix_min: Vec<i64>,
+    total: i64,
+}
+
+impl DivSpendsCloseTable {
+    pub(crate) fn build(source: &str) -> Self {
+        let bytes = source.as_bytes();
+        let mut positions = Vec::new();
+        let mut values = Vec::new();
+        let mut index = 0usize;
+        let mut line_start = true;
+        while index < bytes.len() {
+            if line_start && let Some(next) = line_opener_is_attributed(bytes, index) {
+                positions.push(index);
+                values.push(1i64);
+                index = next;
+                line_start = false;
+                continue;
+            }
+            if ScoredConstruct::Div
+                .match_closer_at(source, index)
+                .is_some()
+            {
+                positions.push(index);
+                values.push(-1i64);
+                index += 8;
+                continue;
+            }
+            line_start = bytes[index] == b'\n';
+            index += 1;
+        }
+        let mut prefix_before = Vec::with_capacity(values.len() + 1);
+        prefix_before.push(0);
+        for &value in &values {
+            prefix_before.push(prefix_before.last().copied().unwrap_or(0) + value);
+        }
+        let total = prefix_before.last().copied().unwrap_or(0);
+        let mut closer_suffix_min = vec![i64::MAX; values.len() + 1];
+        for i in (0..values.len()).rev() {
+            closer_suffix_min[i] = closer_suffix_min[i + 1];
+            if values[i] < 0 {
+                closer_suffix_min[i] = closer_suffix_min[i].min(prefix_before[i]);
+            }
+        }
+        DivSpendsCloseTable {
+            positions,
+            prefix_before,
+            closer_suffix_min,
+            total,
+        }
+    }
+
+    /// Outcome of the walk started at `start`, a position the walk reaches
+    /// at a line start, carrying `inner_open` unspent inner opens and the
+    /// `spent_inner_close` flag.
+    pub(crate) fn outcome(
+        &self,
+        start: usize,
+        inner_open: usize,
+        spent_inner_close: bool,
+    ) -> bool {
+        let first = self.positions.partition_point(|&pos| pos < start);
+        let base = self.prefix_before[first];
+        if self.closer_suffix_min[first] <= base - inner_open as i64 {
+            return false;
+        }
+        spent_inner_close
+            || self.closer_suffix_min[first] != i64::MAX
+            || inner_open as i64 + (self.total - base) > 0
+    }
+
+    /// The full `wikidot_attributed_inner_div_spends_outer_close` walk
+    /// from `head_end`: byte by byte until the first line break has been
+    /// consumed, then via this table (see `outcome`).
+    pub(crate) fn walk(&self, source: &str, head_end: usize) -> bool {
+        let bytes = source.as_bytes();
+        let mut index = head_end;
+        let mut inner_open = 0usize;
+        let mut spent_inner_close = false;
+        let mut line_start = true;
+        while index < bytes.len() {
+            if line_start && let Some(next) = line_opener_is_attributed(bytes, index) {
+                inner_open += 1;
+                index = next;
+                line_start = false;
+                continue;
+            }
+            if ScoredConstruct::Div
+                .match_closer_at(source, index)
+                .is_some()
+            {
+                if inner_open == 0 {
+                    return false;
+                }
+                inner_open -= 1;
+                spent_inner_close = true;
+                index += 8;
+                continue;
+            }
+            let line_break = bytes[index] == b'\n';
+            line_start = line_break;
+            index += 1;
+            if line_break {
+                return self.outcome(index, inner_open, spent_inner_close);
+            }
+        }
+        inner_open > 0 || spent_inner_close
+    }
+}
+
+fn wikidot_attributed_inner_div_spends_outer_close(
+    parser: &Parser<'_, '_>,
+    head_end: usize,
+) -> bool {
+    parser.wikidot_div_spends_close_outcome(head_end)
 }
 
 pub const BLOCK_DIV: BlockRule = BlockRule {
@@ -2893,7 +2991,7 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy()
         && !parser.in_wikidot_div_body()
         && body_start == BlockBodyStart::NextPhysicalLine
-        && wikidot_attributed_inner_div_spends_outer_close(source, head_end)
+        && wikidot_attributed_inner_div_spends_outer_close(parser, head_end)
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

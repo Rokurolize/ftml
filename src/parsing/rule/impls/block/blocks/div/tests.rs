@@ -243,3 +243,96 @@ fn wikidot_refcorr362_nested_empty_divs_in_id_span_and_raw_empty_div() {
         "<span class=\"item\">x</span>y",
     );
 }
+
+// The table-backed walk in `DivSpendsCloseTable::walk` must agree with the
+// original byte-by-byte walk on every input and starting position. The
+// reference below is that original walk, kept verbatim for the comparison.
+#[cfg(test)]
+fn spends_close_reference_walk(source: &str, head_end: usize) -> bool {
+    use super::{ScoredConstruct, line_opener_is_attributed};
+    let bytes = source.as_bytes();
+    let mut index = head_end;
+    let mut inner_open = 0usize;
+    let mut spent_inner_close = false;
+    let mut line_start = true;
+    while index < bytes.len() {
+        if line_start && let Some(next) = line_opener_is_attributed(bytes, index) {
+            inner_open += 1;
+            index = next;
+            line_start = false;
+            continue;
+        }
+        if ScoredConstruct::Div
+            .match_closer_at(source, index)
+            .is_some()
+        {
+            if inner_open == 0 {
+                return false;
+            }
+            inner_open -= 1;
+            spent_inner_close = true;
+            index += 8;
+            continue;
+        }
+        line_start = bytes[index] == b'\n';
+        index += 1;
+    }
+    inner_open > 0 || spent_inner_close
+}
+
+#[test]
+fn div_spends_close_table_walk_matches_reference_walk() {
+    use super::DivSpendsCloseTable;
+    let sources = [
+        "",
+        "[[div]]\n",
+        "[[div]]\n[[div]]\n",
+        "[[/div]]",
+        "x[[/div]]y",
+        "[[div class=\"a\"]] tail\n",
+        "[[div class=\"a\"]] tail\n[[/div]]\n",
+        "[[div class=\"a\"]] tail\n[[div class=\"b\"]] more\n[[/div]]\n",
+        "[[div class=\"a\"]] tail\n[[div class=\"b\"]] more\n[[/div]]\n[[/div]]\n",
+        "[[div class=\"a\"]]\n[[/div]]\n[[div class=\"b\"]] tail\n",
+        "  [[div class=\"a\"]] tail\n[[/div]]",
+        "\t[[div\tclass=\"a\"]] tail\n\n[[/div]]",
+        "[[div]]x[[/div]]\n[[div class=\"a\"]] tail\n",
+        "[[div class=\"a\"]] [[div class=\"b\"]] tail\n[[/div]]\n",
+        "[[DIV CLASS=\"a\"]] tail\n[[/DIV]]\n",
+        "[[div class=\"a\"]] tail\r\n[[/div]]\r\n",
+        "[[div class=\"a\"]] tail\n[[/div]] trailing [[div class=\"b\"]] more\n",
+        "[[div class=\"a[[/div]]\"]] tail\n",
+        "prose\n[[div class=\"a\"]] tail\nmore prose\n[[/div]]\n[[div]]\n",
+        "[[div class=\"a\"]] tail",
+        "[[div class=\"a\"]",
+        "[[div class=\"a\"]] tail\n[[div class=\"b\"]] more\n",
+        "a\nb\n[[div class=\"x\"]] t\n[[/div]]\n[[/div]]\n",
+        "[[div_ class=\"a\"]] tail\n[[/div]]\n",
+        "[[div class=\"a\"]]tail\n[[/div]]\n",
+        "[[div class=\"a\"]] \n[[/div]]\n",
+        "[[div class=\"a\"]] tail\n[[/div]]\n[[/div]]\n[[div class=\"b\"]] x\n",
+    ];
+    for source in sources {
+        let table = DivSpendsCloseTable::build(source);
+        for head_end in 0..=source.len() {
+            if !source.is_char_boundary(head_end) {
+                continue;
+            }
+            assert_eq!(
+                table.walk(source, head_end),
+                spends_close_reference_walk(source, head_end),
+                "source {source:?} head_end {head_end}",
+            );
+        }
+    }
+    // The storm shape: thousands of bare openers, no closers anywhere.
+    let storm = "[[div]]\n".repeat(300);
+    let table = DivSpendsCloseTable::build(&storm);
+    for head_end in (0..=storm.len()).step_by(8) {
+        assert_eq!(
+            table.walk(&storm, head_end),
+            spends_close_reference_walk(&storm, head_end),
+            "storm head_end {head_end}",
+        );
+    }
+}

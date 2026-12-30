@@ -25,7 +25,9 @@ use super::condition::ParseCondition;
 use super::hidden_body::HiddenBodyBoundary;
 use super::prelude::*;
 use super::rule::Rule;
-use super::rule::impls::block::blocks::{WikidotSizeOpenerScan, WikidotSizeScan};
+use super::rule::impls::block::blocks::{
+    DivSpendsCloseTable, WikidotSizeOpenerScan, WikidotSizeScan,
+};
 use super::rule::impls::line_owner::{ListMarkerLine, list_marker_lines};
 use crate::data::PageInfo;
 use crate::delayed::{
@@ -643,6 +645,7 @@ pub(super) struct ScanMemoCache<'t> {
     close_target_whitespace_stop: Option<(usize, Option<usize>)>,
     closer_scan: CloserScanCache,
     wikidot_size_scan: Option<WikidotSizeScan>,
+    wikidot_div_spends_close_table: Option<DivSpendsCloseTable>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -4686,6 +4689,19 @@ impl<'r, 't> Parser<'r, 't> {
             .find(|((r, c), _)| *c == context && rule_name_eq(r, rule))?;
         let packed = *map.get(&token_start)?;
         unpack_bool_slot(packed, first)
+    }
+
+    pub(crate) fn wikidot_div_spends_close_outcome(&self, head_end: usize) -> bool {
+        let mut memos = self.shared.store.memos.borrow_mut();
+        if memos.wikidot_div_spends_close_table.is_none() {
+            memos.wikidot_div_spends_close_table =
+                Some(DivSpendsCloseTable::build(self.full_text.inner()));
+        }
+        memos
+            .wikidot_div_spends_close_table
+            .as_ref()
+            .unwrap()
+            .walk(self.full_text.inner(), head_end)
     }
 
     pub(crate) fn body_end_outcome_bucket_index(

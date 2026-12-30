@@ -1179,6 +1179,13 @@ pub(super) fn split_wikidot_bibliography_footnoteblock(text: &mut String) {
     const FOOTNOTEBLOCK: &str = "[[footnoteblock]]";
     const BIB_CLOSE: &str = "[[/bibliography]]";
 
+    if !text
+        .as_bytes()
+        .windows(FOOTNOTEBLOCK.len())
+        .any(|word| word.eq_ignore_ascii_case(FOOTNOTEBLOCK.as_bytes()))
+    {
+        return;
+    }
     let lower = text.to_ascii_lowercase();
     let literal_ranges = super::whitespace::wikidot_literal_body_ranges(text);
     let mut cursor = 0usize;
@@ -1466,6 +1473,10 @@ fn canonicalize_extra_block_head_closers(
             continue;
         }
         let (body, ending) = split_line(line);
+        if !body.contains("]]") {
+            continue;
+        }
+        let close_index = ExtraBlockHeadCloseIndex::for_line(body);
         let mut edits = Vec::new();
         let mut search = 0usize;
         while let Some(relative_open) = body[search..].find("[[") {
@@ -1477,7 +1488,8 @@ fn canonicalize_extra_block_head_closers(
             {
                 continue;
             }
-            let Some(close) = extra_block_head_close(body, open) else {
+            let Some(close) = extra_block_head_close(body, open, close_index.as_ref())
+            else {
                 continue;
             };
             let close = open + 2 + close;
@@ -1508,6 +1520,57 @@ fn canonicalize_extra_block_head_closers(
     }
 }
 
+/// Sorted `]]` and `[[[` positions of one line, so each block head on a
+/// line with several heads finds its closing brackets by binary search
+/// instead of rescanning to the end of the line. Built only for lines
+/// with at least four `[[` opens, the shape whose per-head scans overlap
+/// enough to turn quadratic on unclosed owner heads.
+struct ExtraBlockHeadCloseIndex {
+    double_closes: Vec<usize>,
+    triple_opens: Vec<usize>,
+}
+
+impl ExtraBlockHeadCloseIndex {
+    fn for_line(body: &str) -> Option<Self> {
+        let mut opens = 0usize;
+        let mut search = 0usize;
+        while opens < 4 {
+            let relative = body[search..].find("[[")?;
+            opens += 1;
+            search += relative + 2;
+        }
+        crate::work::record_work(body.len());
+        let bytes = body.as_bytes();
+        let mut double_closes = Vec::new();
+        let mut triple_opens = Vec::new();
+        for index in 0..bytes.len() {
+            if bytes[index] == b']' && bytes.get(index + 1) == Some(&b']') {
+                double_closes.push(index);
+            }
+            if bytes[index] == b'['
+                && bytes.get(index + 1) == Some(&b'[')
+                && bytes.get(index + 2) == Some(&b'[')
+            {
+                triple_opens.push(index);
+            }
+        }
+        Some(Self {
+            double_closes,
+            triple_opens,
+        })
+    }
+
+    fn next_double_close(&self, start: usize) -> Option<usize> {
+        let index = self.double_closes.partition_point(|&close| close < start);
+        self.double_closes.get(index).copied()
+    }
+
+    fn next_triple_open(&self, start: usize) -> Option<usize> {
+        let index = self.triple_opens.partition_point(|&open| open < start);
+        self.triple_opens.get(index).copied()
+    }
+}
+
 fn literal_block_in_link_label(body: &str, open: usize) -> bool {
     let head = &body.as_bytes()[open..];
     let literal = head
@@ -1516,13 +1579,27 @@ fn literal_block_in_link_label(body: &str, open: usize) -> bool {
         || head
             .get(..10)
             .is_some_and(|name| name.eq_ignore_ascii_case(b"[[button]]"));
-    literal
-        && body[..open]
-            .rfind("[[[")
-            .is_some_and(|link| !body[link + 3..open].contains([']', '[']))
+    if !literal {
+        return false;
+    }
+    // The head sits in a `[[[...]]]` link label exactly when the plain
+    // run before it is immediately preceded by the link opener: any
+    // bracket between opener and head disqualifies the label, so
+    // scanning back over that run decides it without rescanning the
+    // whole line prefix for every head.
+    let bytes = body.as_bytes();
+    let mut run_start = open;
+    while run_start > 0 && !matches!(bytes[run_start - 1], b'[' | b']') {
+        run_start -= 1;
+    }
+    run_start >= 3 && &bytes[run_start - 3..run_start] == b"[[["
 }
 
-fn extra_block_head_close(body: &str, open: usize) -> Option<usize> {
+fn extra_block_head_close(
+    body: &str,
+    open: usize,
+    close_index: Option<&ExtraBlockHeadCloseIndex>,
+) -> Option<usize> {
     const OWNERS: &[&str] = &[
         "bibliography",
         "button",
@@ -1559,6 +1636,20 @@ fn extra_block_head_close(body: &str, open: usize) -> Option<usize> {
     }
     if !OWNERS.iter().any(|owner| name.eq_ignore_ascii_case(owner)) {
         return None;
+    }
+    if let Some(close_index) = close_index {
+        // The scan below returns the first `]]` at link depth zero.
+        // When no `[[[` link opener precedes that first `]]`, the depth
+        // is still zero there, so the indexed position is the scan
+        // result; with no `]]` after the head the scan finds nothing.
+        let scan_start = open + 2;
+        let close = close_index.next_double_close(scan_start)?;
+        if close_index
+            .next_triple_open(scan_start)
+            .is_none_or(|link| link >= close)
+        {
+            return Some(close - scan_start);
+        }
     }
     let head_bytes = head.as_bytes();
     let mut link_depth = 0usize;
@@ -3827,7 +3918,11 @@ fn literal_block_close(logical: &str) -> Option<&'static str> {
 /// joining stray closers next to non-div text is invisible to the output and the
 /// unmatched-opener guard keeps live's Iframe-token swallows intact.
 fn preserve_wikidot_div_label_close_link_boundary(text: &mut String) {
-    if !text.contains("[[") {
+    if !text
+        .as_bytes()
+        .windows(b"[[div".len())
+        .any(|word| word.eq_ignore_ascii_case(b"[[div"))
+    {
         return;
     }
     let literal_ranges = super::whitespace::wikidot_literal_body_ranges(text);
@@ -3962,7 +4057,11 @@ fn protect_wikidot_interrupted_quoted_div_open(text: &mut String) {
 }
 
 fn join_wikidot_div_prefilter(text: &mut String) {
-    if !text.contains("[[") {
+    if !text
+        .as_bytes()
+        .windows(b"[[div".len())
+        .any(|word| word.eq_ignore_ascii_case(b"[[div"))
+    {
         return;
     }
     let verbatim = super::block_heads::verbatim_ranges(text);

@@ -31,6 +31,7 @@ pub(crate) enum WikidotIftagsResolution {
     Rewritten(String),
 }
 
+#[derive(Clone)]
 struct MatchedBlock {
     spec: Range<usize>,
     body: Range<usize>,
@@ -54,8 +55,7 @@ pub(crate) fn resolve_wikidot_iftags(
     }
 
     let opaque = collect_opaque_ranges(source);
-    let mut block_memo: HashMap<usize, Option<MatchedBlock>> = HashMap::new();
-    let mut body_memo: HashMap<usize, Option<(usize, usize)>> = HashMap::new();
+    let mut scanner = IftagsScanner::new(source, &opaque);
 
     let mut output = String::with_capacity(source.len());
     let mut kept_slices: Vec<(Range<usize>, usize)> = Vec::new();
@@ -72,9 +72,8 @@ pub(crate) fn resolve_wikidot_iftags(
             pos = region.end;
             continue;
         }
-        let Some(matched) =
-            scan_iftags_block(source, cand, &opaque, &mut block_memo, &mut body_memo)
-        else {
+        scanner.depth_capped = false;
+        let Some(matched) = scanner.scan_block(cand, 0) else {
             pos = cand + 1;
             continue;
         };
@@ -162,33 +161,6 @@ fn find_iftags_opener_from(source: &str, from: usize) -> Option<usize> {
     None
 }
 
-fn match_iftags_opener(source: &str, at: usize) -> Option<(Range<usize>, usize)> {
-    let bytes = source.as_bytes();
-    if !bytes
-        .get(at..at + 8)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"[[iftags"))
-    {
-        return None;
-    }
-    let after_name = at + 8;
-    if bytes.get(after_name..after_name + 2) == Some(b"]]" as &[u8]) {
-        return Some((after_name..after_name, after_name + 2));
-    }
-    let first = *bytes.get(after_name)?;
-    if !matches!(first, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
-        return None;
-    }
-    let mut cursor = after_name + 1;
-    while cursor < bytes.len() && bytes[cursor] != b']' {
-        cursor += 1;
-    }
-    if bytes.get(cursor..cursor + 2) == Some(b"]]" as &[u8]) {
-        Some((after_name..cursor, cursor + 2))
-    } else {
-        None
-    }
-}
-
 fn matches_iftags_closer(source: &str, at: usize) -> bool {
     source
         .as_bytes()
@@ -196,106 +168,152 @@ fn matches_iftags_closer(source: &str, at: usize) -> bool {
         .is_some_and(|slice| slice.eq_ignore_ascii_case(b"[[/iftags]]"))
 }
 
-fn has_any_iftags_closer_after(source: &str, from: usize) -> bool {
-    let bytes = source.as_bytes();
-    if from + 11 > bytes.len() {
-        return false;
-    }
-    bytes[from..]
-        .windows(11)
-        .any(|window| window.eq_ignore_ascii_case(b"[[/iftags]]"))
+/// Nesting beyond this depth is treated as unmatched instead of
+/// recursing until the stack overflows; real pages nest a few levels.
+const IFTAGS_SCAN_DEPTH_LIMIT: usize = 1024;
+
+/// One resolve pass over a source that contains an iftags opener. The
+/// indexes keep the per-opener checks from rescanning the suffix: the
+/// last closer position decides the closer-exists gate for every
+/// opener, and the sorted `]` positions decide each opener head.
+/// Body scans memoize every cursor they visit, so a run of nested
+/// unclosed openers shares one walk instead of each level rescanning
+/// the tail. Results computed under the depth limit are never
+/// memoized, since a shallower query may legitimately match more.
+struct IftagsScanner<'a> {
+    source: &'a str,
+    opaque: &'a [Range<usize>],
+    last_closer: Option<usize>,
+    close_brackets: Vec<usize>,
+    block_memo: HashMap<usize, Option<MatchedBlock>>,
+    body_memo: HashMap<usize, Option<(usize, usize)>>,
+    depth_capped: bool,
 }
 
-fn scan_iftags_block(
-    source: &str,
-    at: usize,
-    opaque: &[Range<usize>],
-    block_memo: &mut HashMap<usize, Option<MatchedBlock>>,
-    body_memo: &mut HashMap<usize, Option<(usize, usize)>>,
-) -> Option<MatchedBlock> {
-    if let Some(cached) = block_memo.get(&at) {
-        return cached.as_ref().map(|b| MatchedBlock {
-            spec: b.spec.clone(),
-            body: b.body.clone(),
-            end: b.end,
-        });
+impl<'a> IftagsScanner<'a> {
+    fn new(source: &'a str, opaque: &'a [Range<usize>]) -> Self {
+        crate::work::record_work(source.len());
+        let bytes = source.as_bytes();
+        let close_brackets = bytes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, byte)| (*byte == b']').then_some(index))
+            .collect();
+        let last_closer = (0..bytes.len().saturating_sub(10))
+            .rev()
+            .find(|&start| bytes[start..start + 11].eq_ignore_ascii_case(b"[[/iftags]]"));
+        Self {
+            source,
+            opaque,
+            last_closer,
+            close_brackets,
+            block_memo: HashMap::new(),
+            body_memo: HashMap::new(),
+            depth_capped: false,
+        }
     }
-    let Some((spec, body_start)) = match_iftags_opener(source, at) else {
-        block_memo.insert(at, None);
-        return None;
-    };
-    if !has_any_iftags_closer_after(source, body_start) {
-        block_memo.insert(at, None);
-        return None;
+
+    fn match_opener(&self, at: usize) -> Option<(Range<usize>, usize)> {
+        let bytes = self.source.as_bytes();
+        if !bytes
+            .get(at..at + 8)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"[[iftags"))
+        {
+            return None;
+        }
+        let after_name = at + 8;
+        if bytes.get(after_name..after_name + 2) == Some(b"]]" as &[u8]) {
+            return Some((after_name..after_name, after_name + 2));
+        }
+        let first = *bytes.get(after_name)?;
+        if !matches!(first, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+            return None;
+        }
+        let index = self
+            .close_brackets
+            .partition_point(|&bracket| bracket < after_name + 1);
+        let cursor = *self.close_brackets.get(index)?;
+        if bytes.get(cursor..cursor + 2) == Some(b"]]" as &[u8]) {
+            Some((after_name..cursor, cursor + 2))
+        } else {
+            None
+        }
     }
-    let Some((closer_start, closer_end)) =
-        scan_iftags_body(source, body_start, opaque, block_memo, body_memo)
-    else {
-        block_memo.insert(at, None);
-        return None;
-    };
-    let result = MatchedBlock {
-        spec: spec.clone(),
-        body: body_start..closer_start,
-        end: closer_end,
-    };
-    block_memo.insert(
-        at,
+
+    fn scan_block(&mut self, at: usize, depth: usize) -> Option<MatchedBlock> {
+        if let Some(cached) = self.block_memo.get(&at) {
+            return cached.clone();
+        }
+        if depth > IFTAGS_SCAN_DEPTH_LIMIT {
+            self.depth_capped = true;
+            return None;
+        }
+        let capped_before = self.depth_capped;
+        let result = self.scan_block_uncached(at, depth);
+        if self.depth_capped == capped_before {
+            self.block_memo.insert(at, result.clone());
+        }
+        result
+    }
+
+    fn scan_block_uncached(&mut self, at: usize, depth: usize) -> Option<MatchedBlock> {
+        let (spec, body_start) = self.match_opener(at)?;
+        if self.last_closer.is_none_or(|closer| closer < body_start) {
+            return None;
+        }
+        let (closer_start, closer_end) = self.scan_body(body_start, depth)?;
         Some(MatchedBlock {
             spec,
             body: body_start..closer_start,
             end: closer_end,
-        }),
-    );
-    Some(result)
-}
-
-fn scan_iftags_body(
-    source: &str,
-    pos: usize,
-    opaque: &[Range<usize>],
-    block_memo: &mut HashMap<usize, Option<MatchedBlock>>,
-    body_memo: &mut HashMap<usize, Option<(usize, usize)>>,
-) -> Option<(usize, usize)> {
-    if let Some(cached) = body_memo.get(&pos) {
-        return *cached;
+        })
     }
-    crate::work::record_work(1);
 
-    let mut cursor = pos;
-    while cursor < source.len() {
-        if let Some(region) = range_containing(opaque, cursor) {
-            cursor = region.end;
-            continue;
+    fn scan_body(&mut self, pos: usize, depth: usize) -> Option<(usize, usize)> {
+        if let Some(cached) = self.body_memo.get(&pos) {
+            return *cached;
         }
-        if matches_iftags_closer(source, cursor) {
-            let found = Some((cursor, cursor + 11));
-            body_memo.insert(pos, found);
-            return found;
-        }
-        if source
-            .as_bytes()
-            .get(cursor..cursor + 8)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"[[iftags"))
-            && let Some(sub) =
-                scan_iftags_block(source, cursor, opaque, block_memo, body_memo)
-            && let Some(rest) =
-                scan_iftags_body(source, sub.end, opaque, block_memo, body_memo)
-        {
-            body_memo.insert(pos, Some(rest));
-            return Some(rest);
-        }
-        let Some(rel_next) = source.as_bytes()[cursor + 1..]
-            .windows(2)
-            .position(|window| window == b"[[")
-        else {
-            break;
+        crate::work::record_work(1);
+        let capped_before = self.depth_capped;
+        let mut visited: Vec<usize> = Vec::new();
+        let mut cursor = pos;
+        let result = loop {
+            if let Some(cached) = self.body_memo.get(&cursor) {
+                break *cached;
+            }
+            visited.push(cursor);
+            if let Some(region) = range_containing(self.opaque, cursor) {
+                cursor = region.end;
+                continue;
+            }
+            if matches_iftags_closer(self.source, cursor) {
+                break Some((cursor, cursor + 11));
+            }
+            if self
+                .source
+                .as_bytes()
+                .get(cursor..cursor + 8)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"[[iftags"))
+                && let Some(sub) = self.scan_block(cursor, depth + 1)
+                && let Some(rest) = self.scan_body(sub.end, depth + 1)
+            {
+                break Some(rest);
+            }
+            let Some(rest) = self.source.get(cursor + 1..) else {
+                break None;
+            };
+            let Some(relative_next) = rest.find("[[") else {
+                break None;
+            };
+            cursor = cursor + 1 + relative_next;
         };
-        cursor = cursor + 1 + rel_next;
+        if self.depth_capped == capped_before {
+            for visited_cursor in visited {
+                self.body_memo.insert(visited_cursor, result);
+            }
+        }
+        result
     }
-
-    body_memo.insert(pos, None);
-    None
 }
 
 fn range_containing(ranges: &[Range<usize>], index: usize) -> Option<&Range<usize>> {
@@ -583,8 +601,13 @@ mod targeted_tests {
         ] {
             let _ = resolve_wikidot_iftags(source, &page, true);
         }
-        assert_eq!(match_iftags_opener("nope", 0), None);
-        assert_eq!(match_iftags_opener("[[iftags", 0), None);
-        assert_eq!(match_iftags_opener("[[iftags x]]", 0), Some((8..10, 12)));
+        for (source, expected) in [
+            ("nope", None),
+            ("[[iftags", None),
+            ("[[iftags x]]", Some((8..10, 12))),
+        ] {
+            let scanner = IftagsScanner::new(source, &[]);
+            assert_eq!(scanner.match_opener(0), expected, "{source:?}");
+        }
     }
 }

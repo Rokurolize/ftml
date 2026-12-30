@@ -352,3 +352,104 @@ fn tabview_scope_trail_moves_panel_head_segment_after_tabview() {
             if matches!(container.ctype(), ContainerType::Header(_))
     ));
 }
+
+#[test]
+fn tabview_tail_heading_or_math_detection() {
+    fn tab(elements: Vec<Element<'_>>) -> Element<'_> {
+        Element::TabView(vec![TabViewItem::Content(elements)])
+    }
+    fn heading() -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Header(crate::tree::Heading {
+                level: crate::tree::HeadingLevel::One,
+                has_toc: true,
+            }),
+            vec![text!("Heading one")],
+            AttributeMap::new(),
+        ))
+    }
+    let math = Element::Math(Box::new(crate::tree::MathElement {
+        name: None,
+        latex_source: cow!("x"),
+        environment: None,
+        wikidot_closer_line_br_prefix: false,
+        wikidot_block_open_elements: Vec::new(),
+        wikidot_label_spans: Vec::new(),
+        wikidot_capture_eq: false,
+    }));
+
+    assert!(!tabview_ends_with_heading_or_math(&text!("plain")));
+    assert!(!tabview_ends_with_heading_or_math(&Element::TabView(
+        Vec::new()
+    )));
+    assert!(tabview_ends_with_heading_or_math(&tab(vec![math])));
+    assert!(tabview_ends_with_heading_or_math(&tab(vec![
+        Element::Container(Container::new(
+            ContainerType::Div,
+            vec![heading()],
+            AttributeMap::new(),
+        )),
+    ])));
+    assert!(tabview_ends_with_heading_or_math(&tab(vec![
+        heading(),
+        Element::LineBreak,
+    ])));
+    assert!(!tabview_ends_with_heading_or_math(&tab(vec![text!(
+        "tail"
+    )])));
+}
+
+#[test]
+fn module_scope_paragraph_edges_split_out() {
+    fn module_scope() -> Element<'static> {
+        Element::Container(Container::new(
+            ContainerType::Span,
+            vec![Element::Style(cow!(".a { color: red; }"))],
+            AttributeMap::new(),
+        ))
+    }
+    fn paragraph(children: Vec<Element<'_>>) -> Element<'_> {
+        Element::Container(Container::new(
+            ContainerType::Paragraph,
+            children,
+            AttributeMap::new(),
+        ))
+    }
+    fn is_span(element: &Element<'_>) -> bool {
+        matches!(
+            element,
+            Element::Container(container) if container.ctype() == ContainerType::Span
+        )
+    }
+
+    // A paragraph holding only the module scope plus breaks and space
+    // unwraps to the bare scope.
+    let mut elements = vec![paragraph(vec![
+        Element::LineBreak,
+        module_scope(),
+        text!(" "),
+    ])];
+    split_module_scope_paragraphs(&mut elements);
+    assert_eq!(elements.len(), 1);
+    assert!(is_span(&elements[0]));
+
+    // A trailing module scope after a break splits out of the paragraph.
+    let mut elements = vec![paragraph(vec![
+        text!("Before"),
+        Element::LineBreak,
+        module_scope(),
+    ])];
+    split_module_scope_paragraphs(&mut elements);
+    assert_eq!(elements.len(), 2);
+    assert!(is_span(&elements[1]));
+
+    // A leading module scope before a break splits out of the paragraph.
+    let mut elements = vec![paragraph(vec![
+        module_scope(),
+        Element::LineBreak,
+        text!("After"),
+    ])];
+    split_module_scope_paragraphs(&mut elements);
+    assert_eq!(elements.len(), 2);
+    assert!(is_span(&elements[0]));
+}

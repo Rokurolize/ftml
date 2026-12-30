@@ -3503,16 +3503,26 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn prepare_quote_body_line(
         &mut self,
     ) -> Result<QuoteBodyLineStatus, ParseError> {
+        loop {
+            if let Some(status) = self.prepare_quote_body_line_step()? {
+                return Ok(status);
+            }
+        }
+    }
+
+    fn prepare_quote_body_line_step(
+        &mut self,
+    ) -> Result<Option<QuoteBodyLineStatus>, ParseError> {
         let Some(cursor) = self.quote_body_cursor else {
-            return Ok(QuoteBodyLineStatus::Inactive);
+            return Ok(Some(QuoteBodyLineStatus::Inactive));
         };
 
         if self.current().token == Token::ParagraphBreak {
-            return Ok(QuoteBodyLineStatus::Boundary);
+            return Ok(Some(QuoteBodyLineStatus::Boundary));
         }
 
         if !matches!(cursor.line_state, QuoteBodyLineState::NeedPrefix) {
-            return Ok(QuoteBodyLineStatus::Prepared);
+            return Ok(Some(QuoteBodyLineStatus::Prepared));
         }
 
         let mut prepared = self.clone();
@@ -3520,7 +3530,7 @@ impl<'r, 't> Parser<'r, 't> {
 
         loop {
             if prepared.current().token != Token::Quote {
-                return Ok(QuoteBodyLineStatus::Boundary);
+                return Ok(Some(QuoteBodyLineStatus::Boundary));
             }
 
             let physical_depth = prepared.current().slice.len();
@@ -3541,13 +3551,32 @@ impl<'r, 't> Parser<'r, 't> {
                         literal_residual_quotes: cursor.literal_residual_quotes,
                     });
                     self.update(&prepared);
-                    return Ok(QuoteBodyLineStatus::Prepared);
+                    return Ok(Some(QuoteBodyLineStatus::Prepared));
                 }
             } else {
                 prepared.mark_virtual_start_of_line();
                 if physical_depth == remaining_depth {
                     prepared.step()?;
+                    let spaced_after_marker =
+                        prepared.current().token == Token::Whitespace;
                     prepared.get_optional_space()?;
+                    if !spaced_after_marker
+                        && prepared.current().token == Token::LineBreak
+                    {
+                        // A bare quote line carries no content and no
+                        // paragraph break in live Wikidot: it vanishes,
+                        // exactly as an empty unspaced quote row does at
+                        // the quote's top level. Only a spaced empty line
+                        // (`> `) breaks the paragraph.
+                        prepared.step()?;
+                        prepared.quote_body_cursor = Some(QuoteBodyCursor {
+                            required_depth: cursor.required_depth,
+                            line_state: QuoteBodyLineState::NeedPrefix,
+                            literal_residual_quotes: cursor.literal_residual_quotes,
+                        });
+                        self.update(&prepared);
+                        return Ok(None);
+                    }
                     if !cursor.literal_residual_quotes
                         || prepared.current().token != Token::Quote
                     {
@@ -3571,7 +3600,7 @@ impl<'r, 't> Parser<'r, 't> {
                     });
                 }
                 self.update(&prepared);
-                return Ok(QuoteBodyLineStatus::Prepared);
+                return Ok(Some(QuoteBodyLineStatus::Prepared));
             }
         }
     }

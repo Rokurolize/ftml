@@ -4506,6 +4506,9 @@ fn merge_indented_quoted_body_lists(elements: &mut Vec<Element<'_>>, body: &str)
     let mut lines = Vec::new();
     let mut prev_was_list = false;
     for row in rows {
+        if is_bare_quote_line(row, physical_depth) {
+            continue;
+        }
         let Some((indent, rest)) = strip_quote_prefix_with_indent(row, physical_depth)
         else {
             return false;
@@ -4556,6 +4559,9 @@ fn scan_quoted_tabview_list_lines(
         if !in_tab {
             continue;
         }
+        if is_bare_quote_line(line, physical_depth) {
+            continue;
+        }
         prev_was_list =
             push_quoted_list_line(&mut current_tab, indent, rest, prev_was_list);
     }
@@ -4565,7 +4571,12 @@ fn scan_quoted_tabview_list_lines(
     Some(tabs_meta)
 }
 
-fn is_single_item_native_list(element: &Element<'_>) -> bool {
+fn is_bare_quote_line(line: &str, physical_depth: usize) -> bool {
+    let line = line.trim_end_matches('\r');
+    line.len() == physical_depth && line.bytes().all(|byte| byte == b'>')
+}
+
+fn is_native_list(element: &Element<'_>) -> bool {
     matches!(
         element,
         Element::List {
@@ -4574,7 +4585,10 @@ fn is_single_item_native_list(element: &Element<'_>) -> bool {
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
             ..
-        } if items.len() == 1 && matches!(items.first(), Some(ListItem::Elements { .. }))
+        } if !items.is_empty()
+            && items
+                .iter()
+                .all(|item| matches!(item, ListItem::Elements { .. }))
     )
 }
 
@@ -4609,20 +4623,24 @@ fn merge_quoted_list_lines<'t>(
     if meta.len() < 2 || !meta.iter().any(|line| line.continues_prev) {
         return false;
     }
-    let list_count = elements
+    let item_count: usize = elements
         .iter()
-        .filter(|element| is_single_item_native_list(element))
-        .count();
-    if list_count != meta.len() {
+        .map(|element| match element {
+            Element::List { items, .. } if is_native_list(element) => items.len(),
+            _ => 0,
+        })
+        .sum();
+    if item_count != meta.len() {
         return false;
     }
     let types_match = elements
         .iter()
-        .filter_map(|element| match element {
-            Element::List { ltype, .. } if is_single_item_native_list(element) => {
-                Some(*ltype)
+        .filter(|element| is_native_list(element))
+        .flat_map(|element| match element {
+            Element::List { ltype, items, .. } => {
+                std::iter::repeat_n(*ltype, items.len())
             }
-            _ => None,
+            _ => unreachable!(),
         })
         .zip(meta.iter())
         .all(|(ltype, info)| ltype == info.ltype);
@@ -4634,12 +4652,19 @@ fn merge_quoted_list_lines<'t>(
     let mut active_base_indent: Option<usize> = None;
     let mut active_root_type: Option<ListType> = None;
     for element in std::mem::take(elements) {
-        if is_single_item_native_list(&element) {
-            let info = meta[meta_idx];
-            meta_idx += 1;
+        if element == Element::LineBreak
+            && active_base_indent.is_some()
+            && meta.get(meta_idx).is_some_and(|info| info.continues_prev)
+            && merged
+                .last()
+                .is_some_and(|prev| matches!(prev, Element::List { .. }))
+        {
+            continue;
+        }
+        if is_native_list(&element) {
             let Element::List {
                 ltype,
-                mut items,
+                items,
                 attributes,
                 wikidot_explicit_block,
                 wikidot_marker_head_spawn,
@@ -4648,33 +4673,37 @@ fn merge_quoted_list_lines<'t>(
             else {
                 unreachable!()
             };
-            if info.continues_prev
-                && let Some(base_indent) = active_base_indent
-                && merged
-                    .last()
-                    .is_some_and(|prev| matches!(prev, Element::List { .. }))
-            {
-                let depth = info.indent.saturating_sub(base_indent);
-                if (depth > 0 || active_root_type == Some(ltype))
-                    && let Some(prev_list @ Element::List { .. }) = merged.last_mut()
-                    && let Some(ListItem::Elements { elements, .. }) = items.pop()
+            for item in items {
+                let info = meta[meta_idx];
+                meta_idx += 1;
+                if info.continues_prev
+                    && let Some(base_indent) = active_base_indent
+                    && merged
+                        .last()
+                        .is_some_and(|prev| matches!(prev, Element::List { .. }))
                 {
-                    let inserted =
-                        insert_native_list_item(prev_list, depth, ltype, elements);
-                    debug_assert!(inserted);
-                    continue;
+                    let depth = info.indent.saturating_sub(base_indent);
+                    if (depth > 0 || active_root_type == Some(ltype))
+                        && let Some(prev_list @ Element::List { .. }) = merged.last_mut()
+                        && let ListItem::Elements { elements, .. } = item
+                    {
+                        let inserted =
+                            insert_native_list_item(prev_list, depth, ltype, elements);
+                        debug_assert!(inserted);
+                        continue;
+                    }
                 }
+                active_base_indent = Some(info.indent);
+                active_root_type = Some(ltype);
+                merged.push(Element::List {
+                    ltype,
+                    items: vec![item],
+                    attributes: attributes.clone(),
+                    wikidot_explicit_block,
+                    wikidot_marker_head_spawn,
+                    wikidot_unclosed,
+                });
             }
-            active_base_indent = Some(info.indent);
-            active_root_type = Some(ltype);
-            merged.push(Element::List {
-                ltype,
-                items,
-                attributes,
-                wikidot_explicit_block,
-                wikidot_marker_head_spawn,
-                wikidot_unclosed,
-            });
         } else {
             active_base_indent = None;
             active_root_type = None;
@@ -6082,6 +6111,7 @@ fn push_native_quote_row<'t>(
     if wikidot && collapsible_row {
         let mut elements = row.elements.into_iter();
         let collapsible = elements.next().unwrap();
+        stack.record_next_element_line_start(true);
         stack.push_element(collapsible, false);
         stack.mark_next_unwrapped();
         for (index, element) in elements.enumerate() {

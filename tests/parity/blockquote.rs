@@ -1592,3 +1592,62 @@ fn wikidot_nested_bq_explicit_list_step_down_prose() {
         "<blockquote>q1 <a href=\"https://example.com/1\"></a><h2 id=\"toc0\"><a href=\"https://example.com/1\"><span>H2</span></a></h2><hr>q2</blockquote><p>end</p>",
     );
 }
+
+#[test]
+fn wikidot_blockquote_bare_empty_line_inside_quoted_block_vanishes() {
+    use ftml::render::Render;
+    use ftml::render::html::HtmlRender;
+
+    let page_info = dummy_page_info();
+    let settings = WikitextSettings::from_mode(
+        ftml::settings::WikitextMode::Page,
+        ftml::layout::Layout::Wikidot,
+    );
+    let render = |input: &str| {
+        let mut source = input.to_string();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    let tab = render(
+        "> [[tabview]]\n> [[tab A]]\n> * one\n> * two\n>\n> * three\n> [[/tab]]\n> [[/tabview]]",
+    );
+    assert_eq!(tab.matches("<ul>").count(), 1, "{tab}");
+    assert!(tab.contains("<li>three</li>"), "{tab}");
+
+    let collapsible = render("> [[collapsible]]\n> body\n>\n> more\n> [[/collapsible]]");
+    assert!(
+        collapsible.contains("<p>body<br />\nmore</p>"),
+        "{collapsible}"
+    );
+
+    let spaced = render("> [[div]]\n> first\n> \n> second\n> [[/div]]");
+    assert!(spaced.contains("<p>first</p>"), "{spaced}");
+    assert!(spaced.contains("<p>second</p>"), "{spaced}");
+}
+
+#[test]
+fn wikidot_blockquote_text_before_quoted_collapsible_wraps() {
+    use ftml::render::Render;
+    use ftml::render::html::HtmlRender;
+
+    let page_info = dummy_page_info();
+    let settings = WikitextSettings::from_mode(
+        ftml::settings::WikitextMode::Page,
+        ftml::layout::Layout::Wikidot,
+    );
+    let render = |input: &str| {
+        let mut source = input.to_string();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    let html =
+        render("> intro\n>\n> [[collapsible]]\n> body\n> [[/collapsible]]\n>\n> outro");
+    assert!(html.contains("<p>intro</p>"), "{html}");
+    assert!(html.contains("<br />\noutro</blockquote>"), "{html}");
+}

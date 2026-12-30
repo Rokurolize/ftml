@@ -2476,10 +2476,19 @@ fn collect_wikidot_quoted_list_item_elements<'r, 't>(
             if line_end_token == Token::LineBreak
                 && escape.is_none()
                 && matches!(elements.last(), Some(Element::LineBreak))
-                && advance_wikidot_quoted_list_continuation(parser, required_depth)?
             {
-                continued = true;
-                continue;
+                if advance_wikidot_quoted_list_continuation(parser, required_depth)? {
+                    continued = true;
+                    continue;
+                }
+                if parser.in_quote_body() && parser.current().token == Token::LineBreak {
+                    parser.step()?;
+                    return Ok(ParseSuccess::new(
+                        (elements, false, true, escape),
+                        errors,
+                        paragraph_safe,
+                    ));
+                }
             }
             return Ok(ParseSuccess::new(
                 (elements, true, false, escape),

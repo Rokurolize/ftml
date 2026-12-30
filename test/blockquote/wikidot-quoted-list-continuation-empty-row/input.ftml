@@ -1,0 +1,47 @@
+> [[div]]
+> * a _
+> 
+> * b
+> [[/div]]
+
+next
+
+> [[div]]
+> * a _
+> 
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> * a
+>  * b _
+> 
+> * c
+> [[/div]]
+
+next
+
+> [[note]]
+> * a _
+> 
+> * b
+> [[/note]]
+
+next
+
+> [[note]]
+> * a _
+> 
+> b
+> [[/note]]
+
+next
+
+> [[note]]
+> * a
+>  * b _
+> 
+> * c
+> [[/note]]

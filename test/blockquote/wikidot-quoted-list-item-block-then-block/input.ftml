@@ -1,0 +1,71 @@
+> [[ul]]
+> [[li]]
+> [[div]]
+> a
+> [[/div]]
+> b
+> [[/li]]
+> [[/ul]]
+
+next
+
+> [[ul]]
+> [[li]]
+> [[div]]
+> a
+> [[/div]]
+> [[div]]
+> b
+> [[/div]]
+> [[/li]]
+> [[/ul]]
+
+next
+
+> [[ul]]
+> [[li]]
+> [[div]]
+> a
+> [[/div]]
+> [[collapsible]]
+> b
+> [[/collapsible]]
+> [[/li]]
+> [[/ul]]
+
+next
+
+> [[ul]]
+> [[li]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+> b
+> [[/li]]
+> [[/ul]]
+
+next
+
+> [[ul]]
+> [[li]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+> [[div]]
+> b
+> [[/div]]
+> [[/li]]
+> [[/ul]]
+
+next
+
+> [[ul]]
+> [[li]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+> [[collapsible]]
+> b
+> [[/collapsible]]
+> [[/li]]
+> [[/ul]]

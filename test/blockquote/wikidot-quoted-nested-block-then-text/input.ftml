@@ -1,0 +1,140 @@
+> [[div]]
+> [[div]]
+> a
+> [[/div]]
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> [[div]]
+> a
+> [[/div]]
+> 
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> [[div]]
+> a
+> [[/div]]
+>  
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+> 
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+>  
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> [[=]]
+> a
+> [[/=]]
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> [[=]]
+> a
+> [[/=]]
+> 
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> [[=]]
+> a
+> [[/=]]
+>  
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> [[note]]
+> a
+> [[/note]]
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> [[note]]
+> a
+> [[/note]]
+> 
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> [[note]]
+> a
+> [[/note]]
+>  
+> b
+> [[/div]]
+
+next
+
+> [[note]]
+> [[div]]
+> a
+> [[/div]]
+> b
+> [[/note]]
+
+next
+
+> [[collapsible]]
+> [[div]]
+> a
+> [[/div]]
+> b
+> [[/collapsible]]
+
+next
+
+> [[=]]
+> [[div]]
+> a
+> [[/div]]
+> b
+> [[/=]]

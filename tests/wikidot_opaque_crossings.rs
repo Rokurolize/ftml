@@ -47,11 +47,11 @@ fn inline_formats_literalize_across_module_blocks() {
 fn span_size_and_anchor_around_module_block_boundaries() {
     assert_eq!(
         render("[[span class=\"p\"]]A\n[[module PageTree]]\nB[[/span]]"),
-        "<p><span class=\"p\">A</span></p><p>TODO: module PageTree</p><p><span class=\"p\">B</span></p>",
+        "<p><span class=\"p\">A</span></p><span class=\"p\"><p>TODO: module PageTree</p></span><p><span class=\"p\">B</span></p>",
     );
     assert_eq!(
         render("[[size 120%]]A\n[[module PageTree]]\nB[[/size]]"),
-        "<p><span style=\"font-size:120%;\">A</span></p><p>TODO: module PageTree</p><p><span style=\"font-size:120%;\">B</span></p>",
+        "<p><span style=\"font-size:120%;\">A</span></p><span style=\"font-size:120%;\"><p>TODO: module PageTree</p></span><p><span style=\"font-size:120%;\">B</span></p>",
     );
     assert_eq!(
         render("[[a href=\"/target\"]]A\n[[module PageTree]]\nB[[/a]]"),

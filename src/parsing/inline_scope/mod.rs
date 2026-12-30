@@ -7701,6 +7701,32 @@ fn lower_list_child_in_sequence<'t>(
     }
 }
 
+/// Whether the tabview's last tab ends with a heading or math block: the
+/// tail break live keeps is only eaten in that shape; a tab ending in a
+/// paragraph already emits its bare tail break.
+fn tabview_ends_with_heading_or_math(element: &Element<'_>) -> bool {
+    let Element::TabView(items) = element else {
+        return false;
+    };
+    let Some(last) = items.last() else {
+        return false;
+    };
+    fn ends_with_heading_or_math(elements: &[Element<'_>]) -> bool {
+        match elements.last() {
+            Some(Element::Math { .. }) => true,
+            Some(Element::Container(container)) => {
+                matches!(container.ctype(), ContainerType::Header(_))
+                    || ends_with_heading_or_math(container.elements())
+            }
+            Some(Element::LineBreak | Element::LineBreaks(_)) => elements
+                .split_last()
+                .is_some_and(|(_, rest)| ends_with_heading_or_math(rest)),
+            _ => false,
+        }
+    }
+    ends_with_heading_or_math(last.elements())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn lower_block_or_container_in_sequence<'t, I>(
     state: &mut SequenceLoweringState<'t>,
@@ -7717,6 +7743,12 @@ fn lower_block_or_container_in_sequence<'t, I>(
 ) where
     I: Iterator<Item = Element<'t>>,
 {
+    let mut tabview_scope_died = false;
+    let tabview_entry_scopes = if matches!(element, Element::TabView(_)) {
+        active.label_scope_count()
+    } else {
+        0
+    };
     if matches!(element, Element::Table(_)) {
         state.saw_table_block = true;
     }
@@ -8245,6 +8277,20 @@ fn lower_block_or_container_in_sequence<'t, I>(
             let completed = active.end_watch();
             active.drop_block_boundary_scopes(watermark, &completed);
         }
+        if matches!(element, Element::TabView(_))
+            && subtree_contains_block_math_or_heading(&element)
+        {
+            // A heading/math inside the tabview kills crossing span/size
+            // scopes during children lowering; live keeps one bare break
+            // after the tabview for the eaten close-line break (census
+            // cc/size|span/tab/h1), where FTML dropped it entirely.
+            // Inside a list item the following segment already emits
+            // its breaks, so the bare break is only for segment
+            // sequences (root/div), where the segment is dropped.
+            tabview_scope_died = segment
+                && tabview_entry_scopes > active.label_scope_count()
+                && tabview_ends_with_heading_or_math(&element);
+        }
         if matches!(element, Element::Math { .. })
             || (matches!(element, Element::TabView(_))
                 && subtree_contains_block_math_or_heading(&element))
@@ -8269,6 +8315,22 @@ fn lower_block_or_container_in_sequence<'t, I>(
             state.last_run_outer_scope.reset();
         }
     }
+    // A module placeholder inside a span/size scope stays wrapped by the
+    // scope in live output (an empty scope around a CSS module, census
+    // c/cp/cl size|span/css); without the wrap the emptied scope drops.
+    let element = if matches!(element, Element::Module(_) | Element::Style(_)) {
+        let wrappers = active.scope_wrappers();
+        if wrappers.is_empty() {
+            element
+        } else {
+            wrap_scope_elements(&wrappers, vec![element])
+                .into_iter()
+                .next()
+                .expect("wrap_scope_elements preserves the element")
+        }
+    } else {
+        element
+    };
     let is_tabview = matches!(element, Element::TabView(_));
     let is_vanished_empty_list =
         matches!(&element, Element::List { items, .. } if items.is_empty());
@@ -8290,6 +8352,10 @@ fn lower_block_or_container_in_sequence<'t, I>(
             }
         }
     } else if vanished_empty_explicit_list || is_vanished_empty_div(&element) {
+        state.last_run_outer_scope.reset();
+    }
+    if is_tabview && tabview_scope_died {
+        state.output.push(Element::LineBreak);
         state.last_run_outer_scope.reset();
     }
     if is_tabview {
@@ -13023,6 +13089,179 @@ fn span_or_size_elements<'a, 't>(element: &'a Element<'t>) -> Option<&'a [Elemen
     }
 }
 
+/// A span/size scope holding only a module/style placeholder is not
+/// paragraph content in live output: the bare scope sits around the
+/// module token between paragraphs (census c/cp/cl size|span/css).
+/// Unwrap a paragraph holding only such a scope (plus breaks), and
+/// split such a scope out of a paragraph edge it shares with text.
+/// Runs in the seam repair and again late, after later passes may have
+/// re-wrapped the lone scope in a paragraph.
+pub(crate) fn split_module_scope_paragraphs(elements: &mut Vec<Element<'_>>) {
+    for element in elements.iter_mut() {
+        visit_children_mut(element, &mut |children| {
+            split_module_scope_paragraphs(children);
+        });
+    }
+    // A span/size scope holding only a module/style placeholder is not
+    // paragraph content in live output: the bare scope sits around the
+    // module token between paragraphs (census c/cp/cl size|span/css).
+    // Unwrap a paragraph holding only such a scope (plus breaks), and
+    // split such a scope out of a paragraph edge it shares with text.
+    fn lone_module_scope(element: &Element<'_>) -> bool {
+        match element {
+            Element::Module(_) | Element::Style(_) => true,
+            Element::Container(container)
+                if matches!(
+                    container.ctype(),
+                    ContainerType::Span | ContainerType::Size
+                ) =>
+            {
+                container.elements().iter().any(|child| {
+                    matches!(child, Element::Module(_) | Element::Style(_))
+                        || lone_module_scope(child)
+                }) && container.elements().iter().all(|child| {
+                    lone_module_scope(child)
+                        || matches!(child, Element::LineBreak | Element::LineBreaks(_))
+                        || matches!(child, Element::Text(text) if text.trim().is_empty())
+                        || matches!(
+                            child,
+                            Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                        )
+                })
+            }
+            _ => false,
+        }
+    }
+    fn is_break_or_space(element: &Element<'_>) -> bool {
+        matches!(element, Element::LineBreak | Element::LineBreaks(_))
+            || matches!(element, Element::Text(text) if text.trim().is_empty())
+    }
+    let mut index = 0;
+    while index < elements.len() {
+        let action = match &elements[index] {
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph =>
+            {
+                let children = container.elements();
+                let scopes: Vec<usize> = children
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, child)| {
+                        lone_module_scope(child) && matches!(child, Element::Container(_))
+                    })
+                    .map(|(pos, _)| pos)
+                    .collect();
+                if scopes.len() == 1
+                    && children
+                        .iter()
+                        .enumerate()
+                        .all(|(pos, child)| pos == scopes[0] || is_break_or_space(child))
+                {
+                    Some(0)
+                } else if children.len() > 2
+                    && lone_module_scope(children.last().expect("non-empty"))
+                    && matches!(children.last(), Some(Element::Container(_)))
+                    && matches!(
+                        children.get(children.len() - 2),
+                        Some(Element::LineBreak | Element::LineBreaks(_))
+                    )
+                {
+                    Some(1)
+                } else if children.len() > 2
+                    && lone_module_scope(&children[0])
+                    && matches!(children[0], Element::Container(_))
+                    && matches!(
+                        children.get(1),
+                        Some(Element::LineBreak | Element::LineBreaks(_))
+                    )
+                {
+                    Some(2)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        match action {
+            Some(0) => {
+                if let Element::Container(container) = &mut elements[index] {
+                    let mut inner = std::mem::take(container.elements_mut());
+                    let scope = inner
+                        .drain(..)
+                        .find(|child| lone_module_scope(child))
+                        .expect("lone module scope checked");
+                    elements[index] = scope;
+                }
+                index += 1;
+            }
+            Some(1) => {
+                let scope = if let Element::Container(container) = &mut elements[index] {
+                    let scope = container
+                        .elements_mut()
+                        .pop()
+                        .expect("trailing module scope checked");
+                    container.elements_mut().pop();
+                    scope
+                } else {
+                    unreachable!()
+                };
+                elements.insert(index + 1, scope);
+                index += 2;
+            }
+            Some(2) => {
+                let scope = if let Element::Container(container) = &mut elements[index] {
+                    let scope = container.elements_mut().remove(0);
+                    container.elements_mut().remove(0);
+                    scope
+                } else {
+                    unreachable!()
+                };
+                elements.insert(index, scope);
+                index += 2;
+            }
+            _ => index += 1,
+        }
+    }
+    // A bare inline scope segment with text directly after a lone
+    // module scope lost its paragraph when the module interrupted
+    // paragraph formation; live keeps it as its own paragraph.
+    fn scope_has_text(element: &Element<'_>) -> bool {
+        match element {
+            Element::Text(text) => !text.trim().is_empty(),
+            Element::Container(container)
+                if matches!(
+                    container.ctype(),
+                    ContainerType::Span | ContainerType::Size
+                ) =>
+            {
+                container.elements().iter().any(scope_has_text)
+            }
+            _ => false,
+        }
+    }
+    let mut index = 0;
+    while index + 1 < elements.len() {
+        let wrap_next = lone_module_scope(&elements[index])
+            && matches!(&elements[index], Element::Container(_))
+            && scope_has_text(&elements[index + 1])
+            && !lone_module_scope(&elements[index + 1]);
+        if wrap_next {
+            let segment = elements.remove(index + 1);
+            elements.insert(
+                index + 1,
+                Element::Container(Container::new(
+                    ContainerType::Paragraph,
+                    vec![segment],
+                    AttributeMap::new(),
+                )),
+            );
+            index += 2;
+        } else {
+            index += 1;
+        }
+    }
+}
+
 /// Post-lowering seam repairs for span/size scopes crossing block
 /// boundaries (opus-med-1 wf-sizespan family), mirroring how live treats
 /// the scope at each seam:
@@ -13064,6 +13303,7 @@ fn drop_break_segment_before_heading(elements: &mut Vec<Element<'_>>) {
 }
 
 fn repair_scope_seams_in_vec(elements: &mut Vec<Element<'_>>) {
+    split_module_scope_paragraphs(elements);
     for element in elements.iter_mut() {
         if let Element::Container(container) = element
             && matches!(container.ctype(), ContainerType::Header(_))
@@ -13160,6 +13400,74 @@ fn collapse_heading_scope_chain(children: &mut [Element<'_>]) {
         return;
     }
     if !chain_ends_in_heading_label(outer.elements()) {
+        // A heading whose whole label is one format run inside crossing
+        // span/size scopes lowers as scope > format > label; live keeps
+        // only the outermost scope, outside the label span, with the
+        // format inside it (cn/scp-foundation-und-kis shape).
+        fn format_label_chain(elements: &[Element<'_>]) -> Option<Vec<ContainerType>> {
+            match elements {
+                [Element::Container(container)]
+                    if matches!(
+                        container.ctype(),
+                        ContainerType::Span | ContainerType::Size
+                    ) =>
+                {
+                    format_label_chain(container.elements())
+                }
+                [Element::Container(container)]
+                    if matches!(
+                        container.ctype(),
+                        ContainerType::Bold
+                            | ContainerType::Italics
+                            | ContainerType::Underline
+                            | ContainerType::Superscript
+                            | ContainerType::Subscript
+                            | ContainerType::Strikethrough
+                            | ContainerType::Monospace
+                    ) =>
+                {
+                    let mut rest = format_label_chain(container.elements())?;
+                    rest.insert(0, container.ctype());
+                    Some(rest)
+                }
+                [Element::Container(container)]
+                    if container.ctype() == ContainerType::HeadingLabel =>
+                {
+                    Some(Vec::new())
+                }
+                _ => None,
+            }
+        }
+        let Some(formats) = format_label_chain(outer.elements()) else {
+            return;
+        };
+        if formats.is_empty() {
+            return;
+        }
+        // Detach the label content from the innermost end of the chain.
+        fn take_label_content<'x>(elements: &mut [Element<'x>]) -> Vec<Element<'x>> {
+            let [Element::Container(container)] = &mut elements[..] else {
+                return Vec::new();
+            };
+            if container.ctype() == ContainerType::HeadingLabel {
+                return std::mem::take(container.elements_mut());
+            }
+            take_label_content(container.elements_mut())
+        }
+        let content = take_label_content(outer.elements_mut());
+        let mut inner = content;
+        for ctype in formats.iter().rev() {
+            inner = vec![Element::Container(Container::new(
+                *ctype,
+                inner,
+                AttributeMap::new(),
+            ))];
+        }
+        *outer.elements_mut() = vec![Element::Container(Container::new(
+            ContainerType::HeadingLabel,
+            inner,
+            AttributeMap::new(),
+        ))];
         return;
     }
     loop {

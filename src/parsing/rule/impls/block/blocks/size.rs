@@ -1250,6 +1250,49 @@ mod tests {
     }
 
     #[test]
+    fn wikidot_css_module_inside_scope_keeps_empty_scope() {
+        // Census c/cp/cl size|span/css: live keeps the empty scope around
+        // the extracted CSS module, between paragraphs, not inside one.
+        assert_eq!(
+            render_wikidot(
+                "[[size 90%]]\n[[module CSS]]\n.a { color: red; }\n[[/module]]\n[[/size]]",
+            ),
+            "<span style=\"font-size:90%;\"></span>",
+        );
+        assert_eq!(
+            render_wikidot(
+                "Before\n\n[[span class=\"w\"]]\n[[module CSS]]\n.a { color: red; }\n[[/module]]\n[[/span]]\n\nAfter",
+            ),
+            "<p>Before</p><span class=\"w\"></span><p>After</p>",
+        );
+    }
+
+    #[test]
+    fn wikidot_tabview_heading_tail_keeps_bare_break() {
+        // Census cc/size|span/tab/h1: a heading inside the tabview kills
+        // the crossing scope and live ends with a bare break; a paragraph
+        // tab keeps the wrapped segment (anchor pin above).
+        let html = render_wikidot(
+            "[[size 90%]]\n[[tabview]]\n[[tab T]]\n+ Heading one\n[[/tab]]\n[[/tabview]]\n[[/size]]",
+        );
+        assert!(html.ends_with("</div><br />\n"), "{html}");
+        let html = render_wikidot(
+            "[[span class=\"w\"]]\n[[tabview]]\n[[tab T]]\n+ Heading one\n[[/tab]]\n[[/tabview]]\n[[/span]]",
+        );
+        assert!(html.ends_with("</div><br />\n"), "{html}");
+    }
+
+    #[test]
+    fn wikidot_heading_format_label_inside_scope() {
+        // cn/scp-foundation-und-kis minimized shape, live-verified: the
+        // outermost crossing scope wraps the label span, format inside.
+        assert_eq!(
+            render_wikidot("[[size 130%]]\n++* __Title__\n[[/size]]"),
+            "<h2><span style=\"font-size:130%;\"><span><span style=\"text-decoration: underline;\">Title</span></span></span></h2>",
+        );
+    }
+
+    #[test]
     fn wikidot_refcorr59_and_62_size_empty_raw_boundaries() {
         const S: &str = "<span style=\"font-size:120%;\">";
         const IA: &str =

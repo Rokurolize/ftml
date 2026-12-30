@@ -81,6 +81,41 @@ fn skip_newline<'r, 't>(
         }
     }
 
+    // G3: the reference deletes a comment glued to the follower line's
+    // head before classification, so a definition follower behind such a
+    // comment still skips the break. Consume the break and the vanishing
+    // comment run, then let the ordinary separator check classify the
+    // follower (mirrors block_skip in block/rule.rs).
+    if parser.settings().layout.legacy()
+        && parser.look_ahead(0).map(|token| token.token) == Some(Token::LeftComment)
+    {
+        parser.step()?;
+        loop {
+            let comment =
+                crate::parsing::rule::impls::RULE_COMMENT.try_consume(parser)?;
+            if !matches!(comment.item, Elements::None) {
+                return Err(parser.make_err(ParseErrorKind::RuleFailed));
+            }
+            if parser.current().token != Token::LeftComment {
+                break;
+            }
+        }
+        if parser.current().token == Token::Colon
+            && has_definition_separator(parser)
+            && !(parser.settings().layout.legacy()
+                && parser.wikidot_li_pairing_depth() > 0)
+            && !wikidot_explicit_li_first_line_suppresses_at(
+                parser,
+                parser.current().span.start,
+            )
+        {
+            // The deleted comment hid the physical line start; restore it
+            // so the StartOfLine definition-list rule can fire at the colon.
+            parser.mark_virtual_start_of_line();
+            return ok!(Elements::None);
+        }
+    }
+
     Err(parser.make_err(ParseErrorKind::RuleFailed))
 }
 
@@ -156,13 +191,27 @@ fn parse_definition_list<'r, 't>(
     let mut trailing_after_dl: Vec<Element<'t>> = Vec::new();
 
     loop {
+        if comment_glued_definition_item_ahead(parser) {
+            loop {
+                let comment =
+                    crate::parsing::rule::impls::RULE_COMMENT.try_consume(parser)?;
+                debug_assert!(matches!(comment.item, Elements::None));
+                if parser.current().token != Token::LeftComment {
+                    break;
+                }
+            }
+            // The deleted comment hid the physical line start; restore it
+            // so the item scan accepts the follower.
+            parser.mark_virtual_start_of_line();
+        }
         if parser.settings().layout.legacy() && starts_definition_item(parser) {
             match try_wikidot_definition_block(parser, &mut errors)? {
                 Some(WikidotDefinitionBlock::Items(extra)) => {
                     items.extend(extra);
                     if escape.is_some()
                         || (!starts_definition_item(parser)
-                            && !starts_wikidot_bibliography_item(parser))
+                            && !starts_wikidot_bibliography_item(parser)
+                            && !comment_glued_definition_item_ahead(parser))
                     {
                         break;
                     }
@@ -201,7 +250,8 @@ fn parse_definition_list<'r, 't>(
                     || !trailing_after_dl.is_empty()
                     || ends_at_flat_div
                     || (!starts_definition_item(parser)
-                        && !starts_wikidot_bibliography_item(parser))
+                        && !starts_wikidot_bibliography_item(parser)
+                        && !comment_glued_definition_item_ahead(parser))
                 {
                     break;
                 }
@@ -965,6 +1015,34 @@ where
 
 fn starts_definition_item<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     parser.next_two_tokens() == (Token::Colon, Some(Token::Whitespace))
+}
+
+/// Whether a vanishing comment run glued to the next line's head hides a
+/// definition item. The reference deletes such a comment before
+/// classification, so the list continues across it; a space after the
+/// comment keeps the follower literal. Probes on a clone, and the caller
+/// consumes the run for real when this holds.
+fn comment_glued_definition_item_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool
+where
+    'r: 't,
+{
+    if !parser.settings().layout.legacy()
+        || parser.current().token != Token::LeftComment
+        || !parser.start_of_line()
+    {
+        return false;
+    }
+    let mut probe = parser.clone();
+    loop {
+        match crate::parsing::rule::impls::RULE_COMMENT.try_consume(&mut probe) {
+            Ok(success) if matches!(success.item, Elements::None) => {}
+            _ => return false,
+        }
+        if probe.current().token != Token::LeftComment {
+            break;
+        }
+    }
+    has_definition_separator(&probe)
 }
 
 fn in_wikidot_bibliography_body(parser: &Parser<'_, '_>) -> bool {
@@ -2626,6 +2704,47 @@ fn wikidot_definition_lists_leave_adjacent_prose_unwrapped() {
     assert_eq!(
         html,
         "ALPHA<br />\n<dl>\n<dt>Key</dt>\n<dd>Value</dd>\n<dt><strong>Apple</strong></dt>\n<dd><em>Banana</em> split</dd>\n</dl>\nBETA<br />\n<dl>\n<dt>Pineapple</dt>\n<dd>Very long</dd>\n</dl>\n",
+    );
+}
+
+#[cfg(feature = "html")]
+#[test]
+fn wikidot_definition_list_follower_behind_glued_comment() {
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::render::{Render, html::HtmlRender};
+    use crate::settings::{WikitextMode, WikitextSettings};
+
+    fn render(source: &str) -> String {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut text = source.to_string();
+        crate::preprocess_for_layout(&mut text, Layout::Wikidot);
+        let tokenization = crate::tokenize(&text);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    // The reference deletes a comment glued to a follower line's head, together with one preceding break, before classification, so after a blank line the follower still opens or continues the definition list.
+    assert_eq!(
+        render("text\n\n[!-- c --]: term : def"),
+        "text<br />\n<dl>\n<dt>term</dt>\n<dd>def</dd>\n</dl>\n",
+    );
+    assert_eq!(
+        render(": t1 : d1\n\n[!-- c --]: t2 : d2"),
+        "<dl>\n<dt>t1</dt>\n<dd>d1</dd>\n<dt>t2</dt>\n<dd>d2</dd>\n</dl>\n",
+    );
+    // A space after the comment keeps the follower literal: only a comment
+    // glued to the follower head is deleted before classification.
+    assert_eq!(
+        render("text\n\n[!-- c --] : term : def"),
+        "<p>text<br />\n: term : def</p>",
+    );
+    // At the very start of the input no preceding break is deleted with
+    // the comment, so the follower stays literal.
+    assert_eq!(
+        render("[!-- c --]: term : def"),
+        "<p>: term : def</p>",
     );
 }
 

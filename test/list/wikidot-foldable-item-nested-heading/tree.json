@@ -1,0 +1,268 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {
+                    "class": "colmod-block"
+                },
+                "elements": [
+                    {
+                        "element": "list",
+                        "data": {
+                            "type": "bullet",
+                            "attributes": {},
+                            "items": [
+                                {
+                                    "item-type": "elements",
+                                    "attributes": {
+                                        "class": "folded"
+                                    },
+                                    "elements": [
+                                        {
+                                            "element": "list",
+                                            "data": {
+                                                "type": "bullet",
+                                                "attributes": {},
+                                                "items": [
+                                                    {
+                                                        "item-type": "elements",
+                                                        "attributes": {
+                                                            "style": "list-style: none"
+                                                        },
+                                                        "elements": [
+                                                            {
+                                                                "element": "text",
+                                                                "data": "_"
+                                                            }
+                                                        ]
+                                                    }
+                                                ]
+                                            }
+                                        },
+                                        {
+                                            "element": "container",
+                                            "data": {
+                                                "type": "div",
+                                                "attributes": {
+                                                    "class": "colmod-link-top"
+                                                },
+                                                "elements": [
+                                                    {
+                                                        "element": "container",
+                                                        "data": {
+                                                            "type": "div",
+                                                            "attributes": {
+                                                                "class": "foldable-list-container"
+                                                            },
+                                                            "elements": [
+                                                                {
+                                                                    "element": "text",
+                                                                    "data": "Show"
+                                                                }
+                                                            ]
+                                                        }
+                                                    }
+                                                ]
+                                            }
+                                        },
+                                        {
+                                            "element": "container",
+                                            "data": {
+                                                "type": "div",
+                                                "attributes": {
+                                                    "class": "colmod-content"
+                                                },
+                                                "elements": [
+                                                    {
+                                                        "element": "container",
+                                                        "data": {
+                                                            "type": "div",
+                                                            "attributes": {
+                                                                "class": "colmod-block"
+                                                            },
+                                                            "elements": [
+                                                                {
+                                                                    "element": "list",
+                                                                    "data": {
+                                                                        "type": "bullet",
+                                                                        "attributes": {},
+                                                                        "items": [
+                                                                            {
+                                                                                "item-type": "elements",
+                                                                                "attributes": {
+                                                                                    "class": "folded"
+                                                                                },
+                                                                                "elements": [
+                                                                                    {
+                                                                                        "element": "list",
+                                                                                        "data": {
+                                                                                            "type": "bullet",
+                                                                                            "attributes": {},
+                                                                                            "items": [
+                                                                                                {
+                                                                                                    "item-type": "elements",
+                                                                                                    "attributes": {
+                                                                                                        "style": "list-style: none"
+                                                                                                    },
+                                                                                                    "elements": [
+                                                                                                        {
+                                                                                                            "element": "text",
+                                                                                                            "data": "_"
+                                                                                                        }
+                                                                                                    ]
+                                                                                                }
+                                                                                            ]
+                                                                                        }
+                                                                                    },
+                                                                                    {
+                                                                                        "element": "container",
+                                                                                        "data": {
+                                                                                            "type": "div",
+                                                                                            "attributes": {
+                                                                                                "class": "colmod-link-top"
+                                                                                            },
+                                                                                            "elements": [
+                                                                                                {
+                                                                                                    "element": "container",
+                                                                                                    "data": {
+                                                                                                        "type": "div",
+                                                                                                        "attributes": {
+                                                                                                            "class": "foldable-list-container"
+                                                                                                        },
+                                                                                                        "elements": [
+                                                                                                            {
+                                                                                                                "element": "text",
+                                                                                                                "data": "Inner"
+                                                                                                            }
+                                                                                                        ]
+                                                                                                    }
+                                                                                                }
+                                                                                            ]
+                                                                                        }
+                                                                                    },
+                                                                                    {
+                                                                                        "element": "container",
+                                                                                        "data": {
+                                                                                            "type": "div",
+                                                                                            "attributes": {
+                                                                                                "class": "colmod-content"
+                                                                                            },
+                                                                                            "elements": [
+                                                                                                {
+                                                                                                    "element": "container",
+                                                                                                    "data": {
+                                                                                                        "type": {
+                                                                                                            "header": {
+                                                                                                                "level": 3,
+                                                                                                                "has-toc": true
+                                                                                                            }
+                                                                                                        },
+                                                                                                        "attributes": {},
+                                                                                                        "elements": [
+                                                                                                            {
+                                                                                                                "element": "text",
+                                                                                                                "data": "Heading"
+                                                                                                            }
+                                                                                                        ]
+                                                                                                    }
+                                                                                                },
+                                                                                                {
+                                                                                                    "element": "container",
+                                                                                                    "data": {
+                                                                                                        "type": "paragraph",
+                                                                                                        "attributes": {},
+                                                                                                        "elements": [
+                                                                                                            {
+                                                                                                                "element": "text",
+                                                                                                                "data": "Text"
+                                                                                                            }
+                                                                                                        ]
+                                                                                                    }
+                                                                                                }
+                                                                                            ]
+                                                                                        }
+                                                                                    }
+                                                                                ]
+                                                                            }
+                                                                        ]
+                                                                    }
+                                                                }
+                                                            ]
+                                                        }
+                                                    }
+                                                ]
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "After"
+                    }
+                ]
+            }
+        }
+    ],
+    "table-of-contents": [
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "sub-list",
+                        "element": "list",
+                        "data": {
+                            "type": "bullet",
+                            "attributes": {},
+                            "items": [
+                                {
+                                    "item-type": "sub-list",
+                                    "element": "list",
+                                    "data": {
+                                        "type": "bullet",
+                                        "attributes": {},
+                                        "items": [
+                                            {
+                                                "item-type": "elements",
+                                                "attributes": {},
+                                                "elements": [
+                                                    {
+                                                        "element": "link",
+                                                        "data": {
+                                                            "type": "table-of-contents",
+                                                            "link": "#toc0",
+                                                            "label": {
+                                                                "text": "Heading"
+                                                            },
+                                                            "target": null
+                                                        }
+                                                    }
+                                                ]
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

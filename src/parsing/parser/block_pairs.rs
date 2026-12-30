@@ -119,6 +119,7 @@ pub(crate) struct WikidotBlockPairs {
     head_event_bytes: BTreeSet<usize>,
     closer_event_bytes: BTreeSet<(WikidotBlockKind, usize)>,
     foster_heads: BTreeSet<usize>,
+    heading_flat_heads: BTreeSet<usize>,
     greedy_ranges: Vec<(usize, usize)>,
     iftags_elisions: Vec<Range<usize>>,
     heading_ranges: Vec<(usize, usize)>,
@@ -132,6 +133,10 @@ impl WikidotBlockPairs {
             .footnote_body_ranges
             .partition_point(|(start, _)| *start <= byte);
         index > 0 && byte < self.footnote_body_ranges[index - 1].1
+    }
+
+    pub(crate) fn is_flat_for_heading_body(&self, head_byte: usize) -> bool {
+        self.heading_flat_heads.contains(&head_byte)
     }
 
     pub(crate) fn heading_line_range(&self, byte: usize) -> Option<(usize, usize)> {
@@ -3562,6 +3567,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 )
             })
             .then(|| compute_wikidot_line_runs(self.source));
+        let mut heading_flat_heads = BTreeSet::new();
         for a in 0..self.output.pairs.len() {
             let (a_start, a_end) = ranges[a];
             let mut flat = flat_flags[a];
@@ -3583,6 +3589,9 @@ impl<'a, 't> Scanner<'a, 't> {
                         .heading_line_end_bytes
                         .get(pos)
                         .is_some_and(|end| *end < a_end);
+                    if flat {
+                        heading_flat_heads.insert(self.output.pairs[a].head_byte);
+                    }
                 }
             }
             if !flat {
@@ -3724,6 +3733,7 @@ impl<'a, 't> Scanner<'a, 't> {
             head_event_bytes: self.output.head_event_bytes,
             closer_event_bytes: self.output.closer_event_bytes,
             foster_heads,
+            heading_flat_heads,
             greedy_ranges,
             iftags_elisions: self.output.iftags_elisions,
             heading_ranges: self.index.heading_ranges,

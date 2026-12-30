@@ -1,0 +1,1998 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "list",
+                        "data": {
+                            "type": "bullet",
+                            "attributes": {},
+                            "items": [
+                                {
+                                    "item-type": "elements",
+                                    "attributes": {},
+                                    "elements": [
+                                        {
+                                            "element": "text",
+                                            "data": "a"
+                                        },
+                                        {
+                                            "element": "line-break"
+                                        },
+                                        {
+                                            "element": "image",
+                                            "data": {
+                                                "source": {
+                                                    "type": "direct",
+                                                    "data": {
+                                                        "type": "file1",
+                                                        "data": {
+                                                            "file": "x.png"
+                                                        }
+                                                    }
+                                                },
+                                                "link": null,
+                                                "alignment": {
+                                                    "align": "center",
+                                                    "float": false
+                                                },
+                                                "attributes": {},
+                                                "target": null
+                                            }
+                                        },
+                                        {
+                                            "element": "line-break"
+                                        },
+                                        {
+                                            "element": "text",
+                                            "data": "z"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "list",
+                        "data": {
+                            "type": "bullet",
+                            "attributes": {},
+                            "items": [
+                                {
+                                    "item-type": "elements",
+                                    "attributes": {},
+                                    "elements": [
+                                        {
+                                            "element": "text",
+                                            "data": "a"
+                                        },
+                                        {
+                                            "element": "line-break"
+                                        },
+                                        {
+                                            "element": "image",
+                                            "data": {
+                                                "source": {
+                                                    "type": "direct",
+                                                    "data": {
+                                                        "type": "file1",
+                                                        "data": {
+                                                            "file": "x.png"
+                                                        }
+                                                    }
+                                                },
+                                                "link": null,
+                                                "alignment": {
+                                                    "align": "center",
+                                                    "float": false
+                                                },
+                                                "attributes": {},
+                                                "target": null
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "list",
+                        "data": {
+                            "type": "bullet",
+                            "attributes": {},
+                            "items": [
+                                {
+                                    "item-type": "elements",
+                                    "attributes": {},
+                                    "elements": [
+                                        {
+                                            "element": "image",
+                                            "data": {
+                                                "source": {
+                                                    "type": "direct",
+                                                    "data": {
+                                                        "type": "file1",
+                                                        "data": {
+                                                            "file": "x.png"
+                                                        }
+                                                    }
+                                                },
+                                                "link": null,
+                                                "alignment": {
+                                                    "align": "center",
+                                                    "float": false
+                                                },
+                                                "attributes": {},
+                                                "target": null
+                                            }
+                                        },
+                                        {
+                                            "element": "line-break"
+                                        },
+                                        {
+                                            "element": "text",
+                                            "data": "b"
+                                        },
+                                        {
+                                            "element": "line-break"
+                                        },
+                                        {
+                                            "element": "text",
+                                            "data": "c"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "list",
+                        "data": {
+                            "type": "bullet",
+                            "attributes": {},
+                            "items": [
+                                {
+                                    "item-type": "elements",
+                                    "attributes": {},
+                                    "elements": [
+                                        {
+                                            "element": "text",
+                                            "data": "a"
+                                        },
+                                        {
+                                            "element": "line-break"
+                                        },
+                                        {
+                                            "element": "image",
+                                            "data": {
+                                                "source": {
+                                                    "type": "direct",
+                                                    "data": {
+                                                        "type": "file1",
+                                                        "data": {
+                                                            "file": "x.png"
+                                                        }
+                                                    }
+                                                },
+                                                "link": null,
+                                                "alignment": null,
+                                                "attributes": {},
+                                                "target": null
+                                            }
+                                        },
+                                        {
+                                            "element": "line-break"
+                                        },
+                                        {
+                                            "element": "text",
+                                            "data": "z"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "list",
+                        "data": {
+                            "type": "bullet",
+                            "attributes": {},
+                            "items": [
+                                {
+                                    "item-type": "elements",
+                                    "attributes": {},
+                                    "elements": [
+                                        {
+                                            "element": "image",
+                                            "data": {
+                                                "source": {
+                                                    "type": "direct",
+                                                    "data": {
+                                                        "type": "file1",
+                                                        "data": {
+                                                            "file": "x.png"
+                                                        }
+                                                    }
+                                                },
+                                                "link": null,
+                                                "alignment": {
+                                                    "align": "center",
+                                                    "float": false
+                                                },
+                                                "attributes": {},
+                                                "target": null
+                                            }
+                                        },
+                                        {
+                                            "element": "line-break"
+                                        },
+                                        {
+                                            "element": "image",
+                                            "data": {
+                                                "source": {
+                                                    "type": "direct",
+                                                    "data": {
+                                                        "type": "file1",
+                                                        "data": {
+                                                            "file": "x.png"
+                                                        }
+                                                    }
+                                                },
+                                                "link": null,
+                                                "alignment": {
+                                                    "align": "left",
+                                                    "float": false
+                                                },
+                                                "attributes": {},
+                                                "target": null
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "list",
+                        "data": {
+                            "type": "bullet",
+                            "attributes": {},
+                            "items": [
+                                {
+                                    "item-type": "elements",
+                                    "attributes": {},
+                                    "elements": [
+                                        {
+                                            "element": "text",
+                                            "data": "a"
+                                        },
+                                        {
+                                            "element": "line-break"
+                                        },
+                                        {
+                                            "element": "text",
+                                            "data": "b"
+                                        },
+                                        {
+                                            "element": "line-break"
+                                        },
+                                        {
+                                            "element": "image",
+                                            "data": {
+                                                "source": {
+                                                    "type": "direct",
+                                                    "data": {
+                                                        "type": "file1",
+                                                        "data": {
+                                                            "file": "x.png"
+                                                        }
+                                                    }
+                                                },
+                                                "link": null,
+                                                "alignment": {
+                                                    "align": "center",
+                                                    "float": false
+                                                },
+                                                "attributes": {},
+                                                "target": null
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "list",
+                        "data": {
+                            "type": "bullet",
+                            "attributes": {},
+                            "items": [
+                                {
+                                    "item-type": "elements",
+                                    "attributes": {},
+                                    "elements": [
+                                        {
+                                            "element": "text",
+                                            "data": "a"
+                                        },
+                                        {
+                                            "element": "line-break"
+                                        },
+                                        {
+                                            "element": "text",
+                                            "data": "b"
+                                        },
+                                        {
+                                            "element": "line-break"
+                                        },
+                                        {
+                                            "element": "image",
+                                            "data": {
+                                                "source": {
+                                                    "type": "direct",
+                                                    "data": {
+                                                        "type": "file1",
+                                                        "data": {
+                                                            "file": "x.png"
+                                                        }
+                                                    }
+                                                },
+                                                "link": null,
+                                                "alignment": null,
+                                                "attributes": {},
+                                                "target": null
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "list",
+                        "data": {
+                            "type": "bullet",
+                            "attributes": {},
+                            "items": [
+                                {
+                                    "item-type": "elements",
+                                    "attributes": {},
+                                    "elements": [
+                                        {
+                                            "element": "container",
+                                            "data": {
+                                                "type": "div",
+                                                "attributes": {},
+                                                "elements": [
+                                                    {
+                                                        "element": "container",
+                                                        "data": {
+                                                            "type": "paragraph",
+                                                            "attributes": {},
+                                                            "elements": [
+                                                                {
+                                                                    "element": "text",
+                                                                    "data": "d"
+                                                                }
+                                                            ]
+                                                        }
+                                                    }
+                                                ]
+                                            }
+                                        },
+                                        {
+                                            "element": "line-break"
+                                        },
+                                        {
+                                            "element": "text",
+                                            "data": "b"
+                                        },
+                                        {
+                                            "element": "line-break"
+                                        },
+                                        {
+                                            "element": "image",
+                                            "data": {
+                                                "source": {
+                                                    "type": "direct",
+                                                    "data": {
+                                                        "type": "file1",
+                                                        "data": {
+                                                            "file": "x.png"
+                                                        }
+                                                    }
+                                                },
+                                                "link": null,
+                                                "alignment": {
+                                                    "align": "center",
+                                                    "float": false
+                                                },
+                                                "attributes": {},
+                                                "target": null
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "a"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": {
+                                        "align": "center",
+                                        "float": false
+                                    },
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "z"
+                            }
+                        ]
+                    },
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "y"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "a"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": {
+                                        "align": "center",
+                                        "float": false
+                                    },
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "y"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": {
+                                        "align": "center",
+                                        "float": false
+                                    },
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "b"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "c"
+                            }
+                        ]
+                    },
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "y"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "a"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": null,
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "z"
+                            }
+                        ]
+                    },
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "y"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": {
+                                        "align": "center",
+                                        "float": false
+                                    },
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": {
+                                        "align": "left",
+                                        "float": false
+                                    },
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "y"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "a"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "b"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": {
+                                        "align": "center",
+                                        "float": false
+                                    },
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "y"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "a"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "b"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": null,
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "y"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "container",
+                                "data": {
+                                    "type": "div",
+                                    "attributes": {},
+                                    "elements": [
+                                        {
+                                            "element": "container",
+                                            "data": {
+                                                "type": "paragraph",
+                                                "attributes": {},
+                                                "elements": [
+                                                    {
+                                                        "element": "text",
+                                                        "data": "d"
+                                                    }
+                                                ]
+                                            }
+                                        }
+                                    ]
+                                }
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "b"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": {
+                                        "align": "center",
+                                        "float": false
+                                    },
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "y"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "a"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "container",
+                                "data": {
+                                    "type": "bold",
+                                    "attributes": {},
+                                    "elements": [
+                                        {
+                                            "element": "image",
+                                            "data": {
+                                                "source": {
+                                                    "type": "direct",
+                                                    "data": {
+                                                        "type": "file1",
+                                                        "data": {
+                                                            "file": "x.png"
+                                                        }
+                                                    }
+                                                },
+                                                "link": null,
+                                                "alignment": null,
+                                                "attributes": {},
+                                                "target": null
+                                            }
+                                        }
+                                    ]
+                                }
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "z"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "a"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "t"
+                            },
+                            {
+                                "element": "text",
+                                "data": " "
+                            },
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": null,
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "z"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "a"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": null,
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "t"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "z"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "a"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": {
+                                        "align": "center",
+                                        "float": false
+                                    },
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            },
+                            {
+                                "element": "text",
+                                "data": " "
+                            },
+                            {
+                                "element": "text",
+                                "data": "t"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "z"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "a"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "t"
+                            },
+                            {
+                                "element": "text",
+                                "data": " "
+                            },
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": {
+                                        "align": "center",
+                                        "float": false
+                                    },
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "z"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "a"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": {
+                                        "align": "center",
+                                        "float": false
+                                    },
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "t"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": {
+                                        "align": "left",
+                                        "float": false
+                                    },
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "u"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "z"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "a"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "anchor",
+                                "data": {
+                                    "target": null,
+                                    "attributes": {
+                                        "href": "/x"
+                                    },
+                                    "elements": [
+                                        {
+                                            "element": "image",
+                                            "data": {
+                                                "source": {
+                                                    "type": "direct",
+                                                    "data": {
+                                                        "type": "file1",
+                                                        "data": {
+                                                            "file": "x.png"
+                                                        }
+                                                    }
+                                                },
+                                                "link": null,
+                                                "alignment": null,
+                                                "attributes": {},
+                                                "target": null
+                                            }
+                                        }
+                                    ]
+                                }
+                            },
+                            {
+                                "element": "text",
+                                "data": " "
+                            },
+                            {
+                                "element": "text",
+                                "data": "t"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "z"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "next"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "a"
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": null,
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "image",
+                                "data": {
+                                    "source": {
+                                        "type": "direct",
+                                        "data": {
+                                            "type": "file1",
+                                            "data": {
+                                                "file": "x.png"
+                                            }
+                                        }
+                                    },
+                                    "link": null,
+                                    "alignment": {
+                                        "align": "center",
+                                        "float": false
+                                    },
+                                    "attributes": {},
+                                    "target": null
+                                }
+                            },
+                            {
+                                "element": "line-break"
+                            },
+                            {
+                                "element": "text",
+                                "data": "z"
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+    ]
+}

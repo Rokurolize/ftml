@@ -425,6 +425,7 @@ fn isolate_user_ids() {
                 cow!("id") => cow!("u-apple"),
             }),
             align: None,
+            wikidot_label_spans: Vec::new(),
         }],
     );
     test!(
@@ -434,6 +435,7 @@ fn isolate_user_ids() {
                 cow!("id") => cow!("u-apple"),
             }),
             align: None,
+            wikidot_label_spans: Vec::new(),
         }],
     );
 

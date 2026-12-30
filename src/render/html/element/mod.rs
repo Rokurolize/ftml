@@ -765,9 +765,11 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
                 omit_close: frame.omit_close,
             },
         ),
-        Element::TableOfContents { align, attributes } => {
-            render_table_of_contents(ctx, *align, attributes)
-        }
+        Element::TableOfContents {
+            align,
+            attributes,
+            wikidot_label_spans,
+        } => render_table_of_contents(ctx, *align, attributes, wikidot_label_spans),
         Element::Footnote(reference) => {
             render_footnote(ctx, reference.index, reference.broke_anchor)
         }

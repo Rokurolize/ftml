@@ -1543,6 +1543,7 @@ mod targeted_collapsible_placement_tests {
         let toc = Element::TableOfContents {
             align: None,
             attributes: AttributeMap::new(),
+            wikidot_label_spans: Vec::new(),
         };
         let mut elements = Vec::new();
         insert_break_after_root_toc(&mut elements);

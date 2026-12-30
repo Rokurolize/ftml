@@ -1,0 +1,31 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "size",
+                "attributes": {
+                    "style": "font-size: 90%;"
+                },
+                "elements": [
+                    {
+                        "element": "line-break"
+                    },
+                    {
+                        "element": "iframe",
+                        "data": {
+                            "url": "https://example.com/",
+                            "attributes": {
+                                "height": "50",
+                                "width": "100"
+                            }
+                        }
+                    },
+                    {
+                        "element": "line-break"
+                    }
+                ]
+            }
+        }
+    ]
+}

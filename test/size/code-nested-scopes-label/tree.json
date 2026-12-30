@@ -1,0 +1,50 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "size",
+                "attributes": {
+                    "style": "font-size: 90%;"
+                },
+                "elements": [
+                    {
+                        "element": "line-break"
+                    },
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "span",
+                            "attributes": {
+                                "class": "w"
+                            },
+                            "elements": [
+                                {
+                                    "element": "code",
+                                    "data": {
+                                        "contents": "let x = 1;",
+                                        "language": null,
+                                        "name": null
+                                    }
+                                },
+                                {
+                                    "element": "line-break"
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "element": "line-break"
+                    }
+                ]
+            }
+        }
+    ],
+    "code-blocks": [
+        {
+            "contents": "let x = 1;",
+            "language": null,
+            "name": null
+        }
+    ]
+}

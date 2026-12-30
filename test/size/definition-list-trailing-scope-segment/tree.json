@@ -1,0 +1,50 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "size",
+                "attributes": {
+                    "style": "font-size: 90%;"
+                },
+                "elements": [
+                    {
+                        "element": "definition-list",
+                        "data": [
+                            {
+                                "key_string": "term",
+                                "key": [
+                                    {
+                                        "element": "text",
+                                        "data": "term"
+                                    }
+                                ],
+                                "value": [
+                                    {
+                                        "element": "text",
+                                        "data": "definition"
+                                    }
+                                ]
+                            },
+                            {
+                                "key_string": "other",
+                                "key": [
+                                    {
+                                        "element": "text",
+                                        "data": "other"
+                                    }
+                                ],
+                                "value": [
+                                    {
+                                        "element": "text",
+                                        "data": "more"
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+    ]
+}

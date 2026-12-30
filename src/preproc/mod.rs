@@ -43,7 +43,10 @@ pub(crate) use self::parser_functions::{
     LiteralRegionIndex, wikidot_earlier_literal_ranges, wikidot_form_block_end,
 };
 
-pub(crate) fn substitute_wikidot_post_iftags(text: &mut String) {
+pub(crate) fn substitute_wikidot_post_iftags(
+    text: &mut String,
+    enable_html_blocks: bool,
+) {
     if text.contains("[!--") {
         comments::substitute_wikidot_after_iftags(text);
     }
@@ -51,7 +54,7 @@ pub(crate) fn substitute_wikidot_post_iftags(text: &mut String) {
         whitespace::join_continued_lines_wikidot(text);
     }
     block_heads::canonicalize(text);
-    compatibility::substitute_for_layout(text, true);
+    compatibility::substitute_for_layout(text, true, enable_html_blocks);
     compatibility::substitute_wikidot(text);
     compatibility::inject_wikidot_footnote_block_lines(text);
     compatibility::split_wikidot_bibliography_footnoteblock(text);
@@ -235,15 +238,33 @@ impl Replacer {
 /// to allow programmatic determination of where things were not as expected.
 #[track_caller]
 pub fn preprocess(text: &mut String) {
-    preprocess_internal(text, false);
+    preprocess_internal(text, false, true);
 }
 
 #[track_caller]
 pub fn preprocess_for_layout(text: &mut String, layout: Layout) {
-    preprocess_internal(text, layout.legacy());
+    preprocess_internal(text, layout.legacy(), true);
 }
 
-fn preprocess_internal(text: &mut String, wikidot_compatibility: bool) {
+/// Preprocess for a layout whose parse will run with the given HTML-block
+/// setting. When HTML blocks are disabled (page and module previews), the
+/// paragraph break inserted before a line-start `[[html]]` opener is skipped:
+/// the block text stays literal, so the break would split one literal
+/// paragraph into two.
+#[track_caller]
+pub fn preprocess_for_layout_with_html_blocks(
+    text: &mut String,
+    layout: Layout,
+    enable_html_blocks: bool,
+) {
+    preprocess_internal(text, layout.legacy(), enable_html_blocks);
+}
+
+fn preprocess_internal(
+    text: &mut String,
+    wikidot_compatibility: bool,
+    enable_html_blocks: bool,
+) {
     crate::work::observe_input(text.len());
     debug!("Beginning preprocessing of text ({} bytes)", text.len());
     if wikidot_compatibility {
@@ -264,7 +285,7 @@ fn preprocess_internal(text: &mut String, wikidot_compatibility: bool) {
         parser_functions::substitute(text);
         whitespace::substitute(text);
     }
-    compatibility::substitute_for_layout(text, wikidot_compatibility);
+    compatibility::substitute_for_layout(text, wikidot_compatibility, enable_html_blocks);
     if wikidot_compatibility {
         compatibility::substitute_wikidot(text);
         compatibility::inject_wikidot_footnote_block_lines(text);

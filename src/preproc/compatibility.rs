@@ -565,16 +565,22 @@ fn crossed_center_close_insertion_line(
 
 #[cfg(test)]
 fn substitute(text: &mut String) {
-    substitute_for_layout(text, false);
+    substitute_for_layout(text, false, true);
 }
 
-pub(super) fn substitute_for_layout(text: &mut String, wikidot: bool) {
+pub(super) fn substitute_for_layout(
+    text: &mut String,
+    wikidot: bool,
+    enable_html_blocks: bool,
+) {
     crate::work::observe_input(text.len());
     if wikidot {
         elide_empty_wikidot_footnote_block(text);
         split_wikidot_math_closer_trailing_space(text);
         split_wikidot_toc_followers(text);
-        break_paragraph_before_wikidot_html(text);
+        if enable_html_blocks {
+            break_paragraph_before_wikidot_html(text);
+        }
         trim_wikidot_module_opener_controls(text);
     }
     let mut lines = text
@@ -4470,7 +4476,7 @@ mod tests {
         assert!(html.contains("outside"), "{html}");
 
         let mut wikidot = original.to_owned();
-        substitute_for_layout(&mut wikidot, true);
+        substitute_for_layout(&mut wikidot, true, true);
         assert_eq!(wikidot, original);
     }
 
@@ -4727,7 +4733,7 @@ mod tests {
         )
         .to_owned();
 
-        substitute_for_layout(&mut source, true);
+        substitute_for_layout(&mut source, true, true);
 
         assert_eq!(
             source,
@@ -5268,7 +5274,7 @@ mod tests {
         )
         .to_owned();
 
-        substitute_for_layout(&mut source, true);
+        substitute_for_layout(&mut source, true, true);
 
         assert_eq!(
             source,
@@ -5304,7 +5310,7 @@ mod tests {
         )
         .to_owned();
 
-        substitute_for_layout(&mut source, true);
+        substitute_for_layout(&mut source, true, true);
 
         assert_eq!(
             source,
@@ -5333,7 +5339,7 @@ mod tests {
             "> [[/collapsible]]\n",
         )
         .to_owned();
-        substitute_for_layout(&mut quoted, true);
+        substitute_for_layout(&mut quoted, true, true);
         assert_eq!(
             quoted,
             concat!(
@@ -5349,7 +5355,7 @@ mod tests {
             "* Second Book, Author Two [[/collapsible]]\n",
         )
         .to_owned();
-        substitute_for_layout(&mut listed, true);
+        substitute_for_layout(&mut listed, true, true);
         assert_eq!(
             listed,
             concat!(
@@ -5371,7 +5377,7 @@ mod tests {
         )
         .to_owned();
 
-        substitute_for_layout(&mut source, true);
+        substitute_for_layout(&mut source, true, true);
 
         assert_eq!(
             source,
@@ -5441,7 +5447,7 @@ mod tests {
         )
         .to_owned();
 
-        substitute_for_layout(&mut source, true);
+        substitute_for_layout(&mut source, true, true);
 
         assert_eq!(
             source,
@@ -5474,7 +5480,7 @@ mod tests {
         )
         .to_owned();
 
-        substitute_for_layout(&mut source, true);
+        substitute_for_layout(&mut source, true, true);
 
         assert_eq!(
             source,
@@ -5545,7 +5551,7 @@ mod tests {
         .to_owned();
         let mut source = original.clone();
 
-        substitute_for_layout(&mut source, true);
+        substitute_for_layout(&mut source, true, true);
 
         assert_eq!(source, original);
     }
@@ -5561,7 +5567,7 @@ mod tests {
         )
         .to_owned();
 
-        substitute_for_layout(&mut source, true);
+        substitute_for_layout(&mut source, true, true);
 
         assert_eq!(
             source,
@@ -5596,7 +5602,7 @@ mod tests {
     #[test]
     fn tight_quote_unclosed_comment_is_stripped_without_latching_in_comment() {
         let mut source = "Before\n>[!--\n>[!-!\nAfter\n".to_owned();
-        substitute_for_layout(&mut source, true);
+        substitute_for_layout(&mut source, true, true);
         let tokenization = crate::tokenize(&source);
         let page_info = crate::data::PageInfo::dummy();
         let settings = crate::settings::WikitextSettings::from_mode(

@@ -278,8 +278,16 @@ fn preprocess_internal(
         whitespace::collapse_wikidot_whitespace_only_lines(text);
         parser_functions::substitute_wikidot(text);
         whitespace::drop_wikidot_lone_terminal_backslash(text);
+        let ends_in_line = !text.ends_with('\n');
         comments::substitute_wikidot(text);
+        let body = text.trim_end_matches('\n');
+        let keep_final_blank_line = ends_in_line
+            && text.len() - body.len() >= 2
+            && ["[[/ul]]", "[[/ol]]"].iter().any(|end| body.ends_with(end));
         whitespace::substitute_wikidot_after_parser_functions(text);
+        if keep_final_blank_line {
+            text.push_str("\n\n");
+        }
         block_heads::canonicalize(text);
     } else {
         parser_functions::substitute(text);

@@ -638,6 +638,10 @@ pub(crate) fn unwrap_wikidot_paragraph_after_explicit_list(
                             Some(Element::Delayed(delayed))
                                 if delayed.is_typography_boundary()
                         )
+                        && !matches!(
+                            container.elements().first(),
+                            Some(Element::Html { .. })
+                        )
             )
         });
         if explicit_list && paragraph {

@@ -1232,6 +1232,41 @@ fn find_ignore_ascii_case(haystack: &str, needle: &str) -> Option<usize> {
     })
 }
 
+/// Whether `source` ends with the close tag `[[/{name}]]]` (the unusual
+/// triple-bracket fallback), compared byte-wise without allocating.
+fn source_ends_with_close_tag(source: &str, name: &str) -> bool {
+    let bytes = source.as_bytes();
+    let name = name.as_bytes();
+    let total = name.len() + 6;
+    let Some(start) = bytes.len().checked_sub(total) else {
+        return false;
+    };
+    let tail = &bytes[start..];
+    tail[..3].eq_ignore_ascii_case(b"[[/")
+        && tail[3..3 + name.len()].eq_ignore_ascii_case(name)
+        && tail[3 + name.len()..].eq_ignore_ascii_case(b"]]]")
+}
+
+/// Whether `source` contains the close tag `[[/{name}]]` anywhere, compared
+/// byte-wise without allocating the needle.
+fn source_contains_close_tag(source: &str, name: &str) -> bool {
+    let bytes = source.as_bytes();
+    let name = name.as_bytes();
+    let mut search = 0;
+    while let Some(rel) = find_ignore_ascii_case(&source[search..], "[[/") {
+        let name_start = search + rel + 3;
+        if bytes.len() - name_start >= name.len() + 2
+            && bytes[name_start..name_start + name.len()].eq_ignore_ascii_case(name)
+            && bytes[name_start + name.len()..name_start + name.len() + 2]
+                .eq_ignore_ascii_case(b"]]")
+        {
+            return true;
+        }
+        search += rel + 1;
+    }
+    false
+}
+
 fn has_explicit_closer<'r: 't, 't>(
     probe: &Parser<'r, 't>,
     end: usize,
@@ -1244,12 +1279,10 @@ fn has_explicit_closer<'r: 't, 't>(
     }
     let full = probe.full_text().inner();
     let source = &full[..end];
-    if accepted.iter().any(|name| {
-        let close = format!("[[/{name}]]]");
-        source
-            .get(source.len().saturating_sub(close.len())..)
-            .is_some_and(|tail| tail.eq_ignore_ascii_case(&close))
-    }) {
+    if accepted
+        .iter()
+        .any(|name| source_ends_with_close_tag(source, name))
+    {
         return true;
     }
     if probe.settings().layout.legacy() && !probe.discarding_hidden_body() {
@@ -1259,10 +1292,9 @@ fn has_explicit_closer<'r: 't, 't>(
             .is_some_and(|slice| slice.eq_ignore_ascii_case(BIB))
             && let Some(tail) = full.get(end + BIB.len()..)
         {
-            return accepted.iter().any(|name| {
-                let needle = format!("[[/{name}]]");
-                find_ignore_ascii_case(tail, &needle).is_some()
-            });
+            return accepted
+                .iter()
+                .any(|name| source_contains_close_tag(tail, name));
         }
     }
     false

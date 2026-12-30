@@ -402,66 +402,162 @@ fn table_close_poisoned(
     close_start: usize,
     close_end: usize,
 ) -> bool {
-    let bytes = src.as_bytes();
-    if find_ascii_case_insensitive(&src[body_start..close_start], "[[/li]]").is_none() {
-        return false;
+    TablePoisonIndex::new(src, body_start).poisoned(close_start, close_end)
+}
+
+/// One `[[/li]]` whose deflist landing was computed by a
+/// [`TablePoisonIndex`] walk. The landing poisons a candidate close only
+/// for query bounds in `[live_lo, live_hi)`: the item state the original
+/// per-candidate rescan derives at a `[[/li]]` is the head end of the most
+/// recent `[[li` open whose own `]]` ends at or before the bound. Head
+/// ends are nondecreasing in walk order (the first `]]` at or after a
+/// later search start cannot end earlier), so as the bound grows the
+/// governing open only moves later, the deflist content check can only
+/// turn false, and the set of poisoning bounds is one interval. Records
+/// exist only for `[[/li]]` markers before the largest bound seen, which
+/// is why no per-record marker-position check is needed.
+struct PoisonRecord {
+    landing: usize,
+    live_lo: usize,
+    live_hi: usize,
+}
+
+/// Incremental form of the `table_close_poisoned` marker walk for one body
+/// span: the walk advances monotonically as query bounds grow, so repeated
+/// candidates over the same span cost one pass over the span instead of a
+/// rescan from `body_start` per candidate. Query bounds must be
+/// nondecreasing across calls on one index (both candidate walks advance
+/// monotonically); records that can no longer poison any later bound are
+/// pruned amortized so the per-query record scan stays bounded by the
+/// live set instead of growing with the span.
+struct TablePoisonIndex<'a> {
+    src: &'a str,
+    scan: usize,
+    list_scored: Vec<bool>,
+    /// Head ends of the `[[li` opens since the last `[[/li]]`, in walk
+    /// order; `usize::MAX` when no `]]` follows the open anywhere.
+    item_opens: Vec<usize>,
+    records: Vec<PoisonRecord>,
+    /// `records.len()` just after the last prune; the next prune waits
+    /// until the vector has more than doubled past it, so each record is
+    /// scanned by a prune only logarithmically many times.
+    retained: usize,
+}
+
+impl<'a> TablePoisonIndex<'a> {
+    fn new(src: &'a str, body_start: usize) -> Self {
+        TablePoisonIndex {
+            src,
+            scan: body_start,
+            list_scored: Vec::new(),
+            item_opens: Vec::new(),
+            records: Vec::new(),
+            retained: 0,
+        }
     }
-    let mut list_scored: Vec<bool> = Vec::new();
-    let mut item_open_end: Option<usize> = None;
-    let mut scan = body_start;
-    while scan < close_start {
-        let Some(rel) = find_ascii_case_insensitive(&src[scan..close_start], "[[") else {
-            break;
-        };
-        let pos = scan + rel;
-        if starts_with_ascii_ci(bytes, pos, b"[[/li]]") {
-            if let Some(open_end) = item_open_end
-                && let Some(&scored) = list_scored.last()
-                && deflist_item_line(src, open_end, pos)
-                && let Some(landing) = deflist_line_extent_end(src, pos + 7, scored)
-                && close_start <= landing
-                && landing < close_end
-            {
-                return true;
+
+    fn poisoned(&mut self, close_start: usize, close_end: usize) -> bool {
+        self.extend(close_start);
+        if self.records.len() > 2 * self.retained + 32 {
+            self.records.retain(|record| {
+                record.live_hi > close_start && record.landing >= close_start
+            });
+            self.retained = self.records.len();
+        }
+        self.records.iter().any(|record| {
+            record.live_lo <= close_start
+                && close_start < record.live_hi
+                && close_start <= record.landing
+                && record.landing < close_end
+        })
+    }
+
+    fn extend(&mut self, close_start: usize) {
+        let bytes = self.src.as_bytes();
+        while self.scan < close_start {
+            let Some(rel) =
+                find_ascii_case_insensitive(&self.src[self.scan..close_start], "[[")
+            else {
+                break;
+            };
+            let pos = self.scan + rel;
+            if starts_with_ascii_ci(bytes, pos, b"[[/li]]") {
+                if let Some(&scored) = self.list_scored.last()
+                    && let Some(landing) =
+                        deflist_line_extent_end(self.src, pos + 7, scored)
+                    && let Some(last_real) = deflist_line_last_real_byte(self.src, pos)
+                    && let Some(good) =
+                        self.item_opens.iter().rposition(|&end| end <= last_real)
+                {
+                    let live_lo = self.item_opens.iter().copied().min().unwrap_or(0);
+                    let live_hi =
+                        self.item_opens.get(good + 1).copied().unwrap_or(usize::MAX);
+                    if live_lo < live_hi {
+                        self.records.push(PoisonRecord {
+                            landing,
+                            live_lo,
+                            live_hi,
+                        });
+                    }
+                }
+                self.item_opens.clear();
+                self.scan = pos + 7;
+                continue;
             }
-            item_open_end = None;
-            scan = pos + 7;
-            continue;
+            if starts_with_ascii_ci(bytes, pos, b"[[li")
+                && matches!(bytes.get(pos + 4), Some(b']' | b' ' | b'\t'))
+            {
+                let open_end = self.src[pos + 4..]
+                    .find("]]")
+                    .map_or(usize::MAX, |rel| pos + 4 + rel + 2);
+                self.item_opens.push(open_end);
+                self.scan = pos + 4;
+                continue;
+            }
+            if starts_with_ascii_ci(bytes, pos, b"[[ul_]]")
+                || starts_with_ascii_ci(bytes, pos, b"[[ol_]]")
+            {
+                self.list_scored.push(true);
+                self.scan = pos + 7;
+                continue;
+            }
+            if starts_with_ascii_ci(bytes, pos, b"[[ul]]")
+                || starts_with_ascii_ci(bytes, pos, b"[[ol]]")
+            {
+                self.list_scored.push(false);
+                self.scan = pos + 6;
+                continue;
+            }
+            if starts_with_ascii_ci(bytes, pos, b"[[/ul]]")
+                || starts_with_ascii_ci(bytes, pos, b"[[/ol]]")
+            {
+                self.list_scored.pop();
+                self.scan = pos + 7;
+                continue;
+            }
+            self.scan = pos + 2;
         }
-        if starts_with_ascii_ci(bytes, pos, b"[[li")
-            && matches!(bytes.get(pos + 4), Some(b']' | b' ' | b'\t'))
-        {
-            item_open_end = src[pos + 4..close_start]
-                .find("]]")
-                .map(|rel| pos + 4 + rel + 2)
-                .or(item_open_end);
-            scan = pos + 4;
-            continue;
-        }
-        if starts_with_ascii_ci(bytes, pos, b"[[ul_]]")
-            || starts_with_ascii_ci(bytes, pos, b"[[ol_]]")
-        {
-            list_scored.push(true);
-            scan = pos + 7;
-            continue;
-        }
-        if starts_with_ascii_ci(bytes, pos, b"[[ul]]")
-            || starts_with_ascii_ci(bytes, pos, b"[[ol]]")
-        {
-            list_scored.push(false);
-            scan = pos + 6;
-            continue;
-        }
-        if starts_with_ascii_ci(bytes, pos, b"[[/ul]]")
-            || starts_with_ascii_ci(bytes, pos, b"[[/ol]]")
-        {
-            list_scored.pop();
-            scan = pos + 7;
-            continue;
-        }
-        scan = pos + 2;
     }
-    false
+}
+
+/// The bound-independent part of `deflist_item_line`: if the line ending at
+/// the `[[/li]]` at `li_close` has the definition-list line shape, the
+/// greatest byte offset before the line start that holds real content (not
+/// a blockquote marker, space, tab, or line feed). The original check with
+/// item head end `end` then holds exactly when `end` is at most this value
+/// (which also implies `end` precedes the line start).
+fn deflist_line_last_real_byte(src: &str, li_close: usize) -> Option<usize> {
+    let line_start = src[..li_close].rfind('\n').map_or(0, |idx| idx + 1);
+    let mut rest = src[line_start..li_close].trim_start_matches([' ', '\t']);
+    while let Some(stripped) = rest.strip_prefix('>') {
+        rest = stripped.trim_start_matches([' ', '\t']);
+    }
+    if !rest.starts_with(": ") {
+        return None;
+    }
+    src[..line_start]
+        .bytes()
+        .rposition(|b| !matches!(b, b'>' | b' ' | b'\t' | b'\n' | b'\r'))
 }
 
 /// Whether the line ending at the `[[/li]]` at `li_close` is a
@@ -717,6 +813,7 @@ fn scan_table_body_depth(
         return None;
     }
     let bytes = src.as_bytes();
+    let mut poison = TablePoisonIndex::new(src, start_pos);
     let mut visited = Vec::new();
     let mut pos = start_pos;
     let result = loop {
@@ -724,7 +821,7 @@ fn scan_table_body_depth(
             break cached;
         }
         if let Some(close_end) = match_table_close(src, pos)
-            && !table_close_poisoned(src, start_pos, pos, close_end)
+            && !poison.poisoned(pos, close_end)
         {
             memo.bodies.insert(pos, Some((pos, close_end)));
             break Some((pos, close_end));
@@ -881,6 +978,7 @@ pub(crate) fn scan_table_rows(
             break;
         }
         // Find the earliest `[[/h?cell]]\s*[[/row]]` outside nested tables.
+        let mut poison = TablePoisonIndex::new(src, row_start);
         let mut scan = first_cell_head_end;
         let mut found = None;
         while scan < end {
@@ -914,7 +1012,7 @@ pub(crate) fn scan_table_rows(
                 // lands between this cell close and the row close breaks
                 // the pair the same way it breaks a table close; the row
                 // walk continues to a later cell/row close pair.
-                if !table_close_poisoned(src, row_start, after_cell_close, close_end) {
+                if !poison.poisoned(after_cell_close, close_end) {
                     found = Some(PairedRowMatch {
                         start: row_start,
                         head_end,
@@ -1324,6 +1422,73 @@ mod tests {
         assert!(!table_close_poisoned(src, 0, close_start, src.len()));
         // No item close in the body: never poisoned.
         assert!(!table_close_poisoned("[[table]]x[[/table]]", 0, 9, 19));
+    }
+
+    #[test]
+    fn table_poison_index_open_state_depends_on_bound() {
+        // The second item open's first `]]` is the one inside `[[/li]]`
+        // itself, so at a bound inside the item close the first open still
+        // governs (and its item has real content before the deflist line),
+        // while at a bound past the item close the second open governs and
+        // its head end already sits past the deflist line start.
+        let src =
+            "[[ul]]\n[[li]]one\n[[li abc\n: a : b[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n";
+        let item_close = src.find("[[/li]]").unwrap();
+        assert!(table_close_poisoned(src, 0, item_close + 3, src.len()));
+        assert!(!table_close_poisoned(src, 0, item_close + 7, src.len()));
+        // The same answers through one incrementally extended index.
+        let mut index = TablePoisonIndex::new(src, 0);
+        assert!(index.poisoned(item_close + 3, src.len()));
+        assert!(!index.poisoned(item_close + 7, src.len()));
+    }
+
+    #[test]
+    fn table_poison_index_matches_one_shot_queries() {
+        let src = "[[table]]\n[[row]][[cell]]\n[[ul]]\n[[li]]k\n: a : b[[/li]]\n[[/ul]]\n[[/cell]][[/row]]\n[[/table]]";
+        let mut index = TablePoisonIndex::new(src, 0);
+        let mut bound = 0;
+        while bound <= src.len() {
+            assert_eq!(
+                index.poisoned(bound, src.len()),
+                table_close_poisoned(src, 0, bound, src.len()),
+                "bound {bound}"
+            );
+            bound += 7;
+        }
+        // The landing must also fall before the candidate close end.
+        let cell_close = src.find("[[/cell]]").unwrap();
+        assert!(table_close_poisoned(src, 0, cell_close, src.len()));
+        assert!(!table_close_poisoned(src, 0, cell_close, cell_close + 9));
+    }
+
+    #[test]
+    fn table_poison_index_records_stay_bounded_over_a_storm() {
+        // Each unit's deflist landing poisons its own cell/row candidate,
+        // so the walk queries once per unit while records accumulate;
+        // pruning must keep the retained set bounded instead of letting
+        // the per-query scan grow with the number of units.
+        let unit = "[[li]]k\n: a : b[[/li]]\n[[/ul]]\n[[/cell]]\n[[/row]]\n[[ul]]\n";
+        let mut src = String::from("[[table]]\n[[row]][[cell]]\n[[ul]]\n");
+        for _ in 0..512 {
+            src.push_str(unit);
+        }
+        src.push_str("[[/ul]]\n[[/table]]");
+        let mut index = TablePoisonIndex::new(&src, 0);
+        let mut queries = 0;
+        let mut from = 0;
+        while let Some(rel) = src[from..].find("[[/cell]]") {
+            let cell_close = from + rel;
+            let after_cell_close = cell_close + 9;
+            assert!(index.poisoned(after_cell_close, after_cell_close + 9));
+            queries += 1;
+            from = after_cell_close;
+        }
+        assert_eq!(queries, 512);
+        assert!(
+            index.records.len() <= 64,
+            "records grew to {}",
+            index.records.len()
+        );
     }
 
     #[test]

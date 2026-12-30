@@ -214,3 +214,85 @@ pub(super) fn unwrap_empty_crossed_list_tail(
         elements.push(Element::Text(Cow::Owned(tail)));
     }
 }
+
+/// Live drops the line breaks that touch an aligned image inside a list
+/// item: the item's own formatting absorbs them, while a plain image
+/// keeps its breaks. Measure: the well-formed `li/imgc` and `li/imgf` gap
+/// family (an item holding only an aligned image renders with no `<br />`
+/// after the image container), plus mid-item probes where text on both
+/// sides of an aligned image joins it with no break on either side, and
+/// the same absorption between two adjacent aligned images.
+pub(super) fn absorb_wikidot_list_item_breaks(elements: &mut Vec<Element<'_>>) {
+    for element in elements.iter_mut() {
+        absorb_list_item_breaks_in_element(element);
+    }
+}
+
+fn absorb_list_item_breaks_in_element(element: &mut Element<'_>) {
+    crate::work::record_work(1);
+    match element {
+        Element::Container(container) => {
+            absorb_wikidot_list_item_breaks(container.elements_mut());
+        }
+        Element::List { items, .. } => {
+            for item in items.iter_mut() {
+                crate::work::record_work(1);
+                match item {
+                    ListItem::Elements { elements, .. } => {
+                        absorb_wikidot_list_item_breaks(elements);
+                        absorb_aligned_image_item_breaks(elements);
+                        drop_duplicate_nested_list_tail_break(elements);
+                    }
+                    ListItem::SubList { element } => {
+                        absorb_list_item_breaks_in_element(element);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn wikidot_aligned_image(element: &Element<'_>) -> bool {
+    matches!(element, Element::Image(image) if image.alignment.is_some())
+}
+
+fn absorb_aligned_image_item_breaks(elements: &mut Vec<Element<'_>>) {
+    let dropped: Vec<bool> = elements
+        .iter()
+        .enumerate()
+        .map(|(index, element)| {
+            matches!(element, Element::LineBreak)
+                && ((index > 0 && wikidot_aligned_image(&elements[index - 1]))
+                    || (index + 1 < elements.len()
+                        && wikidot_aligned_image(&elements[index + 1])))
+        })
+        .collect();
+    if dropped.iter().any(|flag| *flag) {
+        let mut index = 0usize;
+        elements.retain(|_| {
+            let keep = !dropped[index];
+            index += 1;
+            keep
+        });
+    }
+}
+
+/// A nested list inside an item can be followed by a copy of its own tail
+/// break: when the nested list's last item already ends in a line break,
+/// live renders no second break after the nested list. Measure: the
+/// well-formed `cc/li/li/div` gap family and the note/div tail probes,
+/// where the outer item holds only the nested list and the stray break.
+fn drop_duplicate_nested_list_tail_break(elements: &mut Vec<Element<'_>>) {
+    if elements.len() >= 2
+        && matches!(elements.last(), Some(Element::LineBreak))
+        && let Some(Element::List { items, .. }) = elements.get(elements.len() - 2)
+        && matches!(
+            items.last(),
+            Some(ListItem::Elements { elements: inner, .. })
+                if matches!(inner.last(), Some(Element::LineBreak))
+        )
+    {
+        elements.pop();
+    }
+}

@@ -2936,3 +2936,164 @@ mod targeted_footnote_core_tests {
         }
     }
 }
+
+/// With no footnotes collected on the page, a `[[footnoteblock]]` inside a
+/// list item renders nothing in live Wikidot, and the block takes its item
+/// with it: an item left with only breaks and whitespace disappears, and a
+/// list whose items all disappear is removed as well, leaving whatever
+/// surrounded the list (including a following line break) untouched. An
+/// item that also carries real content keeps that content, with the block
+/// and one adjacent break removed. Measured shapes: the well-formed
+/// `li/fnb` gap family (a lone block item under `[[ul]]` renders as a bare
+/// `<br />` after the list dissolves); the same block in a second item
+/// removes only that item; an item holding text plus the block keeps the
+/// text. Authored empty items carry no block and are never touched, and
+/// marker (star) lists are never dissolved: their items stay.
+pub(crate) fn drop_wikidot_empty_footnote_block_list_items<'t>(
+    elements: &mut Vec<Element<'t>>,
+) {
+    strip_empty_footnote_block_lists(elements);
+}
+
+/// Walks a block sequence, dissolving lists emptied by
+/// `drop_footnote_block_list`. Returns true when this pass removed a list
+/// from the sequence.
+fn strip_empty_footnote_block_lists<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    let mut remove: Vec<usize> = Vec::new();
+    for (index, element) in elements.iter_mut().enumerate() {
+        crate::work::record_work(1);
+        match element {
+            Element::Container(container) => {
+                strip_empty_footnote_block_lists(container.elements_mut());
+            }
+            Element::List {
+                items,
+                wikidot_explicit_block,
+                ..
+            } => {
+                if strip_footnote_block_list_items(items, *wikidot_explicit_block) {
+                    remove.push(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    let removed = !remove.is_empty();
+    if removed {
+        let mut index = 0usize;
+        elements.retain(|_| {
+            let keep = !remove.contains(&index);
+            index += 1;
+            keep
+        });
+    }
+    removed
+}
+
+/// Applies the dissolution to one list when it is an explicit
+/// `[[ul]]`/`[[ol]]` block, returning true when the list emptied and the
+/// caller should remove it. Marker lists keep their items: a star item
+/// holding only a spacer and the block stays as a break item in live,
+/// unlike an explicit `[[li]]`; nested explicit lists inside marker
+/// items are still visited.
+fn strip_footnote_block_list_items<'t>(
+    items: &mut Vec<ListItem<'t>>,
+    wikidot_explicit_block: bool,
+) -> bool {
+    if wikidot_explicit_block {
+        return drop_footnote_block_list(items);
+    }
+    for item in items.iter_mut() {
+        crate::work::record_work(1);
+        match item {
+            ListItem::Elements { elements, .. } => {
+                strip_empty_footnote_block_lists(elements);
+            }
+            ListItem::SubList { element } => {
+                if let Element::List {
+                    items: sub_items,
+                    wikidot_explicit_block: sub_explicit,
+                    ..
+                } = element.as_mut()
+                {
+                    strip_footnote_block_list_items(sub_items, *sub_explicit);
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Applies the empty-`[[footnoteblock]]` dissolution to one list's items.
+/// Returns true when every item was dropped over the block, so the caller
+/// removes the list itself.
+fn drop_footnote_block_list<'t>(items: &mut Vec<ListItem<'t>>) -> bool {
+    let mut dropped_any = false;
+    let mut kept: Vec<ListItem<'t>> = Vec::with_capacity(items.len());
+    for mut item in std::mem::take(items) {
+        crate::work::record_work(1);
+        match &mut item {
+            ListItem::Elements { elements, .. } => {
+                let nested_removed = strip_empty_footnote_block_lists(elements);
+                let had_block = strip_item_footnote_block(elements);
+                if (nested_removed || had_block)
+                    && elements.iter().all(wikidot_blank_element)
+                {
+                    dropped_any = true;
+                    continue;
+                }
+            }
+            ListItem::SubList { element } => {
+                if let Element::List {
+                    items: sub_items,
+                    wikidot_explicit_block: sub_explicit,
+                    ..
+                } = element.as_mut()
+                    && strip_footnote_block_list_items(sub_items, *sub_explicit)
+                {
+                    dropped_any = true;
+                    continue;
+                }
+            }
+        }
+        kept.push(item);
+    }
+    *items = kept;
+    dropped_any && items.is_empty()
+}
+
+/// Removes each `[[footnoteblock]]` element from an item along with one
+/// adjacent line break (the following one when present, else the
+/// preceding one). Returns true when the item held a block.
+fn strip_item_footnote_block<'t>(elements: &mut Vec<Element<'t>>) -> bool {
+    let mut removed = false;
+    let mut index = 0usize;
+    while index < elements.len() {
+        crate::work::record_work(1);
+        if matches!(elements[index], Element::FootnoteBlock { .. }) {
+            removed = true;
+            elements.remove(index);
+            if matches!(elements.get(index), Some(Element::LineBreak)) {
+                elements.remove(index);
+            } else if index > 0 && matches!(elements[index - 1], Element::LineBreak) {
+                elements.remove(index - 1);
+                index -= 1;
+            }
+            continue;
+        }
+        index += 1;
+    }
+    removed
+}
+
+fn wikidot_blank_element(element: &Element<'_>) -> bool {
+    match element {
+        Element::LineBreak | Element::LineBreaks(_) => true,
+        Element::Text(text) => text.trim().is_empty(),
+        Element::Container(container) => {
+            container.ctype() == ContainerType::Paragraph
+                && container.elements().iter().all(wikidot_blank_element)
+        }
+        _ => false,
+    }
+}

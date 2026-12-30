@@ -12314,6 +12314,73 @@ where
         Ok((subname, arguments, body_start))
     }
 
+    // Dead-tail head shortcut: an earlier head walk for the same key (see
+    // `Parser::wikidot_head_dead_key`) started at or before this position,
+    // walked to the end of input over a plain token stretch (no comments,
+    // elisions, or raw segments), and never found a head terminator. A walk
+    // from here traverses a suffix of that same stretch, so it reaches the
+    // end of input with the raw tail as its head text; reproduce that
+    // outcome directly instead of re-walking the tail per head.
+    fn try_wikidot_dead_tail_head(
+        &mut self,
+        block_rule: &BlockRule,
+        in_head: bool,
+        parse_arguments: WikidotHeadArgumentsFn,
+    ) -> Result<Option<(Arguments<'t>, BlockBodyStart)>, ParseError> {
+        let key = self.wikidot_head_dead_key(block_rule.kind, in_head);
+        let Some(dead_from) = self.wikidot_head_dead_tail(key) else {
+            return Ok(None);
+        };
+        if self.current().span.start < dead_from
+            || self.current().token == Token::InputEnd
+        {
+            return Ok(None);
+        }
+        let start = self.current();
+        let control_start = self.wikidot_head_control_start();
+        let start = if control_start < start.span.start {
+            let source = self.full_text().inner();
+            crate::parsing::ExtractedToken {
+                token: start.token,
+                slice: &source[control_start..start.span.end],
+                span: control_start..start.span.end,
+            }
+        } else {
+            start.clone()
+        };
+        let last = self.remaining().len() - 1;
+        self.step_to_remaining(last);
+        let span = start.span.start..self.current().span.start;
+        if block_rule.kind != BlockKind::Div
+            && block_rule.kind != BlockKind::Code
+            && block_rule.kind != BlockKind::Date
+            && block_rule.kind != BlockKind::Image
+            && block_rule.kind != BlockKind::Tab
+            && block_rule.kind != BlockKind::TabView
+            && span.end > span.start
+            && span.end - span.start == 1
+            && self
+                .full_text()
+                .inner()
+                .as_bytes()
+                .get(span.start)
+                .is_some_and(|byte| {
+                    matches!(
+                        byte,
+                        0x00..=0x08 | 0x0B..=0x0C | 0x0E..=0x1A | 0x1C..=0x1F
+                    )
+                })
+        {
+            return Err(self.make_err(ParseErrorKind::RuleFailed));
+        }
+        let head = CommentElidedText::new(self.full_text().inner(), span, Vec::new());
+        let mut arguments =
+            parse_arguments(&head, &|| Some(self.wikidot_attribute_tables()));
+        wikidot_purify_head_footnote_attributes(&head, &[], &mut arguments);
+        let body_start = self.get_head_block_with_body_start(block_rule, in_head)?;
+        Ok(Some((arguments, body_start)))
+    }
+
     fn get_head_map_with_body_start_wikidot_custom(
         &mut self,
         block_rule: &BlockRule,
@@ -12326,6 +12393,14 @@ where
         }
 
         let (arguments, right_block_consumed) = if in_head {
+            if !same_line
+                && block_rule.kind != BlockKind::Code
+                && wikidot_head_scan(block_rule) == WikidotHeadScan::EndsAtSingleBracket
+                && let Some(outcome) =
+                    self.try_wikidot_dead_tail_head(block_rule, in_head, parse_arguments)?
+            {
+                return Ok(outcome);
+            }
             let mut head_tokens = std::iter::once(self.current())
                 .chain(self.remaining())
                 .take_while(|token| {
@@ -12373,6 +12448,8 @@ where
                 )
             } else {
                 let start = self.current();
+                let walk_entry_pos = start.span.start;
+                let walk_dead_key = self.wikidot_head_dead_key(block_rule.kind, in_head);
                 let control_start = self.wikidot_head_control_start();
                 let start = if control_start < start.span.start {
                     let source = self.full_text().inner();
@@ -12399,6 +12476,7 @@ where
                 };
                 let mut in_quote = false;
                 let mut head_terminated = false;
+                let mut raw_consumed = false;
                 loop {
                     let current = self.current();
                     if current.token == Token::InputEnd {
@@ -12406,6 +12484,7 @@ where
                     }
 
                     if !raw_head && consume_wikidot_head_raw(self)? {
+                        raw_consumed = true;
                         continue;
                     }
 
@@ -12670,6 +12749,18 @@ where
                         break;
                     }
                     self.step()?;
+                }
+                if !same_line
+                    && !raw_head
+                    && scan == WikidotHeadScan::EndsAtSingleBracket
+                    && !head_terminated
+                    && self.current().token == Token::InputEnd
+                    && comments.is_empty()
+                    && elisions.is_empty()
+                    && footnote_elisions.is_empty()
+                    && !raw_consumed
+                {
+                    self.record_wikidot_head_dead_tail(walk_dead_key, walk_entry_pos);
                 }
                 let span = start.span.start..self.current().span.start;
                 let begins_with_control = start.span.start < self.current().span.start

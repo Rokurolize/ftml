@@ -96,6 +96,12 @@ where
     {
         return None;
     }
+    if !parser
+        .look_ahead(0)
+        .is_some_and(|token| fuse_own_line_kind(token.token))
+    {
+        return None;
+    }
     let snapshot = parser.clone();
     let registries = parser.snapshot_shared_registries();
     let result = try_fuse_own_line_attempt(parser);
@@ -193,12 +199,33 @@ fn wikidot_injected_footnote_block_break(parser: &Parser<'_, '_>) -> bool {
     lowercase.starts_with("[[footnoteblock") && lowercase.ends_with("]]")
 }
 
+fn line_break_candidate_may_start_own_line(parser: &Parser<'_, '_>) -> bool {
+    if parser.quote_body_cursor().is_some() {
+        return true;
+    }
+    let mut offset = 0;
+    while parser
+        .look_ahead(offset)
+        .is_some_and(|token| token.token == Token::Whitespace)
+    {
+        offset += 1;
+    }
+    let Some(token) = parser.look_ahead(offset) else {
+        return false;
+    };
+    (parser.settings().layout.legacy() && token.token == Token::LeftComment)
+        || !own_line_rules(token.token).is_empty()
+}
+
 pub(crate) fn line_break_skipped_for_own_line_block<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> bool
 where
     'r: 't,
 {
+    if !line_break_candidate_may_start_own_line(parser) {
+        return false;
+    }
     let quote_aware = parser.quote_body_cursor().is_some();
     let spaced_empty_quote_row = parser
         .quote_body_empty_line_spaces()

@@ -1410,6 +1410,20 @@ where
                 {
                     stack.mark_current_unwrapped();
                 }
+                if close_condition_fn.is_some()
+                    && explicit_list_opener
+                    && !paragraph_safe
+                    && (ends_with_explicit_list
+                        || elements_end_with_explicit_list_break(&elements))
+                    && wikidot_explicit_list_joins_following_block(
+                        parser,
+                        rule,
+                        rule_start,
+                        scored_explicit_list_opener,
+                    )
+                {
+                    stack.mark_current_unwrapped();
+                }
                 if scored_explicit_list_opener
                     && !paragraph_safe
                     && ends_with_explicit_list

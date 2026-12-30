@@ -121,7 +121,7 @@ pub(super) fn wikidot_unscored_explicit_list_bare_lead_at_boundary(
         consumed.bytes().rev().take_while(|&b| b == b'\n').count();
     let rest_leading_nls = rest.bytes().take_while(|&b| b == b'\n').count();
     let total_nls = consumed_trailing_nls + rest_leading_nls;
-    if !(1..=2).contains(&total_nls) {
+    if total_nls != 1 {
         return false;
     }
     let next_line = rest[rest_leading_nls..].split('\n').next().unwrap_or("");
@@ -137,6 +137,61 @@ pub(super) fn wikidot_unscored_explicit_list_bare_lead_at_boundary(
         trimmed.len() >= 4 && trimmed.bytes().all(|b| b == b'-')
     };
     is_heading || is_horiz
+}
+
+/// Whether a block in the same Wikidot paragraph chunk follows an explicit
+/// list in a block body. The Paragraph rule cuts chunks at blank lines and
+/// leaves a chunk that holds a block unwrapped, so the text before the list
+/// stays bare. List tags take the blank line after them along, except the
+/// closer of an unscored outer list; a simple table takes the one before it.
+pub(super) fn wikidot_explicit_list_joins_following_block(
+    parser: &Parser<'_, '_>,
+    body_rule: Rule,
+    rule_start: usize,
+    scored: bool,
+) -> bool {
+    let source = parser.full_text().inner();
+    let after_start = parser.current().span.start;
+    let consumed = &source[rule_start..after_start];
+    let rest = &source[after_start..];
+    let list = consumed.trim_end_matches('\n');
+    let blank_in_item = list.match_indices("\n\n").any(|(blank, _)| {
+        let name = list[..blank]
+            .rsplit_once("[[")
+            .and_then(|(_, tag)| tag.strip_suffix("]]"))
+            .and_then(|tag| tag.trim_start_matches('/').split([' ', '_']).next());
+        !name.is_some_and(|name| {
+            ["ul", "ol", "li"]
+                .iter()
+                .any(|list_name| name.eq_ignore_ascii_case(list_name))
+        })
+    });
+    if blank_in_item {
+        return false;
+    }
+    let follower = rest.trim_start_matches('\n');
+    let breaks = consumed.len() - list.len() + rest.len() - follower.len();
+    let line = follower.split('\n').next().unwrap_or("");
+    let head = line
+        .strip_prefix("[[")
+        .and_then(|head| head.split([' ', ']']).next())
+        .map(|name| name.trim_end_matches('_').to_ascii_lowercase());
+    let block = match head.as_deref() {
+        Some("div") => true,
+        Some("note") => body_rule.name() != "block-note",
+        Some("collapsible") => body_rule.name() != "block-collapsible",
+        _ => {
+            let level = line.bytes().take_while(|byte| *byte == b'+').count();
+            let heading = (1..=6).contains(&level) && line[level..].starts_with(' ');
+            let rule = line.len() >= 4 && line.bytes().all(|byte| byte == b'-');
+            heading || rule || (line.starts_with("> ") && !parser.in_quote_body())
+        }
+    };
+    if scored {
+        block && (1..=2).contains(&breaks)
+    } else {
+        (block && breaks == 1) || (line.starts_with("||") && breaks == 2)
+    }
 }
 
 /// The allocation-model counterpart to the boundary heuristic above:

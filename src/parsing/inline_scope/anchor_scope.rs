@@ -189,14 +189,13 @@ pub(super) fn flatten_anchor_container_items<'t>(
             output.push(Element::Partial(PartialElement::InlineFormatClose(kind)));
             continue;
         }
-        if flattens
-            && let Element::Color {
+        if flattens && let Element::Color(color) = &mut element {
+            let ColorElement {
                 color,
                 background,
                 elements: children,
                 ..
-            } = &mut element
-        {
+            } = color.as_mut();
             let mut children = mem::take(children);
             flatten_anchor_container_items(&mut children, true);
             output.push(Element::Partial(PartialElement::InlineColorOpen(
@@ -538,9 +537,10 @@ pub(super) fn top_up_crossing_anchor_color_breaks<'t>(output: &mut [Element<'t>]
     let Some(last) = output.last_mut() else {
         return;
     };
-    let Element::Color { elements, .. } = last else {
+    let Element::Color(color) = last else {
         return;
     };
+    let ColorElement { elements, .. } = color.as_mut();
     if !elements.iter().any(tree_contains_anchor_element) {
         return;
     }
@@ -573,7 +573,10 @@ pub(super) fn strip_anchor_containers(elements: &mut Vec<Element<'_>>) {
                 Element::Container(container) => {
                     strip_anchor_containers(container.elements_mut());
                 }
-                Element::Color { elements, .. } => strip_anchor_containers(elements),
+                Element::Color(color) => {
+                    let ColorElement { elements, .. } = color.as_mut();
+                    strip_anchor_containers(elements)
+                }
                 _ => {}
             }
             index += 1;
@@ -1200,7 +1203,7 @@ pub(super) fn tree_contains_anchor_element(element: &Element<'_>) -> bool {
 #[cfg(test)]
 mod targeted_anchor_scope_tests {
     use super::*;
-    use crate::tree::{Heading, HeadingLevel, Table, TableType};
+    use crate::tree::{ColorElement, Heading, HeadingLevel, Table, TableType};
 
     fn anchor_open() -> Element<'static> {
         Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None))
@@ -1256,12 +1259,12 @@ mod targeted_anchor_scope_tests {
     fn flatten_anchor_container_items_flattens_crossing_color() {
         let mut elements = vec![
             anchor_open(),
-            Element::Color {
+            Element::Color(Box::new(ColorElement {
                 color: cow!("red"),
                 background: false,
                 elements: vec![anchor_open()],
                 attributes: AttributeMap::new(),
-            },
+            })),
         ];
         flatten_anchor_container_items(&mut elements, false);
         assert!(matches!(
@@ -1286,12 +1289,12 @@ mod targeted_anchor_scope_tests {
 
     #[test]
     fn anchor_straddles_counts_color_and_nested_anchor_controls() {
-        let color = Element::Color {
+        let color = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: Vec::new(),
             attributes: AttributeMap::new(),
-        };
+        }));
         let nested = anchor(vec![anchor_open()]);
         assert!(!anchor_straddles_explicit_list(&[color, nested]));
     }
@@ -1333,12 +1336,12 @@ mod targeted_anchor_scope_tests {
 
     #[test]
     fn strip_anchor_containers_recurses_through_color() {
-        let mut elements = vec![Element::Color {
+        let mut elements = vec![Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![anchor(vec![text!("inner")])],
             attributes: AttributeMap::new(),
-        }];
+        }))];
         strip_anchor_containers(&mut elements);
         let elements = test_color_elements(&elements[0]).unwrap();
         assert_eq!(elements, &[text!("inner")]);

@@ -1,9 +1,9 @@
 use crate::data::PageInfo;
 use crate::settings::WikitextSettings;
 use crate::tree::{
-    AttributeMap, Container, ContainerType, Element, ListItem, PartialElement, Table,
-    TableCell, TableRow, TableType, WIKIDOT_HEADING_BARRIER_MARKER,
-    WIKIDOT_HEADING_REOPEN_MARKER,
+    AttributeMap, ColorElement, Container, ContainerType, Element, ListItem,
+    PartialElement, Table, TableCell, TableRow, TableType,
+    WIKIDOT_HEADING_BARRIER_MARKER, WIKIDOT_HEADING_REOPEN_MARKER,
 };
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -462,7 +462,11 @@ fn remove_donated_paragraph(elements: &mut Vec<Element<'_>>, donated: &str) -> b
             Element::TabView(items) => items
                 .iter_mut()
                 .any(|item| remove_donated_paragraph(item.elements_mut(), donated)),
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            Element::Anchor { elements, .. } => {
+                remove_donated_paragraph(elements, donated)
+            }
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_mut();
                 remove_donated_paragraph(elements, donated)
             }
             Element::Collapsible(collapsible) => {
@@ -644,7 +648,11 @@ fn repair_child_elements(ctx: &mut HostTableCtx<'_, '_>, element: &mut Element<'
                 repair_block_vec(ctx, item.elements_mut(), false);
             }
         }
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => {
+            repair_block_vec(ctx, elements, false);
+        }
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_mut();
             repair_block_vec(ctx, elements, false);
         }
         Element::Collapsible(collapsible) => {

@@ -18,8 +18,8 @@ use crate::render::{PageExistenceResolver, Render, SHARED_HANDLE, UserInfoResolv
 use crate::settings::{WikitextMode, WikitextSettings};
 use crate::tokenizer::{Tokenization, tokenize_delayed_segments};
 use crate::tree::{
-    AnchorTarget, AttributeMap, Element, FloatAlignment, ImageElement, ImageSource,
-    LinkLabel, LinkLocation, LinkType, ListItem, PartialElement, SyntaxTree,
+    AnchorTarget, AttributeMap, ColorElement, Element, FloatAlignment, ImageElement,
+    ImageSource, LinkLabel, LinkLocation, LinkType, ListItem, PartialElement, SyntaxTree,
     run_on_bounded_tree_stack, tree_requires_bounded_tree_stack,
 };
 use std::borrow::Cow;
@@ -938,7 +938,11 @@ fn resolve_elements(
                     )?;
                 }
             }
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            Element::Anchor { elements, .. } => {
+                resolve_elements(elements, bindings, resolved_occurrences)?;
+            }
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_mut();
                 resolve_elements(elements, bindings, resolved_occurrences)?;
             }
             Element::Collapsible(collapsible) => {
@@ -1055,7 +1059,9 @@ fn element_contains_delayed(element: &Element<'_>) -> bool {
             elements_contain_delayed(&item.key_elements)
                 || elements_contain_delayed(&item.value_elements)
         }),
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => elements_contain_delayed(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             elements_contain_delayed(elements)
         }
         Element::Collapsible(collapsible) => {

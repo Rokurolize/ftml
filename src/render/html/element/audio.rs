@@ -134,7 +134,7 @@ fn audio_renders_missing_when_local_paths_are_disabled() {
     use crate::render::Render;
     use crate::render::html::HtmlRender;
     use crate::settings::{WikitextMode, WikitextSettings};
-    use crate::tree::{Element, SyntaxTree};
+    use crate::tree::{AudioElement, Element, SyntaxTree};
 
     let page_info = PageInfo::dummy();
     let mut settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
@@ -147,11 +147,11 @@ fn audio_renders_missing_when_local_paths_are_disabled() {
         FileSource::Url(cow!("/local--files/private-page/secret.mp3")),
     ] {
         let tree = SyntaxTree {
-            elements: vec![Element::Audio {
+            elements: vec![Element::Audio(Box::new(AudioElement {
                 source,
                 alignment: None,
                 attributes: AttributeMap::new(),
-            }],
+            }))],
             ..SyntaxTree::default()
         };
         let output = HtmlRender.render(&tree, &page_info, &settings);
@@ -169,7 +169,7 @@ mod targeted_render_tests {
     use crate::layout::Layout;
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
-    use crate::tree::{Alignment, Element, FloatAlignment, SyntaxTree};
+    use crate::tree::{Alignment, AudioElement, Element, FloatAlignment, SyntaxTree};
 
     #[test]
     fn audio_renders_aligned_urls_in_both_layouts() {
@@ -185,11 +185,11 @@ mod targeted_render_tests {
             for alignment in [None, alignment] {
                 let source = FileSource::Url(cow!("https://example.test/a.mp3"));
                 let tree = SyntaxTree {
-                    elements: vec![Element::Audio {
+                    elements: vec![Element::Audio(Box::new(AudioElement {
                         source,
                         alignment,
                         attributes: AttributeMap::new(),
-                    }],
+                    }))],
                     ..SyntaxTree::default()
                 };
                 let output = HtmlRender.render(&tree, &page_info, &settings);

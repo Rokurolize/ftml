@@ -19,7 +19,7 @@
  */
 
 use super::prelude::*;
-use crate::tree::{Alignment, FileSource, FloatAlignment};
+use crate::tree::{Alignment, AudioElement, FileSource, FloatAlignment, VideoElement};
 use std::borrow::Cow;
 
 pub const BLOCK_AUDIO: BlockRule = BlockRule {
@@ -85,11 +85,11 @@ fn build_audio<'t>(
     alignment: Option<FloatAlignment>,
     attributes: crate::tree::AttributeMap<'t>,
 ) -> Element<'t> {
-    Element::Audio {
+    Element::Audio(Box::new(AudioElement {
         source,
         alignment,
         attributes,
-    }
+    }))
 }
 
 fn build_video<'t>(
@@ -97,11 +97,11 @@ fn build_video<'t>(
     alignment: Option<FloatAlignment>,
     attributes: crate::tree::AttributeMap<'t>,
 ) -> Element<'t> {
-    Element::Video {
+    Element::Video(Box::new(VideoElement {
         source,
         alignment,
         attributes,
-    }
+    }))
 }
 
 fn parse_media_block<'r, 't, F>(
@@ -193,24 +193,21 @@ mod tests {
             crate::test::element_container(&tree.elements[0]).expect("paragraph");
         assert!(matches!(
             &paragraph.elements()[0],
-            Element::Audio {
-                source,
-                alignment,
-                attributes,
-            } if source
-                == &FileSource::File2 {
+            Element::Audio(audio)
+            if audio.source
+                == FileSource::File2 {
                     page: cow!("page"),
                     file: cow!("song.mp3"),
                 }
-                && *alignment
+                && audio.alignment
                     == Some(FloatAlignment {
                         align: Alignment::Right,
                         float: false,
                         recognized: true,
                     })
-                && attributes.get().get("class").map(|value| value.as_ref())
+                && audio.attributes.get().get("class").map(|value| value.as_ref())
                     == Some("player")
-                && !attributes.get().contains_key("align")
+                && !audio.attributes.get().contains_key("align")
         ));
 
         let tokenization = crate::tokenize(
@@ -224,20 +221,17 @@ mod tests {
             crate::test::element_container(&tree.elements[0]).expect("paragraph");
         assert!(matches!(
             &paragraph.elements()[0],
-            Element::Video {
-                source,
-                alignment,
-                attributes,
-            } if source == &FileSource::Url(cow!("https://example.com/video.mp4"))
-                && *alignment
+            Element::Video(video)
+            if video.source == FileSource::Url(cow!("https://example.com/video.mp4"))
+                && video.alignment
                     == Some(FloatAlignment {
                         align: Alignment::Center,
                         float: false,
                         recognized: true,
                     })
-                && attributes.get().get("title").map(|value| value.as_ref())
+                && video.attributes.get().get("title").map(|value| value.as_ref())
                     == Some("Demo")
-                && !attributes.get().contains_key("align")
+                && !video.attributes.get().contains_key("align")
         ));
     }
 
@@ -255,10 +249,7 @@ mod tests {
         assert_eq!(paragraph.elements().len(), 1);
         assert!(matches!(
             &paragraph.elements()[0],
-            Element::Audio {
-                alignment: None,
-                ..
-            }
+            Element::Audio(audio) if audio.alignment.is_none()
         ));
 
         for source in [

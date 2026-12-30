@@ -11,8 +11,8 @@
  */
 
 use crate::tree::{
-    AttributeMap, Container, ContainerType, Element, ListItem, ListType, PartialElement,
-    WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER,
+    AttributeMap, ColorElement, Container, ContainerType, Element, ListItem, ListType,
+    PartialElement, WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER,
 };
 use std::borrow::Cow;
 use std::vec::IntoIter;
@@ -934,7 +934,10 @@ fn subtree_contains_footnote_block(element: &Element<'_>) -> bool {
         match element {
             Element::FootnoteBlock { .. } => return true,
             Element::Container(container) => stack.extend(container.elements().iter()),
-            Element::Color { elements, .. } => stack.extend(elements.iter()),
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
+                stack.extend(elements.iter())
+            }
             _ => {}
         }
     }
@@ -1024,12 +1027,13 @@ fn dissolve_footnote_block_containers<'t>(
                             }
                         }
                     }
-                    Element::Color {
-                        color,
-                        background,
-                        elements: children,
-                        ..
-                    } => {
+                    Element::Color(color) => {
+                        let ColorElement {
+                            color,
+                            background,
+                            elements: children,
+                            ..
+                        } = *color;
                         let open = if background {
                             format!("##|{color}|")
                         } else {
@@ -1386,12 +1390,13 @@ fn remove_empty_inline_blocks(elements: &mut Vec<Element<'_>>) -> bool {
                     }
                 }
             }
-            Element::Color {
-                color,
-                background,
-                elements: children,
-                ..
-            } => {
+            Element::Color(color) => {
+                let ColorElement {
+                    color,
+                    background,
+                    elements: children,
+                    ..
+                } = color.as_mut();
                 let removed = remove_empty_inline_blocks(children);
                 removed_any |= removed;
                 if removed && children.is_empty() {
@@ -1453,7 +1458,9 @@ fn needs_footnote_block_hoist(elements: &[Element<'_>]) -> bool {
                     }
                 }
                 Element::Container(container) => stack.push(container.elements()),
-                Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+                Element::Anchor { elements, .. } => stack.push(elements),
+                Element::Color(color) => {
+                    let ColorElement { elements, .. } = color.as_ref();
                     stack.push(elements)
                 }
                 Element::Collapsible(collapsible) => stack.push(&collapsible.elements),
@@ -1579,7 +1586,12 @@ fn hoist_nested_footnote_blocks<'t>(mut element: Element<'t>) -> Element<'t> {
             let children = hoist_block_sequence(std::mem::take(container.elements_mut()));
             *container.elements_mut() = children;
         }
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => {
+            let children = hoist_block_sequence(std::mem::take(elements));
+            *elements = children;
+        }
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_mut();
             let children = hoist_block_sequence(std::mem::take(elements));
             *elements = children;
         }
@@ -2534,18 +2546,18 @@ mod targeted_footnote_helpers_tests {
         let elements = vec![
             container(ContainerType::Bold, std::mem::take(&mut marker_elements)),
             container(ContainerType::Paragraph, vec![footnote_block()]),
-            Element::Color {
+            Element::Color(Box::new(ColorElement {
                 color: cow!("red"),
                 background: true,
                 elements: vec![footnote_block()],
                 attributes: AttributeMap::new(),
-            },
-            Element::Color {
+            })),
+            Element::Color(Box::new(ColorElement {
                 color: cow!("blue"),
                 background: false,
                 elements: vec![footnote_block()],
                 attributes: AttributeMap::new(),
-            },
+            })),
         ];
         let dissolved = dissolve_footnote_block_containers(elements);
         assert!(!dissolved.is_empty());
@@ -2587,12 +2599,14 @@ mod targeted_footnote_helpers_tests {
             attributes: AttributeMap::new(),
             target: None,
         }]));
-        assert!(needs_footnote_block_hoist(&[Element::Color {
-            color: cow!("red"),
-            background: false,
-            elements: vec![hoistable()],
-            attributes: AttributeMap::new(),
-        }]));
+        assert!(needs_footnote_block_hoist(&[Element::Color(Box::new(
+            ColorElement {
+                color: cow!("red"),
+                background: false,
+                elements: vec![hoistable()],
+                attributes: AttributeMap::new(),
+            }
+        ))]));
         assert!(needs_footnote_block_hoist(&[Element::Collapsible(
             Box::new(CollapsibleElement {
                 elements: vec![hoistable()],
@@ -2631,12 +2645,12 @@ mod targeted_footnote_helpers_tests {
             attributes: AttributeMap::new(),
             target: None,
         });
-        let _ = hoist_nested_footnote_blocks(Element::Color {
+        let _ = hoist_nested_footnote_blocks(Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![footnote_block()],
             attributes: AttributeMap::new(),
-        });
+        })));
         let _ = hoist_nested_footnote_blocks(Element::Collapsible(Box::new(
             CollapsibleElement {
                 elements: vec![footnote_block()],

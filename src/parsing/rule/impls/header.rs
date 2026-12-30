@@ -23,8 +23,9 @@ use super::prelude::*;
 use crate::parsing::ParseSuccess;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
 use crate::tree::{
-    Container, Heading, HeadingReopen, PartialElement, WIKIDOT_HEADING_BARRIER_MARKER,
-    WIKIDOT_HEADING_EMPTIED_MARKER, WIKIDOT_HEADING_REOPEN_MARKER,
+    ColorElement, Container, Heading, HeadingReopen, PartialElement,
+    WIKIDOT_HEADING_BARRIER_MARKER, WIKIDOT_HEADING_EMPTIED_MARKER,
+    WIKIDOT_HEADING_REOPEN_MARKER,
 };
 use std::borrow::Cow;
 use std::convert::TryInto;
@@ -1206,7 +1207,11 @@ fn wikidot_heading_content_inner(
                     ));
                 wikidot_heading_content_inner(container.elements(), depth)
             }
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            Element::Anchor { elements, .. } => {
+                wikidot_heading_content_inner(elements, wrapper_depth)
+            }
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
                 wikidot_heading_content_inner(elements, wrapper_depth)
             }
             Element::Footnote(_) => {

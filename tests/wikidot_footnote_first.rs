@@ -2,7 +2,7 @@ use ftml::data::{PageInfo, ScoreValue};
 use ftml::layout::Layout;
 use ftml::render::{Render, html::HtmlRender};
 use ftml::settings::{WikitextMode, WikitextSettings};
-use ftml::tree::{Element, ListItem, PartialElement};
+use ftml::tree::{ColorElement, Element, ListItem, PartialElement};
 use std::borrow::Cow;
 
 fn render(source: &str) -> String {
@@ -47,7 +47,9 @@ fn contains_empty_owner(elements: &[Element<'_>]) -> bool {
             contains_empty_owner(&item.key_elements)
                 || contains_empty_owner(&item.value_elements)
         }),
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => contains_empty_owner(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             contains_empty_owner(elements)
         }
         Element::Collapsible(collapsible) => contains_empty_owner(&collapsible.elements),

@@ -17,8 +17,8 @@ use crate::parsing::rule::impls::block::parser::{
     parse_wikidot_attributes, try_consume_wikidot_earlier_construct,
 };
 use crate::tree::{
-    Alignment, AttributeMap, StandaloneButton, StandaloneButtonAction, TagAlteration,
-    WIKIDOT_BUTTON_ERROR_MARKER, is_safe_standalone_button_style,
+    Alignment, AttributeMap, ColorElement, StandaloneButton, StandaloneButtonAction,
+    TagAlteration, WIKIDOT_BUTTON_ERROR_MARKER, is_safe_standalone_button_style,
 };
 use std::borrow::Cow;
 use std::mem;
@@ -678,12 +678,12 @@ impl<'t> InlineWrapper<'t> {
                 color,
                 background,
                 attributes,
-            } => Element::Color {
+            } => Element::Color(Box::new(ColorElement {
                 color: color.clone(),
                 background: *background,
                 attributes: attributes.clone(),
                 elements,
-            },
+            })),
         }
     }
 }
@@ -792,20 +792,23 @@ fn split_inline_elements<'t>(
                     ctype == ContainerType::Italics,
                 ))
             }
-            Element::Color {
-                color,
-                background,
-                attributes,
-                elements,
-            } if slice_contains_button_error(&elements) => Some((
-                InlineWrapper::Color {
+            Element::Color(color) if slice_contains_button_error(&color.elements) => {
+                let ColorElement {
                     color,
                     background,
                     attributes,
-                },
-                elements,
-                false,
-            )),
+                    elements,
+                } = *color;
+                Some((
+                    InlineWrapper::Color {
+                        color,
+                        background,
+                        attributes,
+                    },
+                    elements,
+                    false,
+                ))
+            }
             other => {
                 current_inline_mut(&mut head, &mut splits).push(other);
                 None
@@ -847,7 +850,10 @@ fn is_direct_inline_button_error_carrier(element: &Element<'_>) -> bool {
         Element::Container(container) if is_inline_wrapper_ctype(container.ctype()) => {
             slice_contains_button_error(container.elements())
         }
-        Element::Color { elements, .. } => slice_contains_button_error(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            slice_contains_button_error(elements)
+        }
         _ => false,
     }
 }

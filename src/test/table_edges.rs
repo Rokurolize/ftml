@@ -21,7 +21,7 @@
 use crate::data::PageInfo;
 use crate::layout::Layout;
 use crate::settings::{WikitextMode, WikitextSettings};
-use crate::tree::{Alignment, ContainerType, Element, TableType};
+use crate::tree::{Alignment, ColorElement, ContainerType, Element, TableType};
 
 #[derive(Debug)]
 struct TestLogger;
@@ -330,14 +330,13 @@ fn simple_table_color_closes_at_boundary_with_closer_in_next_row() {
 
     with_wikidot_table("||##red|a||\n||b##||", |table| {
         assert_eq!(table.rows.len(), 2);
-        let [Element::Color { elements, .. }] =
-            table.rows[0].cells[0].elements.as_slice()
-        else {
+        let [Element::Color(color)] = table.rows[0].cells[0].elements.as_slice() else {
             panic!(
                 "expected one color element, got {:?}",
                 table.rows[0].cells[0].elements
             );
         };
+        let ColorElement { elements, .. } = color.as_ref();
         assert_single_text(elements, "a");
         assert_single_text(&table.rows[1].cells[0].elements, "b");
     });

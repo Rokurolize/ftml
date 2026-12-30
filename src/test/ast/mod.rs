@@ -23,7 +23,8 @@ mod runner;
 
 use crate::parsing::ParseError;
 use crate::tree::{
-    Element, ListItem, PartialElement, RubyText, SyntaxTree, WikidotBlockCloseKind,
+    ColorElement, Element, ListItem, PartialElement, RubyText, SyntaxTree,
+    WikidotBlockCloseKind,
 };
 use std::collections::BTreeMap;
 use std::env;
@@ -365,7 +366,10 @@ fn exercise_element_helpers(element: &Element<'_>) -> usize {
             exercise_elements_helpers(&collapsible.elements)
         }
         Element::WikidotBlockFrame(frame) => exercise_elements_helpers(&frame.children),
-        Element::Color { elements, .. } => exercise_elements_helpers(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            exercise_elements_helpers(elements)
+        }
         Element::Include(include) => exercise_elements_helpers(&include.elements),
         Element::Partial(partial) => exercise_partial_element_helpers(partial),
         _ => 0,

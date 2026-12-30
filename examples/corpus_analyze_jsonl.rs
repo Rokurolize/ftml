@@ -20,8 +20,8 @@ use ftml::render::Render;
 use ftml::render::text::TextRender;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use ftml::tree::{
-    Element, FileSource, ImageSource, LinkLabel, LinkLocation, ListItem, Module,
-    SyntaxTree, TabViewItem,
+    ColorElement, Element, FileSource, ImageSource, LinkLabel, LinkLocation, ListItem,
+    Module, SyntaxTree, TabViewItem,
 };
 use ftml_includes::{FetchedPage, IncludeRef, Includer};
 use serde::{Deserialize, Serialize};
@@ -438,7 +438,19 @@ fn walk_elements(
                     labels.push(text.to_string());
                 }
             }
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            Element::Anchor { elements, .. } => {
+                walk_elements(
+                    elements,
+                    modules,
+                    attachments,
+                    links,
+                    rich_links,
+                    skeleton,
+                    labels,
+                );
+            }
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
                 walk_elements(
                     elements,
                     modules,
@@ -491,11 +503,11 @@ fn walk_elements(
                 });
                 labels.push(label.to_string());
             }
-            Element::Audio { source, .. } => {
-                record_file_source(source, "audio", attachments);
+            Element::Audio(audio) => {
+                record_file_source(&audio.source, "audio", attachments);
             }
-            Element::Video { source, .. } => {
-                record_file_source(source, "video", attachments);
+            Element::Video(video) => {
+                record_file_source(&video.source, "video", attachments);
             }
             Element::Code(code) => {
                 skeleton.code_blocks.push(code.contents.to_string());

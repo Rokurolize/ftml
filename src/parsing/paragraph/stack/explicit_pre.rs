@@ -674,7 +674,11 @@ impl<'t> ParagraphStack<'t> {
                     )
                 })
             }
-            Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+            Element::Anchor { elements, .. } => elements.iter().any(|e| {
+                Self::wikidot_element_holds_dissolving_content_scoped(e, in_blockquote)
+            }),
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
                 elements.iter().any(|e| {
                     Self::wikidot_element_holds_dissolving_content_scoped(
                         e,
@@ -720,12 +724,12 @@ mod tests {
             &container(ContainerType::Div, vec![deflist.clone()]),
         ));
         assert!(ParagraphStack::wikidot_element_holds_dissolving_content(
-            &Element::Color {
+            &Element::Color(Box::new(ColorElement {
                 color: std::borrow::Cow::Borrowed("red"),
                 background: false,
                 elements: vec![deflist.clone()],
                 attributes: AttributeMap::new(),
-            },
+            })),
         ));
         assert!(ParagraphStack::wikidot_element_holds_dissolving_content(
             &Element::Anchor {

@@ -6,8 +6,8 @@
  */
 
 use ftml::tree::{
-    ContainerType, DefinitionListItem, Element, LinkLabel, LinkLocation, ListItem,
-    PartialElement, TabViewItem,
+    ColorElement, ContainerType, DefinitionListItem, Element, LinkLabel, LinkLocation,
+    ListItem, PartialElement, TabViewItem,
 };
 use serde::Serialize;
 
@@ -177,7 +177,11 @@ fn collect_prose_element(element: &Element<'_>, out: &mut String) {
         Element::Email(email) => out.push_str(email),
         Element::EmailDescribed { label, .. } => out.push_str(label),
         Element::StandaloneButton(button) => out.push_str(&button.label),
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => {
+            collect_prose_elements(elements, out);
+        }
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             collect_prose_elements(elements, out);
         }
         Element::Link { link, label, .. } => render_link_prose(link, label, out),
@@ -359,7 +363,10 @@ where
             {
                 return extract_leading_bold(c.elements());
             }
-            Element::Color { elements, .. } => return extract_leading_bold(elements),
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
+                return extract_leading_bold(elements);
+            }
             _ => return None,
         }
     }

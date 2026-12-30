@@ -6,9 +6,9 @@ use ftml::render::html::HtmlRender;
 use ftml::render::text::TextRender;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use ftml::tree::{
-    Alignment, AttributeMap, Bibliography, BibliographyList, Element, FileSource,
-    ImageElement, ImageSource, ListItem, ListType, MathElement, PartialElement, RubyText,
-    SyntaxTree, Tab, Table,
+    Alignment, AttributeMap, AudioElement, Bibliography, BibliographyList, ColorElement,
+    Element, FileSource, ImageElement, ImageSource, ListItem, ListType, MathElement,
+    PartialElement, RubyText, SyntaxTree, Tab, Table, VideoElement,
 };
 use std::borrow::Cow;
 
@@ -263,12 +263,12 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
                 title: None,
                 hide: false,
             },
-            Element::Color {
+            Element::Color(Box::new(ColorElement {
                 color: Cow::Borrowed("rebeccapurple"),
                 background: false,
                 elements: vec![Element::Text(Cow::Borrowed("colored"))],
                 attributes: Default::default(),
-            },
+            })),
             Element::Image(Box::new(ImageElement {
                 source: ImageSource::Direct(FileSource::File1 {
                     file: Cow::Borrowed("local.png"),
@@ -278,20 +278,20 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
                 attributes: AttributeMap::new(),
                 target: None,
             })),
-            Element::Audio {
+            Element::Audio(Box::new(AudioElement {
                 source: FileSource::File1 {
                     file: Cow::Borrowed("local.mp3"),
                 },
                 alignment: None,
                 attributes: AttributeMap::new(),
-            },
-            Element::Video {
+            })),
+            Element::Video(Box::new(VideoElement {
                 source: FileSource::File1 {
                     file: Cow::Borrowed("local.mp4"),
                 },
                 alignment: None,
                 attributes: AttributeMap::new(),
-            },
+            })),
             Element::List {
                 ltype: ListType::Bullet,
                 attributes: list_attributes,

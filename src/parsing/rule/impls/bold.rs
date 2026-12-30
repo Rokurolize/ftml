@@ -29,8 +29,8 @@ use crate::parsing::ParseSuccess;
 use crate::parsing::collect::{SegmentCtx, TokenWindow, split_delimiter_end};
 use crate::parsing::inline_scope::SpanListCloseTail;
 use crate::tree::{
-    AttributeMap, Container, Element, PartialElement, WikidotBlockCloseKind,
-    WikidotBlockShell,
+    AttributeMap, ColorElement, Container, Element, PartialElement,
+    WikidotBlockCloseKind, WikidotBlockShell,
 };
 use crate::wikidot_raw_escape::PLACEHOLDER_OPEN;
 use std::borrow::Cow;
@@ -1272,9 +1272,10 @@ fn find_color_stop_at_list_info<'e, 't>(
     _in_anchor: bool,
 ) -> Option<ColorStopInfo<'e, 't>> {
     fn candidate<'c, 't>(element: &'c Element<'t>) -> Option<ColorStopInfo<'c, 't>> {
-        let Element::Color { elements, .. } = element else {
+        let Element::Color(color) = element else {
             return None;
         };
+        let ColorElement { elements, .. } = color.as_ref();
         Some(ColorStopInfo { elements })
     }
     match elements {
@@ -1290,9 +1291,10 @@ fn find_color_stop_at_list_attrs_mut<'e, 't>(
     fn candidate_mut<'c, 't>(
         element: &'c mut Element<'t>,
     ) -> Option<&'c mut AttributeMap<'t>> {
-        let Element::Color { attributes, .. } = element else {
+        let Element::Color(color) = element else {
             return None;
         };
+        let ColorElement { attributes, .. } = color.as_mut();
         Some(attributes)
     }
     match elements {
@@ -1609,12 +1611,12 @@ mod targeted_bold_tests {
         assert!(find_color_stop_at_list_attrs_mut(&mut elements).is_none());
         let mut elements = Elements::Multiple(vec![
             text!("x"),
-            Element::Color {
+            Element::Color(Box::new(ColorElement {
                 color: cow!("red"),
                 background: false,
                 elements: Vec::new(),
                 attributes: AttributeMap::new(),
-            },
+            })),
         ]);
         assert!(find_color_stop_at_list_attrs_mut(&mut elements).is_some());
         assert!(find_stop_at_list_container(&Elements::None).is_none());
@@ -1755,22 +1757,22 @@ mod targeted_batch4_tests {
         let mut parser = blank_gap_parser(&tokenization, &page_info, &settings);
         parser.enter_wikidot_span_body(false);
         let parser = parser;
-        let color_with_post = Element::Color {
+        let color_with_post = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![explicit_list(), text!("post")],
             attributes: AttributeMap::new(),
-        };
+        }));
         let stamped =
             mark_format_stop_at_list(&parser, false, Elements::Single(color_with_post));
         assert!(matches!(stamped, Elements::Single(Element::Color { .. })));
 
-        let color_only_list = Element::Color {
+        let color_only_list = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
             elements: vec![explicit_list()],
             attributes: AttributeMap::new(),
-        };
+        }));
         let stamped =
             mark_format_stop_at_list(&parser, false, Elements::Single(color_only_list));
         assert!(matches!(stamped, Elements::Single(Element::Color { .. })));

@@ -24,7 +24,7 @@ use super::inline_delimiter::{
 use super::prelude::*;
 use crate::parsing::ParseSuccess;
 use crate::parsing::collect::is_table_column_token;
-use crate::tree::{Container, PartialElement, WikidotBlockShell};
+use crate::tree::{ColorElement, Container, PartialElement, WikidotBlockShell};
 use std::borrow::Cow;
 
 #[derive(Debug, Clone)]
@@ -801,12 +801,12 @@ fn take_edge_space<'t>(
 }
 
 fn color_element<'t>(spec: ColorSpec<'t>, elements: Vec<Element<'t>>) -> Element<'t> {
-    Element::Color {
+    Element::Color(Box::new(ColorElement {
         color: spec.color,
         background: spec.background,
         elements,
         attributes: Default::default(),
-    }
+    }))
 }
 
 fn has_crossed_bold_close(parser: &Parser<'_, '_>) -> bool {

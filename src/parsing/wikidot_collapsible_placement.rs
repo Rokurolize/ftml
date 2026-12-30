@@ -1,6 +1,6 @@
 use crate::preproc::quote_depth_and_body;
 use crate::tree::{
-    AttributeMap, Container, ContainerType, Element, ListItem, ListType,
+    AttributeMap, ColorElement, Container, ContainerType, Element, ListItem, ListType,
     WIKIDOT_HEADING_COLLAPSIBLE_BODY_MARKER, WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER,
     WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER,
 };
@@ -56,7 +56,9 @@ fn visit_elements_mut<'t>(
             Element::Container(container) => {
                 visit_elements_mut(container.elements_mut(), transform)
             }
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            Element::Anchor { elements, .. } => visit_elements_mut(elements, transform),
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_mut();
                 visit_elements_mut(elements, transform)
             }
             Element::Collapsible(collapsible) => {
@@ -230,7 +232,9 @@ fn repair_swapped_walk_into<'t>(
         Element::Container(container) => {
             repair_swapped_walk(container.elements_mut(), flags, region)
         }
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => repair_swapped_walk(elements, flags, region),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_mut();
             repair_swapped_walk(elements, flags, region)
         }
         Element::Collapsible(collapsible) => {
@@ -679,7 +683,11 @@ fn repair_quote_elements_inner<'t>(
                 child_in_quote,
                 flags,
             ),
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            Element::Anchor { elements, .. } => {
+                repair_quote_elements_inner(elements, child_in_quote, flags)
+            }
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_mut();
                 repair_quote_elements_inner(elements, child_in_quote, flags)
             }
             Element::Collapsible(collapsible) => repair_quote_elements_inner(
@@ -1186,7 +1194,9 @@ fn element_has_visible_text(element: &Element<'_>) -> bool {
         Element::Container(container) => {
             container.elements().iter().any(element_has_visible_text)
         }
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => elements.iter().any(element_has_visible_text),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             elements.iter().any(element_has_visible_text)
         }
         Element::Collapsible(collapsible) => {
@@ -1589,12 +1599,14 @@ mod targeted_collapsible_placement_tests {
             attributes: AttributeMap::new(),
             target: None,
         }));
-        assert!(element_has_visible_text(&Element::Color {
-            color: cow!("red"),
-            background: false,
-            elements: vec![visible.clone()],
-            attributes: AttributeMap::new(),
-        }));
+        assert!(element_has_visible_text(&Element::Color(Box::new(
+            ColorElement {
+                color: cow!("red"),
+                background: false,
+                elements: vec![visible.clone()],
+                attributes: AttributeMap::new(),
+            }
+        ))));
         assert!(element_has_visible_text(&collapsible(vec![
             visible.clone()
         ])));

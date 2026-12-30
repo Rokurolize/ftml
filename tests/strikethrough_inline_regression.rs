@@ -3,7 +3,7 @@ use ftml::layout::Layout;
 use ftml::render::Render;
 use ftml::render::text::TextRender;
 use ftml::settings::{WikitextMode, WikitextSettings};
-use ftml::tree::{ContainerType, Element, ListItem, SyntaxTree};
+use ftml::tree::{ColorElement, ContainerType, Element, ListItem, SyntaxTree};
 use std::borrow::Cow;
 
 fn page_info() -> PageInfo<'static> {
@@ -57,7 +57,9 @@ fn count_container(tree: &SyntaxTree<'_>, needle: ContainerType) -> usize {
                     .iter()
                     .map(|item| count_elements(item.elements(), needle))
                     .sum(),
-                Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+                Element::Anchor { elements, .. } => count_elements(elements, needle),
+                Element::Color(color) => {
+                    let ColorElement { elements, .. } = color.as_ref();
                     count_elements(elements, needle)
                 }
                 Element::Collapsible(collapsible) => {

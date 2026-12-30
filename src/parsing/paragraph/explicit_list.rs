@@ -361,7 +361,11 @@ fn explicit_list_element_holds_deflist(element: &Element<'_>) -> bool {
             }
             ListItem::SubList { element } => explicit_list_element_holds_deflist(element),
         }),
-        Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+        Element::Anchor { elements, .. } => {
+            elements.iter().any(explicit_list_element_holds_deflist)
+        }
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             elements.iter().any(explicit_list_element_holds_deflist)
         }
         _ => false,
@@ -390,9 +394,15 @@ fn explicit_list_element_holds_unshielded_deflist(
                 explicit_list_element_holds_unshielded_deflist(element, in_blockquote)
             }
         }),
-        Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements
+        Element::Anchor { elements, .. } => elements
             .iter()
             .any(|e| explicit_list_element_holds_unshielded_deflist(e, in_blockquote)),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements
+                .iter()
+                .any(|e| explicit_list_element_holds_unshielded_deflist(e, in_blockquote))
+        }
         _ => false,
     }
 }
@@ -444,9 +454,15 @@ fn explicit_list_element_holds_loose_table_tabview(element: &Element<'_>) -> boo
         Element::List { items, .. } => items
             .iter()
             .any(explicit_list_item_holds_loose_table_tabview),
-        Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements
+        Element::Anchor { elements, .. } => elements
             .iter()
             .any(explicit_list_element_holds_loose_table_tabview),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements
+                .iter()
+                .any(explicit_list_element_holds_loose_table_tabview)
+        }
         _ => false,
     }
 }
@@ -498,9 +514,15 @@ fn explicit_list_element_holds_nondissolving_block(element: &Element<'_>) -> boo
         Element::List { items, .. } => items
             .iter()
             .any(explicit_list_item_holds_nondissolving_block),
-        Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements
+        Element::Anchor { elements, .. } => elements
             .iter()
             .any(explicit_list_element_holds_nondissolving_block),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements
+                .iter()
+                .any(explicit_list_element_holds_nondissolving_block)
+        }
         _ => false,
     }
 }
@@ -541,9 +563,15 @@ fn explicit_list_element_starts_with_block(element: &Element<'_>) -> bool {
             items.iter().any(explicit_list_item_starts_with_block)
         }
         Element::Code(_) | Element::Collapsible { .. } => true,
-        Element::Color { elements, .. } | Element::Anchor { elements, .. } => elements
+        Element::Anchor { elements, .. } => elements
             .first()
             .is_some_and(explicit_list_element_starts_with_block),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements
+                .first()
+                .is_some_and(explicit_list_element_starts_with_block)
+        }
         _ => false,
     }
 }
@@ -1095,12 +1123,12 @@ mod tests {
         ])]);
         assert!(explicit_list_element_deflist_dissolves_lead(&first_bq));
         let first_bq_color = explicit_list_element(vec![item_element(vec![
-            blockquote_element(vec![Element::Color {
+            blockquote_element(vec![Element::Color(Box::new(ColorElement {
                 color: std::borrow::Cow::Borrowed("red"),
                 background: false,
                 elements: vec![deflist_element()],
                 attributes: AttributeMap::new(),
-            }]),
+            }))]),
         ])]);
         assert!(explicit_list_element_deflist_dissolves_lead(
             &first_bq_color
@@ -1124,12 +1152,14 @@ mod tests {
             ])])),
         }]);
         assert!(explicit_list_element_deflist_dissolves_lead(&sub));
-        let colored = explicit_list_element(vec![item_element(vec![Element::Color {
-            color: std::borrow::Cow::Borrowed("red"),
-            background: false,
-            elements: vec![deflist_element()],
-            attributes: AttributeMap::new(),
-        }])]);
+        let colored = explicit_list_element(vec![item_element(vec![Element::Color(
+            Box::new(ColorElement {
+                color: std::borrow::Cow::Borrowed("red"),
+                background: false,
+                elements: vec![deflist_element()],
+                attributes: AttributeMap::new(),
+            }),
+        )])]);
         assert!(explicit_list_element_deflist_dissolves_lead(&colored));
         let anchored = explicit_list_element(vec![item_element(vec![Element::Anchor {
             target: None,

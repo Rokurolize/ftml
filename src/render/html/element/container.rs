@@ -21,7 +21,7 @@
 use super::iframe::{render_wikidot_heading_contents, render_wikidot_inline_html_run};
 use super::prelude::*;
 use crate::tree::{
-    Container, ContainerType, Embed, HtmlTag, WIKIDOT_EMPTY_QUOTE_MARKER,
+    ColorElement, Container, ContainerType, Embed, HtmlTag, WIKIDOT_EMPTY_QUOTE_MARKER,
     WIKIDOT_EMPTY_VALUE_ATTRIBUTE_MARKER, WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER,
     WIKIDOT_GENERATED_EMPTY_CLASS_MARKER, WIKIDOT_HEADING_BARRIER_MARKER,
     WIKIDOT_HEADING_EMPTIED_MARKER, WIKIDOT_HEADING_REOPEN_MARKER,
@@ -645,7 +645,9 @@ fn has_wikidot_heading_label_span(elements: &[Element]) -> bool {
                     has_wikidot_heading_label_span(container.elements())
                 }
             }
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            Element::Anchor { elements, .. } => has_wikidot_heading_label_span(elements),
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
                 has_wikidot_heading_label_span(elements)
             }
             _ => false,
@@ -907,8 +909,8 @@ mod targeted_container_tests {
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{
-        AttributeMap, Container, ContainerType, Element, Heading, HeadingLevel,
-        SyntaxTree,
+        AttributeMap, ColorElement, Container, ContainerType, Element, Heading,
+        HeadingLevel, SyntaxTree,
     };
 
     #[test]
@@ -925,12 +927,12 @@ mod targeted_container_tests {
             Vec::new(),
             attributes,
         ));
-        let color = Element::Color {
+        let color = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: true,
             elements: vec![Element::Text(cow!("body"))],
             attributes: AttributeMap::new(),
-        };
+        }));
         let tree = SyntaxTree {
             elements: vec![header, color],
             ..SyntaxTree::default()

@@ -4,7 +4,7 @@ use crate::preproc::range_crosses_seam;
 use crate::preproc::typography::{
     WikidotSeamEdit, native_seam_edits, wikidot_seam_edits,
 };
-use crate::tree::{ContainerType, Element, ListItem, PartialElement};
+use crate::tree::{ColorElement, ContainerType, Element, ListItem, PartialElement};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -140,7 +140,11 @@ where
                 rewrite_elements(&mut item.value_elements, apply_typography, classify)?;
             }
         }
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => {
+            rewrite_elements(elements, apply_typography, classify)?;
+        }
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_mut();
             rewrite_elements(elements, apply_typography, classify)?;
         }
         Element::Collapsible(collapsible) => {

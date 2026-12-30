@@ -3,9 +3,9 @@ use crate::parsing::rule::impls::{
     is_wikidot_only_autolink_url, normalize_wikidot_color,
 };
 use crate::tree::{
-    AnchorTarget, AttributeMap, Bibliography, Container, ContainerType, Element,
-    InlineFormatKind, LinkLabel, LinkLocation, ListItem, PartialElement, TableType,
-    WIKIDOT_CELL_EDGE_LEAD_MARKER, WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER,
+    AnchorTarget, AttributeMap, Bibliography, ColorElement, Container, ContainerType,
+    Element, InlineFormatKind, LinkLabel, LinkLocation, ListItem, PartialElement,
+    TableType, WIKIDOT_CELL_EDGE_LEAD_MARKER, WIKIDOT_LIST_TAIL_LEAD_SPACE_MARKER,
     WikidotBlockCloseKind, WikidotBlockShell,
 };
 use std::borrow::Cow;
@@ -116,12 +116,14 @@ impl<'t> FormatShell<'t> {
             FormatShell::Container {
                 ctype, attributes, ..
             } => Element::Container(Container::new(*ctype, elements, attributes.clone())),
-            FormatShell::Color { color, background } => Element::Color {
-                color: color.clone(),
-                background: *background,
-                elements,
-                attributes: Default::default(),
-            },
+            FormatShell::Color { color, background } => {
+                Element::Color(Box::new(ColorElement {
+                    color: color.clone(),
+                    background: *background,
+                    elements,
+                    attributes: Default::default(),
+                }))
+            }
         }
     }
 
@@ -135,12 +137,15 @@ impl<'t> FormatShell<'t> {
                     attributes: container.attributes().clone(),
                 })
             }
-            Element::Color {
-                color, background, ..
-            } => Some(FormatShell::Color {
-                color: color.clone(),
-                background: *background,
-            }),
+            Element::Color(color) => {
+                let ColorElement {
+                    color, background, ..
+                } = color.as_ref();
+                Some(FormatShell::Color {
+                    color: color.clone(),
+                    background: *background,
+                })
+            }
             _ => None,
         }
     }
@@ -161,12 +166,15 @@ impl<'t> FormatShell<'t> {
                     elements,
                 ))
             }
-            Element::Color {
-                color,
-                background,
-                elements,
-                ..
-            } => Some((FormatShell::Color { color, background }, elements)),
+            Element::Color(color) => {
+                let ColorElement {
+                    color,
+                    background,
+                    elements,
+                    ..
+                } = *color;
+                Some((FormatShell::Color { color, background }, elements))
+            }
             _ => None,
         }
     }
@@ -577,7 +585,13 @@ fn walk_inline_children<'a>(
                 walk_inline_children(child, visit);
             }
         }
-        Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+        Element::Anchor { elements, .. } => {
+            for child in elements {
+                walk_inline_children(child, visit);
+            }
+        }
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             for child in elements {
                 walk_inline_children(child, visit);
             }
@@ -736,7 +750,11 @@ fn collect_resumed_paths(
             Element::Container(container) => {
                 collect_resumed_paths(container.elements(), &path, markers, punct_paths);
             }
-            Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+            Element::Anchor { elements, .. } => {
+                collect_resumed_paths(elements, &path, markers, punct_paths);
+            }
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_ref();
                 collect_resumed_paths(elements, &path, markers, punct_paths);
             }
             _ => {}
@@ -761,7 +779,9 @@ fn element_at_path<'a>(
     }
     match element {
         Element::Container(container) => element_at_path(container.elements(), rest),
-        Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+        Element::Anchor { elements, .. } => element_at_path(elements, rest),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
             element_at_path(elements, rest)
         }
         _ => None,
@@ -787,7 +807,11 @@ fn remove_at_path(elements: &mut Vec<Element<'_>>, path: &[usize]) {
             Element::Container(container) => {
                 remove_at_path(container.elements_mut(), rest)
             }
-            Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
+            Element::Anchor { elements, .. } => {
+                remove_at_path(elements, rest);
+            }
+            Element::Color(color) => {
+                let ColorElement { elements, .. } = color.as_mut();
                 remove_at_path(elements, rest);
             }
             _ => {}
@@ -1300,7 +1324,10 @@ fn hoist_kept_leading_space_at<'t>(
         {
             strip_kept_leading_run(container.elements_mut())
         }
-        Element::Color { elements, .. } => strip_kept_leading_run(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_mut();
+            strip_kept_leading_run(elements)
+        }
         _ => false,
     }
 }
@@ -5361,7 +5388,10 @@ fn subtree_has_dash_pair(element: &Element<'_>) -> bool {
         Element::Container(container) => {
             container.elements().iter().any(subtree_has_dash_pair)
         }
-        Element::Color { elements, .. } => elements.iter().any(subtree_has_dash_pair),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements.iter().any(subtree_has_dash_pair)
+        }
         Element::Link {
             label: LinkLabel::Text(value) | LinkLabel::Slug(value),
             ..
@@ -6396,7 +6426,10 @@ fn expand_dash_format_container<'t>(
     let shell = dash_flatten_shell(container)?;
     let children: &[Element<'t>] = match container {
         Element::Container(container) => container.elements(),
-        Element::Color { elements, .. } => elements,
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements
+        }
         _ => unreachable!(),
     };
     let child_stream = dash_flatten_scan(children)?;
@@ -6911,7 +6944,10 @@ fn formatter_children<'a, 't>(element: &'a Element<'t>) -> Option<&'a [Element<'
         {
             Some(container.elements())
         }
-        Element::Color { elements, .. } => Some(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            Some(elements)
+        }
         _ => None,
     }
 }
@@ -7430,12 +7466,12 @@ mod tests {
     }
 
     fn color_element(children: Vec<Element<'static>>) -> Element<'static> {
-        Element::Color {
+        Element::Color(Box::new(ColorElement {
             color: Cow::Borrowed("red"),
             background: false,
             elements: children,
             attributes: AttributeMap::new(),
-        }
+        }))
     }
 
     fn anchor_element(children: Vec<Element<'static>>) -> Element<'static> {

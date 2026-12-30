@@ -300,6 +300,10 @@ fn div_spends_close_table_walk_matches_reference_walk() {
         "[[div class=\"a\"]] [[div class=\"b\"]] tail\n[[/div]]\n",
         "[[DIV CLASS=\"a\"]] tail\n[[/DIV]]\n",
         "[[div class=\"a\"]] tail\r\n[[/div]]\r\n",
+        // A bare carriage return ends the opener line for the attributed
+        // check but is not a line break for the walk, so the closer after
+        // it is spent against the inner open before any newline.
+        "[[div class=\"a\"]] tail\r[[/div]]\n",
         "[[div class=\"a\"]] tail\n[[/div]] trailing [[div class=\"b\"]] more\n",
         "[[div class=\"a[[/div]]\"]] tail\n",
         "prose\n[[div class=\"a\"]] tail\nmore prose\n[[/div]]\n[[div]]\n",

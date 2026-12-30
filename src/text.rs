@@ -236,3 +236,11 @@ fn find_double_left_bracket_covers_pair_single_overlap_and_absent() {
     assert_eq!(find_double_left_bracket("", 0), None);
     assert_eq!(find_double_left_bracket("[[", 2), None);
 }
+
+#[test]
+fn find_ascii_case_insensitive_matches_alphabetic_needle_in_either_case() {
+    assert_eq!(find_ascii_case_insensitive(b"xxAbC", b"abc", 0), Some(2));
+    assert_eq!(find_ascii_case_insensitive(b"aXaBc", b"ABC", 0), Some(2));
+    assert_eq!(find_ascii_case_insensitive(b"xyz", b"abc", 0), None);
+    assert!(contains_ascii_case_insensitive("xxAbC", "abc"));
+}

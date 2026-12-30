@@ -1883,7 +1883,9 @@ fn apply_boundary_list_and_line_break_rules<'r, 't>(
         )
     });
     let note_row = row_has_note(elements);
-    let collapsible_row = matches!(elements.first(), Some(Element::Collapsible { .. }));
+    let collapsible_row = elements
+        .iter()
+        .any(|element| matches!(element, Element::Collapsible { .. }));
 
     let wikidot_block_close_line = parser.settings().layout.legacy()
         && (elements.iter().any(|element| {
@@ -5623,6 +5625,29 @@ fn quote_row_opens_block(elements: &[Element<'_>]) -> bool {
     })
 }
 
+fn quote_row_block_after_text(row: &NativeQuoteRow<'_>) -> Option<usize> {
+    let elements = row.elements.as_slice();
+    let index = elements
+        .iter()
+        .position(|element| quote_row_opens_block(std::slice::from_ref(element)))?;
+    let (lead, rest) = elements.split_at(index);
+    let joins = match &rest[0] {
+        Element::Collapsible { .. } => true,
+        Element::Container(container) => {
+            matches!(container.ctype(), ContainerType::Div | ContainerType::Note)
+        }
+        Element::Table(table) => table.table_type == crate::tree::TableType::Advanced,
+        _ => false,
+    };
+    let has_text = lead
+        .iter()
+        .any(|element| !element.is_whitespace() && *element != Element::LineBreak);
+    let is_plain = lead.iter().chain(&rest[1..]).all(|element| {
+        element.paragraph_safe() && !matches!(element, Element::Partial(_))
+    });
+    (joins && has_text && is_plain && !row.boundary.residual_block).then_some(index)
+}
+
 fn push_native_quote_row<'t>(
     stack: &mut ParagraphStack<'t>,
     row: NativeQuoteRow<'t>,
@@ -5647,6 +5672,30 @@ fn push_native_quote_row<'t>(
         && matches!(row.elements.as_slice(), [Element::LineBreak])
     {
         stack.mark_wikidot_empty_list_break();
+    }
+    if wikidot && let Some(mut index) = quote_row_block_after_text(&row) {
+        let mut row = row;
+        while matches!(&row.elements[index - 1], Element::Text(text) if text.trim().is_empty())
+        {
+            index -= 1;
+            row.elements.remove(index);
+        }
+        let block = &row.elements[index];
+        let bare_after = !matches!(block, Element::Table(_));
+        let bare_before =
+            bare_after && !crate::parsing::block_edges::is_error_block(block);
+        for (position, element) in row.elements.into_iter().enumerate() {
+            if bare_before && position == index {
+                stack.mark_current_unwrapped();
+                stack.record_next_element_line_start(true);
+            }
+            let paragraph_safe = position != index;
+            stack.push_element(element, paragraph_safe);
+            if bare_after && position == index {
+                stack.mark_next_unwrapped();
+            }
+        }
+        return;
     }
     let alignment_block = row.elements.iter().any(|element| {
         matches!(

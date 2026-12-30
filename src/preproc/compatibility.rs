@@ -658,9 +658,10 @@ pub(super) fn substitute_wikidot(text: &mut String) {
         .map(std::borrow::Cow::Borrowed)
         .collect();
     let literal_lines = literal_line_mask(&lines);
+    let has_list_structure = has_wikidot_list_structure(&lines, &literal_lines);
     strip_leading_vanished_control_ws_raw_spans(&mut lines, &literal_lines);
     close_unclosed_div_after_literal_iftags(&mut lines, &literal_lines);
-    canonicalize_extra_block_head_closers(&mut lines, &literal_lines);
+    canonicalize_extra_block_head_closers(&mut lines, &literal_lines, has_list_structure);
     *text = lines.concat();
     preserve_wikidot_div_label_close_link_boundary(text);
     protect_wikidot_interrupted_quoted_div_open(text);
@@ -1465,6 +1466,7 @@ fn has_wikidot_footnote_reference(
 fn canonicalize_extra_block_head_closers(
     lines: &mut [std::borrow::Cow<'_, str>],
     literal_lines: &[bool],
+    has_list_structure: bool,
 ) {
     const BARRIER: &str = "]][!--ftml-residual-bracket--]]";
 
@@ -1493,6 +1495,9 @@ fn canonicalize_extra_block_head_closers(
                 continue;
             };
             let close = open + 2 + close;
+            if !has_list_structure && standalone_malformed_list_head(body, open, close) {
+                continue;
+            }
             if body.as_bytes().get(close + 2) == Some(&b']')
                 && !literal_block_in_link_label(body, open)
                 && edits
@@ -1571,6 +1576,58 @@ impl ExtraBlockHeadCloseIndex {
     }
 }
 
+fn has_wikidot_list_structure(
+    lines: &[std::borrow::Cow<'_, str>],
+    literal_lines: &[bool],
+) -> bool {
+    lines
+        .iter()
+        .zip(literal_lines)
+        .any(|(line, literal)| !literal && has_wikidot_list_marker(line))
+}
+
+fn has_wikidot_list_marker(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    if !bytes.windows(2).any(|pair| pair == b"[[") {
+        return false;
+    }
+    let mut next_double_close = vec![None; bytes.len() + 1];
+    let mut next_close = None;
+    for index in (0..bytes.len()).rev() {
+        if bytes
+            .get(index..index + 2)
+            .is_some_and(|pair| pair == b"]]")
+        {
+            next_close = Some(index);
+        }
+        next_double_close[index] = next_close;
+    }
+    let mut cursor = 0;
+    while cursor + 1 < bytes.len() {
+        if bytes[cursor] != b'[' || bytes[cursor + 1] != b'[' {
+            cursor += 1;
+            continue;
+        }
+        let open = cursor;
+        cursor = open + 2;
+        let name_start = cursor + usize::from(bytes.get(cursor) == Some(&b'/'));
+        let name_end = bytes[name_start..]
+            .iter()
+            .position(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | b']' | b'_'))
+            .map_or(bytes.len(), |offset| name_start + offset);
+        let name = bytes.get(name_start..name_end).unwrap_or_default();
+        if [b"ul".as_slice(), b"ol", b"li"]
+            .iter()
+            .any(|candidate| name.eq_ignore_ascii_case(candidate))
+            && let Some(close) = next_double_close.get(name_end).copied().flatten()
+            && bytes.get(close + 2) != Some(&b']')
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn literal_block_in_link_label(body: &str, open: usize) -> bool {
     let head = &body.as_bytes()[open..];
     let literal = head
@@ -1593,6 +1650,27 @@ fn literal_block_in_link_label(body: &str, open: usize) -> bool {
         run_start -= 1;
     }
     run_start >= 3 && &bytes[run_start - 3..run_start] == b"[[["
+}
+
+fn standalone_malformed_list_head(body: &str, open: usize, close: usize) -> bool {
+    let name_start = open + 2;
+    let name_end = body[name_start..]
+        .find(|character: char| {
+            character.is_ascii_whitespace() || matches!(character, ']' | '_')
+        })
+        .map_or(body.len(), |offset| name_start + offset);
+    let name = &body[name_start..name_end];
+    if !["ul", "ol", "li"]
+        .iter()
+        .any(|owner| name.eq_ignore_ascii_case(owner))
+    {
+        return false;
+    }
+    let Some(tail) = body.get(close + 3..) else {
+        return false;
+    };
+    body[..open].trim_matches([' ', '\t']).is_empty()
+        && tail.trim_matches([' ', '\t', '\r']).is_empty()
 }
 
 fn extra_block_head_close(
@@ -4205,6 +4283,24 @@ mod tests {
         ] {
             assert_eq!(standalone_named_block_marker(line, "> ", "div"), expected);
         }
+    }
+
+    #[test]
+    fn extra_closer_canonicalization_skips_only_malformed_list_heads() {
+        // A standalone malformed list head keeps its extra bracket
+        // literal, while a non-list owner head still gets the barrier
+        // rewrite for its extra closer.
+        let mut list_head = "[[ul]]]\n".to_owned();
+        substitute_wikidot(&mut list_head);
+        assert_eq!(list_head, "[[ul]]]\n");
+        let mut span_head = "[[span]]]\n".to_owned();
+        substitute_wikidot(&mut span_head);
+        assert_eq!(span_head, "[[span]][!--ftml-residual-bracket--]]\n");
+        let mut closed_head = "[[span]]\n".to_owned();
+        substitute_wikidot(&mut closed_head);
+        assert_eq!(closed_head, "[[span]]\n");
+        assert!(!standalone_malformed_list_head("[[span]]", 0, 6));
+        assert!(standalone_malformed_list_head("[[ul]]]", 0, 4));
     }
 
     #[test]

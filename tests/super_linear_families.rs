@@ -1413,3 +1413,63 @@ fn url_format_lookahead_storms_stay_bounded() {
         );
     }
 }
+
+#[test]
+fn repeated_inline_malformed_list_heads_stay_bounded() {
+    let count = 512usize;
+    let input = "[[ul]]]".repeat(count);
+    let (html, work) = render_counted(&input);
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "inline [[ul]]] x {count} used {work} work units",
+    );
+    assert!(html.contains("[[ul]]]"));
+}
+
+#[test]
+fn wikidot_list_pairing_gate_keeps_empty_and_spaced_heads() {
+    for (input, expected) in [
+        ("[[ul]]\n[[/ul]]", "<br />\n"),
+        ("[[ol]]\n[[/ol]]", "<br />\n"),
+        (
+            "[[ul]]\n[[ li]]x[[/li]]\n[[/ul]]",
+            "<ul>\n<li style=\"list-style: none\">[[ li]]x[[/li]]</li>\n</ul><br />\n",
+        ),
+        (
+            "[[ol]]\n[[\tli]]x[[/li]]\n[[/ol]]",
+            "<ol>\n<li style=\"list-style: none\">[[ li]]x[[/li]]</li>\n</ol><br />\n",
+        ),
+    ] {
+        let (html, _) = render_counted(input);
+        assert_eq!(html, expected, "{input:?}");
+    }
+}
+
+#[test]
+fn isolated_malformed_list_head_runs_stay_literal_across_lines() {
+    // A run of isolated malformed list heads on consecutive lines is
+    // consumed as one literal run; the run ends at a non-head line, at
+    // a well-formed head, and at end of input, all staying literal.
+    for input in [
+        "[[ul]]]\n[[ol]]]\ntext",
+        "[[ul]]]\n[[div]]x[[/div]]",
+        "[[ul]]]\ntext",
+        "[[li]]]",
+        "[[span]]]",
+    ] {
+        let (html, work) = render_counted(input);
+        assert!(
+            ftml::work_within_linear_bound(256, 4096),
+            "{input:?} used {work} work units",
+        );
+        assert!(
+            html.contains("[[ul]]]")
+                || html.contains("[[li]]]")
+                || html.contains("[[span]]]"),
+            "{html}"
+        );
+    }
+    let (html, _) = render_counted("[[ul]]]\n[[ol]]]\ntext");
+    assert!(html.contains("[[ol]]]"), "{html}");
+    assert!(html.contains("text"), "{html}");
+}

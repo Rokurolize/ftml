@@ -326,6 +326,7 @@ fn check_list_block_head_gates<'r, 't>(
     if wikidot
         && parser.wikidot_li_pairing_depth() == 1
         && parser.wikidot_list_pairing_needed()
+        && parser.wikidot_source_has_li_marker()
         && (parser.wikidot_list_closer_present(false)
             || parser.wikidot_list_closer_present(true))
     {

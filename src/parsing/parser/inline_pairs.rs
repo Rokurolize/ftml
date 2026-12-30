@@ -193,6 +193,19 @@ fn classify_block_with_head_ends(
     let Some(name) = block_name(tokens, index) else {
         return TokenClass::Opaque;
     };
+    if tokens[index].token != Token::LeftBlockEnd
+        && matches!(
+            tokens.get(index + 2).map(|token| token.token),
+            Some(
+                Token::RightLink
+                    | Token::LineBreak
+                    | Token::ParagraphBreak
+                    | Token::InputEnd
+            )
+        )
+    {
+        return TokenClass::Opaque;
+    }
     let Some(end) = head_ends.at(index) else {
         return TokenClass::Opaque;
     };

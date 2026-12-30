@@ -148,8 +148,12 @@ fn find_iftags_opener_from(source: &str, from: usize) -> Option<usize> {
         return None;
     }
     let mut cursor = from;
-    while let Some(rel) = source[cursor..].find("[[") {
-        let pos = cursor + rel;
+    while cursor + 8 <= bytes.len() {
+        if bytes[cursor] != b'[' || bytes[cursor + 1] != b'[' {
+            cursor += 1;
+            continue;
+        }
+        let pos = cursor;
         if pos + 8 > bytes.len() {
             return None;
         }

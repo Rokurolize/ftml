@@ -679,6 +679,7 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_iftags_pairing_ends: FastMemoMap<usize, (Option<usize>, bool)>,
     wikidot_greedy_closer_positions: FastMemoMap<String, Rc<Vec<usize>>>,
     wikidot_list_closer_presence: Option<(bool, bool)>,
+    wikidot_has_li_marker: Option<bool>,
     pub(super) wikidot_line_break_scan: Option<(usize, Option<usize>)>,
     pub(super) wikidot_lf_line_bounds: Option<(usize, usize)>,
     pub(super) unmatched_close_scan: super::unmatched_close_scan::UnmatchedCloseScanCache,
@@ -698,6 +699,95 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_own_line_li_close_table: Option<Vec<(usize, usize)>>,
     wikidot_deep_marker_line_table: Option<Vec<usize>>,
     wikidot_li_gate_body_ends: FastMemoMap<usize, Option<usize>>,
+}
+
+fn has_wikidot_list_head(bytes: &[u8]) -> bool {
+    let mut cursor = 0;
+    while cursor + 1 < bytes.len() {
+        if bytes[cursor] != b'[' || bytes[cursor + 1] != b'[' {
+            cursor += 1;
+            continue;
+        }
+        let start = cursor;
+        let mut name_start = start + 2;
+        if bytes.get(name_start) == Some(&b'/') {
+            name_start += 1;
+        }
+        while matches!(bytes.get(name_start), Some(b' ' | b'\t')) {
+            name_start += 1;
+        }
+        for name in [b"ul".as_slice(), b"ol", b"li"] {
+            let name_end = name_start + name.len();
+            if !bytes
+                .get(name_start..name_end)
+                .is_some_and(|candidate| candidate.eq_ignore_ascii_case(name))
+            {
+                continue;
+            }
+            let mut suffix = name_end;
+            if bytes.get(suffix) == Some(&b'_') {
+                suffix += 1;
+            }
+            if bytes
+                .get(suffix..)
+                .is_some_and(|tail| tail.starts_with(b"]][!--ftml-residual-bracket--]]"))
+            {
+                continue;
+            }
+            match bytes.get(suffix) {
+                Some(b']')
+                    if bytes.get(suffix + 1) == Some(&b']')
+                        && bytes.get(suffix + 2) != Some(&b']') =>
+                {
+                    return true;
+                }
+                Some(b' ' | b'\t' | b'\x0b' | b'\x0c') => return true,
+                _ => {}
+            }
+        }
+        cursor = start + 2;
+    }
+    false
+}
+
+fn standalone_malformed_list_head_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let name_start = start + 2;
+    let name_end = bytes.get(name_start..).and_then(|tail| {
+        tail.iter()
+            .position(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | b']' | b'_'))
+            .map(|offset| name_start + offset)
+    })?;
+    let name = &bytes[name_start..name_end];
+    if ![b"ul".as_slice(), b"ol", b"li"]
+        .iter()
+        .any(|candidate| name.eq_ignore_ascii_case(candidate))
+    {
+        return None;
+    }
+    let line_prefix_is_whitespace = bytes[..start]
+        .iter()
+        .rev()
+        .take_while(|byte| !matches!(byte, b'\r' | b'\n'))
+        .all(|byte| matches!(byte, b' ' | b'\t'));
+    let line_end = bytes[start..]
+        .iter()
+        .position(|byte| matches!(byte, b'\r' | b'\n'))
+        .map_or(bytes.len(), |offset| start + offset);
+    let Some(relative_close) = bytes[name_end..line_end]
+        .windows(2)
+        .position(|pair| pair == b"]]")
+    else {
+        return line_prefix_is_whitespace.then_some(line_end);
+    };
+    let close = name_end + relative_close;
+    let end = close.saturating_add(3);
+    (bytes.get(close + 2) == Some(&b']')
+        && end <= line_end
+        && line_prefix_is_whitespace
+        && bytes[end..line_end]
+            .iter()
+            .all(|byte| matches!(byte, b' ' | b'\t')))
+    .then_some(end)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -5235,6 +5325,29 @@ impl<'r, 't> Parser<'r, 't> {
                 ),
                 count,
             );
+    }
+
+    pub(crate) fn wikidot_source_has_li_marker(&self) -> bool {
+        let mut cache = self.shared.store.memos.borrow_mut();
+        if let Some(has_li) = cache.wikidot_has_li_marker {
+            return has_li;
+        }
+        let has_li = has_wikidot_list_head(self.full_text().inner().as_bytes());
+        cache.wikidot_has_li_marker = Some(has_li);
+        has_li
+    }
+
+    pub(crate) fn wikidot_isolated_malformed_list_head_end(
+        &self,
+        opener_start: usize,
+    ) -> Option<usize> {
+        if self.wikidot_source_has_li_marker() {
+            return None;
+        }
+        standalone_malformed_list_head_end(
+            self.full_text().inner().as_bytes(),
+            opener_start,
+        )
     }
 
     /// Start positions of every list opener and list closer in the

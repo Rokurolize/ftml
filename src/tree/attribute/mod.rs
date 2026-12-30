@@ -177,17 +177,21 @@ impl<'t> AttributeMap<'t> {
             }
         }
 
+        // Resolve each key's insertion ordinal once, so the sort compares
+        // precomputed ranks instead of rescanning `order` per comparison.
+        // `position` semantics keep the first occurrence, so the map does too.
+        let mut ordinals: HashMap<&str, usize> = HashMap::with_capacity(self.order.len());
+        for (index, key) in self.order.iter().enumerate() {
+            ordinals.entry(key.as_ref()).or_insert(index);
+        }
+        let ordinal = |key: &str| ordinals.get(key).copied();
+
         let mut entries: Vec<(&Cow<'t, str>, &Cow<'t, str>)> =
             self.inner.iter().collect();
         entries.sort_by(|(a_key, _), (b_key, _)| {
             rank(a_key)
                 .cmp(&rank(b_key))
-                .then_with(|| {
-                    self.order
-                        .iter()
-                        .position(|key| key == *a_key)
-                        .cmp(&self.order.iter().position(|key| key == *b_key))
-                })
+                .then_with(|| ordinal(a_key).cmp(&ordinal(b_key)))
                 .then_with(|| a_key.cmp(b_key))
         });
         entries
@@ -627,6 +631,26 @@ mod targeted_edge_tests {
         map.mark_attribute_raw_nul("DATA-MIXED");
         assert!(map.attribute_has_raw_nul("data-mixed"));
         assert_eq!(map.raw_nul_attributes.len(), 1);
+    }
+
+    #[test]
+    fn wikidot_ordering_keeps_first_insertion_ordinal_after_reinsert() {
+        let mut map = AttributeMap::new();
+        assert!(map.insert("data-b", cow!("1")));
+        assert!(map.insert("data-a", cow!("2")));
+        assert!(map.insert("id", cow!("x")));
+        map.remove("data-b");
+        assert!(map.insert("data-b", cow!("3")));
+
+        // `id` wins on rank; the two `data-` keys keep their first
+        // insertion order even though `data-b` was inserted again last,
+        // matching the `position` scan this ordering used before.
+        let keys: Vec<&str> = map
+            .ordered_entries_wikidot()
+            .into_iter()
+            .map(|(key, _)| key.as_ref())
+            .collect();
+        assert_eq!(keys, vec!["id", "data-b", "data-a"]);
     }
 
     #[test]

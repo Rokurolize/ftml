@@ -19,114 +19,192 @@
  */
 
 use crate::preproc::typography::{
-    WIKIDOT_LEFT_GUILLEMET_SENTINEL, WIKIDOT_LITERAL_BDQUO_SENTINEL,
-    WIKIDOT_LITERAL_ELLIPSIS_SENTINEL, WIKIDOT_LITERAL_EM_DASH_SENTINEL,
-    WIKIDOT_LITERAL_LDQUO_SENTINEL, WIKIDOT_LITERAL_LSQUO_SENTINEL,
-    WIKIDOT_LITERAL_RDQUO_SENTINEL, WIKIDOT_LITERAL_RSQUO_SENTINEL,
-    WIKIDOT_RIGHT_GUILLEMET_SENTINEL, WIKIDOT_STRIPPED_FFFD_SENTINEL,
-    WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, restore_wikidot_literal_typography_sentinels,
+    WIKIDOT_LEFT_GUILLEMET_SENTINEL, WIKIDOT_RIGHT_GUILLEMET_SENTINEL,
+    WIKIDOT_STRIPPED_FFFD_SENTINEL, WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
+    wikidot_literal_typography_from_sentinel,
 };
 
-fn ascii_without_escape_bytes(s: &str, specials: &[u8]) -> bool {
-    !s.as_bytes().iter().any(|byte| specials.contains(byte)) && s.is_ascii()
+/// How one escaper treats the characters beyond the shared `&<>"` core.
+///
+/// Every public escaper in this module is the same single pass with a
+/// different mode: byte escapes for the ASCII specials, and a character
+/// map for the non-ASCII Wikidot sentinels and typography characters.
+/// Mapping happens as the pass visits each character, so output is
+/// written straight into the destination buffer. The previous shape ran
+/// the byte pass first and then repaired the result with a sentinel
+/// restore plus up to three whole-string `replace` post-passes, each
+/// allocating a fresh string and copying the output again.
+#[derive(Debug, Clone, Copy)]
+struct EscapeMode {
+    /// Replacement for a plain space (raw blocks only).
+    space: Option<&'static str>,
+    /// Replacement for `'`; `None` writes it literally.
+    apostrophe: Option<&'static str>,
+    /// Replacement for NUL; `None` preserves NUL bytes as-is.
+    nul: Option<&'static str>,
+    /// Replacement for a literal no-break space character.
+    nbsp_char: Option<&'static str>,
+    /// Replacement for the typography NBSP sentinel.
+    nbsp_sentinel: Option<&'static str>,
+    /// Replacement for the stripped-FFFD sentinel.
+    stripped_fffd: Option<&'static str>,
+    /// Text modes only: guillemet sentinels become `&#171;` / `&#187;`,
+    /// and literal typography characters become numeric entities.
+    text_entities: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum EscapedChar {
+    Str(&'static str),
+    Char(char),
+}
+
+impl EscapeMode {
+    fn byte_escape(self, byte: u8) -> Option<&'static str> {
+        match byte {
+            b' ' => self.space,
+            b'>' => Some("&gt;"),
+            b'<' => Some("&lt;"),
+            b'&' => Some("&amp;"),
+            b'\'' => self.apostrophe,
+            b'"' => Some("&quot;"),
+            b'\0' => self.nul,
+            _ => None,
+        }
+    }
+
+    fn char_escape(self, ch: char) -> Option<EscapedChar> {
+        // Literal-typography sentinels restore to the literal character
+        // in every mode; the modes differ only in the replacements below.
+        if let Some(literal) = wikidot_literal_typography_from_sentinel(ch) {
+            return Some(EscapedChar::Char(literal));
+        }
+
+        match ch {
+            '\u{a0}' => self.nbsp_char.map(EscapedChar::Str),
+            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL => self.nbsp_sentinel.map(EscapedChar::Str),
+            WIKIDOT_STRIPPED_FFFD_SENTINEL => self.stripped_fffd.map(EscapedChar::Str),
+            WIKIDOT_LEFT_GUILLEMET_SENTINEL if self.text_entities => {
+                Some(EscapedChar::Str("&#171;"))
+            }
+            WIKIDOT_RIGHT_GUILLEMET_SENTINEL if self.text_entities => {
+                Some(EscapedChar::Str("&#187;"))
+            }
+            '\u{2014}' if self.text_entities => Some(EscapedChar::Str("&#8212;")),
+            '\u{2018}' if self.text_entities => Some(EscapedChar::Str("&#8216;")),
+            '\u{2019}' if self.text_entities => Some(EscapedChar::Str("&#8217;")),
+            '\u{201c}' if self.text_entities => Some(EscapedChar::Str("&#8220;")),
+            '\u{201d}' if self.text_entities => Some(EscapedChar::Str("&#8221;")),
+            '\u{201e}' if self.text_entities => Some(EscapedChar::Str("&#8222;")),
+            '\u{2026}' if self.text_entities => Some(EscapedChar::Str("&#8230;")),
+            _ => None,
+        }
+    }
+}
+
+fn escape_mode(buffer: &mut String, s: &str, mode: EscapeMode) {
+    if s.is_ascii() && !s.bytes().any(|byte| mode.byte_escape(byte).is_some()) {
+        buffer.push_str(s);
+        return;
+    }
+
+    let bytes = s.as_bytes();
+    let mut start = 0;
+    let mut index = 0;
+
+    while index < bytes.len() {
+        if bytes[index].is_ascii() {
+            let Some(escaped) = mode.byte_escape(bytes[index]) else {
+                index += 1;
+                continue;
+            };
+
+            if start < index {
+                buffer.push_str(&s[start..index]);
+            }
+            buffer.push_str(escaped);
+            index += 1;
+            start = index;
+        } else {
+            // `index` is always on a char boundary: ASCII steps advance
+            // one byte and non-ASCII steps advance by the char's length.
+            let ch = s[index..]
+                .chars()
+                .next()
+                .expect("a non-ASCII byte on a char boundary starts a char");
+            let Some(escaped) = mode.char_escape(ch) else {
+                index += ch.len_utf8();
+                continue;
+            };
+
+            if start < index {
+                buffer.push_str(&s[start..index]);
+            }
+            match escaped {
+                EscapedChar::Str(escaped) => buffer.push_str(escaped),
+                EscapedChar::Char(escaped) => buffer.push(escaped),
+            }
+            index += ch.len_utf8();
+            start = index;
+        }
+    }
+
+    if start < s.len() {
+        buffer.push_str(&s[start..]);
+    }
+}
+
+const RAW_MODE: EscapeMode = EscapeMode {
+    space: Some("&#32;"),
+    // Raw blocks write apostrophes literally.
+    apostrophe: None,
+    nul: Some(" "),
+    nbsp_char: Some("&nbsp;"),
+    nbsp_sentinel: Some("&#160;"),
+    stripped_fffd: Some(""),
+    text_entities: false,
+};
+
+const MATH_MODE: EscapeMode = EscapeMode {
+    space: None,
+    apostrophe: None,
+    nul: Some(" "),
+    nbsp_char: Some("&nbsp;"),
+    nbsp_sentinel: Some("&#160;"),
+    stripped_fffd: Some(""),
+    text_entities: false,
+};
+
+fn apostrophe_mode(apostrophe: &'static str, preserve_nul: bool) -> EscapeMode {
+    EscapeMode {
+        space: None,
+        apostrophe: Some(apostrophe),
+        nul: if preserve_nul { None } else { Some(" ") },
+        nbsp_char: None,
+        nbsp_sentinel: None,
+        stripped_fffd: None,
+        text_entities: false,
+    }
+}
+
+fn text_mode(apostrophe: Option<&'static str>, preserve_nul: bool) -> EscapeMode {
+    EscapeMode {
+        space: None,
+        apostrophe,
+        nul: if preserve_nul { None } else { Some(" ") },
+        nbsp_char: Some("&nbsp;"),
+        nbsp_sentinel: Some("&#160;"),
+        stripped_fffd: Some(""),
+        text_entities: true,
+    }
 }
 
 pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
-    if ascii_without_escape_bytes(s, b" ><&'\"\0") {
-        buffer.push_str(s);
-        return;
-    }
-    let buffer_start = buffer.len();
-    let mut start = 0;
-
-    for (index, byte) in s.bytes().enumerate() {
-        let escaped = match byte {
-            b' ' => "&#32;",
-            b'>' => "&gt;",
-            b'<' => "&lt;",
-            b'&' => "&amp;",
-            b'\'' => "'",
-            b'"' => "&quot;",
-            b'\0' => " ",
-            _ => continue,
-        };
-
-        if start < index {
-            buffer.push_str(&s[start..index]);
-        }
-
-        buffer.push_str(escaped);
-        start = index + 1;
-    }
-
-    if start < s.len() {
-        buffer.push_str(&s[start..]);
-    }
-    if !s.is_ascii()
-        && let restored =
-            restore_wikidot_literal_typography_sentinels(&buffer[buffer_start..])
-        && (matches!(restored, std::borrow::Cow::Owned(_))
-            || restored.contains([
-                '\u{a0}',
-                WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
-                WIKIDOT_STRIPPED_FFFD_SENTINEL,
-            ]))
-    {
-        let escaped = restored
-            .replace('\u{a0}', "&nbsp;")
-            .replace(WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, "&#160;")
-            .replace(WIKIDOT_STRIPPED_FFFD_SENTINEL, "");
-        buffer.truncate(buffer_start);
-        buffer.push_str(&escaped);
-    }
+    escape_mode(buffer, s, RAW_MODE);
 }
 
 pub fn escape_wikidot_math(buffer: &mut String, s: &str) {
-    if ascii_without_escape_bytes(s, b"<>&\"\0") {
-        buffer.push_str(s);
-        return;
-    }
-    let buffer_start = buffer.len();
-    let mut start = 0;
-
-    for (index, byte) in s.bytes().enumerate() {
-        let escaped = match byte {
-            b'&' => "&amp;",
-            b'<' => "&lt;",
-            b'>' => "&gt;",
-            b'"' => "&quot;",
-            b'\0' => " ",
-            _ => continue,
-        };
-
-        if start < index {
-            buffer.push_str(&s[start..index]);
-        }
-
-        buffer.push_str(escaped);
-        start = index + 1;
-    }
-
-    if start < s.len() {
-        buffer.push_str(&s[start..]);
-    }
-    if !s.is_ascii()
-        && let restored =
-            restore_wikidot_literal_typography_sentinels(&buffer[buffer_start..])
-        && (matches!(restored, std::borrow::Cow::Owned(_))
-            || restored.contains([
-                '\u{a0}',
-                WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
-                WIKIDOT_STRIPPED_FFFD_SENTINEL,
-            ]))
-    {
-        let escaped = restored
-            .replace('\u{a0}', "&nbsp;")
-            .replace(WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, "&#160;")
-            .replace(WIKIDOT_STRIPPED_FFFD_SENTINEL, "");
-        buffer.truncate(buffer_start);
-        buffer.push_str(&escaped);
-    }
+    escape_mode(buffer, s, MATH_MODE);
 }
 
 pub fn escape_wikidot_angle_raw(buffer: &mut String, s: &str) {
@@ -139,43 +217,7 @@ fn escape_with_apostrophe_mode(
     apostrophe: &'static str,
     preserve_nul: bool,
 ) {
-    let specials: &[u8] = if preserve_nul { b"><&'\"" } else { b"><&'\"\0" };
-    if ascii_without_escape_bytes(s, specials) {
-        buffer.push_str(s);
-        return;
-    }
-    let buffer_start = buffer.len();
-    let mut start = 0;
-
-    for (index, byte) in s.bytes().enumerate() {
-        let escaped = match byte {
-            b'>' => "&gt;",
-            b'<' => "&lt;",
-            b'&' => "&amp;",
-            b'\'' => apostrophe,
-            b'"' => "&quot;",
-            b'\0' if !preserve_nul => " ",
-            _ => continue,
-        };
-
-        if start < index {
-            buffer.push_str(&s[start..index]);
-        }
-
-        buffer.push_str(escaped);
-        start = index + 1;
-    }
-
-    if start < s.len() {
-        buffer.push_str(&s[start..]);
-    }
-    if !s.is_ascii()
-        && let std::borrow::Cow::Owned(restored) =
-            restore_wikidot_literal_typography_sentinels(&buffer[buffer_start..])
-    {
-        buffer.truncate(buffer_start);
-        buffer.push_str(&restored);
-    }
+    escape_mode(buffer, s, apostrophe_mode(apostrophe, preserve_nul));
 }
 
 fn escape_with_apostrophe(buffer: &mut String, s: &str, apostrophe: &'static str) {
@@ -191,119 +233,34 @@ pub fn escape_preserving_nul(buffer: &mut String, s: &str) {
 }
 
 pub fn escape_wikidot_text_content(buffer: &mut String, s: &str) {
-    escape_wikidot_text_content_mode(buffer, s, false);
+    escape_mode(buffer, s, text_mode(None, false));
 }
 
 pub fn escape_wikidot_text_content_preserving_nul(buffer: &mut String, s: &str) {
-    escape_wikidot_text_content_mode(buffer, s, true);
-}
-
-fn escape_wikidot_text_ascii(
-    buffer: &mut String,
-    s: &str,
-    preserve_nul: bool,
-    apostrophe: bool,
-) {
-    let mut start = 0;
-
-    for (index, byte) in s.bytes().enumerate() {
-        let escaped = match byte {
-            b'>' => "&gt;",
-            b'<' => "&lt;",
-            b'&' => "&amp;",
-            b'\'' if apostrophe => "&#39;",
-            b'"' => "&quot;",
-            b'\0' if !preserve_nul => " ",
-            _ => continue,
-        };
-
-        if start < index {
-            buffer.push_str(&s[start..index]);
-        }
-
-        buffer.push_str(escaped);
-        start = index + 1;
-    }
-
-    if start < s.len() {
-        buffer.push_str(&s[start..]);
-    }
-}
-
-fn escape_wikidot_text_content_mode(buffer: &mut String, s: &str, preserve_nul: bool) {
-    if s.is_ascii() {
-        escape_wikidot_text_ascii(buffer, s, preserve_nul, false);
-        return;
-    }
-    let mut start = 0;
-
-    for (index, ch) in s.char_indices() {
-        let escaped = match ch {
-            '>' => "&gt;",
-            '<' => "&lt;",
-            '&' => "&amp;",
-            '"' => "&quot;",
-            '\0' if !preserve_nul => " ",
-            WIKIDOT_LEFT_GUILLEMET_SENTINEL => "&#171;",
-            WIKIDOT_RIGHT_GUILLEMET_SENTINEL => "&#187;",
-            WIKIDOT_LITERAL_EM_DASH_SENTINEL => "\u{2014}",
-            WIKIDOT_LITERAL_LSQUO_SENTINEL => "\u{2018}",
-            WIKIDOT_LITERAL_RSQUO_SENTINEL => "\u{2019}",
-            WIKIDOT_LITERAL_LDQUO_SENTINEL => "\u{201c}",
-            WIKIDOT_LITERAL_RDQUO_SENTINEL => "\u{201d}",
-            WIKIDOT_LITERAL_BDQUO_SENTINEL => "\u{201e}",
-            WIKIDOT_LITERAL_ELLIPSIS_SENTINEL => "\u{2026}",
-            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL => "&#160;",
-            WIKIDOT_STRIPPED_FFFD_SENTINEL => "",
-            '\u{a0}' => "&nbsp;",
-            '\u{2014}' => "&#8212;",
-            '\u{2018}' => "&#8216;",
-            '\u{2019}' => "&#8217;",
-            '\u{201c}' => "&#8220;",
-            '\u{201d}' => "&#8221;",
-            '\u{201e}' => "&#8222;",
-            '\u{2026}' => "&#8230;",
-            _ => continue,
-        };
-
-        if start < index {
-            buffer.push_str(&s[start..index]);
-        }
-
-        buffer.push_str(escaped);
-        start = index + ch.len_utf8();
-    }
-
-    if start < s.len() {
-        buffer.push_str(&s[start..]);
-    }
+    escape_mode(buffer, s, text_mode(None, true));
 }
 
 pub fn escape_wikidot_attribute(buffer: &mut String, s: &str) {
-    let buffer_start = buffer.len();
-    escape_with_apostrophe(buffer, s, "'");
-    if !s.is_ascii()
-        && buffer[buffer_start..].contains([
-            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
-            WIKIDOT_STRIPPED_FFFD_SENTINEL,
-        ])
-    {
-        let escaped = buffer[buffer_start..]
-            .replace(WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, "&#160;")
-            .replace(WIKIDOT_STRIPPED_FFFD_SENTINEL, "");
-        buffer.truncate(buffer_start);
-        buffer.push_str(&escaped);
-    }
+    escape_mode(
+        buffer,
+        s,
+        EscapeMode {
+            nbsp_sentinel: Some("&#160;"),
+            stripped_fffd: Some(""),
+            ..apostrophe_mode("'", false)
+        },
+    );
 }
 
 pub fn escape_wikidot_iframe_attribute(buffer: &mut String, s: &str) {
-    let buffer_start = buffer.len();
-    escape_with_apostrophe(buffer, s, "'");
-    if !s.is_ascii() && buffer[buffer_start..].contains('\u{a0}') {
-        let escaped = buffer[buffer_start..].replace('\u{a0}', "&nbsp;");
-        buffer.truncate(buffer_start);
-        buffer.push_str(&escaped);
-    }
+    escape_mode(
+        buffer,
+        s,
+        EscapeMode {
+            nbsp_char: Some("&nbsp;"),
+            ..apostrophe_mode("'", false)
+        },
+    );
 }
 
 pub fn escape_wikidot_attribute_preserving_nul(buffer: &mut String, s: &str) {
@@ -311,61 +268,11 @@ pub fn escape_wikidot_attribute_preserving_nul(buffer: &mut String, s: &str) {
 }
 
 pub fn escape_wikidot_text(buffer: &mut String, s: &str) {
-    escape_wikidot_text_mode(buffer, s, false);
+    escape_mode(buffer, s, text_mode(Some("&#39;"), false));
 }
 
 pub fn escape_wikidot_text_preserving_nul(buffer: &mut String, s: &str) {
-    escape_wikidot_text_mode(buffer, s, true);
-}
-
-fn escape_wikidot_text_mode(buffer: &mut String, s: &str, preserve_nul: bool) {
-    if s.is_ascii() {
-        escape_wikidot_text_ascii(buffer, s, preserve_nul, true);
-        return;
-    }
-    let mut start = 0;
-
-    for (index, ch) in s.char_indices() {
-        let escaped = match ch {
-            '>' => "&gt;",
-            '<' => "&lt;",
-            '&' => "&amp;",
-            '\'' => "&#39;",
-            '"' => "&quot;",
-            '\0' if !preserve_nul => " ",
-            WIKIDOT_LEFT_GUILLEMET_SENTINEL => "&#171;",
-            WIKIDOT_RIGHT_GUILLEMET_SENTINEL => "&#187;",
-            WIKIDOT_LITERAL_EM_DASH_SENTINEL => "\u{2014}",
-            WIKIDOT_LITERAL_LSQUO_SENTINEL => "\u{2018}",
-            WIKIDOT_LITERAL_RSQUO_SENTINEL => "\u{2019}",
-            WIKIDOT_LITERAL_LDQUO_SENTINEL => "\u{201c}",
-            WIKIDOT_LITERAL_RDQUO_SENTINEL => "\u{201d}",
-            WIKIDOT_LITERAL_BDQUO_SENTINEL => "\u{201e}",
-            WIKIDOT_LITERAL_ELLIPSIS_SENTINEL => "\u{2026}",
-            WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL => "&#160;",
-            WIKIDOT_STRIPPED_FFFD_SENTINEL => "",
-            '\u{a0}' => "&nbsp;",
-            '\u{2014}' => "&#8212;",
-            '\u{2018}' => "&#8216;",
-            '\u{2019}' => "&#8217;",
-            '\u{201c}' => "&#8220;",
-            '\u{201d}' => "&#8221;",
-            '\u{201e}' => "&#8222;",
-            '\u{2026}' => "&#8230;",
-            _ => continue,
-        };
-
-        if start < index {
-            buffer.push_str(&s[start..index]);
-        }
-
-        buffer.push_str(escaped);
-        start = index + ch.len_utf8();
-    }
-
-    if start < s.len() {
-        buffer.push_str(&s[start..]);
-    }
+    escape_mode(buffer, s, text_mode(Some("&#39;"), true));
 }
 
 #[test]
@@ -468,5 +375,48 @@ mod targeted_tests {
         let mut buffer = String::new();
         escape_wikidot_text(&mut buffer, &format!("a{WIKIDOT_STRIPPED_FFFD_SENTINEL}b"));
         assert_eq!(buffer, "ab");
+    }
+
+    #[test]
+    fn one_pass_escapers_map_sentinels_inline() {
+        // Raw: literal sentinels restore, NBSP char and sentinel become
+        // entities, the stripped-FFFD sentinel drops, and the guillemet
+        // sentinels pass through untouched, as the post-pass shape did.
+        let mut buffer = String::new();
+        escape_wikidot_raw(&mut buffer, "a\u{a0}b\u{fdd3}c\u{fdd4}d\u{fdd2}e\u{fdd0}f");
+        assert_eq!(buffer, "a&nbsp;b&#160;cd\u{2014}e\u{fdd0}f");
+
+        // Math shares the raw sentinel handling without space escaping.
+        let mut buffer = String::new();
+        escape_wikidot_math(&mut buffer, "x \u{fdd3}\u{fdd4}\u{a0}<");
+        assert_eq!(buffer, "x &#160;&nbsp;&lt;");
+
+        // Plain escaping restores literal sentinels but leaves the NBSP
+        // sentinel and a literal NBSP character alone.
+        let mut buffer = String::new();
+        escape(&mut buffer, "a\u{fdd2}b\u{fdd3}c\u{a0}d\0e'f");
+        assert_eq!(buffer, "a\u{2014}b\u{fdd3}c\u{a0}d e&#39;f");
+
+        // Attributes additionally map the NBSP sentinel and drop the
+        // stripped-FFFD sentinel, but keep a literal NBSP character.
+        let mut buffer = String::new();
+        escape_wikidot_attribute(&mut buffer, "a\u{fdd3}b\u{fdd4}c\u{a0}d'e");
+        assert_eq!(buffer, "a&#160;bc\u{a0}d'e");
+
+        // Iframe attributes map only the literal NBSP character.
+        let mut buffer = String::new();
+        escape_wikidot_iframe_attribute(&mut buffer, "a\u{a0}b\u{fdd3}c");
+        assert_eq!(buffer, "a&nbsp;b\u{fdd3}c");
+
+        // Text modes give guillemet sentinels and literal typography
+        // characters entity forms, while literal sentinels restore.
+        let mut buffer = String::new();
+        escape_wikidot_text(&mut buffer, "\u{fdd0}\u{fdd1}\u{2014}\u{fdd2}");
+        assert_eq!(buffer, "&#171;&#187;&#8212;\u{2014}");
+
+        // Text content leaves apostrophes alone.
+        let mut buffer = String::new();
+        escape_wikidot_text_content(&mut buffer, "a'b\u{2019}");
+        assert_eq!(buffer, "a'b&#8217;");
     }
 }

@@ -336,7 +336,7 @@ impl<'c, 'i, 'h, 'e, 't> HtmlBuilderTag<'c, 'i, 'h, 'e, 't> {
                 if omit_internal_attribute_marker(key)
                     || omit_empty_user_class(key, value)
                     || omit_unsafe_wikijump_style(legacy, key, value)
-                    || explicit_empty.iter().any(|name| *name == key.as_ref())
+                    || explicit_empty.contains(key.as_ref())
                 {
                     continue;
                 }
@@ -356,7 +356,7 @@ impl<'c, 'i, 'h, 'e, 't> HtmlBuilderTag<'c, 'i, 'h, 'e, 't> {
                 );
             }
 
-            for name in &explicit_empty {
+            for name in explicit_empty.iter() {
                 self.attr_single_quoted(name, &[]);
             }
 
@@ -367,7 +367,7 @@ impl<'c, 'i, 'h, 'e, 't> HtmlBuilderTag<'c, 'i, 'h, 'e, 't> {
         let mut merged_value = Vec::new();
 
         for (key, value_parts) in filter_attribute_entries(&attributes) {
-            if explicit_empty.contains(&key) {
+            if explicit_empty.contains(key) {
                 merged.insert(key);
                 continue;
             }
@@ -419,7 +419,7 @@ impl<'c, 'i, 'h, 'e, 't> HtmlBuilderTag<'c, 'i, 'h, 'e, 't> {
         for (key, value) in ordered_entries {
             if !merged.contains(key.as_ref())
                 && !omit_internal_attribute_marker(key)
-                && !explicit_empty.iter().any(|name| *name == key.as_ref())
+                && !explicit_empty.contains(key.as_ref())
                 && !omit_empty_user_class(key, value)
                 && !omit_unsafe_wikijump_style(legacy, key, value)
             {
@@ -440,7 +440,7 @@ impl<'c, 'i, 'h, 'e, 't> HtmlBuilderTag<'c, 'i, 'h, 'e, 't> {
             }
         }
 
-        for name in &explicit_empty {
+        for name in explicit_empty.iter() {
             self.attr_single_quoted(name, &[]);
         }
 
@@ -592,14 +592,34 @@ fn normalize_css_for_security_probe(value: &str) -> String {
 
 /// Attribute names live writes as `key=""` in the Wikidot layout because their
 /// quoted head value held raw inline markup.
+///
+/// The names stay in marker order for the trailing `key=""` pass, and a
+/// membership set rides along so the per-attribute checks in `attr_impl`
+/// do not rescan the name list for every attribute on the tag.
+#[derive(Default)]
+struct ExplicitEmptyNames<'a> {
+    ordered: Vec<&'a str>,
+    members: HashSet<&'a str>,
+}
+
+impl<'a> ExplicitEmptyNames<'a> {
+    fn contains(&self, name: &str) -> bool {
+        self.members.contains(name)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.ordered.iter().copied()
+    }
+}
+
 fn explicit_empty_names<'a>(
     attribute_map: &'a std::collections::BTreeMap<Cow<'a, str>, Cow<'a, str>>,
     legacy: bool,
-) -> Vec<&'a str> {
+) -> ExplicitEmptyNames<'a> {
     if !legacy {
-        return Vec::new();
+        return ExplicitEmptyNames::default();
     }
-    attribute_map
+    let ordered: Vec<&'a str> = attribute_map
         .get(crate::tree::WIKIDOT_EMPTY_VALUE_ATTRIBUTE_MARKER)
         .map(|names| {
             names
@@ -607,7 +627,9 @@ fn explicit_empty_names<'a>(
                 .filter(|name| !name.is_empty())
                 .collect::<Vec<_>>()
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let members = ordered.iter().copied().collect();
+    ExplicitEmptyNames { ordered, members }
 }
 
 fn omit_internal_attribute_marker(key: &str) -> bool {
@@ -860,6 +882,30 @@ mod targeted_builder_tests {
         assert!(output.body.contains(r#"class="""#), "{}", output.body);
         assert!(!output.body.contains("added"), "{}", output.body);
         assert!(!output.body.contains("saved"), "{}", output.body);
+    }
+
+    #[test]
+    fn builder_writes_multiple_explicit_empty_names_in_marker_order() {
+        let info = PageInfo::dummy();
+        static WIKIDOT: LazyLock<WikitextSettings> = LazyLock::new(|| {
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+        });
+        let mut attributes = crate::tree::AttributeMap::new();
+        assert!(attributes.insert(
+            crate::tree::WIKIDOT_EMPTY_VALUE_ATTRIBUTE_MARKER,
+            cow!("data-x data-y")
+        ));
+        assert!(attributes.insert("data-y", cow!("why")));
+        assert!(attributes.insert("data-x", cow!("ex")));
+        assert!(attributes.insert("title", cow!("tee")));
+        assert!(attributes.insert("class", cow!("cee")));
+        let mut ctx = context_for(&info, &WIKIDOT);
+        ctx.html().div().attr(attr!(;; attributes)).contents("body");
+        let output = crate::render::html::output::HtmlOutput::from(ctx);
+        assert_eq!(
+            output.body,
+            r#"<div class="cee" title="tee" data-x="" data-y="">body</div>"#
+        );
     }
 
     #[test]

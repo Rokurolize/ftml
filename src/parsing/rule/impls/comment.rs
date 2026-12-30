@@ -120,13 +120,19 @@ fn try_consume_fn<'r, 't>(
                 if opener_at_line_start && parser.settings().layout.legacy() {
                     swallow_comment_followed_block_head(parser, close_end);
                 }
+                // A colon after a line-start comment keeps the line-start
+                // classification the deleted comment hid, except at the
+                // very start of the input, where no preceding break was
+                // deleted and the reference keeps the line literal.
                 if opener_at_line_start
+                    && (parser.current().token != Token::Colon || opener_start > 0)
                     && matches!(
                         parser.current().token,
                         Token::BulletItem
                             | Token::NumberedItem
                             | Token::Heading
                             | Token::LeftComment
+                            | Token::Colon
                     )
                 {
                     parser.mark_virtual_start_of_line();

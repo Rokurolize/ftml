@@ -1294,3 +1294,51 @@ fn nested_lists_inside_li_body_stay_bounded() {
     assert_eq!(html.matches("<li>x</li>").count(), count);
     assert_eq!(html.matches("<ul>").count(), count + 1);
 }
+
+#[test]
+fn repeated_unclosed_owner_heads_on_one_line_stay_bounded() {
+    // Canonicalizing extra head closers used to rescan from every
+    // owner head to the end of the line, finding no `]]` once per head.
+    let count = 512usize;
+    let input = "[[span style=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"".repeat(count);
+    let (html, work) = render_counted(&input);
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "unclosed span heads x {count} used {work} work units",
+    );
+    assert_eq!(html.matches("[[span").count(), count);
+}
+
+#[test]
+fn repeated_unclosed_iftags_openers_stay_bounded() {
+    // The closer-exists gate used to rescan the suffix per opener, and
+    // each nested level rescanned the body tail. Without a closer every
+    // opener renders literally; with one closer the outermost opener
+    // claims it and the failed condition drops the whole body.
+    for (input, remaining) in [
+        ("[[iftags +x]]".repeat(512), 512),
+        ("[[iftags +x]]".repeat(512) + "[[/iftags]]", 0),
+    ] {
+        let (html, work) = render_counted(&input);
+        assert!(
+            ftml::work_within_linear_bound(256, 4096),
+            "iftags openers used {work} work units",
+        );
+        assert_eq!(html.matches("[[iftags").count(), remaining, "{html}");
+    }
+}
+
+#[test]
+fn iftags_matching_keeps_nested_and_opaque_boundaries() {
+    let (html, _) =
+        render_counted("[[iftags -x]]KEEP[[iftags -x]]INNER[[/iftags]]TAIL[[/iftags]]");
+    assert!(
+        html.contains("KEEP") && html.contains("INNER") && html.contains("TAIL"),
+        "{html}",
+    );
+    // A closer inside a code block is opaque, so the opener stays
+    // unmatched and renders literally instead of consuming it.
+    let (html, _) = render_counted("[[iftags +x]]\n[[code]]\n[[/iftags]]\n[[/code]]\n");
+    assert!(html.contains("[[iftags +x]]"), "{html}");
+    assert!(html.contains("[[/iftags]]"), "{html}");
+}

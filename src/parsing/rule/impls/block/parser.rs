@@ -9707,10 +9707,35 @@ where
             }
 
             if scan.current().token == Token::LeftComment {
-                let mut comment = scan.clone();
-                if crate::parsing::collect::consume_valid_comment(&mut comment).is_ok() {
-                    scan.update(&comment);
-                    continue;
+                if scan.comment_literal_region_contains(scan.current().span.start) {
+                    // A comment inside a literal region (for example a
+                    // ListPages body) ends at its own closer; the opaque
+                    // closer rule in consume_valid_comment would swallow
+                    // everything up to the next comment outside the region.
+                    let mut comment = scan.clone();
+                    let mut closed = false;
+                    while comment.step().is_ok()
+                        && comment.current().token != Token::InputEnd
+                    {
+                        if let Some(token_count) =
+                            super::super::comment::comment_closer_token_count(&comment)
+                        {
+                            closed = comment.step_n(token_count).is_ok();
+                            break;
+                        }
+                    }
+                    if closed {
+                        scan.update(&comment);
+                        continue;
+                    }
+                } else {
+                    let mut comment = scan.clone();
+                    if crate::parsing::collect::consume_valid_comment(&mut comment)
+                        .is_ok()
+                    {
+                        scan.update(&comment);
+                        continue;
+                    }
                 }
             }
 
@@ -9721,7 +9746,9 @@ where
                 continue;
             }
 
-            if scan.current().token == Token::LeftBlockEnd {
+            if scan.current().token == Token::LeftBlockEnd
+                && !scan.comment_literal_region_contains(scan.current().span.start)
+            {
                 let close_start = scan.current().span.start;
                 let mut close = scan.clone();
                 if let Ok(name) = close.get_end_block() {
@@ -9779,7 +9806,9 @@ where
                 }
             }
 
-            if scan.current().token == Token::LeftBlock {
+            if scan.current().token == Token::LeftBlock
+                && !scan.comment_literal_region_contains(scan.current().span.start)
+            {
                 let opener_start = scan.current().span.start;
                 let mut opener = scan.clone();
                 let scored_span_residual_opener = block_rule.kind == BlockKind::Span

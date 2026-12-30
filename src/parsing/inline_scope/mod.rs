@@ -14578,9 +14578,6 @@ fn form_wikidot_frame_paragraphs<'t>(children: &mut Vec<Element<'t>>) {
             _ => None,
         };
         if let Some(units) = breaks {
-            if run.is_empty() && out.last().is_some_and(is_wikidot_aligned_image) {
-                continue;
-            }
             break_run += units;
             if break_run >= 2 && run.iter().any(|element| !is_break(element)) {
                 flush(&mut run, &mut out);

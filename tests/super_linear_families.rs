@@ -952,6 +952,29 @@ l]][[ul]]  # [[/li]]* [[/ol]]* [[/ul]][[ul]]# [[/ul]] *
 }
 
 #[test]
+fn crossed_list_openers_with_mismatched_closers_stay_bounded() {
+    // Each `[[ul]]` opener whose only closer is a mismatched `[[/ol]]`
+    // used to re-walk the remaining single line during the headless
+    // region scan of its body gather, and list heads inside an
+    // enclosing collapsible each re-counted the remaining list closers
+    // with a fresh tail scan: both quadratic in the pair count.
+    for count in [512usize, 1024] {
+        let input = "[[ul]][[/ol]]".repeat(count);
+        let (_html, work) = render_counted(&input);
+        assert!(
+            ftml::work_within_linear_bound(256, 4096),
+            "crossed pairs x {count} used {work} work units",
+        );
+        let enclosed = format!("[[collapsible show=\"+x\"]]\n{input}");
+        let (_html, work) = render_counted(&enclosed);
+        assert!(
+            ftml::work_within_linear_bound(256, 4096),
+            "enclosed crossed pairs x {count} used {work} work units",
+        );
+    }
+}
+
+#[test]
 fn unclosed_anchor_head_walls_keep_the_head_scan_linear() {
     // Every `[#` head looked up the closing `]` (falling back to
     // end-of-document) and the whitespace-or-`]` delimiter by rescanning the

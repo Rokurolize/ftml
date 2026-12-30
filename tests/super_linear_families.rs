@@ -63,6 +63,24 @@ fn repeated_unclosed_body_block_openers_stay_bounded() {
 }
 
 #[test]
+fn repeated_unclosed_iftags_heads_stay_bounded() {
+    // Thousands of unclosed `[[iftags]]` heads: the parse-stage pairing
+    // scan used to walk the rest of the token stream for every head, so
+    // counted work grew quadratically in the head count (about 7.5M work
+    // units at 1024 heads). One walk now fills the pairing memo for
+    // every position it visited, keeping the family linear; unclosed
+    // heads still render literally, exactly as before.
+    let count = 2048;
+    let input = "[[iftags +x]]\n".repeat(count);
+    let (html, work) = render_counted(&input);
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "unclosed [[iftags +x]] x {count} used {work} work units",
+    );
+    assert_eq!(html.matches("[[iftags +x]]").count(), count);
+}
+
+#[test]
 fn repeated_unclosed_div_openers_stay_bounded() {
     // Thousands of unclosed `[[div]]` openers: the div body-end-ahead scan
     // used to rescan the rest of the document for every opener, so counted

@@ -3545,15 +3545,10 @@ fn restore_indented_cell_closer_break<'t>(
                 .then(|| &trimmed[..start])
         })
         .unwrap_or(body_source);
-    let indent_len = without_closer
-        .bytes()
-        .rev()
-        .take_while(|byte| matches!(byte, b' ' | b'\t'))
-        .count();
-    if indent_len == 0 {
+    let before_indent = without_closer.trim_end_matches([' ', '\t']);
+    if before_indent.len() == without_closer.len() {
         return;
     }
-    let before_indent = &without_closer[..without_closer.len() - indent_len];
     if !before_indent.ends_with('\n') || !before_indent.contains("\n\n") {
         return;
     }

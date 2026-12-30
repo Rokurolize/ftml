@@ -173,32 +173,61 @@ fn elements_into_vec_with_open_bracket<'t>(item: Elements<'t>) -> Vec<Element<'t
     elements
 }
 
-pub(super) fn wikidot_single_link_matches<'r, 't>(parser: &mut Parser<'r, 't>) -> bool
+/// How a matched single-bracket link relates to live Wikidot's rule order.
+/// Live claims described references (a bracketed URL, anchor, or path with
+/// a label) in an early pass, before inline URLs are matched; every other
+/// bracket form (interwiki links, page links, label-only fallbacks) is only
+/// claimed by later rules, so a glued `[` is consumed by the inline URL
+/// match first. The URL rule uses this class to decide whether it stops
+/// before a bracket or absorbs the bracket run into the URL.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(super) enum WikidotSingleLinkClass {
+    Described,
+    Other,
+}
+
+pub(super) fn wikidot_single_link_class<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<WikidotSingleLinkClass>
 where
     'r: 't,
 {
     let state = parser.get_mutable_state();
     let mut probe = parser.clone();
-    let matched = match probe.current().token {
-        Token::LeftBracket => RULE_LINK_SINGLE.try_consume(&mut probe).is_ok(),
+    let result = match probe.current().token {
+        Token::LeftBracket => RULE_LINK_SINGLE.try_consume(&mut probe).ok(),
         Token::LeftBracketAnchor => super::link_anchor::RULE_LINK_ANCHOR
             .try_consume(&mut probe)
-            .is_ok(),
-        Token::LeftBracketStar => {
-            probe.step().is_ok()
-                && if probe.current().slice == "#" {
-                    super::link_anchor::try_consume_wikidot_star_anchor(&mut probe)
-                        .is_ok()
-                } else {
-                    try_consume_wikidot_link(&mut probe, Some(AnchorTarget::NewTab))
-                        .is_ok()
-                }
-        }
-        _ => false,
+            .ok(),
+        Token::LeftBracketStar => probe.step().map(|_| ()).ok().and_then(|()| {
+            if probe.current().slice == "#" {
+                super::link_anchor::try_consume_wikidot_star_anchor(&mut probe).ok()
+            } else {
+                try_consume_wikidot_link(&mut probe, Some(AnchorTarget::NewTab)).ok()
+            }
+        }),
+        _ => None,
     };
     drop(probe);
     parser.reset_mutable_state(state);
-    matched
+    result.map(|success| match &success.item {
+        Elements::Single(Element::Link {
+            ltype: LinkType::Direct | LinkType::Anchor,
+            ..
+        }) => WikidotSingleLinkClass::Described,
+        Elements::Multiple(elements)
+            if matches!(
+                elements.first(),
+                Some(Element::Link {
+                    ltype: LinkType::Direct | LinkType::Anchor,
+                    ..
+                })
+            ) =>
+        {
+            WikidotSingleLinkClass::Described
+        }
+        _ => WikidotSingleLinkClass::Other,
+    })
 }
 
 fn try_consume_link<'r, 't>(
@@ -14976,13 +15005,13 @@ mod targeted_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &legacy);
         parser.step().unwrap();
-        assert!(wikidot_single_link_matches(&mut parser));
+        assert!(wikidot_single_link_class(&mut parser).is_some());
 
         let source = "x";
         let tokenization = crate::tokenize(source);
         let custom = tokenization.with_tokens(vec![token(Token::Other, "x", 0..1)]);
         let mut parser = Parser::new(&custom, &page_info, &legacy);
-        assert!(!wikidot_single_link_matches(&mut parser));
+        assert!(wikidot_single_link_class(&mut parser).is_none());
 
         let source = "[h\u{1b}ttp://x] extra";
         let tokenization = crate::tokenize(source);

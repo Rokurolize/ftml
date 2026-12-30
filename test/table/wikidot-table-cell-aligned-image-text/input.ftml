@@ -1,0 +1,189 @@
+[[table]]
+[[row]]
+[[cell]]
+[[=image x.png]]
+caption
+[[/cell]]
+[[/row]]
+[[/table]]
+
+next
+
+[[table]]
+[[row]]
+[[cell]]
+caption
+[[=image x.png]]
+[[/cell]]
+[[/row]]
+[[/table]]
+
+next
+
+[[table]]
+[[row]]
+[[cell]]
+a
+[[=image x.png]]
+z
+[[/cell]]
+[[/row]]
+[[/table]]
+
+next
+
+[[table]]
+[[row]]
+[[cell]]
+**a**
+b
+[[<image x.png]]
+z
+[[/cell]]
+[[/row]]
+[[/table]]
+
+next
+
+[[table]]
+[[row]]
+[[cell]]
+a
+[[=image x.png]]
+b
+[[=image x.png]]
+c
+[[/cell]]
+[[/row]]
+[[/table]]
+
+next
+
+[[table]]
+[[row]]
+[[cell]]
+a [[f>image x.png]] b
+[[/cell]]
+[[/row]]
+[[/table]]
+
+next
+
+[[table]]
+[[row]]
+[[cell]]
+a
+
+[[=image x.png]]
+z
+[[/cell]]
+[[/row]]
+[[/table]]
+
+next
+
+[[table]]
+[[row]]
+[[cell]]
+a
+[[=image x.png]]
+
+z
+[[/cell]]
+[[/row]]
+[[/table]]
+
+next
+
+[[table]]
+[[row]]
+[[cell]]
+[[=image x.png]]
+* z
+[[/cell]]
+[[/row]]
+[[/table]]
+
+next
+
+[[table]]
+[[row]]
+[[cell]]
+[[=image x.png]]
+[[=image x.png]]
+[[/cell]]
+[[/row]]
+[[/table]]
+
+next
+
+[[table]]
+[[row]]
+[[cell]]
+a
+[[=image x.png]]
+[[div]]
+d
+[[/div]]
+[[/cell]]
+[[/row]]
+[[/table]]
+
+next
+
+[[table]]
+[[row]]
+[[hcell]]
+a
+[[=image x.png]]
+z
+[[/hcell]]
+[[/row]]
+[[/table]]
+
+next
+
+[[table]]
+[[row]]
+[[cell]][[=image x.png]]
+caption[[/cell]]
+[[/row]]
+[[/table]]
+
+next
+
+> [[table]]
+> [[row]]
+> [[cell]]
+> a
+> [[=image x.png]]
+> z
+> [[/cell]]
+> [[/row]]
+> [[/table]]
+
+next
+
+> [[table]]
+> [[row]]
+> [[cell]]
+> a
+> 
+> [[=image x.png]]
+> z
+> [[/cell]]
+> [[/row]]
+> [[/table]]
+
+next
+
+> [[table]]
+> [[row]]
+> [[cell]]
+> a
+>
+> [[=image x.png]]
+> z
+> [[/cell]]
+> [[/row]]
+> [[/table]]

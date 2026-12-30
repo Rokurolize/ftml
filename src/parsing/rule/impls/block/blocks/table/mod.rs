@@ -3607,6 +3607,9 @@ fn parse_cell<'r, 't>(
         if !preserve_single_paragraph {
             unwrap_single_cell_paragraph(&mut elements);
             unwrap_cell_paragraph_before_centered(&mut elements);
+            if let Some(body_source) = cell_body_source {
+                unwrap_cell_paragraphs_around_aligned_images(&mut elements, body_source);
+            }
         }
         if legacy {
             unwrap_wikidot_paragraph_after_explicit_list(&mut elements);

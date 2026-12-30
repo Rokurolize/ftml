@@ -165,12 +165,25 @@ pub(super) fn wikidot_remaining_list_closers_ahead<'r, 't>(
 where
     'r: 't,
 {
+    // Memoized with a suffix-fill trace in the shared closer-scan memo
+    // under the (same_kind = false, ordered = false) key, mirroring
+    // `same_kind_closers_ahead`: one completed scan answers every
+    // position on its path, so a run of list heads inside an enclosing
+    // container pays for one tail scan instead of one per head. The
+    // boundary depth is captured before the scan runs, as in the
+    // same-kind scan.
+    let boundary_depth = parser.body_end_boundary_depth();
+    if let Some(closers) = parser.wikidot_list_closer_scan_outcome(false, false) {
+        return closers;
+    }
     let mut scan = parser.clone();
     let mut closers = 0usize;
+    let mut trace: Vec<(usize, usize)> = Vec::new();
     loop {
         if scan.current().token == Token::InputEnd || scan.at_hard_body_end_boundary() {
             break;
         }
+        trace.push((scan.current().span.start, closers));
         let before = scan.current().span.start;
         if scan.current().token == Token::LeftBlockEnd {
             let mut probe = scan.clone();
@@ -191,6 +204,15 @@ where
         if scan.step().is_err() || scan.current().span.start == before {
             unreachable!();
         }
+    }
+    for (position, closers_before) in trace {
+        parser.cache_wikidot_list_closer_scan_at(
+            position,
+            false,
+            false,
+            boundary_depth,
+            closers - closers_before,
+        );
     }
     closers
 }

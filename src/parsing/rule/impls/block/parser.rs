@@ -10464,10 +10464,11 @@ where
                     return None;
                 }
                 return Some((has_text, content.current().span.start));
-            } else if Self::line_contains_li_head(&content)
-                || depth > 0
-                || Self::row_has_block_marker(&content)
-            {
+            } else if depth > 0 || Self::row_has_block_marker(&content) {
+                // No separate `[[li]]` head check: an li head starts with
+                // a LeftBlock token, which `row_has_block_marker` already
+                // matches, and the marker scan stops at the first marker
+                // instead of name-parsing every head on the line.
                 return None;
             } else {
                 has_text = true;

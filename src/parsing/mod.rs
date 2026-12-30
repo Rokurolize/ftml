@@ -3251,6 +3251,7 @@ where
                 wrap_wikidot_center_owned_div_close_trailer(&mut elements);
                 strip_wikidot_centered_list_item_close_breaks(&mut elements);
                 repair_wikidot_crossed_scope_boundaries(&mut elements);
+                inline_scope::split_module_scope_paragraphs(&mut elements);
                 implied_list::settle_wikidot_div_never_close_lists(&mut elements);
                 implied_list::settle_wikidot_implied_lists(&mut elements);
                 block_edges::trim_wikidot_block_edges(&mut elements);

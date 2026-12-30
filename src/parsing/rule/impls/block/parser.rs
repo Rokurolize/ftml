@@ -5047,7 +5047,7 @@ where
                 Token::LeftComment if legacy => {
                     let Some(window) = TokenWindow::from_slice(&remaining[index - 1..])
                     else {
-                        return true;
+                        unreachable!();
                     };
                     match comment_bridge_end(window) {
                         Some(end) => index += end - 1,
@@ -5134,7 +5134,7 @@ where
                 Token::LeftComment if legacy => {
                     let Some(window) = TokenWindow::from_slice(&remaining[index - 1..])
                     else {
-                        return false;
+                        unreachable!();
                     };
                     match comment_bridge_end(window) {
                         Some(end) => index += end - 1,
@@ -9356,9 +9356,7 @@ where
                         })
                     }),
             };
-            if let Some(outcome) = outcome {
-                entries.push((step.start, outcome));
-            }
+            entries.extend(outcome.map(|outcome| (step.start, outcome)));
             if step.kind == IftagsPairingStepKind::End {
                 nearest_end_at_depth
                     .insert(step.depth_before, (step.start, step.heads_before));

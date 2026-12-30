@@ -20,9 +20,10 @@
 
 use super::prelude::*;
 use super::{
-    RULE_BLOCKQUOTE, RULE_CENTER, RULE_CLEAR_FLOAT, RULE_COMMENT, RULE_HEADER,
-    RULE_HORIZONTAL_RULE, RULE_LIST, RULE_SECTION_MARKER, RULE_TABLE,
+    RULE_BLOCKQUOTE, RULE_CENTER, RULE_CLEAR_FLOAT, RULE_COMMENT, RULE_DEFINITION_LIST,
+    RULE_HEADER, RULE_HORIZONTAL_RULE, RULE_LIST, RULE_SECTION_MARKER, RULE_TABLE,
 };
+use crate::tree::AcceptsPartial;
 
 pub const RULE_LINE_BREAK: Rule = Rule {
     name: "line-break",
@@ -301,14 +302,18 @@ where
         {
             return Ok(false);
         }
-        if quote_aware
-            && parser.in_wikidot_div_body()
-            && parser.current().token == Token::LeftBlock
-            && parser
+        if quote_aware && parser.settings().layout.legacy() {
+            let in_list = parser.wikidot_li_inside_item_body()
+                || parser.accepts_partial() == AcceptsPartial::ListItem;
+            if parser
                 .block_head_name_here()
-                .is_some_and(|name| name == "div")
-        {
-            return Ok(true);
+                .is_some_and(|name| name == "div" || in_list && name == "collapsible")
+            {
+                return Ok(true);
+            }
+            if !in_list && parser.current().token == Token::Colon {
+                return Ok(RULE_DEFINITION_LIST.try_consume(parser).is_ok());
+            }
         }
         let rules = own_line_rules(parser.current().token);
         Ok(rules.iter().any(|rule| rule.try_consume(parser).is_ok()))

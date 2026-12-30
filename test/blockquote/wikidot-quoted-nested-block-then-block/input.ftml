@@ -1,0 +1,215 @@
+> [[div]]
+> [[div]]
+> a
+> [[/div]]
+> * b
+> [[/div]]
+
+next
+
+> [[div]]
+> [[div]]
+> a
+> [[/div]]
+> ----
+> [[/div]]
+
+next
+
+> [[div]]
+> [[div]]
+> a
+> [[/div]]
+> || c ||
+> [[/div]]
+
+next
+
+> [[div]]
+> [[div]]
+> a
+> [[/div]]
+> : k : v
+> [[/div]]
+
+next
+
+> [[div]]
+> [[div]]
+> a
+> [[/div]]
+> [[div]]
+> b
+> [[/div]]
+> [[/div]]
+
+next
+
+> [[div]]
+> [[div]]
+> a
+> [[/div]]
+>  
+> * b
+> [[/div]]
+
+next
+
+> [[div]]
+> [[div]]
+> a
+> [[/div]]
+>  
+> ----
+> [[/div]]
+
+next
+
+> [[div]]
+> [[div]]
+> a
+> [[/div]]
+>  
+> || c ||
+> [[/div]]
+
+next
+
+> [[div]]
+> [[div]]
+> a
+> [[/div]]
+>  
+> : k : v
+> [[/div]]
+
+next
+
+> [[div]]
+> [[div]]
+> a
+> [[/div]]
+>  
+> [[div]]
+> b
+> [[/div]]
+> [[/div]]
+
+next
+
+> [[div]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+> * b
+> [[/div]]
+
+next
+
+> [[div]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+> ----
+> [[/div]]
+
+next
+
+> [[div]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+> || c ||
+> [[/div]]
+
+next
+
+> [[div]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+> : k : v
+> [[/div]]
+
+next
+
+> [[div]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+> [[div]]
+> b
+> [[/div]]
+> [[/div]]
+
+next
+
+> [[div]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+>  
+> * b
+> [[/div]]
+
+next
+
+> [[div]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+>  
+> ----
+> [[/div]]
+
+next
+
+> [[div]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+>  
+> || c ||
+> [[/div]]
+
+next
+
+> [[div]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+>  
+> : k : v
+> [[/div]]
+
+next
+
+> [[div]]
+> [[collapsible]]
+> a
+> [[/collapsible]]
+>  
+> [[div]]
+> b
+> [[/div]]
+> [[/div]]
+
+next
+
+> [[note]]
+> [[div]]
+> a
+> [[/div]]
+> [[div]]
+> b
+> [[/div]]
+> [[/note]]
+
+next
+
+> [[note]]
+> [[div]]
+> a
+> [[/div]]
+> : k : v
+> [[/note]]

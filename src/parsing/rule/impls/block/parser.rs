@@ -7644,9 +7644,19 @@ where
 
         match result {
             Ok(success) => {
-                if block_rule.kind == BlockKind::Note
-                    && self.current().token == Token::LineBreak
-                {
+                let parent_owns_break = match block_rule.kind {
+                    BlockKind::Note => true,
+                    BlockKind::Div
+                    | BlockKind::Collapsible
+                    | BlockKind::AlignCenter
+                    | BlockKind::AlignLeft
+                    | BlockKind::AlignRight
+                    | BlockKind::AlignJustify => {
+                        self.settings().layout.legacy() && previous_cursor.is_some()
+                    }
+                    _ => false,
+                };
+                if parent_owns_break && self.current().token == Token::LineBreak {
                     self.hold_quote_body_through_parent_break();
                 } else if self.current().token == Token::LineBreak {
                     self.step()?;

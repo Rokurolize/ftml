@@ -52,7 +52,10 @@ use crate::parsing::consume::consume;
 use crate::parsing::discard_wikidot_controls;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
 use crate::parsing::rule::impls::block::parser::BlockBodyStart;
-use crate::parsing::wikidot_block_shapes::find_ascii_case_insensitive;
+use crate::parsing::wikidot_block_shapes::{
+    contains_ascii_case_insensitive, ends_with_ascii_case_insensitive,
+    find_ascii_case_insensitive, starts_with_ascii_case_insensitive,
+};
 use crate::parsing::wikidot_scan::SourceCursor;
 use crate::parsing::wikidot_scored::ScoredConstruct;
 use crate::parsing::wikidot_visibility::wikidot_element_has_no_visible_output;
@@ -714,18 +717,20 @@ struct DivLiteralRecoveryContext {
 }
 
 fn wikidot_div_body_opens_breached_list(body: &str) -> bool {
-    let lower = body.to_ascii_lowercase();
-    let Some(first) = lower.find("[[") else {
+    let Some(first) = body.find("[[") else {
         return false;
     };
-    let rest = &lower[first..];
-    if !rest.starts_with("[[ul") && !rest.starts_with("[[ol") {
+    let rest = &body[first..];
+    let list_close_tag = if starts_with_ascii_case_insensitive(rest, "[[ul") {
+        "[[/ul]]"
+    } else if starts_with_ascii_case_insensitive(rest, "[[ol") {
+        "[[/ol]]"
+    } else {
         return false;
-    }
-    let name = &rest[2..4];
-    let after_open = &rest[2 + name.len()..];
+    };
+    let after_open = &rest[4..];
     after_open.starts_with([']', ' ', '\t', '_'])
-        && !lower.contains(&format!("[[/{name}]]"))
+        && !contains_ascii_case_insensitive(body, list_close_tag)
 }
 
 fn try_recover_wikidot_div_literal<'r, 't>(
@@ -778,16 +783,11 @@ where
     let source = parser.full_text().inner();
 
     let crossed_enclosing_list_close = parser.wikidot_li_pairing_depth() > 0 && {
-        let rest_of_line = source[owner_start..]
-            .split('\n')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let div_close = rest_of_line.find("[[/div]]");
-        let list_close = rest_of_line
-            .find("[[/ul]]")
+        let rest_of_line = source[owner_start..].split('\n').next().unwrap_or("");
+        let div_close = find_ascii_case_insensitive(rest_of_line, "[[/div]]");
+        let list_close = find_ascii_case_insensitive(rest_of_line, "[[/ul]]")
             .into_iter()
-            .chain(rest_of_line.find("[[/ol]]"))
+            .chain(find_ascii_case_insensitive(rest_of_line, "[[/ol]]"))
             .min();
         matches!((list_close, div_close), (Some(lc), Some(dc)) if lc < dc)
     };
@@ -929,14 +929,10 @@ where
             let previous_start = source[..previous_end]
                 .rfind('\n')
                 .map_or(0, |offset| offset + 1);
-            source[previous_start..previous_end]
-                .trim_end_matches([' ', '\t', '\r'])
-                .to_ascii_lowercase()
-                .ends_with("[[/collapsible]]")
-                || source[previous_start..previous_end]
-                    .trim_end_matches([' ', '\t', '\r'])
-                    .to_ascii_lowercase()
-                    .ends_with("[[/code]]")
+            let previous_line =
+                source[previous_start..previous_end].trim_end_matches([' ', '\t', '\r']);
+            ends_with_ascii_case_insensitive(previous_line, "[[/collapsible]]")
+                || ends_with_ascii_case_insensitive(previous_line, "[[/code]]")
         };
         let bare_after_block = parser.wikidot_line_follows_block()
             && arguments_empty
@@ -1154,7 +1150,7 @@ fn wikidot_concat_text_literals<'t>(elements: &[Element<'t>]) -> Option<String> 
     Some(out)
 }
 
-fn wikidot_literal_list_item_close_name(text: &str) -> Option<String> {
+fn wikidot_literal_list_item_close_name(text: &str) -> Option<&str> {
     let trimmed = text.trim();
     let inner = trimmed.strip_prefix("[[/")?.strip_suffix("]]")?.trim();
     if inner.is_empty() {
@@ -1166,7 +1162,7 @@ fn wikidot_literal_list_item_close_name(text: &str) -> Option<String> {
     {
         return None;
     }
-    Some(inner.to_ascii_lowercase())
+    Some(inner)
 }
 
 fn wikidot_collect_text_for_literal_scan<'t>(elements: &[Element<'t>], out: &mut String) {
@@ -1195,9 +1191,8 @@ fn wikidot_prefix_has_literal_block_opener<'t>(
 ) -> bool {
     let mut hay = String::new();
     wikidot_collect_text_for_literal_scan(prefix, &mut hay);
-    let hay = hay.to_ascii_lowercase();
     let needle = format!("[[{name}]]");
-    hay.contains(&needle)
+    contains_ascii_case_insensitive(&hay, &needle)
 }
 
 fn wikidot_div_has_plain_opener_listed_close(
@@ -1208,6 +1203,20 @@ fn wikidot_div_has_plain_opener_listed_close(
     let body = source.get(body_start..closer).unwrap_or("");
     let mut lines = body.lines().enumerate().collect::<Vec<_>>();
     lines.retain(|(_, line)| !line.trim().is_empty());
+    // One forward pass records the last retained position of each marked
+    // list closer, so the opener scan below never rescans later lines.
+    // Positions are retained-line indices, matching the window the old
+    // per-opener `skip(index + 1)` search used over this same vector.
+    let mut closer_positions: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    for (position, (_, line)) in lines.iter().enumerate() {
+        if let Some(inner) = wikidot_marked_list_close_inner(line) {
+            closer_positions
+                .entry(inner.to_ascii_lowercase())
+                .and_modify(|last| *last = position)
+                .or_insert(position);
+        }
+    }
     for (index, opener_line) in &lines {
         let opener = opener_line.trim();
         let Some(name) = opener
@@ -1224,23 +1233,25 @@ fn wikidot_div_has_plain_opener_listed_close(
         {
             continue;
         }
-        let close = format!("[[/{}]]", name.to_ascii_lowercase());
-        if lines.iter().skip(index + 1).any(|(_, line)| {
-            let trimmed = line.trim_start();
-            let Some(marked) = trimmed
-                .strip_prefix("* ")
-                .or_else(|| trimmed.strip_prefix("# "))
-            else {
-                return false;
-            };
-            !trimmed.starts_with("** ")
-                && !trimmed.starts_with("## ")
-                && marked.trim().eq_ignore_ascii_case(&close)
-        }) {
+        if closer_positions
+            .get(&name.to_ascii_lowercase())
+            .is_some_and(|position| *position >= index + 1)
+        {
             return true;
         }
     }
     false
+}
+
+fn wikidot_marked_list_close_inner(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    let marked = trimmed
+        .strip_prefix("* ")
+        .or_else(|| trimmed.strip_prefix("# "))?;
+    marked
+        .trim()
+        .strip_prefix("[[/")
+        .and_then(|inner| inner.strip_suffix("]]"))
 }
 
 fn wikidot_div_try_hoist_trailing_literal_close_lists<'t>(
@@ -1277,7 +1288,7 @@ fn wikidot_div_try_hoist_trailing_literal_close_lists<'t>(
         let Some((_, prefix)) = elements.split_last() else {
             unreachable!();
         };
-        if !wikidot_prefix_has_literal_block_opener(prefix, &close_name) {
+        if !wikidot_prefix_has_literal_block_opener(prefix, close_name) {
             break;
         }
         let list = elements.pop().expect("last is list");
@@ -1305,11 +1316,11 @@ fn wikidot_div_close_leaves_end_block_link(source: &str, owner_end: usize) -> bo
     if !spaced {
         return name.contains([' ', '\t']);
     }
+    let bare_name = name.trim_end_matches('_');
     bytes.get(head + 2).is_some_and(u8::is_ascii_alphanumeric)
-        && !matches!(
-            name.trim_end_matches('_').to_ascii_lowercase().as_str(),
-            "div" | "span" | "footnote"
-        )
+        && !bare_name.eq_ignore_ascii_case("div")
+        && !bare_name.eq_ignore_ascii_case("span")
+        && !bare_name.eq_ignore_ascii_case("footnote")
 }
 
 fn strip_yielded_div_break(elements: &mut [Element<'_>]) {
@@ -4625,9 +4636,14 @@ mod targeted_div_tests {
     fn div_literal_scan_helpers_cover_lists_and_close_names() {
         assert_eq!(wikidot_literal_list_item_close_name("[[]]"), None);
         assert_eq!(wikidot_literal_list_item_close_name("[[/a b]]"), None);
+        assert_eq!(wikidot_marked_list_close_inner("* [[/DIV]]"), Some("DIV"));
+        assert_eq!(wikidot_marked_list_close_inner("# [[/ol]]"), Some("ol"));
+        assert_eq!(wikidot_marked_list_close_inner("** [[/div]]"), None);
+        assert_eq!(wikidot_marked_list_close_inner("## [[/div]]"), None);
+        assert_eq!(wikidot_marked_list_close_inner("* plain"), None);
         assert_eq!(
             wikidot_literal_list_item_close_name("[[/DIV]]"),
-            Some("div".to_owned())
+            Some("DIV")
         );
         assert!(
             wikidot_concat_text_literals(&[Element::Text(Cow::Borrowed("a"))]).is_some()

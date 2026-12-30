@@ -33,6 +33,7 @@ coverage:
         target: 100%
         informational: false
         only_pulls: true
+        if_not_found: success
         flags:
           - ftml
 

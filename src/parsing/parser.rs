@@ -9106,5 +9106,16 @@ mod targeted_batch3d_tests {
         let tokenization = crate::tokenize(&long_run);
         let parser = simple_parser(&tokenization, &page_info, &settings);
         assert!(parser.wikidot_previous_content_line_is_list(long_run.len() - 1));
+
+        for (input, expected) in [("> * item", Some(0)), (">  * item", Some(1))] {
+            let tokenization = crate::tokenize(input);
+            let parser = simple_parser(&tokenization, &page_info, &settings);
+            let marker_at = input.find('*').expect("marker");
+            assert_eq!(
+                parser.wikidot_quoted_list_line_indent(marker_at),
+                expected,
+                "{input:?}"
+            );
+        }
     }
 }

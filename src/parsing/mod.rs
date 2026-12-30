@@ -4838,8 +4838,11 @@ fn apply_wikidot_cell_indented_closer_breaks<'t>(elements: &mut Vec<Element<'t>>
                     }
                 }
             }
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            Element::Anchor { elements, .. } => {
                 apply_wikidot_cell_indented_closer_breaks(elements);
+            }
+            Element::Color(color) => {
+                apply_wikidot_cell_indented_closer_breaks(&mut color.elements);
             }
             Element::Include(include) => {
                 apply_wikidot_cell_indented_closer_breaks(&mut include.elements);
@@ -4941,8 +4944,11 @@ fn restore_sole_style_break_in<'t>(elements: &mut Vec<Element<'t>>) {
                     }
                 }
             }
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            Element::Anchor { elements, .. } => {
                 restore_sole_style_break_in(elements);
+            }
+            Element::Color(color) => {
+                restore_sole_style_break_in(&mut color.elements);
             }
             Element::Include(include) => {
                 restore_sole_style_break_in(&mut include.elements);

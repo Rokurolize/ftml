@@ -225,6 +225,7 @@ fn is_deep_marker_line(line: &str) -> bool {
     depth >= 2
 }
 
+#[cfg(test)]
 pub(crate) fn body_has_deep_marker(
     source: &str,
     from_byte: usize,
@@ -254,6 +255,7 @@ pub(crate) fn body_has_deep_marker(
 /// to an item-line close, so the lihoist p6 formation-vs-literal gate must
 /// use the same bound. A closer later on a lead line (e.g. `[[/li]] zzzz`)
 /// also does not qualify.
+#[cfg(test)]
 pub(crate) fn own_line_li_close_after(source: &str, from_byte: usize) -> Option<usize> {
     let from_byte = from_byte.min(source.len());
     let mut line_start = source[..from_byte]
@@ -275,6 +277,95 @@ pub(crate) fn own_line_li_close_after(source: &str, from_byte: usize) -> Option<
         line_start = pos;
     }
     None
+}
+
+/// Per-parse table of the lines that consist solely of an `[[/li]]`
+/// closer: `(line_start, closer_byte)` pairs in document order, where
+/// `closer_byte` is the position of the `[` after any leading blanks.
+/// Built once from the full source so that repeated
+/// `own_line_li_close_after` queries (one per list head inside an li
+/// body) stop rescanning the same lines.
+pub(crate) fn own_line_li_close_table(source: &str) -> Vec<(usize, usize)> {
+    let mut table = Vec::new();
+    let mut line_start = 0usize;
+    for chunk in source.split_inclusive('\n') {
+        crate::work::record_work(1);
+        let raw = chunk.strip_suffix('\n').unwrap_or(chunk);
+        let trimmed = raw.trim_matches([' ', '\t']);
+        if trimmed.eq_ignore_ascii_case("[[/li]]") {
+            let lead = raw.len() - raw.trim_start_matches([' ', '\t']).len();
+            table.push((line_start, line_start + lead));
+        }
+        line_start += chunk.len();
+    }
+    table
+}
+
+/// Table-backed equivalent of `own_line_li_close_after`: the first
+/// own-line `[[/li]]` on or after the line containing `from_byte`.
+pub(crate) fn own_line_li_close_after_in_table(
+    table: &[(usize, usize)],
+    source: &str,
+    from_byte: usize,
+) -> Option<usize> {
+    let from_byte = from_byte.min(source.len());
+    if from_byte >= source.len() {
+        // The scan's loop never runs at end of input, not even for a
+        // closer on the final line.
+        return None;
+    }
+    let line_start = source[..from_byte]
+        .rfind('\n')
+        .map_or(0, |offset| offset + 1);
+    let index = table.partition_point(|(start, _)| *start < line_start);
+    table.get(index).map(|(_, closer)| *closer)
+}
+
+/// Per-parse table of the start bytes of every deep-marker line in the
+/// source (see `is_deep_marker_line`), in document order. Built once so
+/// that repeated `body_has_deep_marker` queries (one per list head
+/// inside an li body) stop rescanning the same lines.
+pub(crate) fn deep_marker_line_table(source: &str) -> Vec<usize> {
+    let mut table = Vec::new();
+    let mut line_start = 0usize;
+    for chunk in source.split_inclusive('\n') {
+        crate::work::record_work(1);
+        let raw = chunk.strip_suffix('\n').unwrap_or(chunk);
+        if is_deep_marker_line(raw.trim()) {
+            table.push(line_start);
+        }
+        line_start += chunk.len();
+    }
+    table
+}
+
+/// Table-backed equivalent of `body_has_deep_marker`. Lines that end
+/// before `to_byte` are answered from the table; the one segment the
+/// scan can cut short (the text between the last line start and
+/// `to_byte`) is classified directly, exactly as the scan's final
+/// segment is.
+pub(crate) fn body_has_deep_marker_in_table(
+    table: &[usize],
+    source: &str,
+    from_byte: usize,
+    to_byte: usize,
+) -> bool {
+    let from = from_byte.min(source.len());
+    let to = to_byte.min(source.len());
+    if from >= to {
+        return false;
+    }
+    let first_line = source[..from].rfind('\n').map_or(0, |offset| offset + 1);
+    let final_start = if source.as_bytes()[to - 1] == b'\n' {
+        to
+    } else {
+        source[..to].rfind('\n').map_or(0, |offset| offset + 1)
+    };
+    let index = table.partition_point(|start| *start < first_line);
+    if table.get(index).is_some_and(|start| *start < final_start) {
+        return true;
+    }
+    is_deep_marker_line(source[final_start..to].trim())
 }
 
 /// Classification of the physical line IMMEDIATELY after an enclosing
@@ -781,13 +872,9 @@ where
         && !view.eq_ignore_ascii_case("ol")
     {
         let li_head = entry_parser.wikidot_li_collect_head();
-        let li_end = li_head.and_then(|head| {
-            own_line_li_close_after(entry_parser.full_text().inner(), head)
-                .or_else(|| entry_parser.wikidot_li_body_end_by_head(head))
-        });
-        let has_deep = li_end.is_some_and(|end| {
-            body_has_deep_marker(entry_parser.full_text().inner(), head_byte, end)
-        });
+        let li_end = li_head.and_then(|head| entry_parser.wikidot_li_gate_body_end(head));
+        let has_deep = li_end
+            .is_some_and(|end| entry_parser.wikidot_body_has_deep_marker(head_byte, end));
         let head_in_body = li_head.is_none() || li_end.is_none_or(|end| head_byte < end);
         if !has_deep
             && head_in_body
@@ -1799,10 +1886,9 @@ where
         closer_hash_marker = lowered
             .rfind("[[/")
             .is_some_and(|head| list_item_line_marker(source, head) == Some('#'));
-        let li_bound = entry.wikidot_li_collect_head().and_then(|head| {
-            own_line_li_close_after(source, head)
-                .or_else(|| entry.wikidot_li_body_end_by_head(head))
-        });
+        let li_bound = entry
+            .wikidot_li_collect_head()
+            .and_then(|head| entry.wikidot_li_gate_body_end(head));
         match li_bound {
             Some(bound) => {
                 if end > bound {
@@ -3083,5 +3169,68 @@ mod targeted_line_owner_batch5_tests {
         };
         assert_eq!(dissolve_list_items(Some(non_list_sub), false).len(), 1);
         assert!(hoist_first_split_list(Vec::new(), ListType::Bullet).is_empty());
+    }
+
+    #[test]
+    fn li_gate_line_tables_match_the_reference_scans() {
+        // The per-parse line tables that answer the li gate queries must
+        // agree with the direct scans on every input and position,
+        // including cuts through marker runs and closer lines.
+        let line_kinds = [
+            "",
+            "x",
+            "[[ul]]",
+            "[[li]]",
+            "[[/li]]",
+            "  [[/li]]  ",
+            "\t[[/li]]",
+            "[[/LI]]",
+            "[[/li]] x",
+            "x [[/li]]",
+            "** deep",
+            "* shallow",
+            "**x notdeep",
+            "# # deep",
+            "* * deep",
+            "** [[/li]]",
+            "> ** quoted deep",
+            "𐐀** unicode",
+        ];
+        let mut documents: Vec<String> = Vec::new();
+        for &a in &line_kinds {
+            documents.push(format!("{a}\n"));
+            documents.push(a.to_string());
+            for &b in &line_kinds {
+                documents.push(format!("{a}\n{b}\n"));
+                for &c in &line_kinds {
+                    documents.push(format!("{a}\n{b}\n{c}"));
+                }
+            }
+        }
+        documents.push("[[ul]]\n[[li]]\n** deep\n[[/li]]\n[[/ul]]\n".to_string());
+        documents.push("[[li]]\r\n** deep\r\n[[/li]]\r\n".to_string());
+        documents.push("**\n**[[/li]]\n".to_string());
+        for source in &documents {
+            let closes = own_line_li_close_table(source);
+            let deep = deep_marker_line_table(source);
+            let mut positions: Vec<usize> = (0..=source.len())
+                .filter(|pos| source.is_char_boundary(*pos))
+                .collect();
+            positions.push(source.len());
+            for &from in &positions {
+                assert_eq!(
+                    own_line_li_close_after(source, from),
+                    own_line_li_close_after_in_table(&closes, source, from),
+                    "own-line close mismatch in {source:?} from {from}",
+                );
+                for &to in &positions {
+                    assert_eq!(
+                        body_has_deep_marker(source, from, to),
+                        body_has_deep_marker_in_table(&deep, source, from, to),
+                        "deep marker mismatch in {source:?} from {from} to {to}",
+                    );
+                }
+            }
+        }
     }
 }

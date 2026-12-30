@@ -218,20 +218,10 @@ fn check_list_block_head_gates<'r, 't>(
     // marker line; otherwise the head opens a lost-owner formation.
     let head_name = block_rule.accepts_names[0];
     let li_head_for_gate = parser.wikidot_li_collect_head();
-    let gate_body_end = li_head_for_gate.and_then(|head| {
-        crate::parsing::rule::impls::line_owner::own_line_li_close_after(
-            parser.full_text().inner(),
-            head,
-        )
-        .or_else(|| parser.wikidot_li_body_end_by_head(head))
-    });
-    let gate_has_deep = gate_body_end.is_some_and(|end| {
-        crate::parsing::rule::impls::line_owner::body_has_deep_marker(
-            parser.full_text().inner(),
-            opener_start,
-            end,
-        )
-    });
+    let gate_body_end =
+        li_head_for_gate.and_then(|head| parser.wikidot_li_gate_body_end(head));
+    let gate_has_deep = gate_body_end
+        .is_some_and(|end| parser.wikidot_body_has_deep_marker(opener_start, end));
     if wikidot
         && !parser.wikidot_enclosing_list_numbered()
         && !head_name.eq_ignore_ascii_case("ol")

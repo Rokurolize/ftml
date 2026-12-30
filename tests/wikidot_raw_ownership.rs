@@ -381,3 +381,52 @@ fn assert_slots_survive(source: &str, slots: &[usize], page_info: &PageInfo<'_>)
         );
     }
 }
+
+#[test]
+fn generated_slot_over_second_raw_span_closer_stops_the_raw_run() {
+    // An angle raw immediately followed by a `@@...@@` raw. A generated
+    // slot over the second span's closing delimiter means those bytes
+    // cannot delimit a raw span: the raw run stops after the angle raw,
+    // the `@@b` tail is ordinary text, and the slot renders in place.
+    let page_info = page_info();
+    let source = "@<a>@\u{40}@b@@";
+    let input = DelayedInput::new(
+        source,
+        vec![
+            InputSegment::text(0..8, TextOrigin::Authored),
+            InputSegment::generated(GeneratedInput {
+                source_range: 8..9,
+                id: SlotId::new(1),
+                kind: GeneratedKind::PageLink,
+                occurrence: 0,
+            }),
+            InputSegment::text(9..10, TextOrigin::Authored),
+        ],
+    )
+    .expect("ordered segments");
+    let bindings = SlotBindings::new(vec![(
+        SlotId::new(1),
+        GeneratedValue::PageLink {
+            page: PageRef::page_only("slot-target"),
+            label: Cow::Borrowed("Slot"),
+        },
+    )])
+    .expect("one binding");
+    for (layout, expected) in [
+        (
+            Layout::Wikidot,
+            "<p><span style=\"white-space: pre-wrap;\">a</span>@@b<a href=\"/slot-target\">Slot</a>@</p>",
+        ),
+        (
+            Layout::Wikijump,
+            "<p><span class=\"wj-raw\">a</span>@@b<a class=\"wj-link wj-link-internal\" data-link-type=\"page\" href=\"/slot-target\">Slot</a>@</p>",
+        ),
+    ] {
+        let settings = WikitextSettings::from_mode(WikitextMode::List, layout);
+        let delayed = parse_delayed_list(&input, &page_info, &settings)
+            .unwrap_or_else(|error| panic!("{layout:?}: {error:?}"));
+        let bound = delayed.bind(&bindings).expect("matching binding");
+        let html = bound.render_html(&page_info, &settings);
+        assert_eq!(html.body(), expected, "{layout:?}");
+    }
+}

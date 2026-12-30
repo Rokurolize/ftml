@@ -249,6 +249,124 @@ class MergeLcovTest(unittest.TestCase):
                 self.assertEqual(result.returncode, expected_rc, f"{label}: stdout={result.stdout} stderr={result.stderr}")
                 self.assertIn(expected_text, result.stdout + result.stderr)
 
+    def test_parse_codecov_ignore_extracts_top_level_entries(self):
+        cfg = self.write(
+            "codecov.yml",
+            "ignore:\n"
+            "  - examples/perf_scale.rs # comment\n"
+            "  - 'src/test/large.rs'\n"
+            '  - "crates/ftml-includes/src/test.rs"\n'
+            "coverage:\n"
+            "  status:\n"
+            "    - not-ignored.rs\n",
+        )
+        self.assertEqual(
+            coverage_receipt.parse_codecov_ignore(cfg),
+            ["examples/perf_scale.rs", "src/test/large.rs", "crates/ftml-includes/src/test.rs"],
+        )
+        self.assertEqual(coverage_receipt.parse_codecov_ignore(""), [])
+        self.assertEqual(len(coverage_receipt.parse_codecov_ignore(ROOT / "codecov.yml")), 13)
+
+    def _run_review_case(self, *, staged_files, upload_results_seq, totals_seq, codecov_config="", wait_seconds=10):
+        import argparse
+        from unittest import mock
+
+        lane_dir = self.dir / "ftml-workspace"
+        lane_dir.mkdir(exist_ok=True)
+        run_url = "https://github.com/Rokurolize/ftml/actions/runs/999"
+        sha = "a" * 40
+        receipt = {
+            "lane": "ftml-workspace",
+            "run_url": run_url,
+            "reports": [
+                {
+                    "path": "lcov.info",
+                    "format": "lcov",
+                    "present": True,
+                    "parse_ok": True,
+                    "empty": False,
+                    "counts": {"files": staged_files, "lines_found": 271216, "lines_hit": 269615, "branches_found": 0, "branches_hit": 0},
+                }
+            ],
+            "uploader": {"outcome": "success", "conclusion": "success"},
+        }
+        (lane_dir / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+        out_md = self.dir / "review.md"
+        args = argparse.Namespace(
+            receipts_root=str(self.dir),
+            expected="ftml-workspace",
+            flags="ftml-workspace=ftml",
+            job_results="ftml-workspace=success",
+            repo="Rokurolize/ftml",
+            checkout_sha=sha,
+            event_sha=sha,
+            pr_head_sha=sha,
+            run_url=run_url,
+            out=str(out_md),
+            wait_seconds=wait_seconds,
+            poll_seconds=5,
+            codecov_config=str(codecov_config) if codecov_config else "",
+        )
+        uploads_iter = iter(upload_results_seq)
+        last_uploads = upload_results_seq[-1]
+        totals_iter = iter(totals_seq)
+        last_totals = totals_seq[-1]
+
+        def fake_uploads(_owner, _repo, _sha):
+            try:
+                return next(uploads_iter)
+            except StopIteration:
+                return last_uploads
+
+        def fake_totals(_owner, _repo, _sha, _flag):
+            try:
+                return next(totals_iter)
+            except StopIteration:
+                return last_totals
+
+        with (
+            mock.patch.object(coverage_receipt, "query_codecov_uploads", side_effect=fake_uploads) as uploads_mock,
+            mock.patch.object(coverage_receipt, "query_codecov_totals", side_effect=fake_totals),
+            mock.patch.object(coverage_receipt, "query_github_status", return_value=(200, [])),
+            mock.patch.object(coverage_receipt.time, "sleep", return_value=None),
+        ):
+            rc = coverage_receipt.review(args)
+        return rc, out_md.read_text(encoding="utf-8"), uploads_mock.call_count
+
+    def test_review_accepts_ignored_file_delta_and_repolls_empty_uploads(self):
+        run_url = "https://github.com/Rokurolize/ftml/actions/runs/999"
+        matched_upload = {"build_url": run_url, "flags": ["ftml"], "totals": {"files": 339, "lines": 268233}}
+        rc, summary, calls = self._run_review_case(
+            staged_files=351,
+            upload_results_seq=[(200, {"results": []}), (200, {"results": [matched_upload]})],
+            totals_seq=[(200, {"totals": {"files": 339, "sessions": 1, "lines": 268233, "hits": 266000, "misses": 2233}})],
+            codecov_config=ROOT / "codecov.yml",
+        )
+        self.assertEqual(rc, 0)
+        self.assertGreaterEqual(calls, 2)
+        self.assertIn("339 of 351 staged files; Codecov processed 268233 of 271216 staged lines", summary)
+
+    def test_review_rejects_upload_below_ignore_adjusted_floor(self):
+        run_url = "https://github.com/Rokurolize/ftml/actions/runs/999"
+        too_few = {"build_url": run_url, "flags": ["ftml"], "totals": {"files": 337, "lines": 260000}}
+        rc, summary, _calls = self._run_review_case(
+            staged_files=351,
+            upload_results_seq=[(200, {"results": [too_few]})],
+            totals_seq=[(200, {"totals": {"files": 337, "sessions": 1, "lines": 260000, "hits": 258000, "misses": 2000}})],
+            codecov_config=ROOT / "codecov.yml",
+            wait_seconds=0,
+        )
+        self.assertEqual(rc, 0)
+        self.assertIn("not observed (no upload from this run matched the staged report within the polling window)", summary)
+
+    def test_codecov_review_job_skips_when_cancelled(self):
+        text = (ROOT / ".github" / "workflows" / "codecov.yml").read_text(encoding="utf-8")
+        _, _, block = text.partition("  coverage-review:\n")
+        self.assertIn("    if: ${{ !cancelled() }}\n", block)
+        self.assertNotIn("    if: ${{ always() }}\n", block)
+        self.assertIn("--codecov-config codecov.yml", block)
+        self.assertIn("--poll-seconds 10", block)
+
 
 if __name__ == "__main__":
     unittest.main()

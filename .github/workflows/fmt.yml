@@ -78,6 +78,10 @@ jobs:
         if: github.event_name == 'merge_group' || github.event.action != 'edited'
         run: python3 -m unittest scripts/codecov_ingest_check_test.py
 
+      - name: Run LCOV merge tests
+        if: github.event_name == 'merge_group' || github.event.action != 'edited'
+        run: python3 -m unittest scripts.merge_lcov_test
+
       - name: Run gh api retry helper tests
         if: github.event_name == 'merge_group' || github.event.action != 'edited'
         run: python3 -m unittest scripts/gh_api_retry_test.py

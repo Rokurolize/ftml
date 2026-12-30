@@ -71,6 +71,25 @@ def parse_cobertura(path):
 PARSERS = {"lcov": parse_lcov, "cobertura": parse_cobertura}
 
 
+def parse_codecov_ignore(path):
+    entries = []
+    if not path:
+        return entries
+    in_ignore = False
+    for raw in Path(path).read_text(encoding="utf-8").splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if not raw[0].isspace():
+            in_ignore = stripped == "ignore:"
+            continue
+        if in_ignore and stripped.startswith("- "):
+            value = stripped[2:].split("#", 1)[0].strip().strip("'\"")
+            if value:
+                entries.append(value)
+    return entries
+
+
 def canonical_counts(data):
     usable = [entry for entry in data.get("reports", []) if entry.get("present") and entry.get("parse_ok") and entry.get("counts")]
     for fmt in ("lcov", "cobertura"):
@@ -300,6 +319,8 @@ def review(args):
         if sha and sha not in candidates:
             candidates.append(sha)
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    ignored_entries = parse_codecov_ignore(getattr(args, "codecov_config", ""))
+    codecov_config_given = bool(getattr(args, "codecov_config", ""))
     deadline = time.time() + max(0, args.wait_seconds)
     codecov_observed = {}
     github_observed = {}
@@ -316,10 +337,9 @@ def review(args):
                 status, contexts = query_github_status(owner, repo, sha, token)
                 if contexts:
                     github_observed[sha] = {"http": status, "contexts": contexts}
-            if sha not in uploads_observed:
-                status, payload = query_codecov_uploads(owner, repo, sha)
-                if status == 200 and payload and payload.get("results") is not None:
-                    uploads_observed[sha] = payload["results"]
+            status, payload = query_codecov_uploads(owner, repo, sha)
+            if status == 200 and payload and payload.get("results"):
+                uploads_observed[sha] = payload["results"]
         for lane in expected:
             if lane_accepted[lane] is not None or lane in missing:
                 continue
@@ -344,17 +364,26 @@ def review(args):
                 if totals_key not in flag_totals_observed:
                     status, payload = query_codecov_totals(owner, repo, sha, flag)
                     if status == 200 and payload and payload.get("totals"):
-                        flag_totals_observed[totals_key] = payload["totals"]
+                        candidate_totals = payload["totals"]
+                        if (candidate_totals.get("files") or 0) > 0 and (candidate_totals.get("sessions") or 0) > 0:
+                            flag_totals_observed[totals_key] = candidate_totals
                 totals = flag_totals_observed.get(totals_key)
                 if not totals:
                     continue
                 upload_totals = upload.get("totals") or {}
+                staged_files = counts.get("files") or 0
+                upload_files = upload_totals.get("files") or 0
+                upload_lines = upload_totals.get("lines") or 0
+                min_files = max(1, staged_files - len(ignored_entries)) if codecov_config_given else staged_files
                 if (
-                    upload_totals.get("files") == counts.get("files")
+                    upload_files > 0
+                    and upload_files <= staged_files
+                    and upload_files >= min_files
+                    and upload_lines > 0
                     and (totals.get("files") or 0) > 0
                     and (totals.get("sessions") or 0) > 0
                 ):
-                    lane_accepted[lane] = f"ingested for `{sha}` (this run's upload matches the staged report: {counts.get('files')} files; Codecov processed {upload_totals.get('lines')} of {counts.get('lines_found')} staged lines)"
+                    lane_accepted[lane] = f"ingested for `{sha}` (this run's upload matches the staged report: {upload_files} of {staged_files} staged files; Codecov processed {upload_lines} of {counts.get('lines_found')} staged lines)"
                     break
         pending = [lane for lane in expected if lane not in missing and lane_accepted[lane] is None]
         if not pending or time.time() >= deadline:
@@ -458,7 +487,8 @@ def main():
     review_parser.add_argument("--run-url", default="")
     review_parser.add_argument("--out", required=True)
     review_parser.add_argument("--wait-seconds", type=int, default=240)
-    review_parser.add_argument("--poll-seconds", type=int, default=30)
+    review_parser.add_argument("--poll-seconds", type=int, default=10)
+    review_parser.add_argument("--codecov-config", default="")
     review_parser.set_defaults(func=review)
     args = parser.parse_args()
     return args.func(args)

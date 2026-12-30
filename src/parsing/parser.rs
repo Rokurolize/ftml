@@ -2800,6 +2800,20 @@ impl<'r, 't> Parser<'r, 't> {
             .is_some_and(|scan| byte > scan.region_start && byte < scan.region_end)
     }
 
+    fn wikidot_li_cross_scan_owns_heading_pair(
+        &self,
+        pair: &block_pairs::WikidotBlockPair,
+    ) -> bool {
+        let memos = self.shared.store.memos.borrow();
+        memos
+            .wikidot_block_pairs
+            .is_flat_for_heading_body(pair.head_byte)
+            && memos.wikidot_li_cross_scan.as_ref().is_some_and(|scan| {
+                pair.head_byte > scan.region_start
+                    && scan.divcoll_pairs.contains_key(&pair.closer_byte)
+            })
+    }
+
     pub(crate) fn wikidot_li_cross_pair_crossed(&self, closer_byte: usize) -> bool {
         self.shared
             .store
@@ -2825,7 +2839,7 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         pair: &block_pairs::WikidotBlockPair,
     ) -> bool {
-        if !pair.kind.emits_flat() {
+        if !pair.kind.emits_flat() || self.wikidot_li_cross_scan_owns_heading_pair(pair) {
             return false;
         }
         // L85: pairs crossed through explicit-list structure nest under the

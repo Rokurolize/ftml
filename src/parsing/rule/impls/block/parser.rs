@@ -3412,10 +3412,10 @@ where
                 let flat_closer = parser
                     .wikidot_block_pair_at_closer_byte(end_start)
                     .is_some_and(|pair| {
-                        (pair.flat && pair.kind.emits_flat())
-                            || (pair.kind == crate::parsing::parser::block_pairs::WikidotBlockKind::Div
-                                && parser.wikidot_byte_on_list_item_line(pair.head_byte)
-                                && parser.wikidot_pair_goes_flat(&pair))
+                        parser.wikidot_pair_goes_flat(&pair)
+                            && (pair.flat
+                                || (pair.kind == crate::parsing::parser::block_pairs::WikidotBlockKind::Div
+                                    && parser.wikidot_byte_on_list_item_line(pair.head_byte)))
                     });
                 if flat_closer {
                     return Ok(false);

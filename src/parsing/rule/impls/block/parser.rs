@@ -9714,6 +9714,13 @@ where
                 }
             }
 
+            if matches!(scan.current().token, Token::LeftBlock | Token::LeftBlockEnd)
+                && scan.module_body_literal_region_contains(scan.current().span.start)
+            {
+                scan.step().expect("missing input end");
+                continue;
+            }
+
             if scan.current().token == Token::LeftBlockEnd {
                 let close_start = scan.current().span.start;
                 let mut close = scan.clone();

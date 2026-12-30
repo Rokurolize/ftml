@@ -1401,9 +1401,9 @@
       "activated guarantees an unpaired orphan div closer after insert_at that is neither in outer_closers nor inner_div_closers, so find_exhibited_div_terminator returns Some."
     ],
     [
-      4039,
+      4244,
       "walk_range",
-      "6b35afe6aa4369ab",
+      "5ce612518ce2a0f4",
       "skip_comment only returns None when self.tokens.get(i) is None."
     ],
     [

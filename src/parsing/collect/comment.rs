@@ -443,6 +443,9 @@ where
     'r: 't,
 {
     let start = parser.current().span.start;
+    if parser.comment_literal_region_contains(start) {
+        return Err(parser.make_err(ParseErrorKind::RuleFailed));
+    }
     parser.step()?;
 
     loop {

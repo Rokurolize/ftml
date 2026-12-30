@@ -371,3 +371,48 @@ fn flat_div_rejected_speculative_parse_collects_footnotes_once() {
         assert!(!html.contains("footnote-3"), "{id}: {html}");
     }
 }
+
+#[test]
+fn module_body_is_opaque_to_div_pairing() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let cases = [
+        (
+            "comment-inside-module-body-does-not-eat-div-closes",
+            "[[div]]\n[[div_]]\n[[module ListPages]]\n[[div]]\n[!-- y --]\n[[/div]]\n[[/module]]\n[[/div]]\n\n[!-- x --]\n\n[[/div]]",
+            "<div><div><p>TODO: module ListPages</p></div></div>",
+        ),
+        (
+            "scored-div-around-module-with-unclosed-div",
+            "[[div]]\n[[div_]]\n[[module ListPages]]\n[[div]]\n[[/module]]\n[[/div]]\n[[/div]]",
+            "<div><div><p>TODO: module ListPages</p></div></div>",
+        ),
+        (
+            "scored-div-without-close-scans-past-module-body",
+            "[[div_]]\n[[module ListPages]]\n[[div]]\n[[/module]]\n",
+            "<p>[[div_]]</p><p>TODO: module ListPages</p>",
+        ),
+        (
+            "unclosed-div-inside-module-body-does-not-steal-closer",
+            "[[module ListPages]]\n[[div]]\n[[/module]]\n[[div]]\n[[div]]\n[[div style=\"font-size: 90%;\"]]\n[[/div]]\n[[/div]]\n[[/div]]\n",
+            "<p>TODO: module ListPages</p><div><div><div style=\"font-size: 90%;\"></div></div></div>",
+        ),
+    ];
+    for (id, raw_source, expected) in cases {
+        let mut source = raw_source.to_owned();
+        crate::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = crate::tokenize(&source);
+        let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert_eq!(html, expected, "{id}");
+    }
+
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    let mut source =
+        "[[div]]\n[[module ListPages]]\n[[div]]\n[[/module]]\n[[/div]]".to_owned();
+    crate::preprocess_for_layout(&mut source, settings.layout);
+    let tokenization = crate::tokenize(&source);
+    let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+    let html = HtmlRender.render(&tree, &page_info, &settings).body;
+    assert!(html.contains("module ListPages"), "{html}");
+}

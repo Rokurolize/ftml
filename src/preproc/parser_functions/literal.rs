@@ -24,6 +24,7 @@ use std::ops::Range;
 #[derive(Debug, Default, Clone)]
 pub(crate) struct LiteralRegionIndex {
     ranges: Vec<Range<usize>>,
+    module_body_ranges: Vec<Range<usize>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -196,6 +197,7 @@ impl LiteralRegionIndex {
         }
         Self {
             ranges: crate::preproc::merge_sorted_ranges(ranges),
+            module_body_ranges: Vec::new(),
         }
     }
 
@@ -212,10 +214,13 @@ impl LiteralRegionIndex {
                 .into_iter()
                 .map(|escape| escape.start..escape.end),
         );
-        collect_module_comment_literal_ranges(source, base, &mut ranges);
+        let mut module_body_ranges = Vec::new();
+        collect_module_comment_literal_ranges(source, base, &mut module_body_ranges);
         collect_form_body_ranges(source, base, &mut ranges);
+        ranges.extend(module_body_ranges.iter().cloned());
         Self {
             ranges: crate::preproc::merge_sorted_ranges(ranges),
+            module_body_ranges: crate::preproc::merge_sorted_ranges(module_body_ranges),
         }
     }
 
@@ -233,6 +238,7 @@ impl LiteralRegionIndex {
             collect_rawold_ranges(source, &mut ranges);
             Self {
                 ranges: crate::preproc::merge_sorted_ranges(ranges),
+                module_body_ranges: Vec::new(),
             }
         })
     }
@@ -245,6 +251,7 @@ impl LiteralRegionIndex {
             collect_rawold_ranges(source, &mut ranges);
             Self {
                 ranges: crate::preproc::merge_sorted_ranges(ranges),
+                module_body_ranges: Vec::new(),
             }
         })
     }
@@ -268,11 +275,17 @@ impl LiteralRegionIndex {
             }
             let base = LiteralRegionIndex {
                 ranges: crate::preproc::merge_sorted_ranges(ranges.clone()),
+                module_body_ranges: Vec::new(),
             };
-            collect_module_comment_literal_ranges(source, &base, &mut ranges);
+            let mut module_body_ranges = Vec::new();
+            collect_module_comment_literal_ranges(source, &base, &mut module_body_ranges);
             collect_form_body_ranges(source, &base, &mut ranges);
+            ranges.extend(module_body_ranges.iter().cloned());
             Self {
                 ranges: crate::preproc::merge_sorted_ranges(ranges),
+                module_body_ranges: crate::preproc::merge_sorted_ranges(
+                    module_body_ranges,
+                ),
             }
         })
     }
@@ -305,6 +318,7 @@ impl LiteralRegionIndex {
         }
         Self {
             ranges: crate::preproc::merge_sorted_ranges(ranges),
+            module_body_ranges: base.module_body_ranges.clone(),
         }
     }
 
@@ -328,6 +342,13 @@ impl LiteralRegionIndex {
 
     pub(crate) fn ranges(&self) -> &[Range<usize>] {
         &self.ranges
+    }
+
+    pub(crate) fn module_body_contains(&self, offset: usize) -> bool {
+        let insertion = self
+            .module_body_ranges
+            .partition_point(|range| range.start <= offset);
+        insertion > 0 && offset < self.module_body_ranges[insertion - 1].end
     }
 }
 

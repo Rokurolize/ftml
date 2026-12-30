@@ -1496,6 +1496,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
     tokens: &[ExtractedToken<'_>],
     source: &str,
     literal: &LiteralRegionIndex,
+    comment_literal: &LiteralRegionIndex,
 ) -> BTreeMap<usize, WikidotDivStreamMark> {
     fn block_name<'a>(tokens: &[ExtractedToken<'a>], index: usize) -> Option<&'a str> {
         tokens
@@ -1538,7 +1539,9 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
     while index < tokens.len() {
         crate::work::record_work(1);
         let token = &tokens[index];
-        if literal.contains(token.span.start) {
+        if literal.contains(token.span.start)
+            || comment_literal.module_body_contains(token.span.start)
+        {
             index += 1;
             continue;
         }

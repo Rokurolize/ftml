@@ -843,6 +843,12 @@ where
                 continue;
             }
         }
+        if matches!(scan.current().token, Token::LeftBlock | Token::LeftBlockEnd)
+            && scan.module_body_literal_region_contains(scan.current().span.start)
+        {
+            scan.step().expect("missing input end");
+            continue;
+        }
         match scan.current().token {
             Token::InputEnd => {
                 parser.cache_block_end_scan_outcomes(CACHE_NAME, &seen_openers, false);

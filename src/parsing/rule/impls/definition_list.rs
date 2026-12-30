@@ -132,13 +132,19 @@ fn parse_definition_list<'r, 't>(
         || parser
             .wikidot_scored_div_trailing_trims_marker_space(parser.current().span.end)
         || (parser.settings().layout.legacy()
-            && (wikidot_heading_scored_anchor_close_suppresses_at(
-                parser.full_text().inner(),
-                parser.current().span.start,
-            ) || wikidot_deflist_scored_anchor_hr_eof_suppresses_at(
-                parser.full_text().inner(),
-                parser.current().span.start,
-            )))
+            && (((parser.quote_body_cursor().is_some()
+                || parser.native_blockquote_depth().is_some())
+                && !in_wikidot_bibliography_body(parser)
+                && parser
+                    .wikidot_line_follows_explicit_list(parser.current().span.start))
+                || wikidot_heading_scored_anchor_close_suppresses_at(
+                    parser.full_text().inner(),
+                    parser.current().span.start,
+                )
+                || wikidot_deflist_scored_anchor_hr_eof_suppresses_at(
+                    parser.full_text().inner(),
+                    parser.current().span.start,
+                )))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

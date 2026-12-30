@@ -1,0 +1,47 @@
+[
+    {
+        "token": "line-break",
+        "rule": "block-code",
+        "span": [
+            653,
+            654
+        ],
+        "kind": "rule-failed"
+    },
+    {
+        "token": "left-block",
+        "rule": "fallback",
+        "span": [
+            645,
+            647
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "right-block",
+        "rule": "fallback",
+        "span": [
+            651,
+            653
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "left-block-end",
+        "rule": "fallback",
+        "span": [
+            660,
+            663
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "right-block",
+        "rule": "fallback",
+        "span": [
+            667,
+            669
+        ],
+        "kind": "no-rules-match"
+    }
+]

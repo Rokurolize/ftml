@@ -249,3 +249,25 @@ fn long_block_bodies_without_closers_stay_linear() {
     );
     assert_eq!(html.matches("plain words on a line").count(), LINE_COUNT);
 }
+
+#[test]
+fn unmatched_inline_opaque_openers_stay_bounded() {
+    for unit in ["((bibcite x ", "[x "] {
+        let mut input = format!("{}\n\nend", unit.repeat(4096));
+        let page_info = page_info();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        ftml::reset_work();
+        ftml::preprocess_for_layout(&mut input, settings.layout);
+        let tokenization = ftml::tokenize(&input);
+        let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(
+            ftml::work_within_linear_bound(256, 4096),
+            "unit {unit:?}: work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
+        );
+        assert!(errors.is_empty(), "{unit:?}: {errors:#?}");
+        assert!(html.contains("end"), "{unit:?}: {html}");
+    }
+}

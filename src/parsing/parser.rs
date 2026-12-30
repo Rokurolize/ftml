@@ -669,6 +669,7 @@ pub(super) struct ScanMemoCache<'t> {
         BTreeMap<(usize, bool, bool, BlockEndScanContext, usize), usize>,
     wikidot_head_dead_tail: Vec<(WikidotHeadDeadKey, usize)>,
     wikidot_iftags_pairing_ends: FastMemoMap<usize, (Option<usize>, bool)>,
+    wikidot_greedy_closer_positions: FastMemoMap<String, Rc<Vec<usize>>>,
     wikidot_list_closer_presence: Option<(bool, bool)>,
     pub(super) wikidot_line_break_scan: Option<(usize, Option<usize>)>,
     pub(super) wikidot_lf_line_bounds: Option<(usize, usize)>,
@@ -1539,31 +1540,54 @@ impl<'r, 't> Parser<'r, 't> {
 
     /// Whether every legacy closer marker of one of the given names after the
     /// opener lies inside a greedy iframe URL tail, so no pair can survive.
+    fn wikidot_greedy_closer_positions(&self, name: &str) -> Rc<Vec<usize>> {
+        if let Some(positions) = self
+            .shared
+            .store
+            .memos
+            .borrow()
+            .wikidot_greedy_closer_positions
+            .get(name)
+        {
+            return Rc::clone(positions);
+        }
+        let source = self.full_text().inner();
+        let lower = self.full_text_lowered();
+        let needle = format!("[[/{}", name);
+        let mut positions = Vec::new();
+        let mut search_from = 0;
+        while let Some(rel) = lower[search_from..].find(&needle) {
+            let byte = search_from + rel;
+            let after = source.get(byte + needle.len()..);
+            let closes = after.is_some_and(|rest| {
+                rest.starts_with("]]") || rest.starts_with(' ') || rest.starts_with('\t')
+            });
+            if closes {
+                positions.push(byte);
+            }
+            search_from = byte + needle.len();
+        }
+        let positions = Rc::new(positions);
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .wikidot_greedy_closer_positions
+            .insert(name.to_owned(), Rc::clone(&positions));
+        positions
+    }
+
     pub(crate) fn wikidot_greedy_tail_eats_closers(
         &self,
         opener_start: usize,
         names: &[&str],
     ) -> bool {
-        let source = self.full_text().inner();
-        let lower = self.full_text_lowered();
         for name in names {
-            let needle = format!("[[/{}", name);
-            let mut search_from = opener_start;
-            while let Some(rel) = lower[search_from..].find(&needle) {
-                let byte = search_from + rel;
-                let after = source.get(byte + needle.len()..);
-                let closes = after.is_some_and(|rest| {
-                    rest.starts_with("]]")
-                        || rest.starts_with(' ')
-                        || rest.starts_with('\t')
-                });
-                if closes {
-                    if !self.wikidot_greedy_tail_covers(byte) {
-                        return false;
-                    }
-                    search_from = byte + needle.len();
-                } else {
-                    search_from = byte + needle.len();
+            let positions = self.wikidot_greedy_closer_positions(name);
+            let first = positions.partition_point(|&byte| byte < opener_start);
+            for &byte in &positions[first..] {
+                if !self.wikidot_greedy_tail_covers(byte) {
+                    return false;
                 }
             }
         }

@@ -1,0 +1,62 @@
+> [[div]]
+> a
+> 
+>  
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> a
+>  
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> a
+>   
+>  
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+>  
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> a
+>  
+> [[/div]]
+
+next
+
+> [[div]]
+> a
+>  
+> 
+> b
+> [[/div]]
+
+next
+
+> [[div]]
+> * a
+>  
+> * b
+> [[/div]]
+
+next
+
+> [[div]]
+> * a
+> 
+> * b
+> [[/div]]

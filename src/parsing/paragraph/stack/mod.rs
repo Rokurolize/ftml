@@ -383,6 +383,7 @@ pub struct ParagraphStack<'t> {
     explicit_pre: ExplicitPreState,
     wikidot_run_started_at_line_start: bool,
     wikidot_post_empty_list_break: bool,
+    wikidot_leading_empty_line_at: Option<usize>,
     /// fr73: a stamped crossed-pair tail is pending at the next explicit
     /// list: keep the lone gap break instead of the L85 pop. Set from the
     /// paragraph driver (which reads the parser signal); consumed by the
@@ -1867,6 +1868,20 @@ impl<'t> ParagraphStack<'t> {
         }
         self.current_run.unwrapped = true;
         self.current_run.unwrapped_after_block_line = true;
+    }
+
+    pub(crate) fn clear_wikidot_empty_line(&mut self) {
+        self.wikidot_leading_empty_line_at = None;
+    }
+
+    pub(crate) fn push_wikidot_empty_line(&mut self) {
+        let first_line = Some(self.finished.len());
+        if self.current_run.unwrapped || self.wikidot_leading_empty_line_at == first_line
+        {
+            self.current.push(Element::LineBreak);
+        } else {
+            self.wikidot_leading_empty_line_at = first_line;
+        }
     }
 
     #[inline]
@@ -3767,6 +3782,15 @@ impl<'t> ParagraphStack<'t> {
         if self.wikidot
             && self.next_paragraph_leading_br.take_any()
             && !matches!(self.current.first(), Some(Element::LineBreak))
+        {
+            self.current.insert(0, Element::LineBreak);
+        }
+
+        if self.wikidot_leading_empty_line_at.take() == Some(self.finished.len())
+            && self
+                .current
+                .iter()
+                .any(|element| *element != Element::LineBreak)
         {
             self.current.insert(0, Element::LineBreak);
         }

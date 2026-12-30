@@ -370,6 +370,15 @@ fn try_consume_fn<'r, 't>(
             ended = true;
             continue;
         }
+        if !depths.is_empty()
+            && parser.settings().layout.legacy()
+            && parser
+                .quote_body_empty_line_spaces()
+                .is_some_and(|spaces| spaces > 1)
+        {
+            parser.step()?;
+            continue;
+        }
         if !depths.is_empty() && !parser.in_note() && quoted_item_closes_body(parser) {
             ended = true;
             continue;

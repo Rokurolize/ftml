@@ -2742,10 +2742,7 @@ fn wikidot_definition_list_follower_behind_glued_comment() {
     );
     // At the very start of the input no preceding break is deleted with
     // the comment, so the follower stays literal.
-    assert_eq!(
-        render("[!-- c --]: term : def"),
-        "<p>: term : def</p>",
-    );
+    assert_eq!(render("[!-- c --]: term : def"), "<p>: term : def</p>",);
 }
 
 #[cfg(test)]

@@ -102,7 +102,7 @@ fn wikidot_control_only_marker_line(source: &str, marker_start: usize) -> bool {
         })
 }
 
-fn trim_leading_inline_spaces(run: &mut Vec<Element<'_>>) {
+pub(super) fn trim_leading_inline_spaces(run: &mut Vec<Element<'_>>) {
     while let Some(Element::Text(text)) = run.first_mut() {
         let trimmed = text.trim_start_matches([' ', '\t']);
         if trimmed.is_empty() {
@@ -116,7 +116,7 @@ fn trim_leading_inline_spaces(run: &mut Vec<Element<'_>>) {
     }
 }
 
-fn trim_trailing_inline_spaces(run: &mut Vec<Element<'_>>) {
+pub(super) fn trim_trailing_inline_spaces(run: &mut Vec<Element<'_>>) {
     while let Some(Element::Text(text)) = run.last_mut() {
         let trimmed = text.trim_end_matches([' ', '\t']);
         if trimmed.is_empty() {

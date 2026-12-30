@@ -5848,6 +5848,31 @@ where
                 }
             }
 
+            if self.quote_body_line_is_empty_spaced()
+                && !self.discarding_hidden_body()
+                && !self.in_wikidot_literal_alias_body()
+                && !self.in_wikidot_span_body()
+                && !self.in_wikidot_anchor_body()
+            {
+                let segment = segments
+                    .last_mut()
+                    .expect("segments always has a current segment");
+                segment.pop_if(|element| *element == Element::LineBreak);
+                let after_marker_list = matches!(
+                    segment.last(),
+                    Some(Element::List {
+                        wikidot_explicit_block: false,
+                        ..
+                    })
+                );
+                self.step()?;
+                first = false;
+                if !after_marker_list {
+                    segments.push(Vec::new());
+                }
+                continue;
+            }
+
             if self.current().token == Token::ParagraphBreak
                 && !self.discarding_hidden_body()
                 && (!self.in_wikidot_literal_alias_body()

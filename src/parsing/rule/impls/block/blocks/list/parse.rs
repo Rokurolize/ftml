@@ -19,6 +19,10 @@
  */
 
 use super::*;
+use crate::parsing::paragraph::ParagraphStack;
+use crate::parsing::rule::impls::list::{
+    trim_leading_inline_spaces, trim_trailing_inline_spaces,
+};
 
 pub(super) fn restore_wikidot_li_underscore_break_before_heading(
     elements: &mut Vec<Element<'_>>,
@@ -6815,6 +6819,55 @@ pub(super) fn segment_is_inline_content(segment: &[Element]) -> bool {
     !segment.is_empty() && segment.iter().all(Element::paragraph_safe)
 }
 
+fn is_aligned_image(element: &Element) -> bool {
+    matches!(element, Element::Image(image) if image.alignment.is_some())
+}
+
+fn contains_image(elements: &[Element]) -> bool {
+    elements.iter().any(|element| {
+        is_aligned_image(element)
+            || ParagraphStack::wikidot_element_contains_unaligned_image(element)
+    })
+}
+
+/// Appends one paragraph of an item body. A paragraph holding an unaligned
+/// image stays bare, and an aligned image stands alone between the
+/// paragraphs of the text around it.
+fn push_item_paragraph<'t>(elements: &mut Vec<Element<'t>>, paragraph: Vec<Element<'t>>) {
+    let mut run = Vec::new();
+    let mut after_image = false;
+    for element in paragraph {
+        if is_aligned_image(&element) {
+            run.pop_if(|last| *last == Element::LineBreak);
+            trim_trailing_inline_spaces(&mut run);
+            push_item_paragraph_run(elements, std::mem::take(&mut run));
+            elements.push(element);
+            after_image = true;
+        } else if !(std::mem::take(&mut after_image) && element == Element::LineBreak) {
+            run.push(element);
+        }
+    }
+    push_item_paragraph_run(elements, run);
+}
+
+fn push_item_paragraph_run<'t>(
+    elements: &mut Vec<Element<'t>>,
+    mut run: Vec<Element<'t>>,
+) {
+    if elements.last().is_some_and(is_aligned_image) {
+        trim_leading_inline_spaces(&mut run);
+    }
+    if contains_image(&run) || run.iter().all(|element| *element == Element::LineBreak) {
+        elements.append(&mut run);
+    } else {
+        elements.push(Element::Container(Container::new(
+            ContainerType::Paragraph,
+            run,
+            AttributeMap::new(),
+        )));
+    }
+}
+
 pub(super) fn segment_has_block_marker(segment: &[Element]) -> bool {
     segment
         .iter()
@@ -8205,27 +8258,34 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
             )
         })
     });
-    let has_literal_marker = body_before_close.contains("[[");
+    let has_marker = body_before_close.contains("[[");
+    let has_literal_marker = body_before_close.split("[[").skip(1).any(|tag| {
+        !tag.trim_start_matches(['=', '<', '>', 'f', 'F'])
+            .get(..5)
+            .is_some_and(|name| name.eq_ignore_ascii_case("image"))
+    });
     let trailing_blank_before_close =
         body_before_close.ends_with("\n\n") || body_before_close.ends_with("\r\n\r\n");
-    let collapse_root_last_inline =
-        if flags.in_upper_list || has_literal_marker || flags.in_alignment {
-            !flags.wrap_last_inline_segment
-                && doc_final.literal
-                && (body_before_close.ends_with('\n')
-                    || first_has_inline_formatting
-                    || flags.in_footnote
-                    || flags.has_preceding_content)
-        } else {
-            !flags.in_span
-                && !flags.in_size
-                && !flags.in_cell
-                && !trailing_blank_before_close
-                && !flags.trailing_blank_after_close
-                && (doc_final.literal
-                    || (flags.followed_by_plain_item && !flags.in_scored_list))
-                && (flags.in_scored_list || !flags.in_flow_container)
-        };
+    let collapse_root_last_inline = if flags.in_upper_list
+        || has_literal_marker
+        || flags.in_alignment
+    {
+        !flags.wrap_last_inline_segment
+            && doc_final.literal
+            && (body_before_close.ends_with('\n')
+                || first_has_inline_formatting
+                || flags.in_footnote
+                || flags.has_preceding_content)
+    } else {
+        !flags.in_span
+            && !flags.in_size
+            && !flags.in_cell
+            && !trailing_blank_before_close
+            && !flags.trailing_blank_after_close
+            && (doc_final.literal
+                || (flags.followed_by_plain_item && !flags.in_scored_list && !has_marker))
+            && (flags.in_scored_list || !flags.in_flow_container)
+    };
     let last_plain_run_is_paragraph = matches!(
         kept.as_slice(),
         [.., penultimate, last]
@@ -8265,7 +8325,9 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
             && (last_plain_run_is_paragraph
                 || trailing_blank_post_list_run
                 || last_run_after_note_is_paragraph);
-        let wrapped = middle_inline || closing_paragraph;
+        let paragraph = middle_inline || closing_paragraph;
+        let split_at_images = paragraph && contains_image(&segment);
+        let wrapped = paragraph && !split_at_images;
         if index > 0 && joins[index - 1] {
             elements.push(Element::LineBreak);
         } else if index > 0 && !wrapped {
@@ -8310,6 +8372,8 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
                 segment,
                 AttributeMap::new(),
             )));
+        } else if split_at_images {
+            push_item_paragraph(&mut elements, segment);
         } else {
             elements.extend(segment);
         }
@@ -8694,11 +8758,7 @@ pub(super) fn wrap_post_heading_segments<'t>(
                 AttributeMap::new(),
             )));
         } else if wrap {
-            out.push(Element::Container(Container::new(
-                ContainerType::Paragraph,
-                std::mem::take(chunk),
-                AttributeMap::new(),
-            )));
+            push_item_paragraph(out, std::mem::take(chunk));
         } else {
             out.append(chunk);
         }

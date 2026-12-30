@@ -181,7 +181,7 @@ fn render_wikidot_toc_entries(ctx: &mut HtmlContext, elements: &[Element], depth
             render_element(ctx, element);
             continue;
         };
-        for item in items {
+        for item in items.iter() {
             match item {
                 crate::tree::ListItem::Elements { elements, .. } => {
                     let style = format!("margin-left: {depth}em;");
@@ -206,10 +206,12 @@ fn render_wikidot_toc_item_elements(ctx: &mut HtmlContext, elements: &[Element])
     for element in elements {
         if let Element::Link {
             ltype: LinkType::TableOfContents,
-            link: LinkLocation::Url(url),
-            label: LinkLabel::Text(text),
+            link,
+            label,
             target: None,
         } = element
+            && let LinkLocation::Url(url) = link.as_ref()
+            && let LinkLabel::Text(text) = label.as_ref()
         {
             ctx.html()
                 .a()

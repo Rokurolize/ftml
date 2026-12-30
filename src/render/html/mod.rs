@@ -20,6 +20,7 @@
 
 #[macro_use]
 mod attributes;
+mod buffer;
 mod builder;
 mod context;
 pub(crate) mod element;
@@ -43,7 +44,7 @@ pub use self::output::{
 use self::context::HtmlContext;
 use self::element::{
     preregister_wikidot_equations, preregister_wikidot_tabview_navs, render_element,
-    render_elements,
+    render_elements, render_elements_releasing,
 };
 use crate::data::PageInfo;
 use crate::render::{Handle, PageExistenceResolver, Render, UserInfoResolver};
@@ -161,6 +162,22 @@ impl HtmlRender {
         )
     }
 
+    /// Renders HTML while consuming the syntax tree.
+    ///
+    /// This produces the same output as [`Self::render`], but releases each
+    /// root element's storage after that element has been rendered. Prefer it
+    /// when the caller does not need the tree afterward.
+    pub fn render_owned(
+        &self,
+        tree: SyntaxTree<'_>,
+        page_info: &PageInfo,
+        settings: &WikitextSettings,
+    ) -> HtmlOutput {
+        self.render_owned_with_resolvers_and_code_link_allowlist(
+            tree, page_info, settings, &Handle, &Handle, None,
+        )
+    }
+
     /// Renders HTML with caller-supplied resolvers and an allowlist of
     /// normalized code-link names.
     ///
@@ -192,6 +209,66 @@ impl HtmlRender {
             })
         } else {
             self.render_with_resolvers_on_current_stack(
+                tree,
+                page_info,
+                settings,
+                page_existence,
+                user_info,
+                allowed_code_link_names,
+            )
+        }
+    }
+
+    /// Renders HTML with caller-supplied resolvers while consuming the tree.
+    ///
+    /// This produces the same output as
+    /// [`Self::render_with_resolvers`], but releases root element storage as
+    /// rendering progresses.
+    pub fn render_owned_with_resolvers(
+        &self,
+        tree: SyntaxTree<'_>,
+        page_info: &PageInfo,
+        settings: &WikitextSettings,
+        page_existence: &dyn PageExistenceResolver,
+        user_info: &dyn UserInfoResolver,
+    ) -> HtmlOutput {
+        self.render_owned_with_resolvers_and_code_link_allowlist(
+            tree,
+            page_info,
+            settings,
+            page_existence,
+            user_info,
+            None,
+        )
+    }
+
+    /// Renders HTML with caller-supplied resolvers and a code-link allowlist
+    /// while consuming the tree.
+    ///
+    /// The allowlist contract is the same as
+    /// [`Self::render_with_resolvers_and_code_link_allowlist`].
+    pub fn render_owned_with_resolvers_and_code_link_allowlist(
+        &self,
+        tree: SyntaxTree<'_>,
+        page_info: &PageInfo,
+        settings: &WikitextSettings,
+        page_existence: &dyn PageExistenceResolver,
+        user_info: &dyn UserInfoResolver,
+        allowed_code_link_names: Option<&HashSet<String>>,
+    ) -> HtmlOutput {
+        if tree_requires_bounded_tree_stack(&tree) {
+            run_on_bounded_tree_stack("ftml-html-render", || {
+                self.render_owned_with_resolvers_on_current_stack(
+                    tree,
+                    page_info,
+                    settings,
+                    page_existence,
+                    user_info,
+                    allowed_code_link_names,
+                )
+            })
+        } else {
+            self.render_owned_with_resolvers_on_current_stack(
                 tree,
                 page_info,
                 settings,
@@ -234,10 +311,75 @@ impl HtmlRender {
         );
 
         if settings.layout.legacy() {
-            preregister_wikidot_equations(&mut ctx, tree);
-            preregister_wikidot_tabview_navs(&mut ctx, tree);
+            preregister_wikidot_equations(
+                &mut ctx,
+                &tree.elements,
+                &tree.bibliographies,
+                tree.needs_footnote_block,
+            );
+            preregister_wikidot_tabview_navs(
+                &mut ctx,
+                &tree.elements,
+                &tree.bibliographies,
+            );
         }
         render_contents(&mut ctx, tree);
+        ctx.into()
+    }
+
+    fn render_owned_with_resolvers_on_current_stack(
+        &self,
+        tree: SyntaxTree<'_>,
+        page_info: &PageInfo,
+        settings: &WikitextSettings,
+        page_existence: &dyn PageExistenceResolver,
+        user_info: &dyn UserInfoResolver,
+        allowed_code_link_names: Option<&HashSet<String>>,
+    ) -> HtmlOutput {
+        debug!(
+            "Rendering HTML with tree ownership (site {}, page {}, category {})",
+            page_info.site.as_ref(),
+            page_info.page.as_ref(),
+            match &page_info.category {
+                Some(category) => category.as_ref(),
+                None => "_default",
+            },
+        );
+
+        let SyntaxTree {
+            mut elements,
+            table_of_contents,
+            html_blocks,
+            code_blocks,
+            footnotes,
+            needs_footnote_block,
+            bibliographies,
+            wikitext_len,
+        } = tree;
+        drop(html_blocks);
+
+        let mut ctx = HtmlContext::with_resolvers_and_code_link_allowlist(
+            page_info,
+            (page_existence, user_info),
+            settings,
+            &table_of_contents,
+            &footnotes,
+            &bibliographies,
+            &code_blocks,
+            wikitext_len,
+            allowed_code_link_names,
+        );
+
+        if settings.layout.legacy() {
+            preregister_wikidot_equations(
+                &mut ctx,
+                &elements,
+                &bibliographies,
+                needs_footnote_block,
+            );
+            preregister_wikidot_tabview_navs(&mut ctx, &elements, &bibliographies);
+        }
+        render_contents_releasing(&mut ctx, &mut elements, needs_footnote_block);
         ctx.into()
     }
 }
@@ -255,6 +397,29 @@ impl Render for HtmlRender {
     }
 }
 
+fn render_contents_releasing(
+    ctx: &mut HtmlContext,
+    elements: &mut Vec<Element<'_>>,
+    needs_footnote_block: bool,
+) {
+    render_elements_releasing(ctx, elements);
+
+    if needs_footnote_block {
+        info!("Page needs footnote but one was not manually included, adding");
+        render_element(
+            ctx,
+            &Element::FootnoteBlock {
+                title: None,
+                hide: false,
+                wikidot_wrappers: Box::new(Vec::new()),
+                wikidot_inline_suffix: false,
+                wikidot_inline_prefix: false,
+                wikidot_tail_attached: false,
+            },
+        );
+    }
+}
+
 fn render_contents(ctx: &mut HtmlContext, tree: &SyntaxTree) {
     render_elements(ctx, &tree.elements);
 
@@ -265,7 +430,7 @@ fn render_contents(ctx: &mut HtmlContext, tree: &SyntaxTree) {
             &Element::FootnoteBlock {
                 title: None,
                 hide: false,
-                wikidot_wrappers: Vec::new(),
+                wikidot_wrappers: Box::new(Vec::new()),
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
@@ -323,13 +488,80 @@ mod tests {
         assert_eq!(output.body, "body");
     }
 
+    fn assert_owned_render_matches_borrowed(
+        tree: SyntaxTree<'_>,
+        settings: &WikitextSettings,
+    ) {
+        let page_info = PageInfo::dummy();
+        let borrowed = HtmlRender.render(&tree, &page_info, settings);
+        let owned = HtmlRender.render_owned(tree, &page_info, settings);
+
+        assert_eq!(owned.body, borrowed.body, "rendered bodies differ");
+        assert_eq!(owned.styles, borrowed.styles, "rendered styles differ");
+        let owned_meta = owned
+            .meta
+            .iter()
+            .map(|meta| (meta.tag_type, meta.name.as_str(), meta.value.as_str()))
+            .collect::<Vec<_>>();
+        let borrowed_meta = borrowed
+            .meta
+            .iter()
+            .map(|meta| (meta.tag_type, meta.name.as_str(), meta.value.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(owned_meta, borrowed_meta, "rendered metadata differ");
+        assert_eq!(
+            owned.resource_requirements, borrowed.resource_requirements,
+            "rendered resource requirements differ",
+        );
+    }
+
+    #[test]
+    fn owned_render_matches_borrowed_render_for_sibling_dependent_roots() {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tree = SyntaxTree {
+            elements: vec![
+                Element::Text(cow!("alpha")),
+                Element::Text(cow!("beta")),
+                Element::LineBreak,
+                Element::Text(cow!(" gamma")),
+                Element::HorizontalRule,
+                Element::HorizontalRule,
+                Element::Style(cow!(".owned { color: red; }")),
+                Element::Text(cow!("omega")),
+            ],
+            ..SyntaxTree::default()
+        };
+        assert_owned_render_matches_borrowed(tree, &settings);
+    }
+
+    #[test]
+    fn owned_render_matches_borrowed_render_for_mixed_wikidot_documents() {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let page_info = PageInfo::dummy();
+        for input in [
+            "----\n----",
+            "[[math]]x[[/math]]\n[[math]]y[[/math]]",
+            "[[toc]]\n+ one\n\nbody",
+            "[[collapsible]]x[[/collapsible]]\ntail",
+            "||a||\ntail",
+            "[[footnote]]note[[/footnote]]\n\nbody",
+            "[[bibliography]]\n: a : alpha\n[[/bibliography]]\n\n[[bibcite a]]",
+        ] {
+            let mut source = input.to_owned();
+            crate::preprocess_for_layout(&mut source, settings.layout);
+            let tokenization = crate::tokenize(&source);
+            let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
+            assert_owned_render_matches_borrowed(tree, &settings);
+        }
+    }
+
     #[test]
     fn wikidot_user_render_uses_resolved_canonical_identity() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tree = SyntaxTree {
             elements: vec![Element::User {
-                name: cow!("SYSTEM"),
+                name: Box::new(cow!("SYSTEM")),
                 show_avatar: false,
             }],
             ..SyntaxTree::default()
@@ -363,7 +595,7 @@ mod tests {
         }
         let tree = SyntaxTree {
             elements: vec![Element::User {
-                name: cow!("Éclair"),
+                name: Box::new(cow!("Éclair")),
                 show_avatar: false,
             }],
             ..SyntaxTree::default()
@@ -384,7 +616,7 @@ mod tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tree = SyntaxTree {
             elements: vec![Element::User {
-                name: cow!("SYSTEM"),
+                name: Box::new(cow!("SYSTEM")),
                 show_avatar: true,
             }],
             ..SyntaxTree::default()
@@ -426,7 +658,7 @@ mod tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tree = SyntaxTree {
             elements: vec![Element::User {
-                name: cow!("SYSTEM"),
+                name: Box::new(cow!("SYSTEM")),
                 show_avatar: true,
             }],
             ..SyntaxTree::default()

@@ -64,10 +64,10 @@ fn parse_fn<'r, 't>(
     let (name, mut arguments) = parser.get_head_name_map(&BLOCK_EMBED, in_head)?;
     let embed = build_embed(parser, &name, &mut arguments)?;
 
-    ok!(Element::Embed(embed))
+    ok!(Element::Embed(Box::new(embed)))
 }
 
-pub(crate) fn parse_wikidot_embed_body<'r: 't, 't>(
+pub(crate) fn parse_wikidot_embed_body<'r, 't>(
     parser: &mut Parser<'r, 't>,
     rule: &BlockRule,
     name: &str,
@@ -93,10 +93,10 @@ pub(crate) fn parse_wikidot_embed_body<'r: 't, 't>(
 
     parser.get_head_map_with_body_start_wikidot(rule, in_head)?;
 
-    let body_start = parser.current().span.start;
+    let body_start = parser.current().span_start();
     let body = parser.get_body_text(rule)?;
     let suppressed_keeps_paragraph = source
-        .get(opener_start..parser.current().span.start)
+        .get(opener_start..parser.current().span_start())
         .is_some_and(|span| !span.contains(['\n', '\r']));
     let body = if parser
         .fused_name_residual()
@@ -108,15 +108,15 @@ pub(crate) fn parse_wikidot_embed_body<'r: 't, 't>(
         body
     };
     match wikidot_embed_body(&body) {
-        WikidotEmbedBody::Iframe(embed) => ok!(true; Element::Embed(embed)),
+        WikidotEmbedBody::Iframe(embed) => ok!(true; Element::Embed(Box::new(embed))),
         WikidotEmbedBody::Suppressed => {
             if suppressed_keeps_paragraph {
                 ok!(
                     true;
-                    Element::Embed(Embed::Iframe {
+                    Element::Embed(Box::new(Embed::Iframe {
                         url: Cow::Borrowed(""),
                         html: Cow::Borrowed(""),
-                    })
+                    }))
                 )
             } else {
                 ok!(false; Elements::None)
@@ -125,11 +125,11 @@ pub(crate) fn parse_wikidot_embed_body<'r: 't, 't>(
         WikidotEmbedBody::NoMatch => {
             let mut attributes = AttributeMap::new();
             attributes.insert("class", cow!("error-block"));
-            let element = Element::Container(Container::new(
+            let element = Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![text!("Sorry, no match for the embedded content.")],
                 attributes,
-            ));
+            )));
 
             ok!(false; element)
         }
@@ -176,7 +176,7 @@ fn wikidot_embed_opener_matches(
     false
 }
 
-fn wikidot_embed_in_discarded_simple_table_suffix<'r: 't, 't>(
+fn wikidot_embed_in_discarded_simple_table_suffix<'r, 't>(
     parser: &Parser<'r, 't>,
     opener_start: usize,
 ) -> bool {
@@ -217,12 +217,12 @@ fn wikidot_embed_in_discarded_simple_table_suffix<'r: 't, 't>(
                 if probe
                     .look_ahead(0)
                     .is_some_and(|token| token.token == Token::LineBreak)
-                    && probe.current().span.start > 0
+                    && probe.current().span_start() > 0
                     && probe
                         .full_text()
                         .inner()
                         .as_bytes()
-                        .get(probe.current().span.start - 1)
+                        .get(probe.current().span_start() - 1)
                         .is_some_and(|byte| matches!(byte, b' ' | b'\t')) =>
             {
                 if probe.step_n(2).is_err() {
@@ -504,10 +504,7 @@ fn build_embed<'r, 't>(
     parser: &Parser<'r, 't>,
     name: &str,
     arguments: &mut Arguments<'t>,
-) -> Result<Embed<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Embed<'t>, ParseError> {
     const EMBED_BUILDERS: &[(&str, EmbedBuilderFn)] =
         &[("youtube", build_youtube), ("vimeo", build_vimeo)];
 
@@ -1121,16 +1118,8 @@ mod targeted_batch4_tests {
     use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     fn table_suffix_parser<'r, 't>(

@@ -107,16 +107,13 @@ pub(crate) fn backtick_starts_rawold(parser: &Parser<'_, '_>) -> bool {
         return false;
     }
 
-    wikidot_code_token_at(parser.full_text().inner(), parser.current().span.start)
+    wikidot_code_token_at(parser.full_text().inner(), parser.current().span_start())
 }
 
 pub(crate) fn wikidot_rawold_tail_elements<'r, 't>(
     parser: &Parser<'r, 't>,
     tail: &'t str,
-) -> Vec<Element<'t>>
-where
-    'r: 't,
-{
+) -> Vec<Element<'t>> {
     let tokenization = crate::tokenize(tail);
     let (tree, _errors) =
         crate::parse(&tokenization, parser.page_info(), parser.settings()).into();
@@ -251,20 +248,20 @@ fn try_consume_fn<'r, 't>(
     }
 
     let source = parser.full_text().inner();
-    let opener = parser.current().span.start;
+    let opener = parser.current().span_start();
     let body_start = opener + 2;
     let body_end = wikidot_code_token_body_end(source, opener)
         .expect("rawold opener check found a closing token");
     let body = &source[body_start..body_end];
     let end = body_end + 2;
     let mut tail_elements: Vec<Element<'t>> = Vec::new();
-    while parser.current().span.start < end {
+    while parser.current().span_start() < end {
         if parser.current().token == Token::InputEnd {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
         let current = parser.current().clone();
-        if current.span.start < end && end < current.span.end {
-            let tail = &source[end..current.span.end];
+        if current.span_start() < end && end < current.span_end() {
+            let tail = &source[end..current.span_end()];
             let straddling_token = current.token;
             parser.step()?;
             if matches!(straddling_token, Token::Url | Token::UrlStar) {
@@ -433,16 +430,8 @@ mod targeted_tests {
     use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

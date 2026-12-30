@@ -149,7 +149,7 @@ fn video_renders_missing_when_local_paths_are_disabled() {
     ] {
         let tree = SyntaxTree {
             elements: vec![Element::Video {
-                source,
+                source: Box::new(source),
                 alignment: None,
                 attributes: AttributeMap::new(),
             }],
@@ -187,7 +187,7 @@ mod targeted_render_tests {
                 let source = FileSource::Url(cow!("https://example.test/a.mp4"));
                 let tree = SyntaxTree {
                     elements: vec![Element::Video {
-                        source,
+                        source: Box::new(source),
                         alignment,
                         attributes: AttributeMap::new(),
                     }],

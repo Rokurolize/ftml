@@ -185,7 +185,7 @@ fn parse_fn<'r, 't>(
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         };
         let mut owner = parser.clone();
-        while owner.current().span.start < owner_end {
+        while owner.current().span_start() < owner_end {
             if owner.current().token == Token::InputEnd {
                 break;
             }
@@ -258,7 +258,7 @@ fn parse_fn<'r, 't>(
 
     let mut owner = parser.clone();
     let _ = owner.get_body_text(&BLOCK_FORM)?;
-    let owner_end = owner.current().span.start.min(source.len());
+    let owner_end = owner.current().span_start().min(source.len());
     let block = source
         .get(opener_start..owner_end)
         .unwrap_or("")
@@ -542,16 +542,8 @@ mod targeted_batch4_tests {
     use crate::render::html::HtmlRender;
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

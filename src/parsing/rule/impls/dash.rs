@@ -70,25 +70,22 @@ fn try_consume_fn<'r, 't>(
 fn consume_run<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {
     let current = parser.current();
     assert_eq!(current.token, Token::TripleDash);
-    debug!(
-        "Consuming Wikidot dash run of length {}",
-        current.slice.len()
-    );
+    debug!("Consuming Wikidot dash run of length {}", current.len());
 
     if parser.settings().layout.legacy() {
-        return success_elements(text!(current.slice));
+        return success_elements(text!(parser.token_slice(current)));
     }
 
-    let mut elements = Vec::with_capacity(current.slice.len() / 2);
-    let strike_count = current.slice.len() / 5;
-    let remainder = current.slice.len() % 5;
+    let mut elements = Vec::with_capacity(current.len() / 2);
+    let strike_count = current.len() / 5;
+    let remainder = current.len() % 5;
 
     for _ in 0..strike_count {
-        elements.push(Element::Container(Container::new(
+        elements.push(Element::Container(Box::new(Container::new(
             ContainerType::Strikethrough,
             vec![text!("-")],
             AttributeMap::new(),
-        )));
+        ))));
     }
     for _ in 0..remainder / 2 {
         elements.push(text!("\u{2014}"));
@@ -194,11 +191,11 @@ mod targeted_dash_tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let shape = crate::tokenize("--");
-        let tokenization = shape.with_tokens(vec![crate::parsing::ExtractedToken {
-            token: Token::DoubleDash,
-            slice: "--",
-            span: 0..2,
-        }]);
+        let tokenization = shape.with_tokens(vec![crate::parsing::ExtractedToken::new(
+            Token::DoubleDash,
+            "--",
+            0..2,
+        )]);
         let parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(double_dash_occupies_its_line(&parser));
     }

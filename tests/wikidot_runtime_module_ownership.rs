@@ -30,18 +30,19 @@ fn parse_wikidot(source: &str) -> SyntaxTree<'static> {
 }
 
 fn runtime_module(tree: &SyntaxTree<'_>) -> (String, Vec<(String, String)>, String) {
-    let [
-        Element::Module(Module::Runtime {
-            name,
-            arguments,
-            body,
-        }),
-    ] = tree.elements.as_slice()
-    else {
+    let [Element::Module(module)] = tree.elements.as_slice() else {
         panic!(
             "expected one typed runtime module, got {:#?}",
             tree.elements
         );
+    };
+    let Module::Runtime {
+        name,
+        arguments,
+        body,
+    } = &**module
+    else {
+        panic!("expected one typed runtime module, got {module:?}");
     };
     let arguments = arguments
         .iter()

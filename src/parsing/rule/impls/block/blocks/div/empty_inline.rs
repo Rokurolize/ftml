@@ -30,14 +30,11 @@ pub(super) fn try_parse_wikidot_nested_empty_inline_div<'r, 't>(
     parser: &mut Parser<'r, 't>,
     arguments: &mut Arguments<'t>,
     opener_start: usize,
-) -> Option<Element<'t>>
-where
-    'r: 't,
-{
+) -> Option<Element<'t>> {
     if !parser
         .wikidot_block_pair_at_head_byte(opener_start)
         .is_some_and(|pair| {
-            !pair.exhibited && pair.closer_byte == parser.current().span.start
+            !pair.exhibited && pair.closer_byte == parser.current().span_start()
         })
     {
         return None;
@@ -61,11 +58,11 @@ where
     parser.update(&close);
     let mut attributes = wikidot_div_head_attributes(parser, arguments);
     arguments.insert_explicit_empty_marker(&mut attributes);
-    Some(Element::Container(Container::new(
+    Some(Element::Container(Box::new(Container::new(
         ContainerType::Div,
         Vec::new(),
         attributes,
-    )))
+    ))))
 }
 
 fn wikidot_parse_standalone_empty_inline_at(

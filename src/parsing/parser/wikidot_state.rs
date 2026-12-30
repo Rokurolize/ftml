@@ -830,7 +830,7 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn in_wikidot_iftags_span(&self) -> bool {
-        self.in_wikidot_iftags_span_at(self.current().span.start)
+        self.in_wikidot_iftags_span_at(self.current().span_start())
     }
 
     pub(crate) fn in_wikidot_iftags_span_flag(&self) -> bool {
@@ -1322,7 +1322,7 @@ fn simple_table_closer_bit(token: Token) -> u16 {
     }
 }
 
-fn div_stream_skip_segment(tokens: &[ExtractedToken<'_>], index: usize) -> Option<usize> {
+fn div_stream_skip_segment(tokens: &[ExtractedToken], index: usize) -> Option<usize> {
     let mut depth = 0_usize;
     let mut head_closed = false;
     let mut in_end_head = false;
@@ -1354,7 +1354,11 @@ fn div_stream_skip_segment(tokens: &[ExtractedToken<'_>], index: usize) -> Optio
     None
 }
 
-fn div_stream_skip_comment(tokens: &[ExtractedToken<'_>], index: usize) -> Option<usize> {
+fn div_stream_skip_comment(
+    source: &str,
+    tokens: &[ExtractedToken],
+    index: usize,
+) -> Option<usize> {
     let mut index = index + 1;
     let mut hyphens = 0_usize;
     while let Some(token) = tokens.get(index) {
@@ -1363,25 +1367,28 @@ fn div_stream_skip_comment(tokens: &[ExtractedToken<'_>], index: usize) -> Optio
             return None;
         }
         let trailing_hyphens = token
-            .slice
+            .slice_in(source)
             .bytes()
             .rev()
             .take_while(|byte| *byte == b'-')
             .count();
         if trailing_hyphens >= 2
-            && trailing_hyphens < token.slice.len()
+            && trailing_hyphens < token.len()
             && tokens.get(index + 1).is_some_and(|next| {
-                next.token == Token::RightBracket && next.slice == "]"
+                next.token == Token::RightBracket && next.slice_in(source) == "]"
             })
         {
             return Some(index + 2);
         }
-        if !token.slice.is_empty() && token.slice.bytes().all(|byte| byte == b'-') {
-            hyphens += token.slice.len();
+        if !token.is_empty() && token.slice_in(source).bytes().all(|byte| byte == b'-') {
+            hyphens += token.len();
             index += 1;
             continue;
         }
-        if hyphens >= 2 && token.token == Token::RightBracket && token.slice == "]" {
+        if hyphens >= 2
+            && token.token == Token::RightBracket
+            && token.slice_in(source) == "]"
+        {
             return Some(index + 1);
         }
         hyphens = 0;
@@ -1391,7 +1398,8 @@ fn div_stream_skip_comment(tokens: &[ExtractedToken<'_>], index: usize) -> Optio
 }
 
 fn div_stream_resolved_name<'a>(
-    tokens: &[ExtractedToken<'a>],
+    source: &'a str,
+    tokens: &[ExtractedToken],
     index: usize,
 ) -> Option<(std::borrow::Cow<'a, str>, usize)> {
     let mut name = std::borrow::Cow::Borrowed("");
@@ -1400,10 +1408,10 @@ fn div_stream_resolved_name<'a>(
         crate::work::record_work(1);
         match token.token {
             Token::Identifier => {
-                name.to_mut().push_str(token.slice);
+                name.to_mut().push_str(token.slice_in(source));
                 index += 1;
             }
-            Token::LeftComment => match div_stream_skip_comment(tokens, index) {
+            Token::LeftComment => match div_stream_skip_comment(source, tokens, index) {
                 Some(next) => index = next,
                 None => break,
             },
@@ -1418,7 +1426,7 @@ fn div_stream_resolved_name<'a>(
 }
 
 fn div_stream_user_eating_head_end(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     source: &str,
     index: usize,
 ) -> Option<usize> {
@@ -1427,16 +1435,16 @@ fn div_stream_user_eating_head_end(
         return None;
     }
     let name = name_token
-        .slice
+        .slice_in(source)
         .strip_suffix('_')
-        .unwrap_or(name_token.slice);
+        .unwrap_or(name_token.slice_in(source));
     if !name.eq_ignore_ascii_case("user") {
         return None;
     }
     let sep = tokens.get(index + 2)?;
     if sep.token != Token::Whitespace
         && !matches!(
-            source.as_bytes().get(sep.span.start.saturating_sub(1)),
+            source.as_bytes().get(sep.span_start().saturating_sub(1)),
             Some(b' ' | b'\t')
         )
     {
@@ -1474,7 +1482,7 @@ fn div_stream_user_eating_head_end(
             return None;
         }
     };
-    let body = source.get(sep.span.start..tokens[head_close].span.start)?;
+    let body = source.get(sep.span_start()..tokens[head_close].span_start())?;
     if !body.contains('\n') || body.contains(']') || !body.contains("[[/") {
         return None;
     }
@@ -1482,23 +1490,28 @@ fn div_stream_user_eating_head_end(
 }
 
 pub(super) fn compute_wikidot_div_stream_marks_with_literal(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     source: &str,
     literal: &LiteralRegionIndex,
 ) -> BTreeMap<usize, WikidotDivStreamMark> {
-    fn block_name<'a>(tokens: &[ExtractedToken<'a>], index: usize) -> Option<&'a str> {
-        tokens
-            .get(index + 1)
-            .and_then(|token| (token.token == Token::Identifier).then_some(token.slice))
+    fn block_name<'a>(
+        source: &'a str,
+        tokens: &[ExtractedToken],
+        index: usize,
+    ) -> Option<&'a str> {
+        tokens.get(index + 1).and_then(|token| {
+            (token.token == Token::Identifier).then_some(token.slice_in(source))
+        })
     }
 
-    fn is_div_name(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
-        div_stream_resolved_name(tokens, index)
+    fn is_div_name(source: &str, tokens: &[ExtractedToken], index: usize) -> bool {
+        div_stream_resolved_name(source, tokens, index)
             .is_some_and(|(name, _)| name.eq_ignore_ascii_case("div"))
     }
 
-    fn is_div_closer(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
-        let Some((name, after_name)) = div_stream_resolved_name(tokens, index) else {
+    fn is_div_closer(source: &str, tokens: &[ExtractedToken], index: usize) -> bool {
+        let Some((name, after_name)) = div_stream_resolved_name(source, tokens, index)
+        else {
             return false;
         };
         if !name.eq_ignore_ascii_case("div") {
@@ -1527,7 +1540,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
     while index < tokens.len() {
         crate::work::record_work(1);
         let token = &tokens[index];
-        if literal.contains(token.span.start) {
+        if literal.contains(token.span_start()) {
             index += 1;
             continue;
         }
@@ -1568,7 +1581,8 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
             continue;
         }
         if token.token == Token::LeftComment {
-            index = div_stream_skip_comment(tokens, index).unwrap_or(tokens.len());
+            index =
+                div_stream_skip_comment(source, tokens, index).unwrap_or(tokens.len());
             continue;
         }
         if matches!(token.token, Token::LeftBlock | Token::LeftBlockStar)
@@ -1578,7 +1592,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
             continue;
         }
         if token.token == Token::LeftBlock {
-            match block_name(tokens, index) {
+            match block_name(source, tokens, index) {
                 Some(name)
                     if name.eq_ignore_ascii_case("code")
                         || name.eq_ignore_ascii_case("html") =>
@@ -1587,7 +1601,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
                     while scan < tokens.len() {
                         crate::work::record_work(1);
                         if tokens[scan].token == Token::LeftBlockEnd
-                            && block_name(tokens, scan)
+                            && block_name(source, tokens, scan)
                                 .is_some_and(|end| end.eq_ignore_ascii_case(name))
                         {
                             break;
@@ -1596,24 +1610,26 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
                     }
                     index = scan;
                 }
-                _ if is_div_name(tokens, index) => {
-                    region.push((token.span.start, balance, region_ends));
+                _ if is_div_name(source, tokens, index) => {
+                    region.push((token.span_start(), balance, region_ends));
                     balance += 1;
                 }
                 _ => {}
             }
-        } else if token.token == Token::LeftBlockEnd && is_div_closer(tokens, index) {
+        } else if token.token == Token::LeftBlockEnd
+            && is_div_closer(source, tokens, index)
+        {
             // Every real closer token is recorded for the document-wide
             // counts, including ones the balance walk cannot use (an
             // orphan past a balanced region still counts as surplus on
             // live). Only balance-moving closers feed the region marks.
-            all_closers.push(token.span.start);
+            all_closers.push(token.span_start());
             if balance == 0 {
                 index += 1;
                 continue;
             }
             region_ends += 1;
-            counted_closers.push(token.span.start);
+            counted_closers.push(token.span_start());
             balance -= 1;
             if balance == 0 {
                 for (span, balance_before, ends_before) in region.drain(..) {
@@ -1755,17 +1771,13 @@ mod tests {
         WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
     }
 
-    fn token<'a>(
-        token: Token,
-        slice: &'a str,
-        start: usize,
-        end: usize,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token,
-            slice,
-            span: start..end,
-        }
+    fn token(token: Token, slice: &str, start: usize, end: usize) -> ExtractedToken {
+        let end = if end == start + slice.len() {
+            end
+        } else {
+            start + slice.len()
+        };
+        ExtractedToken::new(token, slice, start..end)
     }
 
     #[test]
@@ -1864,18 +1876,18 @@ mod tests {
             None
         );
         let tokens = [token(Token::Identifier, "x", 0, 1)];
-        assert_eq!(div_stream_skip_comment(&tokens, 0), None);
+        assert_eq!(div_stream_skip_comment("x", &tokens, 0), None);
         let tokens = [
             token(Token::LeftComment, "[!--", 0, 4),
             token(Token::Identifier, "x", 4, 5),
         ];
-        assert_eq!(div_stream_skip_comment(&tokens, 0), None);
+        assert_eq!(div_stream_skip_comment("[!--x", &tokens, 0), None);
         let tokens = [
             token(Token::LeftComment, "[!--", 0, 4),
             token(Token::DoubleDash, "--", 4, 6),
             token(Token::RightBracket, "]", 6, 7),
         ];
-        assert_eq!(div_stream_skip_comment(&tokens, 0), Some(3));
+        assert_eq!(div_stream_skip_comment("[-----]", &tokens, 0), Some(3));
     }
 
     #[test]
@@ -1899,7 +1911,7 @@ mod tests {
         for index in 0..16383 {
             long.push(token(Token::Identifier, "x", 7, 8 + index));
         }
-        assert_eq!(div_stream_user_eating_head_end(&long, "", 0), None);
+        assert_eq!(div_stream_user_eating_head_end(&long, "[[user ", 0), None);
     }
 
     #[test]

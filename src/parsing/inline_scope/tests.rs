@@ -5,15 +5,17 @@ fn lowering_traverses_partial_list_items_without_paragraph_safety_checks() {
     let mut elements = vec![Element::Partial(PartialElement::ListItem(
         ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: vec![
-                Element::Partial(PartialElement::InlineSizeOpen(
-                    cow!("170%"),
-                    cow!(""),
+            elements: Box::new(vec![
+                Element::Partial(PartialElement::InlineSizeOpen(Box::new((
+                    Box::new(cow!("170%")),
+                    Box::new(cow!("")),
                     None,
-                )),
+                )))),
                 text!("partial body"),
-                Element::Partial(PartialElement::InlineSizeClose(cow!("[[/size]]"))),
-            ],
+                Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!(
+                    "[[/size]]"
+                )))),
+            ]),
         },
     ))];
 
@@ -37,16 +39,18 @@ fn lowering_traverses_partial_list_items_without_paragraph_safety_checks() {
 fn lowering_caps_active_inline_scope_depth() {
     let mut elements = Vec::new();
     for _ in 0..(MAX_ACTIVE_INLINE_SCOPES + 1) {
-        elements.push(Element::Partial(PartialElement::InlineSizeOpen(
-            cow!("font-size: larger;"),
-            cow!(""),
-            None,
-        )));
+        elements.push(Element::Partial(PartialElement::InlineSizeOpen(Box::new(
+            (
+                Box::new(cow!("font-size: larger;")),
+                Box::new(cow!("")),
+                None,
+            ),
+        ))));
     }
     elements.push(text!("bounded"));
     for _ in 0..(MAX_ACTIVE_INLINE_SCOPES + 1) {
-        elements.push(Element::Partial(PartialElement::InlineSizeClose(cow!(
-            "[[/size]]"
+        elements.push(Element::Partial(PartialElement::InlineSizeClose(Box::new(
+            cow!("[[/size]]"),
         ))));
     }
 
@@ -60,20 +64,22 @@ fn lowering_caps_active_inline_scope_depth() {
 
 #[test]
 fn size_close_at_sequence_end_drops_trailing_space() {
-    let mut elements = vec![Element::Container(Container::new(
+    let mut elements = vec![Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         vec![
-            Element::Partial(PartialElement::InlineSizeOpen(
-                cow!("font-size:0%;"),
-                cow!(""),
+            Element::Partial(PartialElement::InlineSizeOpen(Box::new((
+                Box::new(cow!("font-size:0%;")),
+                Box::new(cow!("")),
                 None,
-            )),
+            )))),
             text!("literal"),
             text!(" "),
-            Element::Partial(PartialElement::InlineSizeClose(cow!("[[/size]]"))),
+            Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!(
+                "[[/size]]"
+            )))),
         ],
         AttributeMap::new(),
-    ))];
+    )))];
 
     lower_wikidot_inline_size_scopes(&mut elements);
 
@@ -101,16 +107,20 @@ fn lowering_caps_mixed_inline_scope_depth() {
     let mut elements = Vec::new();
     for kind in &kinds {
         match kind {
-            ScopeKind::Size => {
-                elements.push(Element::Partial(PartialElement::InlineSizeOpen(
-                    cow!("font-size: larger;"),
-                    cow!(""),
+            ScopeKind::Size => elements.push(Element::Partial(
+                PartialElement::InlineSizeOpen(Box::new((
+                    Box::new(cow!("font-size: larger;")),
+                    Box::new(cow!("")),
                     None,
+                ))),
+            )),
+            ScopeKind::Span => {
+                elements.push(Element::Partial(PartialElement::InlineSpanOpen(
+                    AttributeMap::new(),
+                    Box::new(cow!("")),
+                    false,
                 )))
             }
-            ScopeKind::Span => elements.push(Element::Partial(
-                PartialElement::InlineSpanOpen(AttributeMap::new(), cow!(""), false),
-            )),
             ScopeKind::Format(_) | ScopeKind::Color | ScopeKind::Anchor => {
                 unreachable!()
             }
@@ -120,12 +130,12 @@ fn lowering_caps_mixed_inline_scope_depth() {
     for kind in kinds.iter().rev() {
         match kind {
             ScopeKind::Size => {
-                elements.push(Element::Partial(PartialElement::InlineSizeClose(cow!(
-                    "[[/size]]"
-                ))));
+                elements.push(Element::Partial(PartialElement::InlineSizeClose(
+                    Box::new(cow!("[[/size]]")),
+                )));
             }
             ScopeKind::Span => elements.push(Element::Partial(
-                PartialElement::InlineSpanClose(cow!("[[/span]]")),
+                PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]"))),
             )),
             ScopeKind::Format(_) | ScopeKind::Color | ScopeKind::Anchor => {
                 unreachable!()
@@ -145,11 +155,13 @@ fn lowering_caps_mixed_inline_scope_depth() {
 fn unmatched_over_limit_inline_scopes_fail_closed() {
     let mut elements = Vec::new();
     for _ in 0..(MAX_ACTIVE_INLINE_SCOPES + 1) {
-        elements.push(Element::Partial(PartialElement::InlineSizeOpen(
-            cow!("font-size: larger;"),
-            cow!(""),
-            None,
-        )));
+        elements.push(Element::Partial(PartialElement::InlineSizeOpen(Box::new(
+            (
+                Box::new(cow!("font-size: larger;")),
+                Box::new(cow!("")),
+                None,
+            ),
+        ))));
     }
     elements.push(text!("unmatched"));
 
@@ -183,11 +195,11 @@ fn max_inline_scope_container_depth(elements: &[Element<'_>]) -> usize {
 #[test]
 fn is_break_only_span_matches_shallow_non_empty_break_spans_only() {
     let span = |elements| {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Span,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     };
 
     assert!(is_break_only_span(&span(vec![Element::LineBreak])));
@@ -205,13 +217,13 @@ fn discarded_boundary() -> Element<'static> {
 fn span_open() -> Element<'static> {
     Element::Partial(PartialElement::InlineSpanOpen(
         AttributeMap::new(),
-        cow!("[[span]]"),
+        Box::new(cow!("[[span]]")),
         false,
     ))
 }
 
 fn span_close() -> Element<'static> {
-    Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]")))
+    Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]"))))
 }
 
 #[test]
@@ -227,8 +239,12 @@ fn spaced_allocation_scan_skips_discarded_control_boundaries() {
         discarded_boundary(),
         span_close(),
         text!(" "),
-        Element::Partial(PartialElement::InlineSizeOpen(cow!("110%"), cow!(""), None)),
-        Element::Partial(PartialElement::InlineSizeClose(cow!("[[/size]]"))),
+        Element::Partial(PartialElement::InlineSizeOpen(Box::new((
+            Box::new(cow!("110%")),
+            Box::new(cow!("")),
+            None,
+        )))),
+        Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!("[[/size]]")))),
     ];
     assert!(sequence_is_spaced_empty_inline_allocation(&elements));
 }
@@ -250,7 +266,7 @@ fn strip_after_vanished_units_in_anchors_removes_separator() {
         span_close(),
         text!(" "),
         text!("x"),
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]"))),
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("[[/a]]")))),
     ];
     strip_space_after_vanished_units_in_anchors(&mut elements);
     assert_eq!(elements.len(), 5);
@@ -259,11 +275,11 @@ fn strip_after_vanished_units_in_anchors_removes_separator() {
 
 #[test]
 fn hoist_inside_scope_uses_first_element_separator_run() {
-    let mut elements = vec![Element::Container(Container::new(
+    let mut elements = vec![Element::Container(Box::new(Container::new(
         ContainerType::Bold,
         vec![text!(" "), text!("x")],
         AttributeMap::new(),
-    ))];
+    )))];
     hoist_closed_container_leading_spaces(&mut elements, false);
     assert_eq!(elements.len(), 2);
     assert_eq!(elements[0], text!(" "));
@@ -282,11 +298,11 @@ fn frame_scored_anchor_block_wrap_normalizes_preceding_text_and_break() {
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     let mut children = vec![

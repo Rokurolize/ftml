@@ -161,10 +161,10 @@ fn explicit_list_unterminated_deflist_trailing_break_shapes() {
     let dl = Element::DefinitionList(Vec::new());
     let list = Element::List {
         ltype: ListType::Bullet,
-        items: vec![ListItem::Elements {
-            elements: vec![dl],
+        items: Box::new(vec![ListItem::Elements {
+            elements: Box::new(vec![dl]),
             attributes: AttributeMap::new(),
-        }],
+        }]),
         attributes: AttributeMap::new(),
         wikidot_explicit_block: true,
         wikidot_marker_head_spawn: false,
@@ -172,7 +172,7 @@ fn explicit_list_unterminated_deflist_trailing_break_shapes() {
     };
     let empty_list = Element::List {
         ltype: ListType::Bullet,
-        items: Vec::new(),
+        items: Box::new(Vec::new()),
         attributes: AttributeMap::new(),
         wikidot_explicit_block: true,
         wikidot_marker_head_spawn: false,

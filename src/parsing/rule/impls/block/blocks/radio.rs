@@ -46,7 +46,7 @@ fn parse_fn<'r, 't>(
     parser.get_optional_space()?;
 
     let element = Element::RadioButton {
-        name,
+        name: Box::new(name),
         checked: flag_star,
         attributes: arguments.to_attribute_map(parser.settings()),
     };

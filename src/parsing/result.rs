@@ -30,20 +30,13 @@ pub fn success_value<'r, 't, T>(
     item: T,
     errors: Vec<ParseError>,
     paragraph_safe: bool,
-) -> ParseResult<'r, 't, T>
-where
-    T: 't,
-    'r: 't,
-{
+) -> ParseResult<'r, 't, T> {
     Ok(ParseSuccess::new(item, errors, paragraph_safe))
 }
 
 pub fn success_elements<'r, 't>(
     item: impl Into<Elements<'t>>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     let item = item.into();
     let paragraph_safe = item.paragraph_safe();
     success_value(item, Vec::new(), paragraph_safe)
@@ -53,10 +46,7 @@ pub fn success_elements_with_paragraph_safety<'r, 't>(
     paragraph_safe: bool,
     item: impl Into<Elements<'t>>,
     errors: Vec<ParseError>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     success_value(item.into(), errors, paragraph_safe)
 }
 
@@ -70,11 +60,7 @@ pub enum ParagraphSplitKind {
 
 #[must_use]
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct ParseSuccess<'r, 't, T>
-where
-    T: 't,
-    'r: 't,
-{
+pub struct ParseSuccess<'r, 't, T> {
     pub item: T,
     pub errors: Vec<ParseError>,
     pub paragraph_safe: bool,
@@ -139,6 +125,16 @@ impl<T> ParseSuccess<'_, '_, T> {
 }
 
 impl<'r, 't, T> ParseSuccess<'r, 't, T> {
+    pub(crate) fn into_static_ref_lifetime(self) -> ParseSuccess<'static, 't, T> {
+        ParseSuccess::from_parts(
+            self.item,
+            self.errors,
+            self.paragraph_safe,
+            self.paragraph_split,
+            self.split_close_leftover,
+        )
+    }
+
     pub fn map<F, U>(self, f: F) -> ParseSuccess<'r, 't, U>
     where
         F: FnOnce(T) -> U,
@@ -282,7 +278,7 @@ mod tests {
 
         let item = Element::Partial(PartialElement::ListItem(ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: vec![text!("item")],
+            elements: Box::new(vec![text!("item")]),
         }));
 
         let rejected =

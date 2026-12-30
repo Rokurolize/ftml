@@ -58,9 +58,9 @@ fn link<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>
     if link.is_err()
         && math.settings().layout.legacy()
         && math.step().is_ok()
-        && math.current().slice == "$"
+        && math.current_slice() == "$"
     {
-        let math_start = math.current().span.start - "[[".len();
+        let math_start = math.current().span_start() - "[[".len();
         if math.step().is_ok()
             && let Ok(mut parsed) =
                 super::math::consume_after_math_opener(&mut math, math_start)
@@ -96,7 +96,7 @@ fn link_only<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Element
     }
     if parser.settings().layout.legacy()
         && parser.current().token == Token::NumberedItem
-        && parser.current().slice == "#"
+        && parser.current_slice() == "#"
         && !parser
             .look_ahead(0)
             .is_some_and(|token| token.token == Token::Whitespace)
@@ -152,7 +152,7 @@ fn try_consume_link<'r, 't>(
     };
     let (url, last, authored, label_source, authored_empty) =
         if parser.settings().layout.legacy() {
-            if parser.link_target_reaches_input_end(parser.current().span.start, true) {
+            if parser.link_target_reaches_input_end(parser.current().span_start(), true) {
                 return Err(parser.make_end_of_input_err());
             }
             if link_holds_raw_pair(parser) {
@@ -295,7 +295,7 @@ fn try_consume_link<'r, 't>(
 }
 
 fn link_holds_raw_pair(parser: &Parser<'_, '_>) -> bool {
-    let rest = &parser.full_text().inner()[parser.current().span.start..];
+    let rest = &parser.full_text().inner()[parser.current().span_start()..];
     let body = &rest[..rest.find("]]]").unwrap_or(rest.len())];
     let mut segments = body.split("[!--");
     let before_comments = segments.next().unwrap_or_default();
@@ -404,8 +404,8 @@ fn build_same<'r, 't>(
     let element = Element::Link {
         ltype,
         target: wikidot_target(parser, target, &link),
-        link,
-        label: LinkLabel::Slug(label),
+        link: Box::new(link),
+        label: Box::new(LinkLabel::Slug(label)),
     };
 
     success_elements(element)
@@ -526,8 +526,8 @@ fn build_separate<'r, 't>(
     let element = Element::Link {
         ltype,
         target: wikidot_target(parser, context.target, &link),
-        link,
-        label,
+        link: Box::new(link),
+        label: Box::new(label),
     };
 
     success_elements(element)
@@ -535,10 +535,7 @@ fn build_separate<'r, 't>(
 
 fn native_label_raw_forbids_link<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     use super::raw::RULE_RAW;
 
     let mut probe = parser.clone();
@@ -626,10 +623,7 @@ where
 
 fn collect_wikidot_separate_label<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Cow<'t, str>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Cow<'t, str>, ParseError> {
     use super::raw::RULE_RAW;
 
     const BRACKET_OWNERS: &[Token] = &[
@@ -649,7 +643,7 @@ where
     ];
 
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let mut segment_start = start;
     let mut visible_label = None::<String>;
     let mut no_raw_close = false;
@@ -658,7 +652,7 @@ where
     loop {
         match parser.current().token {
             Token::RightLink => {
-                let end = parser.current().span.start;
+                let end = parser.current().span_start();
                 parser.step()?;
                 return match visible_label {
                     Some(mut label) => {
@@ -670,7 +664,7 @@ where
             }
 
             Token::LeftComment => {
-                let comment_start = parser.current().span.start;
+                let comment_start = parser.current().span_start();
                 let mut comment_parser = parser.clone();
                 if consume_valid_comment(&mut comment_parser).is_err() {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -679,7 +673,7 @@ where
                 visible_label
                     .get_or_insert_with(String::new)
                     .push_str(&source[segment_start..comment_start]);
-                segment_start = comment_parser.current().span.start;
+                segment_start = comment_parser.current().span_start();
                 parser.update(&comment_parser);
 
                 if parser.current().token == Token::RightBlock {
@@ -739,7 +733,7 @@ where
                     }
                 }
                 if !has_close {
-                    let opener_start = parser.current().span.start;
+                    let opener_start = parser.current().span_start();
                     has_close =
                         crate::wikidot_raw_escape::raw_escapes(&source[opener_start..])
                             .iter()
@@ -1592,16 +1586,8 @@ mod targeted_tests {
     use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

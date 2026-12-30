@@ -76,9 +76,9 @@ pub(super) fn lower_wikidot_unsplit_and_distant_scored_anchors<'t>(
                 };
                 p_elems.insert(
                     insert_at,
-                    Element::Partial(PartialElement::InlineAnchorClose(
+                    Element::Partial(PartialElement::InlineAnchorClose(Box::new(
                         std::borrow::Cow::Borrowed("[[/a]]"),
-                    )),
+                    ))),
                 );
                 if hoisted_space {
                     p_elems.insert(
@@ -113,9 +113,9 @@ pub(super) fn lower_wikidot_unsplit_and_distant_scored_anchors<'t>(
                 {
                     p_elems.insert(
                         open_pos,
-                        Element::Partial(PartialElement::InlineAnchorClose(
+                        Element::Partial(PartialElement::InlineAnchorClose(Box::new(
                             std::borrow::Cow::Borrowed("[[/a]]"),
-                        )),
+                        ))),
                     );
                     open_pos += 1;
                 }
@@ -208,7 +208,7 @@ pub(super) fn maybe_push_wikidot_split_scored_anchor_list_break<'r, 't>(
         return;
     }
     let source = parser.full_text().inner();
-    let cur_start = parser.current().span.start;
+    let cur_start = parser.current().span_start();
     let Some(span) = source.get(rule_start..cur_start) else {
         return;
     };
@@ -419,11 +419,11 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                             }
                         }
                         strip_wikidot_scored_inline_markers(&mut flat);
-                        inner.push(Element::Container(Container::new(
+                        inner.push(Element::Container(Box::new(Container::new(
                             ContainerType::Paragraph,
                             flat,
                             AttributeMap::new(),
-                        )));
+                        ))));
                     }
                 }
                 _ => {}
@@ -546,7 +546,7 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                     let Element::List { items, .. } = &mut elements[i] else {
                         unreachable!();
                     };
-                    items.extend(more_items);
+                    items.extend(*more_items);
                 }
                 continue;
             }
@@ -587,11 +587,11 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
             strip_wikidot_scored_inline_markers(&mut p_elems);
             elements.insert(
                 i,
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     p_elems,
                     AttributeMap::new(),
-                )),
+                ))),
             );
             i += 1;
             continue;
@@ -679,11 +679,11 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                 strip_wikidot_scored_inline_markers(&mut p_elems);
                 elements.insert(
                     prefix_start,
-                    Element::Container(Container::new(
+                    Element::Container(Box::new(Container::new(
                         ContainerType::Paragraph,
                         p_elems,
                         AttributeMap::new(),
-                    )),
+                    ))),
                 );
                 i = prefix_start + 1;
                 continue;
@@ -765,7 +765,7 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                         } = item
                         {
                             out.push(Element::Text(std::borrow::Cow::Borrowed(marker)));
-                            out.extend(li_elems);
+                            out.extend(*li_elems);
                         }
                     }
                     Some(out)
@@ -800,11 +800,11 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                     strip_wikidot_scored_inline_markers(&mut p_elems);
                     elements.insert(
                         prefix_start,
-                        Element::Container(Container::new(
+                        Element::Container(Box::new(Container::new(
                             ContainerType::Paragraph,
                             p_elems,
                             AttributeMap::new(),
-                        )),
+                        ))),
                     );
                     i = prefix_start + 1;
                 } else {
@@ -1257,7 +1257,7 @@ pub(super) fn lower_inline_anchors_with_trailing_open<'t>(elems: &mut Vec<Elemen
                 body.push(next);
             }
             out.push(Element::Anchor {
-                elements: body,
+                elements: Box::new(body),
                 attributes: clean,
                 target,
             });
@@ -1309,7 +1309,7 @@ pub(super) fn empty_anchor<'t>(
     target: Option<crate::tree::AnchorTarget>,
 ) -> Element<'t> {
     Element::Anchor {
-        elements: Vec::new(),
+        elements: Box::new(Vec::new()),
         attributes: attrs.clone(),
         target,
     }
@@ -1503,7 +1503,7 @@ pub(super) fn lower_wikidot_anchor_table_and_tail_fixes<'t>(
                 let lowered = vec![
                     empty_anchor(&outer_attrs, outer_target),
                     Element::Anchor {
-                        elements: inner_elems,
+                        elements: Box::new(inner_elems),
                         attributes: inner_clean,
                         target: inner_t,
                     },
@@ -1691,7 +1691,7 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
             };
             lead_elems.pop(); // remove inner InlineAnchorClose
             let inner_anchor = Element::Anchor {
-                elements: lead_elems,
+                elements: Box::new(lead_elems),
                 attributes: inner_attrs,
                 target: inner_target,
             };
@@ -1776,7 +1776,7 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
     };
     all.pop(); // remove inner InlineAnchorClose
     let inner_anchor = Element::Anchor {
-        elements: all,
+        elements: Box::new(all),
         attributes: inner_attrs,
         target: inner_target,
     };
@@ -1818,11 +1818,11 @@ pub(super) fn lower_wikidot_cross_blockquote_anchors<'t>(
                 lower_inline_anchors_with_trailing_open(&mut lead);
                 elements.insert(
                     i,
-                    Element::Container(Container::new(
+                    Element::Container(Box::new(Container::new(
                         ContainerType::Paragraph,
                         lead,
                         AttributeMap::new(),
-                    )),
+                    ))),
                 );
                 let Element::Container(bq_mut) = &mut elements[i + 1] else {
                     unreachable!();
@@ -1867,7 +1867,7 @@ pub(super) fn lower_wikidot_cross_blockquote_anchors<'t>(
             };
             inner.pop(); // remove InlineAnchorClose
             second_mut.elements_mut().push(Element::Anchor {
-                elements: inner,
+                elements: Box::new(inner),
                 attributes: clean_attrs,
                 target,
             });
@@ -1893,11 +1893,11 @@ pub(super) fn lower_wikidot_cross_blockquote_anchors<'t>(
                 let tail: Vec<_> = elements.drain(i + 1..end).collect();
                 elements.insert(
                     i + 1,
-                    Element::Container(Container::new(
+                    Element::Container(Box::new(Container::new(
                         ContainerType::Paragraph,
                         tail,
                         AttributeMap::new(),
-                    )),
+                    ))),
                 );
             }
         }
@@ -2000,7 +2000,7 @@ pub(super) fn lower_wikidot_blockquote_anchor_tree<'t>(
         };
         let inner = std::mem::take(mid_mut.elements_mut());
         mid_mut.elements_mut().push(Element::Anchor {
-            elements: inner,
+            elements: Box::new(inner),
             attributes: attrs.clone(),
             target,
         });
@@ -2082,7 +2082,7 @@ pub(super) fn lower_wikidot_blockquote_anchor_tree<'t>(
         p_elems.insert(
             0,
             Element::Anchor {
-                elements: before,
+                elements: Box::new(before),
                 attributes: attrs,
                 target,
             },
@@ -2162,7 +2162,7 @@ pub(super) fn lower_wikidot_blockquote_anchor_tree<'t>(
         };
         inner.pop(); // remove InlineAnchorClose
         elems.push(Element::Anchor {
-            elements: inner,
+            elements: Box::new(inner),
             attributes: attrs,
             target,
         });
@@ -2196,7 +2196,7 @@ pub(super) fn lower_wikidot_blockquote_anchor_tree<'t>(
         };
         inner.pop(); // remove InlineAnchorClose
         child_mut.elements_mut().push(Element::Anchor {
-            elements: inner,
+            elements: Box::new(inner),
             attributes: attrs,
             target,
         });
@@ -2278,10 +2278,7 @@ pub(super) fn wikidot_crossed_numbered_quote(element: &Element<'_>) -> bool {
 /// opener is literal text and keeps its break.
 pub(super) fn wikidot_scored_alias_open_joins_previous_line<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Option<usize>
-where
-    'r: 't,
-{
+) -> Option<usize> {
     if !parser.settings().layout.legacy() {
         return None;
     }
@@ -2294,10 +2291,7 @@ where
 
 pub(crate) fn wikidot_scored_alias_open_after_break<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     parser.settings().layout.legacy()
         && matches!(
             parser.look_ahead(0).map(|token| token.token),
@@ -2306,15 +2300,12 @@ where
         && wikidot_scored_alias_open_in_run(parser, false).is_some()
 }
 
-pub(crate) fn wikidot_scored_alias_open_here<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+pub(crate) fn wikidot_scored_alias_open_here<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlock {
         return false;
     }
     let source = parser.full_text().inner();
-    let head = &source[parser.current().span.end.min(source.len())..];
+    let head = &source[parser.current().span_end().min(source.len())..];
     let name_end = head
         .find(|character: char| character.is_whitespace() || character == ']')
         .unwrap_or(head.len());
@@ -2339,10 +2330,7 @@ where
 pub(super) fn wikidot_scored_alias_open_in_run<'r, 't>(
     parser: &Parser<'r, 't>,
     start_at_current: bool,
-) -> Option<usize>
-where
-    'r: 't,
-{
+) -> Option<usize> {
     let source = parser.full_text().inner();
     let mut steps = 0usize;
     let mut saw_break = false;
@@ -2364,7 +2352,7 @@ where
                 if !saw_break {
                     return None;
                 }
-                let head = source.get(token.span.end..)?;
+                let head = source.get(token.span_end()..)?;
                 let name_end = head
                     .find(|character: char| character.is_whitespace() || character == ']')
                     .unwrap_or(head.len());
@@ -2400,7 +2388,7 @@ pub(super) fn wikidot_source_ends_with_anchor_close_ws(source: &str) -> bool {
 
 pub(super) fn wikidot_scored_anchor_close_before_eof_ws(parser: &Parser<'_, '_>) -> bool {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let before = source.get(..start).unwrap_or("");
     let ends_with_anchor_close = before
         .len()
@@ -2426,7 +2414,7 @@ pub(super) fn wikidot_scored_close_joins_late_line(
     parser: &Parser<'_, '_>,
 ) -> Option<usize> {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     if !source[..start].ends_with("]]") {
         return None;
     }
@@ -2453,7 +2441,7 @@ pub(super) fn wikidot_scored_close_joins_late_line(
         | Token::TableColumnCenter
         | Token::TableColumnTitle => true,
         Token::LeftBlock => {
-            let head = &source[first.span.end..];
+            let head = &source[first.span_end()..];
             let name_end = head
                 .find(|c: char| c.is_whitespace() || c == ']')
                 .unwrap_or(head.len());
@@ -2473,12 +2461,9 @@ pub(super) fn wikidot_scored_close_joins_late_line(
 /// Returns the byte one past the line's `]]` when the current line is one.
 pub(super) fn wikidot_tail_stray_closer_line<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Option<usize>
-where
-    'r: 't,
-{
+) -> Option<usize> {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start.min(source.len());
+    let start = parser.current().span_start().min(source.len());
     let line_start = source[..start].rfind('\n').map_or(0, |offset| offset + 1);
     let line_end = source[start..]
         .find('\n')
@@ -2505,15 +2490,15 @@ mod tests {
     use super::*;
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn anchor_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]")))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("[[/a]]"))))
     }
 
     #[test]
@@ -2552,11 +2537,11 @@ mod tests {
         ]);
         let mut pair = vec![
             paragraph(Vec::new()),
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Blockquote,
                 vec![inner_paragraph],
                 AttributeMap::new(),
-            )),
+            ))),
         ];
 
         assert!(lower_wikidot_unscored_outer_bq_inner_scored(
@@ -2570,7 +2555,11 @@ mod tests {
         ctype: ContainerType,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Container::new(ctype, elements, AttributeMap::new()))
+        Element::Container(Box::new(Container::new(
+            ctype,
+            elements,
+            AttributeMap::new(),
+        )))
     }
 
     fn scored_open() -> Element<'static> {
@@ -2593,7 +2582,7 @@ mod tests {
         }
         Element::Partial(PartialElement::InlineSpanOpen(
             attrs,
-            cow!("[[span_]]"),
+            Box::new(cow!("[[span_]]")),
             false,
         ))
     }
@@ -2613,7 +2602,7 @@ mod tests {
         Element::List {
             ltype,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -2622,13 +2611,13 @@ mod tests {
 
     fn list_item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
-            elements,
+            elements: Box::new(elements),
             attributes: AttributeMap::new(),
         }
     }
 
     fn table_with_anchor(table_type: crate::tree::TableType) -> Element<'static> {
-        Element::Table(crate::tree::Table {
+        Element::Table(Box::new(crate::tree::Table {
             table_type,
             attributes: AttributeMap::new(),
             rows: vec![crate::tree::TableRow {
@@ -2639,13 +2628,13 @@ mod tests {
                     align: None,
                     attributes: AttributeMap::new(),
                     elements: vec![Element::Anchor {
-                        elements: Vec::new(),
+                        elements: Box::new(Vec::new()),
                         attributes: AttributeMap::new(),
                         target: None,
                     }],
                 }],
             }],
-        })
+        }))
     }
 
     fn tab(
@@ -2707,11 +2696,11 @@ mod tests {
             crate::layout::Layout::Wikidot,
         );
         let tokenization = crate::tokenize("abc");
-        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken {
-            token: Token::LineBreak,
-            slice: "b",
-            span: 1..2,
-        }]);
+        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken::new(
+            Token::LineBreak,
+            "b",
+            1..2,
+        )]);
         let parser = Parser::new(&custom, &page_info, &settings);
         let mut stack = ParagraphStack::new_wikidot();
         maybe_push_wikidot_split_scored_anchor_list_break(&parser, &mut stack, 10);
@@ -2912,11 +2901,11 @@ mod tests {
     fn blockquote_joins_literalizes_div_align_and_scored_div() {
         let mut attrs = AttributeMap::new();
         attrs.insert_raw(cow!("class"), cow!("x"));
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![scored_open(), text!("inner"), anchor_close()],
             attrs,
-        ))];
+        )))];
         lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
         assert!(matches!(&elements[0], Element::Container(_)));
 
@@ -2929,11 +2918,11 @@ mod tests {
 
         let mut attrs = AttributeMap::new();
         attrs.insert_raw(cow!(crate::tree::WIKIDOT_SCORED_DIV_MARKER), cow!(""));
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![scored_open(), text!("\na\n"), anchor_close()],
             attrs,
-        ))];
+        )))];
         lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
         assert!(
             elements
@@ -3097,11 +3086,11 @@ mod tests {
         let mut attrs = AttributeMap::new();
         attrs.insert_raw(cow!(crate::tree::WIKIDOT_SCORED_DIV_MARKER), cow!(""));
         let scored_div = || {
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![text!("a"), Element::LineBreak, text!("b")],
                 attrs.clone(),
-            ))
+            )))
         };
         let mut elements = vec![Element::DefinitionList(vec![
             deflist_item("k1", vec![scored_div()]),
@@ -3121,11 +3110,11 @@ mod tests {
                 .any(|e| matches!(e, Element::Text(t) if t == "next"))
         );
 
-        let unscored_div = Element::Container(Container::new(
+        let unscored_div = Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![paragraph(vec![text!("p")])],
             AttributeMap::new(),
-        ));
+        )));
         let mut elements = vec![
             Element::DefinitionList(vec![deflist_item("k", vec![unscored_div])]),
             paragraph(vec![text!("next")]),
@@ -3144,7 +3133,7 @@ mod tests {
             paragraph(vec![scored_open(), text!("a"), anchor_close()]),
             paragraph(vec![
                 Element::Html {
-                    contents: cow!("<b>"),
+                    contents: Box::new(cow!("<b>")),
                     attributes: AttributeMap::new(),
                 },
                 text!("b"),
@@ -3511,9 +3500,9 @@ mod tests {
             vec![Element::List {
                 ltype: ListType::Numbered,
                 attributes: AttributeMap::new(),
-                items: vec![ListItem::SubList {
+                items: Box::new(vec![ListItem::SubList {
                     element: Box::new(text!("x")),
-                }],
+                }]),
                 wikidot_explicit_block: false,
                 wikidot_unclosed: false,
                 wikidot_marker_head_spawn: false,
@@ -3527,11 +3516,11 @@ mod tests {
             crate::layout::Layout::Wikijump,
         );
         let tokenization = crate::tokenize("\n");
-        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken {
-            token: Token::LineBreak,
-            slice: "\n",
-            span: 0..1,
-        }]);
+        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken::new(
+            Token::LineBreak,
+            "\n",
+            0..1,
+        )]);
         let parser = Parser::new(&custom, &page_info, &settings);
         assert!(wikidot_scored_alias_open_joins_previous_line(&parser).is_none());
 
@@ -3540,20 +3529,20 @@ mod tests {
             crate::layout::Layout::Wikidot,
         );
         let tokenization = crate::tokenize("[[a_");
-        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken {
-            token: Token::LeftBlock,
-            slice: "[[a_",
-            span: 0..4,
-        }]);
+        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken::new(
+            Token::LeftBlock,
+            "[[a_",
+            0..4,
+        )]);
         let parser = Parser::new(&custom, &page_info, &legacy);
         assert!(wikidot_scored_alias_open_in_run(&parser, true).is_none());
 
         let tokenization = crate::tokenize("abc");
-        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken {
-            token: Token::Other,
-            slice: "",
-            span: 0..0,
-        }]);
+        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken::new(
+            Token::Other,
+            "",
+            0..0,
+        )]);
         let parser = Parser::new(&custom, &page_info, &legacy);
         assert!(wikidot_scored_close_joins_late_line(&parser).is_none());
     }
@@ -3563,7 +3552,7 @@ mod tests {
         let mut elements = vec![
             table_with_anchor(crate::tree::TableType::Simple),
             Element::Anchor {
-                elements: vec![text!("a"), Element::LineBreak, text!("tail")],
+                elements: Box::new(vec![text!("a"), Element::LineBreak, text!("tail")]),
                 attributes: AttributeMap::new(),
                 target: None,
             },
@@ -3632,7 +3621,7 @@ mod tests {
             table_with_anchor(crate::tree::TableType::Simple),
             Element::LineBreak,
             Element::Anchor {
-                elements: vec![text!("a"), Element::LineBreak, text!("tail")],
+                elements: Box::new(vec![text!("a"), Element::LineBreak, text!("tail")]),
                 attributes: AttributeMap::new(),
                 target: None,
             },
@@ -3665,11 +3654,11 @@ mod tests {
     fn deflist_div_breaks_keep_tail_without_following_paragraph() {
         let mut attrs = AttributeMap::new();
         attrs.insert_raw(cow!(crate::tree::WIKIDOT_SCORED_DIV_MARKER), cow!(""));
-        let scored_div = Element::Container(Container::new(
+        let scored_div = Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![text!("a"), Element::LineBreak, text!("b")],
             attrs,
-        ));
+        )));
         let mut elements = vec![Element::DefinitionList(vec![deflist_item(
             "k",
             vec![scored_div],
@@ -3677,11 +3666,11 @@ mod tests {
         lower_wikidot_deflist_div_breaks(&mut elements);
         assert!(elements.len() >= 2);
 
-        let unscored_div = Element::Container(Container::new(
+        let unscored_div = Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![paragraph(vec![text!("p")])],
             AttributeMap::new(),
-        ));
+        )));
         let mut elements = vec![Element::DefinitionList(vec![deflist_item(
             "k",
             vec![unscored_div],
@@ -3737,15 +3726,17 @@ mod coverage_batch5_scored_anchor_tests {
     use super::*;
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn anchor_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("\u{5b}\u{5b}/a]]")))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
+            "\u{5b}\u{5b}/a]]"
+        ))))
     }
 
     fn scored_open() -> Element<'static> {
@@ -3759,16 +3750,16 @@ mod coverage_batch5_scored_anchor_tests {
 
     #[test]
     fn note_collapse_keeps_following_block_element() {
-        let note = Element::Container(Container::new(
+        let note = Element::Container(Box::new(Container::new(
             ContainerType::Note,
             vec![scored_open(), text!("inner"), anchor_close()],
             AttributeMap::new(),
-        ));
-        let table = Element::Table(crate::tree::Table {
+        )));
+        let table = Element::Table(Box::new(crate::tree::Table {
             table_type: crate::tree::TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        });
+        }));
         let mut elements = vec![note, table];
         lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
         assert!(
@@ -3778,11 +3769,11 @@ mod coverage_batch5_scored_anchor_tests {
 
     #[test]
     fn table_anchor_tail_fix_without_paragraph_outer_keeps_anchor() {
-        let table = Element::Table(crate::tree::Table {
+        let table = Element::Table(Box::new(crate::tree::Table {
             table_type: crate::tree::TableType::Advanced,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        });
+        }));
         let mut elements = vec![
             Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
             table,
@@ -3811,14 +3802,16 @@ mod coverage_batch5_scored_anchor_tests {
         let list = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
-                elements: vec![
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![
                     Element::Partial(PartialElement::InlineAnchorOpen(attrs, None)),
                     text!("a"),
-                    Element::Partial(PartialElement::InlineAnchorClose(cow!(""))),
-                ],
+                    Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
+                        ""
+                    )))),
+                ]),
                 attributes: AttributeMap::new(),
-            }],
+            }]),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,

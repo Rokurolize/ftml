@@ -69,7 +69,7 @@ fn visit_elements_mut<'t>(
                 visit_elements_mut(&mut frame.children, transform)
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter_mut() {
                     match item {
                         ListItem::Elements { elements, .. } => {
                             visit_elements_mut(elements, transform)
@@ -243,7 +243,7 @@ fn repair_swapped_walk_into<'t>(
             repair_swapped_walk(&mut frame.children, flags, region)
         }
         Element::List { items, .. } => {
-            for item in items {
+            for item in items.iter_mut() {
                 if let ListItem::Elements { elements, .. } = item {
                     repair_swapped_walk(elements, flags, region);
                 }
@@ -382,7 +382,7 @@ fn unwrap_leaked_heading_span_in_list_items<'t>(items: &mut [ListItem<'t>]) {
                     && span.attributes().is_effectively_empty()
                 {
                     let inner = std::mem::take(span.elements_mut());
-                    *elements = inner;
+                    **elements = inner;
                 }
             }
             ListItem::SubList { element } => {
@@ -434,10 +434,10 @@ fn retain_cross_line_empty_div_list<'t>(elements: &mut Vec<Element<'t>>, source:
         0,
         Element::List {
             ltype,
-            items: vec![ListItem::Elements {
-                elements: Vec::new(),
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(Vec::new()),
                 attributes: AttributeMap::new(),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -694,7 +694,7 @@ fn repair_quote_elements_inner<'t>(
                 repair_quote_elements_inner(&mut frame.children, child_in_quote, flags)
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter_mut() {
                     match item {
                         ListItem::Elements { elements, .. } => {
                             repair_quote_elements_inner(elements, child_in_quote, flags)
@@ -841,11 +841,11 @@ fn restore_quoted_collapsible_bodies<'t>(elements: &mut Vec<Element<'t>>) {
             let Element::Collapsible(collapsible) = &mut elements[index] else {
                 unreachable!();
             };
-            collapsible.elements = vec![Element::Container(Container::new(
+            collapsible.elements = vec![Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![body],
                 AttributeMap::new(),
-            ))];
+            )))];
         }
         index += 1;
     }
@@ -935,11 +935,11 @@ fn paragraph_heading_collapsible_continuation<'t>(elements: &mut Vec<Element<'t>
             }
             elements.insert(
                 index,
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     vec![Element::Container(span)],
                     AttributeMap::new(),
-                )),
+                ))),
             );
         }
         index += 1;
@@ -985,11 +985,11 @@ fn paragraph_heading_body_continuation<'t>(elements: &mut Vec<Element<'t>>) {
             }
             elements.insert(
                 index,
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     children,
                     AttributeMap::new(),
-                )),
+                ))),
             );
         }
         index += 1;
@@ -1032,11 +1032,11 @@ fn wrap_text_before_collapsible<'t>(elements: &mut Vec<Element<'t>>) {
             let tail: Vec<Element<'t>> = elements.splice(start..index, []).collect();
             elements.insert(
                 start,
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     tail,
                     AttributeMap::new(),
-                )),
+                ))),
             );
             index = start + 1;
         }
@@ -1057,11 +1057,11 @@ fn wrap_toc_tails<'t>(elements: &mut Vec<Element<'t>>) {
             let tail: Vec<Element<'t>> = elements.splice(index + 1..end, []).collect();
             elements.insert(
                 index + 1,
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     tail,
                     AttributeMap::new(),
-                )),
+                ))),
             );
         }
         index += 1;
@@ -1094,7 +1094,7 @@ fn repair_footnote_shapes<'t>(
         root.push(Element::FootnoteBlock {
             title: None,
             hide: false,
-            wikidot_wrappers: Vec::new(),
+            wikidot_wrappers: Box::new(Vec::new()),
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
@@ -1266,7 +1266,7 @@ fn push_into_empty_collapsible_content<'t>(
             false
         }
         Element::List { items, .. } => {
-            for item in items {
+            for item in items.iter_mut() {
                 let pushed = match item {
                     ListItem::Elements { elements, .. } => {
                         elements.iter_mut().any(|element| {
@@ -1374,17 +1374,17 @@ mod targeted_collapsible_placement_tests {
     };
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -1424,9 +1424,9 @@ mod targeted_collapsible_placement_tests {
     #[test]
     fn collapsible_placement_vector_helpers_cover_shape_branches() {
         let mut elements = vec![list(vec![ListItem::Elements {
-            elements: vec![collapsible(vec![paragraph(vec![Element::Text(cow!(
-                "tail"
-            ))])])],
+            elements: Box::new(vec![collapsible(vec![paragraph(vec![Element::Text(
+                cow!("tail"),
+            )])])]),
             attributes: AttributeMap::new(),
         }])];
         relocate_empty_collapsible_list_tail(&mut elements);
@@ -1461,28 +1461,28 @@ mod targeted_collapsible_placement_tests {
             cow!(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER),
             cow!(""),
         );
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(cow!("tail"))],
             attrs,
-        ))];
+        )))];
         unwrap_heading_tail_paragraphs(&mut elements);
         assert_eq!(elements.len(), 1);
         unwrap_heading_tail_paragraphs(&mut Vec::new());
 
         let mut elements = vec![
             collapsible(Vec::new()),
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 vec![Element::LineBreak, Element::Text(cow!("\nrest"))],
                 AttributeMap::new(),
-            )),
+            ))),
             collapsible(Vec::new()),
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 vec![Element::LineBreak, Element::Text(cow!("\n"))],
                 AttributeMap::new(),
-            )),
+            ))),
         ];
         paragraph_heading_collapsible_continuation(&mut elements);
         assert_eq!(elements.len(), 4);
@@ -1497,24 +1497,24 @@ mod targeted_collapsible_placement_tests {
             cow!(crate::tree::WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER),
             cow!(""),
         );
-        let body_owner = Element::Container(Container::new(
+        let body_owner = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             Vec::new(),
             attrs,
-        ));
+        )));
         let mut elements = vec![
             body_owner.clone(),
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 vec![Element::LineBreak, Element::Text(cow!("\nrest"))],
                 AttributeMap::new(),
-            )),
+            ))),
             body_owner,
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 vec![Element::LineBreak, Element::Text(cow!("\n"))],
                 AttributeMap::new(),
-            )),
+            ))),
         ];
         paragraph_heading_body_continuation(&mut elements);
         assert_eq!(elements.len(), 4);
@@ -1585,14 +1585,14 @@ mod targeted_collapsible_placement_tests {
         assert!(!element_has_visible_text(&invisible));
         assert!(element_has_visible_text(&paragraph(vec![visible.clone()])));
         assert!(element_has_visible_text(&Element::Anchor {
-            elements: vec![visible.clone()],
+            elements: Box::new(vec![visible.clone()]),
             attributes: AttributeMap::new(),
             target: None,
         }));
         assert!(element_has_visible_text(&Element::Color {
-            color: cow!("red"),
+            color: Box::new(cow!("red")),
             background: false,
-            elements: vec![visible.clone()],
+            elements: Box::new(vec![visible.clone()]),
             attributes: AttributeMap::new(),
         }));
         assert!(element_has_visible_text(&collapsible(vec![
@@ -1634,7 +1634,7 @@ mod targeted_collapsible_placement_tests {
             paragraph(Vec::new()),
         ));
         let mut list_element = list(vec![ListItem::Elements {
-            elements: vec![frame(class_attrs.clone(), Vec::new())],
+            elements: Box::new(vec![frame(class_attrs.clone(), Vec::new())]),
             attributes: AttributeMap::new(),
         }]);
         assert!(push_into_empty_collapsible_content(
@@ -1685,11 +1685,11 @@ mod targeted_collapsible_placement_tests {
 
         let mut class_attrs = AttributeMap::new();
         class_attrs.insert("class", cow!("collapsible-block-content"));
-        let align = Element::Container(Container::new(
+        let align = Element::Container(Box::new(Container::new(
             ContainerType::Align(crate::tree::Alignment::Center),
             vec![Element::Text(cow!("a"))],
             AttributeMap::new(),
-        ));
+        )));
         let mut elements = vec![
             frame(class_attrs.clone(), Vec::new()),
             align,
@@ -1714,14 +1714,14 @@ mod targeted_collapsible_placement_tests {
 
         let inner = Element::List {
             ltype: crate::tree::ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: vec![Element::Container(Container::new(
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![Element::Container(Box::new(Container::new(
                     ContainerType::Span,
                     vec![Element::Text(cow!("x"))],
                     AttributeMap::new(),
-                ))],
+                )))]),
                 attributes: AttributeMap::new(),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -1745,9 +1745,9 @@ mod targeted_collapsible_placement_tests {
         };
         let mut elements = vec![
             list(vec![ListItem::Elements {
-                elements: vec![collapsible(vec![paragraph(vec![Element::Text(cow!(
-                    "tail"
-                ))])])],
+                elements: Box::new(vec![collapsible(vec![paragraph(vec![
+                    Element::Text(cow!("tail")),
+                ])])]),
                 attributes: AttributeMap::new(),
             }]),
             paragraph(vec![Element::Text(cow!("a"))]),
@@ -1778,11 +1778,11 @@ mod targeted_collapsible_placement_tests {
         let mut region = 0;
         repair_swapped_walk_into(&mut include, &[true], &mut region);
 
-        let mut container = Element::Container(Container::new(
+        let mut container = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(cow!("x"))],
             AttributeMap::new(),
-        ));
+        )));
         let _ =
             push_into_empty_collapsible_content(&mut container, paragraph(Vec::new()));
     }
@@ -1800,7 +1800,7 @@ mod targeted_collapsible_extra_tests {
     fn test_list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -1813,7 +1813,7 @@ mod targeted_collapsible_extra_tests {
         let mut region = 0;
         let list_element = test_list(vec![
             ListItem::Elements {
-                elements: vec![Element::Text(cow!("x"))],
+                elements: Box::new(vec![Element::Text(cow!("x"))]),
                 attributes: AttributeMap::new(),
             },
             ListItem::SubList {
@@ -1824,15 +1824,15 @@ mod targeted_collapsible_extra_tests {
         repair_swapped_walk(&mut elements, &[], &mut region);
 
         let span_item = ListItem::Elements {
-            elements: vec![Element::Container(Container::new(
+            elements: Box::new(vec![Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 vec![Element::Text(cow!("x"))],
                 AttributeMap::new(),
-            ))],
+            )))]),
             attributes: AttributeMap::new(),
         };
         let plain_item = ListItem::Elements {
-            elements: vec![Element::Text(cow!("plain"))],
+            elements: Box::new(vec![Element::Text(cow!("plain"))]),
             attributes: AttributeMap::new(),
         };
         let non_list_sub = ListItem::SubList {
@@ -1841,7 +1841,7 @@ mod targeted_collapsible_extra_tests {
         let inner_list = test_list(vec![span_item, plain_item]);
         let mut items = vec![
             ListItem::Elements {
-                elements: vec![Element::Text(cow!("head"))],
+                elements: Box::new(vec![Element::Text(cow!("head"))]),
                 attributes: AttributeMap::new(),
             },
             ListItem::SubList {

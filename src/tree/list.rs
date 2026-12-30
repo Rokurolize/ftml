@@ -28,7 +28,7 @@ use strum_macros::IntoStaticStr;
 pub enum ListItem<'t> {
     Elements {
         attributes: AttributeMap<'t>,
-        elements: Vec<Element<'t>>,
+        elements: Box<Vec<Element<'t>>>,
     },
 
     SubList {
@@ -45,7 +45,7 @@ impl ListItem<'_> {
                 elements,
             } => ListItem::Elements {
                 attributes: attributes.to_owned(),
-                elements: elements_to_owned(elements),
+                elements: Box::new(elements_to_owned(elements)),
             },
             ListItem::SubList { element } => {
                 let element: &Element = element;

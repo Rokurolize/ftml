@@ -477,7 +477,7 @@ pub(crate) fn recorder_take() -> Vec<(BlockKind, usize, usize)> {
 
 #[cfg(test)]
 pub(crate) fn compute_wikidot_block_pairs<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     source: &'t str,
     page_info: &PageInfo<'t>,
 ) -> WikidotBlockPairs {
@@ -500,7 +500,7 @@ pub(crate) fn compute_wikidot_block_pairs<'t>(
 }
 
 pub(super) fn compute_wikidot_block_pairs_with_precomputed<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     source: &'t str,
     page_info: &PageInfo<'t>,
     literal: &LiteralRegionIndex,
@@ -723,7 +723,7 @@ fn table_gaps_have_stray_row_opener(
 }
 
 fn segment_head_name(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     start: usize,
     break_at_right_link: bool,
 ) -> Option<(Range<usize>, usize)> {
@@ -731,7 +731,7 @@ fn segment_head_name(
     while tokens.get(index)?.token == Token::Whitespace {
         index += 1;
     }
-    let name_start = tokens.get(index)?.span.start;
+    let name_start = tokens.get(index)?.span_start();
     let mut name_end = name_start;
     loop {
         let token = tokens.get(index)?;
@@ -743,7 +743,7 @@ fn segment_head_name(
             | Token::InputEnd => break,
             Token::RightLink if break_at_right_link => break,
             _ => {
-                name_end = token.span.end;
+                name_end = token.span_end();
                 index += 1;
             }
         }
@@ -832,7 +832,7 @@ struct ScanIndex<'a, 't> {
 }
 
 struct Scanner<'a, 't> {
-    tokens: &'a [ExtractedToken<'t>],
+    tokens: &'a [ExtractedToken],
     source: &'t str,
     index: ScanIndex<'a, 't>,
     memos: ScanMemos,
@@ -842,7 +842,7 @@ struct Scanner<'a, 't> {
 
 impl<'a, 't> Scanner<'a, 't> {
     fn new(
-        tokens: &'a [ExtractedToken<'t>],
+        tokens: &'a [ExtractedToken],
         source: &'t str,
         page_info: &PageInfo<'t>,
         literal: &LiteralRegionIndex,
@@ -866,8 +866,8 @@ impl<'a, 't> Scanner<'a, 't> {
         }
         let mut zones: Vec<(usize, usize)> = Vec::new();
         for (range_start, range_end) in zone_ranges {
-            let start = tokens.partition_point(|token| token.span.end <= range_start);
-            let end = tokens.partition_point(|token| token.span.start < range_end);
+            let start = tokens.partition_point(|token| token.span_end() <= range_start);
+            let end = tokens.partition_point(|token| token.span_start() < range_end);
             if start < end {
                 if let Some(last) = zones.last_mut()
                     && start <= last.1
@@ -906,7 +906,7 @@ impl<'a, 't> Scanner<'a, 't> {
                     first_content = Some(token.token);
                 }
                 if matches!(token.token, Token::LineBreak | Token::ParagraphBreak) {
-                    end_byte = token.span.start;
+                    end_byte = token.span_start();
                     cursor += 1;
                     break;
                 }
@@ -916,7 +916,7 @@ impl<'a, 't> Scanner<'a, 't> {
             heading_line.push(is_heading);
             if is_heading {
                 heading_line_end_bytes.push(end_byte);
-                heading_ranges.push((tokens[index].span.start, end_byte));
+                heading_ranges.push((tokens[index].span_start(), end_byte));
             }
             index = cursor;
             line += 1;
@@ -944,7 +944,7 @@ impl<'a, 't> Scanner<'a, 't> {
             for (offset, token) in tokens[start..end].iter().enumerate() {
                 let t = start + offset;
                 if is_column(token.token) {
-                    last_column_end = Some(token.span.end);
+                    last_column_end = Some(token.span_end());
                 }
                 if !matches!(
                     token.token,
@@ -970,7 +970,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 continue;
             }
             for t in start..end {
-                if tokens[t].span.start >= frag_start {
+                if tokens[t].span_start() >= frag_start {
                     // L8.5: fragment-row div/collapsible heads stay visible
                     // so the pairing matrix can bind them (render-interior
                     // flat); every other head on the fragment keeps the
@@ -1069,7 +1069,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 if !matches!(token.token, Token::LeftBlock | Token::LeftBlockStar) {
                     continue;
                 }
-                let Some(mark) = div_marks.get(&token.span.start) else {
+                let Some(mark) = div_marks.get(&token.span_start()) else {
                     continue;
                 };
                 if mark.balance_before == 0
@@ -1078,12 +1078,12 @@ impl<'a, 't> Scanner<'a, 't> {
                 {
                     continue;
                 }
-                let line_end = source[token.span.start..]
+                let line_end = source[token.span_start()..]
                     .find('\n')
-                    .map_or(source.len(), |offset| token.span.start + offset);
+                    .map_or(source.len(), |offset| token.span_start() + offset);
                 let mut own_line_closer = None;
                 for (closer, closer_token) in tokens.iter().enumerate().skip(index + 1) {
-                    if closer_token.span.start >= line_end {
+                    if closer_token.span_start() >= line_end {
                         break;
                     }
                     if scanner
@@ -1124,7 +1124,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 }
                 scanner.index.surplus_div_heads.insert(index);
                 for (closer, closer_token) in tokens.iter().enumerate().skip(index + 1) {
-                    if closer_token.span.start >= line_end {
+                    if closer_token.span_start() >= line_end {
                         break;
                     }
                     if scanner
@@ -1139,7 +1139,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 if !matches!(token.token, Token::LeftBlock | Token::LeftBlockStar) {
                     continue;
                 }
-                let Some(mark) = div_marks.get(&token.span.start) else {
+                let Some(mark) = div_marks.get(&token.span_start()) else {
                     continue;
                 };
                 if mark.balance_before != 0
@@ -1156,12 +1156,12 @@ impl<'a, 't> Scanner<'a, 't> {
                 if !head.has_args {
                     continue;
                 }
-                let line_end = source[token.span.start..]
+                let line_end = source[token.span_start()..]
                     .find('\n')
-                    .map_or(source.len(), |offset| token.span.start + offset);
+                    .map_or(source.len(), |offset| token.span_start() + offset);
                 let mut activated = false;
                 for (closer, closer_token) in tokens.iter().enumerate().skip(index + 1) {
-                    if closer_token.span.start >= line_end {
+                    if closer_token.span_start() >= line_end {
                         break;
                     }
                     if scanner
@@ -1190,7 +1190,7 @@ impl<'a, 't> Scanner<'a, 't> {
             if self.tokens[index].token == Token::LeftBlock
                 && let Some((name, name_end)) =
                     segment_head_name(self.tokens, index, false)
-                && name.start == self.tokens[index].span.end
+                && name.start == self.tokens[index].span_end()
                 && &self.source[name] == "footnote"
                 && self
                     .tokens
@@ -1201,7 +1201,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 let closer_byte = self
                     .footnote_closer_byte(name_end + 1)
                     .unwrap_or(self.source.len());
-                zones.push((self.tokens[index].span.start, zone_end.min(closer_byte)));
+                zones.push((self.tokens[index].span_start(), zone_end.min(closer_byte)));
                 index = name_end + 1;
                 continue;
             }
@@ -1232,7 +1232,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 Token::LeftBlock => {
                     if let Some((name, name_end)) =
                         segment_head_name(self.tokens, index, false)
-                        && name.start == token.span.end
+                        && name.start == token.span_end()
                         && &self.source[name] == "footnote"
                         && self
                             .tokens
@@ -1246,13 +1246,13 @@ impl<'a, 't> Scanner<'a, 't> {
                 Token::LeftBlockEnd => {
                     if let Some((name, name_end)) =
                         segment_head_name(self.tokens, index, true)
-                        && name.start == token.span.end
+                        && name.start == token.span_end()
                         && &self.source[name] == "footnote"
                         && self.tokens.get(name_end).is_some_and(|end| {
                             matches!(end.token, Token::RightBlock | Token::RightLink)
                         })
                     {
-                        return Some(token.span.start);
+                        return Some(token.span_start());
                     }
                 }
                 _ => {}
@@ -1276,19 +1276,19 @@ impl<'a, 't> Scanner<'a, 't> {
                 },
                 Token::LineBreak | Token::ParagraphBreak => {
                     if line_has_content {
-                        return token.span.end;
+                        return token.span_end();
                     }
                 }
                 Token::Whitespace | Token::InputStart => {}
                 Token::DiscardedControl => {
-                    if token.slice == "\u{000c}" {
+                    if token.slice_in(self.source) == "\u{000c}" {
                         line_has_content = true;
                     }
                 }
                 Token::LeftBlockEnd => {
                     if let Some((name, name_end)) =
                         segment_head_name(self.tokens, index, true)
-                        && name.start == token.span.end
+                        && name.start == token.span_end()
                         && &self.source[name] == "footnote"
                         && self.tokens.get(name_end).is_some_and(|end| {
                             matches!(end.token, Token::RightBlock | Token::RightLink)
@@ -1299,7 +1299,7 @@ impl<'a, 't> Scanner<'a, 't> {
                     line_has_content = true;
                 }
                 _ => {
-                    let slice = token.slice;
+                    let slice = token.slice_in(self.source);
                     if slice.contains('\n') {
                         let mut offset = 0usize;
                         let mut segments = slice.split('\n').peekable();
@@ -1308,7 +1308,7 @@ impl<'a, 't> Scanner<'a, 't> {
                                 line.chars().any(|character| !character.is_whitespace());
                             if segments.peek().is_some() {
                                 if line_has_content || line_content {
-                                    return token.span.start + offset + line.len() + 1;
+                                    return token.span_start() + offset + line.len() + 1;
                                 }
                                 offset += line.len() + 1;
                             } else if line_content {
@@ -1339,7 +1339,7 @@ impl<'a, 't> Scanner<'a, 't> {
         if self.on_heading_line(index) {
             return true;
         }
-        let byte = self.tokens[index].span.start;
+        let byte = self.tokens[index].span_start();
         let line_start = self.source[..byte]
             .rfind('\n')
             .map_or(0, |offset| offset + 1);
@@ -1363,11 +1363,12 @@ impl<'a, 't> Scanner<'a, 't> {
     }
 
     fn token_at_or_after(&self, byte: usize) -> usize {
-        self.tokens.partition_point(|token| token.span.start < byte)
+        self.tokens
+            .partition_point(|token| token.span_start() < byte)
     }
 
     fn head_byte(&self, head: usize) -> usize {
-        self.tokens[head].span.start
+        self.tokens[head].span_start()
     }
 
     fn on_heading_line(&self, index: usize) -> bool {
@@ -1388,7 +1389,10 @@ impl<'a, 't> Scanner<'a, 't> {
         while let Some(token) = self.tokens.get(index) {
             match token.token {
                 Token::Whitespace
-                    if token.slice.bytes().all(|b| matches!(b, b' ' | b'\t')) =>
+                    if token
+                        .slice_in(self.source)
+                        .bytes()
+                        .all(|b| matches!(b, b' ' | b'\t')) =>
                 {
                     index += 1;
                 }
@@ -1406,7 +1410,7 @@ impl<'a, 't> Scanner<'a, 't> {
         if self
             .index
             .comment_literal_regions
-            .contains(tokens.get(index)?.span.start)
+            .contains(tokens.get(index)?.span_start())
         {
             return Some(index + 1);
         }
@@ -1418,18 +1422,18 @@ impl<'a, 't> Scanner<'a, 't> {
                 return Some(literal_index);
             }
             let trailing_hyphens = token
-                .slice
+                .slice_in(self.source)
                 .bytes()
                 .rev()
                 .take_while(|byte| *byte == b'-')
                 .count();
             if trailing_hyphens >= 2
-                && trailing_hyphens < token.slice.len()
+                && trailing_hyphens < token.len()
                 && tokens.get(index + 1).is_some_and(|next| {
-                    next.token == Token::RightBracket && next.slice == "]"
+                    next.token == Token::RightBracket && next.slice_in(self.source) == "]"
                 })
             {
-                let close_end = tokens[index + 1].span.end;
+                let close_end = tokens[index + 1].span_end();
                 if close_end >= "--]".len()
                     && self
                         .index
@@ -1442,13 +1446,18 @@ impl<'a, 't> Scanner<'a, 't> {
                 }
                 return Some(index + 2);
             }
-            if !token.slice.is_empty() && token.slice.bytes().all(|byte| byte == b'-') {
-                hyphens += token.slice.len();
+            if !token.is_empty()
+                && token.slice_in(self.source).bytes().all(|byte| byte == b'-')
+            {
+                hyphens += token.len();
                 index += 1;
                 continue;
             }
-            if hyphens >= 2 && token.token == Token::RightBracket && token.slice == "]" {
-                let close_end = token.span.end;
+            if hyphens >= 2
+                && token.token == Token::RightBracket
+                && token.slice_in(self.source) == "]"
+            {
+                let close_end = token.span_end();
                 if close_end >= "--]".len()
                     && self
                         .index
@@ -1478,7 +1487,7 @@ impl<'a, 't> Scanner<'a, 't> {
             if self.tokens[index].token == Token::LeftBlock
                 && let Some(segment) = self.segment_at(index)
             {
-                let start = self.tokens[index].span.start;
+                let start = self.tokens[index].span_start();
                 if segment.include_body {
                     ranges.push(start..segment.body.start);
                     ranges.push(segment.body.end..segment.range_end);
@@ -1502,13 +1511,13 @@ impl<'a, 't> Scanner<'a, 't> {
         if !self.source[name].eq_ignore_ascii_case("iftags") {
             return None;
         }
-        let spec_start = tokens.get(after_name)?.span.start;
+        let spec_start = tokens.get(after_name)?.span_start();
         let mut index = after_name;
         let (spec_end, head_end_byte) = loop {
             let token = tokens.get(index)?;
             match token.token {
                 Token::RightBlock => {
-                    break (token.span.start, token.span.end);
+                    break (token.span_start(), token.span_end());
                 }
                 Token::InputEnd => return None,
                 _ => index += 1,
@@ -1529,7 +1538,7 @@ impl<'a, 't> Scanner<'a, 't> {
         self.index.iftags_closers.get(next_closer)?;
         let body_start = tokens
             .get(head_end_index)
-            .map_or(head_end_byte, |token| token.span.start);
+            .map_or(head_end_byte, |token| token.span_start());
         let mut depth = 1usize;
         index = head_end_index;
         let (body_end, closer_end) = loop {
@@ -1549,16 +1558,16 @@ impl<'a, 't> Scanner<'a, 't> {
                     {
                         depth -= 1;
                         if depth == 0 {
-                            let closer_start = token.span.start;
+                            let closer_start = token.span_start();
                             let mut end_index = index;
                             let closer_end = loop {
                                 let end_token = tokens.get(end_index)?;
                                 match end_token.token {
                                     Token::RightBlock => {
-                                        break end_token.span.end;
+                                        break end_token.span_end();
                                     }
                                     Token::RightLink => {
-                                        break end_token.span.start + 2;
+                                        break end_token.span_start() + 2;
                                     }
                                     Token::LineBreak
                                     | Token::ParagraphBreak
@@ -1639,7 +1648,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 | Token::ParagraphBreak
                 | Token::RightBlock => break (j, token.token),
                 Token::DiscardedControl
-                    if matches!(token.slice, "\u{000b}" | "\u{000c}") =>
+                    if matches!(token.slice_in(self.source), "\u{000b}" | "\u{000c}") =>
                 {
                     break (j, token.token);
                 }
@@ -1664,11 +1673,11 @@ impl<'a, 't> Scanner<'a, 't> {
                         let completes =
                             straddle.is_some_and(|token| {
                                 token.token == Token::RightLink
-                                    && token.span.start < segment.range_end
-                                    && segment.range_end < token.span.end
+                                    && token.span_start() < segment.range_end
+                                    && segment.range_end < token.span_end()
                             }) && self.tokens.get(segment.end).is_some_and(|token| {
                                 token.token == Token::RightBracket
-                                    && token.span.start == segment.range_end + 1
+                                    && token.span_start() == segment.range_end + 1
                             });
                         if completes {
                             fused_completion = Some(segment.end + 1);
@@ -1676,7 +1685,7 @@ impl<'a, 't> Scanner<'a, 't> {
                         }
                         j = segment.end;
                     } else {
-                        text.push_str(token.slice);
+                        text.push_str(token.slice_in(self.source));
                         j += 1;
                     }
                 }
@@ -1685,11 +1694,11 @@ impl<'a, 't> Scanner<'a, 't> {
                         name_fused = true;
                         break (j, token.token);
                     }
-                    text.push_str(token.slice);
+                    text.push_str(token.slice_in(self.source));
                     j += 1;
                 }
                 _ => {
-                    text.push_str(token.slice);
+                    text.push_str(token.slice_in(self.source));
                     j += 1;
                 }
             }
@@ -1773,7 +1782,7 @@ impl<'a, 't> Scanner<'a, 't> {
                     if !closes_on_line
                         || crate::parsing::wikidot_block_shapes::wikidot_row_head_follows(
                             self.source,
-                            token.span.end,
+                            token.span_end(),
                         )
                     {
                         return Some((j + 1, has_args));
@@ -1811,11 +1820,11 @@ impl<'a, 't> Scanner<'a, 't> {
                         let completes =
                             straddle.is_some_and(|token| {
                                 token.token == Token::RightLink
-                                    && token.span.start < segment.range_end
-                                    && segment.range_end < token.span.end
+                                    && token.span_start() < segment.range_end
+                                    && segment.range_end < token.span_end()
                             }) && self.tokens.get(segment.end).is_some_and(|token| {
                                 token.token == Token::RightBracket
-                                    && token.span.start == segment.range_end + 1
+                                    && token.span_start() == segment.range_end + 1
                             });
                         if completes {
                             return Some((segment.end + 1, has_args));
@@ -1916,24 +1925,26 @@ impl<'a, 't> Scanner<'a, 't> {
         let sep = self.tokens.get(head.name_end)?;
         if sep.token != Token::Whitespace
             && !matches!(
-                self.source.as_bytes().get(sep.span.start.saturating_sub(1)),
+                self.source
+                    .as_bytes()
+                    .get(sep.span_start().saturating_sub(1)),
                 Some(b' ' | b'\t')
             )
         {
             return None;
         }
-        let head_start = self.tokens[index].span.start;
+        let head_start = self.tokens[index].span_start();
         let head_close_token = self.tokens.get(head.head_end.checked_sub(1)?)?;
         if !matches!(head_close_token.token, Token::RightBlock | Token::RightLink) {
             return None;
         }
         let body = self
             .source
-            .get(sep.span.start..head_close_token.span.start)?;
+            .get(sep.span_start()..head_close_token.span_start())?;
         if !body.contains('\n') || body.contains(']') || !body.contains("[[/") {
             return None;
         }
-        Some((head_start, head_close_token.span.end))
+        Some((head_start, head_close_token.span_end()))
     }
 
     fn iframe_greedy_tail_range(
@@ -1945,8 +1956,8 @@ impl<'a, 't> Scanner<'a, 't> {
         if !matches!(head_end_token.token, Token::RightBlock | Token::RightLink) {
             return None;
         }
-        let close_start = head_end_token.span.start;
-        let head_start = self.tokens[index].span.start;
+        let close_start = head_end_token.span_start();
+        let head_start = self.tokens[index].span_start();
         let head_text = self.source.get(head_start..close_start)?;
         let inner = head_text.strip_prefix("[[")?;
         let (name, rest) = inner.split_once([' ', '\t'])?;
@@ -1973,7 +1984,7 @@ impl<'a, 't> Scanner<'a, 't> {
         let mut t = first;
         while t < self.tokens.len() {
             match self.tokens[t].token {
-                Token::Quote => depth += self.tokens[t].slice.len(),
+                Token::Quote => depth += self.tokens[t].len(),
                 Token::Whitespace | Token::InputStart => {}
                 _ => break,
             }
@@ -1991,14 +2002,14 @@ impl<'a, 't> Scanner<'a, 't> {
         if pos >= limit {
             return pos;
         }
-        let byte = self.tokens[pos].span.start;
+        let byte = self.tokens[pos].span_start();
         if let Some(range) = self
             .output
             .iftags_elisions
             .iter()
             .find(|range| range.contains(&byte))
         {
-            while pos < limit && self.tokens[pos].span.start < range.end {
+            while pos < limit && self.tokens[pos].span_start() < range.end {
                 pos += 1;
             }
             return pos;
@@ -2009,7 +2020,9 @@ impl<'a, 't> Scanner<'a, 't> {
                 probe += 1;
             }
             if probe < limit
-                && self.tokens[probe].slice.eq_ignore_ascii_case("iftags")
+                && self.tokens[probe]
+                    .slice_in(self.source)
+                    .eq_ignore_ascii_case("iftags")
                 && probe + 1 < limit
                 && matches!(
                     self.tokens[probe + 1].token,
@@ -2031,7 +2044,9 @@ impl<'a, 't> Scanner<'a, 't> {
                 probe += 1;
             }
             if probe < limit
-                && self.tokens[probe].slice.eq_ignore_ascii_case("iftags")
+                && self.tokens[probe]
+                    .slice_in(self.source)
+                    .eq_ignore_ascii_case("iftags")
                 && probe + 1 < limit
                 && self.tokens[probe + 1].token == Token::RightBlock
             {
@@ -2065,13 +2080,13 @@ impl<'a, 't> Scanner<'a, 't> {
             matches!(
                 self.tokens[token].token,
                 Token::DiscardedControl
-                    if matches!(self.tokens[token].slice, "\u{000b}" | "\u{000c}")
+                    if matches!(self.tokens[token].slice_in(self.source), "\u{000b}" | "\u{000c}")
             )
         })
     }
 
     fn bare_note_head_trailing_break(&self, head_index: usize) -> bool {
-        let start = self.tokens[head_index].span.start;
+        let start = self.tokens[head_index].span_start();
         let Some(rest) = self.source.get(start..) else {
             return false;
         };
@@ -2104,7 +2119,7 @@ impl<'a, 't> Scanner<'a, 't> {
         };
         crate::parsing::wikidot_block_shapes::wikidot_footnote_div_body_literalizes(
             self.source,
-            end_token.span.end,
+            end_token.span_end(),
         )
     }
 
@@ -2166,7 +2181,7 @@ impl<'a, 't> Scanner<'a, 't> {
             .head_end
             .checked_sub(1)
             .and_then(|end| self.tokens.get(end))
-            .map(|token| token.span.end)
+            .map(|token| token.span_end())
         else {
             unreachable!()
         };
@@ -2782,7 +2797,7 @@ impl<'a, 't> Scanner<'a, 't> {
     }
 
     fn align_head_blocked_by_scored_inline(&self, head_index: usize) -> bool {
-        let opener_start = self.tokens[head_index].span.start;
+        let opener_start = self.tokens[head_index].span_start();
         let before =
             self.source[..opener_start].trim_end_matches([' ', '\t', '\r', '\n']);
         let Some(tag_body) = before.strip_suffix("]]") else {
@@ -2816,11 +2831,11 @@ impl<'a, 't> Scanner<'a, 't> {
         closer_index: usize,
         closer_end: usize,
     ) -> bool {
-        let closer_byte = self.tokens[closer_index].span.start;
+        let closer_byte = self.tokens[closer_index].span_start();
         let close_end_byte = self
             .tokens
             .get(closer_end)
-            .map_or(self.source.len(), |tok| tok.span.start);
+            .map_or(self.source.len(), |tok| tok.span_start());
         let after_raw = &self.source[close_end_byte..];
         let after_one_nl = after_raw
             .strip_prefix("\r\n")
@@ -2840,7 +2855,9 @@ impl<'a, 't> Scanner<'a, 't> {
             match token.token {
                 Token::Quote => previous_quote = true,
                 Token::InputStart => {}
-                Token::Whitespace if previous_quote && token.slice == " " => {
+                Token::Whitespace
+                    if previous_quote && token.slice_in(self.source) == " " =>
+                {
                     previous_quote = false
                 }
                 _ => return false,
@@ -2863,7 +2880,10 @@ impl<'a, 't> Scanner<'a, 't> {
                     pos += 1;
                 }
                 Token::InputStart => pos += 1,
-                Token::Whitespace if previous_quote && self.tokens[pos].slice == " " => {
+                Token::Whitespace
+                    if previous_quote
+                        && self.tokens[pos].slice_in(self.source) == " " =>
+                {
                     previous_quote = false;
                     pos += 1;
                 }
@@ -2895,7 +2915,9 @@ impl<'a, 't> Scanner<'a, 't> {
             match token.token {
                 Token::Quote => previous_quote = true,
                 Token::InputStart => {}
-                Token::Whitespace if previous_quote && token.slice == " " => {
+                Token::Whitespace
+                    if previous_quote && token.slice_in(self.source) == " " =>
+                {
                     previous_quote = false
                 }
                 Token::Whitespace => return true,
@@ -2906,7 +2928,7 @@ impl<'a, 't> Scanner<'a, 't> {
     }
 
     fn line_head_space_indented(&self, index: usize) -> bool {
-        let start = self.tokens[index].span.start;
+        let start = self.tokens[index].span_start();
         let line_start = self.source[..start]
             .rfind('\n')
             .map_or(0, |offset| offset + 1);
@@ -2957,8 +2979,8 @@ impl<'a, 't> Scanner<'a, 't> {
         else {
             return false;
         };
-        let closer_byte = self.tokens[pair.closer].span.start;
-        let body_start = head_end_token.span.end;
+        let closer_byte = self.tokens[pair.closer].span_start();
+        let body_start = head_end_token.span_end();
         let Some(body) = lower_source.get(body_start..closer_byte) else {
             return false;
         };
@@ -3003,7 +3025,7 @@ impl<'a, 't> Scanner<'a, 't> {
     }
 
     fn spaced_close_head(&self, closer_index: usize) -> bool {
-        let start = self.tokens[closer_index].span.start;
+        let start = self.tokens[closer_index].span_start();
         let Some(rest) = self.source.get(start..) else {
             return false;
         };
@@ -3040,7 +3062,7 @@ impl<'a, 't> Scanner<'a, 't> {
             }
             WikidotBlockKind::Collapsible => {
                 const CLOSER: &str = "[[/collapsible]]";
-                let start = self.tokens[closer_index].span.start;
+                let start = self.tokens[closer_index].span_start();
                 self.source
                     .get(start..start + CLOSER.len())
                     .is_some_and(|closer| closer.eq_ignore_ascii_case(CLOSER))
@@ -3068,7 +3090,7 @@ impl<'a, 't> Scanner<'a, 't> {
             if self.tokens[head].token != Token::LeftBlock {
                 continue;
             }
-            let head_byte = self.tokens[head].span.start;
+            let head_byte = self.tokens[head].span_start();
             if !self.source[head_byte..]
                 .get(.."[[note]]".len())
                 .is_some_and(|text| text.eq_ignore_ascii_case("[[note]]"))
@@ -3099,7 +3121,7 @@ impl<'a, 't> Scanner<'a, 't> {
             let Some(head_read) = self.read_head(head, false) else {
                 continue;
             };
-            let body_byte = self.tokens[head_read.head_end - 1].span.end;
+            let body_byte = self.tokens[head_read.head_end - 1].span_end();
             if !self.source[body_byte..]
                 .get(.."[[/collapsible]]".len())
                 .is_some_and(|text| text.eq_ignore_ascii_case("[[/collapsible]]"))
@@ -3114,7 +3136,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 continue;
             }
             let Some(closer) = (head..self.tokens.len())
-                .find(|&index| self.tokens[index].span.start == closer_byte)
+                .find(|&index| self.tokens[index].span_start() == closer_byte)
             else {
                 continue;
             };
@@ -3215,8 +3237,8 @@ impl<'a, 't> Scanner<'a, 't> {
         // bit; every other pipe-head pair renders its interior.
         let mut dropped_heads = Vec::new();
         self.output.pairs.retain(|pair| {
-            let closer_byte = self.tokens[pair.closer].span.start;
-            let head_end_byte = self.tokens[pair.head_end - 1].span.end;
+            let closer_byte = self.tokens[pair.closer].span_start();
+            let head_end_byte = self.tokens[pair.head_end - 1].span_end();
             let head_line_end = self.source[head_end_byte..]
                 .find('\n')
                 .map_or(self.source.len(), |offset| head_end_byte + offset);
@@ -3282,7 +3304,7 @@ impl<'a, 't> Scanner<'a, 't> {
             .pairs
             .retain(|pair| !spaced_closers.contains(&pair.closer));
         for pair in &mut self.output.pairs {
-            pair.closer_byte = self.tokens[pair.closer].span.start;
+            pair.closer_byte = self.tokens[pair.closer].span_start();
         }
         let ranges: Vec<(usize, usize)> = self
             .output
@@ -3290,8 +3312,8 @@ impl<'a, 't> Scanner<'a, 't> {
             .iter()
             .map(|pair| {
                 (
-                    self.tokens[pair.head].span.start,
-                    self.tokens[pair.closer_end - 1].span.end,
+                    self.tokens[pair.head].span_start(),
+                    self.tokens[pair.closer_end - 1].span_end(),
                 )
             })
             .collect();
@@ -3475,7 +3497,7 @@ impl<'a, 't> Scanner<'a, 't> {
             if !pair.flat || !pair.kind.emits_flat() {
                 continue;
             }
-            let closer_byte = self.tokens[pair.closer].span.start;
+            let closer_byte = self.tokens[pair.closer].span_start();
             let innermost = tables
                 .iter()
                 .filter(|(start, end)| *start <= closer_byte && closer_byte < *end)
@@ -3515,7 +3537,7 @@ impl<'a, 't> Scanner<'a, 't> {
             };
             if !crate::parsing::wikidot_block_shapes::wikidot_crossed_inline_bare_div_close_in_body(
                 self.source,
-                body_start.span.start,
+                body_start.span_start(),
                 pair.closer_byte,
             ) {
                 continue;
@@ -3542,7 +3564,7 @@ impl<'a, 't> Scanner<'a, 't> {
         }
         let mut closer_end_bytes: BTreeMap<usize, usize> = BTreeMap::new();
         for pair in &self.output.pairs {
-            let end = self.tokens[pair.closer_end - 1].span.end;
+            let end = self.tokens[pair.closer_end - 1].span_end();
             closer_end_bytes.insert(pair.closer_byte, end);
         }
 
@@ -3558,7 +3580,7 @@ impl<'a, 't> Scanner<'a, 't> {
             .pairs
             .iter()
             .enumerate()
-            .map(|(index, pair)| (self.tokens[pair.closer].span.start, index))
+            .map(|(index, pair)| (self.tokens[pair.closer].span_start(), index))
             .collect();
         let mut greedy_ranges = self.output.greedy_ranges;
         greedy_ranges.sort_unstable();
@@ -3665,7 +3687,7 @@ impl<'a, 't> Scanner<'a, 't> {
             else {
                 continue;
             };
-            let head_end_byte = self.tokens[head_end - 1].span.end;
+            let head_end_byte = self.tokens[head_end - 1].span_end();
             let Some(close_pos) = events.iter().position(|event| {
                 event.is_close
                     && event.kind == WikidotBlockKind::Div
@@ -3674,7 +3696,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 continue;
             };
             let closer_token = events[close_pos].closer;
-            let closer_byte = self.tokens[closer_token].span.start;
+            let closer_byte = self.tokens[closer_token].span_start();
             if head_end_byte > closer_byte
                 || !self.source[head_end_byte..closer_byte]
                     .chars()
@@ -3794,14 +3816,14 @@ impl<'a, 't> Scanner<'a, 't> {
             {
                 continue;
             }
-            let head_byte = self.tokens[ox_token].span.start;
+            let head_byte = self.tokens[ox_token].span_start();
             let line_start = self.source[..head_byte]
                 .rfind('\n')
                 .map_or(0, |offset| offset + 1);
             let line_end = self.source[head_byte..]
                 .find('\n')
                 .map_or(self.source.len(), |offset| head_byte + offset);
-            let head_end_byte = self.tokens[ox_end_token - 1].span.end;
+            let head_end_byte = self.tokens[ox_end_token - 1].span_end();
             if !brace_span_covers(
                 self.source,
                 line_start,
@@ -3829,8 +3851,8 @@ impl<'a, 't> Scanner<'a, 't> {
                             self.source,
                             line_start,
                             line_end,
-                            self.tokens[event.closer].span.start,
-                            self.tokens[event.closer_end - 1].span.end,
+                            self.tokens[event.closer].span_start(),
+                            self.tokens[event.closer_end - 1].span_end(),
                         )
                 })
                 .map(|(_, event)| event.closer);
@@ -4133,7 +4155,7 @@ impl<'a, 't> Scanner<'a, 't> {
     }
 
     fn skip_line_start_math(&self, i: usize) -> Option<usize> {
-        let start = self.tokens[i].span.start;
+        let start = self.tokens[i].span_start();
         if start > 0 && self.source.as_bytes().get(start - 1) != Some(&b'\n') {
             return None;
         }
@@ -4141,7 +4163,7 @@ impl<'a, 't> Scanner<'a, 't> {
             return None;
         }
         let head = self.read_head(i, false)?;
-        let body_start = self.tokens.get(head.head_end)?.span.start;
+        let body_start = self.tokens.get(head.head_end)?.span_start();
         if !self.source[body_start..].contains("[[/math]]") {
             return None;
         }
@@ -4165,7 +4187,7 @@ impl<'a, 't> Scanner<'a, 't> {
         crate::work::record_work(1);
         let first = &self.tokens[i];
         if first.token == Token::LeftBlock {
-            if let Some(candidate) = self.index.code_candidates.get(&first.span.start)
+            if let Some(candidate) = self.index.code_candidates.get(&first.span_start())
                 && self.raw_name_is(i, "code")
             {
                 return self.token_at_or_after(candidate.owner_end);
@@ -4219,7 +4241,7 @@ impl<'a, 't> Scanner<'a, 't> {
         }
         if let Some(kind) = Self::kind_of(rule_kind)
             && kind.footnote_zone_gated()
-            && self.in_footnote_first_line(self.tokens[i].span.start)
+            && self.in_footnote_first_line(self.tokens[i].span_start())
         {
             return head.head_end;
         }
@@ -4308,7 +4330,7 @@ impl<'a, 't> Scanner<'a, 't> {
                         closer_end: 0,
                         is_close: false,
                         exhibited: false,
-                        body_start_byte: self.tokens[body_start_idx].span.start,
+                        body_start_byte: self.tokens[body_start_idx].span_start(),
                     });
                     return body_start_idx;
                 } else if kind == WikidotBlockKind::Div
@@ -4327,13 +4349,13 @@ impl<'a, 't> Scanner<'a, 't> {
                         closer_end: 0,
                         is_close: false,
                         exhibited: false,
-                        body_start_byte: self.tokens[body_start_idx].span.start,
+                        body_start_byte: self.tokens[body_start_idx].span_start(),
                     });
                     return body_start_idx;
                 } else {
                     self.output
                         .head_event_bytes
-                        .insert(self.tokens[i].span.start);
+                        .insert(self.tokens[i].span_start());
                     if kind == WikidotBlockKind::Div {
                         self.walk.rejected_div_heads.push((i, head.head_end));
                     }
@@ -4465,7 +4487,7 @@ impl<'a, 't> Scanner<'a, 't> {
             }
             match self.tokens[j].token {
                 Token::LeftBlockEnd => {
-                    if self.source[self.tokens[j].span.start..]
+                    if self.source[self.tokens[j].span_start()..]
                         .starts_with("[[/bibliography]]")
                         && let Some(close) = self.read_head(j, true)
                         && self.followed_by_break(close.head_end)
@@ -4486,7 +4508,8 @@ impl<'a, 't> Scanner<'a, 't> {
         match token.token {
             Token::LeftComment => self.skip_comment(i),
             Token::LeftBlock => {
-                if let Some(candidate) = self.index.code_candidates.get(&token.span.start)
+                if let Some(candidate) =
+                    self.index.code_candidates.get(&token.span_start())
                     && self.raw_name_is(i, "code")
                 {
                     return Some(self.token_at_or_after(candidate.owner_end));
@@ -4587,7 +4610,7 @@ impl<'a, 't> Scanner<'a, 't> {
         }
         let text: String = self.tokens[name_start..j]
             .iter()
-            .map(|token| token.slice)
+            .map(|token| token.slice_in(self.source))
             .collect();
         text.eq_ignore_ascii_case(expected)
     }
@@ -4678,10 +4701,10 @@ impl<'a, 't> Scanner<'a, 't> {
     fn pair_events(&mut self, events: Vec<Event>) {
         for event in &events {
             if event.is_close {
-                let byte = self.tokens[event.closer].span.start;
+                let byte = self.tokens[event.closer].span_start();
                 self.output.closer_event_bytes.insert((event.kind, byte));
             } else {
-                let byte = self.tokens[event.head].span.start;
+                let byte = self.tokens[event.head].span_start();
                 self.output.head_event_bytes.insert(byte);
             }
         }
@@ -5302,7 +5325,7 @@ impl<'a, 't> Scanner<'a, 't> {
                     | Token::RightLink
             )
         {
-            subname.push_str(self.tokens[k].slice);
+            subname.push_str(self.tokens[k].slice_in(self.source));
             k += 1;
         }
         if matches!(
@@ -5376,7 +5399,7 @@ impl<'a, 't> Scanner<'a, 't> {
     ) -> Option<usize> {
         let first = &self.tokens[j];
         if first.token == Token::LeftBlock {
-            if let Some(candidate) = self.index.code_candidates.get(&first.span.start)
+            if let Some(candidate) = self.index.code_candidates.get(&first.span_start())
                 && self.raw_name_is(j, "code")
             {
                 return Some(self.token_at_or_after(candidate.owner_end));
@@ -5505,8 +5528,8 @@ impl<'a, 't> Scanner<'a, 't> {
                         if self.is_exact_footnote_closer(&close) {
                             if head.head_end < j {
                                 self.output.footnote_body_ranges.borrow_mut().insert((
-                                    self.tokens[head.head_end].span.start,
-                                    self.tokens[j - 1].span.end,
+                                    self.tokens[head.head_end].span_start(),
+                                    self.tokens[j - 1].span_end(),
                                 ));
                             }
                             return Some(FootnoteBodySpan {
@@ -5658,8 +5681,8 @@ impl<'a, 't> Scanner<'a, 't> {
                 Token::LeftComment => {
                     let next =
                         self.skip_comment(index).unwrap_or(index + 1).min(end_token);
-                    let start_byte = self.tokens[index].span.start.max(trimmed_start);
-                    let end_byte = self.tokens[next - 1].span.end.min(trimmed_end);
+                    let start_byte = self.tokens[index].span_start().max(trimmed_start);
+                    let end_byte = self.tokens[next - 1].span_end().min(trimmed_end);
                     ranges.push((start_byte, end_byte));
                     index = next.max(index + 1);
                 }
@@ -5670,8 +5693,9 @@ impl<'a, 't> Scanner<'a, 't> {
                         && let Some(span) = self.measure_footnote(&head, end_token, 0)
                     {
                         let next = span.after.min(end_token).max(index + 1);
-                        let start_byte = self.tokens[index].span.start.max(trimmed_start);
-                        let end_byte = self.tokens[next - 1].span.end.min(trimmed_end);
+                        let start_byte =
+                            self.tokens[index].span_start().max(trimmed_start);
+                        let end_byte = self.tokens[next - 1].span_end().min(trimmed_end);
                         ranges.push((start_byte, end_byte));
                         index = next;
                         continue;
@@ -5733,11 +5757,11 @@ impl<'a, 't> Scanner<'a, 't> {
         if depth > MAX_SCAN_DEPTH {
             return None;
         }
-        let table_start_byte = self.tokens.get(head_index)?.span.start;
+        let table_start_byte = self.tokens.get(head_index)?.span_start();
         let limit_byte = self
             .tokens
             .get(limit)
-            .map_or(self.source.len(), |token| token.span.start);
+            .map_or(self.source.len(), |token| token.span_start());
         if table_start_byte >= limit_byte {
             return None;
         }
@@ -6071,7 +6095,7 @@ impl<'a, 't> Scanner<'a, 't> {
         if !matches!(close_token.token, Token::RightBlock | Token::RightLink) {
             return false;
         }
-        let (start, end) = (name_token.span.start, close_token.span.start);
+        let (start, end) = (name_token.span_start(), close_token.span_start());
         let region = if start <= end {
             self.source.get(start..end).unwrap_or("")
         } else {
@@ -6136,7 +6160,7 @@ impl<'a, 't> Scanner<'a, 't> {
         }
         let text: String = self.tokens[j..end]
             .iter()
-            .map(|token| token.slice)
+            .map(|token| token.slice_in(self.source))
             .collect();
         text.eq_ignore_ascii_case("tab")
     }
@@ -6177,7 +6201,7 @@ impl<'a, 't> Scanner<'a, 't> {
                             | Token::InputEnd
                     )
                 })
-                .map(|k| self.tokens[k].slice)
+                .map(|k| self.tokens[k].slice_in(self.source))
                 .collect(),
         )
     }
@@ -6475,8 +6499,10 @@ impl<'a, 't> Scanner<'a, 't> {
         match self.tokens[pos].token {
             Token::LeftComment => self.skip_comment(pos),
             Token::LeftBlock | Token::LeftBlockStar => {
-                if let Some(candidate) =
-                    self.index.code_candidates.get(&self.tokens[pos].span.start)
+                if let Some(candidate) = self
+                    .index
+                    .code_candidates
+                    .get(&self.tokens[pos].span_start())
                     && self.raw_name_is(pos, "code")
                 {
                     return Some(self.token_at_or_after(candidate.owner_end));
@@ -6495,8 +6521,8 @@ impl<'a, 't> Scanner<'a, 't> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn find_exhibited_div_terminator<'t>(
-    tokens: &[ExtractedToken<'t>],
+fn find_exhibited_div_terminator(
+    tokens: &[ExtractedToken],
     modified: &[Event],
     insert_at: usize,
     cx_token: Option<usize>,
@@ -6513,7 +6539,7 @@ fn find_exhibited_div_terminator<'t>(
             {
                 continue;
             }
-            return Some((None, index, tokens[event.head_end - 1].span.end));
+            return Some((None, index, tokens[event.head_end - 1].span_end()));
         }
         if event.kind == WikidotBlockKind::Div {
             if cx_token.is_none()
@@ -6522,7 +6548,7 @@ fn find_exhibited_div_terminator<'t>(
             {
                 continue;
             }
-            return Some((Some(index), index, tokens[event.closer_end - 1].span.end));
+            return Some((Some(index), index, tokens[event.closer_end - 1].span_end()));
         }
     }
     None
@@ -6987,8 +7013,8 @@ mod tests {
                 .filter(|pair| pair.kind == kind)
                 .map(|pair| {
                     (
-                        tokens[pair.head].span.start,
-                        tokens[pair.closer_end - 1].span.end,
+                        tokens[pair.head].span_start(),
+                        tokens[pair.closer_end - 1].span_end(),
                     )
                 })
                 .collect::<BTreeSet<_>>()
@@ -7110,8 +7136,8 @@ mod tests {
                 .map(|pair| {
                     (
                         pair.kind,
-                        tokens[pair.head].span.start,
-                        tokens[pair.closer_end - 1].span.end,
+                        tokens[pair.head].span_start(),
+                        tokens[pair.closer_end - 1].span_end(),
                         pair.flat,
                     )
                 })
@@ -7352,8 +7378,8 @@ mod tests {
                 .filter(|pair| pair.kind == WikidotBlockKind::Table)
                 .map(|pair| {
                     (
-                        tokens[pair.head].span.start,
-                        tokens[pair.closer_end - 1].span.end,
+                        tokens[pair.head].span_start(),
+                        tokens[pair.closer_end - 1].span_end(),
                     )
                 })
                 .collect::<Vec<_>>()
@@ -7480,8 +7506,8 @@ mod tests {
             .filter(|pair| pair.kind == WikidotBlockKind::Cell)
             .map(|pair| {
                 (
-                    tokens[pair.head].span.start,
-                    tokens[pair.closer_end - 1].span.end,
+                    tokens[pair.head].span_start(),
+                    tokens[pair.closer_end - 1].span_end(),
                 )
             })
             .collect();
@@ -7808,16 +7834,8 @@ mod tests {
 
         let nl_source = "\nx";
         let nl_tokens = vec![
-            ExtractedToken {
-                token: Token::Other,
-                slice: nl_source,
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 2..2,
-            },
+            ExtractedToken::new(Token::Other, nl_source, 0..2),
+            ExtractedToken::new(Token::InputEnd, "", 2..2),
         ];
         with_scanner_tokens(nl_source, nl_tokens, &info, |scanner| {
             assert_eq!(scanner.footnote_zone_end_from(0), usize::MAX);
@@ -8165,7 +8183,7 @@ mod tests {
 
     fn with_scanner_tokens<'t, R>(
         source: &'t str,
-        tokens: Vec<ExtractedToken<'t>>,
+        tokens: Vec<ExtractedToken>,
         page_info: &PageInfo<'t>,
         f: impl for<'a> FnOnce(&mut Scanner<'a, 't>) -> R,
     ) -> R {
@@ -8223,7 +8241,7 @@ mod tests {
                 .iter()
                 .position(|token| token.token == Token::LeftBlock)
                 .expect("div head token");
-            let head_byte = scanner.tokens[head].span.start;
+            let head_byte = scanner.tokens[head].span_start();
             let code_candidates = crate::wikidot_code::candidates(source);
             let literal = crate::preproc::LiteralRegionIndex::new_with_code_candidates(
                 source,
@@ -8249,41 +8267,13 @@ mod tests {
 
         let source = "\u{5b}\u{5b}footnote]]\n  \n   abc\ndef";
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "\u{5b}\u{5b}",
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "footnote",
-                span: 2..10,
-            },
-            ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 10..12,
-            },
-            ExtractedToken {
-                token: Token::RuntimeText,
-                slice: &source[12..19],
-                span: 12..19,
-            },
-            ExtractedToken {
-                token: Token::RuntimeText,
-                slice: &source[19..26],
-                span: 19..26,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 26..26,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlock, "\u{5b}\u{5b}", 0..2),
+            ExtractedToken::new(Token::Identifier, "footnote", 2..10),
+            ExtractedToken::new(Token::RightBlock, "]]", 10..12),
+            ExtractedToken::new(Token::RuntimeText, &source[12..19], 12..19),
+            ExtractedToken::new(Token::RuntimeText, &source[19..26], 19..26),
+            ExtractedToken::new(Token::InputEnd, "", 26..26),
         ];
         with_scanner_tokens(source, tokens, &info, |scanner| {
             assert!(!scanner.index.footnote_zones.is_empty());
@@ -8296,36 +8286,12 @@ mod tests {
 
         let source = "\u{5b}\u{5b}div \"]]";
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "\u{5b}\u{5b}",
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "div",
-                span: 2..5,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 5..6,
-            },
-            ExtractedToken {
-                token: Token::DoubleQuote,
-                slice: "\"",
-                span: 6..7,
-            },
-            ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 7..9,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlock, "\u{5b}\u{5b}", 0..2),
+            ExtractedToken::new(Token::Identifier, "div", 2..5),
+            ExtractedToken::new(Token::Whitespace, " ", 5..6),
+            ExtractedToken::new(Token::DoubleQuote, "\"", 6..7),
+            ExtractedToken::new(Token::RightBlock, "]]", 7..9),
         ];
         with_scanner_tokens(source, tokens, &info, |scanner| {
             assert!(scanner.read_head(1, false).is_some());
@@ -8348,16 +8314,8 @@ mod tests {
 
         let source = "x";
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "x",
-                span: 100..101,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::Identifier, "x", 100..101),
         ];
         with_scanner_tokens(source, tokens, &info, |scanner| {
             assert!(!scanner.bare_note_head_trailing_break(1));
@@ -8366,16 +8324,8 @@ mod tests {
 
         let source = "x";
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "x",
-                span: 0..1,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::Identifier, "x", 0..1),
         ];
         with_scanner_tokens(source, tokens, &info, |scanner| {
             assert_eq!(scanner.bibliography_close_after(0), None);
@@ -8443,7 +8393,8 @@ mod tests {
                 .tokens
                 .iter()
                 .position(|token| {
-                    token.token == Token::LeftBlockEnd && token.span.start == first_close
+                    token.token == Token::LeftBlockEnd
+                        && token.span_start() == first_close
                 })
                 .expect("first div closer token");
             assert!(
@@ -8496,31 +8447,11 @@ mod tests {
         let info = PageInfo::dummy();
         let source = "\u{5b}\u{5b}collapsible]]\u{5b}\u{5b}note]]";
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "\u{5b}\u{5b}",
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "collapsible",
-                span: 2..13,
-            },
-            ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 13..15,
-            },
-            ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "\u{5b}\u{5b}",
-                span: 15..17,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlock, "\u{5b}\u{5b}", 0..2),
+            ExtractedToken::new(Token::Identifier, "collapsible", 2..13),
+            ExtractedToken::new(Token::RightBlock, "]]", 13..15),
+            ExtractedToken::new(Token::LeftBlock, "\u{5b}\u{5b}", 15..17),
         ];
         with_scanner_tokens(source, tokens, &info, |scanner| {
             assert!(scanner.crossed_empty_note_pairs().is_empty());
@@ -8534,97 +8465,29 @@ mod tests {
 
         let source = "\u{5b}\u{5b}collapsible]]\u{5b}\u{5b}note]]\u{5b}\u{5b}/collapsible]]\u{5b}\u{5b}/note]]";
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "\u{5b}\u{5b}",
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "collapsible",
-                span: 2..13,
-            },
-            ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 13..15,
-            },
-            ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "\u{5b}\u{5b}",
-                span: 15..17,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "note",
-                span: 17..21,
-            },
-            ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 21..23,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 47..47,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlock, "\u{5b}\u{5b}", 0..2),
+            ExtractedToken::new(Token::Identifier, "collapsible", 2..13),
+            ExtractedToken::new(Token::RightBlock, "]]", 13..15),
+            ExtractedToken::new(Token::LeftBlock, "\u{5b}\u{5b}", 15..17),
+            ExtractedToken::new(Token::Identifier, "note", 17..21),
+            ExtractedToken::new(Token::RightBlock, "]]", 21..23),
+            ExtractedToken::new(Token::InputEnd, "", 47..47),
         ];
         with_scanner_tokens(source, tokens, &info, |scanner| {
             assert!(scanner.crossed_empty_note_pairs().is_empty());
         });
 
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "\u{5b}\u{5b}",
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "collapsible",
-                span: 2..13,
-            },
-            ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 13..15,
-            },
-            ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "\u{5b}\u{5b}",
-                span: 15..17,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "note",
-                span: 17..21,
-            },
-            ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 21..23,
-            },
-            ExtractedToken {
-                token: Token::LeftBlockEnd,
-                slice: "\u{5b}\u{5b}/",
-                span: 39..42,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 47..47,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlock, "\u{5b}\u{5b}", 0..2),
+            ExtractedToken::new(Token::Identifier, "collapsible", 2..13),
+            ExtractedToken::new(Token::RightBlock, "]]", 13..15),
+            ExtractedToken::new(Token::LeftBlock, "\u{5b}\u{5b}", 15..17),
+            ExtractedToken::new(Token::Identifier, "note", 17..21),
+            ExtractedToken::new(Token::RightBlock, "]]", 21..23),
+            ExtractedToken::new(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 39..42),
+            ExtractedToken::new(Token::InputEnd, "", 47..47),
         ];
         with_scanner_tokens(source, tokens, &info, |scanner| {
             assert!(scanner.crossed_empty_note_pairs().is_empty());
@@ -8675,36 +8538,16 @@ mod tests {
         let source = "\u{5b}\u{5b}table]]\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\u{5b}\u{5b}/table]]";
         let close_byte = source.find("\u{5b}\u{5b}/table]]").expect("table closer");
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "\u{5b}\u{5b}",
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "table",
-                span: 2..7,
-            },
-            ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 7..9,
-            },
-            ExtractedToken {
-                token: Token::LeftBlockEnd,
-                slice: "\u{5b}\u{5b}/",
-                span: close_byte..close_byte + 3,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: source.len()..source.len(),
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlock, "\u{5b}\u{5b}", 0..2),
+            ExtractedToken::new(Token::Identifier, "table", 2..7),
+            ExtractedToken::new(Token::RightBlock, "]]", 7..9),
+            ExtractedToken::new(
+                Token::LeftBlockEnd,
+                "\u{5b}\u{5b}/",
+                close_byte..close_byte + 3,
+            ),
+            ExtractedToken::new(Token::InputEnd, "", source.len()..source.len()),
         ];
         with_scanner_tokens(source, tokens, &info, |scanner| {
             let head = scanner.read_head(1, false).expect("table head");
@@ -8758,7 +8601,7 @@ mod tests {
                 .iter()
                 .position(|token| {
                     token.token == Token::LeftBlock
-                        && token.span.start == source.find("{{").unwrap() + 2
+                        && token.span_start() == source.find("{{").unwrap() + 2
                 })
                 .expect("exhibited div head");
             let h0 = scanner
@@ -8766,7 +8609,7 @@ mod tests {
                 .iter()
                 .position(|token| {
                     token.token == Token::LeftBlock
-                        && token.span.start
+                        && token.span_start()
                             == source.find("\n\u{5b}\u{5b}div]]").unwrap() + 1
                 })
                 .expect("real div head");
@@ -8811,7 +8654,8 @@ mod tests {
                 .tokens
                 .iter()
                 .position(|token| {
-                    token.token == Token::LeftBlockEnd && token.span.start == first_close
+                    token.token == Token::LeftBlockEnd
+                        && token.span_start() == first_close
                 })
                 .expect("first div closer token");
             let mut measure = empty_measure();
@@ -8832,7 +8676,7 @@ mod tests {
             .iter()
             .position(|token| {
                 token.token == Token::RightBlock
-                    && token.span.start >= collapsible_close_start
+                    && token.span_start() >= collapsible_close_start
             })
             .expect("collapsible right block");
         let tokens = base.tokens()[..=collapsible_right].to_vec();

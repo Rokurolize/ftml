@@ -108,12 +108,12 @@ fn wikidot_tabview_has_unclosed_table_cell_yield(
     table_depth > 0 && saw_cell_close_in_table
 }
 
-fn wikidot_at_table_cell_close<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+fn wikidot_at_table_cell_close<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     parser.current().token == Token::LeftBlockEnd
         && parser.wikidot_ancestor_boundary_accepts_table_cell_end()
 }
 
-fn wikidot_at_block_closer_named<'r: 't, 't>(
+fn wikidot_at_block_closer_named<'r, 't>(
     parser: &Parser<'r, 't>,
     names: &[&str],
 ) -> bool {
@@ -126,7 +126,7 @@ fn wikidot_at_block_closer_named<'r: 't, 't>(
         .is_ok_and(|name| names.iter().any(|n| name.eq_ignore_ascii_case(n)))
 }
 
-fn wikidot_at_tab_or_table_cell_close<'r: 't, 't>(
+fn wikidot_at_tab_or_table_cell_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Result<bool, ParseError> {
     Ok(wikidot_at_table_cell_close(parser)
@@ -325,7 +325,7 @@ fn wikidot_tabview_failed_content_gate(items: &[TabViewItem]) -> bool {
                     joined.push('[');
                     wikidot_failed_tab_push_link_target(&mut joined, link);
                     joined.push(' ');
-                    match label {
+                    match &**label {
                         LinkLabel::Text(text)
                         | LinkLabel::TextPreservingNul(text)
                         | LinkLabel::Slug(text)
@@ -421,10 +421,7 @@ fn wikidot_tabview_failed_content_gate(items: &[TabViewItem]) -> bool {
 /// first, even though an attached `[[/tabview]]` closer follows later. The
 /// probe predictions this rule was frozen against live in
 /// `co-parse/work/b19-predictions2.json` (q2, q6).
-fn wikidot_tabview_body_starts_with_tab_head<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_tabview_body_starts_with_tab_head<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     loop {
         match probe.current().token {
@@ -446,7 +443,7 @@ where
             }
             Token::LeftBlock | Token::LeftBlockStar => {
                 let source = probe.full_text().inner();
-                let start = probe.current().span.start;
+                let start = probe.current().span_start();
                 let rest = source[start + 2..].trim_start_matches([' ', '\t']);
                 let name_len = rest
                     .find(|character: char| {
@@ -456,7 +453,7 @@ where
                 if rest[..name_len].eq_ignore_ascii_case("iftags") {
                     if let Some(elision) = parser.wikidot_iftags_elision_at(start) {
                         while probe.current().token != Token::InputEnd
-                            && probe.current().span.start < elision.end
+                            && probe.current().span_start() < elision.end
                         {
                             if probe.step().is_err() {
                                 return false;
@@ -482,7 +479,7 @@ where
             }
             Token::LeftBlockEnd => {
                 let source = probe.full_text().inner();
-                let start = probe.current().span.start;
+                let start = probe.current().span_start();
                 let rest = source[start + 3..].trim_start_matches([' ', '\t']);
                 let name_len = rest
                     .find(|character: char| {
@@ -595,7 +592,11 @@ fn tabview_tail_element<'t>(mut tail: Vec<Element<'t>>) -> Element<'t> {
     }
     let mut attributes = AttributeMap::new();
     attributes.insert_raw(cow!(crate::tree::WIKIDOT_TABVIEW_TAIL_MARKER), cow!(""));
-    Element::Container(Container::new(ContainerType::Div, tail, attributes))
+    Element::Container(Box::new(Container::new(
+        ContainerType::Div,
+        tail,
+        attributes,
+    )))
 }
 
 fn wikidot_tab_starts_with_scored_anchor(source: &str, start: usize) -> bool {
@@ -720,10 +721,7 @@ fn eject_collapsible_row_suffix_paragraph<'t>(
     Some(tail)
 }
 
-fn div_closer_line<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn div_closer_line<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if parser.current().token != Token::LeftBlockEnd {
         return false;
     }
@@ -745,10 +743,7 @@ where
 
 fn absorb_yielded_div_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<Vec<Element<'t>>>
-where
-    'r: 't,
-{
+) -> Option<Vec<Element<'t>>> {
     let mut probe = parser.clone();
     let mut tail = Vec::new();
     let mut saw_text = false;
@@ -780,7 +775,7 @@ where
                     saw_text = true;
                 }
                 tail.push(Element::Text(std::borrow::Cow::Borrowed(
-                    probe.current().slice,
+                    probe.current_slice(),
                 )));
                 probe.step().ok()?;
             }
@@ -940,7 +935,7 @@ fn parse_tabview<'r, 't>(
         && tabview_pair.is_some_and(|pair| {
             wikidot_tabview_has_unclosed_table_cell_yield(
                 parser.full_text().inner(),
-                parser.current().span.start,
+                parser.current().span_start(),
                 pair.closer_byte,
             )
         });
@@ -1040,7 +1035,7 @@ fn parse_tabview<'r, 't>(
             Element::Partial(PartialElement::Tab(tab)) => {
                 after_size_tab_break = false;
                 close_content_run(&mut run, &mut items, &mut runs, !legacy);
-                items.push(TabViewItem::Tab(tab));
+                items.push(TabViewItem::Tab(*tab));
             }
 
             Element::LineBreaks(count)
@@ -1183,14 +1178,13 @@ fn parse_tabview<'r, 't>(
     success_elements_with_paragraph_safety(false, tabview, errors)
 }
 
-fn classify_quote_line<'r, 't>(parser: &Parser<'r, 't>) -> Option<(usize, Parser<'r, 't>)>
-where
-    'r: 't,
-{
+fn classify_quote_line<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> Option<(usize, Parser<'r, 't>)> {
     let mut probe = parser.clone();
     let mut depth = 0usize;
     while probe.current().token == Token::Quote {
-        depth += probe.current().slice.len();
+        depth += probe.current_slice().len();
         probe.step().ok()?;
         probe.get_optional_space().ok()?;
     }
@@ -1200,15 +1194,12 @@ where
     Some((depth, probe))
 }
 
-fn take_bibliography_split_tail<'r, 't>(parser: &mut Parser<'r, 't>) -> Vec<Element<'t>>
-where
-    'r: 't,
-{
+fn take_bibliography_split_tail<'r, 't>(parser: &mut Parser<'r, 't>) -> Vec<Element<'t>> {
     let mut elements = Vec::new();
     let mut guard = 0_usize;
     while parser.bibliography_split_tail() && guard < 64 {
         guard += 1;
-        let before = parser.current().span.start;
+        let before = parser.current().span_start();
         let Ok(consumed) = consume(parser) else {
             parser.set_bibliography_split_tail(false);
             break;
@@ -1226,7 +1217,7 @@ where
             }
             Elements::None => 0,
         };
-        if parser.current().span.start == before && added == 0 {
+        if parser.current().span_start() == before && added == 0 {
             parser.set_bibliography_split_tail(false);
             break;
         }
@@ -1234,10 +1225,7 @@ where
     elements
 }
 
-fn end_block_tag_at<'r, 't>(parser: &Parser<'r, 't>) -> Option<&'static str>
-where
-    'r: 't,
-{
+fn end_block_tag_at<'r, 't>(parser: &Parser<'r, 't>) -> Option<&'static str> {
     let mut probe = parser.clone();
     let name = probe.get_end_block().ok()?;
     let tag = if name.eq_ignore_ascii_case("tab") {
@@ -1258,10 +1246,7 @@ where
 fn consume_degraded_tabview_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
     errors: &mut Vec<ParseError>,
-) -> Result<(), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(), ParseError> {
     if parser.current().token == Token::LineBreak {
         let mut probe = parser.clone();
         probe.step()?;
@@ -1313,10 +1298,7 @@ where
 fn collect_quote_scan_line<'r, 't>(
     parser: &mut Parser<'r, 't>,
     errors: &mut Vec<ParseError>,
-) -> Result<(Vec<Element<'t>>, bool), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(Vec<Element<'t>>, bool), ParseError> {
     let line_end = std::iter::once(parser.current())
         .chain(parser.remaining().iter())
         .find(|token| {
@@ -1326,8 +1308,7 @@ where
             )
         })
         .expect("tokenization always ends with input-end")
-        .span
-        .end;
+        .span_end();
     let mut elements = Vec::new();
     let mut paragraph_safe = true;
     loop {
@@ -1337,7 +1318,7 @@ where
         ) {
             break;
         }
-        let before = parser.current().span.start;
+        let before = parser.current().span_start();
         let success = consume(parser)?;
         let crate::parsing::ParseSuccess {
             item,
@@ -1352,8 +1333,8 @@ where
             Elements::Single(element) => elements.push(element),
             Elements::None => {}
         }
-        if parser.current().span.start >= line_end
-            || parser.current().span.start == before
+        if parser.current().span_start() >= line_end
+            || parser.current().span_start() == before
         {
             break;
         }
@@ -1364,10 +1345,7 @@ where
 fn gather_quote_ejecta_run<'r, 't>(
     parser: &mut Parser<'r, 't>,
     errors: &mut Vec<ParseError>,
-) -> Result<(Vec<Element<'t>>, bool), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(Vec<Element<'t>>, bool), ParseError> {
     let saved_cursor = parser.quote_body_cursor();
     let saved_depth = parser.native_blockquote_depth();
     parser.set_quote_body_cursor(None);
@@ -1398,11 +1376,11 @@ fn form_quote_scan_segment<'t>(
     stack.pop_line_break();
     let mut formed = stack.into_elements();
     for _ in 0..wrap_depth {
-        formed = vec![Element::Container(Container::new(
+        formed = vec![Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             formed,
             AttributeMap::new(),
-        ))];
+        )))];
     }
     formed
 }
@@ -1424,11 +1402,11 @@ fn empty_blockquote_nest<'t>(nesting: usize) -> Vec<Element<'t>> {
     for _ in 0..nesting {
         let mut attributes = AttributeMap::new();
         attributes.insert(crate::tree::WIKIDOT_EMPTY_QUOTE_MARKER, cow!(""));
-        inner = vec![Element::Container(Container::new(
+        inner = vec![Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             inner,
             attributes,
-        ))];
+        )))];
     }
     inner
 }
@@ -1471,9 +1449,7 @@ fn append_blockquote_tail<'t>(elements: &mut Vec<Element<'t>>, nesting: usize) {
 fn restore_wikidot_tabview_split_state<'r, 't>(
     parser: &mut Parser<'r, 't>,
     state: Option<(bool, usize, Vec<usize>)>,
-) where
-    'r: 't,
-{
+) {
     if let Some((ejected, ordinal, remote)) = state {
         parser.set_wikidot_tabview_ejected(ejected);
         parser.set_wikidot_tabview_tab_ordinal(ordinal);
@@ -1502,7 +1478,11 @@ fn wikidot_split_tab_panel_element<'t>(
         cow!(crate::tree::WIKIDOT_TAB_PANEL_MARKER),
         std::borrow::Cow::Owned(index.to_string()),
     );
-    Element::Container(Container::new(ContainerType::Div, elements, attributes))
+    Element::Container(Box::new(Container::new(
+        ContainerType::Div,
+        elements,
+        attributes,
+    )))
 }
 
 fn quote_scan_segment_open_depth(segment: &[Element]) -> usize {
@@ -1570,10 +1550,7 @@ fn scan_tab_close_after_soft_end<'r, 't>(
     parser: &mut Parser<'r, 't>,
     required_depth: usize,
     errors: &mut Vec<ParseError>,
-) -> Result<(), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(), ParseError> {
     let mut units: Vec<QuoteEscapedUnit<'t>> = Vec::new();
     let mut pending_segment: Option<(usize, Vec<Element<'t>>)> = None;
     let mut saw_content = false;
@@ -1732,13 +1709,12 @@ fn tab_title_unit_end<'r, 't>(
     if probe.current().token == Token::InputEnd {
         return false;
     }
-    let end = probe.current().span.start;
+    let end = probe.current().span_start();
     let mut terminator = false;
-    let tokens: Vec<&crate::parsing::ExtractedToken<'t>> =
-        std::iter::once(parser.current())
-            .chain(parser.remaining())
-            .take_while(|token| token.span.start < end)
-            .collect();
+    let tokens: Vec<&crate::parsing::ExtractedToken> = std::iter::once(parser.current())
+        .chain(parser.remaining())
+        .take_while(|token| token.span_start() < end)
+        .collect();
     for (index, token) in tokens.iter().enumerate() {
         match token.token {
             Token::LineBreak | Token::ParagraphBreak => return false,
@@ -1748,7 +1724,9 @@ fn tab_title_unit_end<'r, 't>(
                 }
             }
             Token::LeftBlockEnd => {
-                let name = tokens.get(index + 1).map_or("", |next| next.slice);
+                let name = tokens
+                    .get(index + 1)
+                    .map_or("", |next| parser.token_slice(next));
                 if name.eq_ignore_ascii_case("tab")
                     || name.eq_ignore_ascii_case("tabview")
                     || name.eq_ignore_ascii_case("tabs")
@@ -1775,18 +1753,17 @@ fn tab_title_unit_fused_end<'r, 't>(
     if current.token != Token::RightBracket {
         return false;
     }
-    let end = current.span.start;
+    let end = current.span_start();
     let last = std::iter::once(parser.current())
         .chain(parser.remaining())
-        .take_while(|token| token.span.start < end)
+        .take_while(|token| token.span_start() < end)
         .last();
-    matches!(last, Some(token) if token.token == Token::RightLink && token.span.end == end)
+    matches!(last, Some(token) if token.token == Token::RightLink && token.span_end() == end)
 }
 
-fn tab_title_block_unit<'r, 't>(parser: &Parser<'r, 't>) -> Option<(Parser<'r, 't>, bool)>
-where
-    'r: 't,
-{
+fn tab_title_block_unit<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> Option<(Parser<'r, 't>, bool)> {
     let mut name_probe = parser.clone();
     let crate::parsing::rule::impls::block::BlockHeadName { name, .. } =
         name_probe.get_block_name(false).ok()?;
@@ -1830,21 +1807,19 @@ where
 fn tab_title_head_block_kind<'r, 't>(
     parser: &Parser<'r, 't>,
     layout: crate::layout::Layout,
-) -> Option<BlockKind>
-where
-    'r: 't,
-{
+) -> Option<BlockKind> {
     let remaining = parser.remaining();
     let mut cursor = 1_usize;
     if remaining.first().map(|token| token.token) == Some(Token::Whitespace) {
         cursor += 1;
     }
-    let raw = remaining.get(cursor - 1)?.slice;
+    let raw = parser.token_slice(remaining.get(cursor - 1)?);
     let name = raw.strip_suffix('_').unwrap_or(raw);
     get_block_rule_with_name_for_layout(name, layout).map(BlockRule::kind)
 }
 
 fn tab_title_token_block_kind(
+    source: &str,
     tokens: &[&crate::parsing::ExtractedToken],
     index: usize,
     layout: crate::layout::Layout,
@@ -1853,7 +1828,7 @@ fn tab_title_token_block_kind(
     if tokens.get(cursor).map(|token| token.token) == Some(Token::Whitespace) {
         cursor += 1;
     }
-    let raw = tokens.get(cursor)?.slice;
+    let raw = tokens.get(cursor)?.slice_in(source);
     let name = raw.strip_suffix('_').unwrap_or(raw);
     get_block_rule_with_name_for_layout(name, layout).map(BlockRule::kind)
 }
@@ -1861,19 +1836,17 @@ fn tab_title_token_block_kind(
 fn tab_title_scoped_block_unit<'r, 't>(
     parser: &Parser<'r, 't>,
     rule_kind: BlockKind,
-) -> Option<(Parser<'r, 't>, bool)>
-where
-    'r: 't,
-{
+) -> Option<(Parser<'r, 't>, bool)> {
     let layout = parser.settings().layout;
     if tab_title_head_block_kind(parser, layout) != Some(rule_kind) {
         return None;
     }
-    let tokens: Vec<&crate::parsing::ExtractedToken<'t>> =
-        std::iter::once(parser.current())
-            .chain(parser.remaining())
-            .collect();
-    if tab_title_token_block_kind(&tokens, 0, layout) != Some(rule_kind) {
+    let tokens: Vec<&crate::parsing::ExtractedToken> = std::iter::once(parser.current())
+        .chain(parser.remaining())
+        .collect();
+    if tab_title_token_block_kind(parser.full_text().inner(), &tokens, 0, layout)
+        != Some(rule_kind)
+    {
         unreachable!("tab_title_head_block_kind already matched rule_kind");
     }
     let mut depth = 0_usize;
@@ -1886,12 +1859,23 @@ where
                 return None;
             }
             Token::LeftBlock | Token::LeftBlockStar => {
-                if tab_title_token_block_kind(&tokens, index, layout) == Some(rule_kind) {
+                if tab_title_token_block_kind(
+                    parser.full_text().inner(),
+                    &tokens,
+                    index,
+                    layout,
+                ) == Some(rule_kind)
+                {
                     depth += 1;
                 }
             }
             Token::LeftBlockEnd => {
-                let kind = tab_title_token_block_kind(&tokens, index, layout);
+                let kind = tab_title_token_block_kind(
+                    parser.full_text().inner(),
+                    &tokens,
+                    index,
+                    layout,
+                );
                 if matches!(kind, Some(BlockKind::Tab | BlockKind::TabView)) {
                     return None;
                 }
@@ -1925,8 +1909,8 @@ where
         index += 1;
     }
     let close = end_close?;
-    let start = parser.current().span.start;
-    let slice = &parser.full_text().inner()[start..close.span.start + 2];
+    let start = parser.current().span_start();
+    let slice = &parser.full_text().inner()[start..close.span_start() + 2];
     let tokenization = crate::tokenize(slice);
     let outcome =
         crate::parsing::parse(&tokenization, parser.page_info(), parser.settings());
@@ -1935,7 +1919,7 @@ where
         return None;
     }
     let mut probe = parser.clone();
-    while probe.current().span.start < close.span.end {
+    while probe.current().span_start() < close.span_end() {
         probe.step().ok()?;
     }
     let fused_end = tab_title_unit_fused_end(parser, &probe);
@@ -1956,11 +1940,8 @@ fn tab_title_single_construct(elements: &[Element]) -> bool {
 
 fn tab_title_head_only_fused_unit<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Option<(Parser<'r, 't>, bool)>
-where
-    'r: 't,
-{
-    let start = parser.current().span.start;
+) -> Option<(Parser<'r, 't>, bool)> {
+    let start = parser.current().span_start();
     let mut close = None;
     for token in std::iter::once(parser.current()).chain(parser.remaining()) {
         match token.token {
@@ -1975,7 +1956,7 @@ where
         }
     }
     let close = close?;
-    let slice = &parser.full_text().inner()[start..close.span.start + 2];
+    let slice = &parser.full_text().inner()[start..close.span_start() + 2];
     let tokenization = crate::tokenize(slice);
     let outcome =
         crate::parsing::parse(&tokenization, parser.page_info(), parser.settings());
@@ -1984,27 +1965,26 @@ where
         return None;
     }
     let mut probe = parser.clone();
-    while probe.current().span.start < close.span.end {
+    while probe.current().span_start() < close.span_end() {
         probe.step().ok()?;
     }
     let fused_end = tab_title_unit_fused_end(parser, &probe);
     Some((probe, fused_end))
 }
 
-fn tab_title_link_unit<'r, 't>(parser: &Parser<'r, 't>) -> Option<(Parser<'r, 't>, bool)>
-where
-    'r: 't,
-{
+fn tab_title_link_unit<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> Option<(Parser<'r, 't>, bool)> {
     let mut probe = parser.clone();
     let success = consume(&mut probe).ok()?;
     if matches!(success.item, Elements::None) {
         return None;
     }
-    let end = probe.current().span.start;
+    let end = probe.current().span_start();
     let mut terminator = false;
     for token in std::iter::once(parser.current())
         .chain(parser.remaining())
-        .take_while(|token| token.span.start < end)
+        .take_while(|token| token.span_start() < end)
     {
         match token.token {
             Token::LineBreak | Token::ParagraphBreak => return None,
@@ -2023,8 +2003,8 @@ fn advance_parser_to<'r, 't>(
     parser: &mut Parser<'r, 't>,
     target: &Parser<'r, 't>,
 ) -> Result<(), ParseError> {
-    let end = target.current().span.start;
-    while parser.current().span.start < end {
+    let end = target.current().span_start();
+    while parser.current().span_start() < end {
         parser.step()?;
     }
     Ok(())
@@ -2040,22 +2020,18 @@ enum TabTitleFootnote<'r, 't> {
 fn tab_title_footnote_construct<'r, 't>(
     parser: &Parser<'r, 't>,
     title_has_content: bool,
-) -> TabTitleFootnote<'r, 't>
-where
-    'r: 't,
-{
+) -> TabTitleFootnote<'r, 't> {
     let layout = parser.settings().layout;
     match tab_title_head_block_kind(parser, layout) {
         Some(BlockKind::Footnote | BlockKind::FootnoteBlock) => {}
         _ => return TabTitleFootnote::NotFootnote,
     }
-    let tokens: Vec<&crate::parsing::ExtractedToken<'t>> =
-        std::iter::once(parser.current())
-            .chain(parser.remaining())
-            .collect();
-    match tab_title_token_block_kind(&tokens, 0, layout) {
+    let tokens: Vec<&crate::parsing::ExtractedToken> = std::iter::once(parser.current())
+        .chain(parser.remaining())
+        .collect();
+    match tab_title_token_block_kind(parser.full_text().inner(), &tokens, 0, layout) {
         Some(BlockKind::Footnote) => {
-            if !tab_title_footnote_closes(&tokens, layout) {
+            if !tab_title_footnote_closes(parser.full_text().inner(), &tokens, layout) {
                 return TabTitleFootnote::NotFootnote;
             }
             let footnote_count = parser.footnote_count();
@@ -2079,10 +2055,10 @@ where
                 probe.truncate_footnotes(footnote_count);
                 return TabTitleFootnote::NotFootnote;
             }
-            let end = probe.current().span.start;
+            let end = probe.current().span_start();
             let crossed_break = std::iter::once(parser.current())
                 .chain(parser.remaining())
-                .take_while(|token| token.span.start < end)
+                .take_while(|token| token.span_start() < end)
                 .any(|token| {
                     matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
                 });
@@ -2112,11 +2088,8 @@ where
 
 fn tab_title_footnoteblock_probe<'r, 't>(
     parser: &Parser<'r, 't>,
-    tokens: &[&crate::parsing::ExtractedToken<'t>],
-) -> Option<Parser<'r, 't>>
-where
-    'r: 't,
-{
+    tokens: &[&crate::parsing::ExtractedToken],
+) -> Option<Parser<'r, 't>> {
     let mut close = None;
     for token in tokens.iter().skip(1) {
         match token.token {
@@ -2135,8 +2108,8 @@ where
         }
     }
     let close = close?;
-    let start = parser.current().span.start;
-    let slice = &parser.full_text().inner()[start..close.span.start + 2];
+    let start = parser.current().span_start();
+    let slice = &parser.full_text().inner()[start..close.span_start() + 2];
     let tokenization = crate::tokenize(slice);
     let outcome =
         crate::parsing::parse(&tokenization, parser.page_info(), parser.settings());
@@ -2145,7 +2118,7 @@ where
         return None;
     }
     let mut probe = parser.clone();
-    while probe.current().span.start < close.span.end {
+    while probe.current().span_start() < close.span_end() {
         probe.step().ok()?;
     }
     Some(probe)
@@ -2163,10 +2136,7 @@ fn tab_title_single_footnoteblock(elements: &[Element]) -> bool {
     }
 }
 
-fn tab_title_remainder_empty<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn tab_title_remainder_empty<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     loop {
         match probe.current().token {
@@ -2182,19 +2152,22 @@ where
 }
 
 fn tab_title_footnote_closes(
+    source: &str,
     tokens: &[&crate::parsing::ExtractedToken],
     layout: crate::layout::Layout,
 ) -> bool {
     let mut depth = 0_usize;
     for (index, token) in tokens.iter().enumerate() {
         match token.token {
-            Token::LeftBlock => match tab_title_token_block_kind(tokens, index, layout) {
-                Some(BlockKind::Footnote) => depth += 1,
-                Some(BlockKind::Tab | BlockKind::TabView) => return false,
-                _ => {}
-            },
+            Token::LeftBlock => {
+                match tab_title_token_block_kind(source, tokens, index, layout) {
+                    Some(BlockKind::Footnote) => depth += 1,
+                    Some(BlockKind::Tab | BlockKind::TabView) => return false,
+                    _ => {}
+                }
+            }
             Token::LeftBlockEnd => {
-                match tab_title_token_block_kind(tokens, index, layout) {
+                match tab_title_token_block_kind(source, tokens, index, layout) {
                     Some(BlockKind::Footnote) => {
                         if depth <= 1 {
                             return true;
@@ -2222,10 +2195,7 @@ struct TabLabel<'t> {
 
 fn collect_tab_label<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<TabLabel<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<TabLabel<'t>, ParseError> {
     let source = parser.full_text().inner();
     let start = parser.wikidot_head_control_start();
     let mut copied_until = start;
@@ -2253,9 +2223,9 @@ where
                     && !parser.discarding_hidden_body() =>
             {
                 let out = output.get_or_insert_with(String::new);
-                out.push_str(&source[copied_until..current.span.start]);
+                out.push_str(&source[copied_until..current.span_start()]);
                 out.push(' ');
-                copied_until = current.span.end;
+                copied_until = current.span_end();
                 parser.step()?;
             }
             Token::LineBreak | Token::ParagraphBreak => {
@@ -2267,10 +2237,10 @@ where
                     start,
                     output,
                     copied_until,
-                    current.span.start,
+                    current.span_start(),
                 );
                 if elided_footnoteblock && !saw_unit && text.is_empty() {
-                    parser.record_degraded_title(current.span.start);
+                    parser.record_degraded_title(current.span_start());
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
                 parser.step()?;
@@ -2286,13 +2256,13 @@ where
                     start,
                     output,
                     copied_until,
-                    current.span.start,
+                    current.span_start(),
                 );
                 if elided_footnoteblock && !saw_unit && text.is_empty() {
-                    parser.record_degraded_title(current.span.start);
+                    parser.record_degraded_title(current.span_start());
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
-                let leftover = &source[current.span.start + 2..current.span.end];
+                let leftover = &source[current.span_start() + 2..current.span_end()];
                 parser.step()?;
                 return Ok(TabLabel {
                     label: text,
@@ -2311,13 +2281,13 @@ where
                     || output
                         .as_deref()
                         .is_some_and(|text| text.chars().any(|c| !c.is_whitespace()))
-                    || source[copied_until..current.span.start]
+                    || source[copied_until..current.span_start()]
                         .chars()
                         .any(|c| !c.is_whitespace());
                 match tab_title_footnote_construct(parser, title_has_content) {
                     TabTitleFootnote::Break => {
                         if !parser.settings().layout.legacy() {
-                            parser.record_degraded_title(current.span.start);
+                            parser.record_degraded_title(current.span_start());
                         }
                         return Err(parser.make_err(ParseErrorKind::RuleFailed));
                     }
@@ -2325,7 +2295,7 @@ where
                         saw_unit = true;
                         output = Some(String::new());
                         advance_parser_to(parser, &unit)?;
-                        copied_until = parser.current().span.start;
+                        copied_until = parser.current().span_start();
                         if fused_end {
                             parser.step()?;
                             return Ok(TabLabel {
@@ -2340,18 +2310,18 @@ where
                         let title_so_far_empty = !saw_unit
                             && output.as_deref().is_none_or(|text| text.is_empty())
                             && copied_until == start
-                            && current.span.start == start;
+                            && current.span_start() == start;
                         if title_so_far_empty
                             && (fused_end || tab_title_remainder_empty(&elided))
                         {
-                            parser.record_degraded_title(current.span.start);
+                            parser.record_degraded_title(current.span_start());
                             return Err(parser.make_err(ParseErrorKind::RuleFailed));
                         }
-                        let construct_start = current.span.start;
+                        let construct_start = current.span_start();
                         advance_parser_to(parser, &elided)?;
                         let out_text = output.get_or_insert_with(String::new);
                         out_text.push_str(&source[copied_until..construct_start]);
-                        copied_until = parser.current().span.start;
+                        copied_until = parser.current().span_start();
                         if title_so_far_empty {
                             elided_footnoteblock = true;
                         }
@@ -2361,12 +2331,12 @@ where
                                 start,
                                 output,
                                 copied_until,
-                                parser.current().span.start,
+                                parser.current().span_start(),
                             );
                             if elided_footnoteblock && !saw_unit && text.is_empty() {
                                 return Err(fail_degraded_tab_title(
                                     parser,
-                                    current.span.start,
+                                    current.span_start(),
                                 ));
                             }
                             parser.step()?;
@@ -2394,7 +2364,7 @@ where
                     if segment.fused_closer {
                         let next = parser.current();
                         if next.token == Token::RightBracket
-                            && next.span.start == segment.range.end + 1
+                            && next.span_start() == segment.range.end + 1
                         {
                             let text = tab_label_finish(
                                 source,
@@ -2417,7 +2387,7 @@ where
                     saw_unit = true;
                     output = Some(String::new());
                     parser.update(&unit);
-                    copied_until = parser.current().span.start;
+                    copied_until = parser.current().span_start();
                     if fused_end {
                         parser.step()?;
                         return Ok(TabLabel {
@@ -2438,10 +2408,10 @@ where
                 );
             }
             Token::RightBracket => {
-                if pending_link_end == Some(current.span.start)
+                if pending_link_end == Some(current.span_start())
                     && let Some(next) = parser.remaining().first()
                     && next.token == Token::RightBracket
-                    && next.span.start == current.span.end
+                    && next.span_start() == current.span_end()
                 {
                     parser.step()?;
                     parser.step()?;
@@ -2463,7 +2433,7 @@ where
                     saw_unit = true;
                     output = Some(String::new());
                     parser.update(&unit);
-                    copied_until = parser.current().span.start;
+                    copied_until = parser.current().span_start();
                     link_unit_end = Some(copied_until);
                     continue;
                 }
@@ -2509,9 +2479,9 @@ fn finish_tab_label_at_construct<'r, 't>(
                     start,
                     output,
                     copied_until,
-                    token.span.start,
+                    token.span_start(),
                 );
-                while parser.current().span.start < token.span.end {
+                while parser.current().span_start() < token.span_end() {
                     parser.step()?;
                 }
                 return Ok(TabLabel {
@@ -2526,10 +2496,10 @@ fn finish_tab_label_at_construct<'r, 't>(
                     start,
                     output,
                     copied_until,
-                    token.span.start,
+                    token.span_start(),
                 );
-                let leftover = &source[token.span.start + 2..token.span.end];
-                while parser.current().span.start < token.span.end {
+                let leftover = &source[token.span_start() + 2..token.span_end()];
+                while parser.current().span_start() < token.span_end() {
                     parser.step()?;
                 }
                 return Ok(TabLabel {
@@ -2861,7 +2831,7 @@ fn parse_tab<'r, 't>(
     }
 
     let head_has_elided_footnoteblock = legacy && in_head && {
-        let head_start = parser.current().span.start;
+        let head_start = parser.current().span_start();
         let mut end = head_start;
         for token in std::iter::once(parser.current()).chain(parser.remaining()) {
             if matches!(
@@ -2872,7 +2842,7 @@ fn parse_tab<'r, 't>(
                     | Token::ParagraphBreak
                     | Token::InputEnd
             ) {
-                end = token.span.start;
+                end = token.span_start();
                 break;
             }
         }
@@ -2907,7 +2877,7 @@ fn parse_tab<'r, 't>(
                             parser.step()?;
                         } else if let Some(next_token) = parser.look_ahead(1) {
                             let rest =
-                                &parser.full_text().inner()[next_token.span.start..];
+                                &parser.full_text().inner()[next_token.span_start()..];
                             if rest.starts_with("@@@@\n") || rest.starts_with("@@@@\r\n")
                             {
                                 leading_ws_empty_raw_break = true;
@@ -2928,7 +2898,7 @@ fn parse_tab<'r, 't>(
                     )
                 {
                     parser.update(&checkpoint);
-                    while parser.current().span.start < head_end {
+                    while parser.current().span_start() < head_end {
                         parser.step()?;
                     }
                     return ok!(true; Elements::Single(Element::Text(literal)), Vec::new());
@@ -2998,7 +2968,7 @@ fn parse_tab<'r, 't>(
     {
         parser.mark_virtual_start_of_line();
     }
-    let tab_body_start = parser.current().span.start;
+    let tab_body_start = parser.current().span_start();
     let previous_soft_ended = parser.take_wikidot_body_soft_ended();
     let body = if legacy
         && parser
@@ -3087,11 +3057,11 @@ fn parse_tab<'r, 't>(
             if leftover_gap.is_some() {
                 elements.insert(
                     0,
-                    Element::Container(Container::new(
+                    Element::Container(Box::new(Container::new(
                         ContainerType::Paragraph,
                         vec![text],
                         AttributeMap::new(),
-                    )),
+                    ))),
                 );
             } else {
                 elements.insert(0, text);
@@ -3114,11 +3084,11 @@ fn parse_tab<'r, 't>(
             elements.splice(
                 0..0,
                 (!elements.is_empty()).then(|| {
-                    Element::Container(Container::new(
+                    Element::Container(Box::new(Container::new(
                         ContainerType::Paragraph,
                         vec![Element::LineBreak],
                         AttributeMap::new(),
-                    ))
+                    )))
                 }),
             );
         }
@@ -3167,7 +3137,7 @@ fn parse_tab<'r, 't>(
         ensure_leading_break_for_tab_foster(&mut tail);
         tail.insert(
             0,
-            Element::Partial(PartialElement::WikidotFoster(Vec::new())),
+            Element::Partial(PartialElement::WikidotFoster(Box::new(Vec::new()))),
         );
         row_suffix = tail;
     }
@@ -3222,12 +3192,12 @@ fn parse_tab<'r, 't>(
         });
     }
 
-    let element = Element::Partial(PartialElement::Tab(Tab {
+    let element = Element::Partial(PartialElement::Tab(Box::new(Tab {
         label,
         elements,
         wikidot_label_spans: Vec::new(),
         wikidot_row_cut: tab_row_cut,
-    }));
+    })));
 
     let trailing_size_tab_break = legacy
         && row_suffix.is_empty()
@@ -3406,7 +3376,7 @@ mod tests {
                 .collect();
             assert_eq!(
                 tab_title_head_block_kind(&parser, Layout::Wikidot),
-                tab_title_token_block_kind(&tokens, 0, Layout::Wikidot),
+                tab_title_token_block_kind(source, &tokens, 0, Layout::Wikidot),
                 "mismatch for {source:?}",
             );
         }
@@ -3780,8 +3750,8 @@ body
     fn gate_link<'t>(link: LinkLocation<'t>, label: LinkLabel<'t>) -> Element<'t> {
         Element::Link {
             ltype: crate::tree::LinkType::Direct,
-            link,
-            label,
+            link: Box::new(link),
+            label: Box::new(label),
             target: None,
         }
     }
@@ -4065,37 +4035,37 @@ body
             std::num::NonZeroU32::new(2).unwrap()
         )));
         assert!(!element_is_plain_prose(&Element::HorizontalRule));
-        let paragraph = Element::Container(Container::new(
+        let paragraph = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(std::borrow::Cow::Borrowed("a"))],
             AttributeMap::new(),
-        ));
+        )));
         assert!(element_is_plain_prose(&paragraph));
-        let paragraph_with_rule = Element::Container(Container::new(
+        let paragraph_with_rule = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::HorizontalRule],
             AttributeMap::new(),
-        ));
+        )));
         assert!(!element_is_plain_prose(&paragraph_with_rule));
-        let div = Element::Container(Container::new(
+        let div = Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![Element::Text(std::borrow::Cow::Borrowed("a"))],
             AttributeMap::new(),
-        ));
+        )));
         assert!(!element_is_plain_prose(&div));
 
         assert!(prose_line(Vec::new()).is_empty());
         assert!(prose_line(vec![Element::LineBreak]).is_empty());
         let line = prose_line(vec![Element::Text(std::borrow::Cow::Borrowed("a"))]);
         assert_eq!(line.len(), 2);
-        let line = prose_line(vec![Element::Container(Container::new(
+        let line = prose_line(vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![
                 Element::Text(std::borrow::Cow::Borrowed("a")),
                 Element::LineBreak,
             ],
             AttributeMap::new(),
-        ))]);
+        )))]);
         assert_eq!(line.len(), 2);
     }
 
@@ -4167,18 +4137,18 @@ body
             ContainerType::Div,
             ContainerType::Blockquote,
         ] {
-            let element = Element::Container(Container::new(
+            let element = Element::Container(Box::new(Container::new(
                 ctype,
                 Vec::new(),
                 AttributeMap::new(),
-            ));
+            )));
             assert!(wikidot_tab_scored_anchor_unwraps_before(&element));
         }
-        let paragraph = Element::Container(Container::new(
+        let paragraph = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             Vec::new(),
             AttributeMap::new(),
-        ));
+        )));
         assert!(!wikidot_tab_scored_anchor_unwraps_before(&paragraph));
         assert!(!wikidot_tab_scored_anchor_unwraps_before(&Element::Text(
             std::borrow::Cow::Borrowed("a")
@@ -4190,7 +4160,7 @@ body
         let anchor = Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: Vec::new(),
+            elements: Box::new(Vec::new()),
         };
         assert!(is_single_scored_anchor_elements(&[anchor]));
         assert!(!is_single_scored_anchor_elements(&[]));
@@ -4207,9 +4177,9 @@ body
             Element::Partial(PartialElement::InlineAnchorOpen(scored, None));
         let open_plain =
             Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None));
-        let close = Element::Partial(PartialElement::InlineAnchorClose(
+        let close = Element::Partial(PartialElement::InlineAnchorClose(Box::new(
             std::borrow::Cow::Borrowed("a"),
-        ));
+        )));
         let text = Element::Text(std::borrow::Cow::Borrowed("x"));
         assert!(is_single_scored_anchor_elements(&[
             open_scored.clone(),
@@ -4256,11 +4226,11 @@ body
         append_blockquote_tail(&mut elements, 1);
         assert_eq!(elements.len(), 2);
 
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             vec![Element::Text(std::borrow::Cow::Borrowed("a"))],
             AttributeMap::new(),
-        ))];
+        )))];
         append_blockquote_tail(&mut elements, 1);
         assert_eq!(elements.len(), 1);
         assert!(matches!(
@@ -4275,15 +4245,15 @@ body
             ))]),
             0
         );
-        let nested = vec![Element::Container(Container::new(
+        let nested = vec![Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
-            vec![Element::Container(Container::new(
+            vec![Element::Container(Box::new(Container::new(
                 ContainerType::Blockquote,
                 vec![Element::Text(std::borrow::Cow::Borrowed("a"))],
                 AttributeMap::new(),
-            ))],
+            )))],
             AttributeMap::new(),
-        ))];
+        )))];
         assert_eq!(quote_scan_segment_open_depth(&nested), 2);
 
         assert_eq!(quote_scan_open_depth(&[]), 0);
@@ -4387,14 +4357,14 @@ body
         trim_wikidot_quote_tab_body_break(&mut elements);
         assert_eq!(elements.len(), 1);
 
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![
                 Element::Text(std::borrow::Cow::Borrowed("a")),
                 Element::LineBreak,
             ],
             AttributeMap::new(),
-        ))];
+        )))];
         trim_wikidot_quote_tab_body_break(&mut elements);
         assert_eq!(elements.len(), 1);
         assert!(matches!(
@@ -4402,19 +4372,19 @@ body
             Element::Container(container) if container.elements().len() == 1
         ));
 
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::LineBreak],
             AttributeMap::new(),
-        ))];
+        )))];
         trim_wikidot_quote_tab_body_break(&mut elements);
         assert!(elements.is_empty());
 
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![Element::LineBreak],
             AttributeMap::new(),
-        ))];
+        )))];
         trim_wikidot_quote_tab_body_break(&mut elements);
         assert_eq!(elements.len(), 1);
     }
@@ -4439,11 +4409,11 @@ body
             Element::Text(std::borrow::Cow::Borrowed("a")),
             Element::Text(std::borrow::Cow::Borrowed("b")),
         ]));
-        let paragraph = Element::Container(Container::new(
+        let paragraph = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::HorizontalRule],
             AttributeMap::new(),
-        ));
+        )));
         assert!(tab_title_single_construct(&[paragraph]));
     }
 
@@ -4504,18 +4474,18 @@ mod targeted_tabs_tests {
 
         let mut elements = vec![Element::Text(Cow::Borrowed("tail"))];
         eject_collapsible_row_suffix_paragraph(&mut elements);
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![
                 Element::Text(Cow::Borrowed("||")),
                 Element::Text(Cow::Borrowed("x")),
             ],
             AttributeMap::new(),
-        ))];
+        )))];
         let tail = eject_collapsible_row_suffix_paragraph(&mut elements);
         assert!(tail.is_some());
         assert!(elements.is_empty());
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![
                 Element::Text(Cow::Borrowed("x")),
@@ -4523,7 +4493,7 @@ mod targeted_tabs_tests {
                 Element::Text(Cow::Borrowed("y")),
             ],
             AttributeMap::new(),
-        ))];
+        )))];
         assert!(eject_collapsible_row_suffix_paragraph(&mut elements).is_some());
 
         let mut elements = vec![Element::Text(Cow::Borrowed("x"))];
@@ -4531,15 +4501,15 @@ mod targeted_tabs_tests {
         assert!(
             matches!(elements.last(), Some(Element::Container(c)) if c.ctype() == ContainerType::Blockquote)
         );
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
-            vec![Element::Container(Container::new(
+            vec![Element::Container(Box::new(Container::new(
                 ContainerType::Blockquote,
                 Vec::new(),
                 AttributeMap::new(),
-            ))],
+            )))],
             AttributeMap::new(),
-        ))];
+        )))];
         append_blockquote_tail(&mut elements, 1);
 
         let mut units: Vec<QuoteEscapedUnit<'static>> = Vec::new();
@@ -4609,8 +4579,8 @@ mod targeted_tabs_tests {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
             let tokens: Vec<_> = tokenization.tokens().iter().collect();
-            let _ = tab_title_footnote_closes(&tokens, Layout::Wikidot);
-            let _ = tab_title_footnote_closes(&tokens, Layout::Wikijump);
+            let _ = tab_title_footnote_closes(source, &tokens, Layout::Wikidot);
+            let _ = tab_title_footnote_closes(source, &tokens, Layout::Wikijump);
             while parser.current().token != Token::InputEnd {
                 let _ = wikidot_tabview_body_starts_with_tab_head(&parser);
                 let _ = div_closer_line(&parser);
@@ -4626,9 +4596,9 @@ mod targeted_tabs_tests {
                 let _ = finish_tab_label_at_construct(
                     &mut probe,
                     source,
-                    parser.current().span.start,
+                    parser.current().span_start(),
                     Some(String::new()),
-                    parser.current().span.start,
+                    parser.current().span_start(),
                     false,
                 );
                 let mut probe = parser.clone();
@@ -4718,27 +4688,27 @@ mod targeted_tabs_batch4_tests {
         let anchor = Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: Vec::new(),
+            elements: Box::new(Vec::new()),
         };
-        let first = Element::Container(Container::new(
+        let first = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![anchor.clone()],
             AttributeMap::new(),
-        ));
-        let second = Element::Container(Container::new(
+        )));
+        let second = Element::Container(Box::new(Container::new(
             ContainerType::Note,
             vec![Element::Text(Cow::Borrowed("x"))],
             AttributeMap::new(),
-        ));
+        )));
         let mut elements = vec![first.clone(), second];
         normalize_wikidot_tab_leading_scored_anchor(&anchor_source, 0, &mut elements);
         assert!(matches!(elements.first(), Some(Element::Anchor { .. })));
 
-        let second = Element::Container(Container::new(
+        let second = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(Cow::Borrowed("x"))],
             AttributeMap::new(),
-        ));
+        )));
         let mut elements = vec![first, second];
         normalize_wikidot_tab_leading_scored_anchor(&anchor_source, 0, &mut elements);
         assert_eq!(elements.len(), 1);
@@ -4777,8 +4747,8 @@ mod targeted_tabs_batch4_tests {
 
         let tokenization = crate::tokenize("x");
         let tokens: Vec<_> = tokenization.tokens().iter().collect();
-        assert!(!tab_title_footnote_closes(&tokens, Layout::Wikidot));
-        assert!(!tab_title_footnote_closes(&tokens, Layout::Wikijump));
+        assert!(!tab_title_footnote_closes("x", &tokens, Layout::Wikidot));
+        assert!(!tab_title_footnote_closes("x", &tokens, Layout::Wikijump));
 
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
@@ -4870,26 +4840,14 @@ mod targeted_tabs_batch4_tests {
         }
         assert!(tab_title_scoped_block_unit(&parser, BlockKind::Span).is_some());
 
-        let tokens: Vec<&crate::parsing::ExtractedToken<'_>> = Vec::new();
-        assert!(!tab_title_footnote_closes(&tokens, Layout::Wikidot));
+        let tokens: Vec<&crate::parsing::ExtractedToken> = Vec::new();
+        assert!(!tab_title_footnote_closes("", &tokens, Layout::Wikidot));
 
         let base = crate::tokenize("x");
         let tokenization = base.with_tokens(vec![
-            crate::parsing::ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::GeneratedPageLink,
-                slice: "x",
-                span: 0..1,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 1..1,
-            },
+            crate::parsing::ExtractedToken::new(Token::InputStart, "", 0..0),
+            crate::parsing::ExtractedToken::new(Token::GeneratedPageLink, "x", 0..1),
+            crate::parsing::ExtractedToken::new(Token::InputEnd, "", 1..1),
         ]);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.step().expect("generated token");
@@ -4961,12 +4919,8 @@ mod targeted_tabs_batch4_more_tests {
     use crate::parsing::ExtractedToken;
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn tok<'a>(
-        token: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     fn custom_from_token<'a>(
@@ -4980,7 +4934,7 @@ mod targeted_tabs_batch4_more_tests {
             .iter()
             .position(|token| token.token == wanted)
             .expect("wanted token");
-        let tokens: Vec<ExtractedToken<'a>> = base.tokens()[start..]
+        let tokens: Vec<ExtractedToken> = base.tokens()[start..]
             .iter()
             .take_while(|token| {
                 token.token != Token::InputEnd
@@ -5172,12 +5126,8 @@ mod targeted_tabs_batch5_tests {
     use crate::parsing::ExtractedToken;
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn tok<'a>(
-        token: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     #[test]
@@ -5264,7 +5214,7 @@ mod targeted_tabs_batch5_tests {
         ] {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < 11 {
+            while parser.current().span_start() < 11 {
                 parser.step().expect("advance past opener");
             }
             parser.set_wikidot_row_suffix_at(u32::MAX as usize - 1);
@@ -5280,7 +5230,7 @@ mod targeted_tabs_batch5_tests {
             0,
             &crate::render::SHARED_HANDLE,
         );
-        while parser.current().span.start < 11 {
+        while parser.current().span_start() < 11 {
             parser.step().expect("advance past opener");
         }
         parser.set_in_wikidot_advanced_table_cell_body(true);
@@ -5290,7 +5240,7 @@ mod targeted_tabs_batch5_tests {
         let source = "\u{5b}\u{5b}tab T]]x";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 6 {
+        while parser.current().span_start() < 6 {
             parser.step().expect("advance to tab head");
         }
         parser
@@ -5309,7 +5259,7 @@ mod targeted_tabs_batch5_tests {
             0,
             &crate::render::SHARED_HANDLE,
         );
-        while parser.current().span.start < 6 {
+        while parser.current().span_start() < 6 {
             parser.step().expect("advance to tab head");
         }
         parser
@@ -5338,7 +5288,7 @@ mod targeted_tabs_batch5_tests {
             .collect();
         let custom = tokenization.with_tokens(tokens);
         let mut parser = Parser::new(&custom, &page_info, &settings);
-        while parser.current().span.start < 6 {
+        while parser.current().span_start() < 6 {
             parser.step().expect("advance to tab head");
         }
         let _ = parse_tab(&mut parser, "tab", 0, false, false, true);
@@ -5403,7 +5353,7 @@ mod targeted_tabs_batch5_tests {
             .find("\n> \u{5b}\u{5b}/tabview]]")
             .expect("tabview line")
             + 1;
-        while parser.current().span.start < tabview_line {
+        while parser.current().span_start() < tabview_line {
             parser.step().expect("advance to quoted tabview closer");
         }
         parser.set_native_blockquote_depth(Some(1));
@@ -5420,7 +5370,7 @@ mod targeted_tabs_batch5_tests {
         let source = "\u{5b}\u{5b}tabview]]\n\u{5b}\u{5b}tab T]]x\u{5b}\u{5b}/tab]]\n[!--\u{5b}\u{5b}table]]\u{5b}\u{5b}/cell]]--]\n\u{5b}\u{5b}/tabview]]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 11 {
+        while parser.current().span_start() < 11 {
             parser.step().expect("advance past opener");
         }
         parser.set_in_wikidot_advanced_table_cell_body(true);
@@ -5434,7 +5384,7 @@ mod targeted_tabs_batch5_tests {
         let source = "\u{5b}\u{5b}tabview]]\nfoo||\n\n\u{5b}\u{5b}/tabview]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &modern);
-        while parser.current().span.start < 11 {
+        while parser.current().span_start() < 11 {
             parser.step().expect("advance past opener");
         }
         parser.set_wikidot_row_suffix_at(u32::MAX as usize - 1);
@@ -5452,7 +5402,7 @@ mod targeted_tabs_batch5_tests {
         scan_tab_close_after_soft_end(&mut parser, 1, &mut errors)
             .expect("scan tab close");
         assert_eq!(parser.current().token, Token::Identifier);
-        assert_eq!(parser.current().span.start, 9);
+        assert_eq!(parser.current().span_start(), 9);
 
         let source = "\u{5b}\u{5b}footnote]]x[!--\u{5b}\u{5b}/footnote]]--]\ny\u{5b}\u{5b}/footnote]]";
         let tokenization = crate::tokenize(source);
@@ -5472,7 +5422,7 @@ mod targeted_tabs_batch5_tests {
             .iter()
             .position(|token| token.token == Token::RightLink)
             .expect("fused closer");
-        let start_byte = base.tokens()[rl_idx].span.start;
+        let start_byte = base.tokens()[rl_idx].span_start();
         let mut tokens: Vec<_> = base.tokens()[..rl_idx].to_vec();
         tokens.push(tok(
             Token::RightBlock,
@@ -5488,7 +5438,7 @@ mod targeted_tabs_batch5_tests {
         let custom = base.with_tokens(tokens);
         let mut parser = Parser::new(&custom, &page_info, &settings);
         let label_start = source.find("footnoteblock").expect("label start") - 2;
-        while parser.current().span.start < label_start {
+        while parser.current().span_start() < label_start {
             parser.step().expect("advance to label");
         }
         let before = parser.degraded_title_record_count();
@@ -5503,7 +5453,7 @@ mod targeted_tabs_batch5_tests {
             .iter()
             .position(|token| token.token == Token::RightLink)
             .expect("fused closer");
-        let start_byte = base.tokens()[rl_idx].span.start;
+        let start_byte = base.tokens()[rl_idx].span_start();
         let mut tokens: Vec<_> = base.tokens()[..rl_idx].to_vec();
         tokens.push(tok(
             Token::RightBlock,
@@ -5519,7 +5469,7 @@ mod targeted_tabs_batch5_tests {
         let custom = base.with_tokens(tokens);
         let mut parser = Parser::new(&custom, &page_info, &settings);
         let label_start = source.find("footnoteblock").expect("label start") - 2;
-        while parser.current().span.start < label_start {
+        while parser.current().span_start() < label_start {
             parser.step().expect("advance to label");
         }
         let before = parser.degraded_title_record_count();
@@ -5531,7 +5481,7 @@ mod targeted_tabs_batch5_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let label_start = source.find("footnoteblock").expect("label start") - 2;
-        while parser.current().span.start < label_start {
+        while parser.current().span_start() < label_start {
             parser.step().expect("advance to label");
         }
         assert!(collect_tab_label(&mut parser).is_err());
@@ -5542,8 +5492,8 @@ mod targeted_tabs_batch5_tests {
             .tokens()
             .iter()
             .map(|token| {
-                if token.slice == "@@" {
-                    tok(Token::Whitespace, token.slice, token.span.clone())
+                if token.slice_in(source) == "@@" {
+                    tok(Token::Whitespace, token.slice_in(source), token.span())
                 } else {
                     token.clone()
                 }
@@ -5551,7 +5501,7 @@ mod targeted_tabs_batch5_tests {
             .collect();
         let custom = base.with_tokens(custom_tokens);
         let mut parser = Parser::new(&custom, &page_info, &settings);
-        while parser.current().span.start < 6 {
+        while parser.current().span_start() < 6 {
             parser.step().expect("advance to tab head");
         }
         let success = parse_tab(&mut parser, "tab", 0, false, false, true)
@@ -5574,7 +5524,7 @@ mod targeted_tabs_batch5_tests {
         let source = "\u{5b}\u{5b}tab T]]\n||\u{5b}\u{5b}collapsible]]\nx\n\u{5b}\u{5b}/collapsible]]\n\u{5b}\u{5b}/tab]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 6 {
+        while parser.current().span_start() < 6 {
             parser.step().expect("advance to tab head");
         }
         let success = parse_tab(&mut parser, "tab", 0, false, false, true)
@@ -5602,7 +5552,7 @@ mod targeted_tabs_batch5_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.enter_wikidot_size_body();
-        while parser.current().span.start < 6 {
+        while parser.current().span_start() < 6 {
             parser.step().expect("advance to tab head");
         }
         let success = parse_tab(&mut parser, "tab", 0, false, false, true)
@@ -5625,17 +5575,17 @@ mod targeted_tabs_batch5_tests {
             .expect("tabview opener");
         let body = opener + 11;
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < body {
+        while parser.current().span_start() < body {
             parser.step().expect("advance to tabview body");
         }
         parser.set_native_blockquote_depth(Some(1));
         parser.install_quote_body_cursor_with_literal_residuals(1);
         parser.push_quote_escaped_unit(QuoteEscapedUnit::Elements(
-            vec![Element::Container(Container::new(
+            vec![Element::Container(Box::new(Container::new(
                 ContainerType::Blockquote,
                 Vec::new(),
                 AttributeMap::new(),
-            ))],
+            )))],
             false,
         ));
         let success = parse_tabview(&mut parser, "tabview", opener, false, false, false)
@@ -5647,11 +5597,11 @@ mod targeted_tabs_batch5_tests {
 
     #[test]
     fn tabs_append_blockquote_tail_nested() {
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             Vec::new(),
             AttributeMap::new(),
-        ))];
+        )))];
         append_blockquote_tail(&mut elements, 1);
         assert_eq!(elements.len(), 1);
     }
@@ -5699,18 +5649,18 @@ mod targeted_tabs_batch5_tests {
         let base = crate::tokenize(source);
         let mut tokens = Vec::new();
         for tok in base.tokens() {
-            if tok.span.start >= end_brackets && tok.span.end <= end_brackets + 4 {
-                if tok.span.start == end_brackets {
-                    tokens.push(crate::parsing::ExtractedToken {
-                        token: Token::RightLink,
-                        slice: &source[end_brackets..end_brackets + 3],
-                        span: end_brackets..end_brackets + 3,
-                    });
-                    tokens.push(crate::parsing::ExtractedToken {
-                        token: Token::RightBracket,
-                        slice: &source[end_brackets + 3..end_brackets + 4],
-                        span: end_brackets + 3..end_brackets + 4,
-                    });
+            if tok.span_start() >= end_brackets && tok.span_end() <= end_brackets + 4 {
+                if tok.span_start() == end_brackets {
+                    tokens.push(crate::parsing::ExtractedToken::new(
+                        Token::RightLink,
+                        &source[end_brackets..end_brackets + 3],
+                        end_brackets..end_brackets + 3,
+                    ));
+                    tokens.push(crate::parsing::ExtractedToken::new(
+                        Token::RightBracket,
+                        &source[end_brackets + 3..end_brackets + 4],
+                        end_brackets + 3..end_brackets + 4,
+                    ));
                 }
                 continue;
             }
@@ -5719,7 +5669,7 @@ mod targeted_tabs_batch5_tests {
         let tokenization = base.with_tokens(tokens);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let title_start = source.find("[[footnoteblock]]").unwrap();
-        while parser.current().span.start < title_start {
+        while parser.current().span_start() < title_start {
             parser.step().unwrap();
         }
         let result = collect_tab_label(&mut parser);
@@ -5737,7 +5687,7 @@ mod targeted_tabs_batch5_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let body = "[[tabview]]".len();
-        while parser.current().span.start < body {
+        while parser.current().span_start() < body {
             parser.step().unwrap();
         }
         parser.push_body_end_boundary(&["tab"], false);
@@ -5773,7 +5723,7 @@ mod targeted_tabs_batch5_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let head = "[[tab ".len();
-        while parser.current().span.start < head {
+        while parser.current().span_start() < head {
             parser.step().unwrap();
         }
         parser

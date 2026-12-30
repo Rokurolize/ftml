@@ -78,7 +78,7 @@ fn parse_fn<'r, 't>(
             Some(byte) => matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | b']'),
         };
     if !prefix_matches {
-        let cur_start = parser.current().span.start;
+        let cur_start = parser.current().span_start();
         let mut back = cur_start;
         while back > opener_start && matches!(source.as_bytes()[back - 1], b' ' | b'\t') {
             back -= 1;
@@ -159,13 +159,13 @@ fn parse_segmented_arg_gallery<'r, 't>(
     in_head: bool,
 ) -> Option<ParseResult<'r, 't, Elements<'t>>> {
     let mut probe = parser.clone();
-    while probe.current().span.start < name_end {
+    while probe.current().span_start() < name_end {
         if probe.current().token == Token::InputEnd {
             return None;
         }
         probe.step().ok()?;
     }
-    let collect_start = probe.current().span.start;
+    let collect_start = probe.current().span_start();
     if collect_start < name_end {
         unreachable!("gallery name_end loop guarantees collect_start >= name_end");
     }
@@ -185,7 +185,7 @@ fn parse_segmented_arg_gallery<'r, 't>(
         Ok((text, last)) if !text.contains("[[") => (text, last),
         _ => {
             let mut probe = parser.clone();
-            while probe.current().span.start < name_end {
+            while probe.current().span_start() < name_end {
                 if probe.current().token == Token::InputEnd {
                     unreachable!("first gallery name_end loop already ruled out EOF");
                 }
@@ -210,9 +210,9 @@ fn parse_segmented_arg_gallery<'r, 't>(
     if !matches!(last.token, Token::RightBlock | Token::RightBracket) {
         unreachable!("gallery closes only accepts RightBlock");
     }
-    let head_end = last.span.end;
+    let head_end = last.span_end();
     let source = parser.full_text().inner();
-    if text.as_ref() == &source[collect_start..last.span.start] {
+    if text.as_ref() == &source[collect_start..last.span_start()] {
         return None;
     }
     if range_has_non_authored(parser, opener_start..head_end) {
@@ -243,7 +243,7 @@ fn parse_segmented_arg_gallery<'r, 't>(
 fn seamed_head_end(parser: &Parser<'_, '_>) -> Option<usize> {
     for token in std::iter::once(parser.current()).chain(parser.remaining()) {
         match token.token {
-            Token::RightBlock => return Some(token.span.end),
+            Token::RightBlock => return Some(token.span_end()),
             Token::InputEnd => return None,
             Token::LeftBlock
             | Token::LeftBlockStar
@@ -384,7 +384,7 @@ fn finish_gallery<'r, 't>(
             non_authored.then(|| parser.generated_in_range(opener_start..owner_end));
         if closer_fix.is_none() || !non_authored {
             let mut after_owner = parser.clone();
-            while after_owner.current().span.start < owner_end {
+            while after_owner.current().span_start() < owner_end {
                 if after_owner.current().token == Token::InputEnd {
                     return Err(parser.make_err(ParseErrorKind::EndOfInput));
                 }
@@ -398,7 +398,7 @@ fn finish_gallery<'r, 't>(
                     &generated,
                 ))
             } else {
-                Element::Gallery(Gallery::new_cow(
+                Element::Gallery(Box::new(Gallery::new_cow(
                     gallery_stored_source(
                         source,
                         opener_start,
@@ -410,7 +410,7 @@ fn finish_gallery<'r, 't>(
                     ),
                     arguments,
                     GallerySelection::Explicit(entries),
-                ))
+                )))
             };
             if residual_close_bracket && wikidot {
                 parser.mark_wikidot_mixed_paragraph_ownership();
@@ -434,7 +434,7 @@ fn finish_gallery<'r, 't>(
         entries_consumed = consume_fused_gallery_entries(parser, source, head_end);
     }
 
-    let gallery = Element::Gallery(Gallery::new_cow(
+    let gallery = Element::Gallery(Box::new(Gallery::new_cow(
         gallery_stored_source(
             source,
             opener_start,
@@ -446,7 +446,7 @@ fn finish_gallery<'r, 't>(
         ),
         arguments,
         GallerySelection::CurrentPageFiles,
-    ));
+    )));
     let channel_residual = parser
         .fused_name_residual()
         .is_some_and(|position| position > opener_start && position <= head_end);
@@ -509,14 +509,14 @@ fn normalize_degraded_position<'r, 't>(
         .find('\n')
         .map_or(source.len(), |offset| head_end + offset + 1);
     let current = parser.current();
-    if current.span.start == body_start
+    if current.span_start() == body_start
         || (body_start == source.len() && current.token == Token::InputEnd)
-        || current.span.start < body_start
+        || current.span_start() < body_start
     {
         return;
     }
     let mut probe = snapshot.clone();
-    while probe.current().span.start < body_start {
+    while probe.current().span_start() < body_start {
         if probe.current().token == Token::InputEnd {
             return;
         }
@@ -573,7 +573,7 @@ fn consume_fused_gallery_entries(
         cursor = line_end + 1;
     }
     let mut probe = parser.clone();
-    while probe.current().span.start < cursor {
+    while probe.current().span_start() < cursor {
         if probe.current().token == Token::InputEnd {
             return false;
         }
@@ -612,7 +612,7 @@ struct ExplicitGallery<'t> {
     splices: Vec<GallerySplice>,
 }
 
-fn textless_iftags_end_after_gallery_head<'r: 't, 't>(
+fn textless_iftags_end_after_gallery_head<'r, 't>(
     parser: &Parser<'r, 't>,
     head_end: usize,
 ) -> Option<usize> {
@@ -627,7 +627,7 @@ fn textless_iftags_end_after_gallery_head<'r: 't, 't>(
     }
 }
 
-fn parse_resolved_gallery_entries<'r: 't, 't>(
+fn parse_resolved_gallery_entries<'r, 't>(
     parser: &Parser<'r, 't>,
     source: &'t str,
     head_end: usize,
@@ -764,7 +764,7 @@ fn gallery_entry_line_has_seam(line: &str) -> bool {
     span.contains("[!--") || span.contains("[[")
 }
 
-fn resolve_gallery_entry<'r: 't, 't>(
+fn resolve_gallery_entry<'r, 't>(
     parser: &Parser<'r, 't>,
     line: &'t str,
     line_start: usize,
@@ -780,13 +780,13 @@ fn resolve_gallery_entry<'r: 't, 't>(
     }
     let token_start = line_start + span_start;
     let mut probe = parser.clone();
-    while probe.current().span.start < token_start {
+    while probe.current().span_start() < token_start {
         if probe.current().token == Token::InputEnd {
             return None;
         }
         probe.step().ok()?;
     }
-    if probe.current().span.start != token_start {
+    if probe.current().span_start() != token_start {
         return None;
     }
     let closes = [
@@ -848,7 +848,7 @@ fn gallery_body_has_seamed_entries(
     false
 }
 
-fn resolved_gallery_closer<'r: 't, 't>(
+fn resolved_gallery_closer<'r, 't>(
     parser: &Parser<'r, 't>,
     source: &str,
     line_start: usize,
@@ -858,14 +858,14 @@ fn resolved_gallery_closer<'r: 't, 't>(
     let leading = line.len() - line.trim_start_matches([' ', '\t']).len();
     let content_start = line_start + leading;
     let mut probe = parser.clone();
-    while probe.current().span.start < content_start {
+    while probe.current().span_start() < content_start {
         if probe.current().token == Token::InputEnd {
             return None;
         }
         probe.step().ok()?;
     }
     if probe.current().token != Token::LeftBlockEnd
-        || probe.current().span.start != content_start
+        || probe.current().span_start() != content_start
     {
         return None;
     }
@@ -873,7 +873,7 @@ fn resolved_gallery_closer<'r: 't, 't>(
     if !name.eq_ignore_ascii_case("gallery") {
         return None;
     }
-    let closer_end = probe.current().span.start;
+    let closer_end = probe.current().span_start();
     if closer_end > line_end {
         return None;
     }
@@ -968,9 +968,9 @@ fn range_has_non_authored(
     parser.has_generated_in_range(range.clone())
         || std::iter::once(parser.current())
             .chain(parser.remaining())
-            .take_while(|token| token.span.start < range.end)
+            .take_while(|token| token.span_start() < range.end)
             .any(|token| {
-                token.span.end > range.start
+                token.span_end() > range.start
                     && matches!(
                         token.token,
                         Token::RuntimeText
@@ -1165,7 +1165,7 @@ mod targeted_gallery_tests {
         let source = "[[gallery]]\n[[/gallery]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 12 {
+        while parser.current().span_start() < 12 {
             parser.step().expect("advance to gallery closer");
         }
         assert!(
@@ -1178,7 +1178,7 @@ mod targeted_gallery_tests {
         let source = "[[gallery]]\n[[/gallery]] ]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 12 {
+        while parser.current().span_start() < 12 {
             parser.step().expect("advance to gallery closer");
         }
         let residual = resolved_gallery_closer(&parser, source, 12, "[[/gallery]] ]", 26);
@@ -1193,7 +1193,7 @@ mod targeted_gallery_tests {
         let source = "[[gallery]]\n[[/gallery]] tail";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 12 {
+        while parser.current().span_start() < 12 {
             parser.step().expect("advance to gallery closer");
         }
         let trailing =
@@ -1203,7 +1203,7 @@ mod targeted_gallery_tests {
         let source = "[[gallery]]\n[[/gallery  ]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 12 {
+        while parser.current().span_start() < 12 {
             parser.step().expect("advance to gallery closer");
         }
         assert!(
@@ -1213,7 +1213,7 @@ mod targeted_gallery_tests {
         let source = "[[gallery]]\n[[/gallery\n]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 12 {
+        while parser.current().span_start() < 12 {
             parser.step().expect("advance to gallery closer");
         }
         assert!(resolved_gallery_closer(&parser, source, 12, "[[/gallery", 22).is_none());
@@ -1251,14 +1251,14 @@ mod targeted_gallery_tests {
         let source = "[[gallery]]\n[[iftags +tag]]x[[/iftags]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &tagged, &settings);
-        while parser.current().span.start < 12 {
+        while parser.current().span_start() < 12 {
             parser.step().expect("advance to iftags");
         }
         assert!(textless_iftags_end_after_gallery_head(&parser, 12).is_none());
         let source = "[[gallery]]\n[[iftags +tag]][[/iftags]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &tagged, &settings);
-        while parser.current().span.start < 12 {
+        while parser.current().span_start() < 12 {
             parser.step().expect("advance to iftags");
         }
         assert!(textless_iftags_end_after_gallery_head(&parser, 12).is_some());
@@ -1268,11 +1268,11 @@ mod targeted_gallery_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let snapshot = parser.clone();
-        while parser.current().span.start < 12 {
+        while parser.current().span_start() < 12 {
             parser.step().expect("advance past body start");
         }
         normalize_degraded_position(&mut parser, &snapshot, source, 11);
-        assert_eq!(parser.current().span.start, 12);
+        assert_eq!(parser.current().span_start(), 12);
     }
 
     #[test]
@@ -1335,7 +1335,7 @@ mod targeted_gallery_tests {
             .iter()
             .cloned()
             .map(|mut token| {
-                if token.span.start == 2 {
+                if token.span_start() == 2 {
                     token.token = Token::RuntimeText;
                 }
                 token
@@ -1352,7 +1352,7 @@ mod targeted_gallery_tests {
             .iter()
             .cloned()
             .map(|mut token| {
-                if token.span.start == 2 {
+                if token.span_start() == 2 {
                     token.token = Token::RuntimeText;
                 }
                 token
@@ -1381,7 +1381,7 @@ mod targeted_gallery_tests {
             .iter()
             .cloned()
             .map(|mut token| {
-                if token.span.start == 0 {
+                if token.span_start() == 0 {
                     token.token = Token::RuntimeText;
                 }
                 token
@@ -1400,7 +1400,7 @@ mod targeted_gallery_tests {
         let source = "[[gallery]][[iftags]][[/iftags]]\n: a.png\n[[/gallery]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 9 {
+        while parser.current().span_start() < 9 {
             parser.step().expect("advance into head");
         }
         let result = finish_gallery(&mut parser, 0, 11, Vec::new(), None, false, false);
@@ -1413,7 +1413,7 @@ mod targeted_gallery_tests {
             .iter()
             .cloned()
             .map(|mut token| {
-                if token.span.start == 12 {
+                if token.span_start() == 12 {
                     token.token = Token::RuntimeText;
                 }
                 token
@@ -1421,7 +1421,7 @@ mod targeted_gallery_tests {
             .collect();
         let custom = tokenization.with_tokens(tokens);
         let mut parser = Parser::new(&custom, &page_info, &settings);
-        while parser.current().span.start < 11 {
+        while parser.current().span_start() < 11 {
             parser.step().expect("advance past head");
         }
         let result = finish_gallery(
@@ -1439,16 +1439,16 @@ mod targeted_gallery_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let snapshot = parser.clone();
-        while parser.current().span.start < 13 {
+        while parser.current().span_start() < 13 {
             parser.step().expect("advance past body start");
         }
         normalize_degraded_position(&mut parser, &snapshot, source, 11);
-        assert_eq!(parser.current().span.start, 12);
+        assert_eq!(parser.current().span_start(), 12);
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let snapshot = parser.clone();
         normalize_degraded_position(&mut parser, &snapshot, source, 11);
-        assert_eq!(parser.current().span.start, 0);
+        assert_eq!(parser.current().span_start(), 0);
 
         let source = "[[gallery]]\n: a.png\n";
         let tokenization = crate::tokenize("");
@@ -1463,7 +1463,7 @@ mod targeted_gallery_tests {
         let source = ": [[iftags]]a b[[/iftags]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 2 {
+        while parser.current().span_start() < 2 {
             parser.step().expect("advance to entry body");
         }
         let mut splices = Vec::new();
@@ -1479,16 +1479,13 @@ mod targeted_batch5_tests {
     use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(kind, slice, span.start..end)
     }
 
     #[test]
@@ -1501,7 +1498,7 @@ mod targeted_batch5_tests {
         let parser = Parser::new(&tokenization, &page_info, &settings);
         assert_eq!(seamed_head_end(&parser), None);
 
-        let source = "\u{5b}\u{5b}gallery]]\nabc";
+        let source = "\u{5b}\u{5b}gallery]]\nxabc";
         let late =
             crate::tokenize(source).with_tokens(vec![token(Token::Other, "abc", 13..14)]);
         let mut parser = Parser::new(&late, &page_info, &settings);
@@ -1509,14 +1506,14 @@ mod targeted_batch5_tests {
             crate::tokenize(source).with_tokens(vec![token(Token::InputEnd, "", 0..0)]);
         let snapshot = Parser::new(&early, &page_info, &settings);
         normalize_degraded_position(&mut parser, &snapshot, source, 11);
-        assert_eq!(parser.current().span.start, 13);
+        assert_eq!(parser.current().span_start(), 13);
 
         let mut parser = Parser::new(&late, &page_info, &settings);
         let no_end =
             crate::tokenize(source).with_tokens(vec![token(Token::Other, "x", 0..1)]);
         let snapshot = Parser::new(&no_end, &page_info, &settings);
         normalize_degraded_position(&mut parser, &snapshot, source, 11);
-        assert_eq!(parser.current().span.start, 13);
+        assert_eq!(parser.current().span_start(), 13);
 
         let source = "\u{5b}\u{5b}gallery]]\n: a.png";
         let mut parser = Parser::new(&no_end, &page_info, &settings);
@@ -1525,7 +1522,7 @@ mod targeted_batch5_tests {
         let source = "\u{5b}\u{5b}gallery]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 9 {
+        while parser.current().span_start() < 9 {
             parser.step().unwrap();
         }
         parser.note_fused_name_residual(5);
@@ -1548,7 +1545,7 @@ mod targeted_batch5_tests {
         let source = "\u{5b}\u{5b}gallery]]\u{5b}\u{5b}iftags +tag]]\u{5b}\u{5b}/iftags]]\n: a.png\n\u{5b}\u{5b}/gallery]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &tagged, &settings);
-        while parser.current().span.start < 11 {
+        while parser.current().span_start() < 11 {
             parser.step().unwrap();
         }
         let result = finish_gallery(&mut parser, 0, 11, Vec::new(), None, false, false)
@@ -1562,7 +1559,7 @@ mod targeted_batch5_tests {
         let source = "\u{5b}\u{5b}gallery]]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &modern);
-        while parser.current().span.start < 11 {
+        while parser.current().span_start() < 11 {
             parser.step().unwrap();
         }
         let result = finish_gallery(&mut parser, 0, 11, Vec::new(), None, false, false)
@@ -1575,7 +1572,7 @@ mod targeted_batch5_tests {
         let source = ": \u{5b}\u{5b}iftags +tag]]\u{5b}\u{5b}/iftags]] ";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &tagged, &settings);
-        while parser.current().span.start < 2 {
+        while parser.current().span_start() < 2 {
             parser.step().unwrap();
         }
         let mut splices = Vec::new();
@@ -1597,7 +1594,7 @@ mod targeted_batch5_tests {
             .iter()
             .cloned()
             .map(|mut token| {
-                if token.span.start == 12 {
+                if token.span_start() == 12 {
                     token.token = Token::RuntimeText;
                 }
                 token
@@ -1605,7 +1602,7 @@ mod targeted_batch5_tests {
             .collect();
         let custom = tokenization.with_tokens(tokens);
         let mut parser = Parser::new(&custom, &page_info, &settings);
-        while parser.current().span.start < 11 {
+        while parser.current().span_start() < 11 {
             parser.step().unwrap();
         }
         let _ = finish_gallery(&mut parser, 0, 11, Vec::new(), None, false, true);
@@ -1615,13 +1612,13 @@ mod targeted_batch5_tests {
         let mut tokens: Vec<_> = base
             .tokens()
             .iter()
-            .filter(|token| token.span.end <= 11)
+            .filter(|token| token.span_end() <= 11)
             .cloned()
             .collect();
         tokens.push(token(Token::InputEnd, "", 11..11));
         let custom = base.with_tokens(tokens);
         let mut parser = Parser::new(&custom, &page_info, &settings);
-        while parser.current().span.start < 9 {
+        while parser.current().span_start() < 9 {
             parser.step().unwrap();
         }
         let _ = finish_gallery(&mut parser, 0, 11, Vec::new(), None, false, true);

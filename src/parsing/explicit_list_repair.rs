@@ -101,7 +101,7 @@ fn quoted_definition_list_suffix<'t>(tail: &[Element<'t>]) -> Option<Element<'t>
             AttributeMap::default(),
         );
         paragraph.set_internal_flag(WikidotInternalFlags::QUOTED_DEFLIST_TAIL_PARAGRAPH);
-        Element::Container(paragraph)
+        Element::Container(Box::new(paragraph))
     })
 }
 
@@ -158,7 +158,7 @@ pub(super) fn split_crossed_quote_list<'t>(
         );
         let tail_item = ListItem::Elements {
             attributes,
-            elements: vec![Element::Text(tail.clone())],
+            elements: Box::new(vec![Element::Text(tail.clone())]),
         };
         let numbered_tail = matches!(nested_ltype, ListType::Numbered);
         if !numbered_tail {
@@ -174,7 +174,7 @@ pub(super) fn split_crossed_quote_list<'t>(
             elements.push(Element::List {
                 ltype: ListType::Bullet,
                 attributes: AttributeMap::default(),
-                items: vec![tail_item],
+                items: Box::new(vec![tail_item]),
                 wikidot_explicit_block: false,
                 wikidot_unclosed: true,
                 wikidot_marker_head_spawn: false,

@@ -26,6 +26,7 @@ use super::hidden_body::HiddenBodyBoundary;
 use super::prelude::*;
 use super::rule::Rule;
 use super::rule::impls::block::blocks::{WikidotSizeOpenerScan, WikidotSizeScan};
+use crate::bitset::Bitset;
 use crate::data::PageInfo;
 use crate::delayed::{
     GeneratedInput, elements_contain_delayed, resolve_static_suppressions,
@@ -297,6 +298,7 @@ impl std::hash::Hasher for FastMemoHasher {
 pub(super) type FastMemoMap<K, V> =
     HashMap<K, V, std::hash::BuildHasherDefault<FastMemoHasher>>;
 type FastUsizeMap<V> = HashMap<usize, V, std::hash::BuildHasherDefault<FastUsizeHasher>>;
+
 type BlockEndOutcomeBuckets =
     Vec<((&'static str, BlockEndScanContext), FastUsizeMap<u8>)>;
 
@@ -452,6 +454,31 @@ pub(crate) struct RuleAttemptSuccess<'t> {
     wikidot: WikidotState,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RuleAttemptSuccessState {
+    consumed: usize,
+    accepts_partial: AcceptsPartial,
+    accepts_partial_offset: Option<isize>,
+    boundary: WikidotBoundaryState,
+    native_blockquote_depth: u32,
+    quote_body_cursor: Option<QuoteBodyCursor>,
+    wikidot: WikidotState,
+}
+
+impl<'t> RuleAttemptSuccess<'t> {
+    fn state(&self) -> RuleAttemptSuccessState {
+        RuleAttemptSuccessState {
+            consumed: self.consumed,
+            accepts_partial: self.accepts_partial,
+            accepts_partial_offset: self.accepts_partial_offset,
+            boundary: self.boundary,
+            native_blockquote_depth: self.native_blockquote_depth,
+            quote_body_cursor: self.quote_body_cursor,
+            wikidot: self.wikidot,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct RecursionDepthFailureKey {
     rule: &'static str,
@@ -560,18 +587,53 @@ pub(crate) struct ParserShared<'t> {
     block_end_scan_token_visits: Cell<usize>,
 }
 
+const RULE_ATTEMPT_ADMISSION_SLOTS: usize = 8_192;
+const RULE_ATTEMPT_ADMISSION_PROBES: usize = 16;
+
+#[derive(Debug, Default)]
+struct RuleAttemptAdmission {
+    tags: Option<Box<[u16]>>,
+}
+
+impl RuleAttemptAdmission {
+    fn mark_repeated(&mut self, fingerprint: usize) -> bool {
+        let tags = self.tags.get_or_insert_with(|| {
+            vec![0; RULE_ATTEMPT_ADMISSION_SLOTS].into_boxed_slice()
+        });
+        let tag = (fingerprint as u16).max(1);
+        let base = (fingerprint >> 16) % RULE_ATTEMPT_ADMISSION_SLOTS;
+        let mut empty = None;
+        for probe in 0..RULE_ATTEMPT_ADMISSION_PROBES {
+            let slot = (base + probe) % RULE_ATTEMPT_ADMISSION_SLOTS;
+            if tags[slot] == tag {
+                return true;
+            }
+            if tags[slot] == 0 && empty.is_none() {
+                empty = Some(slot);
+            }
+        }
+        let slot = empty.unwrap_or_else(|| {
+            (base + (fingerprint >> 32) as usize % RULE_ATTEMPT_ADMISSION_PROBES)
+                % RULE_ATTEMPT_ADMISSION_SLOTS
+        });
+        tags[slot] = tag;
+        false
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct ScanMemoCache<'t> {
     peak_depth: Cell<usize>,
     rule_attempt_failures: FastMemoMap<RuleAttemptKey, (ParseError, usize)>,
-    rule_attempt_failure_positions: Vec<bool>,
+    rule_attempt_failure_positions: Bitset,
     rule_attempt_successes:
         FastMemoMap<(RuleAttemptKey, u64), (RuleAttemptSuccess<'t>, usize, u64)>,
-    rule_attempt_success_positions: Vec<bool>,
+    rule_attempt_success_positions: Bitset,
+    rule_attempt_success_attempts: RuleAttemptAdmission,
     rule_attempt_success_tokens: usize,
     rule_attempt_success_clock: u64,
     body_walk_failures: FastMemoMap<BodyWalkKey, usize>,
-    body_walk_failure_positions: Vec<bool>,
+    body_walk_failure_positions: Bitset,
     body_end_outcomes: BlockEndOutcomeBuckets,
     wikidot_composite_span_close: Vec<(BlockEndScanContext, FastUsizeMap<bool>)>,
     #[cfg(test)]
@@ -584,6 +646,8 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_collapsible_failures: BTreeMap<(usize, bool), ParseError>,
     literal_region_index: Option<crate::preproc::LiteralRegionIndex>,
     wikidot_anchor_literal_region_index: Option<crate::preproc::LiteralRegionIndex>,
+    wikidot_anchor_closer_positions: [Option<Rc<Vec<usize>>>; 2],
+    wikidot_anchor_depth_checkpoints: BTreeMap<usize, (usize, usize)>,
     comment_literal_region_index: Option<crate::preproc::LiteralRegionIndex>,
     raw_escapes_cache: Option<Vec<crate::wikidot_raw_escape::RawEscape>>,
     raw_spans: Option<Vec<crate::wikidot_raw_escape::RawSpan>>,
@@ -608,7 +672,7 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_module_hidden_ranges: Option<Rc<Vec<Range<usize>>>>,
     wikidot_module_empty_plan:
         Option<Rc<crate::parsing::rule::impls::block::blocks::WikidotModulePlan>>,
-    pub(super) wikidot_source_end_heads: Vec<(usize, usize)>,
+    pub(super) wikidot_source_end_heads: Vec<(u32, u32)>,
     pub(super) wikidot_end_head_scan: Option<(usize, Option<usize>)>,
     pub(super) block_close_named_scans: FastMemoMap<&'static str, (usize, Option<usize>)>,
     wikidot_list_closer_scans: BTreeMap<(usize, bool, bool, BlockEndScanContext), usize>,
@@ -677,6 +741,7 @@ pub(crate) struct ParseCursorState<'t> {
     wikidot_literal_list_close_bytes: BTreeSet<usize>,
     gather_signals: GatherBoundarySignals,
     inline_container_body_names: Vec<&'static str>,
+    inline_container_body_key_chain: Vec<u64>,
     pub(super) body_end_boundaries: Vec<BodyEndBoundary>,
     advanced_cell_span_depths: Vec<u16>,
     advanced_cell_size_depths: Vec<u16>,
@@ -704,7 +769,7 @@ pub(crate) struct ParseCursorState<'t> {
 }
 
 pub(crate) fn wikidot_first_block_close_after_from_heads(
-    heads: &[(usize, usize)],
+    heads: &[(u32, u32)],
     slot: &mut Option<(usize, Option<usize>)>,
     start: usize,
 ) -> Option<usize> {
@@ -715,8 +780,10 @@ pub(crate) fn wikidot_first_block_close_after_from_heads(
         return found;
     }
 
-    let index = heads.partition_point(|(close_start, _)| *close_start < start);
-    let found = heads.get(index).map(|(close_start, _)| *close_start);
+    let index = heads.partition_point(|(close_start, _)| (*close_start as usize) < start);
+    let found = heads
+        .get(index)
+        .map(|(close_start, _)| *close_start as usize);
     *slot = Some((start, found));
     found
 }
@@ -747,13 +814,16 @@ impl ScanMemoCache<'_> {
             return found;
         }
         let heads = &self.wikidot_source_end_heads;
-        let index = heads.partition_point(|(close_start, _)| *close_start < start);
+        let index =
+            heads.partition_point(|(close_start, _)| (*close_start as usize) < start);
         let mut found = None;
         for (close_start, name_end) in &heads[index..] {
-            let head_name = &source[close_start + 3..*name_end];
+            let close_start = *close_start as usize;
+            let name_end = *name_end as usize;
+            let head_name = &source[close_start + 3..name_end];
             let bare = head_name.strip_suffix('_').unwrap_or(head_name);
             if bare.eq_ignore_ascii_case(name) {
-                found = Some(*close_start);
+                found = Some(close_start);
                 break;
             }
         }
@@ -806,8 +876,8 @@ pub struct Parser<'r, 't> {
     settings: &'r WikitextSettings,
     user_info: UserInfoResolverRef<'r>,
 
-    current: &'r ExtractedToken<'t>,
-    remaining: &'r [ExtractedToken<'t>],
+    current: &'r ExtractedToken,
+    remaining: &'r [ExtractedToken],
     full_text: FullText<'t>,
     delayed_markers: &'r BTreeMap<usize, DelayedMarker>,
 
@@ -887,9 +957,21 @@ pub(crate) fn wikidot_remaining_anchor_closer_markers(
     from_byte: usize,
     legacy: bool,
 ) -> usize {
+    let index = usize::from(legacy);
+    if let Some(positions) = &parser
+        .shared
+        .store
+        .memos
+        .borrow()
+        .wikidot_anchor_closer_positions[index]
+    {
+        return positions.len()
+            - positions.partition_point(|position| *position < from_byte);
+    }
+
     let source = parser.full_text().inner();
-    let mut count = 0usize;
-    let mut pos = from_byte.min(source.len());
+    let mut positions = Vec::new();
+    let mut pos = 0usize;
     while let Some(rel) = source.get(pos..).and_then(|suffix| suffix.find("[[/")) {
         let marker_start = pos + rel;
         let start = marker_start + 3;
@@ -905,22 +987,29 @@ pub(crate) fn wikidot_remaining_anchor_closer_markers(
         if (name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor"))
             && !parser.wikidot_anchor_shielded_region_contains(marker_start)
         {
-            count += 1;
+            positions.push(marker_start);
         }
         pos = start + close_rel + 2;
     }
-    count
+
+    let positions = Rc::new(positions);
+    parser
+        .shared
+        .store
+        .memos
+        .borrow_mut()
+        .wikidot_anchor_closer_positions[index] = Some(Rc::clone(&positions));
+    positions.len() - positions.partition_point(|position| *position < from_byte)
 }
 
-pub(crate) fn wikidot_anchor_block_open_depth_before(
+fn wikidot_scan_anchor_block_open_depth(
     parser: &Parser<'_, '_>,
-    from_byte: usize,
-) -> usize {
+    end: usize,
+    mut search: usize,
+    mut depth: usize,
+) -> (usize, usize) {
     let source = parser.full_text().inner();
-    let end = from_byte.min(source.len());
     let prefix = &source[..end];
-    let mut depth = 0usize;
-    let mut search = 0usize;
     while let Some(rel) = prefix[search..].find("[[") {
         let idx = search + rel;
         if idx + 2 >= end {
@@ -963,6 +1052,45 @@ pub(crate) fn wikidot_anchor_block_open_depth_before(
         }
         search = idx + 2;
     }
+    (depth, search)
+}
+
+pub(crate) fn wikidot_anchor_block_open_depth_before(
+    parser: &Parser<'_, '_>,
+    from_byte: usize,
+) -> usize {
+    let source = parser.full_text().inner();
+    let end = from_byte.min(source.len());
+    if let Some((depth, _)) = parser
+        .shared
+        .store
+        .memos
+        .borrow()
+        .wikidot_anchor_depth_checkpoints
+        .get(&end)
+    {
+        return *depth;
+    }
+
+    let (depth, search) = parser
+        .shared
+        .store
+        .memos
+        .borrow()
+        .wikidot_anchor_depth_checkpoints
+        .range(..=end)
+        .next_back()
+        .map(|(_, state)| *state)
+        .unwrap_or((0, 0));
+    let (depth, search) =
+        wikidot_scan_anchor_block_open_depth(parser, end, search, depth);
+    parser
+        .shared
+        .store
+        .memos
+        .borrow_mut()
+        .wikidot_anchor_depth_checkpoints
+        .insert(end, (depth, search));
     depth
 }
 
@@ -1088,7 +1216,7 @@ impl<'r, 't> Parser<'r, 't> {
             shared: Rc::new({
                 let source = tokenization.full_text().inner();
                 let source_bytes = source.as_bytes();
-                let mut wikidot_source_end_heads: Vec<(usize, usize)> = Vec::new();
+                let mut wikidot_source_end_heads: Vec<(u32, u32)> = Vec::new();
                 let mut search = 0usize;
                 while search + 2 < source_bytes.len() {
                     if source_bytes[search] == b'['
@@ -1106,7 +1234,12 @@ impl<'r, 't> Parser<'r, 't> {
                                         .unwrap_or(after_slash.len())
                             })
                             .unwrap_or(name_start);
-                        wikidot_source_end_heads.push((close_start, name_end));
+                        wikidot_source_end_heads.push((
+                            u32::try_from(close_start)
+                                .expect("compact token spans are u32-bounded"),
+                            u32::try_from(name_end)
+                                .expect("compact token spans are u32-bounded"),
+                        ));
                         search = close_start + 3;
                     } else {
                         search += 1;
@@ -1231,7 +1364,7 @@ impl<'r, 't> Parser<'r, 't> {
             .memos
             .borrow()
             .wikidot_inline_markers
-            .role_at_byte(current.span.start)
+            .role_at_byte(current.span_start())
             .cloned()
     }
 
@@ -1547,14 +1680,16 @@ impl<'r, 't> Parser<'r, 't> {
             };
             let mut closers = Vec::new();
             for (close_start, name_end) in &memos.wikidot_source_end_heads {
-                if *close_start < from_byte || *close_start >= line_end {
+                let close_start = *close_start as usize;
+                let name_end = *name_end as usize;
+                if close_start < from_byte || close_start >= line_end {
                     continue;
                 }
-                let Some(name) = source.get(*close_start + 3..*name_end) else {
+                let Some(name) = source.get(close_start + 3..name_end) else {
                     continue;
                 };
                 if name.eq_ignore_ascii_case("ul") || name.eq_ignore_ascii_case("ol") {
-                    closers.push((*close_start, true));
+                    closers.push((close_start, true));
                 }
             }
             (line_end, closers)
@@ -1687,7 +1822,7 @@ impl<'r, 't> Parser<'r, 't> {
     /// ahead of the current position (the post-list text belongs to its
     /// body even though the gate's boundary is not on the stack).
     pub(crate) fn has_pending_iftags_end_ahead(&self) -> bool {
-        let here = self.current().span.start;
+        let here = self.current().span_start();
         self.shared
             .store
             .cursor
@@ -2990,17 +3125,28 @@ impl<'r, 't> Parser<'r, 't> {
         let mut cache = self.shared.store.cursor.borrow_mut();
         let len = cache.inline_container_body_names.len();
         cache.inline_container_body_names.push(name);
+        let mut name_hash = FastMemoHasher::default();
+        std::hash::Hasher::write(&mut name_hash, name.as_bytes());
+        std::hash::Hasher::write_usize(&mut name_hash, name.len());
+        let mut chain = FastMemoHasher(
+            cache
+                .inline_container_body_key_chain
+                .last()
+                .copied()
+                .unwrap_or(0),
+        );
+        chain.mix(std::hash::Hasher::finish(&name_hash));
+        cache
+            .inline_container_body_key_chain
+            .push(std::hash::Hasher::finish(&chain));
         len
     }
 
     #[inline]
     pub(crate) fn restore_inline_container_body(&self, len: usize) {
-        self.shared
-            .store
-            .cursor
-            .borrow_mut()
-            .inline_container_body_names
-            .truncate(len);
+        let mut cache = self.shared.store.cursor.borrow_mut();
+        cache.inline_container_body_names.truncate(len);
+        cache.inline_container_body_key_chain.truncate(len);
     }
 
     #[inline]
@@ -3037,7 +3183,7 @@ impl<'r, 't> Parser<'r, 't> {
                 | Token::InputEnd
                 | Token::LeftBlock
                 | Token::LeftBlockEnd => return None,
-                _ => name.push_str(token.slice),
+                _ => name.push_str(self.token_slice(token)),
             }
             scan += 1;
         }
@@ -3060,7 +3206,7 @@ impl<'r, 't> Parser<'r, 't> {
                 return Ok(None);
             };
             match token.token {
-                Token::RightBlock => break token.span.end,
+                Token::RightBlock => break token.span_end(),
                 Token::LineBreak
                 | Token::ParagraphBreak
                 | Token::InputEnd
@@ -3070,7 +3216,7 @@ impl<'r, 't> Parser<'r, 't> {
             }
             scan += 1;
         };
-        let text = &self.full_text().inner()[self.current.span.start..head_end];
+        let text = &self.full_text().inner()[self.current.span_start()..head_end];
         for _ in 0..=scan {
             self.step()?;
         }
@@ -3117,7 +3263,7 @@ impl<'r, 't> Parser<'r, 't> {
         match self.current.token {
             Token::GeneratedPageLink | Token::GeneratedTagLinks => self
                 .delayed_markers
-                .get(&self.current.span.start)
+                .get(&self.current.span_start())
                 .and_then(DelayedMarker::generated),
             _ => None,
         }
@@ -3126,12 +3272,12 @@ impl<'r, 't> Parser<'r, 't> {
     #[inline]
     pub(crate) fn generated_for(
         &self,
-        token: &ExtractedToken<'_>,
+        token: &ExtractedToken,
     ) -> Option<&GeneratedInput> {
         match token.token {
             Token::GeneratedPageLink | Token::GeneratedTagLinks => self
                 .delayed_markers
-                .get(&token.span.start)
+                .get(&token.span_start())
                 .and_then(DelayedMarker::generated),
             _ => None,
         }
@@ -3258,7 +3404,7 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn current_at_source_line_start(&self) -> bool {
         let source = self.full_text.inner();
         let bytes = source.as_bytes();
-        let mut pos = self.current.span.start;
+        let mut pos = self.current.span_start();
         loop {
             match pos.checked_sub(1).map(|index| bytes[index]) {
                 None => return true,
@@ -3293,7 +3439,7 @@ impl<'r, 't> Parser<'r, 't> {
         else {
             return false;
         };
-        if content_start != self.current.span.start {
+        if content_start != self.current.span_start() {
             return false;
         }
 
@@ -3327,7 +3473,7 @@ impl<'r, 't> Parser<'r, 't> {
                 return Ok(QuoteBodyLineStatus::Boundary);
             }
 
-            let physical_depth = prepared.current().slice.len();
+            let physical_depth = prepared.current_slice().len();
             if physical_depth < remaining_depth {
                 remaining_depth -= physical_depth;
                 prepared.step()?;
@@ -3340,7 +3486,7 @@ impl<'r, 't> Parser<'r, 't> {
                     prepared.quote_body_cursor = Some(QuoteBodyCursor {
                         required_depth: cursor.required_depth,
                         line_state: QuoteBodyLineState::PreparedContent {
-                            content_start: prepared.current().span.start,
+                            content_start: prepared.current().span_start(),
                         },
                         literal_residual_quotes: cursor.literal_residual_quotes,
                     });
@@ -3360,7 +3506,7 @@ impl<'r, 't> Parser<'r, 't> {
                     prepared.quote_body_cursor = Some(QuoteBodyCursor {
                         required_depth: cursor.required_depth,
                         line_state: QuoteBodyLineState::PreparedContent {
-                            content_start: prepared.current().span.start,
+                            content_start: prepared.current().span_start(),
                         },
                         literal_residual_quotes: cursor.literal_residual_quotes,
                     });
@@ -3368,7 +3514,7 @@ impl<'r, 't> Parser<'r, 't> {
                     prepared.quote_body_cursor = Some(QuoteBodyCursor {
                         required_depth: cursor.required_depth,
                         line_state: QuoteBodyLineState::PreparedResidual {
-                            token_start: prepared.current().span.start,
+                            token_start: prepared.current().span_start(),
                             stripped_depth: remaining_depth,
                         },
                         literal_residual_quotes: cursor.literal_residual_quotes,
@@ -3386,7 +3532,7 @@ impl<'r, 't> Parser<'r, 't> {
         physical_depth: usize,
     ) -> (usize, usize) {
         if let Some(cursor) = self.quote_body_cursor {
-            if let QuoteBodyLineState::PreparedResidual { token_start, stripped_depth } = cursor.line_state && token_start == self.current().span.start {
+            if let QuoteBodyLineState::PreparedResidual { token_start, stripped_depth } = cursor.line_state && token_start == self.current().span_start() {
                 return (physical_depth - stripped_depth, cursor.required_depth + physical_depth - stripped_depth);
             }
             if matches!(cursor.line_state, QuoteBodyLineState::PreparedContent { .. }) {
@@ -3402,7 +3548,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn mark_quote_body_prepared_at_current_line(&mut self) {
-        let content_start = self.current().span.start;
+        let content_start = self.current().span_start();
         if let Some(cursor) = self.quote_body_cursor.as_mut()
             && matches!(cursor.line_state, QuoteBodyLineState::NeedPrefix)
         {
@@ -3425,12 +3571,12 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[rustfmt::skip]
     pub(crate) fn install_quote_body_cursor_at_current_line(&mut self, required_depth: usize) {
-        self.quote_body_cursor = Some(QuoteBodyCursor { required_depth, line_state: QuoteBodyLineState::PreparedContent { content_start: self.current().span.start }, literal_residual_quotes: false });
+        self.quote_body_cursor = Some(QuoteBodyCursor { required_depth, line_state: QuoteBodyLineState::PreparedContent { content_start: self.current().span_start() }, literal_residual_quotes: false });
     }
 
     #[rustfmt::skip]
     pub(crate) fn install_quote_body_cursor_at_current_line_with_literal_residuals(&mut self, required_depth: usize) {
-        self.quote_body_cursor = Some(QuoteBodyCursor { required_depth, line_state: QuoteBodyLineState::PreparedContent { content_start: self.current().span.start }, literal_residual_quotes: true });
+        self.quote_body_cursor = Some(QuoteBodyCursor { required_depth, line_state: QuoteBodyLineState::PreparedContent { content_start: self.current().span_start() }, literal_residual_quotes: true });
     }
 
     pub(crate) fn quote_body_current_is_literal_residual(&self) -> bool {
@@ -3440,14 +3586,14 @@ impl<'r, 't> Parser<'r, 't> {
                 line_state: QuoteBodyLineState::PreparedContent { content_start },
                 literal_residual_quotes: true,
                 ..
-            }) if content_start == self.current().span.start
+            }) if content_start == self.current().span_start()
                 && self.current().token == Token::Quote
         )
     }
 
     #[rustfmt::skip]
     pub(crate) fn quote_body_close_allowed_here(&self) -> bool {
-        matches!(self.quote_body_cursor, Some(QuoteBodyCursor { line_state: QuoteBodyLineState::PreparedContent { content_start }, .. }) if content_start == self.current().span.start)
+        matches!(self.quote_body_cursor, Some(QuoteBodyCursor { line_state: QuoteBodyLineState::PreparedContent { content_start }, .. }) if content_start == self.current().span_start())
     }
 
     pub(crate) fn quote_body_close_follows_only_literal_quotes(&self) -> bool {
@@ -3459,10 +3605,11 @@ impl<'r, 't> Parser<'r, 't> {
         else {
             return false;
         };
-        if content_start >= self.current().span.start {
+        if content_start >= self.current().span_start() {
             return false;
         }
-        let prefix = &self.full_text().inner()[content_start..self.current().span.start];
+        let prefix =
+            &self.full_text().inner()[content_start..self.current().span_start()];
         prefix.contains('>')
             && prefix
                 .chars()
@@ -3534,7 +3681,7 @@ impl<'r, 't> Parser<'r, 't> {
         else {
             return false;
         };
-        let here = self.current().span.start;
+        let here = self.current().span_start();
         if content_start >= here {
             return false;
         }
@@ -4579,7 +4726,7 @@ impl<'r, 't> Parser<'r, 't> {
             .borrow()
             .wikidot_list_closer_scans
             .get(&(
-                self.current().span.start,
+                self.current().span_start(),
                 same_kind,
                 ordered,
                 self.block_end_scan_context(),
@@ -4612,7 +4759,7 @@ impl<'r, 't> Parser<'r, 't> {
             .wikidot_list_closer_scans
             .insert(
                 (
-                    self.current().span.start,
+                    self.current().span_start(),
                     same_kind,
                     ordered,
                     self.block_end_scan_context(),
@@ -4788,11 +4935,14 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     fn inline_container_body_key(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let cache = self.shared.store.cursor.borrow();
-        let mut hasher = std::hash::DefaultHasher::new();
-        cache.inline_container_body_names.hash(&mut hasher);
-        hasher.finish()
+        self.shared
+            .store
+            .cursor
+            .borrow()
+            .inline_container_body_key_chain
+            .last()
+            .copied()
+            .unwrap_or(0)
     }
 
     pub(crate) fn start_rule_attempt(&self) -> usize {
@@ -4820,11 +4970,7 @@ impl<'r, 't> Parser<'r, 't> {
 
     pub(crate) fn body_walk_reaches_input_end(&self, key: BodyWalkKey) -> bool {
         let cache = self.shared.store.memos.borrow();
-        if !cache
-            .body_walk_failure_positions
-            .get(self.remaining.len())
-            .is_some_and(|&recorded| recorded)
-        {
+        if !cache.body_walk_failure_positions.get(self.remaining.len()) {
             return false;
         }
         let height = cache
@@ -4853,11 +4999,7 @@ impl<'r, 't> Parser<'r, 't> {
             if exceeds_limit {
                 key.attempt.depth = Some(self.depth);
             }
-            let positions = &mut cache.body_walk_failure_positions;
-            if positions.len() <= position {
-                positions.resize(position + 1, false);
-            }
-            positions[position] = true;
+            cache.body_walk_failure_positions.set_grow(position);
             cache.body_walk_failures.insert(key, height);
         }
     }
@@ -4869,8 +5011,7 @@ impl<'r, 't> Parser<'r, 't> {
             .memos
             .borrow()
             .rule_attempt_failure_positions
-            .get(self.remaining.len())
-            .is_some_and(|&recorded| recorded);
+            .get(self.remaining.len());
         if !recorded {
             return None;
         }
@@ -4909,11 +5050,7 @@ impl<'r, 't> Parser<'r, 't> {
 
         let mut cache = self.shared.store.memos.borrow_mut();
         let position = self.remaining.len();
-        let positions = &mut cache.rule_attempt_failure_positions;
-        if positions.len() <= position {
-            positions.resize(position + 1, false);
-        }
-        positions[position] = true;
+        cache.rule_attempt_failure_positions.set_grow(position);
         cache
             .rule_attempt_failures
             .insert(key, (error.clone(), height));
@@ -4931,7 +5068,7 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         rule: &'static str,
     ) -> Option<(
-        RuleAttemptSuccess<'t>,
+        RuleAttemptSuccessState,
         super::result::ParseSuccess<'r, 't, Elements<'t>>,
     )> {
         let recorded = self
@@ -4940,8 +5077,7 @@ impl<'r, 't> Parser<'r, 't> {
             .memos
             .borrow()
             .rule_attempt_success_positions
-            .get(self.remaining.len())
-            .is_some_and(|&recorded| recorded);
+            .get(self.remaining.len());
         if !recorded {
             return None;
         }
@@ -4954,37 +5090,39 @@ impl<'r, 't> Parser<'r, 't> {
         let next_tick = cache.rule_attempt_success_clock + 1;
         let max_depth = self.max_recursion_depth;
         let depth = self.depth;
-        let (success, height) = if let Some(entry) = cache
-            .rule_attempt_successes
-            .get_mut(&key)
-            .filter(|(_, height, _)| depth + *height <= max_depth)
-        {
+        let (state, output, height) = {
+            let entry = if let Some(entry) = cache
+                .rule_attempt_successes
+                .get_mut(&key)
+                .filter(|(_, height, _)| depth + *height <= max_depth)
+            {
+                entry
+            } else {
+                let at_depth = (
+                    RuleAttemptKey {
+                        depth: Some(depth),
+                        ..key.0
+                    },
+                    key.1,
+                );
+                cache.rule_attempt_successes.get_mut(&at_depth)?
+            };
             entry.2 = next_tick;
-            (entry.0.clone(), entry.1)
-        } else {
-            let at_depth = (
-                RuleAttemptKey {
-                    depth: Some(depth),
-                    ..key.0
-                },
-                key.1,
+            let (success, height, _) = &*entry;
+            let output = super::result::ParseSuccess::from_parts(
+                success.item.clone(),
+                success.errors.clone(),
+                success.paragraph_safe,
+                success.paragraph_split.clone(),
+                success.split_close_leftover.clone(),
             );
-            let entry = cache.rule_attempt_successes.get_mut(&at_depth)?;
-            entry.2 = next_tick;
-            (entry.0.clone(), entry.1)
+            (success.state(), output, *height)
         };
         cache.rule_attempt_success_clock = next_tick;
         cache
             .peak_depth
             .set(cache.peak_depth.get().max(self.depth + height));
-        let output = super::result::ParseSuccess::from_parts(
-            success.item.clone(),
-            success.errors.clone(),
-            success.paragraph_safe,
-            success.paragraph_split.clone(),
-            success.split_close_leftover.clone(),
-        );
-        Some((success, output))
+        Some((state, output))
     }
 
     pub(crate) fn cache_rule_attempt_success(
@@ -5009,7 +5147,6 @@ impl<'r, 't> Parser<'r, 't> {
         }
 
         let consumed = self.remaining.len() - sub_parser.remaining.len();
-
         let Some(mut attempt_key) = self.rule_attempt_key(rule) else {
             return;
         };
@@ -5017,6 +5154,18 @@ impl<'r, 't> Parser<'r, 't> {
             attempt_key.depth = Some(self.depth);
         }
         let key = (attempt_key, self.success_boundary_key(rule));
+        let mut hasher = FastMemoHasher::default();
+        std::hash::Hash::hash(&key, &mut hasher);
+        let fingerprint = std::hash::Hasher::finish(&hasher) as usize;
+        let cacheable = {
+            let mut cache = self.shared.store.memos.borrow_mut();
+            cache
+                .rule_attempt_success_attempts
+                .mark_repeated(fingerprint)
+        };
+        if !cacheable {
+            return;
+        }
 
         let success = RuleAttemptSuccess {
             item: output.item.clone(),
@@ -5062,16 +5211,12 @@ impl<'r, 't> Parser<'r, 't> {
             }
         }
         let position = self.remaining.len();
-        let positions = &mut cache.rule_attempt_success_positions;
-        if positions.len() <= position {
-            positions.resize(position + 1, false);
-        }
-        positions[position] = true;
+        cache.rule_attempt_success_positions.set_grow(position);
     }
 
     pub(crate) fn apply_rule_attempt_success(
         &mut self,
-        success: &RuleAttemptSuccess<'t>,
+        success: RuleAttemptSuccessState,
     ) {
         if success.consumed > 0 {
             self.step_to_remaining(success.consumed - 1);
@@ -5870,41 +6015,87 @@ impl<'r, 't> Parser<'r, 't> {
         self.boundary.has_footnote_block = has_footnote_block;
     }
 
-    pub(crate) fn snapshot_shared_registries(&self) -> SharedRegistries<'t> {
+    pub(crate) fn snapshot_shared_registries(&self) -> SharedRegistries {
+        let bibliographies = self.shared.bibliographies.borrow();
+        let bibliography_count = bibliographies.next_index();
+        let bibliography_split_tail = bibliography_count.checked_sub(1).map(|index| {
+            (
+                index,
+                bibliographies.get_bibliography(index).split_tail_next(),
+            )
+        });
         SharedRegistries {
-            footnotes: self.shared.footnotes.borrow().clone(),
-            footnote_row_tails: self.shared.footnote_row_tails.borrow().clone(),
-            html_blocks: self.shared.html_blocks.borrow().clone(),
-            code_blocks: self.shared.code_blocks.borrow().clone(),
-            table_of_contents: self.shared.table_of_contents.borrow().entries.clone(),
-            toc_label_elements: self.shared.table_of_contents.borrow().raw.clone(),
-            bibliographies: self.shared.bibliographies.borrow().clone(),
+            footnotes: self.shared.footnotes.borrow().len(),
+            footnote_row_tails: self.shared.footnote_row_tails.borrow().len(),
+            html_blocks: self.shared.html_blocks.borrow().len(),
+            code_blocks: self.shared.code_blocks.borrow().len(),
+            table_of_contents: self.shared.table_of_contents.borrow().entries.len(),
+            toc_label_elements: self.shared.table_of_contents.borrow().raw.len(),
+            bibliographies: bibliography_count,
+            bibliography_split_tail,
         }
     }
 
-    pub(crate) fn restore_shared_registries(&self, snapshot: SharedRegistries<'t>) {
-        *self.shared.footnotes.borrow_mut() = snapshot.footnotes;
-        *self.shared.footnote_row_tails.borrow_mut() = snapshot.footnote_row_tails;
-        *self.shared.html_blocks.borrow_mut() = snapshot.html_blocks;
-        *self.shared.code_blocks.borrow_mut() = snapshot.code_blocks;
+    pub(crate) fn restore_shared_registries(&self, snapshot: SharedRegistries) {
+        self.shared
+            .footnotes
+            .borrow_mut()
+            .truncate(snapshot.footnotes);
+        self.shared
+            .footnote_row_tails
+            .borrow_mut()
+            .truncate(snapshot.footnote_row_tails);
+        self.shared
+            .html_blocks
+            .borrow_mut()
+            .truncate(snapshot.html_blocks);
+        self.shared
+            .code_blocks
+            .borrow_mut()
+            .truncate(snapshot.code_blocks);
         let mut table_of_contents = self.shared.table_of_contents.borrow_mut();
-        table_of_contents.entries = snapshot.table_of_contents;
-        table_of_contents.raw = snapshot.toc_label_elements;
-        *self.shared.bibliographies.borrow_mut() = snapshot.bibliographies;
+        table_of_contents
+            .entries
+            .truncate(snapshot.table_of_contents);
+        table_of_contents.raw.truncate(snapshot.toc_label_elements);
+        drop(table_of_contents);
+        let mut bibliographies = self.shared.bibliographies.borrow_mut();
+        bibliographies.truncate(snapshot.bibliographies);
+        if let Some((index, split_tail_next)) = snapshot.bibliography_split_tail
+            && let Some(bibliography) = bibliographies.slice_mut().get_mut(index)
+        {
+            bibliography.set_split_tail_next(split_tail_next);
+        }
     }
 
-    pub(crate) fn shared_registries_differ(
-        &self,
-        snapshot: &SharedRegistries<'t>,
-    ) -> bool {
-        *self.shared.footnotes.borrow() != snapshot.footnotes
-            || *self.shared.footnote_row_tails.borrow() != snapshot.footnote_row_tails
-            || *self.shared.html_blocks.borrow() != snapshot.html_blocks
-            || *self.shared.code_blocks.borrow() != snapshot.code_blocks
-            || self.shared.table_of_contents.borrow().entries
+    pub(crate) fn shared_registries_differ(&self, snapshot: &SharedRegistries) -> bool {
+        self.shared.footnotes.borrow().len() != snapshot.footnotes
+            || self.shared.footnote_row_tails.borrow().len()
+                != snapshot.footnote_row_tails
+            || self.shared.html_blocks.borrow().len() != snapshot.html_blocks
+            || self.shared.code_blocks.borrow().len() != snapshot.code_blocks
+            || self.shared.table_of_contents.borrow().entries.len()
                 != snapshot.table_of_contents
-            || self.shared.table_of_contents.borrow().raw != snapshot.toc_label_elements
-            || *self.shared.bibliographies.borrow() != snapshot.bibliographies
+            || self.shared.table_of_contents.borrow().raw.len()
+                != snapshot.toc_label_elements
+            || self.shared.bibliographies.borrow().next_index() != snapshot.bibliographies
+            || self
+                .shared
+                .bibliographies
+                .borrow()
+                .next_index()
+                .checked_sub(1)
+                .map(|index| {
+                    (
+                        index,
+                        self.shared
+                            .bibliographies
+                            .borrow()
+                            .get_bibliography(index)
+                            .split_tail_next(),
+                    )
+                })
+                != snapshot.bibliography_split_tail
     }
 
     pub fn check_page_syntax(&self) -> Result<(), ParseError> {
@@ -6097,7 +6288,7 @@ impl<'r, 't> Parser<'r, 't> {
                 self.current.token == token
                     && self.current_at_source_line_start()
                     && !self.wikidot_break_join_head(
-                        self.source_line_start_at(self.current.span.start),
+                        self.source_line_start_at(self.current.span_start()),
                     )
             }
             ParseCondition::TokenPair(current, next) => {
@@ -6110,7 +6301,7 @@ impl<'r, 't> Parser<'r, 't> {
                     None => false,
                 }
             }
-            ParseCondition::AtSourceByte(byte) => self.current.span.start >= byte,
+            ParseCondition::AtSourceByte(byte) => self.current.span_start() >= byte,
             ParseCondition::QuotePreparedListMarker => {
                 self.in_note()
                     && matches!(
@@ -6127,14 +6318,15 @@ impl<'r, 't> Parser<'r, 't> {
             .is_some(),
             ParseCondition::PaddedSplitClose(delimiter) => {
                 self.current.token == Token::Whitespace
-                    && TokenWindow::from_slice(self.remaining()).is_some_and(|window| {
-                        split_delimiter_end(
-                            window,
-                            SegmentCtx::from_parser(self),
-                            delimiter,
-                        )
-                        .is_some()
-                    })
+                    && TokenWindow::from_slice(self.remaining(), self.full_text().inner())
+                        .is_some_and(|window| {
+                            split_delimiter_end(
+                                window,
+                                SegmentCtx::from_parser(self),
+                                delimiter,
+                            )
+                            .is_some()
+                        })
             }
             ParseCondition::TripleRunClose {
                 token,
@@ -6142,10 +6334,10 @@ impl<'r, 't> Parser<'r, 't> {
                 run_start,
                 close_byte,
             } => {
-                self.current.span.start >= open_end
+                self.current.span_start() >= open_end
                     && self.current.token == token
-                    && !(self.current.span.start >= run_start
-                        && self.current.span.end <= close_byte)
+                    && !(self.current.span_start() >= run_start
+                        && self.current.span_end() <= close_byte)
             }
         }
     }
@@ -6163,7 +6355,7 @@ impl<'r, 't> Parser<'r, 't> {
         f(&mut self.clone()).unwrap_or(false)
     }
 
-    pub fn save_evaluate_fn<F>(&mut self, f: F) -> Option<&'r ExtractedToken<'t>>
+    pub fn save_evaluate_fn<F>(&mut self, f: F) -> Option<&'r ExtractedToken>
     where
         F: FnOnce(&mut Parser<'r, 't>) -> Result<bool, ParseError>,
     {
@@ -6178,12 +6370,22 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     #[inline]
-    pub fn current(&self) -> &'r ExtractedToken<'t> {
+    pub fn current(&self) -> &'r ExtractedToken {
         self.current
     }
 
     #[inline]
-    pub fn remaining(&self) -> &'r [ExtractedToken<'t>] {
+    pub(crate) fn token_slice(&self, token: &ExtractedToken) -> &'t str {
+        self.full_text.slice_token(token)
+    }
+
+    #[inline]
+    pub(crate) fn current_slice(&self) -> &'t str {
+        self.token_slice(self.current)
+    }
+
+    #[inline]
+    pub fn remaining(&self) -> &'r [ExtractedToken] {
         self.remaining
     }
 
@@ -6201,7 +6403,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     #[inline]
-    pub fn same_pointer(&self, old_remaining: &'r [ExtractedToken<'t>]) -> bool {
+    pub fn same_pointer(&self, old_remaining: &'r [ExtractedToken]) -> bool {
         ptr::eq(self.remaining, old_remaining)
     }
 
@@ -6225,7 +6427,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     #[inline]
-    pub fn step(&mut self) -> Result<&'r ExtractedToken<'t>, ParseError> {
+    pub fn step(&mut self) -> Result<&'r ExtractedToken, ParseError> {
         crate::work::record_work(1);
         self.boundary.start_of_line = token_starts_line(self.current.token);
 
@@ -6255,7 +6457,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     #[inline]
-    pub fn look_ahead(&self, offset: usize) -> Option<&'r ExtractedToken<'t>> {
+    pub fn look_ahead(&self, offset: usize) -> Option<&'r ExtractedToken> {
         self.remaining.get(offset)
     }
 
@@ -6263,7 +6465,7 @@ impl<'r, 't> Parser<'r, 't> {
     pub fn look_ahead_err(
         &self,
         offset: usize,
-    ) -> Result<&'r ExtractedToken<'t>, ParseError> {
+    ) -> Result<&'r ExtractedToken, ParseError> {
         self.look_ahead(offset)
             .ok_or_else(|| self.make_err(ParseErrorKind::EndOfInput))
     }
@@ -6288,7 +6490,7 @@ impl<'r, 't> Parser<'r, 't> {
     ) -> Result<&'t str, ParseError> {
         let current = self.current();
         if current.token == token {
-            let text = current.slice;
+            let text = self.token_slice(current);
             self.step()?;
             Ok(text)
         } else {
@@ -6434,6 +6636,24 @@ impl<'r, 't> Parser<'r, 't> {
             .borrow()
             .closer_scan
             .index_ahead(self.remaining().len())
+    }
+
+    pub(crate) fn triple_run_close_absent(&self, closer: Token, start: usize) -> bool {
+        self.shared
+            .store
+            .memos
+            .borrow()
+            .closer_scan
+            .triple_run_absence(closer, start)
+    }
+
+    pub(crate) fn record_triple_run_close_absent(&self, closer: Token, start: usize) {
+        self.shared
+            .store
+            .memos
+            .borrow_mut()
+            .closer_scan
+            .record_triple_run_absence(closer, start);
     }
 
     pub(crate) fn delimiter_close_absent(
@@ -6610,14 +6830,15 @@ fn find_stop_byte_forward(
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct SharedRegistries<'t> {
-    footnotes: Vec<Vec<Element<'t>>>,
-    footnote_row_tails: Vec<Vec<Element<'t>>>,
-    html_blocks: Vec<Cow<'t, str>>,
-    code_blocks: Vec<CodeBlock<'t>>,
-    table_of_contents: Vec<(usize, String)>,
-    toc_label_elements: Vec<crate::parsing::toc_labels::RawTocEntry<'t>>,
-    bibliographies: BibliographyList<'t>,
+pub(crate) struct SharedRegistries {
+    footnotes: usize,
+    footnote_row_tails: usize,
+    html_blocks: usize,
+    code_blocks: usize,
+    table_of_contents: usize,
+    toc_label_elements: usize,
+    bibliographies: usize,
+    bibliography_split_tail: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -6737,7 +6958,7 @@ fn quote_body_cursor_helpers_cover_split_residual_boundary_and_cache_states() {
         parser.prepare_quote_body_line().unwrap(),
         QuoteBodyLineStatus::Prepared
     );
-    assert_eq!(parser.current().slice, "body");
+    assert_eq!(parser.current_slice(), "body");
     assert!(parser.quote_body_close_allowed_here());
     assert_eq!(parser.native_blockquote_depths(1), (1, 3));
     assert_eq!(
@@ -7031,7 +7252,7 @@ fn parser_append_shared_items_and_optional_spaces_cover_helpers() {
         .get_optional_spaces_any()
         .expect("all optional spacing tokens should be consumed");
     assert_eq!(parser.current().token, Token::Identifier);
-    assert_eq!(parser.current().slice, "tail");
+    assert_eq!(parser.current_slice(), "tail");
 
     parser.step().expect("input end should follow identifier");
     assert_eq!(parser.next_two_tokens(), (Token::InputEnd, None));
@@ -7595,19 +7816,19 @@ mod targeted_batch3d_tests {
     fn tab_panel() -> Element<'static> {
         let mut attributes = crate::tree::AttributeMap::new();
         attributes.insert(crate::tree::WIKIDOT_TAB_PANEL_MARKER, Cow::Borrowed(""));
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             crate::tree::ContainerType::Div,
             Vec::new(),
             attributes,
-        ))
+        )))
     }
 
     fn blockquote_container(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             crate::tree::ContainerType::Blockquote,
             elements,
             crate::tree::AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -7654,6 +7875,23 @@ mod targeted_batch3d_tests {
             tab_panel(),
         ])])];
         assert!(super::tab_split_panel_children(&mut nested).is_some());
+    }
+
+    #[test]
+    fn shared_registry_snapshot_tracks_bibliography_split_tail() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikijump);
+        let tokenization = crate::tokenize("");
+        let mut parser = simple_parser(&tokenization, &page_info, &settings);
+        parser.push_bibliography(crate::tree::Bibliography::new());
+        let snapshot = parser.snapshot_shared_registries();
+        assert!(!parser.shared_registries_differ(&snapshot));
+
+        assert_eq!(parser.allocate_bibliography_split_citation(), 1);
+        assert!(parser.shared_registries_differ(&snapshot));
+        parser.restore_shared_registries(snapshot.clone());
+        assert!(!parser.shared_registries_differ(&snapshot));
+        assert_eq!(parser.allocate_bibliography_split_citation(), 1);
     }
 
     #[test]
@@ -7939,6 +8177,7 @@ mod targeted_batch3d_tests {
 
         parser.max_recursion_depth = 0;
         parser.cache_rule_attempt_success("cold", &before, &sub_parser, &output, 1);
+        parser.cache_rule_attempt_success("cold", &before, &sub_parser, &output, 1);
         parser.max_recursion_depth = 100;
         let (_, deep) = parser
             .rule_attempt_success("cold")
@@ -7948,11 +8187,23 @@ mod targeted_batch3d_tests {
         let key = parser
             .rule_attempt_key("cold-a")
             .expect("rule key should exist");
-        let mut success = parser
+        let _cached = parser
             .rule_attempt_success("cold")
-            .expect("success should exist")
-            .0;
-        success.consumed = 600_000;
+            .expect("success should exist");
+        let success = RuleAttemptSuccess {
+            item: output.item.clone(),
+            errors: output.errors.clone(),
+            paragraph_safe: output.paragraph_safe,
+            paragraph_split: output.paragraph_split.clone(),
+            split_close_leftover: output.split_close_leftover.clone(),
+            consumed: 600_000,
+            accepts_partial: sub_parser.accepts_partial,
+            accepts_partial_offset: None,
+            boundary: sub_parser.boundary,
+            native_blockquote_depth: sub_parser.native_blockquote_depth,
+            quote_body_cursor: sub_parser.quote_body_cursor,
+            wikidot: sub_parser.wikidot,
+        };
         let key_b = parser
             .rule_attempt_key("cold-b")
             .expect("second rule key should exist");
@@ -7966,6 +8217,7 @@ mod targeted_batch3d_tests {
                 .insert((key_b, 0), (success, 0, 0));
             cache.rule_attempt_success_tokens = RULE_ATTEMPT_SUCCESS_TOKEN_BUDGET + 10;
         }
+        parser.cache_rule_attempt_success("prune", &before, &sub_parser, &output, 0);
         parser.cache_rule_attempt_success("prune", &before, &sub_parser, &output, 0);
         let tokens_left = parser
             .shared
@@ -8056,16 +8308,8 @@ mod targeted_batch3d_tests {
         let settings = settings_for(Layout::Wikidot);
         let base = crate::tokenize("[[");
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "[[",
-                span: 0..2,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlock, "[[", 0..2),
         ];
         let tokenization = base.with_tokens(tokens);
         let mut parser = simple_parser(&tokenization, &page_info, &settings);
@@ -8122,5 +8366,19 @@ mod targeted_batch3d_tests {
         let mut parser = simple_parser(&tokenization, &page_info, &settings);
         parser.set_quote_body_literal_residuals(true);
         assert_eq!(parser.quote_body_literal_residuals(), None);
+    }
+
+    #[test]
+    fn memo_key_size_probe() {
+        eprintln!(
+            "sizes key={} bodywalk={} tuple={} wikidot={} boundary={} quote={} line={}",
+            std::mem::size_of::<RuleAttemptKey>(),
+            std::mem::size_of::<BodyWalkKey>(),
+            std::mem::size_of::<(usize, BodyWalkKey)>(),
+            std::mem::size_of::<WikidotState>(),
+            std::mem::size_of::<WikidotBoundaryState>(),
+            std::mem::size_of::<Option<QuoteBodyCursor>>(),
+            std::mem::size_of::<QuoteBodyLineState>(),
+        );
     }
 }

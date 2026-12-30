@@ -108,11 +108,11 @@ fn quoted_table<'t>(children: &[Element<'t>]) -> Option<(Table<'t>, bool)> {
 }
 
 fn wrap_cell_text(cell: &mut TableCell<'_>) {
-    cell.elements = vec![Element::Container(Container::new(
+    cell.elements = vec![Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         std::mem::take(&mut cell.elements),
         AttributeMap::new(),
-    ))];
+    )))];
 }
 
 fn split_nested(children: &mut Vec<Element<'_>>, row_closed: bool) -> Option<()> {
@@ -235,15 +235,15 @@ fn split_literal(
         first.push(OUTPUT_NEWLINE);
     }
     if !head_lead.is_empty() {
-        first.push(Element::Container(Container::new(
+        first.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(Cow::Owned(head_lead.to_owned()))],
             AttributeMap::new(),
-        )));
+        ))));
         first.push(OUTPUT_NEWLINE);
     }
     first.extend([quote, Element::Text(Cow::Borrowed("[[table]]"))]);
-    let formed = Element::Table(table(vec![row(cell(first)), second_row]));
+    let formed = Element::Table(Box::new(table(vec![row(cell(first)), second_row])));
     *children = if expanded {
         vec![OUTPUT_NEWLINE, formed, OUTPUT_NEWLINE, list, OUTPUT_NEWLINE]
     } else {
@@ -291,7 +291,7 @@ pub(super) fn repair_quoted_tables(elements: &mut Vec<Element<'_>>) {
                 if expanded {
                     body.push(OUTPUT_NEWLINE);
                 }
-                body.push(Element::Table(table));
+                body.push(Element::Table(Box::new(table)));
                 if expanded {
                     body.push(OUTPUT_NEWLINE);
                 }

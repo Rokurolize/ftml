@@ -116,7 +116,7 @@ fn cap3209r2_tables<'e>(elements: &'e [Element<'e>]) -> Vec<&'e Table<'e>> {
     elements
         .iter()
         .filter_map(|element| match element {
-            Element::Table(table) => Some(table),
+            Element::Table(table) => Some(table.as_ref()),
             _ => None,
         })
         .collect()
@@ -276,34 +276,34 @@ fn t67_borrowed_pair_residual_walks_list_items_for_stray_text() {
             Element::List {
                 ltype: ListType::Bullet,
                 attributes: AttributeMap::new(),
-                items: vec![
+                items: Box::new(vec![
                     ListItem::Elements {
                         attributes: AttributeMap::new(),
-                        elements: vec![Element::Text(cow!("plain"))],
+                        elements: Box::new(vec![Element::Text(cow!("plain"))]),
                     },
                     ListItem::SubList {
                         element: Box::new(Element::List {
                             ltype: ListType::Bullet,
                             attributes: AttributeMap::new(),
-                            items: vec![ListItem::Elements {
+                            items: Box::new(vec![ListItem::Elements {
                                 attributes: AttributeMap::new(),
-                                elements: vec![Element::Text(cow!(item_text))],
-                            }],
+                                elements: Box::new(vec![Element::Text(cow!(item_text))]),
+                            }]),
                             wikidot_explicit_block: false,
                             wikidot_unclosed: false,
                             wikidot_marker_head_spawn: false,
                         }),
                     },
-                ],
+                ]),
                 wikidot_explicit_block: false,
                 wikidot_unclosed: false,
                 wikidot_marker_head_spawn: false,
             },
-            Element::Table(Table {
+            Element::Table(Box::new(Table {
                 table_type: TableType::Advanced,
                 attributes: AttributeMap::new(),
                 rows: Vec::new(),
-            }),
+            })),
             Element::Text(cow!("\n[[/cell]][[/row]]")),
         ]
     }
@@ -345,7 +345,7 @@ fn splice_transfer_merge_evaluates_direct_sublist_item() {
         .elements
         .iter()
         .find_map(|element| match element {
-            Element::Table(table) => Some(table),
+            Element::Table(table) => Some(table.as_ref()),
             _ => None,
         })
         .expect("the spliced table survives parsing");

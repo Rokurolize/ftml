@@ -375,11 +375,11 @@ fn cap3215_a1_quote_with_nonparagraph_child_rejected() {
 fn container_elements_mut_matches_only_containers() {
     let mut text = Element::Text(Cow::Borrowed("x"));
     assert!(container_elements_mut(&mut text).is_none());
-    let mut container = Element::Container(Container::new(
+    let mut container = Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         vec![Element::LineBreak],
         AttributeMap::new(),
-    ));
+    )));
     let elements = container_elements_mut(&mut container).expect("container");
     assert_eq!(elements.len(), 1);
     elements.push(Element::LineBreak);
@@ -392,30 +392,30 @@ fn container_elements_mut_matches_only_containers() {
 #[test]
 fn split_literal_rejects_non_blockquote_quote_container() {
     let mut children = vec![
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             Vec::new(),
             AttributeMap::new(),
-        )),
-        Element::Container(Container::new(
+        ))),
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             Vec::new(),
             AttributeMap::new(),
-        )),
+        ))),
         Element::Text(Cow::Borrowed("nested")),
         Element::List {
             ltype: crate::tree::ListType::Bullet,
-            items: Vec::new(),
+            items: Box::new(Vec::new()),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
         },
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             Vec::new(),
             AttributeMap::new(),
-        )),
+        ))),
     ];
     let mut pending = table(Vec::new());
     assert!(split_literal(&mut children, &mut pending).is_none());

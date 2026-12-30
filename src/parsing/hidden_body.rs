@@ -64,17 +64,11 @@ impl<'r, 't> Parser<'r, 't> {
         })
     }
 
-    pub(crate) fn at_hidden_body_boundary(&self) -> bool
-    where
-        'r: 't,
-    {
+    pub(crate) fn at_hidden_body_boundary(&self) -> bool {
         self.at_hidden_body_boundary_in(&self.hidden_body_boundaries)
     }
 
-    pub(crate) fn at_hidden_body_ancestor_boundary(&self) -> bool
-    where
-        'r: 't,
-    {
+    pub(crate) fn at_hidden_body_ancestor_boundary(&self) -> bool {
         let Some((_, ancestors)) = self.hidden_body_boundaries.split_last() else {
             return false;
         };
@@ -82,10 +76,7 @@ impl<'r, 't> Parser<'r, 't> {
         self.at_hidden_body_boundary_in(ancestors)
     }
 
-    fn at_hidden_body_boundary_in(&self, boundaries: &[HiddenBodyBoundary]) -> bool
-    where
-        'r: 't,
-    {
+    fn at_hidden_body_boundary_in(&self, boundaries: &[HiddenBodyBoundary]) -> bool {
         if boundaries.is_empty() {
             return false;
         }
@@ -128,10 +119,7 @@ impl<'r, 't> Parser<'r, 't> {
         Ok(())
     }
 
-    pub(crate) fn skip_to_hidden_body_boundary(&mut self) -> Result<(), ParseError>
-    where
-        'r: 't,
-    {
+    pub(crate) fn skip_to_hidden_body_boundary(&mut self) -> Result<(), ParseError> {
         while self.current().token != Token::InputEnd && !self.at_hidden_body_boundary() {
             self.step()?;
         }

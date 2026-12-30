@@ -329,11 +329,11 @@ fn pair_formats_across_code<'t>(elements: &mut Vec<Element<'t>>) {
                 preceding.push(element);
             }
         }
-        output.push(Element::Container(Container::new(
+        output.push(Element::Container(Box::new(Container::new(
             ctype,
             preceding,
             AttributeMap::new(),
-        )));
+        ))));
         for (position, code) in codes.into_iter().enumerate() {
             output.push(text!("\n"));
             output.push(code);
@@ -356,11 +356,11 @@ fn pair_formats_across_code<'t>(elements: &mut Vec<Element<'t>>) {
                 following.push(element);
             }
         }
-        output.push(Element::Container(Container::new(
+        output.push(Element::Container(Box::new(Container::new(
             ctype,
             following,
             AttributeMap::new(),
-        )));
+        ))));
         index = cursor + 1;
     }
     *elements = output;
@@ -427,7 +427,7 @@ fn parse_fn<'r, 't>(
         bibliography.add_residual(Element::FootnoteBlock {
             title: None,
             hide: false,
-            wikidot_wrappers: Vec::new(),
+            wikidot_wrappers: Box::new(Vec::new()),
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
@@ -436,7 +436,11 @@ fn parse_fn<'r, 't>(
         let index = parser.push_bibliography(bibliography);
         while parser.current().token != Token::InputEnd && parser.step().is_ok() {}
         return ok!(
-            Element::BibliographyBlock { index, title, hide },
+            Element::BibliographyBlock {
+                index,
+                title: title.map(Box::new),
+                hide,
+            },
             Vec::new()
         );
     }
@@ -445,7 +449,7 @@ fn parse_fn<'r, 't>(
         && parser.in_footnote()
         && parser.wikidot_footnote_zone_blocks(opener_start)
     {
-        let body_start = parser.current().span.start;
+        let body_start = parser.current().span_start();
         let body = parser.get_body_elements(&BLOCK_BIBLIOGRAPHY, true)?;
         let (mut elements, errors, _) = body.into();
         if let Some(Element::Container(container)) = elements.first()
@@ -466,7 +470,7 @@ fn parse_fn<'r, 't>(
         let closer = find_bibliography_closer(source, body_start).map(|start| {
             let end = start + BIBLIOGRAPHY_CLOSER.len();
             let mut probe = parser.clone();
-            while probe.current().span.start < end && probe.step().is_ok() {}
+            while probe.current().span_start() < end && probe.step().is_ok() {}
             parser.update(&probe);
             (start, end)
         });
@@ -514,11 +518,11 @@ fn parse_fn<'r, 't>(
                 }
                 elements.push(Element::Text(cow!(&source[closer_start..closer_end])));
             } else {
-                elements.push(Element::Container(Container::new(
+                elements.push(Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     vec![Element::Text(cow!(&source[closer_start..closer_end]))],
                     AttributeMap::new(),
-                )));
+                ))));
             }
         }
         return ok!(false; elements, errors);
@@ -535,7 +539,7 @@ fn parse_fn<'r, 't>(
             elements.push(text!(" "));
         }
         elements.push(Element::Text(cow!(opener)));
-        let separator = &source[opener_end..parser.current().span.start];
+        let separator = &source[opener_end..parser.current().span_start()];
         if separator == "\n"
             || (!separator.is_empty()
                 && separator.chars().all(|ch| matches!(ch, ' ' | '\t')))
@@ -568,7 +572,7 @@ fn parse_fn<'r, 't>(
         return Err(parser.make_end_of_input_err());
     }
 
-    let body_start = parser.current().span.start;
+    let body_start = parser.current().span_start();
     if wikidot_candidate {
         parser.enter_wikidot_bibliography_body();
     }
@@ -579,7 +583,7 @@ fn parse_fn<'r, 't>(
         parser.leave_wikidot_bibliography_body();
     }
     let body = body?;
-    let body_end = parser.current().span.start;
+    let body_end = parser.current().span_start();
     let footnote_tail = if !parser.discarding_hidden_body() {
         wikidot_skip_orphan_closers_after_bibliography_body(parser);
         wikidot_consume_collapsible_opened_in_body(parser, body_start);
@@ -599,7 +603,7 @@ fn parse_fn<'r, 't>(
             wikidot_crossed_bibliography_residual(
                 source,
                 body_start,
-                parser.current().span.start,
+                parser.current().span_start(),
             )
         })
         .flatten();
@@ -698,7 +702,7 @@ fn parse_fn<'r, 't>(
         bibliography.add_residual(Element::FootnoteBlock {
             title: None,
             hide: false,
-            wikidot_wrappers: Vec::new(),
+            wikidot_wrappers: Box::new(Vec::new()),
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
@@ -715,18 +719,18 @@ fn parse_fn<'r, 't>(
                 else {
                     continue;
                 };
-                if *head >= body_start {
+                if *head as usize >= body_start {
                     continue;
                 }
                 let Some(hide_text) =
-                    wikidot_crossed_collapsible_bottom(source, parser, *head)
+                    wikidot_crossed_collapsible_bottom(source, parser, *head as usize)
                 else {
                     continue;
                 };
                 *element = Element::Partial(PartialElement::WikidotBlockClose(
                     WikidotBlockCloseKind::CollapsibleCrossedBottom {
                         head: *head,
-                        hide_text,
+                        hide_text: hide_text.map(Box::new),
                     },
                 ));
             }
@@ -734,7 +738,7 @@ fn parse_fn<'r, 't>(
     }
 
     if wikidot_candidate {
-        let after_bib = parser.current().span.start;
+        let after_bib = parser.current().span_start();
         if let Some(list_body) =
             find_adjacent_preceding_scored_list_body(source, opener_start)
         {
@@ -772,7 +776,11 @@ fn parse_fn<'r, 't>(
     }
 
     let index = parser.push_bibliography(bibliography);
-    let block = Element::BibliographyBlock { index, title, hide };
+    let block = Element::BibliographyBlock {
+        index,
+        title: title.map(Box::new),
+        hide,
+    };
     let frames = if wikidot_candidate {
         wikidot_crossed_frames(parser, body_start)
     } else {
@@ -782,8 +790,8 @@ fn parse_fn<'r, 't>(
         return ok!(block, errors);
     }
     let close = WikidotBlockCloseKind::BibliographyCrossed {
-        head: opener_start,
-        frames,
+        head: crate::tree::byte_index_u32(opener_start),
+        frames: u32::try_from(frames).unwrap_or(u32::MAX),
     };
     ok!(
         vec![
@@ -871,10 +879,7 @@ fn find_adjacent_preceding_scored_list_body(source: &str, before: usize) -> Opti
 pub(crate) fn wikidot_split_tail_bibitems<'r, 't>(
     parser: &mut Parser<'r, 't>,
     items: Vec<DefinitionListItem<'t>>,
-) -> Vec<Element<'t>>
-where
-    'r: 't,
-{
+) -> Vec<Element<'t>> {
     items
         .into_iter()
         .map(|item| {
@@ -889,7 +894,11 @@ where
             let mut attributes = AttributeMap::new();
             attributes.insert("class", Cow::Borrowed("bibitem"));
             attributes.insert("id", Cow::Owned(format!("bibitem-{citation}")));
-            Element::Container(Container::new(ContainerType::Div, contents, attributes))
+            Element::Container(Box::new(Container::new(
+                ContainerType::Div,
+                contents,
+                attributes,
+            )))
         })
         .collect()
 }
@@ -923,10 +932,16 @@ fn rebuild_bibliography_residual_bracket_links<'t>(elements: &mut Vec<Element<'t
         );
         let Some(Element::Link {
             ltype: LinkType::Direct,
-            link: LinkLocation::Url(target),
-            label: LinkLabel::Url,
+            link,
+            label: link_label,
             ..
         }) = elements.get(index + 1)
+        else {
+            index += 1;
+            continue;
+        };
+        let (LinkLocation::Url(target), LinkLabel::Url) =
+            (link.as_ref(), link_label.as_ref())
         else {
             index += 1;
             continue;
@@ -962,8 +977,8 @@ fn rebuild_bibliography_residual_bracket_links<'t>(elements: &mut Vec<Element<'t
         };
         let link = Element::Link {
             ltype: LinkType::Direct,
-            link: LinkLocation::Url(Cow::Owned(target)),
-            label: LinkLabel::Text(Cow::Owned(label.to_owned())),
+            link: Box::new(LinkLocation::Url(Cow::Owned(target))),
+            label: Box::new(LinkLabel::Text(Cow::Owned(label.to_owned()))),
             target: None,
         };
         elements.splice(index..=close, [link]);
@@ -998,23 +1013,20 @@ fn convert_nested_bibliography_items<'t>(
                 let mut attributes = AttributeMap::new();
                 attributes.insert("class", Cow::Borrowed("bibitem"));
                 attributes.insert("id", Cow::Owned(format!("bibitem-{citation}")));
-                output.push(Element::Container(Container::new(
+                output.push(Element::Container(Box::new(Container::new(
                     ContainerType::Div,
                     contents,
                     attributes,
-                )));
+                ))));
             }
         }
         *children = output;
     });
 }
 
-fn wikidot_crossed_frames<'r, 't>(parser: &Parser<'r, 't>, body_start: usize) -> usize
-where
-    'r: 't,
-{
+fn wikidot_crossed_frames<'r, 't>(parser: &Parser<'r, 't>, body_start: usize) -> usize {
     parser
-        .wikidot_block_pairs_closed_between(body_start, parser.current().span.start)
+        .wikidot_block_pairs_closed_between(body_start, parser.current().span_start())
         .iter()
         .filter(|(_, pair)| pair.head_byte < body_start)
         .filter_map(|(closer, _)| wikidot_flat_close_kind_at_byte(parser, *closer))
@@ -1026,10 +1038,7 @@ fn wikidot_crossed_collapsible_bottom<'r, 't>(
     source: &'t str,
     parser: &Parser<'r, 't>,
     head_byte: usize,
-) -> Option<Option<Cow<'t, str>>>
-where
-    'r: 't,
-{
+) -> Option<Option<Cow<'t, str>>> {
     let rest = source.get(head_byte..)?.strip_prefix("[[")?;
     let head_end = rest.find("]]")?;
     let head_text = &rest[..head_end];
@@ -1083,8 +1092,8 @@ fn wikidot_crossed_bibliography_residual<'t>(
         text!("[ "),
         Element::Link {
             ltype: LinkType::Direct,
-            link: LinkLocation::Url(Cow::Borrowed(target)),
-            label: LinkLabel::Text(Cow::Borrowed(label)),
+            link: Box::new(LinkLocation::Url(Cow::Borrowed(target))),
+            label: Box::new(LinkLabel::Text(Cow::Borrowed(label))),
             target: None,
         },
         text!("]"),
@@ -1112,10 +1121,7 @@ fn wikidot_consume_footnote_opened_in_body<'r, 't>(
     parser: &mut Parser<'r, 't>,
     source: &'t str,
     body_start: usize,
-) -> Option<Cow<'t, str>>
-where
-    'r: 't,
-{
+) -> Option<Cow<'t, str>> {
     if !parser.settings().layout.legacy() || parser.discarding_hidden_body() {
         return None;
     }
@@ -1143,7 +1149,7 @@ where
     if parser.current().token != Token::LeftBlockEnd {
         return None;
     }
-    let closer_byte = parser.current().span.start;
+    let closer_byte = parser.current().span_start();
     if !wikidot_footnote_opener_unclosed(source, body_start, closer_byte) {
         return None;
     }
@@ -1199,10 +1205,7 @@ fn wikidot_footnote_opener_unclosed(
 fn wikidot_take_plain_tail_line<'r, 't>(
     parser: &mut Parser<'r, 't>,
     source: &'t str,
-) -> Option<Cow<'t, str>>
-where
-    'r: 't,
-{
+) -> Option<Cow<'t, str>> {
     if parser.current().token != Token::LineBreak {
         return None;
     }
@@ -1210,7 +1213,7 @@ where
     if line.step().is_err() {
         return None;
     }
-    let start = line.current().span.start;
+    let start = line.current().span_start();
     if matches!(
         line.current().token,
         Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
@@ -1229,7 +1232,7 @@ where
         if !wikidot_plain_tail_token(token) {
             return None;
         }
-        end = line.current().span.end;
+        end = line.current().span_end();
         if line.step().is_err() {
             break;
         }
@@ -1254,16 +1257,14 @@ fn wikidot_plain_tail_token(token: Token) -> bool {
 fn wikidot_consume_collapsible_opened_in_body<'r, 't>(
     parser: &mut Parser<'r, 't>,
     body_start: usize,
-) where
-    'r: 't,
-{
+) {
     if !parser.settings().layout.legacy() || parser.discarding_hidden_body() {
         return;
     }
     if parser.current().token != Token::LeftBlockEnd {
         return;
     }
-    let closer_byte = parser.current().span.start;
+    let closer_byte = parser.current().span_start();
     let Some(pair) = parser.wikidot_block_pair_at_closer_byte(closer_byte) else {
         return;
     };
@@ -1282,9 +1283,7 @@ fn wikidot_consume_collapsible_opened_in_body<'r, 't>(
 
 fn wikidot_skip_orphan_closers_after_bibliography_body<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) where
-    'r: 't,
-{
+) {
     if parser.discarding_hidden_body() {
         return;
     }
@@ -1422,7 +1421,7 @@ mod tests {
             &tree.elements[0],
             Element::BibliographyBlock { index, title, hide }
                 if *index == 0
-                    && title.as_deref() == Some("Works")
+                    && title.as_ref().map(|value| value.as_ref().as_ref()) == Some("Works")
                     && *hide
         ));
 
@@ -1939,8 +1938,8 @@ mod tests {
     fn bibliography_bracket_link_and_nested_item_helpers_cover_empty_values() {
         let link = Element::Link {
             ltype: LinkType::Direct,
-            link: LinkLocation::Url(cow!("https://example.com")),
-            label: LinkLabel::Url,
+            link: Box::new(LinkLocation::Url(cow!("https://example.com"))),
+            label: Box::new(LinkLabel::Url),
             target: None,
         };
         let mut elements = vec![text!("["), link, text!("label]x")];
@@ -1952,19 +1951,19 @@ mod tests {
             key_elements: Vec::new(),
             value_elements: Vec::new(),
         };
-        let mut element = Element::Container(Container::new(
+        let mut element = Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![Element::DefinitionList(vec![item.clone()])],
             AttributeMap::new(),
-        ));
+        )));
         let mut bibliography = Bibliography::new();
         convert_nested_bibliography_items(&mut element, &mut bibliography);
         item.value_elements.push(text!("value"));
-        let mut element = Element::Container(Container::new(
+        let mut element = Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![Element::DefinitionList(vec![item])],
             AttributeMap::new(),
-        ));
+        )));
         convert_nested_bibliography_items(&mut element, &mut bibliography);
         assert_eq!(bibliography.slice().len(), 2);
     }
@@ -2095,16 +2094,8 @@ mod targeted_batch4_tests {
     use crate::render::html::HtmlRender;
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]
@@ -2216,7 +2207,7 @@ mod targeted_batch5_tests {
         ] {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < 16 {
+            while parser.current().span_start() < 16 {
                 parser.step().unwrap();
             }
             parser.set_footnote_flag(true);
@@ -2227,7 +2218,7 @@ mod targeted_batch5_tests {
         let source = "> \u{5b}\u{5b}bibliography]]\ntext";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 16 {
+        while parser.current().span_start() < 16 {
             parser.step().unwrap();
         }
         parser.set_footnote_flag(true);
@@ -2237,7 +2228,7 @@ mod targeted_batch5_tests {
         let source = "x\u{5b}\u{5b}bibliography]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 15 {
+        while parser.current().span_start() < 15 {
             parser.step().unwrap();
         }
         parser.enter_wikidot_bibliography_body();
@@ -2268,7 +2259,7 @@ mod targeted_batch5_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         while parser.current().token != Token::LeftBlockEnd
-            || parser.current().span.start != closer_start
+            || parser.current().span_start() != closer_start
         {
             assert_ne!(parser.current().token, Token::InputEnd);
             parser.step().unwrap();

@@ -806,7 +806,7 @@ fn wikidot_replacement_construct_shielded_ranges(
             token.token,
             crate::parsing::Token::Url | crate::parsing::Token::UrlStar
         ) {
-            ranges.push(token.span.start..token.span.end);
+            ranges.push(token.span_start()..token.span_end());
         }
     }
 

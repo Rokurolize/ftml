@@ -38,7 +38,10 @@ fn html(tree: &SyntaxTree<'_>) -> String {
 }
 
 fn list_pages(tree: &SyntaxTree<'_>) -> (Vec<(String, String)>, String) {
-    let Element::Module(Module::ListPages { arguments, body }) = &tree.elements[0] else {
+    let Element::Module(module) = &tree.elements[0] else {
+        panic!("expected ListPages module: {tree:#?}");
+    };
+    let Module::ListPages { arguments, body } = &**module else {
         panic!("expected ListPages module: {tree:#?}");
     };
 
@@ -50,14 +53,20 @@ fn list_pages(tree: &SyntaxTree<'_>) -> (Vec<(String, String)>, String) {
 }
 
 fn backlinks(tree: &SyntaxTree<'_>) -> Option<String> {
-    let Element::Module(Module::Backlinks { page }) = &tree.elements[0] else {
+    let Element::Module(module) = &tree.elements[0] else {
+        panic!("expected Backlinks module: {tree:#?}");
+    };
+    let Module::Backlinks { page } = &**module else {
         panic!("expected Backlinks module: {tree:#?}");
     };
     page.as_ref().map(|page| page.to_string())
 }
 
 fn page_tree_root(tree: &SyntaxTree<'_>) -> Option<String> {
-    let Element::Module(Module::PageTree { root, .. }) = &tree.elements[0] else {
+    let Element::Module(module) = &tree.elements[0] else {
+        panic!("expected PageTree module: {tree:#?}");
+    };
+    let Module::PageTree { root, .. } = &**module else {
         panic!("expected PageTree module: {tree:#?}");
     };
     root.as_ref().map(|root| root.to_string())

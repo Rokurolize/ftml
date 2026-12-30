@@ -356,6 +356,7 @@ pub struct ParagraphStack<'t> {
     wikidot_scored_explicit_list_pending: bool,
 
     finished: Vec<Element<'t>>,
+    wikidot_outer_div_depths: Vec<usize>,
 
     errors: Vec<ParseError>,
 }
@@ -618,6 +619,7 @@ impl<'t> ParagraphStack<'t> {
             )
         {
             self.finished.pop();
+            self.note_finished_structure_changed_from(self.finished.len());
         }
         if self.current.is_empty() {
             self.wikidot_bare_after_explicit_list = false;
@@ -777,6 +779,7 @@ impl<'t> ParagraphStack<'t> {
             )
             && let Some(Element::Container(container)) = self.finished.pop()
         {
+            self.note_finished_structure_changed_from(self.finished.len());
             let paragraph_index = self.finished.len();
             self.shift_wikidot_div_literal_run_before(paragraph_index);
             let elements: Vec<Element<'t>> = container.into();
@@ -819,6 +822,7 @@ impl<'t> ParagraphStack<'t> {
         if self.wikidot_poppable_post_list_break() {
             let index = self.finished.len() - 1;
             self.finished.remove(index);
+            self.note_finished_structure_changed_from(index);
             self.shift_wikidot_div_literal_run_before(index);
         }
         self.wikidot_post_empty_list_break = false;
@@ -840,10 +844,21 @@ impl<'t> ParagraphStack<'t> {
         }
     }
 
-    fn wikidot_has_unclosed_outer_div_frame(&self) -> bool {
-        let mut depth = 0usize;
-        for element in &self.finished {
-            match element {
+    fn note_finished_structure_changed_from(&mut self, index: usize) {
+        self.wikidot_outer_div_depths.truncate(index);
+    }
+
+    fn wikidot_has_unclosed_outer_div_frame(&mut self) -> bool {
+        if !self.wikidot {
+            return false;
+        }
+        if self.wikidot_outer_div_depths.len() > self.finished.len() {
+            self.wikidot_outer_div_depths.truncate(self.finished.len());
+        }
+        while self.wikidot_outer_div_depths.len() < self.finished.len() {
+            let index = self.wikidot_outer_div_depths.len();
+            let mut depth = self.wikidot_outer_div_depths.last().copied().unwrap_or(0);
+            match &self.finished[index] {
                 Element::Partial(PartialElement::WikidotBlockOpen(
                     WikidotBlockShell::Div {
                         outer_close_eof: false,
@@ -855,8 +870,9 @@ impl<'t> ParagraphStack<'t> {
                 )) => depth = depth.saturating_sub(1),
                 _ => {}
             }
+            self.wikidot_outer_div_depths.push(depth);
         }
-        depth > 0
+        self.wikidot_outer_div_depths.last().copied().unwrap_or(0) > 0
     }
 
     fn wikidot_normalize_nested_anchor_heading_list(element: &mut Element<'t>) {
@@ -868,7 +884,7 @@ impl<'t> ParagraphStack<'t> {
         else {
             return;
         };
-        for item in items {
+        for item in items.iter_mut() {
             let ListItem::Elements { elements, .. } = item else {
                 continue;
             };
@@ -892,8 +908,8 @@ impl<'t> ParagraphStack<'t> {
                 let matches_pattern = matches!(
                     &elements[i],
                     Element::Partial(PartialElement::InlineAnchorOpen(..))
-                ) && elements[i + 1] == Element::LineBreak
-                    && elements[i + 2] == Element::LineBreak
+                ) && matches!(elements[i + 1], Element::LineBreak)
+                    && matches!(elements[i + 2], Element::LineBreak)
                     && matches!(
                         &elements[i + 3],
                         Element::Container(container)
@@ -1314,14 +1330,16 @@ impl<'t> ParagraphStack<'t> {
             )
         {
             let elements: Vec<Element<'t>> = self.finished.drain(start..end).collect();
+            self.note_finished_structure_changed_from(start);
             self.finished.insert(
                 start,
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     elements,
                     AttributeMap::new(),
-                )),
+                ))),
             );
+            self.note_finished_structure_changed_from(start);
         }
     }
 
@@ -1726,7 +1744,7 @@ impl<'t> ParagraphStack<'t> {
                 });
             if only_whitespace_and_break {
                 self.current
-                    .retain(|element| *element == Element::LineBreak);
+                    .retain(|element| matches!(element, Element::LineBreak));
                 self.current_run.unwrapped = true;
                 return;
             }
@@ -1988,6 +2006,7 @@ impl<'t> ParagraphStack<'t> {
             return;
         };
         let mut elements: Vec<Element<'t>> = self.finished.drain(start..end).collect();
+        self.note_finished_structure_changed_from(start);
         elements.retain(
             |element| !matches!(element, Element::Text(text) if text.as_ref() == "\n"),
         );
@@ -2005,12 +2024,13 @@ impl<'t> ParagraphStack<'t> {
         {
             elements.insert(0, Element::LineBreak);
         }
-        let paragraph = Element::Container(Container::new(
+        let paragraph = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ));
+        )));
         self.finished.insert(start, paragraph);
+        self.note_finished_structure_changed_from(start);
     }
 
     fn wikidot_finished_before_is_explicit_list(&self, start: usize) -> bool {
@@ -2058,7 +2078,9 @@ impl<'t> ParagraphStack<'t> {
             return;
         }
 
-        let mut current = match self.finished.pop() {
+        let popped = self.finished.pop();
+        self.note_finished_structure_changed_from(self.finished.len());
+        let mut current = match popped {
             Some(Element::Table(table)) => table,
             Some(other) => {
                 self.finished.push(other);
@@ -2159,6 +2181,43 @@ impl<'t> ParagraphStack<'t> {
     }
 
     #[inline]
+    pub(crate) fn can_fast_native_text(&self, paragraph_safe: bool) -> bool {
+        !self.wikidot
+            && paragraph_safe
+            && self.suppression_seams.pending.is_empty()
+            && !self.suppression_seams.keep_pending_unwrap
+            && !self.suppression_seams.keep_post_list_break
+            && self.wikidot_anchor_capture.is_none()
+            && self.wikidot_stash_br == StashBrState::Unarmed
+            && !self.wikidot_reopen_for_footnote
+            && !self.current_run.suppress_next_line_break
+            && !self.literal_div_run.pending
+            && self.pending_aligned_image_separator.is_none()
+    }
+
+    #[inline]
+    pub(crate) fn push_fast_native_text(&mut self, element: Element<'t>) {
+        debug_assert!(matches!(element, Element::Text(_)));
+        self.paragraph_break_since_element = false;
+        self.current.push(element);
+    }
+
+    #[inline]
+    pub(crate) fn append_fast_native_text(&mut self, elements: &mut Vec<Element<'t>>) {
+        debug_assert!(
+            elements
+                .iter()
+                .all(|element| matches!(element, Element::Text(_)))
+        );
+        self.paragraph_break_since_element = false;
+        if self.current.is_empty() {
+            mem::swap(&mut self.current, elements);
+        } else {
+            self.current.append(elements);
+        }
+    }
+
+    #[inline]
     pub fn push_element(&mut self, mut element: Element<'t>, paragraph_safe: bool) {
         let underscore_break_before_pre_break_line =
             mem::take(&mut self.current_run.underscore_break_before_pre_break_line);
@@ -2193,6 +2252,7 @@ impl<'t> ParagraphStack<'t> {
             && self.wikidot_post_explicit_list_break()
         {
             self.finished.pop();
+            self.note_finished_structure_changed_from(self.finished.len());
         }
         let keep_prose_absorb = self.wikidot
             && self.suppression_seams.keep_pending_unwrap
@@ -2252,7 +2312,7 @@ impl<'t> ParagraphStack<'t> {
                     {
                         items.clear();
                         items.push(ListItem::Elements {
-                            elements: vec![Element::LineBreak],
+                            elements: Box::new(vec![Element::LineBreak]),
                             attributes: item_attributes.clone(),
                         });
                         *wikidot_unclosed = false;
@@ -2261,10 +2321,10 @@ impl<'t> ParagraphStack<'t> {
                 } else {
                     self.finished.push(Element::List {
                         ltype: crate::tree::ListType::Bullet,
-                        items: vec![ListItem::Elements {
-                            elements: vec![Element::LineBreak],
+                        items: Box::new(vec![ListItem::Elements {
+                            elements: Box::new(vec![Element::LineBreak]),
                             attributes: item_attributes,
-                        }],
+                        }]),
                         attributes: AttributeMap::new(),
                         wikidot_explicit_block: true,
                         wikidot_marker_head_spawn: false,
@@ -2293,6 +2353,7 @@ impl<'t> ParagraphStack<'t> {
             && !keep_post_list_break
         {
             self.finished.pop();
+            self.note_finished_structure_changed_from(self.finished.len());
         }
         // pw65a: the first content element after a stash-formed explicit
         // list (blank line seen) opens its paragraph with live's leading
@@ -2365,13 +2426,13 @@ impl<'t> ParagraphStack<'t> {
             }
         }
         let paragraph_break_separated = self.paragraph_break_since_element;
-        if element != Element::LineBreak {
+        if !matches!(element, Element::LineBreak) {
             self.paragraph_break_since_element = false;
         }
         if self.wikidot && matches!(element, Element::Footnote(_))
             && let Some(index) = self.current.iter().rposition(|element| {
                 !matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
-            }) && self.current[index] == Element::LineBreak
+            }) && matches!(self.current[index], Element::LineBreak)
             {
                 self.current.remove(index);
             }
@@ -2382,7 +2443,9 @@ impl<'t> ParagraphStack<'t> {
                 self.current.push(element);
                 return;
             }
-            let reopened = match self.finished.pop() {
+            let popped = self.finished.pop();
+            self.note_finished_structure_changed_from(self.finished.len());
+            let reopened = match popped {
                 Some(Element::Container(paragraph))
                     if paragraph.ctype() == ContainerType::Paragraph =>
                 {
@@ -2415,7 +2478,7 @@ impl<'t> ParagraphStack<'t> {
             self.wikidot_reopen_for_footnote = false;
         }
 
-        if element != Element::LineBreak {
+        if !matches!(element, Element::LineBreak) {
             if paragraph_safe || !self.current.is_empty() {
                 self.suppression_seams.flush_into(&mut self.current);
             } else {
@@ -2424,7 +2487,7 @@ impl<'t> ParagraphStack<'t> {
         }
         if self.current_run.suppress_next_line_break {
             self.current_run.suppress_next_line_break = false;
-            if element == Element::LineBreak {
+            if matches!(element, Element::LineBreak) {
                 return;
             }
         }
@@ -2645,6 +2708,7 @@ impl<'t> ParagraphStack<'t> {
                 )
             {
                 self.finished.pop();
+                self.note_finished_structure_changed_from(self.finished.len());
             }
             self.current_run.pending_unwrapped_separator = false;
             if !self.wikidot_current_has_run_content() {
@@ -2731,7 +2795,7 @@ impl<'t> ParagraphStack<'t> {
             {
                 return;
             }
-            if element == Element::LineBreak {
+            if matches!(element, Element::LineBreak) {
                 self.trim_trailing_ascii_space();
             }
             if Self::wikidot_element_has_run_content(&element)
@@ -2815,7 +2879,8 @@ impl<'t> ParagraphStack<'t> {
                     self.next_paragraph_leading_br.math = false;
                 }
             }
-            let invisible_block_line = self.wikidot && element == Element::LineBreak;
+            let invisible_block_line =
+                self.wikidot && matches!(element, Element::LineBreak);
             let escaped_note_prefix = self.wikidot_note_follows_escaped_prefix(&element);
             let nested_literal_collapsible =
                 self.wikidot && collapsible_has_direct_literal_nested_opener(&element);
@@ -2870,8 +2935,8 @@ impl<'t> ParagraphStack<'t> {
             if is_explicit_list && self.wikidot {
                 let len = self.current.len();
                 if len >= 2
-                    && self.current[len - 1] == Element::LineBreak
-                    && self.current[len - 2] == Element::LineBreak
+                    && matches!(self.current[len - 1], Element::LineBreak)
+                    && matches!(self.current[len - 2], Element::LineBreak)
                 {
                     self.current.pop();
                 }
@@ -3035,6 +3100,7 @@ impl<'t> ParagraphStack<'t> {
                     )
                     && let Some(Element::Container(container)) = self.finished.pop()
                 {
+                    self.note_finished_structure_changed_from(self.finished.len());
                     let paragraph_index = self.finished.len();
                     self.shift_wikidot_div_literal_run_before(paragraph_index);
                     let elements: Vec<Element<'t>> = container.into();
@@ -3066,8 +3132,8 @@ impl<'t> ParagraphStack<'t> {
                 self.wikidot_scored_list_lead = (0, 0);
             }
             self.wikidot_keep_chunk_trailing_space = false;
-            let keep_scored_post_list_break =
-                self.wikidot_scored_post_list_break && element == Element::LineBreak;
+            let keep_scored_post_list_break = self.wikidot_scored_post_list_break
+                && matches!(element, Element::LineBreak);
             if !invisible_block_line {
                 if element.paragraph_safe() {
                     self.wikidot_absorb_post_list_break_for_prose(
@@ -3509,14 +3575,14 @@ impl<'t> ParagraphStack<'t> {
         }
         if let Some(index) = elements
             .iter()
-            .position(|element| *element != Element::LineBreak)
+            .position(|element| !matches!(element, Element::LineBreak))
         {
             self.suppression_seams.splice_at(&mut elements, index);
         }
         if self.current.is_empty() {
             if let Some(index) = elements
                 .iter()
-                .position(|element| *element != Element::LineBreak)
+                .position(|element| !matches!(element, Element::LineBreak))
             {
                 if index != 0 {
                     elements.drain(..index);
@@ -3547,7 +3613,7 @@ impl<'t> ParagraphStack<'t> {
     pub fn pop_line_break(&mut self) {
         if let Some(index) = self.current.iter().rposition(|element| {
             !matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
-        }) && self.current[index] == Element::LineBreak
+        }) && matches!(self.current[index], Element::LineBreak)
         {
             self.current.remove(index);
         } else if self.wikidot
@@ -3555,9 +3621,10 @@ impl<'t> ParagraphStack<'t> {
             && let Some(index) = self.finished.iter().rposition(|element| {
                 !matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
             })
-            && self.finished[index] == Element::LineBreak
+            && matches!(self.finished[index], Element::LineBreak)
         {
             self.finished.remove(index);
+            self.note_finished_structure_changed_from(index);
             self.shift_wikidot_div_literal_run_before(index);
         }
     }
@@ -3646,7 +3713,8 @@ impl<'t> ParagraphStack<'t> {
             self.current.insert(0, Element::LineBreak);
         }
 
-        let elements = mem::take(&mut self.current);
+        let mut elements = mem::take(&mut self.current);
+        elements.shrink_to_fit();
         let mut attributes = AttributeMap::new();
         if control_only_paragraph {
             attributes.insert(
@@ -3662,7 +3730,7 @@ impl<'t> ParagraphStack<'t> {
             self.wikidot_after_empty_raw_prefix = false;
         }
         let container = Container::new(ContainerType::Paragraph, elements, attributes);
-        let element = Element::Container(container);
+        let element = Element::Container(Box::new(container));
         Some(element)
     }
 
@@ -3720,6 +3788,7 @@ impl<'t> ParagraphStack<'t> {
             && matches!(self.finished.get(index), Some(Element::Text(text)) if text == "\n")
         {
             self.finished.remove(index);
+            self.note_finished_structure_changed_from(index);
             self.shift_wikidot_div_literal_run_before(index);
         }
     }
@@ -3745,7 +3814,7 @@ impl<'t> ParagraphStack<'t> {
             let mut item_attributes = AttributeMap::new();
             item_attributes.insert("style", Cow::Borrowed("list-style: none"));
             let item = ListItem::Elements {
-                elements: run,
+                elements: Box::new(run),
                 attributes: item_attributes,
             };
             if let Element::List {
@@ -3820,6 +3889,7 @@ impl<'t> ParagraphStack<'t> {
             && matches!(self.finished.last(), Some(Element::Text(text)) if text == "\n")
         {
             self.finished.pop();
+            self.note_finished_structure_changed_from(self.finished.len());
         }
         let flush_start = self.finished.len();
         if self.current_run.unwrapped {
@@ -4048,6 +4118,7 @@ impl<'t> ParagraphStack<'t> {
 
     fn unwrap_paragraph_at(&mut self, index: usize) -> usize {
         let paragraph = self.finished.remove(index);
+        self.note_finished_structure_changed_from(index);
         let Element::Container(container) = paragraph else {
             return 0;
         };
@@ -4055,6 +4126,7 @@ impl<'t> ParagraphStack<'t> {
         let count = elements.len();
         self.literal_div_run.adjust_after_unwrap(index, count);
         self.finished.splice(index..index, elements);
+        self.note_finished_structure_changed_from(index);
         count
     }
 
@@ -4071,7 +4143,8 @@ impl<'t> ParagraphStack<'t> {
         self.remove_pending_aligned_image_separator();
         self.close_wikidot_div_literal_run(false);
 
-        let elements = self.finished;
+        let mut elements = self.finished;
+        elements.shrink_to_fit();
         let errors = self.errors;
 
         let paragraph_safe = elements.iter().all(|element| element.paragraph_safe());
@@ -4094,7 +4167,9 @@ impl<'t> ParagraphStack<'t> {
 
         debug_assert!(self.errors.is_empty(), "ParagraphStack errors");
 
-        self.finished
+        let mut elements = self.finished;
+        elements.shrink_to_fit();
+        elements
     }
 }
 
@@ -4210,6 +4285,103 @@ fn element_shields_leading_bold(element: &Element<'_>) -> bool {
 mod tests {
     use super::*;
 
+    fn div_open(outer_close_eof: bool) -> Element<'static> {
+        Element::Partial(PartialElement::WikidotBlockOpen(WikidotBlockShell::Div {
+            head: 0,
+            attributes: AttributeMap::new(),
+            scored: false,
+            outer_close_eof,
+        }))
+    }
+
+    fn div_close() -> Element<'static> {
+        Element::Partial(PartialElement::WikidotBlockClose(
+            WikidotBlockCloseKind::Div {
+                head: 0,
+                scored: false,
+                keep_trailing_break: false,
+                trailing_raw: crate::tree::WikidotTrailingRawShape::Other,
+                pipe_suffix_spaced: false,
+                joins_line_rule: false,
+            },
+        ))
+    }
+
+    fn unclosed_div_depth(elements: &[Element<'static>]) -> usize {
+        let mut depth = 0usize;
+        for element in elements {
+            match element {
+                Element::Partial(PartialElement::WikidotBlockOpen(
+                    WikidotBlockShell::Div {
+                        outer_close_eof: false,
+                        ..
+                    },
+                )) => depth += 1,
+                Element::Partial(PartialElement::WikidotBlockClose(
+                    WikidotBlockCloseKind::Div { .. },
+                )) => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        depth
+    }
+
+    #[test]
+    fn outer_div_depth_cache_tracks_removals_and_reinsertions() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.finished = vec![div_open(false), text!("body")];
+        assert!(stack.wikidot_has_unclosed_outer_div_frame());
+
+        stack.finished.push(div_close());
+        assert!(!stack.wikidot_has_unclosed_outer_div_frame());
+
+        let close = stack.finished.pop().expect("div close");
+        stack.note_finished_structure_changed_from(stack.finished.len());
+        assert!(stack.wikidot_has_unclosed_outer_div_frame());
+        stack.finished.push(close);
+        assert!(!stack.wikidot_has_unclosed_outer_div_frame());
+
+        stack.finished.insert(1, div_open(false));
+        stack.note_finished_structure_changed_from(1);
+        assert!(stack.wikidot_has_unclosed_outer_div_frame());
+        stack.finished.remove(1);
+        stack.note_finished_structure_changed_from(1);
+        assert!(!stack.wikidot_has_unclosed_outer_div_frame());
+
+        stack.finished.push(div_open(true));
+        assert!(!stack.wikidot_has_unclosed_outer_div_frame());
+        assert_eq!(unclosed_div_depth(&stack.finished), 0,);
+    }
+
+    #[test]
+    fn outer_div_depth_cache_matches_naive_scans_over_mutation_sequence() {
+        let mut stack = ParagraphStack::new_wikidot();
+        for step in 0..80usize {
+            match step % 7 {
+                0 => stack.finished.push(div_open(false)),
+                1 => stack.finished.push(text!("x")),
+                2 => stack.finished.push(div_close()),
+                3 => stack.finished.push(div_open(true)),
+                4 if !stack.finished.is_empty() => {
+                    let index = stack.finished.len() / 2;
+                    stack.finished.remove(index);
+                    stack.note_finished_structure_changed_from(index);
+                }
+                5 => {
+                    let index = stack.finished.len() / 2;
+                    stack.finished.insert(index, div_open(false));
+                    stack.note_finished_structure_changed_from(index);
+                }
+                _ => stack.finished.push(div_close()),
+            }
+            assert_eq!(
+                stack.wikidot_has_unclosed_outer_div_frame(),
+                unclosed_div_depth(&stack.finished) > 0,
+                "step {step}",
+            );
+        }
+    }
+
     #[test]
     fn last_line_pipe_scan_ignores_terminal_linebreak() {
         assert!(ParagraphStack::wikidot_last_line_has_pipe(&[
@@ -4242,14 +4414,18 @@ mod tests {
         ctype: ContainerType,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Container::new(ctype, elements, AttributeMap::new()))
+        Element::Container(Box::new(Container::new(
+            ctype,
+            elements,
+            AttributeMap::new(),
+        )))
     }
 
     fn explicit_list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -4258,7 +4434,7 @@ mod tests {
 
     fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
-            elements,
+            elements: Box::new(elements),
             attributes: AttributeMap::new(),
         }
     }
@@ -4273,7 +4449,7 @@ mod tests {
     }
 
     fn anchor_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]")))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("[[/a]]"))))
     }
 
     fn scored_span_open() -> Element<'static> {
@@ -4281,13 +4457,13 @@ mod tests {
         attrs.insert("data-ftml-score-span", cow!(""));
         Element::Partial(PartialElement::InlineSpanOpen(
             attrs,
-            cow!("[[span_]]"),
+            Box::new(cow!("[[span_]]")),
             false,
         ))
     }
 
     fn span_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]")))
+        Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]"))))
     }
 
     #[test]
@@ -4366,14 +4542,14 @@ mod tests {
         ));
         let mut header_attrs = AttributeMap::new();
         header_attrs.insert(crate::tree::WIKIDOT_HEADING_BARRIER_MARKER, cow!(""));
-        let header = Element::Container(Container::new(
+        let header = Element::Container(Box::new(Container::new(
             ContainerType::Header(crate::tree::Heading {
                 level: crate::tree::HeadingLevel::One,
                 has_toc: false,
             }),
             Vec::new(),
             header_attrs,
-        ));
+        )));
         let mut list = explicit_list(vec![item(vec![
             header,
             scored_anchor_open(),
@@ -4427,7 +4603,7 @@ mod tests {
         let nested_span = vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!("[[span_]]"),
+                Box::new(cow!("[[span_]]")),
                 false,
             )),
             scored_span_open(),
@@ -4457,7 +4633,7 @@ mod tests {
         let finished = vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!("[[span_]]"),
+                Box::new(cow!("[[span_]]")),
                 false,
             )),
             span_close(),
@@ -4509,9 +4685,9 @@ mod tests {
         let nested = container(ContainerType::Div, vec![bq.clone()]);
         assert!(ParagraphStack::wikidot_element_holds_blockquote(&nested));
         let colored = Element::Color {
-            color: cow!("red"),
+            color: Box::new(cow!("red")),
             background: false,
-            elements: vec![bq],
+            elements: Box::new(vec![bq]),
             attributes: AttributeMap::new(),
         };
         assert!(ParagraphStack::wikidot_element_holds_blockquote(&colored));
@@ -4521,8 +4697,11 @@ mod tests {
 
         let mut attrs = AttributeMap::new();
         attrs.insert("class", cow!("wiki-note"));
-        let note =
-            Element::Container(Container::new(ContainerType::Div, Vec::new(), attrs));
+        let note = Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            Vec::new(),
+            attrs,
+        )));
         let mut stack = ParagraphStack::new_wikidot();
         stack.current = vec![text!("\\")];
         assert!(stack.wikidot_note_follows_escaped_prefix(&note));
@@ -4537,10 +4716,10 @@ mod tests {
         let synthetic = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
-                elements: vec![text!("a")],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![text!("a")]),
                 attributes: attrs,
-            }],
+            }]),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -4559,7 +4738,7 @@ mod tests {
         let chrome = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![item(vec![text!("old")])],
+            items: Box::new(vec![item(vec![text!("old")])]),
             wikidot_explicit_block: true,
             wikidot_unclosed: true,
             wikidot_marker_head_spawn: false,
@@ -4655,8 +4834,11 @@ mod tests {
         stack.current = vec![text!("\\")];
         let mut attrs = AttributeMap::new();
         attrs.insert("class", cow!("wiki-note"));
-        let note =
-            Element::Container(Container::new(ContainerType::Div, Vec::new(), attrs));
+        let note = Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            Vec::new(),
+            attrs,
+        )));
         stack.push_element(note, false);
         assert!(matches!(
             stack.finished.first(),
@@ -4736,7 +4918,7 @@ mod tests {
         let chrome = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![item(vec![text!("old")])],
+            items: Box::new(vec![item(vec![text!("old")])]),
             wikidot_explicit_block: true,
             wikidot_unclosed: true,
             wikidot_marker_head_spawn: false,
@@ -4827,14 +5009,14 @@ mod tests {
     fn normalize_nested_anchor_heading_keeps_single_close_and_sublist_anchor() {
         let mut header_attrs = AttributeMap::new();
         header_attrs.insert(crate::tree::WIKIDOT_HEADING_BARRIER_MARKER, cow!(""));
-        let header = Element::Container(Container::new(
+        let header = Element::Container(Box::new(Container::new(
             ContainerType::Header(crate::tree::Heading {
                 level: crate::tree::HeadingLevel::One,
                 has_toc: false,
             }),
             Vec::new(),
             header_attrs,
-        ));
+        )));
         let mut list = explicit_list(vec![item(vec![
             header,
             scored_anchor_open(),
@@ -4887,7 +5069,7 @@ mod tests {
         stack.push_element(
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!("[[span]]"),
+                Box::new(cow!("[[span]]")),
                 false,
             )),
             false,
@@ -4915,10 +5097,10 @@ mod tests {
         let synthetic = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
-                elements: vec![text!("a")],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![text!("a")]),
                 attributes: item_attributes,
-            }],
+            }]),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,

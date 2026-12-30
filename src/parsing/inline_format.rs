@@ -115,11 +115,15 @@ impl<'t> FormatShell<'t> {
         match self {
             FormatShell::Container {
                 ctype, attributes, ..
-            } => Element::Container(Container::new(*ctype, elements, attributes.clone())),
-            FormatShell::Color { color, background } => Element::Color {
-                color: color.clone(),
-                background: *background,
+            } => Element::Container(Box::new(Container::new(
+                *ctype,
                 elements,
+                attributes.clone(),
+            ))),
+            FormatShell::Color { color, background } => Element::Color {
+                color: Box::new(color.clone()),
+                background: *background,
+                elements: Box::new(elements),
                 attributes: Default::default(),
             },
         }
@@ -138,7 +142,7 @@ impl<'t> FormatShell<'t> {
             Element::Color {
                 color, background, ..
             } => Some(FormatShell::Color {
-                color: color.clone(),
+                color: *color.clone(),
                 background: *background,
             }),
             _ => None,
@@ -166,7 +170,13 @@ impl<'t> FormatShell<'t> {
                 background,
                 elements,
                 ..
-            } => Some((FormatShell::Color { color, background }, elements)),
+            } => Some((
+                FormatShell::Color {
+                    color: *color,
+                    background,
+                },
+                *elements,
+            )),
             _ => None,
         }
     }
@@ -545,11 +555,11 @@ fn split_crossed_paragraph<'t>(element: &Element<'t>) -> Option<Vec<Element<'t>>
             normalize_sequence_passes(&mut segment, false);
             normalize_sequence(&mut segment);
         }
-        paragraphs.push(Element::Container(Container::new(
+        paragraphs.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             segment,
             AttributeMap::new(),
-        )));
+        ))));
     }
     Some(paragraphs)
 }
@@ -578,7 +588,7 @@ fn walk_inline_children<'a>(
             }
         }
         Element::Color { elements, .. } | Element::Anchor { elements, .. } => {
-            for child in elements {
+            for child in elements.iter() {
                 walk_inline_children(child, visit);
             }
         }
@@ -1119,10 +1129,14 @@ fn normalize_sequence_children<'t>(elements: &mut Vec<Element<'t>>) {
         is_segment_container(element)
             || matches!(
                 element,
-                Element::Table(crate::tree::Table {
-                    table_type: TableType::Advanced,
-                    ..
-                })
+                Element::Table(table)
+                    if matches!(
+                        &**table,
+                        crate::tree::Table {
+                            table_type: TableType::Advanced,
+                            ..
+                        }
+                    )
             )
     }) {
         for element in elements.iter_mut() {
@@ -3144,11 +3158,15 @@ fn repair_wikidot_scheme_star_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool 
     while index < elements.len() {
         let is_scheme_link = match &elements[index] {
             Element::Link {
-                link: LinkLocation::Url(url),
-                label: LinkLabel::Url,
+                link,
+                label,
                 target,
                 ..
-            } => target.is_none() && is_wikidot_only_autolink_url(url),
+            } => {
+                target.is_none()
+                    && matches!(label.as_ref(), LinkLabel::Url)
+                    && matches!(link.as_ref(), LinkLocation::Url(url) if is_wikidot_only_autolink_url(url))
+            }
             _ => false,
         };
         let has_star =
@@ -3527,7 +3545,7 @@ fn project_marker_stream<'a, 't>(
                     ctx.next_list_scope += 1;
                     ctx.list_scope = ctx.next_list_scope;
                 }
-                for item in items {
+                for item in items.iter() {
                     match item {
                         ListItem::Elements { elements, .. } => {
                             let saved_native = ctx.in_native_list;
@@ -3605,23 +3623,27 @@ fn apply_marker_stream_list<'t>(
             wikidot_explicit_block,
             wikidot_marker_head_spawn,
             wikidot_unclosed,
-            items: items
-                .into_iter()
-                .map(|item| match item {
-                    ListItem::Elements {
-                        attributes,
-                        elements,
-                    } => ListItem::Elements {
-                        attributes,
-                        elements: apply_marker_stream(elements, roles, cursor),
-                    },
-                    ListItem::SubList { element } => ListItem::SubList {
-                        element: Box::new(apply_marker_stream_list(
-                            *element, roles, cursor,
-                        )),
-                    },
-                })
-                .collect(),
+            items: Box::new(
+                items
+                    .into_iter()
+                    .map(|item| match item {
+                        ListItem::Elements {
+                            attributes,
+                            elements,
+                        } => ListItem::Elements {
+                            attributes,
+                            elements: Box::new(apply_marker_stream(
+                                *elements, roles, cursor,
+                            )),
+                        },
+                        ListItem::SubList { element } => ListItem::SubList {
+                            element: Box::new(apply_marker_stream_list(
+                                *element, roles, cursor,
+                            )),
+                        },
+                    })
+                    .collect(),
+            ),
         },
         _ => element,
     }
@@ -3649,11 +3671,11 @@ fn stream_marker_text_family(element: &Element<'_>) -> bool {
 const DASH_SEGMENT_GUARD: char = '\u{2}';
 
 fn dash_segment_placeholder<'t>() -> Element<'t> {
-    Element::Container(Container::new(
+    Element::Container(Box::new(Container::new(
         ContainerType::Italics,
         vec![Element::Text(Cow::Borrowed("\u{FFFC}"))],
         AttributeMap::new(),
-    ))
+    )))
 }
 
 fn dash_segment_guard<'t>() -> Element<'t> {
@@ -4446,7 +4468,7 @@ fn apply_marker_roles<'t>(
             }
             Some(PairRole::ColorOpen(color, background)) => {
                 output.push(Element::Partial(PartialElement::InlineColorOpen(
-                    color.clone(),
+                    Box::new(color.clone()),
                     *background,
                 )));
             }
@@ -4478,7 +4500,7 @@ fn push_edge_replacement<'t>(
         }
         Some(PairRole::ColorOpen(color, background)) => {
             output.push(Element::Partial(PartialElement::InlineColorOpen(
-                color.clone(),
+                Box::new(color.clone()),
                 *background,
             )));
         }
@@ -4504,7 +4526,7 @@ fn push_edge_replacement<'t>(
                 if let FormatShell::Color { color, background } = shell {
                     if open_edge {
                         output.push(Element::Partial(PartialElement::InlineColorOpen(
-                            color.clone(),
+                            Box::new(color.clone()),
                             *background,
                         )));
                     } else {
@@ -5344,11 +5366,10 @@ fn subtree_has_dash_pair(element: &Element<'_>) -> bool {
             container.elements().iter().any(subtree_has_dash_pair)
         }
         Element::Color { elements, .. } => elements.iter().any(subtree_has_dash_pair),
-        Element::Link {
-            label: LinkLabel::Text(value) | LinkLabel::Slug(value),
-            ..
-        } => value.contains("--"),
-        Element::Link { .. } => false,
+        Element::Link { label, .. } => match label.as_ref() {
+            LinkLabel::Text(value) | LinkLabel::Slug(value) => value.contains("--"),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -6283,7 +6304,7 @@ fn dash_flatten_edge<'t>(shell: &FormatShell<'t>, open: bool) -> Element<'t> {
         FormatShell::Color { color, background } => {
             if open {
                 Element::Partial(PartialElement::InlineColorOpen(
-                    color.clone(),
+                    Box::new(color.clone()),
                     *background,
                 ))
             } else {
@@ -7265,15 +7286,17 @@ mod tests {
     }
 
     fn span_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineSpanClose(Cow::Borrowed("[[/span]]")))
+        Element::Partial(PartialElement::InlineSpanClose(Box::new(Cow::Borrowed(
+            "[[/span]]",
+        ))))
     }
 
     fn strike(children: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Strikethrough,
             children,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -7344,11 +7367,11 @@ mod tests {
     }
 
     fn italics(children: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Italics,
             children,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -7408,14 +7431,18 @@ mod tests {
         ctype: ContainerType,
         children: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Container::new(ctype, children, AttributeMap::new()))
+        Element::Container(Box::new(Container::new(
+            ctype,
+            children,
+            AttributeMap::new(),
+        )))
     }
 
     fn color_element(children: Vec<Element<'static>>) -> Element<'static> {
         Element::Color {
-            color: Cow::Borrowed("red"),
+            color: Box::new(Cow::Borrowed("red")),
             background: false,
-            elements: children,
+            elements: Box::new(children),
             attributes: AttributeMap::new(),
         }
     }
@@ -7424,7 +7451,7 @@ mod tests {
         Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: children,
+            elements: Box::new(children),
         }
     }
 
@@ -7434,7 +7461,7 @@ mod tests {
     ) -> Element<'static> {
         Element::List {
             ltype: crate::tree::ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block,
             wikidot_marker_head_spawn: false,
@@ -7493,23 +7520,29 @@ mod tests {
         let balanced = vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                Cow::Borrowed("[[span]]"),
+                Box::new(Cow::Borrowed("[[span]]")),
                 false,
             )),
-            Element::Partial(PartialElement::InlineSpanClose(Cow::Borrowed("[[/span]]"))),
-            Element::Partial(PartialElement::InlineSizeOpen(
-                Cow::Borrowed("[[size]]"),
-                Cow::Borrowed("120%"),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(Cow::Borrowed(
+                "[[/span]]",
+            )))),
+            Element::Partial(PartialElement::InlineSizeOpen(Box::new((
+                Box::new(Cow::Borrowed("[[size]]")),
+                Box::new(Cow::Borrowed("120%")),
                 None,
-            )),
-            Element::Partial(PartialElement::InlineSizeClose(Cow::Borrowed("[[/size]]"))),
+            )))),
+            Element::Partial(PartialElement::InlineSizeClose(Box::new(Cow::Borrowed(
+                "[[/size]]",
+            )))),
             Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
-            Element::Partial(PartialElement::InlineAnchorClose(Cow::Borrowed("[[/a]]"))),
+            Element::Partial(PartialElement::InlineAnchorClose(Box::new(Cow::Borrowed(
+                "[[/a]]",
+            )))),
             Element::Partial(PartialElement::WikidotEmptyInlineOwner),
         ];
         assert!(segment_partials_balanced(&balanced));
         assert!(!segment_partials_balanced(&[Element::Partial(
-            PartialElement::WikidotFoster(Vec::new()),
+            PartialElement::WikidotFoster(Box::new(Vec::new())),
         )]));
         assert!(!segment_partials_balanced(&[list_element(
             Vec::new(),
@@ -7693,17 +7726,17 @@ mod tests {
                 InlineFormatKind::Strikethrough,
             )),
             19 => Element::Partial(PartialElement::InlineColorOpen(
-                Cow::Borrowed("red"),
+                Box::new(Cow::Borrowed("red")),
                 false,
             )),
             20 => Element::Partial(PartialElement::InlineColorClose),
             21 => Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                Cow::Borrowed("[[span]]"),
+                Box::new(Cow::Borrowed("[[span]]")),
                 false,
             )),
-            22 => Element::Partial(PartialElement::InlineSpanClose(Cow::Borrowed(
-                "[[/span]]",
+            22 => Element::Partial(PartialElement::InlineSpanClose(Box::new(
+                Cow::Borrowed("[[/span]]"),
             ))),
             23 => Element::Partial(PartialElement::WikidotEmptyInlineOwner),
             24 => container_element(ContainerType::Bold, vec![text("b")]),
@@ -7711,7 +7744,7 @@ mod tests {
             26 => anchor_element(vec![text("a")]),
             27 => list_element(
                 vec![ListItem::Elements {
-                    elements: vec![text("li")],
+                    elements: Box::new(vec![text("li")]),
                     attributes: AttributeMap::new(),
                 }],
                 false,
@@ -7759,8 +7792,8 @@ mod tests {
     fn link_element() -> Element<'static> {
         Element::Link {
             ltype: crate::tree::LinkType::Direct,
-            link: crate::tree::LinkLocation::Url(Cow::Borrowed("ssh://x")),
-            label: crate::tree::LinkLabel::Url,
+            link: Box::new(crate::tree::LinkLocation::Url(Cow::Borrowed("ssh://x"))),
+            label: Box::new(crate::tree::LinkLabel::Url),
             target: None,
         }
     }
@@ -7794,7 +7827,7 @@ mod tests {
             vec![ListItem::SubList {
                 element: Box::new(list_element(
                     vec![ListItem::Elements {
-                        elements: vec![text("x ")],
+                        elements: Box::new(vec![text("x ")]),
                         attributes: AttributeMap::new(),
                     }],
                     false,
@@ -7809,7 +7842,7 @@ mod tests {
         trim_list_end_space_items(&mut items);
         trim_list_end_space_items(&mut []);
         let mut items = vec![ListItem::Elements {
-            elements: vec![text("x ")],
+            elements: Box::new(vec![text("x ")]),
             attributes: AttributeMap::new(),
         }];
         trim_list_end_space_items(&mut items);
@@ -7821,7 +7854,7 @@ mod tests {
             vec![ListItem::SubList {
                 element: Box::new(list_element(
                     vec![ListItem::Elements {
-                        elements: vec![Element::LineBreak],
+                        elements: Box::new(vec![Element::LineBreak]),
                         attributes: AttributeMap::new(),
                     }],
                     false,
@@ -7836,7 +7869,7 @@ mod tests {
         trim_item_close_break_items(&mut items);
         trim_item_close_break_items(&mut []);
         let mut items = vec![ListItem::Elements {
-            elements: vec![Element::LineBreak],
+            elements: Box::new(vec![Element::LineBreak]),
             attributes: AttributeMap::new(),
         }];
         trim_item_close_break_items(&mut items);
@@ -7950,11 +7983,11 @@ mod tests {
         assert!(!wikidot_dash_run_elements::<'static>(5).is_empty());
 
         let mut elements = vec![
-            Element::Table(crate::tree::Table {
+            Element::Table(Box::new(crate::tree::Table {
                 table_type: crate::tree::TableType::Advanced,
                 attributes: AttributeMap::new(),
                 rows: Vec::new(),
-            }),
+            })),
             container_element(ContainerType::Monospace, vec![text("--x--")]),
         ];
         normalize_sequence_children(&mut elements);
@@ -7997,7 +8030,7 @@ mod tests {
         );
         let list = Element::List {
             ltype: crate::tree::ListType::Bullet,
-            items: Vec::new(),
+            items: Box::new(Vec::new()),
             attributes: attrs,
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -8399,7 +8432,7 @@ mod tests {
         let mut native = vec![
             list_element(
                 vec![ListItem::Elements {
-                    elements: vec![text("**"), text("x")],
+                    elements: Box::new(vec![text("**"), text("x")]),
                     attributes: AttributeMap::new(),
                 }],
                 false,
@@ -8494,27 +8527,27 @@ mod coverage_batch5_inline_format_tests {
     }
 
     fn strike(children: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Strikethrough,
             children,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn italics(children: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Italics,
             children,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn bare_table(table_type: TableType) -> Element<'static> {
-        Element::Table(Table {
+        Element::Table(Box::new(Table {
             table_type,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        })
+        }))
     }
 
     #[test]
@@ -8577,15 +8610,15 @@ mod coverage_batch5_inline_format_tests {
 
     #[test]
     fn foster_pair_with_non_text_opener_reverts_literal() {
-        let mut head = vec![Element::Container(Container::new(
+        let mut head = vec![Element::Container(Box::new(Container::new(
             ContainerType::Bold,
             vec![Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!(""),
+                Box::new(cow!("")),
                 false,
             ))],
             AttributeMap::new(),
-        ))];
+        )))];
         let mut tail = vec![text("y"), text("**")];
         let mut segments = [head.as_mut(), tail.as_mut()];
         assert!(repair_literal_marker_pairs_segments_with_foster(

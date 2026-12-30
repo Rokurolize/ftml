@@ -89,7 +89,9 @@ fn parse_fn<'r, 't>(
     let element = match head {
         Cow::Borrowed(head) => {
             match parse_button_head(head, legacy, has_earlier_tokens) {
-                Some(ParsedButton::Active(button)) => Element::StandaloneButton(button),
+                Some(ParsedButton::Active(button)) => {
+                    Element::StandaloneButton(Box::new(button))
+                }
                 Some(ParsedButton::Unknown(action)) => {
                     unknown_button_error(action, legacy)
                 }
@@ -106,7 +108,7 @@ fn parse_fn<'r, 't>(
         }
         Cow::Owned(head) => match parse_button_head(&head, legacy, has_earlier_tokens) {
             Some(ParsedButton::Active(button)) => {
-                Element::StandaloneButton(button.to_owned())
+                Element::StandaloneButton(Box::new(button.to_owned()))
             }
             Some(ParsedButton::Unknown(action)) => {
                 unknown_button_error(Cow::Owned(action.into_owned()), legacy)
@@ -138,7 +140,7 @@ struct ScannedButtonHead<'r, 't> {
     head_probe: Parser<'r, 't>,
 }
 
-impl<'r: 't, 't> ScannedButtonHead<'r, 't> {
+impl<'r, 't> ScannedButtonHead<'r, 't> {
     fn resolve_text(mut self, parser: &Parser<'r, 't>) -> Cow<'t, str> {
         let source = parser.full_text().inner();
         if self.earlier_token_ranges.is_empty() {
@@ -160,7 +162,7 @@ impl<'r: 't, 't> ScannedButtonHead<'r, 't> {
         for range in self.earlier_token_ranges {
             if range.start > cursor {
                 if self.saw_seam {
-                    while self.head_probe.current().span.start < cursor
+                    while self.head_probe.current().span_start() < cursor
                         && self.head_probe.current().token != Token::InputEnd
                     {
                         let _ = self.head_probe.step();
@@ -181,7 +183,7 @@ impl<'r: 't, 't> ScannedButtonHead<'r, 't> {
         }
         if cursor < self.head_range.end {
             if self.saw_seam {
-                while self.head_probe.current().span.start < cursor
+                while self.head_probe.current().span_start() < cursor
                     && self.head_probe.current().token != Token::InputEnd
                 {
                     let _ = self.head_probe.step();
@@ -201,11 +203,11 @@ impl<'r: 't, 't> ScannedButtonHead<'r, 't> {
     }
 }
 
-fn scan_button_head<'r: 't, 't>(
+fn scan_button_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
     legacy: bool,
 ) -> Result<ScannedButtonHead<'r, 't>, ParseError> {
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let head_probe = parser.clone();
     let mut saw_seam = false;
     let mut fused_bracket_close = false;
@@ -219,7 +221,7 @@ fn scan_button_head<'r: 't, 't>(
             if let Ok(range) = crate::parsing::collect::consume_valid_comment(&mut probe)
             {
                 saw_seam = true;
-                while parser.current().span.start < range.end
+                while parser.current().span_start() < range.end
                     && parser.current().token != Token::InputEnd
                 {
                     parser.step()?;
@@ -231,7 +233,7 @@ fn scan_button_head<'r: 't, 't>(
             && let Some(segment) = crate::parsing::collect::iftags_segment_fused(parser)
         {
             saw_seam = true;
-            while parser.current().span.end <= segment.range.end
+            while parser.current().span_end() <= segment.range.end
                 && parser.current().token != Token::InputEnd
             {
                 if matches!(
@@ -247,13 +249,13 @@ fn scan_button_head<'r: 't, 't>(
             if segment.fused_closer {
                 let completes = {
                     let current = parser.current();
-                    current.span.start < segment.range.end
-                        && current.span.end > segment.range.end
+                    current.span_start() < segment.range.end
+                        && current.span_end() > segment.range.end
                         && matches!(
                             parser.remaining().first(),
                             Some(next)
                                 if next.token == Token::RightBracket
-                                    && next.span.start == segment.range.end + 1
+                                    && next.span_start() == segment.range.end + 1
                         )
                 };
                 if completes {
@@ -264,9 +266,9 @@ fn scan_button_head<'r: 't, 't>(
             continue;
         }
         if legacy {
-            let construct_start = current.span.start;
+            let construct_start = current.span_start();
             if try_consume_wikidot_earlier_construct(parser, false, true)? {
-                earlier_token_ranges.push(construct_start..parser.current().span.start);
+                earlier_token_ranges.push(construct_start..parser.current().span_start());
                 continue;
             }
         }
@@ -277,7 +279,7 @@ fn scan_button_head<'r: 't, 't>(
         } else {
             match current.token {
                 Token::RightBlock => false,
-                Token::RightLink if current.slice == "]]]" => true,
+                Token::RightLink if parser.token_slice(current) == "]]]" => true,
                 Token::RuntimeText
                 | Token::GeneratedPageLink
                 | Token::GeneratedTagLinks => {
@@ -303,7 +305,7 @@ fn scan_button_head<'r: 't, 't>(
         };
 
         return Ok(ScannedButtonHead {
-            head_range: start..current.span.start,
+            head_range: start..current.span_start(),
             trailing_bracket,
             has_generated_input,
             saw_seam,
@@ -577,11 +579,11 @@ fn wikidot_button_attr<'t>(
 }
 
 fn unknown_button_error<'t>(action: Cow<'t, str>, legacy: bool) -> Element<'t> {
-    let emphasized = Element::Container(Container::new(
+    let emphasized = Element::Container(Box::new(Container::new(
         ContainerType::Italics,
         vec![Element::Text(action)],
         AttributeMap::new(),
-    ));
+    )));
     error_block(
         vec![emphasized, text!(" is not a valid button type")],
         legacy,
@@ -600,9 +602,17 @@ fn error_block<'t>(elements: Vec<Element<'t>>, legacy: bool) -> Element<'t> {
     attributes.insert("class", cow!("error-block"));
     if legacy {
         attributes.insert(WIKIDOT_BUTTON_ERROR_MARKER, cow!("1"));
-        Element::Container(Container::new(ContainerType::Hidden, elements, attributes))
+        Element::Container(Box::new(Container::new(
+            ContainerType::Hidden,
+            elements,
+            attributes,
+        )))
     } else {
-        Element::Container(Container::new(ContainerType::Div, elements, attributes))
+        Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            elements,
+            attributes,
+        )))
     }
 }
 
@@ -671,18 +681,18 @@ enum InlineWrapper<'t> {
 impl<'t> InlineWrapper<'t> {
     fn wrap(&self, elements: Vec<Element<'t>>) -> Element<'t> {
         match self {
-            InlineWrapper::Container { ctype, attributes } => {
-                Element::Container(Container::new(*ctype, elements, attributes.clone()))
-            }
+            InlineWrapper::Container { ctype, attributes } => Element::Container(
+                Box::new(Container::new(*ctype, elements, attributes.clone())),
+            ),
             InlineWrapper::Color {
                 color,
                 background,
                 attributes,
             } => Element::Color {
-                color: color.clone(),
+                color: Box::new(color.clone()),
                 background: *background,
                 attributes: attributes.clone(),
-                elements,
+                elements: Box::new(elements),
             },
         }
     }
@@ -799,11 +809,11 @@ fn split_inline_elements<'t>(
                 elements,
             } if slice_contains_button_error(&elements) => Some((
                 InlineWrapper::Color {
-                    color,
+                    color: *color,
                     background,
                     attributes,
                 },
-                elements,
+                *elements,
                 false,
             )),
             other => {
@@ -879,11 +889,11 @@ pub(crate) fn lower_wikidot_button_error_blocks<'t>(elements: &mut Vec<Element<'
                 .get("style")
                 .is_some_and(|style| style == Alignment::Center.wd_html_style());
             if !split.head.is_empty() || is_center_line {
-                output.push(Element::Container(Container::new(
+                output.push(Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     split.head,
                     attributes,
-                )));
+                ))));
             }
             let split_count = split.splits.len();
             let mut ended_with_bare_tail = false;
@@ -898,7 +908,7 @@ pub(crate) fn lower_wikidot_button_error_blocks<'t>(elements: &mut Vec<Element<'
                 {
                     output.push(text!("\n"));
                 }
-                output.push(Element::Container(part.error_div));
+                output.push(Element::Container(Box::new(part.error_div)));
                 trim_leading_ascii_spaces(&mut part.tail);
                 if split_idx + 1 < split_count {
                     trim_trailing_ascii_spaces(&mut part.tail);
@@ -950,7 +960,7 @@ pub(crate) fn lower_wikidot_button_error_blocks<'t>(elements: &mut Vec<Element<'
                 {
                     output.push(text!("\n"));
                 }
-                output.push(Element::Container(part.error_div));
+                output.push(Element::Container(Box::new(part.error_div)));
                 trim_leading_ascii_spaces(&mut part.tail);
                 if split_idx + 1 < split_count {
                     trim_trailing_ascii_spaces(&mut part.tail);
@@ -1472,7 +1482,7 @@ mod targeted_batch4_tests {
         let tokenization = crate::tokenize("[[iftags -x]]a[[/iftags]]x]]");
         let mut tokens = tokenization.tokens().to_vec();
         for token in &mut tokens {
-            if token.slice == "a" {
+            if token.slice_in("[[iftags -x]]a[[/iftags]]x]]") == "a" {
                 token.token = Token::RuntimeText;
             }
         }
@@ -1541,16 +1551,13 @@ mod targeted_batch5_tests {
     use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(kind, slice, span.start..end)
     }
 
     #[test]
@@ -1560,7 +1567,7 @@ mod targeted_batch5_tests {
         let source = "\u{5b}\u{5b}button]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 8 {
+        while parser.current().span_start() < 8 {
             parser.step().unwrap();
         }
         let error = parse_fn(&mut parser, "button", 0, false, false, true)

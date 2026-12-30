@@ -118,8 +118,8 @@ fn wikidot_empty_unknown_module_body_is_a_runtime_element() {
     assert!(
         matches!(
             &tree.elements[0],
-            Element::Module(Module::Runtime { name, body, .. })
-                if name == "Nosuch" && body.is_empty()
+            Element::Module(module)
+                if matches!(&**module, Module::Runtime { name, body, .. } if name == "Nosuch" && body.is_empty())
         ),
         "{tree:#?}",
     );
@@ -212,8 +212,8 @@ fn wikidot_runtime_module_does_not_consume_a_nested_module_closer() {
     assert!(
         matches!(
             &tree.elements[0],
-            Element::Module(Module::Runtime { name, body, .. })
-                if name == "Members" && body.is_empty()
+            Element::Module(module)
+                if matches!(&**module, Module::Runtime { name, body, .. } if name == "Members" && body.is_empty())
         ),
         "{tree:#?}",
     );
@@ -421,7 +421,8 @@ fn wikidot_module_failure_fixture_recovers_without_changing_backlinks() {
     assert_eq!(tree.elements.len(), 2);
     assert!(matches!(
         &tree.elements[1],
-        Element::Module(Module::Backlinks { page: None }),
+        Element::Module(module)
+            if matches!(&**module, Module::Backlinks { page: None }),
     ));
 }
 
@@ -488,8 +489,8 @@ fn wikidot_standard_runtime_modules_are_recognized_without_error_block() {
         assert!(
             matches!(
                 tree.elements.as_slice(),
-                [Element::Module(Module::Runtime { name, body, .. })]
-                    if name == expected_name && body == expected_body
+                [Element::Module(module)]
+                    if matches!(&**module, Module::Runtime { name, body, .. } if name == expected_name && body == expected_body)
             ),
             "{input:?}: {tree:#?}",
         );
@@ -535,7 +536,10 @@ fn wikidot_refcorr380_recognizes_runtime_modules_alongside_an_unknown_call() {
         .elements
         .iter()
         .filter_map(|element| match element {
-            Element::Module(Module::Runtime { name, .. }) => Some(name.as_ref()),
+            Element::Module(module) => match &**module {
+                Module::Runtime { name, .. } => Some(name.as_ref()),
+                _ => None,
+            },
             _ => None,
         })
         .collect();
@@ -590,7 +594,8 @@ fn wikidot_single_line_module_with_args_and_closer_invokes_module() {
     assert_eq!(html, "<p>TODO: module ListPages</p>");
     assert!(matches!(
         tree.elements.as_slice(),
-        [Element::Module(Module::ListPages { body, .. })] if body.is_empty(),
+        [Element::Module(module)]
+                if matches!(&**module, Module::ListPages { body, .. } if body.is_empty()),
     ));
 
     for literal_input in [
@@ -636,7 +641,8 @@ fn wikidot_module_opener_ignores_inner_closing_brackets_before_line_end() {
         assert!(
             matches!(
                 tree.elements.as_slice(),
-                [Element::Module(Module::ListPages { body, .. })] if body == "|| b ||"
+                [Element::Module(module)]
+                    if matches!(&**module, Module::ListPages { body, .. } if body == "|| b ||")
             ),
             "{input:?}: {tree:#?}",
         );
@@ -674,8 +680,8 @@ fn wikidot_module_body_preserves_trailing_backslash_continuations() {
     assert!(
         matches!(
             tree.elements.as_slice(),
-            [Element::Module(Module::ListPages { body, .. })]
-                if body == "[[ul]][[li]]\\\nhello\\\n[[/li]][[/ul]]\\"
+            [Element::Module(module)]
+                if matches!(&**module, Module::ListPages { body, .. } if body == "[[ul]][[li]]\\\nhello\\\n[[/li]][[/ul]]\\")
         ),
         "{tree:#?}",
     );
@@ -703,7 +709,8 @@ fn wikidot_module_body_preserves_trailing_backslash_continuations() {
     assert!(
         matches!(
             tree.elements.as_slice(),
-            [Element::Module(Module::ListPages { body, .. })] if body == "|| b ||\\"
+            [Element::Module(module)]
+                    if matches!(&**module, Module::ListPages { body, .. } if body == "|| b ||\\")
         ),
         "{tree:#?}",
     );

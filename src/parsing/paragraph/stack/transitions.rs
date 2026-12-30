@@ -95,7 +95,7 @@ impl<'t> SuppressionSeamState<'t> {
         } else {
             let index = run
                 .iter()
-                .rposition(|element| *element != Element::LineBreak)
+                .rposition(|element| !matches!(element, Element::LineBreak))
                 .map_or(0, |index| index + 1);
             run.splice(index..index, self.pending.drain(..));
         }

@@ -95,7 +95,7 @@ pub(super) fn trim_spliced_li_close_break_items(items: &mut [crate::tree::ListIt
 
 pub(super) fn flatten_list_item<'t>(item: crate::tree::ListItem<'t>) -> Vec<Element<'t>> {
     match item {
-        crate::tree::ListItem::Elements { elements, .. } => elements,
+        crate::tree::ListItem::Elements { elements, .. } => *elements,
         crate::tree::ListItem::SubList { element } => vec![*element],
     }
 }
@@ -156,7 +156,9 @@ pub(super) fn extract_table_cells<'r, 't>(
     let mut yield_foster_len = 0usize;
     let mut after_seam = false;
     for eject in cross_li_eject {
-        foster.push(Element::Partial(PartialElement::WikidotFoster(vec![eject])));
+        foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(
+            vec![eject],
+        ))));
     }
     if !foster.is_empty() {
         yield_foster_len = foster.len();
@@ -190,10 +192,12 @@ pub(super) fn extract_table_cells<'r, 't>(
                         let mut fostered = std::mem::take(&mut straddle_tail);
                         collapse_wikidot_tableadv_blank_lines(&mut fostered, gap_source);
                         fostered.push(Element::Text(Cow::Borrowed("\n")));
-                        Element::Partial(PartialElement::WikidotFoster(fostered))
+                        Element::Partial(PartialElement::WikidotFoster(Box::new(
+                            fostered,
+                        )))
                     }));
                 }
-                cells.push(cell);
+                cells.push(*cell);
                 absorb_item_close_breaks = false;
             }
 
@@ -213,14 +217,14 @@ pub(super) fn extract_table_cells<'r, 't>(
                             },
                             Element::List {
                                 ltype,
-                                items,
+                                mut items,
                                 attributes,
                                 wikidot_explicit_block,
                                 wikidot_marker_head_spawn,
                                 wikidot_unclosed,
                             },
                         ) if head_type == ltype => {
-                            for item in &mut head_items {
+                            for item in head_items.iter_mut() {
                                 if let crate::tree::ListItem::Elements {
                                     elements, ..
                                 } = item
@@ -228,7 +232,7 @@ pub(super) fn extract_table_cells<'r, 't>(
                                     crate::delayed::trim_trailing_ascii_space(elements);
                                 }
                             }
-                            head_items.extend(items);
+                            head_items.append(&mut items);
                             let merged = Element::List {
                                 ltype,
                                 attributes,
@@ -240,17 +244,17 @@ pub(super) fn extract_table_cells<'r, 't>(
                             let fostered =
                                 cross_li_wrap_outer(cross_li_outer.take(), merged);
                             foster.push(Element::Partial(PartialElement::WikidotFoster(
-                                fostered,
+                                Box::new(fostered),
                             )));
                         }
                         (transfer, element) => {
                             let wrapped =
                                 cross_li_wrap_outer(cross_li_outer.take(), transfer);
                             foster.push(Element::Partial(PartialElement::WikidotFoster(
-                                wrapped,
+                                Box::new(wrapped),
                             )));
                             foster.push(Element::Partial(PartialElement::WikidotFoster(
-                                vec![element],
+                                Box::new(vec![element]),
                             )));
                         }
                     }
@@ -264,7 +268,7 @@ pub(super) fn extract_table_cells<'r, 't>(
                         // live keeps it as a real `<ul>` in the foster
                         // and never pairs the marker inside it.
                         foster.push(Element::Partial(PartialElement::WikidotFoster(
-                            vec![element],
+                            Box::new(vec![element]),
                         )));
                         if li_yield_tail {
                             yield_foster_len = foster.len();
@@ -314,20 +318,20 @@ pub(super) fn extract_table_cells<'r, 't>(
                             );
                             bare.extend(elements.drain(..open_at));
                             let mut region = vec![elements.remove(0)];
-                            region.extend(elements);
+                            region.extend(*elements);
                             for item in rest {
                                 region.extend(flatten_list_item(item));
                             }
                             foster.push(Element::Partial(PartialElement::WikidotFoster(
-                                bare,
+                                Box::new(bare),
                             )));
                             open_div = Some((region, 1));
                         } else {
-                            for item in items {
+                            for item in *items {
                                 bare.extend(flatten_list_item(item));
                             }
                             foster.push(Element::Partial(PartialElement::WikidotFoster(
-                                bare,
+                                Box::new(bare),
                             )));
                         }
                         if li_yield_tail {
@@ -335,9 +339,9 @@ pub(super) fn extract_table_cells<'r, 't>(
                         }
                     }
                 } else {
-                    foster.push(Element::Partial(PartialElement::WikidotFoster(vec![
-                        element,
-                    ])));
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(
+                        Box::new(vec![element]),
+                    )));
                 }
             }
 
@@ -355,7 +359,9 @@ pub(super) fn extract_table_cells<'r, 't>(
             ) => {
                 if !straddle_tail.is_empty() {
                     let tail = std::mem::take(&mut straddle_tail);
-                    foster.push(Element::Partial(PartialElement::WikidotFoster(tail)));
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(
+                        Box::new(tail),
+                    )));
                 }
                 if matches!(
                     element,
@@ -366,7 +372,7 @@ pub(super) fn extract_table_cells<'r, 't>(
                         region.push(element);
                     } else {
                         foster.push(Element::Partial(PartialElement::WikidotFoster(
-                            vec![element],
+                            Box::new(vec![element]),
                         )));
                     }
                 } else if let Some((region, depth)) = &mut open_div {
@@ -375,12 +381,12 @@ pub(super) fn extract_table_cells<'r, 't>(
                     if *depth == 0 {
                         let (finished, _) = open_div.take().expect("open div region");
                         foster.push(Element::Partial(PartialElement::WikidotFoster(
-                            finished,
+                            Box::new(finished),
                         )));
                         // Live puts one line break after the div and
                         // before the `[[cell]]` residual (`</div><br/>`).
                         foster.push(Element::Partial(PartialElement::WikidotFoster(
-                            vec![Element::LineBreak],
+                            Box::new(vec![Element::LineBreak]),
                         )));
                         absorb_item_close_breaks |= li_yield_tail;
                         pending_break &= !li_yield_tail;
@@ -388,9 +394,9 @@ pub(super) fn extract_table_cells<'r, 't>(
                             [yield_foster_len, foster.len()][usize::from(li_yield_tail)];
                     }
                 } else {
-                    foster.push(Element::Partial(PartialElement::WikidotFoster(vec![
-                        element,
-                    ])));
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(
+                        Box::new(vec![element]),
+                    )));
                 }
             }
 
@@ -458,7 +464,9 @@ pub(super) fn extract_table_cells<'r, 't>(
                     };
                     collapse_wikidot_tableadv_blank_lines(&mut hoisted, gap_source);
                     hoisted.push(Element::Text(Cow::Borrowed("\n")));
-                    foster.push(Element::Partial(PartialElement::WikidotFoster(hoisted)));
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(
+                        Box::new(hoisted),
+                    )));
                 } else {
                     residuals.push(text);
                 }
@@ -517,10 +525,14 @@ pub(super) fn extract_table_cells<'r, 't>(
     }
     if let Some(transfer) = li_tail_transfer.take() {
         let wrapped = cross_li_wrap_outer(cross_li_outer.take(), transfer);
-        foster.push(Element::Partial(PartialElement::WikidotFoster(wrapped)));
+        foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(
+            wrapped,
+        ))));
     }
     if let Some((unclosed, _)) = open_div.take() {
-        foster.push(Element::Partial(PartialElement::WikidotFoster(unclosed)));
+        foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(
+            unclosed,
+        ))));
     }
     if !straddle_tail.is_empty() {
         let preceding_source = if legacy {
@@ -535,8 +547,9 @@ pub(super) fn extract_table_cells<'r, 't>(
         match rescue_straddle_tail(straddle_tail, preceding_source) {
             Ok(fostered) => {
                 if !fostered.is_empty() {
-                    foster
-                        .push(Element::Partial(PartialElement::WikidotFoster(fostered)));
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(
+                        Box::new(fostered),
+                    )));
                 }
             }
             Err(tail) if splice_active => {
@@ -558,7 +571,9 @@ pub(super) fn extract_table_cells<'r, 't>(
                     }
                     collapsed.push(element);
                 }
-                foster.push(Element::Partial(PartialElement::WikidotFoster(collapsed)));
+                foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(
+                    collapsed,
+                ))));
             }
             Err(_)
                 if legacy
@@ -576,8 +591,9 @@ pub(super) fn extract_table_cells<'r, 't>(
                     gap_source.and_then(build_nested_midtext_stray_closer_foster)
                 {
                     residuals.clear();
-                    foster
-                        .push(Element::Partial(PartialElement::WikidotFoster(fostered)));
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(
+                        Box::new(fostered),
+                    )));
                 } else {
                     return Err(parser.make_err(ParseErrorKind::TableRowContainsNonCell));
                 }
@@ -699,9 +715,9 @@ pub(super) fn push_foster_run<'t>(
     if run.iter().all(|element| element.is_whitespace()) {
         run.clear();
     } else {
-        pre.push(Element::Partial(PartialElement::WikidotFoster(
+        pre.push(Element::Partial(PartialElement::WikidotFoster(Box::new(
             std::mem::take(run),
-        )));
+        ))));
     }
 }
 
@@ -819,11 +835,11 @@ pub(super) fn normalize_wikidot_cell_lead_before_scored_list<'t>(
     if list_has_para {
         elements.insert(
             0,
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 lead,
                 AttributeMap::new(),
-            )),
+            ))),
         );
     } else {
         elements.splice(0..0, lead);
@@ -1388,7 +1404,7 @@ pub(super) fn trim_cell_paragraph(
         .find(|element| {
             !matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
         })
-        .is_some_and(|element| *element == Element::LineBreak);
+        .is_some_and(|element| matches!(element, Element::LineBreak));
     trim_cell_whitespace(elements);
     if keep_trailing_break
         && had_trailing_break
@@ -1498,7 +1514,7 @@ pub(super) fn cell_starts_with_dissolved_pre(elements: &[Element<'_>]) -> bool {
         .find(|element| {
             !matches!(element, Element::Delayed(delayed) if delayed.is_suppression_seam())
         })
-        .is_some_and(|element| *element == Element::LineBreak);
+        .is_some_and(|element| matches!(element, Element::LineBreak));
     ends_with_break
         && matches!(
             elements.get(1),
@@ -1788,7 +1804,7 @@ fn collect_element_text(elements: &[Element<'_>], out: &mut String) {
                 }
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter() {
                     match item {
                         crate::tree::ListItem::Elements { elements, .. } => {
                             collect_element_text(elements, out);
@@ -1908,14 +1924,14 @@ mod coverage_tests {
     }
 
     fn cell_element(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Partial(PartialElement::TableCell(cell(elements)))
+        Element::Partial(PartialElement::TableCell(Box::new(cell(elements))))
     }
 
     fn list_element(ltype: ListType, items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -1925,16 +1941,16 @@ mod coverage_tests {
     fn elements_item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements,
+            elements: Box::new(elements),
         }
     }
 
     fn table_element() -> Element<'static> {
-        Element::Table(Table {
+        Element::Table(Box::new(Table {
             table_type: TableType::Advanced,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        })
+        }))
     }
 
     fn block_open() -> Element<'static> {
@@ -1962,19 +1978,19 @@ mod coverage_tests {
     fn centered_paragraph() -> Element<'static> {
         let mut attributes = AttributeMap::new();
         assert!(attributes.insert("style", cow!("text-align: center;")));
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![text!("center")],
             attributes,
-        ))
+        )))
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -2005,7 +2021,7 @@ mod coverage_tests {
                 if matches!(
                     items.as_slice(),
                     [ListItem::Elements { elements, .. }]
-                        if elements == &vec![text!("head"), inner]
+                        if elements.as_slice() == vec![text!("head"), inner]
                 )
         ));
     }
@@ -2029,7 +2045,7 @@ mod coverage_tests {
                         if matches!(
                             items.as_slice(),
                             [ListItem::Elements { elements, .. }]
-                                if elements == &vec![text!("x")]
+                                if elements.as_slice() == vec![text!("x")]
                         )
                 )
         ));
@@ -2251,22 +2267,22 @@ mod coverage_tests {
 
     #[test]
     fn nested_table_residual_helpers_cover_guard_paths() {
-        let mut elements = vec![Element::Table(Table {
+        let mut elements = vec![Element::Table(Box::new(Table {
             table_type: TableType::Advanced,
             attributes: AttributeMap::new(),
             rows: vec![TableRow {
                 attributes: AttributeMap::new(),
                 cells: Vec::new(),
             }],
-        })];
+        }))];
         lift_triple_nested_table_stray_closer(&mut elements);
         assert_eq!(elements.len(), 1);
 
-        let mut elements = vec![Element::Table(Table {
+        let mut elements = vec![Element::Table(Box::new(Table {
             table_type: TableType::Advanced,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        })];
+        }))];
         lift_triple_nested_table_stray_closer(&mut elements);
         assert_eq!(elements.len(), 1);
 
@@ -2375,11 +2391,11 @@ mod coverage_tests {
         let mut attrs = AttributeMap::new();
         assert!(attrs.insert("class", cow!("lead")));
         let mut elements = vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![text!("x")],
                 attrs,
-            )),
+            ))),
             centered_paragraph(),
         ];
         unwrap_cell_paragraph_before_centered(&mut elements);
@@ -2389,11 +2405,11 @@ mod coverage_tests {
         unwrap_cell_paragraph_before_centered(&mut elements);
         assert_eq!(elements.len(), 3);
 
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![text!("div")],
             AttributeMap::new(),
-        ))];
+        )))];
         unwrap_cell_paragraph_before_dissolved_break(&mut elements);
         assert_eq!(elements.len(), 1);
 

@@ -87,7 +87,7 @@ fn bibliography_self_cite_stays_bounded_and_releases_the_guard() {
         vec![
             text("beta"),
             Element::BibliographyCite {
-                label: Cow::Borrowed("a"),
+                label: Box::new(Cow::Borrowed("a")),
                 brackets: false,
                 inline: true,
             },
@@ -98,12 +98,12 @@ fn bibliography_self_cite_stays_bounded_and_releases_the_guard() {
     let tree = SyntaxTree {
         elements: vec![
             Element::BibliographyCite {
-                label: Cow::Borrowed("a"),
+                label: Box::new(Cow::Borrowed("a")),
                 brackets: false,
                 inline: true,
             },
             Element::BibliographyCite {
-                label: Cow::Borrowed("a"),
+                label: Box::new(Cow::Borrowed("a")),
                 brackets: false,
                 inline: true,
             },

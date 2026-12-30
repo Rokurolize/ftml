@@ -249,10 +249,7 @@ impl<'r, 't> Parser<'r, 't> {
             .any(|boundary| accepts(boundary, "div") || accepts(boundary, "collapsible"))
     }
 
-    pub(crate) fn wikidot_ancestor_boundary_accepts_table_cell_end(&self) -> bool
-    where
-        'r: 't,
-    {
+    pub(crate) fn wikidot_ancestor_boundary_accepts_table_cell_end(&self) -> bool {
         if self.current().token != Token::LeftBlockEnd {
             return false;
         }
@@ -288,10 +285,7 @@ impl<'r, 't> Parser<'r, 't> {
         false
     }
 
-    pub(crate) fn wikidot_stack_accepts_table_cell_end(&self) -> bool
-    where
-        'r: 't,
-    {
+    pub(crate) fn wikidot_stack_accepts_table_cell_end(&self) -> bool {
         if self.current().token != Token::LeftBlockEnd {
             return false;
         }
@@ -324,36 +318,24 @@ impl<'r, 't> Parser<'r, 't> {
         false
     }
 
-    pub(crate) fn at_body_end_boundary(&self) -> bool
-    where
-        'r: 't,
-    {
+    pub(crate) fn at_body_end_boundary(&self) -> bool {
         self.at_body_end_boundary_in(false, false)
     }
 
-    pub(crate) fn at_hard_body_end_boundary(&self) -> bool
-    where
-        'r: 't,
-    {
+    pub(crate) fn at_hard_body_end_boundary(&self) -> bool {
         self.at_body_end_boundary_in(false, true)
     }
 
-    pub(crate) fn at_ancestor_body_end_boundary(&self) -> bool
-    where
-        'r: 't,
-    {
+    pub(crate) fn at_ancestor_body_end_boundary(&self) -> bool {
         self.at_body_end_boundary_in(true, true)
     }
 
-    pub(crate) fn at_enclosing_flat_pair_closer(&self, body_start_byte: usize) -> bool
-    where
-        'r: 't,
-    {
+    pub(crate) fn at_enclosing_flat_pair_closer(&self, body_start_byte: usize) -> bool {
         if self.current().token != Token::LeftBlockEnd || !self.settings().layout.legacy()
         {
             return false;
         }
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         let Some(pair) = self.wikidot_block_pair_at_closer_byte(start) else {
             return false;
         };
@@ -366,17 +348,14 @@ impl<'r, 't> Parser<'r, 't> {
             && self.wikidot_pair_goes_flat(&pair)
     }
 
-    pub(crate) fn wikidot_footnote_at_enclosing_closer(&self) -> bool
-    where
-        'r: 't,
-    {
+    pub(crate) fn wikidot_footnote_at_enclosing_closer(&self) -> bool {
         if !self.in_footnote() || !self.settings().layout.legacy() {
             return false;
         }
         if self.current().token != Token::LeftBlockEnd {
             return false;
         }
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         let mut probe = self.clone();
         let Ok(name) = probe.get_end_block() else {
             return false;
@@ -384,10 +363,7 @@ impl<'r, 't> Parser<'r, 't> {
         wikidot_footnote_yields_enclosing_closer(self, start, &name)
     }
 
-    fn at_body_end_boundary_in(&self, ancestors_only: bool, hard_only: bool) -> bool
-    where
-        'r: 't,
-    {
+    fn at_body_end_boundary_in(&self, ancestors_only: bool, hard_only: bool) -> bool {
         if self.current().token != Token::LeftBlockEnd {
             return false;
         }
@@ -395,7 +371,7 @@ impl<'r, 't> Parser<'r, 't> {
             return false;
         }
 
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         {
             let source = self.full_text().inner();
             let Some(close_found) = self.cached_close_marker(source, start) else {
@@ -644,10 +620,7 @@ impl BodyEndBoundary {
 }
 
 impl<'r, 't> Parser<'r, 't> {
-    pub(crate) fn at_wikidot_row_absorb_div_close(&self) -> bool
-    where
-        'r: 't,
-    {
+    pub(crate) fn at_wikidot_row_absorb_div_close(&self) -> bool {
         if self.current().token != Token::LeftBlockEnd
             || !self.wikidot_row_absorb_div_close()
         {
@@ -665,7 +638,7 @@ impl<'r, 't> Parser<'r, 't> {
                     return false;
                 }
                 _ => {
-                    name.push_str(probe.current().slice);
+                    name.push_str(probe.current_slice());
                     if probe.step().is_err() {
                         return false;
                     }
@@ -677,10 +650,7 @@ impl<'r, 't> Parser<'r, 't> {
 
     pub(crate) fn wikidot_row_absorb_stray_break_run(
         &self,
-    ) -> Option<WikidotRowAbsorbStrayRun>
-    where
-        'r: 't,
-    {
+    ) -> Option<WikidotRowAbsorbStrayRun> {
         if !matches!(
             self.current().token,
             Token::LineBreak | Token::ParagraphBreak
@@ -743,10 +713,7 @@ impl<'r, 't> Parser<'r, 't> {
     /// closer that is itself followed by an enclosing-body closer line:
     /// consecutive closer lines share no break in live, so this break
     /// vanishes.
-    pub(crate) fn wikidot_row_absorb_break_before_closer_line(&self) -> bool
-    where
-        'r: 't,
-    {
+    pub(crate) fn wikidot_row_absorb_break_before_closer_line(&self) -> bool {
         if self.current().token != Token::LineBreak {
             return false;
         }
@@ -821,7 +788,7 @@ mod targeted_body_end_tests {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
             loop {
-                let pos = parser.current().span.start;
+                let pos = parser.current().span_start();
                 let _ = parser.wikidot_ancestor_boundary_accepts("div");
                 let _ = parser.wikidot_table_wrapped_by_flat_block();
                 let _ = parser.wikidot_ancestor_boundary_accepts_table_cell_end();

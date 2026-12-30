@@ -91,12 +91,9 @@ fn wikidot_eref_has_horizontal_separator(
 
 fn wikidot_freelink_head_value<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<Cow<'t, str>>
-where
-    'r: 't,
-{
+) -> Option<Cow<'t, str>> {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let mut attempt = parser.clone();
     let mut depth = 0usize;
     let close_end;
@@ -118,7 +115,7 @@ where
                 if depth != 0 {
                     return None;
                 }
-                close_end = token.span.start;
+                close_end = token.span_start();
                 attempt.step().ok()?;
                 break;
             }
@@ -126,13 +123,13 @@ where
                 if depth != 0 {
                     return None;
                 }
-                let first_end = token.span.end;
+                let first_end = token.span_end();
                 attempt.step().ok()?;
                 let next = attempt.current();
-                if next.token != Token::RightBracket || next.span.start != first_end {
+                if next.token != Token::RightBracket || next.span_start() != first_end {
                     return None;
                 }
-                close_end = token.span.start;
+                close_end = token.span_start();
                 attempt.step().ok()?;
                 break;
             }
@@ -218,21 +215,9 @@ mod targeted_equation_ref_tests {
         }
         let shape = crate::tokenize("x]]");
         let tokenization = shape.with_tokens(vec![
-            crate::parsing::ExtractedToken {
-                token: Token::Other,
-                slice: "x",
-                span: 0..1,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::LeftLink,
-                slice: "[[[",
-                span: 1..4,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 4..6,
-            },
+            crate::parsing::ExtractedToken::new(Token::Other, "x", 0..1),
+            crate::parsing::ExtractedToken::new(Token::LeftLink, "[[[", 1..4),
+            crate::parsing::ExtractedToken::new(Token::RightBlock, "]]", 4..6),
         ]);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(wikidot_freelink_head_value(&mut parser).is_none());

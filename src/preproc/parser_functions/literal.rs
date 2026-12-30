@@ -161,7 +161,9 @@ impl LiteralRegionIndex {
         let base = Self::for_parser_functions(source);
         let mut ranges = base.ranges.clone();
         let mut cursor = 0usize;
-        while let Some(rel_open) = source[cursor..].find("[!--") {
+        let open_finder = memchr::memmem::Finder::new(b"[!--");
+        let close_finder = memchr::memmem::Finder::new(b"--]");
+        while let Some(rel_open) = open_finder.find(&source.as_bytes()[cursor..]) {
             let open = cursor + rel_open;
             if base.contains(open) {
                 cursor = open + "[!--".len();
@@ -169,7 +171,7 @@ impl LiteralRegionIndex {
             }
             let mut search = open + "[!--".len();
             let mut close_end = None;
-            while let Some(rel_close) = source[search..].find("--]") {
+            while let Some(rel_close) = close_finder.find(&source.as_bytes()[search..]) {
                 let end = search + rel_close + "--]".len();
                 if !base.contains(end - "--]".len()) {
                     close_end = Some(end);
@@ -270,14 +272,17 @@ fn collect_rawold_ranges(source: &str, ranges: &mut Vec<Range<usize>>) {
 fn collect_module_body_ranges(source: &str, ranges: &mut Vec<Range<usize>>) {
     let lower = source.to_ascii_lowercase();
     let mut cursor = 0usize;
-    while let Some(relative) = lower[cursor..].find("[[module") {
+    let open_finder = memchr::memmem::Finder::new(b"[[module");
+    let close_finder = memchr::memmem::Finder::new(b"[[/module");
+    while let Some(relative) = open_finder.find(&lower.as_bytes()[cursor..]) {
         let open = cursor + relative;
         let after = open + "[[module".len();
         cursor = after;
         let Some(head_end) = module_opener_body_start(source, open, true) else {
             continue;
         };
-        let Some(relative_close) = lower[head_end..].find("[[/module") else {
+        let Some(relative_close) = close_finder.find(&lower.as_bytes()[head_end..])
+        else {
             continue;
         };
         let close = head_end + relative_close;
@@ -302,7 +307,9 @@ fn collect_parser_function_footnote_ranges(
     ranges: &mut Vec<Range<usize>>,
 ) {
     let mut cursor = 0usize;
-    while let Some(rel) = source[cursor..].find("[[#") {
+    let open_finder = memchr::memmem::Finder::new(b"[[#");
+    let close_finder = memchr::memmem::Finder::new(b"]]");
+    while let Some(rel) = open_finder.find(&source.as_bytes()[cursor..]) {
         let open = cursor + rel;
         cursor = open + "[[#".len();
         if ranges_contain(existing, open) {
@@ -325,7 +332,7 @@ fn collect_parser_function_footnote_ranges(
             continue;
         };
         let mut scan = body_start;
-        while let Some(rel_close) = source[scan..].find("]]") {
+        while let Some(rel_close) = close_finder.find(&source.as_bytes()[scan..]) {
             let close = scan + rel_close;
             if !ranges_contain(existing, close) {
                 let close_end = close + 2;

@@ -306,7 +306,7 @@ impl<'t> ParagraphStack<'t> {
             return;
         }
         let mut tail = self.finished.len();
-        while tail > 0 && self.finished[tail - 1] == Element::LineBreak {
+        while tail > 0 && matches!(self.finished[tail - 1], Element::LineBreak) {
             tail -= 1;
         }
         if tail == self.finished.len() || tail == 0 {
@@ -690,7 +690,11 @@ mod tests {
         ctype: ContainerType,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Container::new(ctype, elements, AttributeMap::new()))
+        Element::Container(Box::new(Container::new(
+            ctype,
+            elements,
+            AttributeMap::new(),
+        )))
     }
 
     #[test]
@@ -716,9 +720,9 @@ mod tests {
         ));
         assert!(ParagraphStack::wikidot_element_holds_dissolving_content(
             &Element::Color {
-                color: std::borrow::Cow::Borrowed("red"),
+                color: Box::new(std::borrow::Cow::Borrowed("red")),
                 background: false,
-                elements: vec![deflist.clone()],
+                elements: Box::new(vec![deflist.clone()]),
                 attributes: AttributeMap::new(),
             },
         ));
@@ -726,7 +730,7 @@ mod tests {
             &Element::Anchor {
                 target: None,
                 attributes: AttributeMap::new(),
-                elements: vec![deflist],
+                elements: Box::new(vec![deflist]),
             },
         ));
     }
@@ -735,7 +739,7 @@ mod tests {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -805,7 +809,7 @@ mod tests {
         let paragraph =
             container(ContainerType::Paragraph, vec![Element::HorizontalRule]);
         let list = explicit_list(vec![ListItem::Elements {
-            elements: vec![text!("a")],
+            elements: Box::new(vec![text!("a")]),
             attributes: AttributeMap::new(),
         }]);
         stack.finished = vec![paragraph, list, Element::LineBreak];
@@ -823,7 +827,7 @@ mod tests {
         stack.explicit_pre.page_root = true;
         let paragraph = container(ContainerType::Paragraph, vec![text!("lead")]);
         let list = explicit_list(vec![ListItem::Elements {
-            elements: vec![text!("a")],
+            elements: Box::new(vec![text!("a")]),
             attributes: AttributeMap::new(),
         }]);
         stack.finished = vec![paragraph, list];

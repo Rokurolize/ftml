@@ -21,7 +21,6 @@
 use super::attributes::AddedAttributes;
 use super::context::HtmlContext;
 use super::render::ItemRender;
-use std::borrow::Cow;
 use std::collections::HashSet;
 
 macro_rules! tag_method {
@@ -593,7 +592,7 @@ fn normalize_css_for_security_probe(value: &str) -> String {
 /// Attribute names live writes as `key=""` in the Wikidot layout because their
 /// quoted head value held raw inline markup.
 fn explicit_empty_names<'a>(
-    attribute_map: &'a std::collections::BTreeMap<Cow<'a, str>, Cow<'a, str>>,
+    attribute_map: &'a crate::tree::AttributeEntries<'a>,
     legacy: bool,
 ) -> Vec<&'a str> {
     if !legacy {

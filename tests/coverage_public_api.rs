@@ -187,6 +187,25 @@ fn public_api_text_render_entrypoints_trim_outer_newlines() {
 }
 
 #[test]
+fn parse_tree_outlives_tokenization_storage() {
+    let page_info = page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    let mut text = String::from("**bold** plain text");
+    ftml::preprocess(&mut text);
+
+    let (tree, errors) = {
+        let tokens = ftml::tokenize(&text);
+        ftml::parse(&tokens, &page_info, &settings).into()
+    };
+
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        TextRender.render(&tree, &page_info, &settings),
+        "bold plain text"
+    );
+}
+
+#[test]
 fn public_api_parses_simple_table_boundary_cases() {
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
@@ -243,13 +262,13 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
             Element::FootnoteBlock {
                 title: None,
                 hide: false,
-                wikidot_wrappers: Vec::new(),
+                wikidot_wrappers: Box::new(Vec::new()),
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
             },
             Element::BibliographyCite {
-                label: Cow::Borrowed("missing"),
+                label: Box::new(Cow::Borrowed("missing")),
                 brackets: false,
                 inline: true,
             },
@@ -264,9 +283,9 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
                 hide: false,
             },
             Element::Color {
-                color: Cow::Borrowed("rebeccapurple"),
+                color: Box::new(Cow::Borrowed("rebeccapurple")),
                 background: false,
-                elements: vec![Element::Text(Cow::Borrowed("colored"))],
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("colored"))]),
                 attributes: Default::default(),
             },
             Element::Image(Box::new(ImageElement {
@@ -279,16 +298,16 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
                 target: None,
             })),
             Element::Audio {
-                source: FileSource::File1 {
+                source: Box::new(FileSource::File1 {
                     file: Cow::Borrowed("local.mp3"),
-                },
+                }),
                 alignment: None,
                 attributes: AttributeMap::new(),
             },
             Element::Video {
-                source: FileSource::File1 {
+                source: Box::new(FileSource::File1 {
                     file: Cow::Borrowed("local.mp4"),
-                },
+                }),
                 alignment: None,
                 attributes: AttributeMap::new(),
             },
@@ -298,30 +317,32 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
                 wikidot_unclosed: false,
-                items: vec![ListItem::SubList {
+                items: Box::new(vec![ListItem::SubList {
                     element: Box::new(Element::List {
                         ltype: ListType::Numbered,
                         attributes: AttributeMap::new(),
                         wikidot_explicit_block: false,
                         wikidot_marker_head_spawn: false,
                         wikidot_unclosed: false,
-                        items: vec![ListItem::Elements {
+                        items: Box::new(vec![ListItem::Elements {
                             attributes: AttributeMap::new(),
-                            elements: vec![Element::Text(Cow::Borrowed("nested"))],
-                        }],
+                            elements: Box::new(vec![Element::Text(Cow::Borrowed(
+                                "nested",
+                            ))]),
+                        }]),
                     }),
-                }],
+                }]),
             },
-            Element::Partial(PartialElement::Tab(Tab {
+            Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: Cow::Borrowed("Detached"),
                 elements: vec![Element::Text(Cow::Borrowed("partial body"))],
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            })),
-            Element::Partial(PartialElement::RubyText(RubyText {
+            }))),
+            Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                 attributes: AttributeMap::new(),
                 elements: vec![Element::Text(Cow::Borrowed("ruby fallback"))],
-            })),
+            }))),
         ],
         table_of_contents: vec![Element::Text(Cow::Borrowed("TOC entry"))],
         footnotes: vec![vec![Element::Text(Cow::Borrowed("Footnote body"))]],
@@ -351,4 +372,48 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
 
     let include = IncludeRef::page_only(PageRef::parse("component:theme").unwrap());
     assert_eq!(include.page_ref().page(), "component:theme");
+}
+
+fn assert_owned_parse_matches_borrowed(input: &str, layout: Layout) {
+    let page_info = page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+    let mut text = input.to_owned();
+    ftml::preprocess_for_layout(&mut text, layout);
+    let borrowed_tokens = ftml::tokenize(&text);
+    let borrowed = ftml::parse(&borrowed_tokens, &page_info, &settings);
+    let owned = ftml::parse_owned(ftml::tokenize(&text), &page_info, &settings);
+
+    assert_eq!(owned, borrowed);
+}
+
+#[test]
+fn parse_owned_matches_borrowed_parse_across_layouts_and_repairs() {
+    for (input, layout) in [
+        (
+            "alpha [[!-- hidden --]] beta\n\n> quote\n**bold**\n",
+            Layout::Wikijump,
+        ),
+        ("[[[[proof]]]]\n", Layout::Wikijump),
+        (
+            "[[iftags +test]]shown[[/iftags]]\n\n* one\n* two\n",
+            Layout::Wikidot,
+        ),
+        (
+            "[[div class=\"outer\"]]\nbody [[!-- seam --]] tail\n[[/div]]\n",
+            Layout::Wikidot,
+        ),
+    ] {
+        assert_owned_parse_matches_borrowed(input, layout);
+    }
+}
+
+#[test]
+fn parse_owned_matches_borrowed_parse_after_recursion_retry() {
+    let depth = 180;
+    let input = format!(
+        "{}{}",
+        "[[div]]\n".repeat(depth),
+        "[[/div]]\n".repeat(depth),
+    );
+    assert_owned_parse_matches_borrowed(&input, Layout::Wikijump);
 }

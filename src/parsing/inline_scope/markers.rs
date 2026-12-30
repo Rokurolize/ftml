@@ -413,7 +413,7 @@ mod targeted_marker_tests {
     fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: crate::tree::ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
@@ -429,11 +429,11 @@ mod targeted_marker_tests {
 
         let mut attributes = AttributeMap::new();
         attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
-        let mut container = Element::Container(Container::new(
+        let mut container = Element::Container(Box::new(Container::new(
             ContainerType::Span,
             Vec::new(),
             attributes.clone(),
-        ));
+        )));
         clear_stop_marker(&mut container);
         let container = test_container(&container).unwrap();
         assert!(
@@ -444,9 +444,9 @@ mod targeted_marker_tests {
         );
 
         let mut color = Element::Color {
-            color: cow!("red"),
+            color: Box::new(cow!("red")),
             background: false,
-            elements: Vec::new(),
+            elements: Box::new(Vec::new()),
             attributes,
         };
         clear_stop_marker(&mut color);
@@ -467,7 +467,7 @@ mod targeted_marker_tests {
             ListItem::SubList {
                 element: Box::new(list(vec![ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![Element::Text(cow!("item"))],
+                    elements: Box::new(vec![Element::Text(cow!("item"))]),
                 }])),
             },
         ];
@@ -483,12 +483,12 @@ mod targeted_marker_tests {
             ListItem::SubList {
                 element: Box::new(list(vec![ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![Element::Text(cow!("item"))],
+                    elements: Box::new(vec![Element::Text(cow!("item"))]),
                 }])),
             },
             ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![Element::Text(cow!("retained"))],
+                elements: Box::new(vec![Element::Text(cow!("retained"))]),
             },
         ];
         let mut flags = [false, true].into_iter();

@@ -116,7 +116,7 @@ pub(super) fn collapse_empty_anchor_multiplicity<'t>(elements: &mut Vec<Element<
                 }
                 for _ in 0..openers {
                     output.push(Element::Anchor {
-                        elements: Vec::new(),
+                        elements: Box::new(Vec::new()),
                         attributes: AttributeMap::new(),
                         target: None,
                     });
@@ -203,7 +203,7 @@ pub(super) fn flatten_anchor_container_items<'t>(
                 color.clone(),
                 *background,
             )));
-            output.extend(children);
+            output.extend(*children);
             output.push(Element::Partial(PartialElement::InlineColorClose));
             continue;
         }
@@ -292,7 +292,7 @@ pub(super) fn anchor_straddles_explicit_list(children: &[Element<'_>]) -> bool {
             Element::Partial(PartialElement::InlineAnchorOpen(..)) => *opens += 1,
             Element::Partial(PartialElement::InlineAnchorClose(_)) => *closes += 1,
             Element::Anchor { elements, .. } => {
-                for child in elements {
+                for child in elements.iter() {
                     count_controls(child, opens, closes, scope_opens);
                 }
             }
@@ -516,17 +516,17 @@ pub(super) fn split_scored_anchor_after_blank_anchor<'t>(
             {
                 remaining.remove(sep_pos);
             }
-            chunks.push(Element::Container(Container::new(
+            chunks.push(Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 tail,
                 attributes.clone(),
-            )));
+            ))));
         }
-        chunks.push(Element::Container(Container::new(
+        chunks.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             remaining,
             attributes,
-        )));
+        ))));
         chunks.reverse();
         let width = chunks.len();
         elements.splice(index..index, chunks);
@@ -566,7 +566,7 @@ pub(super) fn strip_anchor_containers(elements: &mut Vec<Element<'_>>) {
             };
             strip_anchor_containers(&mut inner);
             let count = inner.len();
-            elements.splice(index..=index, inner);
+            elements.splice(index..=index, *inner);
             index += count;
         } else {
             match &mut elements[index] {
@@ -765,7 +765,7 @@ pub(super) fn wikidot_close_anchor_scope<'t>(
         && *flushed_attributes == *attributes
         && elements.iter().all(element_is_whitespace_only)
     {
-        *elements = vec![Element::Partial(PartialElement::WikidotEmptyInlineOwner)];
+        **elements = vec![Element::Partial(PartialElement::WikidotEmptyInlineOwner)];
         active.pop_istack_through_anchor();
         active.kill_from(position);
         last_run_outer_scope.reset();
@@ -802,11 +802,11 @@ pub(super) fn end_anchor_at_explicit_list<'t>(
         let owner = wrapper.wrap(vec![Element::Partial(
             PartialElement::WikidotEmptyInlineOwner,
         )]);
-        output.push(Element::Container(Container::new(
+        output.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![owner],
             AttributeMap::new(),
-        )));
+        ))));
     }
     let Some(position) = active.anchor_position() else {
         return;
@@ -835,11 +835,11 @@ pub(super) fn rewrite_unknown_module_under_anchor<'t>(
         *trim_next_break = true;
     }
     let anchor_wrapper = active.scopes[position].wrapper.clone();
-    let emphasized_name = Element::Container(Container::new(
+    let emphasized_name = Element::Container(Box::new(Container::new(
         ContainerType::Italics,
         vec![Element::Text(name)],
         AttributeMap::new(),
-    ));
+    )));
     let linked_prefix = anchor_wrapper.wrap(vec![
         Element::Text(Cow::Borrowed("[[module ")),
         emphasized_name,
@@ -848,13 +848,15 @@ pub(super) fn rewrite_unknown_module_under_anchor<'t>(
     let empty_anchor = anchor_wrapper.wrap(Vec::new());
     let documentation_link = Element::Link {
         ltype: LinkType::Direct,
-        link: LinkLocation::Url(Cow::Borrowed("https://www.wikidot.com/doc:modules")),
-        label: LinkLabel::Text(Cow::Borrowed("check available modules")),
+        link: Box::new(LinkLocation::Url(Cow::Borrowed(
+            "https://www.wikidot.com/doc:modules",
+        ))),
+        label: Box::new(LinkLabel::Text(Cow::Borrowed("check available modules"))),
         target: Some(AnchorTarget::NewTab),
     };
     let mut attributes = AttributeMap::new();
     attributes.insert("class", Cow::Borrowed("error-block"));
-    *element = Element::Container(Container::new(
+    *element = Element::Container(Box::new(Container::new(
         ContainerType::Div,
         vec![
             linked_prefix,
@@ -864,7 +866,7 @@ pub(super) fn rewrite_unknown_module_under_anchor<'t>(
             Element::Text(Cow::Borrowed(" and fix this page.")),
         ],
         attributes,
-    ));
+    )));
     active.kill_from(position);
     true
 }
@@ -1207,34 +1209,34 @@ mod targeted_anchor_scope_tests {
     }
 
     fn anchor_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]")))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("[[/a]]"))))
     }
 
     fn anchor(elements: Vec<Element<'static>>) -> Element<'static> {
         Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements,
+            elements: Box::new(elements),
         }
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn header(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Header(Heading {
                 level: HeadingLevel::One,
                 has_toc: false,
             }),
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -1257,9 +1259,9 @@ mod targeted_anchor_scope_tests {
         let mut elements = vec![
             anchor_open(),
             Element::Color {
-                color: cow!("red"),
+                color: Box::new(cow!("red")),
                 background: false,
-                elements: vec![anchor_open()],
+                elements: Box::new(vec![anchor_open()]),
                 attributes: AttributeMap::new(),
             },
         ];
@@ -1287,9 +1289,9 @@ mod targeted_anchor_scope_tests {
     #[test]
     fn anchor_straddles_counts_color_and_nested_anchor_controls() {
         let color = Element::Color {
-            color: cow!("red"),
+            color: Box::new(cow!("red")),
             background: false,
-            elements: Vec::new(),
+            elements: Box::new(Vec::new()),
             attributes: AttributeMap::new(),
         };
         let nested = anchor(vec![anchor_open()]);
@@ -1298,11 +1300,11 @@ mod targeted_anchor_scope_tests {
 
     #[test]
     fn swallow_simple_table_anchor_removes_multiline_anchor() {
-        let table = Element::Table(Table {
+        let table = Element::Table(Box::new(Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        });
+        }));
         let mut attributes = AttributeMap::new();
         attributes.insert(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE, Cow::Borrowed(""));
         let mut elements = vec![
@@ -1321,10 +1323,12 @@ mod targeted_anchor_scope_tests {
         let mut elements = vec![paragraph(vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!(""),
+                Box::new(cow!("")),
                 false,
             )),
-            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(
+                "[[/span]]"
+            )))),
             text!("\n\n"),
         ])];
         split_scored_anchor_after_blank_anchor(&mut elements);
@@ -1334,9 +1338,9 @@ mod targeted_anchor_scope_tests {
     #[test]
     fn strip_anchor_containers_recurses_through_color() {
         let mut elements = vec![Element::Color {
-            color: cow!("red"),
+            color: Box::new(cow!("red")),
             background: false,
-            elements: vec![anchor(vec![text!("inner")])],
+            elements: Box::new(vec![anchor(vec![text!("inner")])]),
             attributes: AttributeMap::new(),
         }];
         strip_anchor_containers(&mut elements);
@@ -1394,14 +1398,14 @@ mod targeted_anchor_scope_tests {
         let mut children = vec![
             anchor(vec![text!("open")]),
             text!("after"),
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 vec![
                     text!("[[/div]]"),
                     Element::LineBreaks(std::num::NonZeroU32::new(1).unwrap()),
                 ],
                 AttributeMap::new(),
-            )),
+            ))),
         ];
         assert!(fix_crossing_anchor_breaks(&mut children, 1, false));
         let container = test_container(&children[2]).unwrap();
@@ -1410,11 +1414,11 @@ mod targeted_anchor_scope_tests {
 
     #[test]
     fn swallow_simple_table_anchor_close_before_break_is_kept() {
-        let table = Element::Table(Table {
+        let table = Element::Table(Box::new(Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        });
+        }));
         let mut attributes = AttributeMap::new();
         attributes.insert(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE, Cow::Borrowed(""));
         let mut elements = vec![

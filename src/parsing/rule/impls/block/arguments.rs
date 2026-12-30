@@ -884,6 +884,9 @@ impl<'t> Arguments<'t> {
         text_whitespace: impl Fn(&ArgumentKey<'t>) -> bool,
     ) -> AttributeMap<'t> {
         let mut attributes = AttributeMap::new();
+        if settings.layout.legacy() {
+            attributes.enable_order_tracking();
+        }
 
         let mut ordered: Vec<(&ArgumentKey<'t>, &Cow<'t, str>)> =
             Vec::with_capacity(self.inner.len());

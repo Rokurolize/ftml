@@ -47,7 +47,7 @@ fn require_label<'r, 't>(
 
 fn bibliography_cite(label: Cow<'_, str>, brackets: bool) -> Element<'_> {
     Element::BibliographyCite {
-        label,
+        label: Box::new(label),
         brackets,
         inline: false,
     }
@@ -122,9 +122,9 @@ mod tests {
                     brackets: second_brackets,
                     ..
                 },
-            ] if first_label == "alpha"
+            ] if **first_label == "alpha"
                 && *first_brackets
-                && second_label == "beta"
+                && **second_label == "beta"
                 && !*second_brackets
         ));
     }

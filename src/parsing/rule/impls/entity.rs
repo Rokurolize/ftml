@@ -22,7 +22,7 @@ use super::prelude::*;
 use entities::ENTITIES;
 use std::borrow::Cow;
 use std::char;
-use std::collections::HashMap;
+use std::cmp::Ordering;
 use std::sync::LazyLock;
 
 pub const RULE_ENTITY: Rule = Rule {
@@ -37,7 +37,7 @@ fn try_consume_fn<'r, 't>(
     debug!("Trying to parse an HTML entity in text");
 
     let ampersand = parser.current();
-    if parser.settings().layout.legacy() || ampersand.slice != "&" {
+    if parser.settings().layout.legacy() || parser.token_slice(ampersand) != "&" {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -53,12 +53,12 @@ fn try_consume_fn<'r, 't>(
     let adjacent = std::iter::once(ampersand)
         .chain(tokens)
         .zip(tokens)
-        .all(|(left, right)| left.span.end == right.span.start);
+        .all(|(left, right)| left.span_end() == right.span_start());
 
     if !adjacent
         || body[body_len - 1].token != Token::Identifier
         || semicolon.token != Token::Other
-        || semicolon.slice != ";"
+        || parser.token_slice(semicolon) != ";"
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -111,19 +111,34 @@ const HTML401_NAMED_ENTITIES: &[&str] = &[
     "zeta", "zwj", "zwnj",
 ];
 
-static ENTITY_MAPPING: LazyLock<HashMap<&'static str, &'static str>> =
-    LazyLock::new(|| {
-        let mut mapping = HashMap::new();
+static ENTITY_TABLE_SORTED: LazyLock<bool> = LazyLock::new(|| {
+    ENTITIES.windows(2).all(|pair| {
+        compare_entity_keys(strip_entity(pair[0].entity), strip_entity(pair[1].entity))
+            != Ordering::Greater
+    })
+});
 
-        for entity in &ENTITIES {
-            let key = strip_entity(entity.entity);
-            let value = entity.characters;
+fn compare_entity_keys(left: &str, right: &str) -> Ordering {
+    left.bytes()
+        .map(|byte| byte.to_ascii_lowercase())
+        .cmp(right.bytes().map(|byte| byte.to_ascii_lowercase()))
+        .then_with(|| left.cmp(right))
+}
 
-            mapping.insert(key, value);
-        }
-
-        mapping
-    });
+fn find_named_entity(entity: &str) -> Option<&'static str> {
+    if *ENTITY_TABLE_SORTED {
+        return ENTITIES
+            .binary_search_by(|entry| {
+                compare_entity_keys(strip_entity(entry.entity), entity)
+            })
+            .ok()
+            .map(|index| ENTITIES[index].characters);
+    }
+    ENTITIES
+        .iter()
+        .find(|entry| strip_entity(entry.entity) == entity)
+        .map(|entry| entry.characters)
+}
 
 fn is_html401_named_entity(entity: &str) -> bool {
     HTML401_NAMED_ENTITIES.binary_search(&entity).is_ok()
@@ -207,7 +222,7 @@ fn is_php_decodable_numeric_entity(decoded: &str) -> bool {
 }
 
 pub(crate) fn find_entity(entity: &str) -> Option<Cow<'_, str>> {
-    if let Some(result) = ENTITY_MAPPING.get(entity) {
+    if let Some(result) = find_named_entity(entity) {
         return Some(cow!(result));
     }
 
@@ -248,6 +263,16 @@ pub(crate) fn strip_entity(mut s: &str) -> &str {
     }
 
     s
+}
+
+#[test]
+fn entity_table_order_supports_binary_search() {
+    assert!(*ENTITY_TABLE_SORTED);
+    assert_eq!(find_named_entity("Alpha"), Some("Α"));
+    assert_eq!(find_named_entity("alpha"), Some("α"));
+    assert_eq!(find_named_entity("AMP"), Some("&"));
+    assert_eq!(find_named_entity("amp"), Some("&"));
+    assert_eq!(find_named_entity("not-an-entity"), None);
 }
 
 #[test]

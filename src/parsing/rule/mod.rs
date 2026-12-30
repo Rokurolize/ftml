@@ -57,7 +57,7 @@ impl Rule {
             return Err(parser.make_err(ParseErrorKind::NotStartOfLine));
         }
 
-        let rule_start = parser.current().span.start;
+        let rule_start = parser.current().span_start();
         let parent_rule = parser.rule().name();
         if let Some(error) = parser.partial_rejection(self.name, parent_rule, rule_start)
         {
@@ -90,7 +90,7 @@ impl Rule {
                 return Err(error);
             }
 
-            parser.apply_rule_attempt_success(&success);
+            parser.apply_rule_attempt_success(success);
             return Ok(output);
         }
 
@@ -234,7 +234,7 @@ mod targeted_rule_cache_tests {
     ) -> ParseResult<'r, 't, Elements<'t>> {
         let item = Element::Partial(PartialElement::ListItem(ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: vec![Element::Text(Cow::Borrowed("item"))],
+            elements: Box::new(vec![Element::Text(Cow::Borrowed("item"))]),
         }));
         success_elements(Elements::Single(item))
     }
@@ -258,11 +258,18 @@ mod targeted_rule_cache_tests {
             Elements::Single(Element::Partial(PartialElement::ListItem(
                 ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![Element::Text(Cow::Borrowed("item"))],
+                    elements: Box::new(vec![Element::Text(Cow::Borrowed("item"))]),
                 },
             ))),
             Vec::new(),
             true,
+        );
+        parser.cache_rule_attempt_success(
+            "synthetic_bad_partial",
+            &state,
+            &sub_parser,
+            &output,
+            0,
         );
         parser.cache_rule_attempt_success(
             "synthetic_bad_partial",
@@ -289,13 +296,20 @@ mod targeted_rule_cache_tests {
         let output = ParseSuccess::new(
             Elements::Single(Element::Partial(PartialElement::WikidotEquationNumber(
                 NonZeroUsize::new(1).expect("nonzero"),
-                Vec::new(),
+                Box::new(Vec::new()),
             ))),
             Vec::new(),
             true,
         );
         let state = parser.get_mutable_state();
         let sub_parser = parser.clone();
+        parser.cache_rule_attempt_success(
+            "synthetic_bad_partial",
+            &state,
+            &sub_parser,
+            &output,
+            0,
+        );
         parser.cache_rule_attempt_success(
             "synthetic_bad_partial",
             &state,

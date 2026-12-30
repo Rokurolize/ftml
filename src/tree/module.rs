@@ -169,10 +169,18 @@ const WIKIDOT_STANDARD_RUNTIME_MODULES: &[&str] = &[
     "WhoInvited",
 ];
 
-impl Module<'_> {
+impl<'t> Module<'t> {
     #[inline]
     pub fn name(&self) -> &'static str {
         self.into()
+    }
+
+    #[inline]
+    pub(crate) fn runtime_name(&self) -> Option<&Cow<'t, str>> {
+        match self {
+            Module::Runtime { name, .. } => Some(name),
+            _ => None,
+        }
     }
 
     /// Returns `true` if `name` matches a standard Wikidot runtime module

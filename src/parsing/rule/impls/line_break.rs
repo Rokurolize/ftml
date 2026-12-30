@@ -80,10 +80,7 @@ fn fuse_own_line_kind(token: Token) -> bool {
 
 pub(crate) fn try_fuse_own_line_consume<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<ParseResult<'r, 't, Elements<'t>>>
-where
-    'r: 't,
-{
+) -> Option<ParseResult<'r, 't, Elements<'t>>> {
     if parser.quote_body_cursor().is_some()
         || parser.in_wikidot_bibliography_body()
         || parser.discarding_hidden_body()
@@ -108,17 +105,14 @@ where
 
 fn try_fuse_own_line_attempt<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<ParseResult<'r, 't, Elements<'t>>>
-where
-    'r: 't,
-{
+) -> Option<ParseResult<'r, 't, Elements<'t>>> {
     parser.step().ok()?;
     let token = parser.current().token;
     if token == Token::Whitespace || !fuse_own_line_kind(token) {
         return None;
     }
     if let Some(barrier) = parser.wikidot_heading_barrier()
-        && parser.current().span.start >= barrier
+        && parser.current().span_start() >= barrier
     {
         return None;
     }
@@ -177,7 +171,7 @@ fn wikidot_injected_footnote_block_break(parser: &Parser<'_, '_>) -> bool {
         return false;
     }
     let source = parser.full_text().inner();
-    let newline_start = current.span.start;
+    let newline_start = current.span_start();
     let previous_start = source[..newline_start]
         .rfind('\n')
         .map_or(0, |index| index + 1);
@@ -194,10 +188,7 @@ fn wikidot_injected_footnote_block_break(parser: &Parser<'_, '_>) -> bool {
 
 pub(crate) fn line_break_skipped_for_own_line_block<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let quote_aware = parser.quote_body_cursor().is_some();
     let snapshot = parser.snapshot_shared_registries();
     let result = parser.evaluate_fn(|parser| {
@@ -249,7 +240,7 @@ where
         }
         if (parser.wikidot_format_collection_body() || parser.in_wikidot_anchor_body())
             && parser
-                .wikidot_block_pair_at_head_byte(parser.current().span.start)
+                .wikidot_block_pair_at_head_byte(parser.current().span_start())
                 .is_none()
             && parser.current().token == Token::LeftBlock
             && parser

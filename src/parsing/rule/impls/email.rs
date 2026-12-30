@@ -30,7 +30,7 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Consuming token as an email");
-    ok!(Element::Email(cow!(parser.current().slice)))
+    ok!(Element::Email(cow!(parser.current_slice())))
 }
 
 #[cfg(test)]

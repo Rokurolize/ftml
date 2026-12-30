@@ -101,7 +101,7 @@ fn settle_list(elements: &mut Vec<Element<'_>>, index: usize, page_end: bool) {
     let mut attributes = AttributeMap::new();
     attributes.insert("style", Cow::Borrowed("list-style: none"));
     items.push(ListItem::Elements {
-        elements: tail,
+        elements: Box::new(tail),
         attributes,
     });
 }

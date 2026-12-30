@@ -36,7 +36,7 @@ fn try_consume_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    let start_pos = parser.current().span.start;
+    let start_pos = parser.current().span_start();
     let at_bof_ws_only = parser.settings().layout.legacy()
         && parser.native_blockquote_depth().is_none()
         && parser.full_text().inner()[..start_pos]
@@ -142,7 +142,7 @@ fn try_consume_fn<'r, 't>(
         if exited_quote && !paragraph_break && break_only_quote_row {
             return ok!(Element::LineBreaks(NonZeroU32::new(2).unwrap()));
         }
-        let line_start = parser.source_line_start_at(parser.current().span.start);
+        let line_start = parser.source_line_start_at(parser.current().span_start());
         if !paragraph_break {
             parser.mark_wikidot_break_join_head(line_start);
         }
@@ -221,13 +221,10 @@ enum QuotePrefixStrip {
     BeforeClearFloat,
 }
 
-fn wikidot_paragraph_break_followed_by_block<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_paragraph_break_followed_by_block<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     match parser.current().token {
         Token::TripleDash => {
-            parser.current().slice.len() >= 4
+            parser.current_slice().len() >= 4
                 && parser.look_ahead(0).is_some_and(|token| {
                     matches!(
                         token.token,
@@ -248,7 +245,9 @@ where
                 is_wikidot_block_level_tag(&head.name)
                     && (!needs_wikidot_closer(&head.name)
                         || parser
-                            .wikidot_block_pair_at_head_byte(parser.current().span.start)
+                            .wikidot_block_pair_at_head_byte(
+                                parser.current().span_start(),
+                            )
                             .is_some())
             })
         }
@@ -260,7 +259,7 @@ where
                         && (!needs_wikidot_opener(&head.name)
                             || parser
                                 .wikidot_block_pair_at_closer_byte(
-                                    parser.current().span.start,
+                                    parser.current().span_start(),
                                 )
                                 .is_some())
                 })
@@ -284,10 +283,7 @@ fn needs_wikidot_closer(name: &str) -> bool {
         || matches!(base, "=" | "<" | ">" | "==")
 }
 
-fn scored_span_closes_after_break<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn scored_span_closes_after_break<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     parser.in_wikidot_scored_span_body()
         && probe.step_n(2).is_ok()
@@ -304,10 +300,7 @@ fn needs_wikidot_opener(name: &str) -> bool {
         || name.eq_ignore_ascii_case("ol")
 }
 
-fn wikidot_next_is_align_block<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_next_is_align_block<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     parser.current().token == Token::LeftBlock
         && probe
@@ -315,10 +308,7 @@ where
             .is_ok_and(|head| matches!(head.name.as_ref(), "=" | "<" | ">" | "=="))
 }
 
-fn wikidot_next_is_block_closer<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_next_is_block_closer<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     parser.current().token == Token::LeftBlockEnd
         && wikidot_paragraph_break_followed_by_block(parser)
 }
@@ -357,10 +347,7 @@ fn is_wikidot_aligned_image_tag(name: &str) -> bool {
         || name.eq_ignore_ascii_case("f>image")
 }
 
-fn wikidot_next_is_aligned_image_block<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_next_is_aligned_image_block<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if parser.current().token != Token::LeftBlock {
         return false;
     }
@@ -371,10 +358,7 @@ where
 }
 
 #[inline(never)]
-fn wikidot_next_is_bibliography_block<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_next_is_bibliography_block<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if parser.current().token != Token::LeftBlock {
         return false;
     }
@@ -403,7 +387,7 @@ fn strip_same_depth_quote_prefix<'r, 't>(
     };
     let mut skipped_bare_empty = false;
     while parser.current().token == Token::Quote
-        && parser.current().slice.len() == active_depth
+        && parser.current_slice().len() == active_depth
     {
         if let Some(outcome) = quoted_pre_break_line_rule(parser) {
             return Ok(outcome);
@@ -439,7 +423,7 @@ fn strip_same_depth_quote_prefix<'r, 't>(
 
 fn quoted_pre_break_line_rule(parser: &Parser<'_, '_>) -> Option<QuotePrefixStrip> {
     let space = parser.look_ahead(0)?;
-    if space.token != Token::Whitespace || space.slice != " " {
+    if space.token != Token::Whitespace || parser.token_slice(space) != " " {
         return None;
     }
     let marker = parser.look_ahead(1)?;
@@ -499,7 +483,7 @@ fn wikidot_current_is_valid_heading(parser: &Parser<'_, '_>) -> bool {
         return false;
     }
     let source = parser.full_text().inner();
-    let rest = &source[parser.current().span.start..];
+    let rest = &source[parser.current().span_start()..];
     let pluses = rest.bytes().take_while(|byte| *byte == b'+').count();
     if !(1..=6).contains(&pluses) {
         return false;
@@ -512,7 +496,7 @@ fn wikidot_current_is_valid_heading(parser: &Parser<'_, '_>) -> bool {
 #[inline(never)]
 fn wikidot_current_is_valid_hr(parser: &Parser<'_, '_>) -> bool {
     parser.current().token == Token::TripleDash
-        && parser.current().slice.len() >= 4
+        && parser.current_slice().len() >= 4
         && parser.look_ahead(0).is_some_and(|token| {
             matches!(
                 token.token,
@@ -566,9 +550,9 @@ fn wikidot_heading_owns_underscore(parser: &Parser<'_, '_>) -> bool {
         parser
             .look_ahead(0)
             .filter(|token| token.token == Token::Underscore)
-            .map(|token| token.span.start)
+            .map(|token| token.span_start())
     } else if parser.current().token == Token::Underscore {
-        Some(parser.current().span.start)
+        Some(parser.current().span_start())
     } else {
         None
     };
@@ -1217,12 +1201,8 @@ mod targeted_underscore_break_tests {
     use crate::parsing::{ExtractedToken, Parser};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token(
-        token: Token,
-        slice: &str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'_> {
-        ExtractedToken { token, slice, span }
+    fn token(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     #[test]

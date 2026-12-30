@@ -65,7 +65,7 @@ pub(crate) fn wikidot_obfuscated_email_described(
     wikidot_obfuscate_email(email, &reversed)
 }
 
-pub(crate) fn wikidot_obfuscated_email_claimed(email: &str, index: usize) -> String {
+pub(crate) fn wikidot_obfuscated_email_claimed(email: &str, index: u32) -> String {
     let digits = index.to_string();
     let mut label = Vec::with_capacity(digits.len() + 6);
     label.extend_from_slice("\u{fffd}".as_bytes());

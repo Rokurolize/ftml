@@ -20,7 +20,7 @@
 
 use super::prelude::*;
 use crate::Tokenization as RustTokenization;
-use crate::parsing::ExtractedToken as RustExtractedToken;
+use crate::parsing::Utf16ExtractedToken as RustUtf16ExtractedToken;
 use crate::utf16::Utf16IndexMap;
 use self_cell::self_cell;
 use std::sync::Arc;
@@ -98,13 +98,13 @@ pub fn tokenize(text: String) -> Tokenization {
 
 fn convert_tokens_utf16<'a>(
     tokenization: &'a RustTokenization,
-) -> Vec<RustExtractedToken<'a>> {
+) -> Vec<RustUtf16ExtractedToken<'a>> {
     let full_text = tokenization.full_text().inner();
     let utf16_map = Utf16IndexMap::new(full_text);
 
     tokenization
         .tokens()
         .iter()
-        .map(|token| token.to_utf16_indices(&utf16_map))
+        .map(|token| token.to_utf16_indices(full_text, &utf16_map))
         .collect()
 }

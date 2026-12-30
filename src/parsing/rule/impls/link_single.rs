@@ -98,7 +98,7 @@ fn link<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>
 fn try_consume_wikidot_star_link_after_opener<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
-    if parser.current().slice == "#" {
+    if parser.current_slice() == "#" {
         return super::link_anchor::try_consume_wikidot_star_anchor(parser);
     }
     let mut attempt = parser.clone();
@@ -127,10 +127,7 @@ fn link_new_tab<'r, 't>(
 #[inline(never)]
 pub fn try_consume_wikidot_block_star_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if !parser.settings().layout.legacy()
         || parser.current().token != Token::LeftBlockStar
     {
@@ -173,10 +170,7 @@ fn elements_into_vec_with_open_bracket<'t>(item: Elements<'t>) -> Vec<Element<'t
     elements
 }
 
-pub(super) fn wikidot_single_link_matches<'r, 't>(parser: &mut Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+pub(super) fn wikidot_single_link_matches<'r, 't>(parser: &mut Parser<'r, 't>) -> bool {
     let state = parser.get_mutable_state();
     let mut probe = parser.clone();
     let matched = match probe.current().token {
@@ -186,7 +180,7 @@ where
             .is_ok(),
         Token::LeftBracketStar => {
             probe.step().is_ok()
-                && if probe.current().slice == "#" {
+                && if probe.current_slice() == "#" {
                     super::link_anchor::try_consume_wikidot_star_anchor(&mut probe)
                         .is_ok()
                 } else {
@@ -215,8 +209,8 @@ fn try_consume_link<'r, 't>(
     }
 
     let source = parser.full_text().inner();
-    let start = parser.current().span.start.saturating_sub(1);
-    let rest = &source[parser.current().span.start..];
+    let start = parser.current().span_start().saturating_sub(1);
+    let rest = &source[parser.current().span_start()..];
     let target_raw: String = rest
         .chars()
         .take_while(|&ch| {
@@ -226,9 +220,9 @@ fn try_consume_link<'r, 't>(
     if wikidot_target_has_discarded_control_inside_scheme_prefix(&target_raw)
         && let Some(end_rel) = rest.find(']')
     {
-        let end = parser.current().span.start + end_rel + 1;
+        let end = parser.current().span_start() + end_rel + 1;
         let mut attempt = parser.clone();
-        while attempt.current().span.start < end {
+        while attempt.current().span_start() < end {
             if attempt.current().token == Token::InputEnd {
                 return Err(parser.make_err(ParseErrorKind::EndOfInput));
             }
@@ -266,8 +260,8 @@ fn try_consume_link<'r, 't>(
         )?;
         return success_elements(Element::Link {
             ltype: LinkType::Interwiki,
-            link: LinkLocation::Url(Cow::Owned(expanded)),
-            label: LinkLabel::Text(trim_cow(label)),
+            link: Box::new(LinkLocation::Url(Cow::Owned(expanded))),
+            label: Box::new(LinkLabel::Text(trim_cow(label))),
             target,
         });
     }
@@ -307,8 +301,8 @@ fn try_consume_link<'r, 't>(
 
     let element = Element::Link {
         ltype: LinkType::Direct,
-        link: LinkLocation::Url(url),
-        label: LinkLabel::Text(trim_cow(label)),
+        link: Box::new(LinkLocation::Url(url)),
+        label: Box::new(LinkLabel::Text(trim_cow(label))),
         target,
     };
 
@@ -318,10 +312,7 @@ fn try_consume_link<'r, 't>(
 fn try_consume_wikidot_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
     target: Option<AnchorTarget>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     if target.is_none()
         && let Some(elements) = wikidot_described_email_claim(parser)
     {
@@ -346,8 +337,8 @@ where
     }
 
     let source = parser.full_text().inner();
-    let start = parser.current().span.start.saturating_sub(1);
-    let rest = &source[parser.current().span.start..];
+    let start = parser.current().span_start().saturating_sub(1);
+    let rest = &source[parser.current().span_start()..];
     let target_raw: String = rest
         .chars()
         .take_while(|&ch| {
@@ -357,9 +348,9 @@ where
     if wikidot_target_has_discarded_control_inside_scheme_prefix(&target_raw)
         && let Some(end_rel) = rest.find(']')
     {
-        let end = parser.current().span.start + end_rel + 1;
+        let end = parser.current().span_start() + end_rel + 1;
         let mut attempt = parser.clone();
-        while attempt.current().span.start < end {
+        while attempt.current().span_start() < end {
             if attempt.current().token == Token::InputEnd {
                 return Err(parser.make_err(ParseErrorKind::EndOfInput));
             }
@@ -397,21 +388,18 @@ where
     )
 }
 
-fn wikidot_described_email<'r, 't>(parser: &mut Parser<'r, 't>) -> Option<Elements<'t>>
-where
-    'r: 't,
-{
+fn wikidot_described_email<'r, 't>(parser: &mut Parser<'r, 't>) -> Option<Elements<'t>> {
     if parser.current().token != Token::Email {
         return None;
     }
-    let email = cow!(parser.current().slice);
+    let email = cow!(parser.current_slice());
 
     let mut attempt = parser.clone();
     attempt.step().ok()?;
     if attempt.current().token != Token::Whitespace {
         return None;
     }
-    let ws_len = attempt.current().slice.len();
+    let ws_len = attempt.current_slice().len();
     attempt.step().ok()?;
 
     if let Some(raw_labelled) = wikidot_described_email_raw_label(parser, &attempt) {
@@ -427,10 +415,9 @@ where
         debug_assert!(!label.is_empty());
         parser.update(&advanced);
         let element = Element::EmailDescribed {
-            email,
-            label: Cow::Owned(label),
-            claimed_placeholder: None,
-            newline_placeholders: placeholders,
+            email: Box::new(email),
+            label: Box::new(Cow::Owned(label)),
+            details: crate::tree::EmailDescriptionDetails::new(None, placeholders),
         };
         return Some(if residual_closer.is_empty() {
             Elements::Single(element)
@@ -456,10 +443,9 @@ where
 
     parser.update(&attempt);
     let element = Element::EmailDescribed {
-        email,
-        label,
-        claimed_placeholder: None,
-        newline_placeholders,
+        email: Box::new(email),
+        label: Box::new(label),
+        details: crate::tree::EmailDescriptionDetails::new(None, newline_placeholders),
     };
     if residual_closer.is_empty() {
         Some(Elements::Single(element))
@@ -482,16 +468,13 @@ struct WikidotDescribedEmailLabel<'t> {
 
 fn collect_wikidot_described_email_label<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<WikidotDescribedEmailLabel<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotDescribedEmailLabel<'t>, ParseError> {
     if wikidot_label_has_complete_owner_with_math(parser, false) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let mut copied_until = start;
     let mut output = None::<String>;
     let mut placeholders = Vec::new();
@@ -505,11 +488,11 @@ where
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
             Token::RightBracket | Token::RightBlock | Token::RightLink => {
-                let end = parser.current().span.start;
+                let end = parser.current().span_start();
                 if let Some(buf) = output.as_mut() {
                     buf.push_str(&source[copied_until..end]);
                 }
-                let residual_closer = &parser.current().slice[1..];
+                let residual_closer = &parser.current_slice()[1..];
                 parser.step()?;
                 return Ok(WikidotDescribedEmailLabel {
                     text: match output {
@@ -524,7 +507,7 @@ where
                 // In PHP's Text_Wiki rule order, Mathinline runs before Email,
                 // replacing complete same-line `[[$...$]]` spans with delimited
                 // token placeholders before Email captures its label.
-                let math_start = parser.current().span.start;
+                let math_start = parser.current().span_start();
                 let mut probe = parser.clone();
                 probe.step()?;
                 let mut closed = false;
@@ -557,7 +540,7 @@ where
                     buf.push('\n');
                     placeholders.push(WikidotEmailPlaceholder::MathInline(math_start));
                     parser.update(&probe);
-                    copied_until = parser.current().span.start;
+                    copied_until = parser.current().span_start();
                 } else {
                     parser.step()?;
                 }
@@ -566,11 +549,11 @@ where
                 // Stray `$]]` without a preceding `[[$` was not tokenized by
                 // Mathinline, so Email closes lazily at the first `]`, keeping
                 // `$` in the label and leaving the trailing `]` outside.
-                let end = parser.current().span.start + 1;
+                let end = parser.current().span_start() + 1;
                 if let Some(buf) = output.as_mut() {
                     buf.push_str(&source[copied_until..end]);
                 }
-                let residual_closer = &parser.current().slice[2..];
+                let residual_closer = &parser.current_slice()[2..];
                 parser.step()?;
                 return Ok(WikidotDescribedEmailLabel {
                     text: match output {
@@ -582,7 +565,7 @@ where
                 });
             }
             Token::LeftComment => {
-                let comment_start = parser.current().span.start;
+                let comment_start = parser.current().span_start();
                 let buf = output
                     .get_or_insert_with(|| String::with_capacity(comment_start - start));
                 buf.push_str(&source[copied_until..comment_start]);
@@ -590,7 +573,7 @@ where
                 let mut comment = parser.clone();
                 consume_valid_comment(&mut comment)?;
                 parser.update(&comment);
-                copied_until = parser.current().span.start;
+                copied_until = parser.current().span_start();
             }
             Token::LeftBlock => match consume_iftags_segment_fused(parser)? {
                 Some(segment) => {
@@ -621,14 +604,14 @@ where
                 if parser.in_wikidot_simple_table_cell() {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
-                let nl_start = parser.current().span.start;
+                let nl_start = parser.current().span_start();
                 let buf = output
                     .get_or_insert_with(|| String::with_capacity(nl_start - start + 1));
                 buf.push_str(&source[copied_until..nl_start]);
                 buf.push('\n');
                 placeholders.push(WikidotEmailPlaceholder::Newline(nl_start));
                 parser.step()?;
-                copied_until = parser.current().span.start;
+                copied_until = parser.current().span_start();
             }
             Token::ParagraphBreak => {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -4509,12 +4492,16 @@ enum ListFrame {
     },
 }
 
-fn wikidot_delimiter_is_upper(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
+fn wikidot_delimiter_is_upper(
+    source: &str,
+    tokens: &[ExtractedToken],
+    index: usize,
+) -> bool {
     let mut pos = index + 1;
     let mut upper = false;
     while let Some(tok) = tokens.get(pos) {
         if matches!(tok.token, Token::Identifier | Token::Underscore) {
-            upper |= tok.slice.bytes().any(|b| b.is_ascii_uppercase());
+            upper |= tok.slice_in(source).bytes().any(|b| b.is_ascii_uppercase());
             pos += 1;
         } else {
             break;
@@ -4524,7 +4511,7 @@ fn wikidot_delimiter_is_upper(tokens: &[ExtractedToken<'_>], index: usize) -> bo
 }
 
 struct WikidotTokenNumbering<'t> {
-    tokens: &'t [ExtractedToken<'t>],
+    tokens: &'t [ExtractedToken],
     source: &'t str,
     deleted: Vec<bool>,
     demoted_break: Vec<bool>,
@@ -4574,7 +4561,7 @@ struct WikidotTokenNumbering<'t> {
 }
 
 impl<'t> WikidotTokenNumbering<'t> {
-    fn new(tokens: &'t [ExtractedToken<'t>], source: &'t str) -> Self {
+    fn new(tokens: &'t [ExtractedToken], source: &'t str) -> Self {
         WikidotTokenNumbering {
             tokens,
             source,
@@ -4652,7 +4639,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         while i < tokens.len() {
             let token = &tokens[i];
             i += 1;
-            if token.span.start < skip_until {
+            if token.span_start() < skip_until {
                 continue;
             }
             match raw_state {
@@ -4670,16 +4657,16 @@ impl<'t> WikidotTokenNumbering<'t> {
                     Token::Raw => raw_state = 1,
                     Token::LeftRaw => raw_state = 2,
                     Token::LeftComment => {
-                        if let Some(rel) = source[token.span.end..].find("--]") {
-                            let close_end = token.span.end + rel + "--]".len();
+                        if let Some(rel) = source[token.span_end()..].find("--]") {
+                            let close_end = token.span_end() + rel + "--]".len();
                             skip_until = close_end;
                             let mut j = i - 1;
-                            while j < tokens.len() && tokens[j].span.start < close_end {
+                            while j < tokens.len() && tokens[j].span_start() < close_end {
                                 self.deleted[j] = true;
                                 j += 1;
                             }
-                            if token.span.start > 0
-                                && source.as_bytes()[token.span.start - 1] == b'\n'
+                            if token.span_start() > 0
+                                && source.as_bytes()[token.span_start() - 1] == b'\n'
                                 && i >= 2
                             {
                                 let prev = i - 2;
@@ -4761,11 +4748,11 @@ impl<'t> WikidotTokenNumbering<'t> {
             .map(|&(start, close_end)| {
                 let tail_ok = source
                     .as_bytes()
-                    .get(tokens[close_end].span.end)
+                    .get(tokens[close_end].span_end())
                     .is_none_or(u8::is_ascii_whitespace);
                 let not_ignored = self
                     .invalid_math_starts
-                    .binary_search(&tokens[start].span.start)
+                    .binary_search(&tokens[start].span_start())
                     .is_err();
                 self.math_block_at_line_start(start) && tail_ok && not_ignored
             })
@@ -4774,10 +4761,10 @@ impl<'t> WikidotTokenNumbering<'t> {
             if !eligible[index] {
                 if source
                     .as_bytes()
-                    .get(tokens[close_end].span.end)
+                    .get(tokens[close_end].span_end())
                     .is_some_and(|b| !b.is_ascii_whitespace())
                 {
-                    self.invalid_math_starts.push(tokens[start].span.start);
+                    self.invalid_math_starts.push(tokens[start].span_start());
                 }
                 continue;
             }
@@ -4864,10 +4851,10 @@ impl<'t> WikidotTokenNumbering<'t> {
                     }
                     Token::LeftBlockAnchor
                         if has_anchor
-                            && !self.raw_span_contains(token.span.start)
-                            && source.as_bytes().get(token.span.end) == Some(&b' ') =>
+                            && !self.raw_span_contains(token.span_start())
+                            && source.as_bytes().get(token.span_end()) == Some(&b' ') =>
                     {
-                        let name_start = token.span.end + 1;
+                        let name_start = token.span_end() + 1;
                         let mut j = i;
                         while j < tokens.len()
                             && !matches!(
@@ -4883,7 +4870,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                         if j < tokens.len()
                             && tokens[j].token == Token::RightBlock
                             && let Some(name) =
-                                source.as_bytes().get(name_start..tokens[j].span.start)
+                                source.as_bytes().get(name_start..tokens[j].span_start())
                             && !name.is_empty()
                             && name.iter().all(|b| {
                                 b.is_ascii_alphanumeric()
@@ -4908,11 +4895,11 @@ impl<'t> WikidotTokenNumbering<'t> {
             while idx < tokens.len() {
                 if !self.deleted[idx]
                     && !self.block_interior[idx]
-                    && !self.raw_span_contains(tokens[idx].span.start)
+                    && !self.raw_span_contains(tokens[idx].span_start())
                     && tokens[idx].token == Token::LeftBlock
                     && source
                         .as_bytes()
-                        .get(tokens[idx].span.start..)
+                        .get(tokens[idx].span_start()..)
                         .and_then(|rest| rest.first_chunk::<8>())
                         .is_some_and(|head| head.eq_ignore_ascii_case(b"[[image "))
                 {
@@ -4960,7 +4947,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             {
                 if !line_blocked
                     && raw_state == 0
-                    && line.iter().map(|&k| tokens[k].slice.len()).sum::<usize>() >= 4
+                    && line.iter().map(|&k| tokens[k].len()).sum::<usize>() >= 4
                 {
                     runs.push(std::mem::take(&mut line));
                 }
@@ -5008,11 +4995,11 @@ impl<'t> WikidotTokenNumbering<'t> {
                         line_blocked = true;
                     }
                     _ => {
-                        if !token.slice.is_empty()
-                            && token.slice.bytes().all(|b| b == b'-')
+                        if !token.is_empty()
+                            && token.slice_in(self.source).bytes().all(|b| b == b'-')
                         {
                             line.push(i);
-                        } else if !token.slice.is_empty() {
+                        } else if !token.is_empty() {
                             line_blocked = true;
                         }
                     }
@@ -5022,7 +5009,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         }
         if !line_blocked
             && raw_state == 0
-            && line.iter().map(|&k| tokens[k].slice.len()).sum::<usize>() >= 4
+            && line.iter().map(|&k| tokens[k].len()).sum::<usize>() >= 4
         {
             runs.push(line);
         }
@@ -5048,7 +5035,7 @@ impl<'t> WikidotTokenNumbering<'t> {
     }
     fn mark_rewritten_tokens(&mut self, rewritten: &BlockRewrite) {
         for (idx, token) in self.tokens.iter().enumerate() {
-            let start = token.span.start;
+            let start = token.span_start();
             if token.token == Token::DiscardedControl {
                 if rewritten.boundary_offsets.binary_search(&start).is_ok() {
                     self.skip_para_boundary[idx] = true;
@@ -5112,14 +5099,14 @@ impl<'t> WikidotTokenNumbering<'t> {
         let mut skip_until = 0usize;
         for (idx, token) in self.tokens.iter().enumerate() {
             if self.block_interior[idx]
-                && token.span.start < token.span.end
-                && token.span.end <= flags.len()
+                && token.span_start() < token.span_end()
+                && token.span_end() <= flags.len()
             {
-                for flag in &mut flags[token.span.start..token.span.end] {
+                for flag in &mut flags[token.span_start()..token.span_end()] {
                     *flag |= FLAG_PROT;
                 }
             }
-            if token.span.start < skip_until {
+            if token.span_start() < skip_until {
                 continue;
             }
             match raw_state {
@@ -5137,11 +5124,12 @@ impl<'t> WikidotTokenNumbering<'t> {
                     Token::Raw => raw_state = 1,
                     Token::LeftRaw => raw_state = 2,
                     Token::LeftComment
-                        if let Some(rel) = self.source[token.span.end..].find("--]") =>
+                        if let Some(rel) =
+                            self.source[token.span_end()..].find("--]") =>
                     {
-                        let close_end = token.span.end + rel + "--]".len();
+                        let close_end = token.span_end() + rel + "--]".len();
                         skip_until = close_end;
-                        let lo = token.span.start.min(flags.len());
+                        let lo = token.span_start().min(flags.len());
                         let hi = close_end.min(flags.len());
                         for flag in &mut flags[lo..hi] {
                             *flag |= FLAG_PROT | FLAG_COMMENT;
@@ -5287,7 +5275,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         let lines = self.numbering_lines();
         let (regions, _block_ranges) = self.list_explicit_regions();
         for r in 1..lines.len() {
-            let row_start = self.tokens[lines[r].start].span.start;
+            let row_start = self.tokens[lines[r].start].span_start();
             if WikidotListRowTail::at_row(self.source, row_start).is_some() {
                 self.row_tail_header[lines[r - 1].start..lines[r - 1].end].fill(true);
                 if r + 1 < lines.len() && matches!(lines[r + 1].item, Some((0, _))) {
@@ -5646,10 +5634,10 @@ impl<'t> WikidotTokenNumbering<'t> {
                 matches!(token.token, Token::LineBreak | Token::ParagraphBreak);
             match raw_state {
                 1 => {
-                    if is_break && !self.raw_span_contains(token.span.start) {
+                    if is_break && !self.raw_span_contains(token.span_start()) {
                         raw_state = 0;
                     } else {
-                        text.push_str(token.slice);
+                        text.push_str(token.slice_in(self.source));
                         first_content =
                             first_content.or_else(|| (!is_break).then_some(idx));
                         if token.token == Token::Raw {
@@ -5661,14 +5649,14 @@ impl<'t> WikidotTokenNumbering<'t> {
                 2 => {
                     if token.token == Token::RightRaw {
                         raw_state = 0;
-                        text.push_str(token.slice);
+                        text.push_str(token.slice_in(self.source));
                         first_content = first_content.or(Some(idx));
                         continue;
                     }
                     if is_break {
                         raw_state = 0;
                     } else {
-                        text.push_str(token.slice);
+                        text.push_str(token.slice_in(self.source));
                         first_content = first_content.or(Some(idx));
                         continue;
                     }
@@ -5676,7 +5664,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                 _ => match token.token {
                     Token::Raw => {
                         raw_state = 1;
-                        text.push_str(token.slice);
+                        text.push_str(token.slice_in(self.source));
                         if first_content.is_none() {
                             first_content = Some(idx);
                         }
@@ -5684,7 +5672,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                     }
                     Token::LeftRaw => {
                         raw_state = 2;
-                        text.push_str(token.slice);
+                        text.push_str(token.slice_in(self.source));
                         if first_content.is_none() {
                             first_content = Some(idx);
                         }
@@ -5715,7 +5703,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             if self.block_interior[idx] {
                 text.push('\u{1}');
             } else {
-                text.push_str(token.slice);
+                text.push_str(token.slice_in(self.source));
             }
             if first_content.is_none() {
                 first_content = Some(idx);
@@ -5807,7 +5795,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             if token.token != Token::LeftBlockEnd
                 || self.deleted[idx]
                 || self.block_interior[idx]
-                || self.raw_span_contains(token.span.start)
+                || self.raw_span_contains(token.span_start())
             {
                 continue;
             }
@@ -5830,7 +5818,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             if self.deleted[idx] || self.block_interior[idx] {
                 continue;
             }
-            if self.raw_span_contains(token.span.start) {
+            if self.raw_span_contains(token.span_start()) {
                 continue;
             }
             match token.token {
@@ -5839,7 +5827,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                         wikidot_block_delimiter_parts(tokens, idx, source)
                     {
                         if delim.name == "ul" || delim.name == "ol" {
-                            let upper = wikidot_delimiter_is_upper(tokens, idx);
+                            let upper = wikidot_delimiter_is_upper(source, tokens, idx);
                             let open_lists = stack
                                 .iter()
                                 .filter(|frame| matches!(frame, ListFrame::List(_)))
@@ -6158,7 +6146,11 @@ impl<'t> WikidotTokenNumbering<'t> {
             let break_token = is_line || is_para;
             run.extend(break_token.then_some(j));
             newlines += usize::from(is_line)
-                + tokens[j].slice.bytes().filter(|&b| b == b'\n').count()
+                + tokens[j]
+                    .slice_in(self.source)
+                    .bytes()
+                    .filter(|&b| b == b'\n')
+                    .count()
                     * usize::from(is_para);
             j += 1;
         }
@@ -6526,12 +6518,12 @@ impl<'t> WikidotTokenNumbering<'t> {
             }
             if let Some(start) = active_start
                 && line_end > start
-                && !self.raw_span_contains(tokens[start].span.start)
+                && !self.raw_span_contains(tokens[start].span_start())
                 && !self.native_interior[start]
                 && !self.quote_interior[start]
             {
-                let start_off = tokens[start].span.start;
-                let end_off = tokens[line_end - 1].span.end;
+                let start_off = tokens[start].span_start();
+                let end_off = tokens[line_end - 1].span_end();
                 let bytes = &source.as_bytes()[start_off..end_off];
                 let pluses = bytes.iter().take_while(|&&b| b == b'+').count();
                 let after_star = pluses + usize::from(bytes.get(pluses) == Some(&b'*'));
@@ -6572,17 +6564,17 @@ impl<'t> WikidotTokenNumbering<'t> {
     }
 
     fn numbering_line_text(&self, line: &NumberingLine) -> &str {
-        let start = self.tokens[line.start].span.start;
+        let start = self.tokens[line.start].span_start();
         let end = match line.break_idx {
-            Some(b) => self.tokens[b].span.start,
-            None => self.tokens[line.end - 1].span.end,
+            Some(b) => self.tokens[b].span_start(),
+            None => self.tokens[line.end - 1].span_end(),
         };
         &self.source[start..end]
     }
 
     fn numbering_line_text_masked(&self, line: &NumberingLine) -> String {
         let text = self.numbering_line_text(line);
-        let base = self.tokens[line.start].span.start;
+        let base = self.tokens[line.start].span_start();
         text.char_indices()
             .map(|(off, ch)| {
                 if self.raw_span_contains(base + off) {
@@ -7039,8 +7031,8 @@ impl<'t> WikidotTokenNumbering<'t> {
             if content_start >= content_end {
                 return false;
             }
-            let s = self.tokens[content_start].span.start;
-            let e = self.tokens[content_end - 1].span.end;
+            let s = self.tokens[content_start].span_start();
+            let e = self.tokens[content_end - 1].span_end();
             !self.source[s..e].trim().is_empty()
         });
         let mut quoted_marks = vec![false; lines.len()];
@@ -7299,8 +7291,8 @@ impl<'t> WikidotTokenNumbering<'t> {
                 .items
                 .last()
                 .is_some_and(|last| last.opener_start == item.opener_start)
-            && self.source[self.tokens[item.closer_end + 1].span.start
-                ..self.tokens[region.closer_start].span.start]
+            && self.source[self.tokens[item.closer_end + 1].span_start()
+                ..self.tokens[region.closer_start].span_start()]
                 .trim()
                 .is_empty();
         if ends_with_quote && prev_is_deflist {
@@ -7439,8 +7431,8 @@ impl<'t> WikidotTokenNumbering<'t> {
         let tokens = self.tokens;
         let source = self.source;
         let mut raw_state = 0u8;
-        let mut stack: Vec<(usize, usize, bool)> = Vec::new();
-        let mut pairs: Vec<(usize, usize, usize, usize)> = Vec::new();
+        let mut stack: Vec<(u32, u32, bool)> = Vec::new();
+        let mut pairs: Vec<(u32, u32, u32, u32)> = Vec::new();
         let mut i = 0usize;
         while i < tokens.len() {
             let token = &tokens[i];
@@ -7468,7 +7460,13 @@ impl<'t> WikidotTokenNumbering<'t> {
                             && delim.name == "span"
                             && wikidot_span_opener_tokenized(delim.attr)
                         {
-                            stack.push((i - 1, delim.end, delim.scored));
+                            stack.push((
+                                u32::try_from(i - 1)
+                                    .expect("compact token positions are u32-bounded"),
+                                u32::try_from(delim.end)
+                                    .expect("compact token positions are u32-bounded"),
+                                delim.scored,
+                            ));
                         }
                     }
                     Token::LeftBlockEnd => {
@@ -7477,9 +7475,17 @@ impl<'t> WikidotTokenNumbering<'t> {
                             && delim.name == "span"
                             && let Some((open, open_end, scored)) = stack.pop()
                             && scored
-                            && !self.body_has_foreign_delimiter(open_end + 1, i - 1)
+                            && !self
+                                .body_has_foreign_delimiter(open_end as usize + 1, i - 1)
                         {
-                            pairs.push((open, open_end + 1, i - 1, delim.end));
+                            pairs.push((
+                                open,
+                                open_end + 1,
+                                u32::try_from(i - 1)
+                                    .expect("compact token positions are u32-bounded"),
+                                u32::try_from(delim.end)
+                                    .expect("compact token positions are u32-bounded"),
+                            ));
                         }
                     }
                     _ => {}
@@ -7487,12 +7493,15 @@ impl<'t> WikidotTokenNumbering<'t> {
             }
         }
         pairs.sort_by_key(|&(_, body_start, close, _)| {
-            tokens[close]
-                .span
-                .start
-                .saturating_sub(tokens[body_start].span.start)
+            tokens[close as usize]
+                .span_start()
+                .saturating_sub(tokens[body_start as usize].span_start())
         });
         for &(open, body_start, close, close_end) in &pairs {
+            let open = open as usize;
+            let body_start = body_start as usize;
+            let close = close as usize;
+            let close_end = close_end as usize;
             self.strip_body_edge(body_start, close, true);
             self.strip_body_edge(body_start, close, false);
             let has_skip_block = (body_start..close).any(|k| self.skip_para_boundary[k]);
@@ -7773,7 +7782,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         let mut i = 0usize;
         while i < tokens.len() {
             let token = &tokens[i];
-            if token.span.start < skip_until {
+            if token.span_start() < skip_until {
                 i += 1;
                 continue;
             }
@@ -7916,7 +7925,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             if self.block_newline[i] {
                 newline_count += 1;
                 push_newline_ranks(
-                    token.span.start,
+                    token.span_start(),
                     newline_count,
                     &mut ranks,
                     &mut target_idx,
@@ -7940,7 +7949,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                             Token::RightMath
                                 if self
                                     .substituted_offsets
-                                    .binary_search(&tokens[j].span.start)
+                                    .binary_search(&tokens[j].span_start())
                                     .is_ok() =>
                             {
                                 close_idx = Some(j);
@@ -7958,7 +7967,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                         math_count += 1;
                         while target_idx < placeholders.len()
                             && placeholders[target_idx]
-                                == WikidotEmailPlaceholder::MathInline(token.span.start)
+                                == WikidotEmailPlaceholder::MathInline(token.span_start())
                         {
                             ranks.push(PlaceholderRank::MathInline(math_count));
                             target_idx += 1;
@@ -7987,13 +7996,13 @@ impl<'t> WikidotTokenNumbering<'t> {
                     && (self.break_trail_single[i]
                         || (target_idx < placeholders.len()
                             && placeholders[target_idx]
-                                == WikidotEmailPlaceholder::Newline(token.span.start)))
+                                == WikidotEmailPlaceholder::Newline(token.span_start())))
                 {
                     newline_count += 1;
                     let count = placeholders[target_idx..]
                         .iter()
                         .take_while(|&&p| {
-                            p == WikidotEmailPlaceholder::Newline(token.span.start)
+                            p == WikidotEmailPlaceholder::Newline(token.span_start())
                         })
                         .count();
                     target_idx += count;
@@ -8033,8 +8042,8 @@ impl<'t> WikidotTokenNumbering<'t> {
             if raw_state == 0 && line_start {
                 if self.quote_interior[i]
                     && (kind == Token::Whitespace
-                        || (!token.slice.is_empty()
-                            && token.slice.bytes().all(|b| b == b'>')))
+                        || (!token.is_empty()
+                            && token.slice_in(self.source).bytes().all(|b| b == b'>')))
                 {
                     i += 1;
                     continue;
@@ -8042,7 +8051,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                 line_start = false;
                 if is_table_column_token(kind)
                     && let Some(tail) =
-                        WikidotListRowTail::at_row(source, token.span.start)
+                        WikidotListRowTail::at_row(source, token.span_start())
                 {
                     table_total += tail.list_and_table_tokens;
                     had_content_in_para = false;
@@ -8144,7 +8153,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                         }
                         match tokens[j].token {
                             Token::LineBreak
-                                if self.raw_span_contains(tokens[j].span.start) => {}
+                                if self.raw_span_contains(tokens[j].span_start()) => {}
                             Token::LineBreak
                             | Token::ParagraphBreak
                             | Token::InputEnd => {
@@ -8154,12 +8163,12 @@ impl<'t> WikidotTokenNumbering<'t> {
                                 last_delim_end = None;
                             }
                             tok if is_table_column_token(tok)
-                                && !self.raw_span_contains(tokens[j].span.start) =>
+                                && !self.raw_span_contains(tokens[j].span_start()) =>
                             {
-                                if last_delim_end != Some(tokens[j].span.start) {
+                                if last_delim_end != Some(tokens[j].span_start()) {
                                     delim_count += 1;
                                 }
-                                last_delim_end = Some(tokens[j].span.end);
+                                last_delim_end = Some(tokens[j].span_end());
                             }
                             _ => {
                                 last_delim_end = None;
@@ -8306,13 +8315,13 @@ impl<'t> WikidotTokenNumbering<'t> {
                             had_content_in_para = true;
                         }
                     }
-                    Token::LineBreak if self.raw_span_contains(token.span.start) => {}
+                    Token::LineBreak if self.raw_span_contains(token.span_start()) => {}
                     Token::LineBreak => {
                         raw_state = 0;
                         if !on_simple_table_line && had_content_on_line {
                             newline_count += 1;
                             push_newline_ranks(
-                                token.span.start,
+                                token.span_start(),
                                 newline_count,
                                 &mut ranks,
                                 &mut target_idx,
@@ -8345,7 +8354,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                 }
                 _ => match kind {
                     Token::Raw => {
-                        if self.raw_span_contains(token.span.start) {
+                        if self.raw_span_contains(token.span_start()) {
                             raw_state = 1;
                         }
                         had_content_on_line = true;
@@ -8372,7 +8381,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                                 Token::RightMath
                                     if self
                                         .substituted_offsets
-                                        .binary_search(&tokens[j].span.start)
+                                        .binary_search(&tokens[j].span_start())
                                         .is_ok() =>
                                 {
                                     close_idx = Some(j);
@@ -8402,7 +8411,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                             while target_idx < placeholders.len()
                                 && placeholders[target_idx]
                                     == WikidotEmailPlaceholder::MathInline(
-                                        token.span.start,
+                                        token.span_start(),
                                     )
                             {
                                 ranks.push(PlaceholderRank::MathInline(math_count));
@@ -8451,7 +8460,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                             && had_content_on_line
                             && !plain_ws_line
                             && !before_scored_span
-                            && !self.raw_span_contains(token.span.start)
+                            && !self.raw_span_contains(token.span_start())
                         {
                             if !had_content_in_para
                                 && !skip_current_para
@@ -8472,7 +8481,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                             }
                             newline_count += 1;
                             push_newline_ranks(
-                                token.span.start,
+                                token.span_start(),
                                 newline_count,
                                 &mut ranks,
                                 &mut target_idx,
@@ -8624,7 +8633,7 @@ fn quoted_deflist_content(text: &str) -> Option<(&str, bool)> {
 fn deflist_block_tokens(
     contents: &[String],
     breaks: &[Option<usize>],
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
 ) -> (usize, Vec<usize>) {
     let mut items = 0usize;
     let mut term_breaks = Vec::new();
@@ -9066,10 +9075,7 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 fn wikidot_described_email_raw_label<'r, 't>(
     parser: &Parser<'r, 't>,
     attempt: &Parser<'r, 't>,
-) -> Option<WikidotRawLabelledEmail<'r, 't>>
-where
-    'r: 't,
-{
+) -> Option<WikidotRawLabelledEmail<'r, 't>> {
     // No complete-owner gate here: a complete raw span inside the label is
     // exactly what this path exists for (PHP tokenizes it away before the
     // Email rule runs), and the ordinary collector's owner scan reports a
@@ -9083,7 +9089,7 @@ where
     // Convert the label start (original offsets) into substituted offsets.
     // The label starts at the first substituted offset whose original
     // offset is the label start and which is not inside a placeholder.
-    let label_orig_start = attempt.current().span.start;
+    let label_orig_start = attempt.current().span_start();
     let label_sub_start = (0..substituted.len()).find(|&i| {
         orig_of[i] == label_orig_start && !spans.iter().any(|&(s, e)| s < i && i < e)
     })?;
@@ -9137,10 +9143,10 @@ where
     let closer_orig = orig_of[label_sub_end];
 
     let mut advanced = attempt.clone();
-    while advanced.current().span.start < closer_orig {
+    while advanced.current().span_start() < closer_orig {
         advanced.step().ok()?;
     }
-    if advanced.current().span.start != closer_orig
+    if advanced.current().span_start() != closer_orig
         || !matches!(
             advanced.current().token,
             Token::RightBracket | Token::RightBlock | Token::RightLink
@@ -9148,7 +9154,7 @@ where
     {
         return None;
     }
-    let residual_closer = &advanced.current().slice[1..];
+    let residual_closer = &advanced.current_slice()[1..];
     advanced.step().ok()?;
     Some(WikidotRawLabelledEmail {
         text: label,
@@ -9168,7 +9174,7 @@ where
 /// opener whose whole attribute text is a single whitespace character.
 /// Delimiters inside raw blocks or comments are shielded by earlier passes
 /// and allocate nothing.
-fn wikidot_span_size_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> usize {
+fn wikidot_span_size_token_total(tokens: &[ExtractedToken], source: &str) -> usize {
     let mut total = 0usize;
     let mut span_pending = 0usize;
     let mut size_pending = 0usize;
@@ -9179,7 +9185,7 @@ fn wikidot_span_size_token_total(tokens: &[ExtractedToken<'_>], source: &str) ->
     while i < tokens.len() {
         let token = &tokens[i];
         i += 1;
-        if token.span.start < skip_until {
+        if token.span_start() < skip_until {
             continue;
         }
         match raw_state {
@@ -9197,9 +9203,9 @@ fn wikidot_span_size_token_total(tokens: &[ExtractedToken<'_>], source: &str) ->
                 Token::Raw => raw_state = 1,
                 Token::LeftRaw => raw_state = 2,
                 Token::LeftComment => {
-                    skip_until = source[token.span.end..]
+                    skip_until = source[token.span_end()..]
                         .find("--]")
-                        .map_or(skip_until, |rel| token.span.end + rel + "--]".len());
+                        .map_or(skip_until, |rel| token.span_end() + rel + "--]".len());
                 }
                 Token::LeftBlock => {
                     if let Some((name, attr)) =
@@ -9253,7 +9259,7 @@ fn wikidot_span_size_token_total(tokens: &[ExtractedToken<'_>], source: &str) ->
 /// `[[code]]` body), so it is likewise left uncounted. Delimiters
 /// inside raw blocks or comments are shielded by earlier passes and
 /// allocate nothing.
-fn wikidot_anchor_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> usize {
+fn wikidot_anchor_token_total(tokens: &[ExtractedToken], source: &str) -> usize {
     #[derive(Debug)]
     struct AnchorPair {
         open: usize,
@@ -9273,7 +9279,7 @@ fn wikidot_anchor_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> us
         crate::work::record_work(1);
         let token = &tokens[i];
         i += 1;
-        if token.span.start < skip_until {
+        if token.span_start() < skip_until {
             continue;
         }
         match raw_state {
@@ -9291,9 +9297,9 @@ fn wikidot_anchor_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> us
                 Token::Raw => raw_state = 1,
                 Token::LeftRaw => raw_state = 2,
                 Token::LeftComment => {
-                    skip_until = source[token.span.end..]
+                    skip_until = source[token.span_end()..]
                         .find("--]")
-                        .map_or(skip_until, |rel| token.span.end + rel + "--]".len());
+                        .map_or(skip_until, |rel| token.span_end() + rel + "--]".len());
                 }
                 Token::LeftBlock => {
                     if let Some(delim) =
@@ -9401,7 +9407,7 @@ struct WikidotBlockDelimiter<'t> {
 }
 
 fn wikidot_block_delimiter_parts_with_fused<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     index: usize,
     source: &'t str,
     allow_fused_right_link: bool,
@@ -9411,8 +9417,8 @@ fn wikidot_block_delimiter_parts_with_fused<'t>(
     let mut pos = index + 1;
     while let Some(tok) = tokens.get(pos) {
         if matches!(tok.token, Token::Identifier | Token::Underscore) {
-            name.push_str(tok.slice);
-            name_end = Some(tok.span.end);
+            name.push_str(tok.slice_in(source));
+            name_end = Some(tok.span_end());
             pos += 1;
         } else {
             break;
@@ -9433,7 +9439,7 @@ fn wikidot_block_delimiter_parts_with_fused<'t>(
             _ => end += 1,
         }
     };
-    let attr = &source[name_end..right.span.start];
+    let attr = &source[name_end..right.span_start()];
     let scored = name.to_ascii_lowercase().ends_with('_');
     let name = name.strip_suffix('_').unwrap_or(&name).to_ascii_lowercase();
     Some(WikidotBlockDelimiter {
@@ -9445,7 +9451,7 @@ fn wikidot_block_delimiter_parts_with_fused<'t>(
 }
 
 fn wikidot_block_delimiter_parts<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     index: usize,
     source: &'t str,
 ) -> Option<WikidotBlockDelimiter<'t>> {
@@ -9453,7 +9459,7 @@ fn wikidot_block_delimiter_parts<'t>(
 }
 
 fn wikidot_anchor_close_delimiter_parts<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     index: usize,
     source: &'t str,
 ) -> Option<WikidotBlockDelimiter<'t>> {
@@ -9461,7 +9467,7 @@ fn wikidot_anchor_close_delimiter_parts<'t>(
 }
 
 fn wikidot_block_delimiter<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     index: usize,
     source: &'t str,
 ) -> Option<(String, &'t str)> {
@@ -9520,16 +9526,13 @@ fn wikidot_size_argument_valid(attr: &str) -> bool {
 
 fn wikidot_described_email_claim<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<Elements<'t>>
-where
-    'r: 't,
-{
+) -> Option<Elements<'t>> {
     use super::raw::RULE_RAW;
 
     if parser.current().token != Token::Email {
         return None;
     }
-    let email = cow!(parser.current().slice);
+    let email = cow!(parser.current_slice());
 
     let mut attempt = parser.clone();
     attempt.step().ok()?;
@@ -9538,10 +9541,10 @@ where
     }
     attempt.step().ok()?;
 
-    let claim_start = attempt.current().span.start;
+    let claim_start = attempt.current().span_start();
     let (label, claimed_raw, residual_closer) = match attempt.current().token {
         Token::Url => {
-            let label = cow!(attempt.current().slice);
+            let label = cow!(attempt.current_slice());
             attempt.step().ok()?;
             if !matches!(
                 attempt.current().token,
@@ -9549,7 +9552,7 @@ where
             ) {
                 return None;
             }
-            let residual_closer = &attempt.current().slice[1..];
+            let residual_closer = &attempt.current_slice()[1..];
             attempt.step().ok()?;
             (label, false, residual_closer)
         }
@@ -9565,7 +9568,7 @@ where
             ) {
                 return None;
             }
-            let residual_closer = &raw_attempt.current().slice[1..];
+            let residual_closer = &raw_attempt.current_slice()[1..];
             raw_attempt.step().ok()?;
             attempt = raw_attempt;
             (label, true, residual_closer)
@@ -9576,10 +9579,12 @@ where
     let index = wikidot_claimed_placeholder_index(parser, claim_start, claimed_raw);
     parser.update(&attempt);
     let element = Element::EmailDescribed {
-        email,
-        label,
-        claimed_placeholder: Some(index),
-        newline_placeholders: Vec::new(),
+        email: Box::new(email),
+        label: Box::new(label),
+        details: crate::tree::EmailDescriptionDetails::new(
+            Some(u32::try_from(index).unwrap_or(u32::MAX)),
+            Vec::new(),
+        ),
     };
     if residual_closer.is_empty() {
         Some(Elements::Single(element))
@@ -9624,14 +9629,14 @@ fn wikidot_claimed_placeholder_index(
             _ => match token.token {
                 Token::Raw => {
                     raw_state = 1;
-                    raw_opener_before_claim = token.span.start < claim_start;
+                    raw_opener_before_claim = token.span_start() < claim_start;
                 }
                 Token::LeftRaw => {
                     raw_state = 2;
-                    raw_opener_before_claim = token.span.start < claim_start;
+                    raw_opener_before_claim = token.span_start() < claim_start;
                 }
                 Token::Url => {
-                    if token.span.start < claim_start {
+                    if token.span_start() < claim_start {
                         url_before += 1;
                     }
                 }
@@ -9655,16 +9660,13 @@ fn wikidot_claimed_placeholder_index(
 fn wikidot_unlabeled_interwiki<'r, 't>(
     parser: &mut Parser<'r, 't>,
     target: Option<AnchorTarget>,
-) -> Option<Elements<'t>>
-where
-    'r: 't,
-{
+) -> Option<Elements<'t>> {
     if target.is_some() {
         return None;
     }
 
     let source = parser.full_text().inner();
-    let rest = source.get(parser.current().span.start..)?;
+    let rest = source.get(parser.current().span_start()..)?;
     let mut prefix_len = 0;
     for byte in rest.bytes().take(64) {
         if byte == b':' {
@@ -9678,7 +9680,7 @@ where
     if prefix_len == 0 || rest.as_bytes().get(prefix_len) != Some(&b':') {
         return None;
     }
-    if parser.link_target_reaches_input_end(parser.current().span.start, false) {
+    if parser.link_target_reaches_input_end(parser.current().span_start(), false) {
         return None;
     }
 
@@ -9708,23 +9710,23 @@ where
     parser.update(&attempt);
     let link = Element::Link {
         ltype: LinkType::Interwiki,
-        link: LinkLocation::Url(Cow::Owned(expanded)),
-        label: LinkLabel::Text(label),
+        link: Box::new(LinkLocation::Url(Cow::Owned(expanded))),
+        label: Box::new(LinkLabel::Text(label)),
         target: None,
     };
     if last.token == Token::RightBracket {
         Some(Elements::Single(link))
     } else {
-        Some(Elements::Multiple(vec![link, text!(&last.slice[1..])]))
+        Some(Elements::Multiple(vec![
+            link,
+            text!(&parser.token_slice(last)[1..]),
+        ]))
     }
 }
 
 fn try_consume_wikidot_divprefilter_join_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if !parser.settings().layout.legacy()
         || parser.discarding_hidden_body()
         || parser.current().token != Token::LeftBlockEnd
@@ -9732,7 +9734,7 @@ where
         return Ok(None);
     }
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let Some((end, literal)) = wikidot_divprefilter_bare_join(source, start) else {
         return Ok(None);
     };
@@ -9743,7 +9745,7 @@ where
         .get(end..)
         .is_some_and(|rest| rest.chars().take(2).filter(|c| *c == ' ').count() == 2);
     let mut attempt = parser.clone();
-    while attempt.current().span.start < end {
+    while attempt.current().span_start() < end {
         attempt.step()?;
     }
     let Ok(parsed) = wikidot_link_from_target(
@@ -9760,16 +9762,16 @@ where
     ) else {
         return Ok(None);
     };
-    let consumed_end = attempt.current().span.start;
+    let consumed_end = attempt.current().span_start();
     let tokens = parser.remaining();
     let crossed = tokens
         .iter()
-        .take_while(|token| token.span.start < consumed_end)
+        .take_while(|token| token.span_start() < consumed_end)
         .enumerate()
         .any(|(index, token)| {
             token.token == Token::LeftBlockEnd
-                && token.span.start > start
-                && end_block_name_at(tokens, index)
+                && token.span_start() > start
+                && end_block_name_at(parser.full_text().inner(), tokens, index)
                     .is_some_and(|name| end_block_scope_blocked(parser, &name))
         });
     if crossed {
@@ -9786,10 +9788,7 @@ where
 
 pub fn try_consume_wikidot_end_block_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if parser.current().token != Token::LeftBlockEnd
         || (parser.at_body_end_boundary() && !voided_wikidot_line_owned_close(parser))
     {
@@ -9801,12 +9800,12 @@ where
     if let Some(elements) = try_consume_wikidot_divprefilter_join(parser)? {
         return Ok(Some(elements));
     }
-    if end_block_name_at(parser.remaining(), 0)
+    if end_block_name_at(parser.full_text().inner(), parser.remaining(), 0)
         .is_some_and(|name| end_block_scope_blocked(parser, &name))
     {
         return Ok(None);
     }
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let tokens = parser.remaining();
     let region_end =
         parser.cached_end_block_link_region(parser.full_text().inner(), start);
@@ -9827,10 +9826,10 @@ where
         let mut claimed_index = None;
         for (index, token) in tokens
             .iter()
-            .take_while(|token| token.span.start < region_end)
+            .take_while(|token| token.span_start() < region_end)
             .enumerate()
         {
-            if token.span.start <= start {
+            if token.span_start() <= start {
                 continue;
             }
             let anchor = token.token == Token::LeftBlockAnchor;
@@ -9852,8 +9851,10 @@ where
                     })
             } else if let Ok(success) = super::RULE_BLOCK.try_consume(&mut probe) {
                 let (elements, _, _) = success.into();
-                let consumed_len =
-                    probe.current().span.start.saturating_sub(token.span.start);
+                let consumed_len = probe
+                    .current()
+                    .span_start()
+                    .saturating_sub(token.span_start());
                 elements.into_iter().any(|element| match element {
                     crate::tree::Element::Text(text) => text == "]" && consumed_len > 1,
                     _ => true,
@@ -9870,7 +9871,7 @@ where
         parser.add_unmatched_close_scan_visits(
             tokens
                 .iter()
-                .take_while(|token| token.span.start < region_end)
+                .take_while(|token| token.span_start() < region_end)
                 .count(),
         );
         parser.cache_end_block_link_head_outcome(
@@ -9893,15 +9894,15 @@ where
         return Ok(None);
     };
     let (elements, _, _) = success.into();
-    let end = attempt.current().span.start;
+    let end = attempt.current().span_start();
     let crossed = tokens
         .iter()
-        .take_while(|token| token.span.start < end)
+        .take_while(|token| token.span_start() < end)
         .enumerate()
         .any(|(index, token)| {
             token.token == Token::LeftBlockEnd
-                && token.span.start > start
-                && end_block_name_at(tokens, index)
+                && token.span_start() > start
+                && end_block_name_at(parser.full_text().inner(), tokens, index)
                     .is_some_and(|name| end_block_scope_blocked(parser, &name))
         });
     if crossed {
@@ -9911,10 +9912,7 @@ where
     Ok(Some(elements))
 }
 
-fn voided_wikidot_line_owned_close<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn voided_wikidot_line_owned_close<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlockEnd
     {
         return false;
@@ -9933,7 +9931,7 @@ where
         return false;
     }
     let source = parser.full_text().inner();
-    let tail = &source[probe.current().span.start..];
+    let tail = &source[probe.current().span_start()..];
     let line = tail.split(['\r', '\n']).next().unwrap_or(tail);
     !line.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
 }
@@ -9945,9 +9943,10 @@ pub(crate) fn legacy_anchor_body_closer_is_owned(parser: &Parser<'_, '_>) -> boo
     {
         return false;
     }
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let tokens = parser.remaining();
-    let name = end_block_name_at(tokens, 0).unwrap_or_default();
+    let name =
+        end_block_name_at(parser.full_text().inner(), tokens, 0).unwrap_or_default();
     if legacy_anchor_body_has_literalized_opener(parser, start, &name) {
         return true;
     }
@@ -9961,12 +9960,13 @@ pub(crate) fn legacy_anchor_body_closer_is_owned(parser: &Parser<'_, '_>) -> boo
             )
         })
         .any(|(index, token)| {
-            token.span.start > start
+            token.span_start() > start
                 && token.token == Token::LeftBlockEnd
-                && end_block_name_at(tokens, index).is_some_and(|later| {
-                    later.eq_ignore_ascii_case("a")
-                        || later.eq_ignore_ascii_case("anchor")
-                })
+                && end_block_name_at(parser.full_text().inner(), tokens, index)
+                    .is_some_and(|later| {
+                        later.eq_ignore_ascii_case("a")
+                            || later.eq_ignore_ascii_case("anchor")
+                    })
         })
 }
 
@@ -10029,7 +10029,11 @@ fn end_block_scope_blocked(parser: &Parser<'_, '_>, name: &str) -> bool {
         || (name == "center" && parser.in_wikidot_center_body())
 }
 
-fn end_block_name_at(tokens: &[ExtractedToken<'_>], index: usize) -> Option<String> {
+fn end_block_name_at(
+    source: &str,
+    tokens: &[ExtractedToken],
+    index: usize,
+) -> Option<String> {
     let mut name = String::new();
     for token in &tokens[index + 1..] {
         match token.token {
@@ -10039,7 +10043,7 @@ fn end_block_name_at(tokens: &[ExtractedToken<'_>], index: usize) -> Option<Stri
             Token::Whitespace | Token::LineBreak | Token::ParagraphBreak => {
                 return None;
             }
-            _ => name.push_str(token.slice),
+            _ => name.push_str(token.slice_in(source)),
         }
     }
     None
@@ -10058,7 +10062,7 @@ fn link_end_block<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    let link_start = parser.current().span.start;
+    let link_start = parser.current().span_start();
     let target_start = link_start + 2;
     let WikidotTarget {
         url,
@@ -10199,7 +10203,7 @@ pub(crate) fn wikidot_described_link_swallows_math_closer(
 ) -> bool {
     let source = parser.full_text().inner();
     let after_is_bracket = residual_closer.starts_with(']')
-        || source.as_bytes().get(parser.current().span.start) == Some(&b']');
+        || source.as_bytes().get(parser.current().span_start()) == Some(&b']');
     let url_math_close = url.find("$]]");
     let swallowed_closer =
         (label.ends_with('$') && after_is_bracket) || url_math_close.is_some();
@@ -10233,10 +10237,7 @@ fn wikidot_link_from_target<'r, 't>(
     url: Cow<'t, str>,
     target_end: usize,
     options: WikidotLinkTargetOptions,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     let WikidotLinkTargetOptions {
         link_start,
         authored_prefix_has_link_authority,
@@ -10378,8 +10379,8 @@ where
             }
             Element::Link {
                 ltype: LinkType::Interwiki,
-                link: LinkLocation::Url(Cow::Owned(expanded)),
-                label: LinkLabel::Text(label),
+                link: Box::new(LinkLocation::Url(Cow::Owned(expanded))),
+                label: Box::new(LinkLabel::Text(label)),
                 target,
             }
         }
@@ -10395,8 +10396,8 @@ where
             }
             Element::Link {
                 ltype: LinkType::Direct,
-                link: LinkLocation::Url(url),
-                label: LinkLabel::Text(label),
+                link: Box::new(LinkLocation::Url(url)),
+                label: Box::new(LinkLabel::Text(label)),
                 target,
             }
         }
@@ -10458,10 +10459,7 @@ fn wikidot_interwiki_path_starts_with_colon(url: &str) -> bool {
         .is_some_and(|(_, path)| path.starts_with(':'))
 }
 
-fn wikidot_label_has_autolink<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_label_has_autolink<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut scan = parser.clone();
     loop {
         match scan.current().token {
@@ -10510,20 +10508,14 @@ struct WikidotTarget<'t> {
 
 fn collect_wikidot_target<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<WikidotTarget<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotTarget<'t>, ParseError> {
     collect_wikidot_target_inner(parser, None, false, false)
 }
 
 fn collect_wikidot_target_from<'r, 't>(
     parser: &mut Parser<'r, 't>,
     start: usize,
-) -> Result<WikidotTarget<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotTarget<'t>, ParseError> {
     let line_break_separator = parser.in_wikidot_bibliography_body();
     collect_wikidot_target_inner(parser, Some(start), line_break_separator, true)
 }
@@ -10533,12 +10525,9 @@ fn collect_wikidot_target_inner<'r, 't>(
     start: Option<usize>,
     line_break_separator: bool,
     link_memo: bool,
-) -> Result<WikidotTarget<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotTarget<'t>, ParseError> {
     if !link_memo
-        && parser.link_target_reaches_input_end(parser.current().span.start, false)
+        && parser.link_target_reaches_input_end(parser.current().span_start(), false)
     {
         return Err(parser.make_end_of_input_err());
     }
@@ -10616,10 +10605,7 @@ fn collect_wikidot_label<'r, 't>(
     parser: &mut Parser<'r, 't>,
     link_memo: bool,
     label_start: Option<usize>,
-) -> Result<WikidotLabel<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotLabel<'t>, ParseError> {
     let memo = if link_memo
         && parser.body_end_boundaries_is_empty()
         && !parser.in_wikidot_span_body()
@@ -10647,16 +10633,13 @@ fn collect_wikidot_label_inner<'r, 't>(
     link_memo: Option<LinkLabelScanMemo>,
     traversed: &mut Vec<usize>,
     label_start: Option<usize>,
-) -> Result<WikidotLabel<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotLabel<'t>, ParseError> {
     if wikidot_label_has_complete_owner(parser) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
     let source = parser.full_text().inner();
-    let start = label_start.unwrap_or_else(|| parser.current().span.start);
+    let start = label_start.unwrap_or_else(|| parser.current().span_start());
     let mut copied_until = start;
     let mut without_comments = None::<String>;
 
@@ -10679,11 +10662,11 @@ where
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
             Token::RightBracket | Token::RightBlock | Token::RightLink => {
-                let end = parser.current().span.start;
+                let end = parser.current().span_start();
                 if let Some(output) = without_comments.as_mut() {
                     output.push_str(&source[copied_until..end]);
                 }
-                let residual_closer = &parser.current().slice[1..];
+                let residual_closer = &parser.current_slice()[1..];
                 parser.step()?;
                 return Ok(WikidotLabel {
                     text: match without_comments {
@@ -10694,11 +10677,11 @@ where
                 });
             }
             Token::RightMath => {
-                let end = parser.current().span.start + 1;
+                let end = parser.current().span_start() + 1;
                 if let Some(output) = without_comments.as_mut() {
                     output.push_str(&source[copied_until..end]);
                 }
-                let residual_closer = &parser.current().slice[2..];
+                let residual_closer = &parser.current_slice()[2..];
                 parser.step()?;
                 return Ok(WikidotLabel {
                     text: match without_comments {
@@ -10709,7 +10692,7 @@ where
                 });
             }
             Token::LeftComment => {
-                let comment_start = parser.current().span.start;
+                let comment_start = parser.current().span_start();
                 let output = without_comments
                     .get_or_insert_with(|| String::with_capacity(comment_start - start));
                 output.push_str(&source[copied_until..comment_start]);
@@ -10717,7 +10700,7 @@ where
                 let mut comment = parser.clone();
                 consume_valid_comment(&mut comment)?;
                 parser.update(&comment);
-                copied_until = parser.current().span.start;
+                copied_until = parser.current().span_start();
             }
             Token::LeftBlock => match consume_iftags_segment_fused(parser)? {
                 Some(segment) => {
@@ -10763,10 +10746,7 @@ where
 fn scan_wikidot_block_head<'r, 't>(
     opener: &mut Parser<'r, 't>,
     in_head: bool,
-) -> (bool, bool)
-where
-    'r: 't,
-{
+) -> (bool, bool) {
     let mut head_complete = !in_head;
     let mut head_has_content = false;
     if in_head {
@@ -10777,7 +10757,7 @@ where
                     head_complete = true;
                     break;
                 }
-                Token::RightLink if opener.current().slice == "]]]" => {
+                Token::RightLink if opener.current_slice() == "]]]" => {
                     let _ = opener.step();
                     head_complete = true;
                     break;
@@ -10804,10 +10784,7 @@ where
     (head_complete, head_has_content)
 }
 
-fn wikidot_target_triple_link_closes<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_target_triple_link_closes<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut scan = parser.clone();
     if scan.step().is_err() {
         return false;
@@ -10825,10 +10802,7 @@ where
     }
 }
 
-fn wikidot_target_has_complete_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_target_has_complete_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let in_table_cell = parser.in_wikidot_simple_table_cell();
     let footnote_may_own = !parser.in_footnote();
     let mut scan = parser.clone();
@@ -10901,8 +10875,8 @@ where
                             return true;
                         }
                         let size_operative = name.eq_ignore_ascii_case("size") && {
-                            let size_scan =
-                                scan.wikidot_size_opener_scan(scan.current().span.start);
+                            let size_scan = scan
+                                .wikidot_size_opener_scan(scan.current().span_start());
                             size_scan.valid() && !size_scan.demoted()
                         };
                         let open_scopes = super::inline_delimiter::OpenInlineScopes {
@@ -10952,21 +10926,15 @@ where
     }
 }
 
-pub(super) fn wikidot_label_has_complete_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+pub(super) fn wikidot_label_has_complete_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     wikidot_label_has_complete_owner_with_math(parser, true)
 }
 
 fn wikidot_label_has_complete_owner_with_math<'r, 't>(
     parser: &Parser<'r, 't>,
     check_math: bool,
-) -> bool
-where
-    'r: 't,
-{
-    let start = parser.current().span.start;
+) -> bool {
+    let start = parser.current().span_start();
     let in_span = parser.in_wikidot_span_body();
     let in_size = parser.in_wikidot_size_body();
     let in_anchor = parser.in_wikidot_anchor_body();
@@ -10997,7 +10965,7 @@ where
     let mut size_open = false;
     let mut a_open = false;
     loop {
-        traversed.push(scan.current().span.start);
+        traversed.push(scan.current().span_start());
         match scan.current().token {
             Token::Raw if raw_open => {
                 if use_cache {
@@ -11015,10 +10983,12 @@ where
             }
             Token::Quote | Token::TableColumnRight | Token::ClearFloatRight
                 if alternate_raw_open
-                    && scan.current().slice.ends_with('>')
+                    && scan.current_slice().ends_with('>')
                     && scan.look_ahead(0).is_some_and(|trailing| {
-                        ((trailing.token == Token::Other && trailing.slice == "@")
-                            || (trailing.token == Token::Raw && trailing.slice == "@@"))
+                        ((trailing.token == Token::Other
+                            && scan.token_slice(trailing) == "@")
+                            || (trailing.token == Token::Raw
+                                && scan.token_slice(trailing) == "@@"))
                             && scan.generated_for(trailing).is_none()
                     }) =>
             {
@@ -11035,7 +11005,7 @@ where
                 return true;
             }
             Token::LeftBlock => {
-                let head_start = scan.current().span.start;
+                let head_start = scan.current().span_start();
                 if wikidot_date_block_opens(&scan) {
                     if use_cache {
                         parser.cache_single_link_label_owner_scan_outcomes(
@@ -11053,9 +11023,9 @@ where
                 {
                     let footnote_head_exact = !in_head
                         || (opener.current().token == Token::RightLink
-                            && opener.current().slice == "]]]"
+                            && opener.current_slice() == "]]]"
                             && !opener.full_text().inner()
-                                [head_start..opener.current().span.start]
+                                [head_start..opener.current().span_start()]
                                 .ends_with(|ch: char| ch.is_ascii_whitespace()));
                     let (head_complete, head_has_content) =
                         scan_wikidot_block_head(&mut opener, in_head);
@@ -11100,8 +11070,9 @@ where
                                 footnote_open = true;
                             }
                             size_open |= name.eq_ignore_ascii_case("size") && {
-                                let size_scan = scan
-                                    .wikidot_size_opener_scan(scan.current().span.start);
+                                let size_scan = scan.wikidot_size_opener_scan(
+                                    scan.current().span_start(),
+                                );
                                 size_scan.valid() && !size_scan.demoted()
                             };
                             a_open |= name.eq_ignore_ascii_case("a");
@@ -11229,10 +11200,9 @@ where
     }
 }
 
-fn wikidot_label_has_complete_named_anchor_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_label_has_complete_named_anchor_owner<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> bool {
     let mut scan = parser.clone();
     let mut anchor = WikidotNamedAnchorOwnerScan::default();
     loop {
@@ -11244,7 +11214,7 @@ where
                 continue;
             }
         }
-        if anchor.advance(scan.current()) {
+        if anchor.advance(scan.current(), scan.full_text().inner()) {
             return true;
         }
 
@@ -11266,10 +11236,7 @@ where
     }
 }
 
-fn wikidot_label_has_math_opener<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_label_has_math_opener<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut scan = parser.clone();
     loop {
         if scan.current().token == Token::LeftComment {
@@ -11299,10 +11266,7 @@ where
     }
 }
 
-fn wikidot_label_has_complete_bibcite_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_label_has_complete_bibcite_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut scan = parser.clone();
     let mut bibcite = WikidotBibciteOwnerScan::default();
     loop {
@@ -11314,7 +11278,7 @@ where
                 continue;
             }
         }
-        if bibcite.advance(scan.current()) {
+        if bibcite.advance(scan.current(), scan.full_text().inner()) {
             return true;
         }
 
@@ -11336,7 +11300,7 @@ where
 }
 
 impl WikidotBibciteOwnerScan {
-    fn advance(&mut self, token: &ExtractedToken<'_>) -> bool {
+    fn advance(&mut self, token: &ExtractedToken, source: &str) -> bool {
         let restart = || {
             if token.token == Token::LeftParentheses {
                 Self::Name
@@ -11349,7 +11313,7 @@ impl WikidotBibciteOwnerScan {
             Self::Search if token.token == Token::LeftParentheses => Self::Name,
             Self::Name
                 if token.token == Token::Identifier
-                    && token.slice.eq_ignore_ascii_case("bibcite") =>
+                    && token.slice_in(source).eq_ignore_ascii_case("bibcite") =>
             {
                 Self::Separator
             }
@@ -11362,12 +11326,12 @@ impl WikidotBibciteOwnerScan {
                 return true;
             }
             Self::Label { nonempty }
-                if token.slice.chars().all(|character| {
+                if token.slice_in(source).chars().all(|character| {
                     character.is_ascii_alphanumeric() || character == '_'
                 }) =>
             {
                 Self::Label {
-                    nonempty: nonempty || !token.slice.is_empty(),
+                    nonempty: nonempty || !token.is_empty(),
                 }
             }
             _ => restart(),
@@ -11377,7 +11341,7 @@ impl WikidotBibciteOwnerScan {
 }
 
 impl WikidotNamedAnchorOwnerScan {
-    fn advance(&mut self, token: &ExtractedToken<'_>) -> bool {
+    fn advance(&mut self, token: &ExtractedToken, source: &str) -> bool {
         let restart = || {
             if token.token == Token::LeftBlockAnchor {
                 Self::Separator
@@ -11412,9 +11376,9 @@ impl WikidotNamedAnchorOwnerScan {
                 ) =>
             {
                 Self::Name {
-                    nonempty: nonempty || !token.slice.is_empty(),
+                    nonempty: nonempty || !token.is_empty(),
                     valid: valid
-                        && token.slice.chars().all(|character| {
+                        && token.slice_in(source).chars().all(|character| {
                             character.is_ascii_alphanumeric()
                                 || matches!(character, '-' | '_')
                         }),
@@ -11428,13 +11392,10 @@ impl WikidotNamedAnchorOwnerScan {
 
 pub(super) fn single_link_raw_forbids_link<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     use super::raw::RULE_RAW;
 
-    if parser.raw_forbids_link_reaches_input_end(parser.current().span.start) {
+    if parser.raw_forbids_link_reaches_input_end(parser.current().span_start()) {
         return Ok(false);
     }
 
@@ -11450,7 +11411,7 @@ where
             | Token::InputEnd => return Ok(false),
 
             Token::Url | Token::UrlStar
-                if contains_wikidot_code_token(probe.current().slice) =>
+                if contains_wikidot_code_token(probe.current_slice()) =>
             {
                 return Ok(true);
             }
@@ -11518,7 +11479,7 @@ where
                 probe.step()?;
             }
 
-            _ if probe.current().slice.starts_with('`')
+            _ if probe.current_slice().starts_with('`')
                 && backtick_starts_rawold(&probe) =>
             {
                 return Ok(true);
@@ -11812,10 +11773,10 @@ mod tests {
             let tokenization = crate::tokenize(source);
             let mut parser =
                 crate::parsing::Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < 8 {
+            while parser.current().span_start() < 8 {
                 parser.step().expect("step to label start");
             }
-            assert_eq!(parser.current().span.start, 8);
+            assert_eq!(parser.current().span_start(), 8);
             let attempt = parser.clone();
             assert!(
                 wikidot_described_email_raw_label(&parser, &attempt).is_none(),
@@ -14656,16 +14617,13 @@ mod targeted_tests {
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tokenizer::tokenize_delayed_segments;
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(kind, slice, span.start..end)
     }
 
     #[test]
@@ -14891,12 +14849,12 @@ mod targeted_tests {
         }
         let anchor_tok = token(Token::LeftBlockAnchor, "[[#", 0..3);
         let mut state = WikidotNamedAnchorOwnerScan::Separator;
-        assert!(!state.advance(&anchor_tok));
+        assert!(!state.advance(&anchor_tok, "[[#abc"));
         assert!(matches!(state, WikidotNamedAnchorOwnerScan::Separator));
         let mut state = WikidotNamedAnchorOwnerScan::Search;
-        assert!(!state.advance(&anchor_tok));
+        assert!(!state.advance(&anchor_tok, "[[#abc"));
         let name_tok = token(Token::Identifier, "abc", 3..6);
-        assert!(!state.advance(&name_tok));
+        assert!(!state.advance(&name_tok, "[[#abc"));
     }
 
     #[test]
@@ -15011,16 +14969,13 @@ mod targeted_batch4_tests {
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tokenizer::tokenize_delayed_segments;
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(kind, slice, span.start..end)
     }
 
     #[test]
@@ -15090,7 +15045,7 @@ mod targeted_batch4_tests {
         ] {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &tagged, &legacy);
-            while parser.current().span.start < 1 {
+            while parser.current().span_start() < 1 {
                 parser.step().unwrap();
             }
             let _ = collect_wikidot_described_email_label(&mut parser);
@@ -15150,7 +15105,7 @@ mod targeted_batch4_tests {
         ] {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start == 0
+            while parser.current().span_start() == 0
                 && parser.current().token == Token::InputStart
             {
                 parser.step().unwrap();
@@ -15160,7 +15115,7 @@ mod targeted_batch4_tests {
         let source = "a".repeat(MAX_WIKIDOT_SINGLE_LINK_TARGET_BYTES + 1);
         let tokenization = crate::tokenize(&source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start == 0
+        while parser.current().span_start() == 0
             && parser.current().token == Token::InputStart
         {
             parser.step().unwrap();
@@ -15181,16 +15136,13 @@ mod targeted_batch5_tests {
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tokenizer::tokenize_delayed_segments;
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(kind, slice, span.start..end)
     }
 
     #[test]
@@ -15417,7 +15369,7 @@ mod targeted_batch5_tests {
         let source = format!("{} ", "a".repeat(MAX_WIKIDOT_SINGLE_LINK_TARGET_BYTES + 1));
         let tokenization = crate::tokenize(&source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start == 0
+        while parser.current().span_start() == 0
             && parser.current().token == Token::InputStart
         {
             parser.step().expect("advance from input start");

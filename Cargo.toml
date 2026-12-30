@@ -44,6 +44,7 @@ icu_experimental = { version = "0.7", features = ["compiled_data"] }
 icu_locale = "2.4.1"
 log = "0.4"
 maplit = "1"
+memchr = "2.8.4"
 pest = "2"
 pest_derive = "2"
 rand = "0.10"

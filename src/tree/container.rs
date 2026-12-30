@@ -184,6 +184,12 @@ impl<'t> From<Container<'t>> for Vec<Element<'t>> {
     }
 }
 
+impl<'t> From<Box<Container<'t>>> for Vec<Element<'t>> {
+    fn from(container: Box<Container<'t>>) -> Vec<Element<'t>> {
+        container.elements
+    }
+}
+
 #[derive(
     Serialize, Deserialize, IntoStaticStr, Debug, Copy, Clone, Hash, PartialEq, Eq,
 )]

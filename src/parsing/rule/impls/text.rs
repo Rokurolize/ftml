@@ -30,7 +30,8 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Consuming token as plain text element");
-    let ExtractedToken { token, slice, .. } = parser.current();
+    let token = &parser.current().token;
+    let slice = &parser.current_slice();
     if *token == Token::DiscardedControl {
         if matches!(*slice, "\u{000b}" | "\u{000c}") || !parser.settings().layout.legacy()
         {
@@ -74,7 +75,7 @@ fn try_consume_fn<'r, 't>(
         }
         if crate::parsing::consume::wikidot_multispace_needs_typography_boundary(parser) {
             return ok!(Elements::Multiple(vec![
-                Element::Delayed(crate::delayed::DelayedElement::typography_boundary()),
+                Element::Delayed(crate::delayed::DelayedElement::typography_boundary(),),
                 text!(" "),
             ]));
         }
@@ -114,15 +115,15 @@ mod targeted_text_tests {
     #[test]
     fn text_rule_discarded_controls_and_whitespace_tail() {
         let page_info = PageInfo::dummy();
-        let shape = crate::tokenize("");
         let wikidot = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let wikijump = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
 
-        let tokenization = shape.with_tokens(vec![ExtractedToken {
-            token: Token::DiscardedControl,
-            slice: "\u{000b}",
-            span: 0..1,
-        }]);
+        let tokenization =
+            crate::tokenize("\u{000b}").with_tokens(vec![ExtractedToken::new(
+                Token::DiscardedControl,
+                "\u{000b}",
+                0..1,
+            )]);
         let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
         parser.set_rule(RULE_TEXT);
         assert!(matches!(
@@ -130,11 +131,12 @@ mod targeted_text_tests {
             Elements::None
         ));
 
-        let tokenization = shape.with_tokens(vec![ExtractedToken {
-            token: Token::DiscardedControl,
-            slice: "\u{0001}",
-            span: 0..1,
-        }]);
+        let tokenization =
+            crate::tokenize("\u{0001}").with_tokens(vec![ExtractedToken::new(
+                Token::DiscardedControl,
+                "\u{0001}",
+                0..1,
+            )]);
         let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
         parser.set_rule(RULE_TEXT);
         assert!(matches!(
@@ -142,11 +144,12 @@ mod targeted_text_tests {
             Elements::Single(Element::Delayed(_))
         ));
 
-        let tokenization = shape.with_tokens(vec![ExtractedToken {
-            token: Token::DiscardedControl,
-            slice: "\u{0001}",
-            span: 0..1,
-        }]);
+        let tokenization =
+            crate::tokenize("\u{0001}").with_tokens(vec![ExtractedToken::new(
+                Token::DiscardedControl,
+                "\u{0001}",
+                0..1,
+            )]);
         let mut parser = Parser::new(&tokenization, &page_info, &wikijump);
         parser.set_rule(RULE_TEXT);
         assert!(matches!(
@@ -154,22 +157,10 @@ mod targeted_text_tests {
             Elements::None
         ));
 
-        let tokenization = shape.with_tokens(vec![
-            ExtractedToken {
-                token: Token::Other,
-                slice: "x",
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 1..2,
-            },
-            ExtractedToken {
-                token: Token::LineBreak,
-                slice: "\n",
-                span: 2..3,
-            },
+        let tokenization = crate::tokenize("x \n").with_tokens(vec![
+            ExtractedToken::new(Token::Other, "x", 0..1),
+            ExtractedToken::new(Token::Whitespace, " ", 1..2),
+            ExtractedToken::new(Token::LineBreak, "\n", 2..3),
         ]);
         let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
         parser.step().expect("whitespace");

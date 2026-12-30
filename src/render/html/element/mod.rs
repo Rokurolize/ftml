@@ -126,6 +126,115 @@ fn legacy_bare_text_block(element: &Element) -> bool {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct PreviousElementSummary {
+    exists: bool,
+    bare_text_block: bool,
+    paragraph: bool,
+    collapsible: bool,
+    line_break: bool,
+    table: bool,
+}
+
+impl PreviousElementSummary {
+    fn other() -> Self {
+        Self {
+            exists: true,
+            ..Self::default()
+        }
+    }
+
+    fn from_element(element: Option<&Element<'_>>) -> Self {
+        let Some(element) = element else {
+            return Self::default();
+        };
+        Self {
+            exists: true,
+            bare_text_block: legacy_bare_text_block(element),
+            paragraph: matches!(
+                element,
+                Element::Container(container)
+                    if container.ctype() == ContainerType::Paragraph
+            ),
+            collapsible: matches!(element, Element::Collapsible(_)),
+            line_break: matches!(element, Element::LineBreak | Element::LineBreaks(_)),
+            table: matches!(element, Element::Table(_)),
+        }
+    }
+}
+
+fn render_text_run(
+    ctx: &mut HtmlContext,
+    mut run: String,
+    previous: PreviousElementSummary,
+    next_is_table: bool,
+    next_is_collapsible: bool,
+    starts_with_newline: bool,
+    run_has_content: bool,
+) {
+    let legacy = ctx.layout().legacy();
+    let prev_is_block = legacy && previous.bare_text_block;
+    let prev_is_paragraph = legacy && previous.paragraph;
+    let prev_is_collapsible = legacy && previous.collapsible;
+    let prev_is_break = legacy && previous.line_break;
+
+    if prev_is_block && run_has_content && !starts_with_newline {
+        ctx.push_raw('\n');
+    }
+    if next_is_collapsible {
+        run.truncate(run.trim_end_matches([' ', '\t']).len());
+    }
+    if prev_is_block && starts_with_newline {
+        let rest = run.strip_prefix('\n').expect("leading newline run");
+        ctx.push_raw('\n');
+        ctx.push_escaped_text(rest.trim_start_matches([' ', '\t']));
+    } else if prev_is_paragraph || prev_is_collapsible || prev_is_break {
+        ctx.push_escaped_text(run.trim_start_matches([' ', '\t']));
+    } else {
+        ctx.push_escaped_text(&run);
+    }
+    if !run.ends_with('\n')
+        && ((next_is_table && run_has_content)
+            || (next_is_collapsible
+                && (!run.is_empty()
+                    || (previous.exists && !prev_is_block && !prev_is_break))))
+    {
+        ctx.push_raw('\n');
+    }
+}
+
+fn wikidot_needs_element_separator(
+    element: &Element<'_>,
+    next: Option<&Element<'_>>,
+) -> bool {
+    matches!(
+        (element, next),
+        (Element::HorizontalRule, Some(Element::HorizontalRule))
+    ) || matches!(
+        (element, next),
+        (
+            Element::Math(prev_math),
+            Some(Element::Math(next_math)),
+        ) if self::math::wikidot_math_number_will_render(
+            prev_math.environment.as_deref(),
+            &prev_math.latex_source,
+        ) && self::math::wikidot_math_number_will_render(
+            next_math.environment.as_deref(),
+            &next_math.latex_source,
+        )
+    ) || matches!(
+        (element, next),
+        (Element::Container(prev), Some(Element::Container(next)))
+            if prev.ctype() == ContainerType::Paragraph
+                && next.ctype() == ContainerType::Div
+                && next
+                    .attributes()
+                    .get()
+                    .get("class")
+                    .is_some_and(|class| class.as_ref() == "error-block")
+    )
+}
+
 pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
     debug!("Rendering elements (length {})", elements.len());
 
@@ -135,24 +244,11 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
         match &elements[index] {
             Element::Text(_) => {
                 let legacy = ctx.layout().legacy();
-                let prev_element = index
-                    .checked_sub(1)
-                    .and_then(|previous| elements.get(previous));
-                let prev_is_block =
-                    legacy && prev_element.is_some_and(legacy_bare_text_block);
-                let prev_is_paragraph = legacy
-                    && matches!(
-                        prev_element,
-                        Some(Element::Container(container))
-                            if container.ctype() == ContainerType::Paragraph
-                    );
-                let prev_is_collapsible =
-                    legacy && matches!(prev_element, Some(Element::Collapsible { .. }));
-                let prev_is_break = legacy
-                    && matches!(
-                        prev_element,
-                        Some(Element::LineBreak | Element::LineBreaks(_))
-                    );
+                let previous = PreviousElementSummary::from_element(
+                    index
+                        .checked_sub(1)
+                        .and_then(|previous| elements.get(previous)),
+                );
                 let mut run_end = index;
                 while matches!(elements.get(run_end + 1), Some(Element::Text(_))) {
                     run_end += 1;
@@ -171,9 +267,6 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                 let run_has_content = elements[index..=run_end].iter().any(
                     |element| matches!(element, Element::Text(text) if !text.is_empty()),
                 );
-                if prev_is_block && run_has_content && !starts_with_newline {
-                    ctx.push_raw('\n');
-                }
                 let mut run = String::new();
                 while index <= run_end {
                     let Element::Text(text) = &elements[index] else {
@@ -182,28 +275,15 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                     run.push_str(text);
                     index += 1;
                 }
-                if next_is_collapsible {
-                    run.truncate(run.trim_end_matches([' ', '\t']).len());
-                }
-                if prev_is_block && starts_with_newline {
-                    let rest = run.strip_prefix('\n').expect("leading newline run");
-                    ctx.push_raw('\n');
-                    ctx.push_escaped_text(rest.trim_start_matches([' ', '\t']));
-                } else if prev_is_paragraph || prev_is_collapsible || prev_is_break {
-                    ctx.push_escaped_text(run.trim_start_matches([' ', '\t']));
-                } else {
-                    ctx.push_escaped_text(&run);
-                }
-                if !run.ends_with('\n')
-                    && ((next_is_table && run_has_content)
-                        || (next_is_collapsible
-                            && (!run.is_empty()
-                                || (prev_element.is_some()
-                                    && !prev_is_block
-                                    && !prev_is_break))))
-                {
-                    ctx.push_raw('\n');
-                }
+                render_text_run(
+                    ctx,
+                    run,
+                    previous,
+                    next_is_table,
+                    next_is_collapsible,
+                    starts_with_newline,
+                    run_has_content,
+                );
             }
             Element::BibliographyBlock {
                 index: bib_index,
@@ -211,11 +291,11 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                 ..
             } if ctx.layout().legacy() => {
                 if let Some(bibliography) = ctx.get_bibliography(*bib_index) {
-                    let title = title.ref_map(|s| s.as_ref());
+                    let title = title.ref_map(|s| s.as_ref().as_ref());
                     let title_default = ctx
                         .handle()
                         .get_message(ctx.language(), "bibliography-block-title");
-                    let title_ref: &str = title.unwrap_or(title_default);
+                    let title_ref: &str = title.map_or(title_default, |v| v);
 
                     let trailing =
                         match wikidot_bibliography_residual_crossing(bibliography) {
@@ -279,35 +359,169 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                 render_element(ctx, element);
                 index += 1;
                 if ctx.layout().legacy()
-                    && (matches!(
-                        (element, elements.get(index)),
-                        (Element::HorizontalRule, Some(Element::HorizontalRule))
-                    ) || matches!(
-                        (element, elements.get(index)),
-                        (
-                            Element::Math(prev_math),
-                            Some(Element::Math(next_math)),
-                        ) if self::math::wikidot_math_number_will_render(
-                            prev_math.environment.as_deref(),
-                            &prev_math.latex_source,
-                        ) && self::math::wikidot_math_number_will_render(
-                            next_math.environment.as_deref(),
-                            &next_math.latex_source,
-                        )
-                    ) || matches!(
-                        (element, elements.get(index)),
-                        (Element::Container(prev), Some(Element::Container(next)))
-                            if prev.ctype() == ContainerType::Paragraph
-                                && next.ctype() == ContainerType::Div
-                                && next
-                                    .attributes()
-                                    .get()
-                                    .get("class")
-                                    .is_some_and(|class| class.as_ref() == "error-block")
-                    ))
+                    && wikidot_needs_element_separator(element, elements.get(index))
                 {
                     ctx.push_raw('\n');
                 }
+            }
+        }
+    }
+}
+
+#[inline]
+fn release_element(element: &mut Element<'_>) {
+    drop(std::mem::replace(element, Element::LineBreak));
+}
+
+pub(crate) fn render_elements_releasing(
+    ctx: &mut HtmlContext,
+    elements: &mut Vec<Element<'_>>,
+) {
+    debug!(
+        "Rendering and releasing elements (length {})",
+        elements.len()
+    );
+
+    let mut index = 0;
+    let mut previous = PreviousElementSummary::default();
+    while index < elements.len() {
+        crate::work::record_work(1);
+        match &elements[index] {
+            Element::Text(_) => {
+                let legacy = ctx.layout().legacy();
+                let run_start = index;
+                let mut run_end = index;
+                while matches!(elements.get(run_end + 1), Some(Element::Text(_))) {
+                    run_end += 1;
+                }
+                let next_is_table = legacy
+                    && matches!(elements.get(run_end + 1), Some(Element::Table(_)));
+                let next_is_collapsible = legacy
+                    && matches!(
+                        elements.get(run_end + 1),
+                        Some(Element::Collapsible { .. })
+                    );
+                let starts_with_newline = matches!(
+                    &elements[index],
+                    Element::Text(text) if text.starts_with('\n')
+                );
+                let run_has_content = elements[index..=run_end].iter().any(
+                    |element| matches!(element, Element::Text(text) if !text.is_empty()),
+                );
+                let mut run = String::new();
+                while index <= run_end {
+                    let Element::Text(text) = &elements[index] else {
+                        unreachable!();
+                    };
+                    run.push_str(text);
+                    index += 1;
+                }
+                render_text_run(
+                    ctx,
+                    run,
+                    previous,
+                    next_is_table,
+                    next_is_collapsible,
+                    starts_with_newline,
+                    run_has_content,
+                );
+                for slot in &mut elements[run_start..=run_end] {
+                    release_element(slot);
+                }
+                previous = PreviousElementSummary::other();
+            }
+            Element::BibliographyBlock {
+                index: bib_index,
+                title,
+                ..
+            } if ctx.layout().legacy() => {
+                if let Some(bibliography) = ctx.get_bibliography(*bib_index) {
+                    let title = title.ref_map(|s| s.as_ref().as_ref());
+                    let title_default = ctx
+                        .handle()
+                        .get_message(ctx.language(), "bibliography-block-title");
+                    let title_ref: &str = title.map_or(title_default, |v| v);
+
+                    let trailing =
+                        match wikidot_bibliography_residual_crossing(bibliography) {
+                            Some(WikidotBibliographyResidualCrossing::OuterTable) => {
+                                elements.get(index + 1).and_then(|next| match next {
+                                    Element::Container(container)
+                                        if container.ctype()
+                                            == ContainerType::Paragraph =>
+                                    {
+                                        Some(WikidotBibliographyTrailing::InsideBibitems(
+                                            next,
+                                        ))
+                                    }
+                                    _ => None,
+                                })
+                            }
+                            Some(WikidotBibliographyResidualCrossing::OuterList) => {
+                                elements.get(index + 1).and_then(|next| match next {
+                                    Element::Container(container)
+                                        if container.ctype()
+                                            == ContainerType::Paragraph =>
+                                    {
+                                        Some(WikidotBibliographyTrailing::AfterBibitems(
+                                            next,
+                                        ))
+                                    }
+                                    _ => None,
+                                })
+                            }
+                            None => None,
+                        };
+                    let consumes_trailing = trailing.is_some();
+                    let next_previous = if consumes_trailing {
+                        PreviousElementSummary::from_element(elements.get(index + 1))
+                    } else {
+                        PreviousElementSummary::from_element(elements.get(index))
+                    };
+
+                    let title_arg = if title_ref
+                        == crate::tree::WIKIDOT_EXPLICIT_EMPTY_LABEL_MARKER
+                        || bibliography.wikidot_empty_title()
+                    {
+                        Some("")
+                    } else if title_ref.is_empty() {
+                        None
+                    } else {
+                        Some(title_ref)
+                    };
+                    render_wikidot_bibliography(ctx, title_arg, bibliography, trailing);
+                    let end = index + usize::from(consumes_trailing);
+                    for release_index in index..=end {
+                        release_element(&mut elements[release_index]);
+                    }
+                    index = end + 1;
+                    previous = next_previous;
+                } else {
+                    let next_previous =
+                        PreviousElementSummary::from_element(elements.get(index));
+                    render_element(ctx, &elements[index]);
+                    release_element(&mut elements[index]);
+                    index += 1;
+                    previous = next_previous;
+                }
+                continue;
+            }
+            _ => {
+                ctx.set_wikidot_prev_sibling_is_table(previous.table);
+                let next_previous =
+                    PreviousElementSummary::from_element(elements.get(index));
+                let needs_separator = ctx.layout().legacy()
+                    && wikidot_needs_element_separator(
+                        &elements[index],
+                        elements.get(index + 1),
+                    );
+                render_element(ctx, &elements[index]);
+                if needs_separator {
+                    ctx.push_raw('\n');
+                }
+                release_element(&mut elements[index]);
+                index += 1;
+                previous = next_previous;
             }
         }
     }
@@ -377,15 +591,15 @@ fn wikidot_break_edge_whitespace_matches_live_and_php() {
 
     let list_el = Element::List {
         ltype: ListType::Bullet,
-        items: vec![ListItem::Elements {
-            elements: vec![
+        items: Box::new(vec![ListItem::Elements {
+            elements: Box::new(vec![
                 Element::Text(Cow::Borrowed("a")),
                 Element::LineBreak,
                 Element::Text(Cow::Borrowed(" ")),
                 Element::Text(Cow::Borrowed(" b")),
-            ],
+            ]),
             attributes: AttributeMap::new(),
-        }],
+        }]),
         attributes: AttributeMap::new(),
         wikidot_explicit_block: false,
         wikidot_marker_head_spawn: false,
@@ -404,14 +618,14 @@ fn wikidot_break_edge_whitespace_matches_live_and_php() {
         ],
     };
     let tree = SyntaxTree {
-        elements: vec![Element::Table(Table {
+        elements: vec![Element::Table(Box::new(Table {
             table_type: TableType::Simple,
             rows: vec![TableRow {
                 attributes: AttributeMap::new(),
                 cells: vec![cell],
             }],
             attributes: AttributeMap::new(),
-        })],
+        }))],
         ..SyntaxTree::default()
     };
     assert_eq!(
@@ -636,6 +850,11 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             $input.ref_map(|s| s.as_ref())
         };
     }
+    macro_rules! ref_boxed_cow {
+        ($input:expr) => {
+            $input.ref_map(|s| s.as_ref().as_ref())
+        };
+    }
 
     debug!("Rendering element '{}'", element.name());
 
@@ -663,14 +882,13 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
         Element::EmailDescribed {
             email,
             label,
-            claimed_placeholder,
-            newline_placeholders,
+            details,
         } => render_email_described(
             ctx,
             email,
             label,
-            *claimed_placeholder,
-            newline_placeholders,
+            details.claimed_placeholder,
+            &details.newline_placeholders,
         ),
         Element::Delayed(delayed) => {
             if !delayed.is_invisible_boundary() {
@@ -778,7 +996,7 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             ..
         } => {
             if (ctx.layout().legacy() || !*hide) && !ctx.footnotes().is_empty() {
-                render_footnote_block(ctx, ref_cow!(title), wikidot_wrappers);
+                render_footnote_block(ctx, ref_boxed_cow!(title), wikidot_wrappers);
             }
         }
         Element::BibliographyCite {
@@ -789,7 +1007,7 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
         Element::BibliographyBlock { index, title, hide } => {
             if ctx.layout().legacy() || !*hide {
                 if let Some(bibliography) = ctx.get_bibliography(*index) {
-                    let title = title.ref_map(|s| s.as_ref());
+                    let title = title.ref_map(|s| s.as_ref().as_ref());
                     render_bibliography(ctx, title, *index, bibliography);
                 } else {
                     warn!("Missing bibliography for bibliography block index {index}");
@@ -808,7 +1026,7 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             value,
             format,
             hover,
-        } => render_date(ctx, *value, ref_cow!(format), *hover),
+        } => render_date(ctx, **value, ref_boxed_cow!(format), *hover),
         Element::Color {
             color,
             background,
@@ -906,7 +1124,7 @@ fn html_render_tolerates_partial_elements() {
         elements: vec![Element::Partial(PartialElement::ListItem(
             ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![Element::Text(cow!("partial"))],
+                elements: Box::new(vec![Element::Text(cow!("partial"))]),
             },
         ))],
         ..SyntaxTree::default()
@@ -981,7 +1199,12 @@ fn render_partial(ctx: &mut HtmlContext, partial: &PartialElement) {
                 .div()
                 .attr(attr!("class" => "collapsible-block-unfolded-link"))
                 .inner(|ctx| {
-                    render_wikidot_frame_link(ctx, hide_text.as_deref(), false, &[])
+                    render_wikidot_frame_link(
+                        ctx,
+                        hide_text.as_deref().map(|text| &**text),
+                        false,
+                        &[],
+                    )
                 });
             for _ in 0..2 {
                 ctx.push_raw_str("</div>");
@@ -1061,13 +1284,13 @@ mod targeted_element_tests {
                     title: None,
                     hide: false,
                 },
-                Element::Partial(PartialElement::WikidotCollapsibleTail(vec![
+                Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(vec![
                     Element::Text(cow!("tail")),
-                ])),
+                ]))),
                 Element::Partial(PartialElement::WikidotCollapsibleHeadingEnd),
-                Element::Partial(PartialElement::WikidotFoster(vec![Element::Text(
-                    cow!("foster"),
-                )])),
+                Element::Partial(PartialElement::WikidotFoster(Box::new(vec![
+                    Element::Text(cow!("foster")),
+                ]))),
                 Element::LiteralText(cow!("literal")),
             ],
             ..SyntaxTree::default()
@@ -1099,11 +1322,11 @@ mod targeted_element_tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let mut table_bibliography = Bibliography::new();
-        table_bibliography.add_residual(Element::Table(Table {
+        table_bibliography.add_residual(Element::Table(Box::new(Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        }));
+        })));
         let mut list_bibliography = Bibliography::new();
         list_bibliography.add_residual(Element::List {
             ltype: ListType::Bullet,
@@ -1111,7 +1334,7 @@ mod targeted_element_tests {
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
-            items: Vec::new(),
+            items: Box::new(Vec::new()),
         });
         let mut bibliographies = BibliographyList::new();
         bibliographies.push(table_bibliography);

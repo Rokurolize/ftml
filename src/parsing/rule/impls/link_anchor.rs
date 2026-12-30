@@ -55,11 +55,8 @@ fn try_consume_fn<'r, 't>(
 
 pub(super) fn try_consume_wikidot_star_anchor<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
-    if parser.current().token != Token::NumberedItem || parser.current().slice != "#" {
+) -> ParseResult<'r, 't, Elements<'t>> {
+    if parser.current().token != Token::NumberedItem || parser.current_slice() != "#" {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     parser.step()?;
@@ -68,11 +65,8 @@ where
 
 pub(super) fn try_consume_wikidot_bracket_anchor<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
-    if parser.current().token != Token::NumberedItem || parser.current().slice != "#" {
+) -> ParseResult<'r, 't, Elements<'t>> {
+    if parser.current().token != Token::NumberedItem || parser.current_slice() != "#" {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     parser.step()?;
@@ -82,11 +76,8 @@ where
 fn try_consume_anchor<'r, 't>(
     parser: &mut Parser<'r, 't>,
     target: Option<AnchorTarget>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
-    let before_name = &parser.full_text().inner()[..parser.current().span.start];
+) -> ParseResult<'r, 't, Elements<'t>> {
+    let before_name = &parser.full_text().inner()[..parser.current().span_start()];
     let follows_text = before_name
         .rsplit_once('[')
         .is_some_and(|(before, _)| before.ends_with(|ch: char| !ch.is_whitespace()));
@@ -179,8 +170,8 @@ where
 
     let element = Element::Link {
         ltype: LinkType::Anchor,
-        link: LinkLocation::Url(url),
-        label: LinkLabel::Text(label),
+        link: Box::new(LinkLocation::Url(url)),
+        label: Box::new(LinkLabel::Text(label)),
         target,
     };
     let mut output = Vec::with_capacity(4 + delayed.len());
@@ -202,12 +193,9 @@ where
 
 fn collect_wikidot_anchor_name<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<(Cow<'t, str>, usize), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(Cow<'t, str>, usize), ParseError> {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let mut copied_until = start;
     let mut without_segments = None::<String>;
 
@@ -226,8 +214,8 @@ where
     loop {
         match parser.current().token {
             Token::Whitespace => {
-                let end = parser.current().span.start;
-                let separator_width = parser.current().slice.replace('\t', "    ").len();
+                let end = parser.current().span_start();
+                let separator_width = parser.current_slice().replace('\t', "    ").len();
                 parser.step()?;
                 return Ok((finish!(end), separator_width));
             }
@@ -260,12 +248,9 @@ where
 
 fn collect_wikidot_anchor_label<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<WikidotAnchorLabel<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotAnchorLabel<'t>, ParseError> {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
 
     if parser.anchor_label_reaches_input_end(start) {
         parser.jump_to_input_end();
@@ -282,8 +267,8 @@ where
     loop {
         match parser.current().token {
             Token::RightBracket | Token::RightBlock | Token::RightLink => {
-                let end = parser.current().span.start;
-                let residual_brackets = parser.current().slice.len() - 1;
+                let end = parser.current().span_start();
+                let residual_brackets = parser.current_slice().len() - 1;
                 if let Some(output) = without_comments.as_mut() {
                     output.push_str(&source[copied_until..end]);
                 }
@@ -298,7 +283,7 @@ where
                 });
             }
             Token::LeftComment => {
-                let comment_start = parser.current().span.start;
+                let comment_start = parser.current().span_start();
                 let output = without_comments
                     .get_or_insert_with(|| String::with_capacity(comment_start - start));
                 output.push_str(&source[copied_until..comment_start]);
@@ -307,7 +292,7 @@ where
                 let comment = RULE_COMMENT.try_consume(&mut comment_parser)?;
                 delayed.extend(comment.item);
                 parser.update(&comment_parser);
-                copied_until = parser.current().span.start;
+                copied_until = parser.current().span_start();
             }
             Token::LeftBlock => match consume_iftags_segment_fused(parser)? {
                 Some(segment) => {
@@ -352,10 +337,7 @@ fn collect_anchor_text<'r, 't>(
     parser: &mut Parser<'r, 't>,
     close: &[ParseCondition],
     invalid: &[ParseCondition],
-) -> Result<Cow<'t, str>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Cow<'t, str>, ParseError> {
     Ok(collect_text_resolved_fused(
         parser,
         RULE_LINK_ANCHOR,
@@ -530,16 +512,8 @@ mod targeted_tests {
     use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

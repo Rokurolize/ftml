@@ -98,11 +98,11 @@ pub(super) fn seal_format_segment<'t>(
             // The own-line opener of the pair: live renders the leading chunk as a paragraph chunk.
             attributes.insert(WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER, Cow::Borrowed(""));
         }
-        output.push(Element::Container(Container::new(
+        output.push(Element::Container(Box::new(Container::new(
             ctype,
             mem::take(run),
             attributes,
-        )));
+        ))));
         return;
     }
     if first_list
@@ -125,11 +125,11 @@ pub(super) fn seal_format_segment<'t>(
         } else if wrap_lead {
             attributes.insert(WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER, Cow::Borrowed(""));
         }
-        output.push(Element::Container(Container::new(
+        output.push(Element::Container(Box::new(Container::new(
             ctype,
             mem::take(run),
             attributes,
-        )));
+        ))));
         return;
     }
     run.clear();
@@ -268,11 +268,11 @@ pub(super) fn segment_format_run<'t>(
         || (post_blank_gap && !run.is_empty())
     {
         *formed = true;
-        output.push(Element::Container(Container::new(
+        output.push(Element::Container(Box::new(Container::new(
             ctype,
             run,
             AttributeMap::new(),
-        )));
+        ))));
     }
     output
 }
@@ -292,7 +292,7 @@ pub(super) fn segment_format_list_items<'t>(
             ListItem::Elements { elements, .. } => {
                 if !stop_at_list {
                     let inner = mem::take(elements);
-                    *elements = segment_format_run(inner, ctype, formed, stop_at_list);
+                    **elements = segment_format_run(*inner, ctype, formed, stop_at_list);
                     if label_inside {
                         for element in elements.iter_mut() {
                             if let Element::Container(container) = element
@@ -342,7 +342,7 @@ pub(super) fn segment_color_list_items<'t>(
         match item {
             ListItem::Elements { elements, .. } => {
                 let inner = mem::take(elements);
-                *elements = segment_color_run(inner, &color, background);
+                **elements = segment_color_run(*inner, &color, background);
             }
             ListItem::SubList { element } => {
                 segment_color_list_items(element, color.clone(), background);
@@ -373,9 +373,9 @@ pub(super) fn segment_color_run<'t>(
             }
             if format_segment_has_content(&run) {
                 output.push(Element::Color {
-                    color: color.clone(),
+                    color: Box::new(color.clone()),
                     background,
-                    elements: mem::take(&mut run),
+                    elements: Box::new(mem::take(&mut run)),
                     attributes: AttributeMap::new(),
                 });
             } else {
@@ -394,9 +394,9 @@ pub(super) fn segment_color_run<'t>(
     }
     if format_segment_has_content(&run) {
         output.push(Element::Color {
-            color: color.clone(),
+            color: Box::new(color.clone()),
             background,
-            elements: run,
+            elements: Box::new(run),
             attributes: AttributeMap::new(),
         });
     }
@@ -579,7 +579,7 @@ pub(super) fn format_explicit_list_segments<'t>(
             strip_span_list_close_tail_markers(attributes);
             strip_understrike_list_close_tail_markers(attributes);
             strip_format_label_list_close_tail_markers(attributes);
-            let children = std::mem::take(elements);
+            let children = std::mem::take(elements.as_mut());
             return Some(literalised_color(&color_clone, bg_clone, children));
         }
         if !stops_at_list {
@@ -599,7 +599,7 @@ pub(super) fn format_explicit_list_segments<'t>(
                 color_clone,
                 bg_clone,
             )));
-            replacement.extend(std::mem::take(elements));
+            replacement.extend(std::mem::take(elements.as_mut()));
             replacement.push(Element::Partial(PartialElement::InlineColorClose));
             let mut cleaned = Vec::with_capacity(replacement.len());
             for element in replacement {
@@ -621,7 +621,7 @@ pub(super) fn format_explicit_list_segments<'t>(
         let Element::Color { elements, .. } = element else {
             unreachable!();
         };
-        let children = std::mem::take(elements);
+        let children = std::mem::take(elements.as_mut());
         let mut segmented: Vec<Element<'t>> = Vec::new();
         let mut current_run: Vec<Element<'t>> = Vec::new();
         let mut seen_list = false;
@@ -661,7 +661,7 @@ pub(super) fn format_explicit_list_segments<'t>(
                             segmented.push(Element::Color {
                                 color: color_clone.clone(),
                                 background: bg_clone,
-                                elements: segment_children,
+                                elements: Box::new(segment_children),
                                 attributes: seg_attrs,
                             });
                             segmented.extend(trailing);
@@ -1096,7 +1096,7 @@ mod targeted_format_scope_tests {
     fn list(items: Vec<ListItem<'static>>, explicit: bool) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: explicit,
             wikidot_marker_head_spawn: false,
@@ -1106,7 +1106,7 @@ mod targeted_format_scope_tests {
 
     fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
-            elements,
+            elements: Box::new(elements),
             attributes: AttributeMap::new(),
         }
     }
@@ -1278,23 +1278,23 @@ mod targeted_format_scope_tests {
         let _ = sequence_has_formed_format(&[
             Element::Text(cow!("x")),
             Element::Color {
-                color: cow!("red"),
+                color: Box::new(cow!("red")),
                 background: false,
-                elements: vec![Element::Text(cow!("y"))],
+                elements: Box::new(vec![Element::Text(cow!("y"))]),
                 attributes: AttributeMap::new(),
             },
         ]);
         let nested = Container::new(
             ContainerType::Hidden,
             vec![Element::Color {
-                color: cow!("red"),
+                color: Box::new(cow!("red")),
                 background: false,
-                elements: Vec::new(),
+                elements: Box::new(Vec::new()),
                 attributes: AttributeMap::new(),
             }],
             AttributeMap::new(),
         );
-        assert!(subtree_has_color(&[Element::Container(nested)]));
+        assert!(subtree_has_color(&[Element::Container(Box::new(nested))]));
     }
 }
 
@@ -1308,7 +1308,7 @@ mod targeted_format_scope_branch_tests {
     fn list(items: Vec<ListItem<'static>>, explicit: bool) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: explicit,
             wikidot_marker_head_spawn: false,
@@ -1318,7 +1318,7 @@ mod targeted_format_scope_branch_tests {
 
     fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
-            elements,
+            elements: Box::new(elements),
             attributes: AttributeMap::new(),
         }
     }
@@ -1424,9 +1424,9 @@ mod targeted_format_scope_branch_tests {
     #[test]
     fn format_explicit_list_segments_returns_none_for_non_crossing_color() {
         let mut color = Element::Color {
-            color: cow!("red"),
+            color: Box::new(cow!("red")),
             background: false,
-            elements: vec![text!("plain")],
+            elements: Box::new(vec![text!("plain")]),
             attributes: AttributeMap::new(),
         };
         assert!(format_explicit_list_segments(&mut color).is_none());
@@ -1437,13 +1437,13 @@ mod targeted_format_scope_branch_tests {
         let mut attributes = AttributeMap::new();
         attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
         let mut color = Element::Color {
-            color: cow!("red"),
+            color: Box::new(cow!("red")),
             background: false,
-            elements: vec![
+            elements: Box::new(vec![
                 list(vec![item(vec![text!("one")])], true),
                 text!("middle"),
                 list(vec![item(vec![text!("two")])], true),
-            ],
+            ]),
             attributes,
         };
         let output = format_explicit_list_segments(&mut color)
@@ -1461,9 +1461,9 @@ mod targeted_format_scope_branch_tests {
             Cow::Borrowed(""),
         );
         let mut color = Element::Color {
-            color: cow!("red"),
+            color: Box::new(cow!("red")),
             background: false,
-            elements: vec![list(vec![item(vec![text!("one")])], true)],
+            elements: Box::new(vec![list(vec![item(vec![text!("one")])], true)]),
             attributes,
         };
         let output = format_explicit_list_segments(&mut color)
@@ -1489,7 +1489,7 @@ mod targeted_format_scope_branch_tests {
         ] {
             let mut attributes = AttributeMap::new();
             attributes.insert(marker, Cow::Borrowed(""));
-            let mut container = Element::Container(Container::new(
+            let mut container = Element::Container(Box::new(Container::new(
                 ContainerType::Bold,
                 vec![
                     Element::Partial(PartialElement::InlineAnchorOpen(
@@ -1497,10 +1497,12 @@ mod targeted_format_scope_branch_tests {
                         None,
                     )),
                     list(vec![item(vec![text!("item")])], true),
-                    Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]"))),
+                    Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
+                        "[[/a]]"
+                    )))),
                 ],
                 attributes,
-            ));
+            )));
             let output = format_explicit_list_segments(&mut container)
                 .expect("anchor-straddling container was not flattened");
             assert!(matches!(
@@ -1524,11 +1526,11 @@ mod targeted_format_scope_branch_tests {
 
     #[test]
     fn format_explicit_list_segments_literalises_unformed_list_container() {
-        let mut container = Element::Container(Container::new(
+        let mut container = Element::Container(Box::new(Container::new(
             ContainerType::Bold,
             vec![list(vec![item(vec![Element::LineBreak])], true)],
             AttributeMap::new(),
-        ));
+        )));
         let output = format_explicit_list_segments(&mut container)
             .expect("unformed list container was not literalised");
         assert_eq!(output.len(), 3);

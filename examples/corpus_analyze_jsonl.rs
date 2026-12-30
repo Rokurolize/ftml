@@ -241,7 +241,7 @@ fn walk_elements(
                     labels,
                 );
             }
-            Element::Module(module) => match module {
+            Element::Module(module) => match &**module {
                 Module::ListPages { arguments, body } => {
                     let mut args = BTreeMap::new();
                     for arg in arguments {
@@ -357,11 +357,11 @@ fn walk_elements(
             }
             Element::List { items, .. } => {
                 skeleton.list_count += 1;
-                for item in items {
+                for item in items.iter() {
                     match item {
                         ListItem::Elements { elements, .. } => {
                             walk_elements(
-                                elements,
+                                elements.as_slice(),
                                 modules,
                                 attachments,
                                 links,
@@ -372,7 +372,7 @@ fn walk_elements(
                         }
                         ListItem::SubList { element } => {
                             walk_elements(
-                                std::slice::from_ref(element),
+                                std::slice::from_ref(&**element),
                                 modules,
                                 attachments,
                                 links,
@@ -410,7 +410,7 @@ fn walk_elements(
                 ltype, link, label, ..
             } => {
                 let explicit_label = explicit_link_label(label);
-                match link {
+                match &**link {
                     LinkLocation::Page(page_ref) => {
                         let target_page = page_ref.page().to_owned();
                         links.push(target_page.clone());
@@ -434,7 +434,7 @@ fn walk_elements(
                         }
                     }
                 }
-                if let LinkLabel::Text(text) = label {
+                if let LinkLabel::Text(text) = &**label {
                     labels.push(text.to_string());
                 }
             }

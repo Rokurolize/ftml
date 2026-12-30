@@ -19,7 +19,7 @@
  */
 
 use super::prelude::*;
-use crate::tree::{AnchorTarget, AttributeMap, SyntaxTree};
+use crate::tree::{AnchorTarget, AttributeMap, BibliographyList};
 use cfg_if::cfg_if;
 use ftml_render::math::DisplayStyle;
 use std::num::NonZeroUsize;
@@ -594,12 +594,17 @@ pub fn render_equation_reference(ctx: &mut HtmlContext, name: &str) {
 /// Live Wikidot numbers `[[math]]` blocks in source order: its math rule runs
 /// before the footnote rule moves footnote bodies to the footer, so a body's
 /// equations take their numbers at the footnote reference.
-pub fn preregister_wikidot_equations(ctx: &mut HtmlContext, tree: &SyntaxTree) {
+pub fn preregister_wikidot_equations(
+    ctx: &mut HtmlContext,
+    elements: &[Element<'_>],
+    bibliographies: &BibliographyList<'_>,
+    needs_footnote_block: bool,
+) {
     let order = crate::tree::wikidot_equation_order(
-        &tree.elements,
+        elements,
         ctx.footnotes(),
-        &tree.bibliographies,
-        tree.needs_footnote_block,
+        bibliographies,
+        needs_footnote_block,
     );
     for (name, index) in order.named {
         ctx.register_named_equation(&name, index);
@@ -753,7 +758,7 @@ mod targeted_math_helpers_tests {
         let open = [
             Element::Text(cow!("pre")),
             Element::Anchor {
-                elements: Vec::new(),
+                elements: Box::new(Vec::new()),
                 attributes: AttributeMap::new(),
                 target: Some(AnchorTarget::NewTab),
             },

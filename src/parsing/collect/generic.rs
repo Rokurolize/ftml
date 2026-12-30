@@ -32,7 +32,7 @@ pub fn collect<'p, 'r, 't, F>(
     invalid_conditions: &[ParseCondition],
     error_kind: Option<ParseErrorKind>,
     process: F,
-) -> ParseResult<'r, 't, &'r ExtractedToken<'t>>
+) -> ParseResult<'r, 't, &'r ExtractedToken>
 where
     F: FnMut(&mut Parser<'r, 't>) -> ParseResult<'r, 't, ()>,
 {
@@ -54,7 +54,7 @@ pub(super) fn collect_before<'p, 'r, 't, F>(
     invalid_conditions: &[ParseCondition],
     error_kind: Option<ParseErrorKind>,
     process: F,
-) -> ParseResult<'r, 't, &'r ExtractedToken<'t>>
+) -> ParseResult<'r, 't, &'r ExtractedToken>
 where
     F: FnMut(&mut Parser<'r, 't>) -> ParseResult<'r, 't, ()>,
 {
@@ -77,13 +77,12 @@ fn collect_with_terminator<'p, 'r, 't, F>(
     error_kind: Option<ParseErrorKind>,
     consume_terminator: bool,
     mut process: F,
-) -> ParseResult<'r, 't, &'r ExtractedToken<'t>>
+) -> ParseResult<'r, 't, &'r ExtractedToken>
 where
     F: FnMut(&mut Parser<'r, 't>) -> ParseResult<'r, 't, ()>,
 {
     let mut errors = Vec::new();
     let mut paragraph_safe = true;
-
     loop {
         if parser.current().token == Token::ParagraphBreak
             && parser.evaluate_any(close_conditions)
@@ -100,7 +99,7 @@ where
         }
 
         if let Some(barrier) = parser.wikidot_heading_barrier()
-            && parser.current().span.start >= barrier
+            && parser.current().span_start() >= barrier
         {
             if _rule.name() == "header" {
                 return ok!(paragraph_safe; parser.current(), errors);
@@ -116,7 +115,7 @@ where
                     .leftover
                     .map(|range| parser.full_text().inner()[range].to_owned());
                 let mut last = parser.current();
-                while parser.current().span.start < split_match.consume_end
+                while parser.current().span_start() < split_match.consume_end
                     && parser.current().token != Token::InputEnd
                 {
                     last = parser.current();
@@ -200,7 +199,7 @@ where
             matches!(
                 condition,
                 ParseCondition::TripleRunClose { run_start, .. }
-                    if parser.current().span.end == *run_start
+                    if parser.current().span_end() == *run_start
             )
         });
         if !at_triple_run_pad && parser.evaluate_any(invalid_conditions) {
@@ -215,7 +214,7 @@ where
                 })
                 && paragraph_break_in_post_list_gap(
                     parser.full_text().inner(),
-                    parser.current().span.start,
+                    parser.current().span_start(),
                 );
             if !forgiven_post_list_gap {
                 return Err(
@@ -264,10 +263,7 @@ fn simple_table_inline_closer(rule: Rule) -> Option<Token> {
 fn simple_table_inline_closer_follows<'r, 't>(
     parser: &Parser<'r, 't>,
     closer: Token,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let mut scan = parser.clone();
     if scan.step().is_err() {
         return false;
@@ -376,10 +372,7 @@ fn simple_table_split_delimiter(rule: Rule) -> Option<SplitDelimiter> {
 fn simple_table_split_closer_follows<'r, 't>(
     parser: &Parser<'r, 't>,
     delimiter: SplitDelimiter,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let ctx = SegmentCtx::from_parser(parser);
     let mut scan = parser.clone();
     if scan.step().is_err() {
@@ -419,7 +412,7 @@ where
         if !raw
             && !alternate_raw
             && triple_link_depth == 0
-            && delimiter.is_half(scan.current())
+            && delimiter.is_half(scan.current(), scan.full_text().inner())
             && scan.look_ahead(0).is_some_and(|token| {
                 matches!(token.token, Token::LeftBlock | Token::LeftComment)
             })
@@ -632,16 +625,8 @@ mod tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let base = crate::tokenize("xy");
         let custom = base.with_tokens(vec![
-            crate::parsing::ExtractedToken {
-                token: Token::Other,
-                slice: "x",
-                span: 0..1,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Other,
-                slice: "y",
-                span: 1..2,
-            },
+            crate::parsing::ExtractedToken::new(Token::Other, "x", 0..1),
+            crate::parsing::ExtractedToken::new(Token::Other, "y", 1..2),
         ]);
         let parser = Parser::new(&custom, &page_info, &settings);
         assert!(!simple_table_inline_closer_follows(&parser, Token::Bold));

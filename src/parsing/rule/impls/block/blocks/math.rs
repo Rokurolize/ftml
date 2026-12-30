@@ -71,10 +71,10 @@ fn parse_fn<'r, 't>(
         && parser
             .full_text()
             .inner()
-            .get(opener_start + 2 + name.len()..parser.current().span.start)
+            .get(opener_start + 2 + name.len()..parser.current().span_start())
             .is_some_and(str::is_empty);
     let head = if fused_empty_head {
-        parser.note_fused_name_residual(parser.current().span.end);
+        parser.note_fused_name_residual(parser.current().span_end());
         parser.step()?;
         MathHead {
             name: None,
@@ -95,7 +95,7 @@ fn parse_fn<'r, 't>(
     let fused_opener_residual = parser.settings().layout.legacy()
         && parser
             .fused_name_residual()
-            .is_some_and(|position| position <= parser.current().span.start);
+            .is_some_and(|position| position <= parser.current().span_start());
     if fused_opener_residual {
         parser.clear_fused_name_residual();
     }
@@ -216,10 +216,7 @@ struct MathHead<'t> {
 fn get_math_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
     in_head: bool,
-) -> Result<MathHead<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<MathHead<'t>, ParseError> {
     if !parser.settings().layout.legacy() {
         let name = parser.get_head_value_resolved(&BLOCK_MATH, in_head, |_, value| {
             Ok(value.and_then(|source| match source {
@@ -365,7 +362,7 @@ fn wikidot_math_crosses_bold_owner(parser: &Parser<'_, '_>, body: &str) -> bool 
         return false;
     }
 
-    let suffix = &parser.full_text().inner()[parser.current().span.start..];
+    let suffix = &parser.full_text().inner()[parser.current().span_start()..];
     let suffix = suffix.trim_start_matches([' ', '\t', '\r', '\n', '\0']);
     let Some(close) = suffix.strip_prefix("[[/") else {
         return false;
@@ -1194,7 +1191,7 @@ mod targeted_batch4_tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 6 {
+        while parser.current().span_start() < 6 {
             parser.step().unwrap();
         }
         assert!(

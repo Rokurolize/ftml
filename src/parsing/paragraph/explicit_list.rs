@@ -62,11 +62,11 @@ pub(super) fn consume_wikidot_pipe_swallowed_list_close(
             .set(None);
         return Ok(false);
     }
-    let matches_here = parser.current().span.start == close_start
+    let matches_here = parser.current().span_start() == close_start
         || (parser.current().token == Token::LineBreak
             && parser
                 .look_ahead(0)
-                .is_some_and(|tok| tok.span.start == close_start));
+                .is_some_and(|tok| tok.span_start() == close_start));
     if !matches_here {
         return Ok(false);
     }
@@ -78,7 +78,7 @@ pub(super) fn consume_wikidot_pipe_swallowed_list_close(
         .wikidot_pipe_swallowed_list_close
         .set(None);
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < close_end
+        && parser.current().span_start() < close_end
     {
         parser.step()?;
     }
@@ -798,7 +798,11 @@ pub(super) fn wikidot_handle_continued_block_boundary(
 }
 
 pub(super) fn wikidot_continued_div_is_demoted(parser: &Parser<'_, '_>) -> bool {
-    let Some(after) = parser.full_text().inner().get(parser.current().span.end..) else {
+    let Some(after) = parser
+        .full_text()
+        .inner()
+        .get(parser.current().span_end()..)
+    else {
         return false;
     };
     let Some(nl) = after.find('\n') else {
@@ -946,10 +950,9 @@ pub(super) fn wikidot_scored_explicit_list_has_internal_blank(list_source: &str)
     false
 }
 
-pub(super) fn wikidot_explicit_list_score<'r, 't>(parser: &Parser<'r, 't>) -> Option<bool>
-where
-    'r: 't,
-{
+pub(super) fn wikidot_explicit_list_score<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> Option<bool> {
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlock {
         return None;
     }
@@ -981,11 +984,11 @@ mod tests {
     use super::*;
 
     fn div_container() -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Div,
             Vec::new(),
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -1024,7 +1027,7 @@ mod tests {
         let anchor = Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: vec![div_container()],
+            elements: Box::new(vec![div_container()]),
         };
         assert!(explicit_list_element_starts_with_block(&anchor));
     }
@@ -1041,7 +1044,7 @@ mod tests {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -1051,16 +1054,16 @@ mod tests {
     fn item_element(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements,
+            elements: Box::new(elements),
         }
     }
 
     fn blockquote_element(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -1096,9 +1099,9 @@ mod tests {
         assert!(explicit_list_element_deflist_dissolves_lead(&first_bq));
         let first_bq_color = explicit_list_element(vec![item_element(vec![
             blockquote_element(vec![Element::Color {
-                color: std::borrow::Cow::Borrowed("red"),
+                color: Box::new(std::borrow::Cow::Borrowed("red")),
                 background: false,
-                elements: vec![deflist_element()],
+                elements: Box::new(vec![deflist_element()]),
                 attributes: AttributeMap::new(),
             }]),
         ])]);
@@ -1125,16 +1128,16 @@ mod tests {
         }]);
         assert!(explicit_list_element_deflist_dissolves_lead(&sub));
         let colored = explicit_list_element(vec![item_element(vec![Element::Color {
-            color: std::borrow::Cow::Borrowed("red"),
+            color: Box::new(std::borrow::Cow::Borrowed("red")),
             background: false,
-            elements: vec![deflist_element()],
+            elements: Box::new(vec![deflist_element()]),
             attributes: AttributeMap::new(),
         }])]);
         assert!(explicit_list_element_deflist_dissolves_lead(&colored));
         let anchored = explicit_list_element(vec![item_element(vec![Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: vec![deflist_element()],
+            elements: Box::new(vec![deflist_element()]),
         }])]);
         assert!(explicit_list_element_deflist_dissolves_lead(&anchored));
     }
@@ -1144,7 +1147,7 @@ mod tests {
         attributes.insert("style", std::borrow::Cow::Borrowed("list-style: none"));
         ListItem::Elements {
             attributes,
-            elements,
+            elements: Box::new(elements),
         }
     }
 
@@ -1317,7 +1320,7 @@ mod tests {
         );
         let tokenization = crate::tokenize("abc");
         let mut tokens = tokenization.tokens().to_vec();
-        tokens[0].span = 9..9;
+        tokens[0].set_span(9..9);
         let custom = tokenization.with_tokens(tokens);
         let parser = wikidot_parser(&custom, &page_info, &settings);
         assert!(!wikidot_continued_div_is_demoted(&parser));

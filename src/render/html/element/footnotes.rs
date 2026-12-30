@@ -693,8 +693,8 @@ mod tests {
     fn wikidot_footnote_tiers_assign_footer_and_outer_tiers() {
         let frame_list = Element::List {
             ltype: crate::tree::ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: vec![Element::WikidotBlockFrame(Box::new(
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![Element::WikidotBlockFrame(Box::new(
                     crate::tree::WikidotBlockFrameElement {
                         attributes: AttributeMap::new(),
                         children: vec![],
@@ -702,9 +702,9 @@ mod tests {
                         omit_close: false,
                         outer_close_eof: false,
                     },
-                ))],
+                ))]),
                 attributes: AttributeMap::new(),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -712,7 +712,7 @@ mod tests {
         };
         let empty_list = Element::List {
             ltype: crate::tree::ListType::Bullet,
-            items: vec![],
+            items: Box::new(vec![]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -880,20 +880,20 @@ mod targeted_footnote_tests {
             &[Element::Text(cow!("x"))],
             &[FootnoteRenderTier::AfterFooter],
         ));
-        let empty_paragraph = Element::Container(Container::new(
+        let empty_paragraph = Element::Container(Box::new(Container::new(
             crate::tree::ContainerType::Paragraph,
             Vec::new(),
             AttributeMap::new(),
-        ));
+        )));
         assert!(!wikidot_footnote_separator_space(
             std::slice::from_ref(&empty_paragraph),
             &[FootnoteRenderTier::InsideFooter],
         ));
-        let filled_paragraph = Element::Container(Container::new(
+        let filled_paragraph = Element::Container(Box::new(Container::new(
             crate::tree::ContainerType::Paragraph,
             vec![Element::Text(cow!("x"))],
             AttributeMap::new(),
-        ));
+        )));
         assert!(wikidot_footnote_separator_space(
             &[filled_paragraph],
             &[FootnoteRenderTier::InsideFooter],

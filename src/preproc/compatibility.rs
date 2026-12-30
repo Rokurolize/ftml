@@ -18,6 +18,14 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+fn ascii_lower_cow(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(text.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Marker {
     CenterOpen,
@@ -542,6 +550,10 @@ fn substitute(text: &mut String) {
 
 pub(super) fn substitute_for_layout(text: &mut String, wikidot: bool) {
     crate::work::observe_input(text.len());
+    if !wikidot && !text.contains("[[") && !text.starts_with('>') && !text.contains("\n>")
+    {
+        return;
+    }
     if wikidot {
         elide_empty_wikidot_footnote_block(text);
         split_wikidot_math_closer_trailing_space(text);
@@ -554,23 +566,33 @@ pub(super) fn substitute_for_layout(text: &mut String, wikidot: bool) {
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let literal_lines = literal_line_mask(&lines);
-    canonicalize_quote_prefixed_iftags(&mut lines, &literal_lines);
+    let iftags_changed = canonicalize_quote_prefixed_iftags(&mut lines, &literal_lines);
 
-    lines = lines
-        .concat()
-        .split_inclusive('\n')
-        .map(str::to_owned)
-        .collect();
-    let literal_lines = literal_line_mask(&lines);
-    if !wikidot {
-        canonicalize_unquoted_collapsible_closers(&mut lines, &literal_lines);
+    if iftags_changed {
+        lines = lines
+            .concat()
+            .split_inclusive('\n')
+            .map(str::to_owned)
+            .collect();
     }
-    canonicalize_unmatched_quoted_tab_closers(&mut lines, &literal_lines);
+    let literal_lines = literal_line_mask(&lines);
+    let collapsible_closers_changed = if !wikidot {
+        canonicalize_unquoted_collapsible_closers(&mut lines, &literal_lines)
+    } else {
+        false
+    };
+    let tab_closers_changed =
+        canonicalize_unmatched_quoted_tab_closers(&mut lines, &literal_lines);
     if wikidot {
         let literal_lines = resplit_lines(&mut lines);
         split_merged_div_close_opener_lines(&mut lines, &literal_lines);
     }
-    let mut literal_lines = literal_line_mask(&lines);
+    let mut literal_lines =
+        if collapsible_closers_changed || tab_closers_changed || wikidot {
+            literal_line_mask(&lines)
+        } else {
+            literal_lines
+        };
     if wikidot {
         canonicalize_list_cross_div_heading_close(&mut lines, &literal_lines);
         split_wikidot_quoted_div_footnote_closers(&mut lines, &literal_lines);
@@ -1573,7 +1595,11 @@ fn close_unclosed_div_after_literal_iftags(
     lines.push("[[/div]]".to_owned());
 }
 
-fn canonicalize_quote_prefixed_iftags(lines: &mut [String], literal_lines: &[bool]) {
+fn canonicalize_quote_prefixed_iftags(
+    lines: &mut [String],
+    literal_lines: &[bool],
+) -> bool {
+    let mut changed = false;
     let mut openers = Vec::new();
     let mut pairs = Vec::new();
     let mut tight_unquoted_closers = Vec::new();
@@ -1610,6 +1636,7 @@ fn canonicalize_quote_prefixed_iftags(lines: &mut [String], literal_lines: &[boo
         if shape.tight {
             hoist_tight_iftags_marker(&mut lines[open_index]);
             hoist_tight_iftags_marker(&mut lines[close_index]);
+            changed = true;
         } else if shape.spaced_inner {
             continue;
         } else {
@@ -1621,12 +1648,15 @@ fn canonicalize_quote_prefixed_iftags(lines: &mut [String], literal_lines: &[boo
                     &mut lines[close_index],
                     &shape.native_prefix,
                 );
+                changed = true;
             }
         }
     }
     for close_index in tight_unquoted_closers {
         hoist_tight_iftags_marker(&mut lines[close_index]);
+        changed = true;
     }
+    changed
 }
 
 #[derive(Debug)]
@@ -2409,7 +2439,8 @@ struct QuotedCollapsible {
 fn canonicalize_unquoted_collapsible_closers(
     lines: &mut [String],
     literal_lines: &[bool],
-) {
+) -> bool {
+    let mut changed = false;
     let mut openers: Vec<QuotedCollapsible> = Vec::new();
 
     for (index, line) in lines.iter_mut().enumerate() {
@@ -2435,6 +2466,7 @@ fn canonicalize_unquoted_collapsible_closers(
         if marker == Some(("", Marker::CollapsibleClose)) {
             if let Some(opener) = openers.pop() {
                 *line = format!("{}[[/collapsible]]{ending}", opener.prefix);
+                changed = true;
             }
             continue;
         }
@@ -2472,6 +2504,7 @@ fn canonicalize_unquoted_collapsible_closers(
             _ => {}
         }
     }
+    changed
 }
 
 #[derive(Debug)]
@@ -3526,17 +3559,18 @@ fn canonicalize_crossed_center_collapsible_closers(
 fn canonicalize_unmatched_quoted_tab_closers(
     lines: &mut [String],
     literal_lines: &[bool],
-) {
-    let has_tab_open = lines.iter().zip(literal_lines).any(|(line, literal)| {
-        if *literal {
-            return false;
+) -> bool {
+    let mut changed = false;
+    let mut has_tab_open = false;
+    let mut has_tabview_open = false;
+    for (line, literal) in lines.iter().zip(literal_lines) {
+        if *literal || !line.contains("[[") {
+            continue;
         }
-        let lower = line.to_ascii_lowercase();
-        lower.contains("[[tab]]") || lower.contains("[[tab ")
-    });
-    let has_tabview_open = lines.iter().zip(literal_lines).any(|(line, literal)| {
-        !literal && line.to_ascii_lowercase().contains("[[tabview]]")
-    });
+        let lower = ascii_lower_cow(line);
+        has_tab_open |= lower.contains("[[tab]]") || lower.contains("[[tab ");
+        has_tabview_open |= lower.contains("[[tabview]]");
+    }
 
     for (index, line) in lines.iter_mut().enumerate() {
         if literal_lines[index] {
@@ -3559,8 +3593,10 @@ fn canonicalize_unmatched_quoted_tab_closers(
             || (marker.eq_ignore_ascii_case("[[/tabview]]") && !has_tabview_open);
         if unmatched {
             *line = format!("{prefix}{ending}");
+            changed = true;
         }
     }
+    changed
 }
 
 fn literal_line_mask(lines: &[String]) -> Vec<bool> {
@@ -3578,7 +3614,11 @@ fn literal_line_mask(lines: &[String]) -> Vec<bool> {
     for (line_index, line) in lines.iter().enumerate() {
         let (body, _) = split_line(line);
         let (quote_depth, logical) = quote_depth_and_body(body);
-        let lower = logical.to_ascii_lowercase();
+        let lower = if logical.contains("[[") {
+            ascii_lower_cow(logical)
+        } else {
+            std::borrow::Cow::Borrowed(logical)
+        };
 
         if let Some(literal) = block {
             if literal.quote_depth > 0 && quote_depth < literal.quote_depth {

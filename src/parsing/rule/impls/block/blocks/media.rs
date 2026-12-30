@@ -86,7 +86,7 @@ fn build_audio<'t>(
     attributes: crate::tree::AttributeMap<'t>,
 ) -> Element<'t> {
     Element::Audio {
-        source,
+        source: Box::new(source),
         alignment,
         attributes,
     }
@@ -98,7 +98,7 @@ fn build_video<'t>(
     attributes: crate::tree::AttributeMap<'t>,
 ) -> Element<'t> {
     Element::Video {
-        source,
+        source: Box::new(source),
         alignment,
         attributes,
     }
@@ -197,8 +197,8 @@ mod tests {
                 source,
                 alignment,
                 attributes,
-            } if source
-                == &FileSource::File2 {
+            } if **source
+                == FileSource::File2 {
                     page: cow!("page"),
                     file: cow!("song.mp3"),
                 }
@@ -228,7 +228,7 @@ mod tests {
                 source,
                 alignment,
                 attributes,
-            } if source == &FileSource::Url(cow!("https://example.com/video.mp4"))
+            } if **source == FileSource::Url(cow!("https://example.com/video.mp4"))
                 && *alignment
                     == Some(FloatAlignment {
                         align: Alignment::Center,

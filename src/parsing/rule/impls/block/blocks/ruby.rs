@@ -66,7 +66,7 @@ fn ruby_text_container<'t>(
     attributes: AttributeMap<'t>,
 ) -> Element<'t> {
     let container = Container::new(ContainerType::RubyText, elements, attributes);
-    Element::Container(container)
+    Element::Container(Box::new(container))
 }
 
 fn ruby_container<'t>(
@@ -74,7 +74,7 @@ fn ruby_container<'t>(
     attributes: AttributeMap<'t>,
 ) -> Element<'t> {
     let container = Container::new(ContainerType::Ruby, elements, attributes);
-    Element::Container(container)
+    Element::Container(Box::new(container))
 }
 
 fn parse_shortcut_head<'r, 't>(
@@ -186,7 +186,7 @@ fn parse_text<'r, 't>(
         elements,
         attributes,
     };
-    let element = Element::Partial(PartialElement::RubyText(ruby_text));
+    let element = Element::Partial(PartialElement::RubyText(Box::new(ruby_text)));
 
     ok!(paragraph_safe; element, errors)
 }
@@ -208,17 +208,17 @@ fn parse_shortcut<'r, 't>(
     let head = parser.get_head_value_resolved(rule, in_head, parse_shortcut_head)?;
     let (base_text, ruby_text) = head;
 
-    let ruby_text = Element::Container(Container::new(
+    let ruby_text = Element::Container(Box::new(Container::new(
         ContainerType::RubyText,
         vec![Element::Text(ruby_text)],
         AttributeMap::new(),
-    ));
+    )));
 
-    let ruby = Element::Container(Container::new(
+    let ruby = Element::Container(Box::new(Container::new(
         ContainerType::Ruby,
         vec![Element::Text(base_text), ruby_text],
         AttributeMap::new(),
-    ));
+    )));
 
     success_elements(ruby)
 }

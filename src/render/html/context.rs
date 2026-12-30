@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::buffer;
 use super::builder::HtmlBuilder;
 use super::escape::{
     escape, escape_preserving_nul, escape_wikidot_attribute,
@@ -614,12 +615,12 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
 
     #[inline]
     pub fn push_raw(&mut self, ch: char) {
-        self.buffer().push(ch);
+        buffer::push_char(&mut self.body, ch);
     }
 
     #[inline]
     pub fn push_raw_str(&mut self, s: &str) {
-        self.buffer().push_str(s);
+        buffer::push_str(&mut self.body, s);
     }
 
     #[inline]
@@ -758,7 +759,8 @@ impl<'i, 'h, 'e, 't> From<HtmlContext<'i, 'h, 'e, 't>> for HtmlOutput {
 impl Write for HtmlContext<'_, '_, '_, '_> {
     #[inline]
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        self.buffer().write_str(s)
+        buffer::push_str(&mut self.body, s);
+        Ok(())
     }
 }
 

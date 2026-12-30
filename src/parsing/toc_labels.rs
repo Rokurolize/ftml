@@ -94,7 +94,7 @@ fn materialize_stray_scope_closers<'t>(elements: &mut Vec<Element<'t>>) {
             }
             Element::Partial(PartialElement::InlineSpanClose(ref source)) => {
                 if spans == 0 {
-                    output.push(Element::Text(source.clone()));
+                    output.push(Element::Text(source.as_ref().clone()));
                 } else {
                     spans -= 1;
                     output.push(element);
@@ -106,7 +106,7 @@ fn materialize_stray_scope_closers<'t>(elements: &mut Vec<Element<'t>>) {
             }
             Element::Partial(PartialElement::InlineSizeClose(ref source)) => {
                 if sizes == 0 {
-                    output.push(Element::Text(source.clone()));
+                    output.push(Element::Text(source.as_ref().clone()));
                 } else {
                     sizes -= 1;
                     output.push(element);
@@ -118,7 +118,7 @@ fn materialize_stray_scope_closers<'t>(elements: &mut Vec<Element<'t>>) {
             }
             Element::Partial(PartialElement::InlineAnchorClose(ref source)) => {
                 if anchors == 0 {
-                    output.push(Element::Text(source.clone()));
+                    output.push(Element::Text(source.as_ref().clone()));
                 } else {
                     anchors -= 1;
                     output.push(element);

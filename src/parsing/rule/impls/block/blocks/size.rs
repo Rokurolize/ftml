@@ -151,7 +151,7 @@ fn wikidot_size_block_boundary_line(line: &str) -> bool {
         || wikidot_size_aligned_image_line(line)
 }
 
-fn wikidot_size_empty_raw_units(body: &str) -> Option<usize> {
+fn wikidot_size_empty_raw_units(body: &str) -> Option<u32> {
     if !body.contains("@@") {
         return None;
     }
@@ -162,7 +162,7 @@ fn wikidot_size_empty_raw_units(body: &str) -> Option<usize> {
     let mut seen_visible = false;
     let mut empty_raw_after_visible = false;
     let mut visible_after_empty_raw = false;
-    let mut units_seen = 0usize;
+    let mut units_seen = 0u32;
     let mut in_para = false;
     let mut idx = 0usize;
     while idx < lines.len() {
@@ -586,19 +586,21 @@ fn wikidot_shadow_head_elements<'t>(head: &str) -> Vec<Element<'t>> {
 fn wikidot_shadow_size_open_elements<'t>(head_source: Cow<'t, str>) -> Elements<'t> {
     let mut elements = wikidot_shadow_head_elements(&head_source);
     for _ in 0..2 {
-        elements.push(Element::Partial(PartialElement::InlineSizeOpen(
+        elements.push(Element::Partial(PartialElement::InlineSizeOpen(Box::new(
+            (
+                Box::new(Cow::Borrowed("")),
+                Box::new(Cow::Borrowed("")),
+                None,
+            ),
+        ))));
+        elements.push(Element::Partial(PartialElement::InlineSizeClose(Box::new(
             Cow::Borrowed(""),
-            Cow::Borrowed(""),
-            None,
-        )));
-        elements.push(Element::Partial(PartialElement::InlineSizeClose(
-            Cow::Borrowed(""),
-        )));
+        ))));
     }
     Elements::Multiple(elements)
 }
 
-fn wikidot_steps_to_scored_explicit_list<'r: 't, 't>(
+fn wikidot_steps_to_scored_explicit_list<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> Option<usize> {
     let mut probe = parser.clone();
@@ -607,7 +609,7 @@ fn wikidot_steps_to_scored_explicit_list<'r: 't, 't>(
         probe.step().ok()?;
         steps += 1;
     }
-    if probe.current().token == Token::LineBreak && probe.current().slice != "\\" {
+    if probe.current().token == Token::LineBreak && probe.current_slice() != "\\" {
         probe.step().ok()?;
         steps += 1;
     }
@@ -716,18 +718,18 @@ fn parse_fn<'r, 't>(
                 block_end,
             )
             && parser.current().token == Token::LineBreak
-            && parser.current().span.end == table_line_start
+            && parser.current().span_end() == table_line_start
         {
             parser.step()?;
             let mut attributes = AttributeMap::new();
             attributes.insert("style", Cow::Owned(size));
             return ok!(
                 false;
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Size,
                     vec![Element::LineBreak],
                     attributes,
-                ))
+                )))
             );
         }
         parser.enter_wikidot_size_body();
@@ -738,23 +740,23 @@ fn parse_fn<'r, 't>(
             .and_then(|block_end| block_end.checked_sub(9))
             .and_then(|closer_start| {
                 let source = parser.full_text().inner();
-                let body_start = parser.current().span.start;
+                let body_start = parser.current().span_start();
                 source
                     .get(body_start..closer_start)
                     .and_then(wikidot_size_empty_raw_units)
             });
-        let size_open = Element::Partial(PartialElement::InlineSizeOpen(
-            Cow::Owned(size),
-            head_source,
+        let size_open = Element::Partial(PartialElement::InlineSizeOpen(Box::new((
+            Box::new(Cow::Owned(size)),
+            Box::new(head_source),
             empty_raw_units,
-        ));
+        ))));
         let leading_break_separator = parser.current().token == Token::Whitespace
             && parser
                 .look_ahead(0)
                 .is_some_and(|token| token.token == Token::LineBreak)
             && {
                 let source = parser.full_text().inner();
-                source[..parser.current().span.start]
+                source[..parser.current().span_start()]
                     .rfind("]]")
                     .map(|close| close + 2)
                     .is_some_and(|body_start| {
@@ -772,11 +774,11 @@ fn parse_fn<'r, 't>(
         {
             let mut attributes = AttributeMap::new();
             attributes.insert("style", Cow::Owned(leading_style));
-            let leading_breaks = Element::Container(Container::new(
+            let leading_breaks = Element::Container(Box::new(Container::new(
                 ContainerType::Size,
                 vec![Element::LineBreak, Element::LineBreak],
                 attributes,
-            ));
+            )));
             parser.step()?;
             let mut success = ParseSuccess::new(
                 Elements::Multiple(vec![leading_breaks, size_open]),

@@ -185,7 +185,7 @@ pub fn parse_alignment_block<'r, 't>(
         // consumed above.
         consume_wikidot_flat_head_break(parser, false)?;
         let shell = WikidotBlockShell::Align {
-            head: opener_start,
+            head: crate::tree::byte_index_u32(opener_start),
             alignment,
             outer_close_eof: parser.wikidot_pair_closer_on_heading_line(&pair),
         };
@@ -246,7 +246,7 @@ pub fn parse_alignment_block<'r, 't>(
         if in_quote_rows {
             crate::parsing::rule::impls::merge_quoted_body_lists(
                 &mut elements,
-                &parser.full_text().inner()[opener_start..parser.current().span.start],
+                &parser.full_text().inner()[opener_start..parser.current().span_start()],
             );
         }
         trim_wikidot_trailing_explicit_list_break(&mut elements);
@@ -279,11 +279,11 @@ pub fn parse_alignment_block<'r, 't>(
         None
     };
 
-    let element = Element::Container(Container::new(
+    let element = Element::Container(Box::new(Container::new(
         ContainerType::Align(alignment),
         elements,
         AttributeMap::new(),
-    ));
+    )));
 
     if let Some((tail_elements, extra_errors)) = crossed_li_tail {
         errors.extend(extra_errors);
@@ -305,12 +305,9 @@ fn parse_escaped_align_owner<'r, 't>(
     block_rule: &BlockRule,
     source: &'t str,
     opener_start: usize,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     let _ = parser.get_body_text(block_rule)?;
-    let owner_end = parser.current().span.start;
+    let owner_end = parser.current().span_start();
     let generated = parser.generated_in_range(opener_start..owner_end);
     if generated.is_empty() {
         ok!(true; literal_elements(&source[opener_start..owner_end]))
@@ -1191,7 +1188,7 @@ mod targeted_align_batch5_tests {
         let plain = "\u{5b}\u{5b}=]]\nA\n\u{5b}\u{5b}/=]]";
         let tokenization = crate::tokenize(plain);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 6 {
+        while parser.current().span_start() < 6 {
             parser.step().expect("advance to body");
         }
         let result = parse_escaped_align_owner(&mut parser, block_rule, plain, 0)
@@ -1213,7 +1210,7 @@ mod targeted_align_batch5_tests {
             ],
         );
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 6 {
+        while parser.current().span_start() < 6 {
             parser.step().expect("advance to delayed body");
         }
         let result = parse_escaped_align_owner(&mut parser, block_rule, delayed, 0)
@@ -1229,7 +1226,7 @@ mod targeted_align_batch5_tests {
         let opener_start = 1;
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < opener_start {
+        while parser.current().span_start() < opener_start {
             parser.step().expect("advance to opener");
         }
         while parser.current().token != Token::RightBlock {

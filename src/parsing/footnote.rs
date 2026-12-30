@@ -176,7 +176,7 @@ fn take_wrapped_list<'t>(elements: &mut Vec<Element<'t>>) -> Option<Vec<ListItem
     {
         elements.clear();
     }
-    Some(inner)
+    Some(*inner)
 }
 
 fn quote_marker_residue(text: &str) -> bool {
@@ -227,7 +227,7 @@ fn merge_trailing_one_item_list<'t>(elements: &mut Vec<Element<'t>>) -> bool {
             else {
                 unreachable!("previous element was a list");
             };
-            previous.extend(items);
+            previous.extend(*items);
             changed = true;
             continue;
         }
@@ -755,14 +755,14 @@ fn mark_bare_tail_after_empty_footnote_block(
 }
 
 struct ElementFrame<'t> {
-    parent: Option<Container<'t>>,
+    parent: Option<Box<Container<'t>>>,
     input: IntoIter<Element<'t>>,
     output: Vec<Element<'t>>,
     contains: Vec<bool>,
 }
 
 impl<'t> ElementFrame<'t> {
-    fn new(parent: Option<Container<'t>>, input: Vec<Element<'t>>) -> Self {
+    fn new(parent: Option<Box<Container<'t>>>, input: Vec<Element<'t>>) -> Self {
         let capacity = input.len();
         Self {
             parent,
@@ -775,7 +775,7 @@ impl<'t> ElementFrame<'t> {
 
 fn normalize_paragraph<'t>(
     output: &mut Vec<Element<'t>>,
-    container: Container<'t>,
+    container: Box<Container<'t>>,
     footnotes_empty: bool,
 ) {
     if footnotes_empty {
@@ -792,11 +792,11 @@ fn normalize_paragraph<'t>(
         .iter()
         .any(|element| matches!(element, Element::FootnoteBlock { .. }))
     {
-        output.push(Element::Container(Container::new(
+        output.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             children,
             attributes,
-        )));
+        ))));
         return;
     }
 
@@ -943,9 +943,9 @@ fn dissolve_footnote_block_containers<'t>(
                 out_stack
                     .last_mut()
                     .expect("dissolve output stack was empty")
-                    .push(Element::Container(Container::new(
+                    .push(Element::Container(Box::new(Container::new(
                         ctype, children, attributes,
-                    )));
+                    ))));
             }
             DissolveStep::Process(element) => {
                 if !subtree_contains_footnote_block(&element) {
@@ -1020,11 +1020,11 @@ fn push_paragraph<'t>(
     if paragraph.is_empty() {
         return;
     }
-    output.push(Element::Container(Container::new(
+    output.push(Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         std::mem::take(paragraph),
         attributes.clone(),
-    )));
+    ))));
 }
 
 fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<bool>) {
@@ -1074,11 +1074,11 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
             };
             *wikidot_inline_prefix = false;
             *wikidot_inline_suffix = false;
-            output.push(Element::Container(Container::new(
+            output.push(Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![block],
                 AttributeMap::new(),
-            )));
+            ))));
             output_contains.push(true);
             continue;
         }
@@ -1243,11 +1243,11 @@ fn repair_wikidot_inline_div_eref_and_bib<'t>(elements: &mut Vec<Element<'t>>) {
             let span_el = elements.remove(index + 1);
             elements.insert(
                 index + 1,
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     vec![span_el],
                     AttributeMap::new(),
-                )),
+                ))),
             );
             index += 2;
             continue;
@@ -1395,7 +1395,7 @@ fn needs_footnote_block_hoist(elements: &[Element<'_>]) -> bool {
                     wikidot_explicit_block: false,
                     ..
                 } => {
-                    for item in items {
+                    for item in items.iter() {
                         crate::work::record_work(1);
                         let ListItem::Elements { elements, .. } = item else {
                             continue;
@@ -1416,7 +1416,7 @@ fn needs_footnote_block_hoist(elements: &[Element<'_>]) -> bool {
                 Element::Collapsible(collapsible) => stack.push(&collapsible.elements),
                 Element::Include(include) => stack.push(&include.elements),
                 Element::List { items, .. } => {
-                    for item in items {
+                    for item in items.iter() {
                         crate::work::record_work(1);
                         match item {
                             ListItem::Elements { elements, .. } => stack.push(elements),
@@ -1487,9 +1487,9 @@ fn hoist_block_sequence<'t>(elements: Vec<Element<'t>>) -> Vec<Element<'t>> {
                 if suffix_inline {
                     output.extend(after);
                 } else if !after.is_empty() {
-                    output.push(Element::Container(Container::new(
+                    output.push(Element::Container(Box::new(Container::new(
                         ctype, after, attributes,
-                    )));
+                    ))));
                 }
             }
 
@@ -1504,7 +1504,7 @@ fn hoist_block_sequence<'t>(elements: Vec<Element<'t>>) -> Vec<Element<'t>> {
                 let (list, hoisted) = hoist_list_footnote_block(
                     ltype,
                     attributes,
-                    items,
+                    *items,
                     WikidotListFlags {
                         explicit_block: wikidot_explicit_block,
                         marker_head_spawn: wikidot_marker_head_spawn,
@@ -1538,7 +1538,7 @@ fn hoist_nested_footnote_blocks<'t>(mut element: Element<'t>) -> Element<'t> {
         }
         Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
             let children = hoist_block_sequence(std::mem::take(elements));
-            *elements = children;
+            **elements = children;
         }
         Element::Collapsible(collapsible) => {
             let children =
@@ -1580,7 +1580,7 @@ fn hoist_list_footnote_block<'t>(
         |items: Vec<ListItem<'t>>, attributes: AttributeMap<'t>| Element::List {
             ltype,
             attributes,
-            items,
+            items: Box::new(items),
             wikidot_explicit_block,
             wikidot_marker_head_spawn,
             wikidot_unclosed,
@@ -1738,10 +1738,10 @@ impl FootnoteInlineScopeKind {
     fn close_element<'t>(self) -> Element<'t> {
         match self {
             FootnoteInlineScopeKind::Span => Element::Partial(
-                PartialElement::InlineSpanClose(Cow::Borrowed("[[/span]]")),
+                PartialElement::InlineSpanClose(Box::new(Cow::Borrowed("[[/span]]"))),
             ),
             FootnoteInlineScopeKind::Size => Element::Partial(
-                PartialElement::InlineSizeClose(Cow::Borrowed("[[/size]]")),
+                PartialElement::InlineSizeClose(Box::new(Cow::Borrowed("[[/size]]"))),
             ),
         }
     }
@@ -1750,17 +1750,21 @@ impl FootnoteInlineScopeKind {
 #[derive(Debug, Clone)]
 enum FootnoteInlineScope<'t> {
     Span(AttributeMap<'t>),
-    Size(Cow<'t, str>, Cow<'t, str>, Option<usize>),
+    Size(Box<Cow<'t, str>>, Box<Cow<'t, str>>, Option<u32>),
 }
 
 impl<'t> FootnoteInlineScope<'t> {
     fn into_open_element(self) -> Element<'t> {
         match self {
-            FootnoteInlineScope::Span(attributes) => Element::Partial(
-                PartialElement::InlineSpanOpen(attributes, Cow::Borrowed(""), false),
-            ),
+            FootnoteInlineScope::Span(attributes) => {
+                Element::Partial(PartialElement::InlineSpanOpen(
+                    attributes,
+                    Box::new(Cow::Borrowed("")),
+                    false,
+                ))
+            }
             FootnoteInlineScope::Size(value, head, empty_raw_units) => Element::Partial(
-                PartialElement::InlineSizeOpen(value, head, empty_raw_units),
+                PartialElement::InlineSizeOpen(Box::new((value, head, empty_raw_units))),
             ),
         }
     }
@@ -1779,11 +1783,10 @@ fn collect_unclosed_footnote_inline_scopes<'t>(
             {
                 unclosed.push((footnote_idx, FootnoteInlineScope::Span(attrs.clone())));
             }
-            Element::Partial(PartialElement::InlineSizeOpen(
-                value,
-                head,
-                empty_raw_units,
-            )) if kind == FootnoteInlineScopeKind::Size => {
+            Element::Partial(PartialElement::InlineSizeOpen(data))
+                if kind == FootnoteInlineScopeKind::Size =>
+            {
+                let (value, head, empty_raw_units) = data.as_ref();
                 unclosed.push((
                     footnote_idx,
                     FootnoteInlineScope::Size(
@@ -1972,7 +1975,7 @@ mod tests {
                 Element::FootnoteBlock {
                     title: None,
                     hide: false,
-                    wikidot_wrappers: Vec::new(),
+                    wikidot_wrappers: Box::new(Vec::new()),
                     wikidot_inline_suffix: false,
                     wikidot_inline_prefix: false,
                     wikidot_tail_attached: false,
@@ -1981,13 +1984,13 @@ mod tests {
             ],
             AttributeMap::new(),
         );
-        let mut elements = vec![Element::Container(paragraph)];
+        let mut elements = vec![Element::Container(Box::new(paragraph))];
         for _ in 0..DEPTH {
-            elements = vec![Element::Container(Container::new(
+            elements = vec![Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 elements,
                 AttributeMap::new(),
-            ))];
+            )))];
         }
 
         normalize_wikidot_blocks(&mut elements, false);
@@ -2013,7 +2016,7 @@ mod tests {
                 Element::FootnoteBlock {
                     title: None,
                     hide: false,
-                    wikidot_wrappers: Vec::new(),
+                    wikidot_wrappers: Box::new(Vec::new()),
                     wikidot_inline_suffix: false,
                     wikidot_inline_prefix: false,
                     wikidot_tail_attached: false,
@@ -2022,13 +2025,13 @@ mod tests {
             ],
             AttributeMap::new(),
         );
-        let mut elements = vec![Element::Container(paragraph)];
+        let mut elements = vec![Element::Container(Box::new(paragraph))];
         for _ in 0..depth {
-            elements = vec![Element::Container(Container::new(
+            elements = vec![Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 elements,
                 AttributeMap::new(),
-            ))];
+            )))];
         }
         elements
     }
@@ -2039,31 +2042,31 @@ mod tests {
 
         let mut elements = deep_footnote_shape(DEPTH);
         let mut expected = vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![Element::Text(Cow::Borrowed("before"))],
                 AttributeMap::new(),
-            )),
+            ))),
             Element::FootnoteBlock {
                 title: None,
                 hide: false,
-                wikidot_wrappers: Vec::new(),
+                wikidot_wrappers: Box::new(Vec::new()),
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
             },
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![Element::Text(Cow::Borrowed("after"))],
                 AttributeMap::new(),
-            )),
+            ))),
         ];
         for _ in 0..DEPTH {
-            expected = vec![Element::Container(Container::new(
+            expected = vec![Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 expected,
                 AttributeMap::new(),
-            ))];
+            )))];
         }
 
         normalize_wikidot_blocks(&mut elements, false);
@@ -2235,7 +2238,11 @@ mod targeted_footnote_helpers_tests {
         ctype: ContainerType,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Container::new(ctype, elements, AttributeMap::new()))
+        Element::Container(Box::new(Container::new(
+            ctype,
+            elements,
+            AttributeMap::new(),
+        )))
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
@@ -2246,7 +2253,7 @@ mod targeted_footnote_helpers_tests {
         Element::FootnoteBlock {
             title: None,
             hide: false,
-            wikidot_wrappers: Vec::new(),
+            wikidot_wrappers: Box::new(Vec::new()),
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
@@ -2256,7 +2263,7 @@ mod targeted_footnote_helpers_tests {
     fn list(items: Vec<ListItem<'static>>, explicit: bool) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: explicit,
             wikidot_marker_head_spawn: false,
@@ -2266,7 +2273,7 @@ mod targeted_footnote_helpers_tests {
 
     fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
-            elements,
+            elements: Box::new(elements),
             attributes: AttributeMap::new(),
         }
     }
@@ -2294,7 +2301,7 @@ mod targeted_footnote_helpers_tests {
         assert_eq!(take_wrapped_list(&mut elements), None);
         let mut elements = vec![Element::Partial(PartialElement::ListItem(
             ListItem::Elements {
-                elements: vec![Element::Text(cow!("x"))],
+                elements: Box::new(vec![Element::Text(cow!("x"))]),
                 attributes: AttributeMap::new(),
             },
         ))];
@@ -2389,21 +2396,25 @@ mod targeted_footnote_helpers_tests {
         let mut id_attrs = marker_attrs.clone();
         id_attrs.insert("id", cow!("x"));
         let mut paragraph_elements = vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 Vec::new(),
                 marker_attrs.clone(),
-            )),
-            Element::Container(Container::new(ContainerType::Span, Vec::new(), id_attrs)),
+            ))),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Span,
+                Vec::new(),
+                id_attrs,
+            ))),
         ];
         let mut elements = vec![paragraph(std::mem::take(&mut paragraph_elements))];
         repair_wikidot_blank_footnote_spans(&mut elements);
         let mut elements = vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 Vec::new(),
                 marker_attrs,
-            )),
+            ))),
             Element::Text(cow!("x")),
         ];
         repair_wikidot_blank_footnote_spans(&mut elements);
@@ -2448,7 +2459,7 @@ mod targeted_footnote_helpers_tests {
             false,
         )));
         assert!(element_contains_footnoteblock(&Element::Anchor {
-            elements: vec![footnote_block()],
+            elements: Box::new(vec![footnote_block()]),
             attributes: AttributeMap::new(),
             target: None,
         }));
@@ -2473,9 +2484,7 @@ mod targeted_footnote_helpers_tests {
         assert!(!element_contains_footnoteblock(&Element::LineBreak));
 
         let mut footnotes = vec![vec![Element::Partial(PartialElement::InlineSizeOpen(
-            cow!("[[size]]"),
-            cow!("120%"),
-            None,
+            Box::new((Box::new(cow!("[[size]]")), Box::new(cow!("120%")), None)),
         ))]];
         let mut elements = vec![Element::Text(cow!("no footer"))];
         resolve_wikidot_footnote_trailing_inline_scopes(
@@ -2492,15 +2501,15 @@ mod targeted_footnote_helpers_tests {
             container(ContainerType::Bold, std::mem::take(&mut marker_elements)),
             container(ContainerType::Paragraph, vec![footnote_block()]),
             Element::Color {
-                color: cow!("red"),
+                color: Box::new(cow!("red")),
                 background: true,
-                elements: vec![footnote_block()],
+                elements: Box::new(vec![footnote_block()]),
                 attributes: AttributeMap::new(),
             },
             Element::Color {
-                color: cow!("blue"),
+                color: Box::new(cow!("blue")),
                 background: false,
-                elements: vec![footnote_block()],
+                elements: Box::new(vec![footnote_block()]),
                 attributes: AttributeMap::new(),
             },
         ];
@@ -2540,14 +2549,14 @@ mod targeted_footnote_helpers_tests {
             true,
         )]));
         assert!(needs_footnote_block_hoist(&[Element::Anchor {
-            elements: vec![hoistable()],
+            elements: Box::new(vec![hoistable()]),
             attributes: AttributeMap::new(),
             target: None,
         }]));
         assert!(needs_footnote_block_hoist(&[Element::Color {
-            color: cow!("red"),
+            color: Box::new(cow!("red")),
             background: false,
-            elements: vec![hoistable()],
+            elements: Box::new(vec![hoistable()]),
             attributes: AttributeMap::new(),
         }]));
         assert!(needs_footnote_block_hoist(&[Element::Collapsible(
@@ -2584,14 +2593,14 @@ mod targeted_footnote_helpers_tests {
         )]));
 
         let _ = hoist_nested_footnote_blocks(Element::Anchor {
-            elements: vec![footnote_block()],
+            elements: Box::new(vec![footnote_block()]),
             attributes: AttributeMap::new(),
             target: None,
         });
         let _ = hoist_nested_footnote_blocks(Element::Color {
-            color: cow!("red"),
+            color: Box::new(cow!("red")),
             background: false,
-            elements: vec![footnote_block()],
+            elements: Box::new(vec![footnote_block()]),
             attributes: AttributeMap::new(),
         });
         let _ = hoist_nested_footnote_blocks(Element::Collapsible(Box::new(
@@ -2674,7 +2683,7 @@ mod targeted_footnote_helpers_tests {
         Element::FootnoteBlock {
             title: None,
             hide: false,
-            wikidot_wrappers: Vec::new(),
+            wikidot_wrappers: Box::new(Vec::new()),
             wikidot_inline_suffix: inline_suffix,
             wikidot_inline_prefix: inline_prefix,
             wikidot_tail_attached: tail_attached,
@@ -2689,12 +2698,16 @@ mod targeted_footnote_helpers_tests {
         );
         id_attrs.insert("id", cow!("x"));
         let mut elements = vec![paragraph(vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 Vec::new(),
                 id_attrs.clone(),
-            )),
-            Element::Container(Container::new(ContainerType::Span, Vec::new(), id_attrs)),
+            ))),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Span,
+                Vec::new(),
+                id_attrs,
+            ))),
         ])];
         repair_wikidot_blank_footnote_spans(&mut elements);
 
@@ -2739,7 +2752,7 @@ mod targeted_footnote_core_tests {
         Element::FootnoteBlock {
             title: None,
             hide: false,
-            wikidot_wrappers: Vec::new(),
+            wikidot_wrappers: Box::new(Vec::new()),
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
@@ -2764,11 +2777,11 @@ mod targeted_footnote_core_tests {
             &elements[0],
             Element::Text(text) if text.as_ref() == "x"
         ));
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(Cow::Borrowed("y  "))],
             AttributeMap::new(),
-        ))];
+        )))];
         trim_hoisted_before(&mut elements);
         assert_eq!(elements.len(), 1);
     }
@@ -2778,11 +2791,11 @@ mod targeted_footnote_core_tests {
         let mut elements = vec![
             Element::Text(Cow::Borrowed("x-")),
             footnote_block(),
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![Element::Text(Cow::Borrowed("body"))],
                 AttributeMap::new(),
-            )),
+            ))),
         ];
         remove_empty_inline_blocks(&mut elements);
         assert_eq!(elements.len(), 2);

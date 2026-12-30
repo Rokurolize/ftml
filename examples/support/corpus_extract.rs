@@ -178,7 +178,7 @@ fn collect_prose_element(element: &Element<'_>, out: &mut String) {
         Element::EmailDescribed { label, .. } => out.push_str(label),
         Element::StandaloneButton(button) => out.push_str(&button.label),
         Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
-            collect_prose_elements(elements, out);
+            collect_prose_elements(elements.as_slice(), out);
         }
         Element::Link { link, label, .. } => render_link_prose(link, label, out),
         Element::FileLink { label, .. } => out.push_str(label),
@@ -194,7 +194,7 @@ fn collect_prose_element(element: &Element<'_>, out: &mut String) {
             push_newline(out);
         }
         Element::TabView(items) => {
-            for item in items {
+            for item in items.iter() {
                 match item {
                     TabViewItem::Tab(tab) | TabViewItem::Remote(tab) => {
                         push_newline(out);
@@ -225,12 +225,12 @@ fn collect_prose_element(element: &Element<'_>, out: &mut String) {
         }
         Element::List { items, .. } => {
             push_newline(out);
-            for item in items {
+            for item in items.iter() {
                 match item {
                     ListItem::SubList { element } => collect_prose_element(element, out),
                     ListItem::Elements { elements, .. } => {
                         if !elements.is_empty() {
-                            collect_prose_elements(elements, out);
+                            collect_prose_elements(elements.as_slice(), out);
                             push_newline(out);
                         }
                     }
@@ -255,7 +255,7 @@ fn collect_prose_element(element: &Element<'_>, out: &mut String) {
         Element::LineBreak | Element::LineBreaks(_) => push_newline(out),
         Element::Partial(partial) => match partial {
             PartialElement::ListItem(ListItem::Elements { elements, .. }) => {
-                collect_prose_elements(elements, out);
+                collect_prose_elements(elements.as_slice(), out);
                 push_newline(out);
             }
             PartialElement::ListItem(ListItem::SubList { element }) => {
@@ -359,7 +359,9 @@ where
             {
                 return extract_leading_bold(c.elements());
             }
-            Element::Color { elements, .. } => return extract_leading_bold(elements),
+            Element::Color { elements, .. } => {
+                return extract_leading_bold(elements.iter());
+            }
             _ => return None,
         }
     }
@@ -600,13 +602,18 @@ pub fn extract_blocks(
             }
             Element::List { items, .. } => {
                 flush_loose(&mut loose, out);
-                for item in items {
+                for item in items.iter() {
                     match item {
                         ListItem::Elements { elements, .. } => {
-                            if has_block_descendant(elements) {
-                                extract_blocks(elements, depth, quote_depth, out);
+                            if has_block_descendant(elements.as_slice()) {
+                                extract_blocks(
+                                    elements.as_slice(),
+                                    depth,
+                                    quote_depth,
+                                    out,
+                                );
                             } else {
-                                let text = render_prose(elements);
+                                let text = render_prose(elements.as_slice());
                                 if !text.is_empty() {
                                     let (kind, eff_depth) = if quote_depth > 0 {
                                         ("blockquote", quote_depth)
@@ -617,7 +624,9 @@ pub fn extract_blocks(
                                         kind,
                                         depth: eff_depth,
                                         title_or_label: None,
-                                        leading_bold: extract_leading_bold(elements),
+                                        leading_bold: extract_leading_bold(
+                                            elements.iter(),
+                                        ),
                                         text,
                                     });
                                 }
@@ -625,7 +634,7 @@ pub fn extract_blocks(
                         }
                         ListItem::SubList { element } => {
                             extract_blocks(
-                                std::slice::from_ref(element),
+                                std::slice::from_ref(&**element),
                                 depth,
                                 quote_depth,
                                 out,
@@ -636,7 +645,7 @@ pub fn extract_blocks(
             }
             Element::DefinitionList(items) => {
                 flush_loose(&mut loose, out);
-                for item in items {
+                for item in items.iter() {
                     let key = render_prose(&item.key_elements);
                     let val = render_prose(&item.value_elements);
                     let combined = match (key.is_empty(), val.is_empty()) {

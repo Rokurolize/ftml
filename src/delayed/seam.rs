@@ -36,7 +36,7 @@ pub(super) fn resolve_bound_suppressions(
         let DelayedNode::Suppressed { slots } = &delayed.node else {
             return Ok(false);
         };
-        for (id, kind) in slots {
+        for (id, kind) in slots.iter() {
             let Some(value) = bindings.get(id) else {
                 return Err(DelayedError::BindingSchemaMismatch);
             };
@@ -61,20 +61,34 @@ where
         visit_children_mut(element, apply_typography, classify)?;
     }
 
-    let mut output = Vec::with_capacity(elements.len());
-    let mut group = Vec::new();
-    for element in elements.drain(..) {
-        let is_text = matches!(element, Element::Text(_));
-        let is_suppression = match &element {
+    let mut suppressions = Vec::new();
+    for (index, element) in elements.iter().enumerate() {
+        let is_suppression = match element {
             Element::Delayed(delayed) => classify(delayed)?,
             _ => false,
         };
+        if is_suppression {
+            suppressions.push(index);
+        }
+    }
+    if suppressions.is_empty() {
+        elements.shrink_to_fit();
+        return Ok(());
+    }
+
+    let mut output = Vec::with_capacity(elements.len());
+    let mut group = Vec::new();
+    let mut next_suppression = 0;
+    for (index, element) in elements.drain(..).enumerate() {
+        let is_text = matches!(element, Element::Text(_));
+        let is_suppression = suppressions.get(next_suppression) == Some(&index);
+        next_suppression += usize::from(is_suppression);
         if is_text || is_suppression {
             group.push((element, is_suppression));
         } else {
             let suppression_only = flush_group(&mut group, &mut output, apply_typography);
             if suppression_only
-                && element == Element::LineBreak
+                && matches!(element, Element::LineBreak)
                 && output.last() == Some(&Element::LineBreak)
             {
                 continue;
@@ -87,6 +101,7 @@ where
     {
         output.pop();
     }
+    output.shrink_to_fit();
     *elements = output;
     Ok(())
 }
@@ -123,7 +138,7 @@ where
             }
         }
         Element::List { items, .. } => {
-            for item in items {
+            for item in items.iter_mut() {
                 match item {
                     ListItem::Elements { elements, .. } => {
                         rewrite_elements(elements, apply_typography, classify)?;
@@ -302,10 +317,9 @@ impl SeamEdit {
 
 fn last_element_is_url_owner(elements: &[Element<'_>]) -> bool {
     match elements.last() {
-        Some(Element::Link {
-            link: crate::tree::LinkLocation::Url(_),
-            ..
-        }) => true,
+        Some(Element::Link { link, .. }) => {
+            matches!(link.as_ref(), crate::tree::LinkLocation::Url(_))
+        }
         Some(Element::Text(text)) => dash_run_is_url_owned(text, text.len()),
         _ => false,
     }
@@ -524,8 +538,10 @@ mod targeted_seam_tests {
         ))]));
         assert!(last_element_is_url_owner(&[Element::Link {
             ltype: crate::tree::LinkType::Direct,
-            link: crate::tree::LinkLocation::Url(Cow::Borrowed("https://example.test")),
-            label: crate::tree::LinkLabel::Text(Cow::Borrowed("x")),
+            link: Box::new(crate::tree::LinkLocation::Url(Cow::Borrowed(
+                "https://example.test"
+            ))),
+            label: Box::new(crate::tree::LinkLabel::Text(Cow::Borrowed("x"))),
             target: None,
         }]));
         assert!(!last_element_is_url_owner(&[]));

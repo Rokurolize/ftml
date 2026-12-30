@@ -204,9 +204,10 @@ Section two
             .elements
             .iter()
             .find_map(|element| match element {
-                Element::Module(Module::ListPages { arguments, body }) => {
-                    Some((arguments, body))
-                }
+                Element::Module(module) => match &**module {
+                    Module::ListPages { arguments, body } => Some((arguments, body)),
+                    _ => None,
+                },
                 _ => None,
             })
             .expect("ListPages should be preserved as a delayed module node");
@@ -238,12 +239,16 @@ Section two
             .elements
             .iter()
             .find_map(|element| match element {
-                Element::Module(module @ Module::ListPages { .. }) => Some(module),
+                Element::Module(module)
+                    if matches!(&**module, Module::ListPages { .. }) =>
+                {
+                    Some(module)
+                }
                 _ => None,
             })
             .expect("owned tree should preserve the ListPages module");
         assert_eq!(owned_module.name(), "ListPages");
-        match owned_module {
+        match &**owned_module {
             Module::ListPages { arguments, body } => {
                 assert_eq!(arguments[1].name.as_ref(), "tag");
                 assert_eq!(arguments[1].value.as_ref(), "+scp");

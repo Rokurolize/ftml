@@ -84,15 +84,19 @@ mod tests {
         has_toc: bool,
         elements: Vec<Element<'t>>,
     ) -> Element<'t> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Header(Heading { level, has_toc }),
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn span<'t>(elements: Vec<Element<'t>>, attributes: AttributeMap<'t>) -> Element<'t> {
-        Element::Container(Container::new(ContainerType::Span, elements, attributes))
+        Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            elements,
+            attributes,
+        )))
     }
 
     #[test]

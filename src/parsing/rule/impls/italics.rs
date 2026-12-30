@@ -40,7 +40,7 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create italics (emphasis) container");
-    let opener_end = parser.current().span.end;
+    let opener_end = parser.current().span_end();
     let in_anchor_body = parser.in_wikidot_anchor_body();
 
     if parser.current().token != Token::Italics {
@@ -90,7 +90,7 @@ fn try_consume_fn<'r, 't>(
     ];
     let ctype = ContainerType::Italics;
     let inside_note = parser.in_note()
-        || parser.wikidot_note_pair_encloses(parser.current().span.start);
+        || parser.wikidot_note_pair_encloses(parser.current().span_start());
     let mut collected =
         collect_container(parser, RULE_ITALICS, ctype, &close, &invalid, None)?;
     let body_has_control =
@@ -128,7 +128,7 @@ fn try_consume_split_delimiter<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     };
     let inside_note = parser.in_note()
-        || parser.wikidot_note_pair_encloses(parser.current().span.start);
+        || parser.wikidot_note_pair_encloses(parser.current().span_start());
     validate_reachable_close(
         parser,
         Token::Italics,
@@ -136,7 +136,7 @@ fn try_consume_split_delimiter<'r, 't>(
         ReachableCloseMode::Standard,
         None,
     )?;
-    while parser.current().span.start < split_match.consume_end
+    while parser.current().span_start() < split_match.consume_end
         && parser.current().token != Token::InputEnd
     {
         parser.step()?;
@@ -240,18 +240,20 @@ fn has_ambiguous_crossed_bold_pair(parser: &Parser<'_, '_>) -> bool {
             }
             Token::Bold => saw_intermediate_bold = true,
             Token::LeftBlock | Token::LeftBlockStar => {
-                let name = block_name_at(tokens, index);
+                let name = block_name_at(parser.full_text().inner(), tokens, index);
                 if is_block_name(&name) {
                     open_blocks.push(name);
                 }
             }
             Token::LeftLink => {
-                if let Some(name) = link_name_at(tokens, index) {
+                if let Some(name) =
+                    link_name_at(parser.full_text().inner(), tokens, index)
+                {
                     open_blocks.push(name);
                 }
             }
             Token::LeftBlockEnd => {
-                let name = block_name_at(tokens, index);
+                let name = block_name_at(parser.full_text().inner(), tokens, index);
                 if !is_block_name(&name) {
                 } else if let Some(pos) = open_blocks.iter().rposition(|n| *n == name) {
                     open_blocks.truncate(pos);
@@ -280,16 +282,16 @@ fn collect_ambiguous_crossed_bold_italics<'r, 't>(
     )?;
     assert_step(parser, Token::Bold)?;
 
-    let bold = Element::Container(Container::new(
+    let bold = Element::Container(Box::new(Container::new(
         ContainerType::Bold,
         vec![text!(source)],
         AttributeMap::new(),
-    ));
-    let italics = Element::Container(Container::new(
+    )));
+    let italics = Element::Container(Box::new(Container::new(
         ContainerType::Italics,
         vec![bold],
         AttributeMap::new(),
-    ));
+    )));
     success_elements(italics)
 }
 
@@ -313,18 +315,20 @@ fn has_crossed_bold_pair(parser: &Parser<'_, '_>) -> bool {
                 break;
             }
             Token::LeftBlock | Token::LeftBlockStar => {
-                let name = block_name_at(tokens, index);
+                let name = block_name_at(parser.full_text().inner(), tokens, index);
                 if is_block_name(&name) {
                     open_blocks.push(name);
                 }
             }
             Token::LeftLink => {
-                if let Some(name) = link_name_at(tokens, index) {
+                if let Some(name) =
+                    link_name_at(parser.full_text().inner(), tokens, index)
+                {
                     open_blocks.push(name);
                 }
             }
             Token::LeftBlockEnd => {
-                let name = block_name_at(tokens, index);
+                let name = block_name_at(parser.full_text().inner(), tokens, index);
                 if !is_block_name(&name) {
                 } else if let Some(pos) = open_blocks.iter().rposition(|n| *n == name) {
                     open_blocks.truncate(pos);
@@ -360,11 +364,11 @@ fn collect_crossed_bold_italics<'r, 't>(
 
     let (inner, errors, paragraph_safe) = inner.into();
     let elements = inner.into_iter().collect();
-    let outer = Element::Container(Container::new(
+    let outer = Element::Container(Box::new(Container::new(
         ContainerType::Italics,
         elements,
         AttributeMap::new(),
-    ));
+    )));
 
     Ok(ParseSuccess::new(outer.into(), errors, paragraph_safe))
 }
@@ -517,7 +521,7 @@ mod tests {
         let mut parser =
             crate::parsing::Parser::new(&tokenization, &page_info, &settings);
         while parser.current().token != crate::parsing::Token::Other
-            || parser.current().slice != "/"
+            || parser.current_slice() != "/"
         {
             assert_ne!(parser.current().token, crate::parsing::Token::InputEnd);
             parser.step().expect("slash");

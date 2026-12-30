@@ -33,25 +33,26 @@ fn try_consume_fn<'r, 't>(
     let current = parser.current();
     debug!("Consuming token to create a clear float");
 
-    if parser.wikidot_footnote_zone_blocks(current.span.start) {
+    if parser.wikidot_footnote_zone_blocks(current.span_start()) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
     let source = parser.full_text().inner();
     let continued = source
-        .get(current.span.end..)
+        .get(current.span_end()..)
         .is_some_and(|rest| rest.starts_with("\\\n") || rest.starts_with("\\\r\n"))
         || parser.look_ahead(0).is_some_and(|token| {
             matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
-                && (token.slice.starts_with("\\\n") || token.slice.starts_with("\\\r\n"))
+                && (parser.token_slice(token).starts_with("\\\n")
+                    || parser.token_slice(token).starts_with("\\\r\n"))
         });
     if continued {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
     if parser.settings().layout.legacy() {
-        let starts_line = current.span.start == 0
-            || source.as_bytes().get(current.span.start - 1) == Some(&b'\n');
+        let starts_line = current.span_start() == 0
+            || source.as_bytes().get(current.span_start() - 1) == Some(&b'\n');
         let boundary = parser.look_ahead(0).map(|token| token.token);
         if !(starts_line
             || (parser.in_native_blockquote_line() && parser.start_of_line()))
@@ -63,8 +64,8 @@ fn try_consume_fn<'r, 't>(
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
     } else {
-        let starts_line = current.span.start == 0
-            || source.as_bytes().get(current.span.start - 1) == Some(&b'\n');
+        let starts_line = current.span_start() == 0
+            || source.as_bytes().get(current.span_start() - 1) == Some(&b'\n');
         if !(parser.start_of_line() || starts_line) {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }

@@ -117,7 +117,7 @@ pub fn render_email_described(
     ctx: &mut HtmlContext,
     email: &str,
     label: &str,
-    claimed_placeholder: Option<usize>,
+    claimed_placeholder: Option<u32>,
     newline_placeholders: &[usize],
 ) {
     debug!("Rendering described email address");

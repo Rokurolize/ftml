@@ -31,12 +31,12 @@ fn try_consume_fn<'r, 't>(
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Consuming token to create a horizontal rule");
     let source = parser.full_text().inner().as_bytes();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     if parser.wikidot_footnote_zone_blocks(start) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let continued = source
-        .get(parser.current().span.end..)
+        .get(parser.current().span_end()..)
         .is_some_and(|rest| rest.starts_with(b"\\\n") || rest.starts_with(b"\\\r\n"));
     if continued {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));

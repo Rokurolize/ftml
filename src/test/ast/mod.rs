@@ -283,7 +283,8 @@ fn ast_elements_exercise_surface_helpers() {
 
 #[test]
 fn partial_element_surface_helpers() {
-    let partial = Element::Partial(PartialElement::RubyText(RubyText::default()));
+    let partial =
+        Element::Partial(PartialElement::RubyText(Box::new(RubyText::default())));
 
     assert_eq!(partial.name(), "RubyText");
     let _owned_partial = partial.to_owned();
@@ -300,7 +301,8 @@ fn partial_element_surface_helpers() {
 
 #[test]
 fn structural_partial_element_is_paragraph_unsafe() {
-    let partial = Element::Partial(PartialElement::RubyText(RubyText::default()));
+    let partial =
+        Element::Partial(PartialElement::RubyText(Box::new(RubyText::default())));
 
     assert!(!partial.paragraph_safe());
 }

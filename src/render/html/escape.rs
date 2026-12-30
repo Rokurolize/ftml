@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::buffer;
 use crate::preproc::typography::{
     WIKIDOT_LEFT_GUILLEMET_SENTINEL, WIKIDOT_LITERAL_BDQUO_SENTINEL,
     WIKIDOT_LITERAL_ELLIPSIS_SENTINEL, WIKIDOT_LITERAL_EM_DASH_SENTINEL,
@@ -33,7 +34,7 @@ fn ascii_without_escape_bytes(s: &str, specials: &[u8]) -> bool {
 
 pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
     if ascii_without_escape_bytes(s, b" ><&'\"\0") {
-        buffer.push_str(s);
+        buffer::push_str(buffer, s);
         return;
     }
     let buffer_start = buffer.len();
@@ -52,15 +53,15 @@ pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
         };
 
         if start < index {
-            buffer.push_str(&s[start..index]);
+            buffer::push_str(buffer, &s[start..index]);
         }
 
-        buffer.push_str(escaped);
+        buffer::push_str(buffer, escaped);
         start = index + 1;
     }
 
     if start < s.len() {
-        buffer.push_str(&s[start..]);
+        buffer::push_str(buffer, &s[start..]);
     }
     if !s.is_ascii()
         && let restored =
@@ -77,13 +78,13 @@ pub fn escape_wikidot_raw(buffer: &mut String, s: &str) {
             .replace(WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, "&#160;")
             .replace(WIKIDOT_STRIPPED_FFFD_SENTINEL, "");
         buffer.truncate(buffer_start);
-        buffer.push_str(&escaped);
+        buffer::push_str(buffer, &escaped);
     }
 }
 
 pub fn escape_wikidot_math(buffer: &mut String, s: &str) {
     if ascii_without_escape_bytes(s, b"<>&\"\0") {
-        buffer.push_str(s);
+        buffer::push_str(buffer, s);
         return;
     }
     let buffer_start = buffer.len();
@@ -100,15 +101,15 @@ pub fn escape_wikidot_math(buffer: &mut String, s: &str) {
         };
 
         if start < index {
-            buffer.push_str(&s[start..index]);
+            buffer::push_str(buffer, &s[start..index]);
         }
 
-        buffer.push_str(escaped);
+        buffer::push_str(buffer, escaped);
         start = index + 1;
     }
 
     if start < s.len() {
-        buffer.push_str(&s[start..]);
+        buffer::push_str(buffer, &s[start..]);
     }
     if !s.is_ascii()
         && let restored =
@@ -125,7 +126,7 @@ pub fn escape_wikidot_math(buffer: &mut String, s: &str) {
             .replace(WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, "&#160;")
             .replace(WIKIDOT_STRIPPED_FFFD_SENTINEL, "");
         buffer.truncate(buffer_start);
-        buffer.push_str(&escaped);
+        buffer::push_str(buffer, &escaped);
     }
 }
 
@@ -141,7 +142,7 @@ fn escape_with_apostrophe_mode(
 ) {
     let specials: &[u8] = if preserve_nul { b"><&'\"" } else { b"><&'\"\0" };
     if ascii_without_escape_bytes(s, specials) {
-        buffer.push_str(s);
+        buffer::push_str(buffer, s);
         return;
     }
     let buffer_start = buffer.len();
@@ -159,22 +160,22 @@ fn escape_with_apostrophe_mode(
         };
 
         if start < index {
-            buffer.push_str(&s[start..index]);
+            buffer::push_str(buffer, &s[start..index]);
         }
 
-        buffer.push_str(escaped);
+        buffer::push_str(buffer, escaped);
         start = index + 1;
     }
 
     if start < s.len() {
-        buffer.push_str(&s[start..]);
+        buffer::push_str(buffer, &s[start..]);
     }
     if !s.is_ascii()
         && let std::borrow::Cow::Owned(restored) =
             restore_wikidot_literal_typography_sentinels(&buffer[buffer_start..])
     {
         buffer.truncate(buffer_start);
-        buffer.push_str(&restored);
+        buffer::push_str(buffer, &restored);
     }
 }
 
@@ -218,15 +219,15 @@ fn escape_wikidot_text_ascii(
         };
 
         if start < index {
-            buffer.push_str(&s[start..index]);
+            buffer::push_str(buffer, &s[start..index]);
         }
 
-        buffer.push_str(escaped);
+        buffer::push_str(buffer, escaped);
         start = index + 1;
     }
 
     if start < s.len() {
-        buffer.push_str(&s[start..]);
+        buffer::push_str(buffer, &s[start..]);
     }
 }
 
@@ -267,15 +268,15 @@ fn escape_wikidot_text_content_mode(buffer: &mut String, s: &str, preserve_nul: 
         };
 
         if start < index {
-            buffer.push_str(&s[start..index]);
+            buffer::push_str(buffer, &s[start..index]);
         }
 
-        buffer.push_str(escaped);
+        buffer::push_str(buffer, escaped);
         start = index + ch.len_utf8();
     }
 
     if start < s.len() {
-        buffer.push_str(&s[start..]);
+        buffer::push_str(buffer, &s[start..]);
     }
 }
 
@@ -292,7 +293,7 @@ pub fn escape_wikidot_attribute(buffer: &mut String, s: &str) {
             .replace(WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL, "&#160;")
             .replace(WIKIDOT_STRIPPED_FFFD_SENTINEL, "");
         buffer.truncate(buffer_start);
-        buffer.push_str(&escaped);
+        buffer::push_str(buffer, &escaped);
     }
 }
 
@@ -302,7 +303,7 @@ pub fn escape_wikidot_iframe_attribute(buffer: &mut String, s: &str) {
     if !s.is_ascii() && buffer[buffer_start..].contains('\u{a0}') {
         let escaped = buffer[buffer_start..].replace('\u{a0}', "&nbsp;");
         buffer.truncate(buffer_start);
-        buffer.push_str(&escaped);
+        buffer::push_str(buffer, &escaped);
     }
 }
 
@@ -356,15 +357,15 @@ fn escape_wikidot_text_mode(buffer: &mut String, s: &str, preserve_nul: bool) {
         };
 
         if start < index {
-            buffer.push_str(&s[start..index]);
+            buffer::push_str(buffer, &s[start..index]);
         }
 
-        buffer.push_str(escaped);
+        buffer::push_str(buffer, escaped);
         start = index + ch.len_utf8();
     }
 
     if start < s.len() {
-        buffer.push_str(&s[start..]);
+        buffer::push_str(buffer, &s[start..]);
     }
 }
 

@@ -98,11 +98,11 @@ fn apply_wikidot_footnote_body_source_adjustments<'t>(
             "style",
             cow!(crate::tree::Alignment::Center.wd_html_style())
         ));
-        elements.push(Element::Container(Container::new(
+        elements.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(cow!(text))],
             attributes,
-        )));
+        ))));
     }
 }
 
@@ -330,15 +330,15 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
                     && !trailing.ends_with(marker)
                     && trailing != literal
                 {
-                    elements.push(Element::Container(Container::new(
+                    elements.push(Element::Container(Box::new(Container::new(
                         ContainerType::Blockquote,
-                        vec![Element::Container(Container::new(
+                        vec![Element::Container(Box::new(Container::new(
                             ContainerType::Paragraph,
                             vec![text!(marker)],
                             AttributeMap::new(),
-                        ))],
+                        )))],
                         AttributeMap::new(),
-                    )));
+                    ))));
                 }
             }
             Some(WikidotFootnoteCloserLine::Literal {
@@ -488,16 +488,16 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
         ));
     }
     if yielded_collapsible {
-        reference_elements.push(Element::Container(Container::new(
+        reference_elements.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Footnote(reference)],
             AttributeMap::new(),
-        )));
+        ))));
         parser.set_footnote_block();
         reference_elements.push(Element::FootnoteBlock {
             title: None,
             hide: false,
-            wikidot_wrappers: Vec::new(),
+            wikidot_wrappers: Box::new(Vec::new()),
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
@@ -506,7 +506,7 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
         reference_elements.push(Element::Footnote(reference));
         if yielded_span {
             reference_elements.push(Element::Partial(PartialElement::InlineSpanClose(
-                cow!("[[/span]]"),
+                Box::new(cow!("[[/span]]")),
             )));
         }
     }
@@ -799,11 +799,11 @@ fn wikidot_wrap_leading_ff_literal_div<'t>(elements: &mut [Element<'t>]) {
         _ => None,
     };
     if let Some(stripped) = stripped {
-        elements[0] = Element::Container(Container::new(
+        elements[0] = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(Cow::Owned(stripped))],
             AttributeMap::new(),
-        ));
+        )));
     }
 }
 
@@ -1197,14 +1197,14 @@ fn wikidot_unclosed_before_bibliography_closer(
 
 fn wikidot_quote_close_tail_at(parser: &Parser<'_, '_>, opener_start: usize) -> bool {
     let source = parser.full_text().inner();
-    let Some(before) = source.get(opener_start..parser.current().span.start) else {
+    let Some(before) = source.get(opener_start..parser.current().span_start()) else {
         return false;
     };
     let Some(closer) = before.rfind("[[/footnote]]") else {
         return false;
     };
     let closer_end = opener_start + closer + "[[/footnote]]".len();
-    let Some(tail) = source.get(closer_end..parser.current().span.end) else {
+    let Some(tail) = source.get(closer_end..parser.current().span_end()) else {
         return false;
     };
     if tail.is_empty()
@@ -1391,11 +1391,11 @@ fn restore_wikidot_footnote_trailing_colon_line<'t>(
     ) {
         elements.push(Element::LineBreak);
     }
-    elements.push(Element::Container(Container::new(
+    elements.push(Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         vec![text!(":")],
         AttributeMap::new(),
-    )));
+    ))));
 }
 
 fn wikidot_joined_definition_term_swallows_footnote(
@@ -1465,14 +1465,11 @@ fn wikidot_token_space_precedes_footnote(source: &str, opener_start: usize) -> b
 
 fn wikidot_leave_enclosing_closer_for_parent<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<String>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<String>, ParseError> {
     if !parser.wikidot_footnote_at_enclosing_closer() {
         return Ok(None);
     }
-    let close_start = parser.current().span.start;
+    let close_start = parser.current().span_start();
     let mut probe = parser.clone();
     let Ok(name) = probe.get_end_block() else {
         unreachable!("wikidot_footnote_at_enclosing_closer already validated end block");
@@ -1484,7 +1481,7 @@ where
     if bare.eq_ignore_ascii_case("span") {
         let close_token = format!("[[/{bare}]]");
         let end_byte = close_start + close_token.len();
-        while parser.current().span.start < end_byte {
+        while parser.current().span_start() < end_byte {
             parser.step()?;
         }
         if parser.current().token == Token::LineBreak {
@@ -1495,7 +1492,7 @@ where
     let borrowed_state = parser.clone();
     let close_token = format!("[[/{bare}]]");
     let end_byte = close_start + close_token.len();
-    while parser.current().span.start < end_byte {
+    while parser.current().span_start() < end_byte {
         parser.step()?;
     }
     if parser.current().token == Token::LineBreak {
@@ -1509,7 +1506,7 @@ where
                     .get_end_block()
                     .ok()
                     .is_some_and(|name| name.eq_ignore_ascii_case("footnote"))
-                    .then(|| parser.current().span.start)
+                    .then(|| parser.current().span_start())
             })
             .flatten();
         parser.update(&borrowed_state);
@@ -1520,10 +1517,7 @@ where
 
 fn wikidot_consume_pending_footnote_ref_closer<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<(), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(), ParseError> {
     if parser.current().token != Token::LeftBlockEnd {
         return Ok(());
     }
@@ -1580,11 +1574,11 @@ fn wikidot_footnote_trailing_text(elements: &[Element<'_>]) -> String {
 }
 
 fn wikidot_footnote_marker_paragraph(marker: &str) -> Element<'static> {
-    Element::Container(Container::new(
+    Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         vec![Element::Text(Cow::Owned(marker.to_owned()))],
         AttributeMap::new(),
-    ))
+    )))
 }
 
 fn wikidot_footnote_literal_text(marker: &str) -> String {
@@ -1680,7 +1674,7 @@ fn wikidot_footnote_closer_line_marker<'r, 't>(
     opener_start: usize,
 ) -> Option<WikidotFootnoteCloserLine<'t>> {
     let source = parser.full_text().inner();
-    let mut end = parser.current().span.start.min(source.len());
+    let mut end = parser.current().span_start().min(source.len());
     while end > 0 && matches!(source.as_bytes()[end - 1], b' ' | b'\t') {
         end -= 1;
     }
@@ -1920,7 +1914,11 @@ fn merge_wikidot_footnote_literal_div_tail(elements: &mut Vec<Element<'_>>) {
             }
             elements.insert(
                 opener_index,
-                Element::Container(Container::new(ctype, contents, AttributeMap::new())),
+                Element::Container(Box::new(Container::new(
+                    ctype,
+                    contents,
+                    AttributeMap::new(),
+                ))),
             );
             for (offset, child) in children.into_iter().enumerate() {
                 elements.insert(opener_index + 1 + offset, child);
@@ -1975,23 +1973,23 @@ fn repair_wikidot_footnote_bibliography_marker_line<'t>(
                 ListType::Numbered
             },
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![text],
-            }],
+                elements: Box::new(vec![text]),
+            }]),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
         },
-        '>' => Element::Container(Container::new(
+        '>' => Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
-            vec![Element::Container(Container::new(
+            vec![Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![text],
                 AttributeMap::new(),
-            ))],
+            )))],
             AttributeMap::new(),
-        )),
+        ))),
         _ => unreachable!("line.chars().next() matched '*' | '#' | '>' above"),
     };
     if matches!(elements.get(elements.len() - 2), Some(Element::LineBreak)) {
@@ -2296,9 +2294,9 @@ fn parse_footnote_block<'r, 't>(
     parser.set_footnote_block();
 
     let element = Element::FootnoteBlock {
-        title,
+        title: title.map(Box::new),
         hide,
-        wikidot_wrappers: Vec::new(),
+        wikidot_wrappers: Box::new(Vec::new()),
         wikidot_inline_suffix: inline_suffix
             || (trailing_ws_newline && !nonempty_trailing_ws_before_unscored_list),
         wikidot_inline_prefix: inline_prefix || leading_ws_prefix,
@@ -2389,14 +2387,14 @@ fn footnote_block_has_inline_suffix(parser: &Parser<'_, '_>) -> bool {
     }
 
     let source = parser.full_text().inner();
-    if let Some(after_sentinel) = source[current.span.start..]
+    if let Some(after_sentinel) = source[current.span_start()..]
         .strip_prefix(crate::preproc::WIKIDOT_TABLE_SPLIT_FOOTNOTEBLOCK_SENTINEL)
     {
         return after_sentinel
             .strip_prefix('\n')
             .is_some_and(|rest| rest.starts_with("||"));
     }
-    let whitespace_run = source[..current.span.start]
+    let whitespace_run = source[..current.span_start()]
         .bytes()
         .rev()
         .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
@@ -2405,7 +2403,7 @@ fn footnote_block_has_inline_suffix(parser: &Parser<'_, '_>) -> bool {
         return false;
     }
     if matches!(current.token, Token::Whitespace) {
-        return match source[current.span.start..]
+        return match source[current.span_start()..]
             .chars()
             .find(|character| !matches!(character, ' ' | '\t'))
         {
@@ -2425,7 +2423,7 @@ fn footnote_block_tail_attached(parser: &Parser<'_, '_>) -> bool {
         Token::ParagraphBreak | Token::InputEnd => false,
         Token::Whitespace => {
             let source = parser.full_text().inner();
-            source[current.span.start..]
+            source[current.span_start()..]
                 .chars()
                 .find(|character| !matches!(character, ' ' | '\t'))
                 .is_some_and(|character| !matches!(character, '\n' | '\r'))
@@ -2860,12 +2858,12 @@ fn wikidot_footnote_zone_end(parser: &Parser<'_, '_>) -> usize {
             Token::InputEnd => return usize::MAX,
             Token::LineBreak | Token::ParagraphBreak => {
                 if !in_comment && line_has_content {
-                    return token.span.end;
+                    return token.span_end();
                 }
             }
             Token::Whitespace => {}
             Token::DiscardedControl => {
-                if token.slice == "\u{000c}" {
+                if scan.token_slice(token) == "\u{000c}" {
                     line_has_content = true;
                 }
             }
@@ -2876,7 +2874,7 @@ fn wikidot_footnote_zone_end(parser: &Parser<'_, '_>) -> usize {
                 if !in_comment
                     && scan.look_ahead(0).is_some_and(|next| {
                         next.token == Token::Identifier
-                            && next.slice.eq_ignore_ascii_case("footnote")
+                            && scan.token_slice(next).eq_ignore_ascii_case("footnote")
                     })
                 {
                     return usize::MAX;
@@ -2887,7 +2885,7 @@ fn wikidot_footnote_zone_end(parser: &Parser<'_, '_>) -> usize {
             }
             _ => {
                 if !in_comment {
-                    let slice = token.slice;
+                    let slice = scan.token_slice(token);
                     if slice.contains('\n') {
                         let mut offset = 0usize;
                         let mut segments = slice.split('\n').peekable();
@@ -2896,7 +2894,7 @@ fn wikidot_footnote_zone_end(parser: &Parser<'_, '_>) -> usize {
                                 line.chars().any(|character| !character.is_whitespace());
                             if segments.peek().is_some() {
                                 if line_has_content || line_content {
-                                    return token.span.start + offset + line.len() + 1;
+                                    return token.span_start() + offset + line.len() + 1;
                                 }
                                 offset += line.len() + 1;
                             } else if line_content {
@@ -3153,11 +3151,11 @@ mod targeted_footnote_block_tests {
             0,
         );
         assert!(elements.contains(&Element::Text(Cow::Borrowed(":"))));
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(Cow::Borrowed(":"))],
             AttributeMap::new(),
-        ))];
+        )))];
         restore_wikidot_footnote_trailing_colon_line(
             &mut elements,
             "[[footnote]]: a\n:[[/footnote]]",
@@ -3218,11 +3216,11 @@ mod targeted_footnote_batch4_tests {
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn wiki(source: &str) -> String {
@@ -3466,11 +3464,11 @@ mod targeted_footnote_batch4_tests {
         let mut elements = vec![
             text(">"),
             Element::HorizontalRule,
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Blockquote,
                 vec![paragraph(vec![text("a")]), paragraph(vec![text("b")])],
                 AttributeMap::new(),
-            )),
+            ))),
         ];
         bare_wikidot_footnote_spent_quote_tail(&mut elements);
         assert!(
@@ -3488,32 +3486,32 @@ mod targeted_footnote_batch4_tests {
         let span_open = || {
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                Cow::Borrowed("\u{5b}\u{5b}span]]"),
+                Box::new(Cow::Borrowed("\u{5b}\u{5b}span]]")),
                 false,
             ))
         };
         let elements = vec![
             span_open(),
-            Element::Partial(PartialElement::InlineSpanClose(Cow::Borrowed(
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(Cow::Borrowed(
                 "\u{5b}\u{5b}/span]]",
-            ))),
-            Element::Partial(PartialElement::InlineSizeOpen(
-                Cow::Borrowed("\u{5b}\u{5b}size 1]]"),
-                Cow::Borrowed("1"),
+            )))),
+            Element::Partial(PartialElement::InlineSizeOpen(Box::new((
+                Box::new(Cow::Borrowed("\u{5b}\u{5b}size 1]]")),
+                Box::new(Cow::Borrowed("1")),
                 None,
-            )),
-            Element::Partial(PartialElement::InlineSizeClose(Cow::Borrowed(
+            )))),
+            Element::Partial(PartialElement::InlineSizeClose(Box::new(Cow::Borrowed(
                 "\u{5b}\u{5b}/size]]",
-            ))),
+            )))),
             Element::Partial(PartialElement::InlineColorOpen(
-                Cow::Borrowed("\u{5b}\u{5b}color red]]"),
+                Box::new(Cow::Borrowed("\u{5b}\u{5b}color red]]")),
                 false,
             )),
             Element::Partial(PartialElement::InlineColorClose),
             Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
-            Element::Partial(PartialElement::InlineAnchorClose(Cow::Borrowed(
+            Element::Partial(PartialElement::InlineAnchorClose(Box::new(Cow::Borrowed(
                 "\u{5b}\u{5b}/a]]",
-            ))),
+            )))),
             Element::Partial(PartialElement::InlineFormatOpen(InlineFormatKind::Bold)),
             Element::Partial(PartialElement::InlineFormatOpen(InlineFormatKind::Bold)),
             Element::Partial(PartialElement::InlineFormatClose(InlineFormatKind::Bold)),
@@ -3535,21 +3533,23 @@ mod targeted_footnote_batch4_tests {
                 omit_close: false,
                 outer_close_eof: false,
             })),
-            Element::Partial(PartialElement::WikidotFoster(vec![span_open()])),
-            Element::Partial(PartialElement::WikidotCollapsibleTail(vec![span_open()])),
+            Element::Partial(PartialElement::WikidotFoster(Box::new(vec![span_open()]))),
+            Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(vec![
+                span_open(),
+            ]))),
         ];
         assert!(wikidot_scope_open_at(&elements));
         let elements = vec![
-            Element::Partial(PartialElement::InlineSpanClose(Cow::Borrowed(
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(Cow::Borrowed(
                 "\u{5b}\u{5b}/span]]",
-            ))),
-            Element::Partial(PartialElement::InlineSizeClose(Cow::Borrowed(
+            )))),
+            Element::Partial(PartialElement::InlineSizeClose(Box::new(Cow::Borrowed(
                 "\u{5b}\u{5b}/size]]",
-            ))),
+            )))),
             Element::Partial(PartialElement::InlineColorClose),
-            Element::Partial(PartialElement::InlineAnchorClose(Cow::Borrowed(
+            Element::Partial(PartialElement::InlineAnchorClose(Box::new(Cow::Borrowed(
                 "\u{5b}\u{5b}/a]]",
-            ))),
+            )))),
             Element::Partial(PartialElement::InlineFormatClose(InlineFormatKind::Bold)),
             Element::Partial(PartialElement::WikidotBlockClose(
                 WikidotBlockCloseKind::Note { head: 0 },
@@ -3625,12 +3625,13 @@ mod targeted_footnote_batch4_extra_tests {
     use crate::tree::{AttributeMap, Element, PartialElement};
     use std::borrow::Cow;
 
-    fn tok<'a>(
-        token: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(token, slice, span.start..end)
     }
 
     #[test]
@@ -3674,7 +3675,7 @@ mod targeted_footnote_batch4_extra_tests {
         let mut elements = vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                Cow::Borrowed("\u{5b}\u{5b}span]]"),
+                Box::new(Cow::Borrowed("\u{5b}\u{5b}span]]")),
                 false,
             )),
             Element::Text(Cow::Borrowed("||")),
@@ -3691,12 +3692,13 @@ mod targeted_footnote_batch4_more_tests {
     use crate::parsing::ExtractedToken;
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn tok<'a>(
-        token: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(token, slice, span.start..end)
     }
 
     fn wiki(source: &str) -> String {
@@ -3790,12 +3792,13 @@ mod targeted_footnote_batch5_tests {
     use crate::tree::{ContainerType, Element};
     use std::borrow::Cow;
 
-    fn tok<'a>(
-        token: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(token, slice, span.start..end)
     }
 
     #[test]
@@ -3818,11 +3821,11 @@ mod targeted_footnote_batch5_tests {
         assert!(!wikidot_token_space_precedes_footnote("x {{}}", 6));
 
         let mut elements = vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![Element::Text(Cow::Borrowed("x")), Element::LineBreak],
                 AttributeMap::new(),
-            )),
+            ))),
             Element::Text(Cow::Borrowed("\n\u{5b}\u{5b}div]]body\u{5b}\u{5b}/div]]")),
         ];
         merge_wikidot_footnote_literal_div_tail(&mut elements);
@@ -3831,11 +3834,11 @@ mod targeted_footnote_batch5_tests {
         let mut elements = vec![
             Element::Text(Cow::Borrowed("--")),
             Element::Text(Cow::Borrowed("\u{5b}\u{5b}div]]body\u{5b}\u{5b}/div]]")),
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![Element::Text(Cow::Borrowed("--"))],
                 AttributeMap::new(),
-            )),
+            ))),
         ];
         merge_wikidot_footnote_literal_div_tail(&mut elements);
         assert!(matches!(
@@ -4106,8 +4109,8 @@ mod targeted_footnote_batch5_tests {
             .tokens()
             .iter()
             .map(|token| {
-                if token.token == Token::RightLink && token.span.end == source.len() {
-                    tok(Token::RightBlock, token.slice, token.span.clone())
+                if token.token == Token::RightLink && token.span_end() == source.len() {
+                    tok(Token::RightBlock, token.slice_in(source), token.span())
                 } else {
                     token.clone()
                 }
@@ -4151,11 +4154,11 @@ mod targeted_footnote_batch5_tests {
         let mut elements = vec![Element::LineBreak];
         assert!(!wikidot_footnote_strip_trailing_text(&mut elements, "x"));
 
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(Cow::Borrowed("x"))],
             AttributeMap::new(),
-        ))];
+        )))];
         bare_wikidot_footnote_spent_quote_tail(&mut elements);
         assert_eq!(elements.len(), 1);
     }
@@ -4202,7 +4205,7 @@ mod targeted_footnote_batch5_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let close_start = source.find("[[/div]]").unwrap();
-        while parser.current().span.start < close_start {
+        while parser.current().span_start() < close_start {
             parser.step().unwrap();
         }
         let mut wrap = ParserWrap::new(&mut parser);

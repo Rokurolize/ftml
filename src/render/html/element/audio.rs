@@ -148,7 +148,7 @@ fn audio_renders_missing_when_local_paths_are_disabled() {
     ] {
         let tree = SyntaxTree {
             elements: vec![Element::Audio {
-                source,
+                source: Box::new(source),
                 alignment: None,
                 attributes: AttributeMap::new(),
             }],
@@ -186,7 +186,7 @@ mod targeted_render_tests {
                 let source = FileSource::Url(cow!("https://example.test/a.mp3"));
                 let tree = SyntaxTree {
                     elements: vec![Element::Audio {
-                        source,
+                        source: Box::new(source),
                         alignment,
                         attributes: AttributeMap::new(),
                     }],

@@ -109,24 +109,26 @@ fn replace_labels(
         let Element::List { items, .. } = element else {
             continue;
         };
-        for item in items {
+        for item in items.iter_mut() {
             match item {
                 ListItem::Elements { elements, .. } => {
-                    if let Some(label) = labels.get(current)
-                        && let Some(LinkLabel::Text(text)) =
-                            elements.iter_mut().find_map(|element| {
-                                let Element::Link {
-                                    ltype: LinkType::TableOfContents,
-                                    label,
-                                    ..
-                                } = element
-                                else {
-                                    return None;
-                                };
-                                Some(label)
-                            })
+                    if let Some(replacement) = labels.get(current)
+                        && let Some(text) = elements.iter_mut().find_map(|element| {
+                            let Element::Link {
+                                ltype: LinkType::TableOfContents,
+                                label,
+                                ..
+                            } = element
+                            else {
+                                return None;
+                            };
+                            match label.as_mut() {
+                                LinkLabel::Text(text) => Some(text),
+                                _ => None,
+                            }
+                        })
                     {
-                        *text = Cow::Owned(label.clone());
+                        *text = Cow::Owned(replacement.clone());
                     }
                     *current += 1;
                 }
@@ -150,7 +152,7 @@ mod tests {
 
     #[test]
     fn delayed_toc_uses_the_registered_footnote_index() {
-        let delayed_heading = Element::Container(Container::new(
+        let delayed_heading = Element::Container(Box::new(Container::new(
             ContainerType::Header(Heading {
                 level: HeadingLevel::One,
                 has_toc: true,
@@ -160,7 +162,7 @@ mod tests {
                 GeneratedKind::PageLink,
             ))],
             AttributeMap::new(),
-        ));
+        )));
         let tree = SyntaxTree {
             elements: vec![Element::Footnote(2.into())],
             footnotes: vec![vec![text!("first")], vec![delayed_heading]],
@@ -182,7 +184,7 @@ mod targeted_toc_tests {
     fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -194,28 +196,28 @@ mod targeted_toc_tests {
     fn heading_visits_and_toc_label_replacement_cover_sub_lists() {
         let mut attributes = AttributeMap::new();
         attributes.insert_raw(cow!("id"), cow!("toc1"));
-        let heading = Element::Container(Container::new(
+        let heading = Element::Container(Box::new(Container::new(
             ContainerType::Header(Heading {
                 level: HeadingLevel::One,
                 has_toc: false,
             }),
             vec![Element::Text(cow!("heading"))],
             attributes,
-        ));
+        )));
         let mut visited = 0usize;
         visit_headings(&[heading], &[], &mut |_| visited += 1);
         assert_eq!(visited, 1);
 
         let nested_item = ListItem::Elements {
-            elements: vec![
+            elements: Box::new(vec![
                 Element::Text(cow!("non-link")),
                 Element::Link {
                     ltype: LinkType::TableOfContents,
-                    link: LinkLocation::Url(cow!("#toc")),
-                    label: LinkLabel::Text(cow!("old")),
+                    link: Box::new(LinkLocation::Url(cow!("#toc"))),
+                    label: Box::new(LinkLabel::Text(cow!("old"))),
                     target: None,
                 },
-            ],
+            ]),
             attributes: AttributeMap::new(),
         };
         let nested_list = list(vec![nested_item]);
@@ -223,15 +225,15 @@ mod targeted_toc_tests {
             Element::Text(cow!("skip")),
             list(vec![
                 ListItem::Elements {
-                    elements: vec![
+                    elements: Box::new(vec![
                         Element::Text(cow!("other")),
                         Element::Link {
                             ltype: LinkType::TableOfContents,
-                            link: LinkLocation::Url(cow!("#toc")),
-                            label: LinkLabel::Text(cow!("first")),
+                            link: Box::new(LinkLocation::Url(cow!("#toc"))),
+                            label: Box::new(LinkLabel::Text(cow!("first"))),
                             target: None,
                         },
-                    ],
+                    ]),
                     attributes: AttributeMap::new(),
                 },
                 ListItem::SubList {
@@ -264,14 +266,14 @@ mod targeted_toc_branch_tests {
     };
 
     fn heading(has_toc: bool, elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Header(Heading {
                 level: HeadingLevel::One,
                 has_toc,
             }),
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -291,33 +293,33 @@ mod targeted_toc_branch_tests {
             heading(true, vec![Element::Text(Cow::Borrowed("delayed"))]);
         let plain_heading = heading(true, vec![Element::Text(Cow::Borrowed("p"))]);
         let toc_item = ListItem::Elements {
-            elements: vec![
+            elements: Box::new(vec![
                 Element::Text(Cow::Borrowed("x")),
                 Element::Link {
                     ltype: LinkType::TableOfContents,
-                    link: LinkLocation::Url(Cow::Borrowed("#toc")),
-                    label: LinkLabel::Text(Cow::Borrowed("old")),
+                    link: Box::new(LinkLocation::Url(Cow::Borrowed("#toc"))),
+                    label: Box::new(LinkLabel::Text(Cow::Borrowed("old"))),
                     target: None,
                 },
-            ],
+            ]),
             attributes: AttributeMap::new(),
         };
         let mut tree = SyntaxTree {
             elements: vec![plain_heading, delayed_heading],
             table_of_contents: vec![Element::List {
                 ltype: ListType::Bullet,
-                items: vec![
+                items: Box::new(vec![
                     toc_item,
                     ListItem::Elements {
-                        elements: vec![Element::Link {
+                        elements: Box::new(vec![Element::Link {
                             ltype: LinkType::TableOfContents,
-                            link: LinkLocation::Url(Cow::Borrowed("#toc")),
-                            label: LinkLabel::Text(Cow::Borrowed("old2")),
+                            link: Box::new(LinkLocation::Url(Cow::Borrowed("#toc"))),
+                            label: Box::new(LinkLabel::Text(Cow::Borrowed("old2"))),
                             target: None,
-                        }],
+                        }]),
                         attributes: AttributeMap::new(),
                     },
-                ],
+                ]),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,

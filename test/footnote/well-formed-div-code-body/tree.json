@@ -1,0 +1,52 @@
+{
+  "elements": [
+    {
+      "element": "container",
+      "data": {
+        "type": "paragraph",
+        "attributes": {},
+        "elements": [
+          {
+            "element": "text",
+            "data": "x"
+          },
+          {
+            "element": "footnote",
+            "data": 1
+          }
+        ]
+      }
+    }
+  ],
+  "code-blocks": [
+    {
+      "contents": "let x = 1;",
+      "language": null,
+      "name": null
+    }
+  ],
+  "footnotes": [
+    [
+      {
+        "element": "container",
+        "data": {
+          "type": "div",
+          "attributes": {
+            "class": "w"
+          },
+          "elements": [
+            {
+              "element": "code",
+              "data": {
+                "contents": "let x = 1;",
+                "language": null,
+                "name": null
+              }
+            }
+          ]
+        }
+      }
+    ]
+  ],
+  "needs-footnote-block": true
+}

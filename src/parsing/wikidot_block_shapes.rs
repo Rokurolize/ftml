@@ -55,17 +55,10 @@ pub(crate) fn wikidot_footnote_div_body_literalizes(
         return false;
     };
     let body = &rest[..close];
-    if !body.is_empty()
+    !body.is_empty()
         && body
             .chars()
             .all(|character| matches!(character, ' ' | '\t' | '\r' | '\n'))
-    {
-        return true;
-    }
-    let body = body.trim_start_matches([' ', '\t', '\r', '\n']);
-    body.get(..6)
-        .is_some_and(|head| head.eq_ignore_ascii_case("[[code"))
-        && matches!(body.as_bytes().get(6), Some(b' ' | b'\t' | b']'))
 }
 
 pub(crate) fn wikidot_crossed_inline_bare_div_close_in_body(
@@ -115,7 +108,7 @@ mod tests {
         assert!(!wikidot_footnote_div_body_literalizes("x", 3));
         assert!(!wikidot_footnote_div_body_literalizes("x\nbody", 0));
         assert!(wikidot_footnote_div_body_literalizes("\n \n[[/div]]", 0));
-        assert!(wikidot_footnote_div_body_literalizes(
+        assert!(!wikidot_footnote_div_body_literalizes(
             "\r\n[[code x]][[/div]]",
             0
         ));

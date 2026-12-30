@@ -19,6 +19,10 @@
  */
 
 use crate::parsing::consume::consume;
+use crate::parsing::wikidot_block_shapes::{
+    contains_ascii_case_insensitive, find_ascii_case_insensitive,
+    starts_with_ascii_case_insensitive,
+};
 use crate::parsing::wikidot_scan::SourceCursor;
 use crate::parsing::{ParseError, Parser, Token};
 use crate::tree::{AttributeMap, Container, ContainerType, Element, ListItem};
@@ -102,15 +106,14 @@ where
     let Some(raw_body) = source.get(body_start_byte..closer_byte) else {
         return Ok(None);
     };
-    let lower_body = raw_body.to_ascii_lowercase();
-    let list_name = if lower_body.contains("[[ul_") {
+    let list_name = if contains_ascii_case_insensitive(raw_body, "[[ul_") {
         "ul"
-    } else if lower_body.contains("[[ol_") {
+    } else if contains_ascii_case_insensitive(raw_body, "[[ol_") {
         "ol"
     } else {
         return Ok(None);
     };
-    if !lower_body.contains("[[li") {
+    if !contains_ascii_case_insensitive(raw_body, "[[li") {
         return Ok(None);
     }
     let list_close_tag = if list_name == "ul" {
@@ -118,18 +121,19 @@ where
     } else {
         "[[/ol]]"
     };
-    if lower_body.contains(list_close_tag) {
+    if contains_ascii_case_insensitive(raw_body, list_close_tag) {
         return Ok(None);
     }
     let rest = source.get(parser.current().span.start..).unwrap_or("");
-    let lower_rest = rest.to_ascii_lowercase();
-    let Some(li_close_pos) = lower_rest.find("[[/li]]") else {
+    let Some(li_close_pos) = find_ascii_case_insensitive(rest, "[[/li]]") else {
         return Ok(None);
     };
     if rest[..li_close_pos].trim().is_empty() {
         return Ok(None);
     }
-    let Some(list_close_pos) = lower_rest[li_close_pos + 7..].find(list_close_tag) else {
+    let Some(list_close_pos) =
+        find_ascii_case_insensitive(&rest[li_close_pos + 7..], list_close_tag)
+    else {
         return Ok(None);
     };
     let target_close = parser.current().span.start + li_close_pos + 7 + list_close_pos;
@@ -255,8 +259,7 @@ pub(super) fn mark_wikidot_scored_div_crossed_list_table_tail(
 }
 
 fn wikidot_body_has_row_tail_list_close(body: &str) -> bool {
-    let lower = body.to_ascii_lowercase();
-    let lines: Vec<&str> = lower.lines().collect();
+    let lines: Vec<&str> = body.lines().collect();
     lines.iter().enumerate().any(|(index, line)| {
         let line = line.strip_suffix('\r').unwrap_or(line);
         if !line.starts_with("||") {
@@ -267,7 +270,9 @@ fn wikidot_body_has_row_tail_list_close(body: &str) -> bool {
             return false;
         }
         let tail = line[pipe + 2..].trim_start_matches([' ', '\t']);
-        if tail != "[[/li]][[/ul]]" && tail != "[[/li]][[/ol]]" {
+        if !tail.eq_ignore_ascii_case("[[/li]][[/ul]]")
+            && !tail.eq_ignore_ascii_case("[[/li]][[/ol]]")
+        {
             return false;
         }
         lines[index + 1..].iter().all(|rest| {
@@ -292,7 +297,7 @@ pub(super) fn wrap_wikidot_crossed_list_table_div_tail(element: &mut Element<'_>
                     && matches!(
                         &elements[table_idx + 1],
                         Element::Text(text)
-                            if text.to_ascii_lowercase().starts_with("[[div")
+                            if starts_with_ascii_case_insensitive(text, "[[div")
                     )
                 {
                     let tail: Vec<_> = elements.drain(table_idx + 1..).collect();
@@ -328,24 +333,28 @@ where
     let Some(raw_body) = source.get(body_start_byte..effective_end) else {
         return Ok(None);
     };
-    let lower_body = raw_body.to_ascii_lowercase();
-    let (list_name, scored_list) = if lower_body.contains("[[ul_") {
+    let (list_name, scored_list) = if contains_ascii_case_insensitive(raw_body, "[[ul_") {
         ("ul", true)
-    } else if lower_body.contains("[[ol_") {
+    } else if contains_ascii_case_insensitive(raw_body, "[[ol_") {
         ("ol", true)
-    } else if lower_body.contains("[[ul]]") || lower_body.contains("[[ul ") {
+    } else if contains_ascii_case_insensitive(raw_body, "[[ul]]")
+        || contains_ascii_case_insensitive(raw_body, "[[ul ")
+    {
         ("ul", false)
-    } else if lower_body.contains("[[ol]]") || lower_body.contains("[[ol ") {
+    } else if contains_ascii_case_insensitive(raw_body, "[[ol]]")
+        || contains_ascii_case_insensitive(raw_body, "[[ol ")
+    {
         ("ol", false)
     } else {
         return Ok(None);
     };
     let has_expected_li = if scored_list {
-        lower_body.contains("[[li")
+        contains_ascii_case_insensitive(raw_body, "[[li")
     } else {
-        lower_body.contains("[[li]]") || lower_body.contains("[[li ")
+        contains_ascii_case_insensitive(raw_body, "[[li]]")
+            || contains_ascii_case_insensitive(raw_body, "[[li ")
     };
-    if !has_expected_li || !lower_body.contains("[[div") {
+    if !has_expected_li || !contains_ascii_case_insensitive(raw_body, "[[div") {
         return Ok(None);
     }
     let list_close_tag = if list_name == "ul" {
@@ -353,19 +362,20 @@ where
     } else {
         "[[/ol]]"
     };
-    if lower_body.contains(list_close_tag) {
+    if contains_ascii_case_insensitive(raw_body, list_close_tag) {
         return Ok(None);
     }
     let start_pos = parser.current().span.start;
     let rest = source.get(start_pos..).unwrap_or("");
-    let lower_rest = rest.to_ascii_lowercase();
     let trimmed_offset =
         rest.len() - rest.trim_start_matches([' ', '\t', '\r', '\n']).len();
-    if !lower_rest[trimmed_offset..].starts_with("[[/li]]") {
+    if !starts_with_ascii_case_insensitive(&rest[trimmed_offset..], "[[/li]]") {
         return Ok(None);
     }
     let after_li = trimmed_offset + 7;
-    let Some(list_close_rel) = lower_rest[after_li..].find(list_close_tag) else {
+    let Some(list_close_rel) =
+        find_ascii_case_insensitive(&rest[after_li..], list_close_tag)
+    else {
         return Ok(None);
     };
     let target_close = start_pos + after_li + list_close_rel;
@@ -647,34 +657,39 @@ where
     let Some(raw_body) = source.get(body_start_byte..closer_byte) else {
         return Ok(None);
     };
-    let lower_body = raw_body.to_ascii_lowercase();
-    let (is_ol, list_close_tag) =
-        if lower_body.contains("[[ul]]") || lower_body.contains("[[ul ") {
-            (false, "[[/ul]]")
-        } else if lower_body.contains("[[ol]]") || lower_body.contains("[[ol ") {
-            (true, "[[/ol]]")
-        } else {
-            return Ok(None);
-        };
-    if !flag_score && (!is_ol || !lower_body.contains("[[li_")) {
+    let (is_ol, list_close_tag) = if contains_ascii_case_insensitive(raw_body, "[[ul]]")
+        || contains_ascii_case_insensitive(raw_body, "[[ul ")
+    {
+        (false, "[[/ul]]")
+    } else if contains_ascii_case_insensitive(raw_body, "[[ol]]")
+        || contains_ascii_case_insensitive(raw_body, "[[ol ")
+    {
+        (true, "[[/ol]]")
+    } else {
+        return Ok(None);
+    };
+    if !flag_score && (!is_ol || !contains_ascii_case_insensitive(raw_body, "[[li_")) {
         return Ok(None);
     }
-    if lower_body.contains(list_close_tag) || !lower_body.contains("[[div") {
+    if contains_ascii_case_insensitive(raw_body, list_close_tag)
+        || !contains_ascii_case_insensitive(raw_body, "[[div")
+    {
         return Ok(None);
     }
     let start_pos = parser.current().span.start;
     let rest = source.get(start_pos..).unwrap_or("");
-    let lower_rest = rest.to_ascii_lowercase();
-    if !lower_rest
-        .trim_start_matches([' ', '\t', '\r', '\n'])
-        .starts_with("[[/li]]")
-    {
+    if !starts_with_ascii_case_insensitive(
+        rest.trim_start_matches([' ', '\t', '\r', '\n']),
+        "[[/li]]",
+    ) {
         return Ok(None);
     }
-    let Some(list_close_rel) = lower_rest.find(list_close_tag) else {
+    let Some(list_close_rel) = find_ascii_case_insensitive(rest, list_close_tag) else {
         return Ok(None);
     };
-    let Some(div_close_rel) = lower_rest[list_close_rel + 7..].find("[[/div]]") else {
+    let Some(div_close_rel) =
+        find_ascii_case_insensitive(&rest[list_close_rel + 7..], "[[/div]]")
+    else {
         return Ok(None);
     };
     let list_close_abs = start_pos + list_close_rel;
@@ -694,7 +709,7 @@ where
             .is_ok_and(|name| name.eq_ignore_ascii_case("li"))
         && (probe.current().token == Token::ParagraphBreak
             || (!is_ol
-                && !lower_body.contains("[[li_")
+                && !contains_ascii_case_insensitive(raw_body, "[[li_")
                 && probe.current().token == Token::LineBreak))
     {
         probe.step()?;
@@ -761,7 +776,7 @@ where
     }
     let wrap_literal_li_blank_para = flag_score
         && is_ol
-        && lower_body.contains("[[li_")
+        && contains_ascii_case_insensitive(raw_body, "[[li_")
         && !drop_leading_li_blank
         && parser.current().token == Token::ParagraphBreak;
     parser.update(&scan);

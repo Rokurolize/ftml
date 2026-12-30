@@ -28,6 +28,33 @@ pub(crate) fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Optio
         .position(|window| window.eq_ignore_ascii_case(needle))
 }
 
+/// Whether `haystack` contains `needle` under ASCII case-insensitive
+/// comparison, without allocating a lowercased copy of the haystack.
+pub(crate) fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    find_ascii_case_insensitive(haystack, needle).is_some()
+}
+
+/// Whether `text` starts with `prefix` under ASCII case-insensitive
+/// comparison, without allocating a lowercased copy of the text.
+pub(crate) fn starts_with_ascii_case_insensitive(text: &str, prefix: &str) -> bool {
+    text.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
+/// Whether `text` ends with `suffix` under ASCII case-insensitive
+/// comparison, without allocating a lowercased copy of the text.
+pub(crate) fn ends_with_ascii_case_insensitive(text: &str, suffix: &str) -> bool {
+    text.len() >= suffix.len()
+        && text
+            .as_bytes()
+            .iter()
+            .rev()
+            .take(suffix.len())
+            .zip(suffix.as_bytes().iter().rev())
+            .all(|(byte, expected)| byte.eq_ignore_ascii_case(expected))
+}
+
 /// Whether a table row head comes next, which ends a Wikidot table head even
 /// inside an open quote.
 pub(crate) fn wikidot_row_head_follows(source: &str, at: usize) -> bool {

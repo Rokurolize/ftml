@@ -9084,5 +9084,27 @@ mod targeted_batch3d_tests {
         assert_eq!(parser.wikidot_quoted_list_line_indent(plain_at), None);
         let notlist_at = input.find("notlist").expect("notlist line");
         assert_eq!(parser.wikidot_quoted_list_line_indent(notlist_at), None);
+
+        for (input, expected) in [
+            ("> * one\n>\n>  * nested\n", true),
+            ("> * one\n> \n>  * nested\n", false),
+        ] {
+            let tokenization = crate::tokenize(input);
+            let parser = simple_parser(&tokenization, &page_info, &settings);
+            let nested_at = input.find("* nested").expect("nested marker");
+            assert_eq!(
+                parser.wikidot_previous_content_line_is_list(nested_at),
+                expected,
+                "{input:?}"
+            );
+        }
+
+        let mut long_run = String::from("> intro\n");
+        for _ in 0..130 {
+            long_run.push_str(">  * item\n");
+        }
+        let tokenization = crate::tokenize(&long_run);
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        assert!(parser.wikidot_previous_content_line_is_list(long_run.len() - 1));
     }
 }

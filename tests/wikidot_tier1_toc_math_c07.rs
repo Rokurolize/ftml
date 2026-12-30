@@ -108,8 +108,18 @@ fn quoted_tabview_merges_nested_and_adjacent_native_lists() {
 }
 
 #[test]
-fn quoted_tabview_keeps_lists_split_across_blank_quote_line() {
-    let html =
+fn quoted_tabview_merges_lists_across_bare_quote_line_and_splits_across_spaced_quote_line()
+ {
+    let bare =
         render("> [[tabview]]\n> [[tab t]]\n> * a\n>\n> * b\n> [[/tab]]\n> [[/tabview]]");
-    assert!(html.contains("</ul><ul>"), "{html}");
+    assert!(
+        bare.contains("<ul>\n<li>a</li>\n<li>b</li>\n</ul>"),
+        "{bare}"
+    );
+    assert!(!bare.contains("</ul><ul>"), "{bare}");
+
+    let spaced = render(
+        "> [[tabview]]\n> [[tab t]]\n> * a\n> \n> * b\n> [[/tab]]\n> [[/tabview]]",
+    );
+    assert!(spaced.contains("</ul><ul>"), "{spaced}");
 }

@@ -1,0 +1,43 @@
+{
+    "elements": [
+        {
+            "element": "code",
+            "data": {
+                "contents": "x = 1",
+                "language": null,
+                "name": null
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": {
+                    "align": "center"
+                },
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "text",
+                                    "data": "Centred"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }
+    ],
+    "code-blocks": [
+        {
+            "contents": "x = 1",
+            "language": null,
+            "name": null
+        }
+    ]
+}

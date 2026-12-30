@@ -309,3 +309,46 @@ fn frame_scored_anchor_block_wrap_normalizes_preceding_text_and_break() {
     assert_eq!(break_paragraph.elements()[1], text!(" "));
     assert_eq!(text_paragraph.elements()[1], text!(" "));
 }
+
+#[test]
+fn tabview_scope_trail_moves_panel_head_segment_after_tabview() {
+    // A size scope crossing a tabview whose panel starts with a heading
+    // leaves one bare break after the tabview and no break-only segment
+    // at the panel head (opus-med-1 cc/size/tab).
+    let mut label_spans = AttributeMap::new();
+    label_spans.insert("style", cow!("font-size:90%;"));
+    let heading = Element::Container(Container::new(
+        ContainerType::Header(crate::tree::Heading {
+            level: crate::tree::HeadingLevel::One,
+            has_toc: true,
+        }),
+        vec![text!("Heading one")],
+        AttributeMap::new(),
+    ));
+    let segment = Element::Container(Container::new(
+        ContainerType::Size,
+        vec![Element::LineBreak, Element::LineBreak],
+        label_spans.clone(),
+    ));
+    let mut elements = vec![Element::TabView(vec![TabViewItem::Tab(crate::tree::Tab {
+        label: cow!("T"),
+        elements: vec![segment, heading],
+        wikidot_label_spans: vec![label_spans],
+        wikidot_row_cut: None,
+    })])];
+
+    repair_tabview_scope_trail(&mut elements, true);
+
+    assert_eq!(elements.len(), 2);
+    assert!(matches!(elements[1], Element::LineBreak));
+    let Element::TabView(items) = &elements[0] else {
+        panic!("tabview was not preserved: {elements:#?}");
+    };
+    let panel = items[0].elements();
+    assert_eq!(panel.len(), 1);
+    assert!(matches!(
+        &panel[0],
+        Element::Container(container)
+            if matches!(container.ctype(), ContainerType::Header(_))
+    ));
+}

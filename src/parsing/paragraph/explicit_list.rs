@@ -539,6 +539,26 @@ fn explicit_list_starts_with_block(element: &Element<'_>) -> bool {
     items.iter().any(explicit_list_item_starts_with_block)
 }
 
+/// Whether any item of the gathered explicit list starts with a block
+/// element (heading, rule, math, image, code, div, ...): live keeps the
+/// pre-list lead bare for those shapes (opus-med-1 cc/size/li family).
+pub(super) fn explicit_list_elements_start_with_block(elements: &Elements<'_>) -> bool {
+    let list = match elements {
+        Elements::Single(element) => Some(element),
+        Elements::Multiple(elements) => elements.iter().rev().find(|element| {
+            matches!(
+                element,
+                Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                }
+            )
+        }),
+        Elements::None => None,
+    };
+    list.is_some_and(explicit_list_starts_with_block)
+}
+
 fn explicit_list_item_starts_with_block(item: &ListItem<'_>) -> bool {
     match item {
         ListItem::Elements { elements, .. } => elements
@@ -553,7 +573,10 @@ fn explicit_list_element_starts_with_block(element: &Element<'_>) -> bool {
         Element::Container(container) => {
             matches!(
                 container.ctype(),
-                ContainerType::Div | ContainerType::Note | ContainerType::Blockquote
+                ContainerType::Div
+                    | ContainerType::Note
+                    | ContainerType::Blockquote
+                    | ContainerType::Header(_)
             ) || container
                 .elements()
                 .first()
@@ -562,7 +585,12 @@ fn explicit_list_element_starts_with_block(element: &Element<'_>) -> bool {
         Element::List { items, .. } => {
             items.iter().any(explicit_list_item_starts_with_block)
         }
-        Element::Code(_) | Element::Collapsible { .. } => true,
+        Element::Code(_)
+        | Element::Collapsible { .. }
+        | Element::HorizontalRule
+        | Element::ContentSeparator
+        | Element::Math(_)
+        | Element::Image(_) => true,
         Element::Anchor { elements, .. } => elements
             .first()
             .is_some_and(explicit_list_element_starts_with_block),
@@ -1041,6 +1069,32 @@ mod tests {
             &Element::LineBreak
         ));
         assert!(!explicit_list_starts_with_block(&Element::LineBreak));
+    }
+
+    #[test]
+    fn starts_with_block_recognises_heading_and_rule_items() {
+        // An item starting with a heading or a horizontal rule keeps the
+        // pre-list lead bare, like code/div items (opus-med-1 cc/size/li).
+        let heading = Element::Container(Container::new(
+            ContainerType::Header(crate::tree::Heading {
+                level: crate::tree::HeadingLevel::One,
+                has_toc: true,
+            }),
+            Vec::new(),
+            AttributeMap::new(),
+        ));
+        assert!(explicit_list_element_starts_with_block(&heading));
+        assert!(explicit_list_element_starts_with_block(
+            &Element::HorizontalRule
+        ));
+        assert!(explicit_list_element_starts_with_block(
+            &Element::ContentSeparator
+        ));
+        let list = explicit_list_element(vec![item_element(vec![heading])]);
+        assert!(explicit_list_elements_start_with_block(&Elements::Single(
+            list
+        )));
+        assert!(!explicit_list_elements_start_with_block(&Elements::None));
     }
 
     #[test]

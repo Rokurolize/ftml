@@ -1735,6 +1735,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     drop_empty_inline_scopes(elements);
     drop_vanished_paragraphs(elements);
     repair_wikidot_scope_block_seams(elements);
+    repair_tabview_scope_trail(elements, true);
     wrap_post_module_span_size_runs(elements);
     if features & TREE_FEAT_EXPLICIT_LIST != 0 {
         split_lists_out_of_paragraphs(elements);
@@ -11215,6 +11216,90 @@ fn is_break_only_inline_tree(element: &Element<'_>) -> bool {
             !c.elements().is_empty() && c.elements().iter().all(is_break_only_inline_tree)
         }
         _ => false,
+    }
+}
+
+/// A span/size scope crossing a tabview whose panel holds a heading or
+/// math block is retired by that block: live keeps the scope on the tab
+/// label and heading/math label, drops it for everything after the
+/// tabview, and leaves one bare break after the tabview script
+/// (opus-med-1 cc/size/tab, cc/span/tab). Lowering instead materialises
+/// the retired scope as a break-only segment at the panel head before a
+/// heading and loses the trailing break, so move that segment out: drop
+/// the panel-head segment and leave the bare break after the tabview.
+fn repair_tabview_scope_trail(elements: &mut Vec<Element<'_>>, allow_trail: bool) {
+    for element in elements.iter_mut() {
+        // Inside a frame element (div, collapsible, note, align,
+        // blockquote) live leaves the bare break after the frame closes,
+        // not after the tabview, so only the panel-head segment removal
+        // applies there; the trail insertion is for root, list-item and
+        // table-cell sequences.
+        let child_allow_trail = allow_trail
+            && (matches!(
+                element,
+                Element::List { .. } | Element::Table(_) | Element::TabView(_)
+            ) || matches!(
+                element,
+                Element::Container(container)
+                    if container.ctype() == ContainerType::Paragraph
+            ));
+        visit_children_mut(element, &mut |children| {
+            repair_tabview_scope_trail(children, child_allow_trail);
+        });
+    }
+    let mut idx = 0;
+    while idx < elements.len() {
+        let needs_trail = match &mut elements[idx] {
+            Element::TabView(items) => {
+                let crossed = items.iter().any(|item| {
+                    matches!(
+                        item,
+                        TabViewItem::Tab(tab) | TabViewItem::Remote(tab)
+                            if !tab.wikidot_label_spans.is_empty()
+                    )
+                });
+                if crossed {
+                    for item in items.iter_mut() {
+                        let panel = item.elements_mut();
+                        let head_segment = panel.len() >= 2
+                            && matches!(
+                                &panel[0],
+                                Element::Container(container)
+                                    if matches!(
+                                        container.ctype(),
+                                        ContainerType::Span | ContainerType::Size
+                                    )
+                            )
+                            && is_break_only_inline_tree(&panel[0])
+                            && matches!(
+                                &panel[1],
+                                Element::Container(container)
+                                    if matches!(
+                                        container.ctype(),
+                                        ContainerType::Header(_)
+                                    )
+                            );
+                        if head_segment {
+                            panel.remove(0);
+                        }
+                    }
+                }
+                crossed
+            }
+            _ => false,
+        } && subtree_contains_block_math_or_heading(&elements[idx]);
+        if needs_trail
+            && allow_trail
+            && !matches!(
+                elements.get(idx + 1),
+                Some(Element::LineBreak | Element::LineBreaks(_))
+            )
+            && !elements.get(idx + 1).is_some_and(is_break_only_inline_tree)
+        {
+            elements.insert(idx + 1, Element::LineBreak);
+            idx += 1;
+        }
+        idx += 1;
     }
 }
 

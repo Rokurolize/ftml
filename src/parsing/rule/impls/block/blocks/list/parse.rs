@@ -2607,13 +2607,7 @@ where
         native_list,
         fragment_errors,
         registries,
-    )): Option<(
-        crate::tree::Table<'t>,
-        Vec<ParseError>,
-        Element<'t>,
-        Vec<ParseError>,
-        crate::parsing::parser::SharedRegistries<'static>,
-    )> = pieces.flatten() else {
+    )): Option<CrossedFollowerPieces<'t>> = pieces.flatten() else {
         return false;
     };
     parser.restore_shared_registries(registries);
@@ -2655,6 +2649,14 @@ where
     true
 }
 
+type CrossedFollowerPieces<'t> = (
+    crate::tree::Table<'t>,
+    Vec<ParseError>,
+    Element<'t>,
+    Vec<ParseError>,
+    crate::parsing::parser::SharedRegistries<'static>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn crossed_follower_candidate_pieces<'p>(
     source: &str,
@@ -2667,13 +2669,7 @@ fn crossed_follower_candidate_pieces<'p>(
     native_start: usize,
     closer_start: usize,
     closer_end: usize,
-) -> Option<(
-    crate::tree::Table<'static>,
-    Vec<ParseError>,
-    Element<'static>,
-    Vec<ParseError>,
-    crate::parsing::parser::SharedRegistries<'static>,
-)> {
+) -> Option<CrossedFollowerPieces<'static>> {
     let shift = closer_text.len();
     let mut synthetic = String::with_capacity(source.len() + shift);
     synthetic.push_str(&source[..insert_at]);

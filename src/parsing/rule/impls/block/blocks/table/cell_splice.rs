@@ -156,7 +156,9 @@ pub(super) fn extract_table_cells<'r, 't>(
     let mut yield_foster_len = 0usize;
     let mut after_seam = false;
     for eject in cross_li_eject {
-        foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(vec![eject]))));
+        foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(
+            vec![eject],
+        ))));
     }
     if !foster.is_empty() {
         yield_foster_len = foster.len();
@@ -190,7 +192,9 @@ pub(super) fn extract_table_cells<'r, 't>(
                         let mut fostered = std::mem::take(&mut straddle_tail);
                         collapse_wikidot_tableadv_blank_lines(&mut fostered, gap_source);
                         fostered.push(Element::Text(Cow::Borrowed("\n")));
-                        Element::Partial(PartialElement::WikidotFoster(Box::new(fostered)))
+                        Element::Partial(PartialElement::WikidotFoster(Box::new(
+                            fostered,
+                        )))
                     }));
                 }
                 cells.push(cell);
@@ -335,9 +339,9 @@ pub(super) fn extract_table_cells<'r, 't>(
                         }
                     }
                 } else {
-                    foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(vec![
-                        element,
-                    ]))));
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(
+                        Box::new(vec![element]),
+                    )));
                 }
             }
 
@@ -355,7 +359,9 @@ pub(super) fn extract_table_cells<'r, 't>(
             ) => {
                 if !straddle_tail.is_empty() {
                     let tail = std::mem::take(&mut straddle_tail);
-                    foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(tail))));
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(
+                        Box::new(tail),
+                    )));
                 }
                 if matches!(
                     element,
@@ -388,9 +394,9 @@ pub(super) fn extract_table_cells<'r, 't>(
                             [yield_foster_len, foster.len()][usize::from(li_yield_tail)];
                     }
                 } else {
-                    foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(vec![
-                        element,
-                    ]))));
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(
+                        Box::new(vec![element]),
+                    )));
                 }
             }
 
@@ -458,7 +464,9 @@ pub(super) fn extract_table_cells<'r, 't>(
                     };
                     collapse_wikidot_tableadv_blank_lines(&mut hoisted, gap_source);
                     hoisted.push(Element::Text(Cow::Borrowed("\n")));
-                    foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(hoisted))));
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(
+                        Box::new(hoisted),
+                    )));
                 } else {
                     residuals.push(text);
                 }
@@ -517,10 +525,14 @@ pub(super) fn extract_table_cells<'r, 't>(
     }
     if let Some(transfer) = li_tail_transfer.take() {
         let wrapped = cross_li_wrap_outer(cross_li_outer.take(), transfer);
-        foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(wrapped))));
+        foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(
+            wrapped,
+        ))));
     }
     if let Some((unclosed, _)) = open_div.take() {
-        foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(unclosed))));
+        foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(
+            unclosed,
+        ))));
     }
     if !straddle_tail.is_empty() {
         let preceding_source = if legacy {
@@ -535,8 +547,9 @@ pub(super) fn extract_table_cells<'r, 't>(
         match rescue_straddle_tail(straddle_tail, preceding_source) {
             Ok(fostered) => {
                 if !fostered.is_empty() {
-                    foster
-                        .push(Element::Partial(PartialElement::WikidotFoster(Box::new(fostered))));
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(
+                        Box::new(fostered),
+                    )));
                 }
             }
             Err(tail) if splice_active => {
@@ -558,7 +571,9 @@ pub(super) fn extract_table_cells<'r, 't>(
                     }
                     collapsed.push(element);
                 }
-                foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(collapsed))));
+                foster.push(Element::Partial(PartialElement::WikidotFoster(Box::new(
+                    collapsed,
+                ))));
             }
             Err(_)
                 if legacy
@@ -576,8 +591,9 @@ pub(super) fn extract_table_cells<'r, 't>(
                     gap_source.and_then(build_nested_midtext_stray_closer_foster)
                 {
                     residuals.clear();
-                    foster
-                        .push(Element::Partial(PartialElement::WikidotFoster(Box::new(fostered))));
+                    foster.push(Element::Partial(PartialElement::WikidotFoster(
+                        Box::new(fostered),
+                    )));
                 } else {
                     return Err(parser.make_err(ParseErrorKind::TableRowContainsNonCell));
                 }
@@ -699,9 +715,9 @@ pub(super) fn push_foster_run<'t>(
     if run.iter().all(|element| element.is_whitespace()) {
         run.clear();
     } else {
-        pre.push(Element::Partial(PartialElement::WikidotFoster(
-            Box::new(std::mem::take(run)),
-        )));
+        pre.push(Element::Partial(PartialElement::WikidotFoster(Box::new(
+            std::mem::take(run),
+        ))));
     }
 }
 

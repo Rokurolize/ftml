@@ -299,10 +299,7 @@ fn parse_escaped_align_owner<'r, 't>(
     block_rule: &BlockRule,
     source: &'t str,
     opener_start: usize,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     let _ = parser.get_body_text(block_rule)?;
     let owner_end = parser.current().span_start();
     let generated = parser.generated_in_range(opener_start..owner_end);

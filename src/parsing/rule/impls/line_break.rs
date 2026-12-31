@@ -81,10 +81,7 @@ fn fuse_own_line_kind(token: Token) -> bool {
 
 pub(crate) fn try_fuse_own_line_consume<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<ParseResult<'r, 't, Elements<'t>>>
-where
-    'r: 't,
-{
+) -> Option<ParseResult<'r, 't, Elements<'t>>> {
     if parser.quote_body_cursor().is_some()
         || parser.in_wikidot_bibliography_body()
         || parser.discarding_hidden_body()
@@ -115,10 +112,7 @@ where
 
 fn try_fuse_own_line_attempt<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<ParseResult<'r, 't, Elements<'t>>>
-where
-    'r: 't,
-{
+) -> Option<ParseResult<'r, 't, Elements<'t>>> {
     parser.step().ok()?;
     let token = parser.current().token;
     if token == Token::Whitespace || !fuse_own_line_kind(token) {
@@ -219,10 +213,7 @@ fn line_break_candidate_may_start_own_line(parser: &Parser<'_, '_>) -> bool {
 
 pub(crate) fn line_break_skipped_for_own_line_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     if !line_break_candidate_may_start_own_line(parser) {
         return false;
     }

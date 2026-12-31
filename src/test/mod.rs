@@ -66,14 +66,17 @@ mod helper_coverage_tests {
     fn take_container_returns_some_and_none() {
         let container =
             Container::new(ContainerType::Paragraph, Vec::new(), Default::default());
-        assert!(take_container(crate::tree::Element::Container(Box::new(container))).is_some());
+        assert!(
+            take_container(crate::tree::Element::Container(Box::new(container)))
+                .is_some()
+        );
         assert!(take_container(crate::tree::Element::LineBreak).is_none());
         let mut container =
             Container::new(ContainerType::Paragraph, Vec::new(), Default::default());
         assert!(
-            element_container_mut(&mut crate::tree::Element::Container(
-                Box::new(container.clone())
-            ))
+            element_container_mut(&mut crate::tree::Element::Container(Box::new(
+                container.clone()
+            )))
             .is_some()
         );
         let mut line = crate::tree::Element::LineBreak;

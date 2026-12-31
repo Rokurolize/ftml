@@ -75,7 +75,10 @@ fn parse_fn<'r, 't>(
     } else {
         arguments.to_attribute_map(parser.settings())
     };
-    let element = Element::Iframe { url: Box::new(url), attributes };
+    let element = Element::Iframe {
+        url: Box::new(url),
+        attributes,
+    };
 
     ok!(parser.settings().layout.legacy(); element)
 }
@@ -83,10 +86,7 @@ fn parse_fn<'r, 't>(
 fn parse_wikidot_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
     in_head: bool,
-) -> Result<(Cow<'t, str>, Arguments<'t>), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(Cow<'t, str>, Arguments<'t>), ParseError> {
     if !in_head {
         return Err(parser.make_err(ParseErrorKind::BlockMissingName));
     }
@@ -103,10 +103,7 @@ where
 
 fn get_wikidot_iframe_head_word<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<(Cow<'t, str>, bool), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(Cow<'t, str>, bool), ParseError> {
     if !iframe_control_separator_precedes_boundary(parser) {
         return parser.get_head_word(ParseErrorKind::ModuleMissingName);
     }

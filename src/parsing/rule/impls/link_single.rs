@@ -127,10 +127,7 @@ fn link_new_tab<'r, 't>(
 #[inline(never)]
 pub fn try_consume_wikidot_block_star_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if !parser.settings().layout.legacy()
         || parser.current().token != Token::LeftBlockStar
     {
@@ -188,10 +185,7 @@ pub(super) enum WikidotSingleLinkClass {
 
 pub(super) fn wikidot_single_link_class<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<WikidotSingleLinkClass>
-where
-    'r: 't,
-{
+) -> Option<WikidotSingleLinkClass> {
     let state = parser.get_mutable_state();
     let mut probe = parser.clone();
     let result = match probe.current().token {
@@ -347,10 +341,7 @@ fn try_consume_link<'r, 't>(
 fn try_consume_wikidot_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
     target: Option<AnchorTarget>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     if target.is_none()
         && let Some(elements) = wikidot_described_email_claim(parser)
     {
@@ -426,10 +417,7 @@ where
     )
 }
 
-fn wikidot_described_email<'r, 't>(parser: &mut Parser<'r, 't>) -> Option<Elements<'t>>
-where
-    'r: 't,
-{
+fn wikidot_described_email<'r, 't>(parser: &mut Parser<'r, 't>) -> Option<Elements<'t>> {
     if parser.current().token != Token::Email {
         return None;
     }
@@ -509,10 +497,7 @@ struct WikidotDescribedEmailLabel<'t> {
 
 fn collect_wikidot_described_email_label<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<WikidotDescribedEmailLabel<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotDescribedEmailLabel<'t>, ParseError> {
     if wikidot_label_has_complete_owner_with_math(parser, false) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -9095,10 +9080,7 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 fn wikidot_described_email_raw_label<'r, 't>(
     parser: &Parser<'r, 't>,
     attempt: &Parser<'r, 't>,
-) -> Option<WikidotRawLabelledEmail<'r, 't>>
-where
-    'r: 't,
-{
+) -> Option<WikidotRawLabelledEmail<'r, 't>> {
     // No complete-owner gate here: a complete raw span inside the label is
     // exactly what this path exists for (PHP tokenizes it away before the
     // Email rule runs), and the ordinary collector's owner scan reports a
@@ -9549,10 +9531,7 @@ fn wikidot_size_argument_valid(attr: &str) -> bool {
 
 fn wikidot_described_email_claim<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<Elements<'t>>
-where
-    'r: 't,
-{
+) -> Option<Elements<'t>> {
     use super::raw::RULE_RAW;
 
     if parser.current().token != Token::Email {
@@ -9686,10 +9665,7 @@ fn wikidot_claimed_placeholder_index(
 fn wikidot_unlabeled_interwiki<'r, 't>(
     parser: &mut Parser<'r, 't>,
     target: Option<AnchorTarget>,
-) -> Option<Elements<'t>>
-where
-    'r: 't,
-{
+) -> Option<Elements<'t>> {
     if target.is_some() {
         return None;
     }
@@ -9755,10 +9731,7 @@ where
 
 fn try_consume_wikidot_divprefilter_join_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if !parser.settings().layout.legacy()
         || parser.discarding_hidden_body()
         || parser.current().token != Token::LeftBlockEnd
@@ -9820,10 +9793,7 @@ where
 
 pub fn try_consume_wikidot_end_block_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if parser.current().token != Token::LeftBlockEnd
         || (parser.at_body_end_boundary() && !voided_wikidot_line_owned_close(parser))
     {
@@ -9947,10 +9917,7 @@ where
     Ok(Some(elements))
 }
 
-fn voided_wikidot_line_owned_close<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn voided_wikidot_line_owned_close<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlockEnd
     {
         return false;
@@ -10275,10 +10242,7 @@ fn wikidot_link_from_target<'r, 't>(
     url: Cow<'t, str>,
     target_end: usize,
     options: WikidotLinkTargetOptions,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     let WikidotLinkTargetOptions {
         link_start,
         authored_prefix_has_link_authority,
@@ -10500,10 +10464,7 @@ fn wikidot_interwiki_path_starts_with_colon(url: &str) -> bool {
         .is_some_and(|(_, path)| path.starts_with(':'))
 }
 
-fn wikidot_label_has_autolink<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_label_has_autolink<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut scan = parser.clone();
     loop {
         match scan.current().token {
@@ -10552,20 +10513,14 @@ struct WikidotTarget<'t> {
 
 fn collect_wikidot_target<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<WikidotTarget<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotTarget<'t>, ParseError> {
     collect_wikidot_target_inner(parser, None, false, false)
 }
 
 fn collect_wikidot_target_from<'r, 't>(
     parser: &mut Parser<'r, 't>,
     start: usize,
-) -> Result<WikidotTarget<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotTarget<'t>, ParseError> {
     let line_break_separator = parser.in_wikidot_bibliography_body();
     collect_wikidot_target_inner(parser, Some(start), line_break_separator, true)
 }
@@ -10575,10 +10530,7 @@ fn collect_wikidot_target_inner<'r, 't>(
     start: Option<usize>,
     line_break_separator: bool,
     link_memo: bool,
-) -> Result<WikidotTarget<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotTarget<'t>, ParseError> {
     if !link_memo
         && parser.link_target_reaches_input_end(parser.current().span_start(), false)
     {
@@ -10658,10 +10610,7 @@ fn collect_wikidot_label<'r, 't>(
     parser: &mut Parser<'r, 't>,
     link_memo: bool,
     label_start: Option<usize>,
-) -> Result<WikidotLabel<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotLabel<'t>, ParseError> {
     let memo = if link_memo
         && parser.body_end_boundaries_is_empty()
         && !parser.in_wikidot_span_body()
@@ -10689,10 +10638,7 @@ fn collect_wikidot_label_inner<'r, 't>(
     link_memo: Option<LinkLabelScanMemo>,
     traversed: &mut Vec<usize>,
     label_start: Option<usize>,
-) -> Result<WikidotLabel<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotLabel<'t>, ParseError> {
     if wikidot_label_has_complete_owner(parser) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -10805,10 +10751,7 @@ where
 fn scan_wikidot_block_head<'r, 't>(
     opener: &mut Parser<'r, 't>,
     in_head: bool,
-) -> (bool, bool)
-where
-    'r: 't,
-{
+) -> (bool, bool) {
     let mut head_complete = !in_head;
     let mut head_has_content = false;
     if in_head {
@@ -10846,10 +10789,7 @@ where
     (head_complete, head_has_content)
 }
 
-fn wikidot_target_triple_link_closes<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_target_triple_link_closes<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut scan = parser.clone();
     if scan.step().is_err() {
         return false;
@@ -10867,10 +10807,7 @@ where
     }
 }
 
-fn wikidot_target_has_complete_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_target_has_complete_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let in_table_cell = parser.in_wikidot_simple_table_cell();
     let footnote_may_own = !parser.in_footnote();
     let mut scan = parser.clone();
@@ -10994,20 +10931,14 @@ where
     }
 }
 
-pub(super) fn wikidot_label_has_complete_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+pub(super) fn wikidot_label_has_complete_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     wikidot_label_has_complete_owner_with_math(parser, true)
 }
 
 fn wikidot_label_has_complete_owner_with_math<'r, 't>(
     parser: &Parser<'r, 't>,
     check_math: bool,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let start = parser.current().span_start();
     let in_span = parser.in_wikidot_span_body();
     let in_size = parser.in_wikidot_size_body();
@@ -11274,10 +11205,9 @@ where
     }
 }
 
-fn wikidot_label_has_complete_named_anchor_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_label_has_complete_named_anchor_owner<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> bool {
     let mut scan = parser.clone();
     let mut anchor = WikidotNamedAnchorOwnerScan::default();
     loop {
@@ -11311,10 +11241,7 @@ where
     }
 }
 
-fn wikidot_label_has_math_opener<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_label_has_math_opener<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut scan = parser.clone();
     loop {
         if scan.current().token == Token::LeftComment {
@@ -11344,10 +11271,7 @@ where
     }
 }
 
-fn wikidot_label_has_complete_bibcite_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_label_has_complete_bibcite_owner<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut scan = parser.clone();
     let mut bibcite = WikidotBibciteOwnerScan::default();
     loop {
@@ -11473,10 +11397,7 @@ impl WikidotNamedAnchorOwnerScan {
 
 pub(super) fn single_link_raw_forbids_link<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     use super::raw::RULE_RAW;
 
     if parser.raw_forbids_link_reaches_input_end(parser.current().span_start()) {

@@ -239,7 +239,9 @@ Section two
             .elements
             .iter()
             .find_map(|element| match element {
-                Element::Module(module) if matches!(module.as_ref(), Module::ListPages { .. }) => {
+                Element::Module(module)
+                    if matches!(module.as_ref(), Module::ListPages { .. }) =>
+                {
                     Some(module.as_ref())
                 }
                 _ => None,

@@ -142,7 +142,6 @@ fn parse_block<'r, 't>(
     attribute_owner: AdvancedTableElement,
 ) -> Result<ParsedBlock<'t>, ParseError>
 where
-    'r: 't,
     ParsedBlock<'t>: 't,
 {
     debug!("Parsing {description} block (name '{name}', in-head {in_head})");
@@ -1193,10 +1192,7 @@ fn gap_is_space_or_quote_or_iftags(
     true
 }
 
-fn explicit_closer_name<'r: 't, 't>(
-    probe: &Parser<'r, 't>,
-    end: usize,
-) -> Option<String> {
+fn explicit_closer_name<'r, 't>(probe: &Parser<'r, 't>, end: usize) -> Option<String> {
     let mut probe = (*probe).clone();
     loop {
         if probe.current().token == Token::LeftBlockEnd {
@@ -1266,7 +1262,7 @@ fn source_contains_close_tag(source: &str, name: &str) -> bool {
     false
 }
 
-fn has_explicit_closer<'r: 't, 't>(
+fn has_explicit_closer<'r, 't>(
     probe: &Parser<'r, 't>,
     end: usize,
     accepted: &[&str],
@@ -1389,10 +1385,7 @@ fn legacy_table_follows_heading_marker(
 
 fn recover_legacy_attributed_table<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<(Vec<TableRow<'t>>, Vec<ParseError>)>
-where
-    'r: 't,
-{
+) -> Option<(Vec<TableRow<'t>>, Vec<ParseError>)> {
     let mut scan = parser.clone();
     let mut rows = Vec::new();
     let mut errors = Vec::new();
@@ -1473,10 +1466,7 @@ fn wikidot_table_line_raw_segment_end<'r, 't>(scan: &mut Parser<'r, 't>) -> bool
 fn wikidot_table_body_end_ahead<'r, 't>(
     parser: &Parser<'r, 't>,
     block_rule: &BlockRule,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     if parser.has_body_end_block(block_rule) {
         return true;
     }
@@ -1623,9 +1613,7 @@ fn try_recover_empty_legacy_table_rows<'r, 't>(
     rows: &mut Vec<TableRow<'t>>,
     errors: &mut Vec<ParseError>,
     has_arguments: bool,
-) where
-    'r: 't,
-{
+) {
     if rows.is_empty()
         && has_arguments
         && parser.settings().layout.legacy()
@@ -1643,10 +1631,7 @@ fn try_recover_legacy_table_flat_to_first_close<'r, 't>(
     opener_start: usize,
     in_head: bool,
     source_end: usize,
-) -> Option<ParseResult<'r, 't, Elements<'t>>>
-where
-    'r: 't,
-{
+) -> Option<ParseResult<'r, 't, Elements<'t>>> {
     if parser
         .shared
         .store
@@ -1868,10 +1853,7 @@ fn parse_table<'r, 't>(
 fn consume_legacy_paired_elements_until<'r, 't>(
     parser: &mut Parser<'r, 't>,
     target_close_byte: usize,
-) -> Result<(Vec<Element<'t>>, Vec<ParseError>), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(Vec<Element<'t>>, Vec<ParseError>), ParseError> {
     let mut elements = Vec::new();
     let mut errors = Vec::new();
     while parser.current().span_start() < target_close_byte
@@ -1917,10 +1899,7 @@ fn parse_legacy_paired_table_body<'r, 't>(
     body_start_byte: usize,
     closer_byte: usize,
     in_head: bool,
-) -> Result<ParsedBlock<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<ParsedBlock<'t>, ParseError> {
     let full = parser.full_text().inner();
     let head_start = opener_start + 2 + name_len;
     let is_extended = body_start_byte >= head_start + 2
@@ -2353,7 +2332,9 @@ fn parse_table_inner<'r, 't>(
                     fostered.push(Element::Text(residual));
                 }
             }
-            elements.push(Element::Partial(PartialElement::WikidotFoster(Box::new(fostered))));
+            elements.push(Element::Partial(PartialElement::WikidotFoster(Box::new(
+                fostered,
+            ))));
         }
         elements.extend(table_elements);
         if fused_close {
@@ -2449,10 +2430,7 @@ fn try_recover_legacy_table_via_head_backtracking<'r, 't>(
     name_len: usize,
     in_head: bool,
     table_source_end: usize,
-) -> Option<RecoveredTable<'t>>
-where
-    'r: 't,
-{
+) -> Option<RecoveredTable<'t>> {
     let full_source = parser.full_text().inner();
     let head_start = opener_start + 2 + name_len;
     if !full_source
@@ -2639,10 +2617,7 @@ fn recover_head_backtracking_skipped_span<'r, 't>(
     probe: &Parser<'r, 't>,
     in_head: bool,
     row_start: usize,
-) -> Option<(Vec<TableRow<'t>>, Vec<Element<'t>>, Vec<ParseError>)>
-where
-    'r: 't,
-{
+) -> Option<(Vec<TableRow<'t>>, Vec<Element<'t>>, Vec<ParseError>)> {
     let mut span_parser = probe.clone();
     span_parser
         .get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)
@@ -2745,10 +2720,7 @@ fn wikidot_table_span_drops_below_quote_depth(
 fn try_parse_table_with_list_line_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
     in_head: bool,
-) -> Option<ParseResult<'r, 't, Elements<'t>>>
-where
-    'r: 't,
-{
+) -> Option<ParseResult<'r, 't, Elements<'t>>> {
     let mut scan = parser.clone();
     let (table_args, _) = scan
         .get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)
@@ -3397,7 +3369,7 @@ fn parse_cell_header<'r, 't>(
     )
 }
 
-fn cell_closer_is_header<'r: 't, 't>(probe: &Parser<'r, 't>, end: usize) -> bool {
+fn cell_closer_is_header<'r, 't>(probe: &Parser<'r, 't>, end: usize) -> bool {
     explicit_closer_name(probe, end).as_deref() == Some("hcell")
 }
 
@@ -3407,10 +3379,7 @@ fn try_recover_line_block_cell_close<'r, 't>(
     opener_start: usize,
     in_head: bool,
     block_rule: &BlockRule,
-) -> Option<ParseSuccess<'r, 't, Elements<'t>>>
-where
-    'r: 't,
-{
+) -> Option<ParseSuccess<'r, 't, Elements<'t>>> {
     let mut head_scan = probe.clone();
     let (arguments, _) = head_scan
         .get_head_map_with_body_start_wikidot(block_rule, in_head)
@@ -3860,10 +3829,7 @@ fn prepare_legacy_cell_body<'r, 't>(
     parser: &mut Parser<'r, 't>,
     probe: &Parser<'r, 't>,
     legacy: bool,
-) -> Result<(), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(), ParseError> {
     if legacy {
         parser.clear_wikidot_cell_div_li_opener();
         parser.clear_wikidot_cell_list_count();
@@ -3891,10 +3857,7 @@ fn recover_or_fail_unclosed_cell<'r, 't>(
     owner_start: Option<usize>,
     in_head: bool,
     block_rule: &BlockRule,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     if let Some(recovered) = try_recover_line_block_cell_close(
         parser,
         probe,

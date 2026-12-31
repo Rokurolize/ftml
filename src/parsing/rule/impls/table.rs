@@ -47,7 +47,7 @@ struct TableCellStart<'t> {
     literal_prefix: Option<&'t str>,
 }
 
-fn table_block_head_crosses_line<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+fn table_block_head_crosses_line<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if parser.current().token != Token::LeftBlock {
         return false;
     }
@@ -202,14 +202,14 @@ fn clip_wikidot_inline_scopes_at_cell_boundary<'t>(
         _ => true,
     });
     for _ in 0..spans {
-        elements.push(Element::Partial(PartialElement::InlineSpanClose(
-            Box::new(Cow::Borrowed("")),
-        )));
+        elements.push(Element::Partial(PartialElement::InlineSpanClose(Box::new(
+            Cow::Borrowed(""),
+        ))));
     }
     for _ in 0..sizes {
-        elements.push(Element::Partial(PartialElement::InlineSizeClose(
-            Box::new(Cow::Borrowed("")),
-        )));
+        elements.push(Element::Partial(PartialElement::InlineSizeClose(Box::new(
+            Cow::Borrowed(""),
+        ))));
     }
     for _ in 0..anchors {
         elements.push(Element::Partial(PartialElement::InlineAnchorClose(
@@ -260,14 +260,14 @@ fn close_wikidot_inline_scopes<'t>(
         }
     }
     for _ in 0..spans {
-        elements.push(Element::Partial(PartialElement::InlineSpanClose(
-            Box::new(Cow::Borrowed("")),
-        )));
+        elements.push(Element::Partial(PartialElement::InlineSpanClose(Box::new(
+            Cow::Borrowed(""),
+        ))));
     }
     for _ in 0..sizes {
-        elements.push(Element::Partial(PartialElement::InlineSizeClose(
-            Box::new(Cow::Borrowed("")),
-        )));
+        elements.push(Element::Partial(PartialElement::InlineSizeClose(Box::new(
+            Cow::Borrowed(""),
+        ))));
     }
     for _ in 0..anchors {
         elements.push(Element::Partial(PartialElement::InlineAnchorClose(
@@ -491,14 +491,14 @@ fn close_nested_inline_scopes<'t>(
         }
     }
     for _ in 0..spans {
-        elements.push(Element::Partial(PartialElement::InlineSpanClose(
-            Box::new(Cow::Borrowed("")),
-        )));
+        elements.push(Element::Partial(PartialElement::InlineSpanClose(Box::new(
+            Cow::Borrowed(""),
+        ))));
     }
     for _ in 0..sizes {
-        elements.push(Element::Partial(PartialElement::InlineSizeClose(
-            Box::new(Cow::Borrowed("")),
-        )));
+        elements.push(Element::Partial(PartialElement::InlineSizeClose(Box::new(
+            Cow::Borrowed(""),
+        ))));
     }
     for _ in 0..anchors {
         elements.push(Element::Partial(PartialElement::InlineAnchorClose(
@@ -1152,10 +1152,7 @@ fn wikidot_pipe_table_scored_anchor_swallow(
 
 pub(crate) fn wikidot_consume_pipe_table_at_current<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<(Table<'t>, Vec<ParseError>)>
-where
-    'r: 't,
-{
+) -> Option<(Table<'t>, Vec<ParseError>)> {
     let success = (parser.current().token == Token::TableColumn)
         .then(|| try_consume_inner_with(parser, true).ok())
         .flatten();
@@ -4406,7 +4403,9 @@ fn try_consume_inner_with<'r, 't>(
                                             )
                                         {
                                             interior.push(Element::Partial(
-                                                PartialElement::WikidotFoster(Box::new(suffix)),
+                                                PartialElement::WikidotFoster(Box::new(
+                                                    suffix,
+                                                )),
                                             ));
                                         } else {
                                             if !suffix_empty {
@@ -4808,10 +4807,7 @@ enum WikidotUnderscoreSwallowedBlock {
 
 fn wikidot_underscore_break_swallowed_block<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Option<WikidotUnderscoreSwallowedBlock>
-where
-    'r: 't,
-{
+) -> Option<WikidotUnderscoreSwallowedBlock> {
     let next_line = parser.look_ahead(2)?;
     if next_line.token != Token::LeftBlock {
         return None;
@@ -4828,10 +4824,7 @@ where
     }
 }
 
-fn wikidot_underscore_break_releases_row<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_underscore_break_releases_row<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let Some(next_line) = parser.look_ahead(2) else {
         return false;
     };
@@ -5031,10 +5024,7 @@ fn finish_saw_open_row<'r, 't>(
     mut rows: Vec<TableRow<'t>>,
     mut cells: Vec<TableCell<'t>>,
     errors: Vec<ParseError>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     parser.set_wikidot_table_cut_boundary();
     push_row(&mut rows, &mut cells);
     finish_simple_table(rows, errors)
@@ -5486,10 +5476,10 @@ mod coverage_tests {
 
         let mut elements = vec![
             Element::Partial(PartialElement::InlineSizeOpen(Box::new((
-            Box::new(cow!("1em")),
-            Box::new(cow!("")),
-            None,
-        )))),
+                Box::new(cow!("1em")),
+                Box::new(cow!("")),
+                None,
+            )))),
             Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
         ];
         assert_eq!(close_nested_inline_scopes(&mut elements), (0, 1, 1));

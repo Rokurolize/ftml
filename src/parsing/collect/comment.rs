@@ -164,10 +164,7 @@ pub(crate) fn collect_comment_elided_keep<'r, 't>(
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
     link_memo: Option<LinkTargetScanMemo>,
-) -> Result<(CommentElidedText<'t>, &'r ExtractedToken), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(CommentElidedText<'t>, &'r ExtractedToken), ParseError> {
     let start = parser.current().span_start();
     collect_comment_elided_keep_from(parser, start, closes, invalids, kind, link_memo)
 }
@@ -179,10 +176,7 @@ pub(crate) fn collect_comment_elided_keep_forbidding_raw<'r, 't>(
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> Result<(CommentElidedText<'t>, &'r ExtractedToken), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(CommentElidedText<'t>, &'r ExtractedToken), ParseError> {
     let start = parser.current().span_start();
     let spec = CommentKeepSpec {
         closes,
@@ -207,10 +201,7 @@ pub(crate) fn collect_comment_elided_keep_from<'r, 't>(
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
     link_memo: Option<LinkTargetScanMemo>,
-) -> Result<(CommentElidedText<'t>, &'r ExtractedToken), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(CommentElidedText<'t>, &'r ExtractedToken), ParseError> {
     let mut traversed = Vec::new();
     let spec = CommentKeepSpec {
         closes,
@@ -274,10 +265,7 @@ fn collect_comment_elided_keep_from_inner<'r, 't>(
     link_memo: Option<LinkTargetScanMemo>,
     raw_in_range: RawInRange,
     traversed: &mut Vec<usize>,
-) -> Result<(CommentElidedText<'t>, &'r ExtractedToken), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(CommentElidedText<'t>, &'r ExtractedToken), ParseError> {
     let CommentKeepSpec {
         closes,
         invalids,
@@ -438,10 +426,7 @@ where
 
 pub(crate) fn consume_valid_comment<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Range<usize>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Range<usize>, ParseError> {
     let start = parser.current().span_start();
     if parser.comment_literal_region_contains(start) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));

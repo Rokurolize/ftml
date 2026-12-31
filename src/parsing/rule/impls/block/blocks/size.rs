@@ -586,19 +586,21 @@ fn wikidot_shadow_head_elements<'t>(head: &str) -> Vec<Element<'t>> {
 fn wikidot_shadow_size_open_elements<'t>(head_source: Cow<'t, str>) -> Elements<'t> {
     let mut elements = wikidot_shadow_head_elements(&head_source);
     for _ in 0..2 {
-        elements.push(Element::Partial(PartialElement::InlineSizeOpen(Box::new((
-            Box::new(Cow::Borrowed("")),
-            Box::new(Cow::Borrowed("")),
-            None,
-        )))));
-        elements.push(Element::Partial(PartialElement::InlineSizeClose(
-            Box::new(Cow::Borrowed("")),
-        )));
+        elements.push(Element::Partial(PartialElement::InlineSizeOpen(Box::new(
+            (
+                Box::new(Cow::Borrowed("")),
+                Box::new(Cow::Borrowed("")),
+                None,
+            ),
+        ))));
+        elements.push(Element::Partial(PartialElement::InlineSizeClose(Box::new(
+            Cow::Borrowed(""),
+        ))));
     }
     Elements::Multiple(elements)
 }
 
-fn wikidot_steps_to_scored_explicit_list<'r: 't, 't>(
+fn wikidot_steps_to_scored_explicit_list<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> Option<usize> {
     let mut probe = parser.clone();

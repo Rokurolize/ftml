@@ -851,7 +851,9 @@ pub(super) fn rewrite_unknown_module_under_anchor<'t>(
     let empty_anchor = anchor_wrapper.wrap(Vec::new());
     let documentation_link = Element::Link {
         ltype: LinkType::Direct,
-        link: Box::new(LinkLocation::Url(Cow::Borrowed("https://www.wikidot.com/doc:modules"))),
+        link: Box::new(LinkLocation::Url(Cow::Borrowed(
+            "https://www.wikidot.com/doc:modules",
+        ))),
         label: Box::new(LinkLabel::Text(Cow::Borrowed("check available modules"))),
         target: Some(AnchorTarget::NewTab),
     };

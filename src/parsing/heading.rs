@@ -211,7 +211,11 @@ mod tests {
     }
 
     fn span<'t>(elements: Vec<Element<'t>>, attributes: AttributeMap<'t>) -> Element<'t> {
-        Element::Container(Box::new(Container::new(ContainerType::Span, elements, attributes)))
+        Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            elements,
+            attributes,
+        )))
     }
 
     #[cfg(feature = "html")]

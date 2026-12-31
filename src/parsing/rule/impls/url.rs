@@ -86,10 +86,7 @@ pub(crate) fn starts_wikidot_only_scheme_url(source: &str, start: usize) -> bool
 
 pub(crate) fn url_elements<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Elements<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Elements<'t>, ParseError> {
     if parser.settings().layout.legacy() {
         return wikidot_url_elements(parser);
     }
@@ -188,10 +185,7 @@ fn strict_url_past_comments<'r, 't>(
     source: &'t str,
     url_start: usize,
     first_end: usize,
-) -> Option<(Cow<'t, str>, Parser<'r, 't>)>
-where
-    'r: 't,
-{
+) -> Option<(Cow<'t, str>, Parser<'r, 't>)> {
     let mut probe = parser.clone();
     probe.step().ok()?;
 
@@ -288,10 +282,7 @@ fn wikidot_url_has_host(url: &str) -> bool {
 
 fn wikidot_url_elements<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Elements<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Elements<'t>, ParseError> {
     let source = parser.full_text().inner();
     let start = parser.current().span_start();
     let starred = parser.current().token == Token::UrlStar;
@@ -495,10 +486,7 @@ fn wikidot_url_elements_rest<'r, 't>(
     mut end: usize,
     starred: bool,
     mut comments: Vec<std::ops::Range<usize>>,
-) -> Result<Elements<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Elements<'t>, ParseError> {
     let preceded_by_left_bracket = start
         .checked_sub(1)
         .and_then(|index| source.as_bytes().get(index).copied())
@@ -1063,10 +1051,7 @@ fn wikidot_angle_run_absorbed<'r, 't>(
     parser: &mut Parser<'r, 't>,
     source: &str,
     end: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     if !source[end..].starts_with("[[")
         || !source[end + 2..]
             .chars()
@@ -1085,10 +1070,7 @@ enum WikidotFollowingBlock {
     Boundary,
 }
 
-fn wikidot_following_block<'r, 't>(parser: &mut Parser<'r, 't>) -> WikidotFollowingBlock
-where
-    'r: 't,
-{
+fn wikidot_following_block<'r, 't>(parser: &mut Parser<'r, 't>) -> WikidotFollowingBlock {
     let state = parser.get_mutable_state();
     let mut probe = parser.clone();
     let outcome = match super::block::RULE_BLOCK.try_consume(&mut probe) {
@@ -1148,10 +1130,7 @@ fn url_with_leading_host_control<'t>(raw: Cow<'t, str>) -> Cow<'t, str> {
     Cow::Owned(restored)
 }
 
-fn wikidot_pipe_precedes_raw<'r, 't>(parser: &mut Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_pipe_precedes_raw<'r, 't>(parser: &mut Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     if probe.step().is_err() {
         return false;
@@ -1197,10 +1176,7 @@ fn wikidot_literal_scored_closer_at<'r, 't>(
     parser: &Parser<'r, 't>,
     source: &str,
     end: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     if !parser.settings().layout.legacy()
         || parser.current().token != Token::LeftBlockEnd
         || parser.current().span_start() != end
@@ -1225,10 +1201,7 @@ fn wikidot_literal_unmatched_double_bracket_at<'r, 't>(
     parser: &mut Parser<'r, 't>,
     _source: &str,
     end: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     if !parser.settings().layout.legacy()
         || parser.current().span_start() != end
         || parser.current().token != Token::LeftLink

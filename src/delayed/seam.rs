@@ -529,7 +529,9 @@ mod targeted_seam_tests {
         ))]));
         assert!(last_element_is_url_owner(&[Element::Link {
             ltype: crate::tree::LinkType::Direct,
-            link: Box::new(crate::tree::LinkLocation::Url(Cow::Borrowed("https://example.test"))),
+            link: Box::new(crate::tree::LinkLocation::Url(Cow::Borrowed(
+                "https://example.test"
+            ))),
             label: Box::new(crate::tree::LinkLabel::Text(Cow::Borrowed("x"))),
             target: None,
         }]));

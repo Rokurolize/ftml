@@ -320,10 +320,7 @@ fn wikidot_head_contains_complete_raw(text: &str) -> bool {
 
 fn raw_image_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<(Cow<'t, str>, Arguments<'t>)>
-where
-    'r: 't,
-{
+) -> Option<(Cow<'t, str>, Arguments<'t>)> {
     let text = parser.full_text().inner();
     let start = parser.current().span_start();
     let close = text[start..].find("]]")? + start;

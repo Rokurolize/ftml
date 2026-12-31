@@ -436,7 +436,11 @@ fn parse_fn<'r, 't>(
         let index = parser.push_bibliography(bibliography);
         while parser.current().token != Token::InputEnd && parser.step().is_ok() {}
         return ok!(
-            Element::BibliographyBlock { index, title: title.map(Box::new), hide },
+            Element::BibliographyBlock {
+                index,
+                title: title.map(Box::new),
+                hide
+            },
             Vec::new()
         );
     }
@@ -773,7 +777,11 @@ fn parse_fn<'r, 't>(
     }
 
     let index = parser.push_bibliography(bibliography);
-    let block = Element::BibliographyBlock { index, title: title.map(Box::new), hide };
+    let block = Element::BibliographyBlock {
+        index,
+        title: title.map(Box::new),
+        hide,
+    };
     let frames = if wikidot_candidate {
         wikidot_crossed_frames(parser, body_start)
     } else {
@@ -872,10 +880,7 @@ fn find_adjacent_preceding_scored_list_body(source: &str, before: usize) -> Opti
 pub(crate) fn wikidot_split_tail_bibitems<'r, 't>(
     parser: &mut Parser<'r, 't>,
     items: Vec<DefinitionListItem<'t>>,
-) -> Vec<Element<'t>>
-where
-    'r: 't,
-{
+) -> Vec<Element<'t>> {
     items
         .into_iter()
         .map(|item| {
@@ -890,7 +895,11 @@ where
             let mut attributes = AttributeMap::new();
             attributes.insert("class", Cow::Borrowed("bibitem"));
             attributes.insert("id", Cow::Owned(format!("bibitem-{citation}")));
-            Element::Container(Box::new(Container::new(ContainerType::Div, contents, attributes)))
+            Element::Container(Box::new(Container::new(
+                ContainerType::Div,
+                contents,
+                attributes,
+            )))
         })
         .collect()
 }
@@ -1018,10 +1027,7 @@ fn convert_nested_bibliography_items<'t>(
     });
 }
 
-fn wikidot_crossed_frames<'r, 't>(parser: &Parser<'r, 't>, body_start: usize) -> usize
-where
-    'r: 't,
-{
+fn wikidot_crossed_frames<'r, 't>(parser: &Parser<'r, 't>, body_start: usize) -> usize {
     parser
         .wikidot_block_pairs_closed_between(body_start, parser.current().span_start())
         .iter()
@@ -1035,10 +1041,7 @@ fn wikidot_crossed_collapsible_bottom<'r, 't>(
     source: &'t str,
     parser: &Parser<'r, 't>,
     head_byte: usize,
-) -> Option<Option<Cow<'t, str>>>
-where
-    'r: 't,
-{
+) -> Option<Option<Cow<'t, str>>> {
     let rest = source.get(head_byte..)?.strip_prefix("[[")?;
     let head_end = rest.find("]]")?;
     let head_text = &rest[..head_end];
@@ -1121,10 +1124,7 @@ fn wikidot_consume_footnote_opened_in_body<'r, 't>(
     parser: &mut Parser<'r, 't>,
     source: &'t str,
     body_start: usize,
-) -> Option<Cow<'t, str>>
-where
-    'r: 't,
-{
+) -> Option<Cow<'t, str>> {
     if !parser.settings().layout.legacy() || parser.discarding_hidden_body() {
         return None;
     }
@@ -1208,10 +1208,7 @@ fn wikidot_footnote_opener_unclosed(
 fn wikidot_take_plain_tail_line<'r, 't>(
     parser: &mut Parser<'r, 't>,
     source: &'t str,
-) -> Option<Cow<'t, str>>
-where
-    'r: 't,
-{
+) -> Option<Cow<'t, str>> {
     if parser.current().token != Token::LineBreak {
         return None;
     }
@@ -1263,9 +1260,7 @@ fn wikidot_plain_tail_token(token: Token) -> bool {
 fn wikidot_consume_collapsible_opened_in_body<'r, 't>(
     parser: &mut Parser<'r, 't>,
     body_start: usize,
-) where
-    'r: 't,
-{
+) {
     if !parser.settings().layout.legacy() || parser.discarding_hidden_body() {
         return;
     }
@@ -1291,9 +1286,7 @@ fn wikidot_consume_collapsible_opened_in_body<'r, 't>(
 
 fn wikidot_skip_orphan_closers_after_bibliography_body<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) where
-    'r: 't,
-{
+) {
     if parser.discarding_hidden_body() {
         return;
     }

@@ -221,12 +221,10 @@ fn collect_toc_labels(elements: &[Element], labels: &mut Vec<String>) {
                         ListItem::Elements { elements, .. } => {
                             collect_toc_labels(elements, labels)
                         }
-                        ListItem::SubList { element } => {
-                            collect_toc_labels(
-                                std::slice::from_ref(element.as_ref()),
-                                labels,
-                            )
-                        }
+                        ListItem::SubList { element } => collect_toc_labels(
+                            std::slice::from_ref(element.as_ref()),
+                            labels,
+                        ),
                     }
                 }
             }

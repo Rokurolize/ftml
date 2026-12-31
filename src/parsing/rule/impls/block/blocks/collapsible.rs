@@ -96,10 +96,7 @@ pub(crate) fn parse_collapsible_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
     in_head: bool,
-) -> Result<(CollapsibleHead<'t>, BlockBodyStart), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(CollapsibleHead<'t>, BlockBodyStart), ParseError> {
     let (mut arguments, body_start) =
         parser.get_head_map_with_body_start_wikidot(&BLOCK_COLLAPSIBLE, in_head)?;
     let show_text = wikidot_collapsible_label(&mut arguments, "show");

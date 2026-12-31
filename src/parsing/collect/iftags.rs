@@ -194,29 +194,20 @@ fn head_name(
     Some((name_start..name_end, index))
 }
 
-pub(crate) fn iftags_segment<'r, 't>(parser: &Parser<'r, 't>) -> Option<IftagsSegment>
-where
-    'r: 't,
-{
+pub(crate) fn iftags_segment<'r, 't>(parser: &Parser<'r, 't>) -> Option<IftagsSegment> {
     scan_segment(parser, false)
 }
 
 pub(crate) fn iftags_segment_fused<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Option<IftagsSegment>
-where
-    'r: 't,
-{
+) -> Option<IftagsSegment> {
     scan_segment(parser, true)
 }
 
 fn scan_segment<'r, 't>(
     parser: &Parser<'r, 't>,
     allow_fused_closer: bool,
-) -> Option<IftagsSegment>
-where
-    'r: 't,
-{
+) -> Option<IftagsSegment> {
     if parser.wikidot_iftags_resolved() {
         return None;
     }
@@ -354,29 +345,20 @@ fn scan_segment_ctx<'a, 't>(
 
 pub(crate) fn consume_iftags_segment<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<IftagsSegment>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<IftagsSegment>, ParseError> {
     consume_segment(parser, false)
 }
 
 pub(crate) fn consume_iftags_segment_fused<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<IftagsSegment>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<IftagsSegment>, ParseError> {
     consume_segment(parser, true)
 }
 
 fn consume_segment<'r, 't>(
     parser: &mut Parser<'r, 't>,
     allow_fused_closer: bool,
-) -> Result<Option<IftagsSegment>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<IftagsSegment>, ParseError> {
     let Some(segment) = (if allow_fused_closer {
         iftags_segment_fused(parser)
     } else {

@@ -515,10 +515,7 @@ fn parse_note_block<'r, 't>(
 /// only when what it consumes is not paragraph-safe.
 pub(super) fn wikidot_crossed_tail_line_starts_block<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     match parser.current().token {
         Token::Equals
         | Token::Heading
@@ -638,7 +635,7 @@ fn note_consume_made_progress(before: usize, after: usize) -> bool {
     after > before
 }
 
-pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
+pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
     block_name: &'static str,
     closer_text: &'static str,
@@ -870,7 +867,7 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
     }
 }
 
-pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
+pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r, 't>(
     parser: &mut Parser<'r, 't>,
     block_name: &'static str,
     body_elements: &[Element<'t>],

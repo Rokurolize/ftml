@@ -115,7 +115,11 @@ impl<'t> FormatShell<'t> {
         match self {
             FormatShell::Container {
                 ctype, attributes, ..
-            } => Element::Container(Box::new(Container::new(*ctype, elements, attributes.clone()))),
+            } => Element::Container(Box::new(Container::new(
+                *ctype,
+                elements,
+                attributes.clone(),
+            ))),
             FormatShell::Color { color, background } => {
                 Element::Color(Box::new(ColorElement {
                     color: color.clone(),
@@ -7468,7 +7472,11 @@ mod tests {
         ctype: ContainerType,
         children: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Box::new(Container::new(ctype, children, AttributeMap::new())))
+        Element::Container(Box::new(Container::new(
+            ctype,
+            children,
+            AttributeMap::new(),
+        )))
     }
 
     fn color_element(children: Vec<Element<'static>>) -> Element<'static> {

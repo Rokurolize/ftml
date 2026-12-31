@@ -288,10 +288,7 @@ fn advance_to_source_byte<'r, 't>(
     Ok(())
 }
 
-pub(crate) fn iftags_head_keeps_inline_body<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+pub(crate) fn iftags_head_keeps_inline_body<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if !parser.settings().layout.legacy()
         || parser.wikidot_iftags_resolved()
         || parser.in_wikidot_iftags_span()
@@ -378,10 +375,7 @@ fn prepend_head_leftover<'r, 't>(
     }
 }
 
-impl<'r, 't> Parser<'r, 't>
-where
-    'r: 't,
-{
+impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn skip_discarded_iftags_segment(&mut self, same_line: bool) -> bool {
         if self.settings().layout.legacy()
             && (self.wikidot_iftags_resolved() || self.in_wikidot_iftags_span())

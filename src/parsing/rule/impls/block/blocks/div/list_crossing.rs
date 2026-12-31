@@ -98,10 +98,7 @@ pub(super) fn consume_wikidot_crossed_scored_list_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
     body_start_byte: usize,
     closer_byte: usize,
-) -> Result<Option<Vec<Element<'t>>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Vec<Element<'t>>>, ParseError> {
     let source = parser.full_text().inner();
     let Some(raw_body) = source.get(body_start_byte..closer_byte) else {
         return Ok(None);
@@ -180,11 +177,13 @@ where
                             let raw_closer = &source[closer_start..closer_end];
                             let closer_element = Element::Text(Cow::Borrowed(raw_closer));
                             if matches!(collected.last(), Some(Element::Table(_))) {
-                                collected.push(Element::Container(Box::new(Container::new(
-                                    ContainerType::Paragraph,
-                                    vec![closer_element],
-                                    AttributeMap::new(),
-                                ))));
+                                collected.push(Element::Container(Box::new(
+                                    Container::new(
+                                        ContainerType::Paragraph,
+                                        vec![closer_element],
+                                        AttributeMap::new(),
+                                    ),
+                                )));
                             } else {
                                 collected.push(closer_element);
                             }
@@ -324,10 +323,7 @@ pub(super) fn consume_wikidot_crossed_scored_list_nested_div_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
     body_start_byte: usize,
     closer_byte: usize,
-) -> Result<Option<Vec<Element<'t>>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Vec<Element<'t>>>, ParseError> {
     let source = parser.full_text().inner();
     let effective_end = parser.current().span_start().min(closer_byte);
     let Some(raw_body) = source.get(body_start_byte..effective_end) else {
@@ -575,9 +571,9 @@ where
                                 let mut item_attrs = AttributeMap::new();
                                 item_attrs.insert("style", cow!("list-style: none"));
                                 list_items.push(crate::tree::ListItem::Elements {
-                                    elements: Box::new(vec![Element::Text(Cow::Borrowed(
-                                        raw_closer,
-                                    ))]),
+                                    elements: Box::new(vec![Element::Text(
+                                        Cow::Borrowed(raw_closer),
+                                    )]),
                                     attributes: item_attrs,
                                 });
                                 collected.push(Element::List {
@@ -651,10 +647,7 @@ pub(super) fn consume_wikidot_crossed_scored_div_unscored_list_tail<'r, 't>(
     body_start_byte: usize,
     closer_byte: usize,
     flag_score: bool,
-) -> Result<Option<Vec<Element<'t>>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Vec<Element<'t>>>, ParseError> {
     let source = parser.full_text().inner();
     let Some(raw_body) = source.get(body_start_byte..closer_byte) else {
         return Ok(None);
@@ -821,10 +814,7 @@ where
 pub(super) fn wikidot_scored_div_has_close<'r, 't>(
     parser: &Parser<'r, 't>,
     opener_start: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     const CACHE_NAME: &str = "wikidot-scored-div-close";
     if let Some(outcome) =
         parser.block_end_scan_outcome((CACHE_NAME, opener_start, false))
@@ -920,10 +910,7 @@ fn consume_wikidot_crossed_div_pure_tail<'r, 't>(
     list_name: &str,
     scored: bool,
     source: &'t str,
-) -> Result<Option<Vec<Element<'t>>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Vec<Element<'t>>>, ParseError> {
     let mut tail = vec![Element::LineBreak];
     if scored {
         tail.push(text!("[[/li]]"));

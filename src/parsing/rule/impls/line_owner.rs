@@ -44,10 +44,7 @@ enum BlockHead<'t> {
 pub(crate) fn try_consume_lost_owner_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
     owner: LineOwner,
-) -> Result<Option<LostOwnerBlock<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<LostOwnerBlock<'t>>, ParseError> {
     if parser.current().token != Token::LeftBlock {
         return Ok(None);
     }
@@ -69,10 +66,7 @@ where
 
 pub(crate) fn try_consume_definition_list_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Vec<Element<'t>>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Vec<Element<'t>>>, ParseError> {
     if !parser.settings().layout.legacy()
         || !parser.start_of_line()
         || parser.current().token != Token::Colon
@@ -112,10 +106,7 @@ pub(crate) fn try_consume_literal_list_alignment<'r, 't>(
     parser: &mut Parser<'r, 't>,
     depth: usize,
     ltype: ListType,
-) -> Result<Option<Element<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Element<'t>>, ParseError> {
     if parser.current().token != Token::LeftBlock {
         return Ok(None);
     }
@@ -846,10 +837,7 @@ fn line_matches_close(line: &str, close_name: &str) -> bool {
 fn parse_lost_owner_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
     owner: LineOwner,
-) -> Result<Option<LostOwnerBlock<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<LostOwnerBlock<'t>>, ParseError> {
     let entry_parser = parser.clone();
     let head_byte = entry_parser.current().span_start();
     let crate::parsing::rule::impls::block::BlockHeadName {
@@ -1111,11 +1099,13 @@ where
                 )))
             })
         }
-        BlockHead::Align(alignment) => Some(Element::Container(Box::new(Container::new(
-            ContainerType::Align(alignment),
-            Vec::new(),
-            AttributeMap::new(),
-        )))),
+        BlockHead::Align(alignment) => {
+            Some(Element::Container(Box::new(Container::new(
+                ContainerType::Align(alignment),
+                Vec::new(),
+                AttributeMap::new(),
+            ))))
+        }
         BlockHead::Collapsible(head) => Some(head.into_element(Vec::new())),
         BlockHead::Note => unreachable!(),
     };
@@ -1156,9 +1146,7 @@ fn absorb_post_close_lazy_lines<'r, 't>(
     parser: &mut Parser<'r, 't>,
     body: &mut Vec<Element<'t>>,
     errors: &mut Vec<ParseError>,
-) where
-    'r: 't,
-{
+) {
     let lazy_line_closes = [
         ParseCondition::current(Token::LineBreak),
         ParseCondition::current(Token::ParagraphBreak),
@@ -1800,10 +1788,7 @@ fn parse_lost_owner_list_block<'r, 't>(
     decompose_siblings: Option<ListType>,
     dissolve_run: Option<(usize, ListType)>,
     quote_owner: bool,
-) -> Result<Option<LostOwnerBlock<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<LostOwnerBlock<'t>>, ParseError> {
     // Item 88: a lost-owner list candidate accepts either list close as
     // its terminator (live any-list-close) when it is either an unowned
     // dissolve or a sibling decomposition inside an explicit `[[li]]`
@@ -2231,10 +2216,7 @@ fn has_matching_close<'r, 't>(
     parser: &Parser<'r, 't>,
     close_name: &'static str,
     owner: LineOwner,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     let (owner_kind, owner_depth) = match owner {
         LineOwner::Quote { depth } => {
             (crate::parsing::parser::LostOwnerKind::Quote, depth)
@@ -2388,10 +2370,7 @@ fn consume_matching_close<'r, 't>(
     append_unquoted_close_break: &mut bool,
     residual_list_close: &mut Option<ListType>,
     close_tail: &mut Option<Cow<'t, str>>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     if !parser.start_of_line() {
         return Ok(false);
     }

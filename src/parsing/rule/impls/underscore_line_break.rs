@@ -221,10 +221,7 @@ enum QuotePrefixStrip {
     BeforeClearFloat,
 }
 
-fn wikidot_paragraph_break_followed_by_block<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_paragraph_break_followed_by_block<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     match parser.current().token {
         Token::TripleDash => {
             parser.current_slice().len() >= 4
@@ -286,10 +283,7 @@ fn needs_wikidot_closer(name: &str) -> bool {
         || matches!(base, "=" | "<" | ">" | "==")
 }
 
-fn scored_span_closes_after_break<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn scored_span_closes_after_break<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     parser.in_wikidot_scored_span_body()
         && probe.step_n(2).is_ok()
@@ -306,10 +300,7 @@ fn needs_wikidot_opener(name: &str) -> bool {
         || name.eq_ignore_ascii_case("ol")
 }
 
-fn wikidot_next_is_align_block<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_next_is_align_block<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     parser.current().token == Token::LeftBlock
         && probe
@@ -317,10 +308,7 @@ where
             .is_ok_and(|head| matches!(head.name.as_ref(), "=" | "<" | ">" | "=="))
 }
 
-fn wikidot_next_is_block_closer<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_next_is_block_closer<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     parser.current().token == Token::LeftBlockEnd
         && wikidot_paragraph_break_followed_by_block(parser)
 }
@@ -359,10 +347,7 @@ fn is_wikidot_aligned_image_tag(name: &str) -> bool {
         || name.eq_ignore_ascii_case("f>image")
 }
 
-fn wikidot_next_is_aligned_image_block<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_next_is_aligned_image_block<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if parser.current().token != Token::LeftBlock {
         return false;
     }
@@ -373,10 +358,7 @@ where
 }
 
 #[inline(never)]
-fn wikidot_next_is_bibliography_block<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_next_is_bibliography_block<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if parser.current().token != Token::LeftBlock {
         return false;
     }

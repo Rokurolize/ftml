@@ -55,10 +55,7 @@ fn try_consume_fn<'r, 't>(
 
 pub(super) fn try_consume_wikidot_star_anchor<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     if parser.current().token != Token::NumberedItem || parser.current_slice() != "#" {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -68,10 +65,7 @@ where
 
 pub(super) fn try_consume_wikidot_bracket_anchor<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     if parser.current().token != Token::NumberedItem || parser.current_slice() != "#" {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -82,10 +76,7 @@ where
 fn try_consume_anchor<'r, 't>(
     parser: &mut Parser<'r, 't>,
     target: Option<AnchorTarget>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     let before_name = &parser.full_text().inner()[..parser.current().span_start()];
     let follows_text = before_name
         .rsplit_once('[')
@@ -202,10 +193,7 @@ where
 
 fn collect_wikidot_anchor_name<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<(Cow<'t, str>, usize), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(Cow<'t, str>, usize), ParseError> {
     let source = parser.full_text().inner();
     let start = parser.current().span_start();
     let mut copied_until = start;
@@ -263,10 +251,7 @@ where
 
 fn collect_wikidot_anchor_label<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<WikidotAnchorLabel<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotAnchorLabel<'t>, ParseError> {
     let source = parser.full_text().inner();
     let start = parser.current().span_start();
 
@@ -355,10 +340,7 @@ fn collect_anchor_text<'r, 't>(
     parser: &mut Parser<'r, 't>,
     close: &[ParseCondition],
     invalid: &[ParseCondition],
-) -> Result<Cow<'t, str>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Cow<'t, str>, ParseError> {
     Ok(collect_text_resolved_fused(
         parser,
         RULE_LINK_ANCHOR,

@@ -161,10 +161,7 @@ pub fn parse<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     parse_with_user_info(tokenization, page_info, settings, &SHARED_HANDLE)
 }
 
@@ -174,10 +171,7 @@ pub fn parse_with_user_info<'r, 't>(
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     crate::work::observe_input(tokenization.full_text().len());
     std::thread::scope(|scope| {
         let spawn_result = std::thread::Builder::new()
@@ -185,27 +179,13 @@ where
             .stack_size(DEEP_PARSE_STACK_BYTES)
             .spawn_scoped(scope, || {
                 let started_work = crate::work::work_units();
-                let ordinary = parse_on_current_stack(
+                let outcome = parse_borrowed_with_depth_retry(
                     tokenization,
                     page_info,
                     settings,
                     user_info,
-                    DEFAULT_MAX_RECURSION_DEPTH,
+                    true,
                 );
-                let outcome =
-                    if !ordinary.errors().iter().any(|error| {
-                        error.kind() == ParseErrorKind::RecursionDepthExceeded
-                    }) {
-                        ordinary
-                    } else {
-                        parse_on_current_stack(
-                            tokenization,
-                            page_info,
-                            settings,
-                            user_info,
-                            DEEP_MAX_RECURSION_DEPTH,
-                        )
-                    };
                 (
                     outcome,
                     crate::work::work_units().saturating_sub(started_work),
@@ -221,6 +201,341 @@ where
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub fn parse_owned<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    parse_owned_with_user_info(tokenization, page_info, settings, &SHARED_HANDLE)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn parse_owned_with_user_info<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    crate::work::observe_input(tokenization.full_text().len());
+    let tokenization_slot = std::sync::Mutex::new(Some(tokenization));
+    std::thread::scope(|scope| {
+        let spawn_result = std::thread::Builder::new()
+            .name("ftml-parse".to_owned())
+            .stack_size(DEEP_PARSE_STACK_BYTES)
+            .spawn_scoped(scope, || {
+                let tokenization = tokenization_slot
+                    .lock()
+                    .expect("owned parser tokenization slot")
+                    .take()
+                    .expect("owned parser tokenization present");
+                let started_work = crate::work::work_units();
+                let outcome = parse_owned_on_current_stack(
+                    tokenization,
+                    page_info,
+                    settings,
+                    user_info,
+                    true,
+                );
+                (
+                    outcome,
+                    crate::work::work_units().saturating_sub(started_work),
+                )
+            });
+        finish_owned_worker_or_fallback(
+            spawn_result,
+            &tokenization_slot,
+            page_info,
+            settings,
+            user_info,
+        )
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn finish_owned_worker_or_fallback<'t>(
+    spawn_result: std::io::Result<
+        std::thread::ScopedJoinHandle<'_, (ParseOutcome<SyntaxTree<'t>>, usize)>,
+    >,
+    tokenization_slot: &std::sync::Mutex<Option<Tokenization<'t>>>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    let handle = match spawn_result {
+        Ok(handle) => handle,
+        Err(error) => {
+            warn!("Unable to start bounded parser worker: {error}");
+            let tokenization = tokenization_slot
+                .lock()
+                .expect("owned parser tokenization slot")
+                .take()
+                .expect("owned parser tokenization present");
+            return parse_owned_on_current_stack(
+                tokenization,
+                page_info,
+                settings,
+                user_info,
+                false,
+            );
+        }
+    };
+
+    match handle.join() {
+        Ok((outcome, worker_work)) => {
+            crate::work::record_work(worker_work);
+            outcome
+        }
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_borrowed_with_depth_retry<'r, 't>(
+    tokenization: &'r Tokenization<'t>,
+    page_info: &'r PageInfo<'t>,
+    settings: &'r WikitextSettings,
+    user_info: &'r dyn UserInfoResolver,
+    retry_on_recursion_depth: bool,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    let ordinary = parse_on_current_stack(
+        tokenization,
+        page_info,
+        settings,
+        user_info,
+        DEFAULT_MAX_RECURSION_DEPTH,
+    );
+    if !retry_on_recursion_depth
+        || !ordinary
+            .errors()
+            .iter()
+            .any(|error| error.kind() == ParseErrorKind::RecursionDepthExceeded)
+    {
+        ordinary
+    } else {
+        parse_on_current_stack(
+            tokenization,
+            page_info,
+            settings,
+            user_info,
+            DEEP_MAX_RECURSION_DEPTH,
+        )
+    }
+}
+
+fn parse_borrowed_inner_with_depth_retry<'r, 't>(
+    tokenization: &'r Tokenization<'t>,
+    page_info: &'r PageInfo<'t>,
+    settings: &'r WikitextSettings,
+    user_info: &'r dyn UserInfoResolver,
+    retry_on_recursion_depth: bool,
+    wikidot_pre_iftags_source: Option<&'r str>,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    let ordinary = parse_on_current_stack_inner(
+        tokenization,
+        page_info,
+        settings,
+        user_info,
+        DEFAULT_MAX_RECURSION_DEPTH,
+        wikidot_pre_iftags_source,
+    );
+    if !retry_on_recursion_depth
+        || !ordinary
+            .errors()
+            .iter()
+            .any(|error| error.kind() == ParseErrorKind::RecursionDepthExceeded)
+    {
+        ordinary
+    } else {
+        parse_on_current_stack_inner(
+            tokenization,
+            page_info,
+            settings,
+            user_info,
+            DEEP_MAX_RECURSION_DEPTH,
+            wikidot_pre_iftags_source,
+        )
+    }
+}
+
+enum OwnedParseAttempt<'t> {
+    Complete(ParseOutcome<SyntaxTree<'t>>),
+    Retry(Tokenization<'t>),
+}
+
+fn result_has_recursion_depth_error(
+    result: &ParseResult<'_, '_, Vec<Element<'_>>>,
+) -> bool {
+    match result {
+        Ok(success) => success
+            .errors
+            .iter()
+            .any(|error| error.kind() == ParseErrorKind::RecursionDepthExceeded),
+        Err(error) => error.kind() == ParseErrorKind::RecursionDepthExceeded,
+    }
+}
+
+fn parse_owned_attempt<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+    max_recursion_depth: usize,
+    wikidot_pre_iftags_source: Option<&'t str>,
+) -> OwnedParseAttempt<'t> {
+    let parsed = parse_internal_with_recursion_limit_and_user_info(
+        page_info,
+        settings,
+        &tokenization,
+        max_recursion_depth,
+        user_info,
+        wikidot_pre_iftags_source,
+    )
+    .into_static_ref_lifetime();
+    if result_has_recursion_depth_error(&parsed.result) {
+        return OwnedParseAttempt::Retry(tokenization);
+    }
+    let full_text = tokenization.full_text().inner();
+    let has_suppression_seam_candidate =
+        suppression_seam_candidate(&tokenization, settings);
+    drop(tokenization);
+    OwnedParseAttempt::Complete(convert_parsed_result(
+        parsed,
+        full_text,
+        has_suppression_seam_candidate,
+        page_info,
+        settings,
+        user_info,
+    ))
+}
+
+fn parse_owned_final<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+    max_recursion_depth: usize,
+    wikidot_pre_iftags_source: Option<&'t str>,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    let parsed = parse_internal_with_recursion_limit_and_user_info(
+        page_info,
+        settings,
+        &tokenization,
+        max_recursion_depth,
+        user_info,
+        wikidot_pre_iftags_source,
+    )
+    .into_static_ref_lifetime();
+    let full_text = tokenization.full_text().inner();
+    let has_suppression_seam_candidate =
+        suppression_seam_candidate(&tokenization, settings);
+    drop(tokenization);
+    convert_parsed_result(
+        parsed,
+        full_text,
+        has_suppression_seam_candidate,
+        page_info,
+        settings,
+        user_info,
+    )
+}
+
+fn parse_owned_on_current_stack<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+    retry_on_recursion_depth: bool,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    if settings.layout.legacy() && !tokenization.has_generated() {
+        match self::wikidot_iftags::resolve_wikidot_iftags(
+            tokenization.full_text().inner(),
+            page_info,
+            settings.enable_html_blocks,
+        ) {
+            self::wikidot_iftags::WikidotIftagsResolution::NotApplicable
+            | self::wikidot_iftags::WikidotIftagsResolution::Unchanged => {}
+            self::wikidot_iftags::WikidotIftagsResolution::Rewritten(rewritten) => {
+                let pre_iftags_source = tokenization.full_text().inner();
+                drop(tokenization);
+                let owned = crate::tokenize(&rewritten);
+                let (mut tree, errors) = parse_owned_inner(
+                    owned,
+                    page_info,
+                    settings,
+                    user_info,
+                    retry_on_recursion_depth,
+                    Some(pre_iftags_source),
+                )
+                .into();
+                tree.wikitext_len = pre_iftags_source.len();
+                return ParseOutcome::new(tree.to_owned(), errors);
+            }
+        }
+    }
+    parse_owned_inner(
+        tokenization,
+        page_info,
+        settings,
+        user_info,
+        retry_on_recursion_depth,
+        None,
+    )
+}
+
+fn parse_owned_inner<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+    retry_on_recursion_depth: bool,
+    wikidot_pre_iftags_source: Option<&'t str>,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    let needs_borrowed_rewrite =
+        repair_bracket_run_tokenization(&tokenization, page_info, settings).is_some()
+            || (settings.layout.legacy()
+                && (inline_footnoteblock_strip_range(&tokenization).is_some()
+                    || single_bracket_url_footnoteblock_range(&tokenization).is_some()));
+    if needs_borrowed_rewrite {
+        return parse_borrowed_inner_with_depth_retry(
+            &tokenization,
+            page_info,
+            settings,
+            user_info,
+            retry_on_recursion_depth,
+            wikidot_pre_iftags_source,
+        );
+    }
+    if !retry_on_recursion_depth {
+        return parse_owned_final(
+            tokenization,
+            page_info,
+            settings,
+            user_info,
+            DEFAULT_MAX_RECURSION_DEPTH,
+            wikidot_pre_iftags_source,
+        );
+    }
+    match parse_owned_attempt(
+        tokenization,
+        page_info,
+        settings,
+        user_info,
+        DEFAULT_MAX_RECURSION_DEPTH,
+        wikidot_pre_iftags_source,
+    ) {
+        OwnedParseAttempt::Complete(outcome) => outcome,
+        OwnedParseAttempt::Retry(tokenization) => parse_owned_final(
+            tokenization,
+            page_info,
+            settings,
+            user_info,
+            DEEP_MAX_RECURSION_DEPTH,
+            wikidot_pre_iftags_source,
+        ),
+    }
+}
+
 fn finish_worker_or_fallback<'r, 't>(
     spawn_result: std::io::Result<
         std::thread::ScopedJoinHandle<'_, (ParseOutcome<SyntaxTree<'t>>, usize)>,
@@ -229,10 +544,7 @@ fn finish_worker_or_fallback<'r, 't>(
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     let handle = match spawn_result {
         Ok(handle) => handle,
         Err(error) => {
@@ -261,10 +573,7 @@ pub(crate) fn parse_for_test<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     parse_on_current_stack(
         tokenization,
         page_info,
@@ -289,10 +598,7 @@ pub fn parse<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     parse_with_user_info(tokenization, page_info, settings, &SHARED_HANDLE)
 }
 
@@ -302,10 +608,7 @@ pub fn parse_with_user_info<'r, 't>(
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     parse_on_current_stack(
         tokenization,
         page_info,
@@ -313,6 +616,25 @@ where
         user_info,
         DEFAULT_MAX_RECURSION_DEPTH,
     )
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn parse_owned<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    parse_owned_with_user_info(tokenization, page_info, settings, &SHARED_HANDLE)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn parse_owned_with_user_info<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    parse_owned_on_current_stack(tokenization, page_info, settings, user_info, false)
 }
 
 pub(crate) const DEEP_PARSE_STACK_BYTES: usize = 128 * 1024 * 1024;
@@ -323,10 +645,7 @@ fn parse_on_current_stack<'r, 't>(
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     if settings.layout.legacy() && !tokenization.has_generated() {
         match self::wikidot_iftags::resolve_wikidot_iftags(
             tokenization.full_text().inner(),
@@ -377,10 +696,7 @@ fn parse_on_current_stack_inner<'r, 't>(
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
     wikidot_pre_iftags_source: Option<&'r str>,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     match repair_bracket_run_tokenization(tokenization, page_info, settings) {
         Some(repaired) => parse_repaired_tokenization(
             repaired,
@@ -3025,6 +3341,23 @@ fn parse_repaired_tokenization<'r, 't>(
     ParseOutcome::new(tree.to_owned(), errors)
 }
 
+fn suppression_seam_candidate(
+    tokenization: &Tokenization<'_>,
+    settings: &WikitextSettings,
+) -> bool {
+    let has_generated = tokenization.has_generated();
+    let source = tokenization.full_text().inner();
+    tokenization.tokens().iter().any(|token| {
+        (token.token == Token::LeftComment
+            && (has_generated || !settings.layout.legacy()))
+            || (token.token == Token::Identifier
+                && (token.slice_in(source).eq_ignore_ascii_case("iftags")
+                    || token.slice_in(source).eq_ignore_ascii_case("ifcategory")
+                    || (has_generated
+                        && token.slice_in(source).eq_ignore_ascii_case("span"))))
+    })
+}
+
 fn parse_and_convert<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     page_info: &'r PageInfo<'t>,
@@ -3032,10 +3365,7 @@ fn parse_and_convert<'r, 't>(
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
     wikidot_pre_iftags_source: Option<&'r str>,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     let parsed = parse_internal_with_recursion_limit_and_user_info(
         page_info,
         settings,
@@ -3044,6 +3374,26 @@ where
         user_info,
         wikidot_pre_iftags_source,
     );
+    let has_suppression_seam_candidate =
+        suppression_seam_candidate(tokenization, settings);
+    convert_parsed_result(
+        parsed,
+        tokenization.full_text().inner(),
+        has_suppression_seam_candidate,
+        page_info,
+        settings,
+        user_info,
+    )
+}
+
+fn convert_parsed_result<'t>(
+    parsed: UnstructuredParseResult<'_, 't>,
+    full_text: &'t str,
+    has_suppression_seam_candidate: bool,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+) -> ParseOutcome<SyntaxTree<'t>> {
     let result = parsed.result;
     let html_blocks = parsed.html_blocks;
     let code_blocks = parsed.code_blocks;
@@ -3074,17 +3424,6 @@ where
     let mut footnotes = parsed.footnotes;
     let mut has_footnote_block = parsed.has_footnote_block;
     let mut bibliographies = parsed.bibliographies;
-    let has_generated = tokenization.has_generated();
-    let source = tokenization.full_text().inner();
-    let has_suppression_seam_candidate = tokenization.tokens().iter().any(|token| {
-        (token.token == Token::LeftComment
-            && (has_generated || !settings.layout.legacy()))
-            || (token.token == Token::Identifier
-                && (token.slice_in(source).eq_ignore_ascii_case("iftags")
-                    || token.slice_in(source).eq_ignore_ascii_case("ifcategory")
-                    || (has_generated
-                        && token.slice_in(source).eq_ignore_ascii_case("span"))))
-    });
 
     let mut toc_indexer = settings.id_indexer();
 
@@ -3142,35 +3481,14 @@ where
                     &mut elements,
                     !has_footnote_block && !footnotes.is_empty(),
                 );
-                split_wikidot_crossed_explicit_deflist_item(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
-                absorb_wikidot_deflist_following_items(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
-                explicit_list_repair::split_crossed_quote_list(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
+                split_wikidot_crossed_explicit_deflist_item(&mut elements, full_text);
+                absorb_wikidot_deflist_following_items(&mut elements, full_text);
+                explicit_list_repair::split_crossed_quote_list(&mut elements, full_text);
                 explicit_list_repair::absorb_wikidot_list_item_breaks(&mut elements);
-                dissolve_wikidot_deflist_trailing_paragraph(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
-                hoist_wikidot_native_item_loose_explicit_list(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
-                drop_wikidot_deflist_span_trailing_break(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
-                add_wikidot_midline_list_trailing_break(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
+                dissolve_wikidot_deflist_trailing_paragraph(&mut elements, full_text);
+                hoist_wikidot_native_item_loose_explicit_list(&mut elements, full_text);
+                drop_wikidot_deflist_span_trailing_break(&mut elements, full_text);
+                add_wikidot_midline_list_trailing_break(&mut elements, full_text);
                 if has_footnote_block && !footnotes.is_empty() {
                     footnote::resolve_wikidot_footnote_trailing_spans(
                         &mut elements,
@@ -3222,7 +3540,7 @@ where
                 wikidot_collapsible_placement::repair_wikidot_collapsible_placement(
                     &mut elements,
                     &mut footnotes,
-                    tokenization.full_text().inner(),
+                    full_text,
                     &mut has_footnote_block,
                 );
                 for (index, bibliography) in
@@ -3240,20 +3558,11 @@ where
                 if features & inline_scope::TREE_FEAT_LIST != 0 {
                     inline_scope::strip_post_list_blank_gap_markers(&mut elements);
                 }
-                unwrap_wikidot_bare_div_definition_paragraph(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
-                unwrap_wikidot_literal_div_lead_before_eof_list(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
+                unwrap_wikidot_bare_div_definition_paragraph(&mut elements, full_text);
+                unwrap_wikidot_literal_div_lead_before_eof_list(&mut elements, full_text);
                 restore_wikidot_sole_style_block_trailing_break(&mut elements);
                 unwrap_wikidot_literal_blockquote_before_explicit_ul(&mut elements);
-                restore_wikidot_quoted_div_residuals(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
+                restore_wikidot_quoted_div_residuals(&mut elements, full_text);
                 wrap_wikidot_center_owned_div_close_trailer(&mut elements);
                 strip_wikidot_centered_list_item_close_breaks(&mut elements);
                 repair_wikidot_crossed_scope_boundaries(&mut elements);
@@ -3264,7 +3573,7 @@ where
                 explicit_list_repair::repair_quoted_definition_lists(&mut elements);
                 explicit_list_repair::unwrap_empty_crossed_list_tail(
                     &mut elements,
-                    tokenization.full_text().inner(),
+                    full_text,
                 );
                 absorb_wikidot_deflist_span_trailing_text(&mut elements, false);
                 for footnote in &mut footnotes {
@@ -3364,13 +3673,12 @@ where
                 table_of_contents,
                 (footnotes, needs_footnote_block),
                 bibliographies,
-                tokenization.full_text().len(),
+                full_text.len(),
             )
         }
         Err(error) => {
             error!("Fatal error occurred at highest-level parsing: {error:#?}");
-            let wikitext = tokenization.full_text().inner();
-            let elements = vec![text!(wikitext)];
+            let elements = vec![text!(full_text)];
             let errors = vec![error];
             let table_of_contents = vec![];
             let footnotes = vec![];
@@ -3384,7 +3692,7 @@ where
                 table_of_contents,
                 (footnotes, needs_footnote_block),
                 bibliographies,
-                tokenization.full_text().len(),
+                full_text.len(),
             )
         }
     }
@@ -4430,10 +4738,7 @@ pub fn parse_internal<'r, 't>(
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
     tokenization: &'r Tokenization<'t>,
-) -> UnstructuredParseResult<'r, 't>
-where
-    'r: 't,
-{
+) -> UnstructuredParseResult<'r, 't> {
     parse_internal_with_user_info(page_info, settings, tokenization, &SHARED_HANDLE)
 }
 
@@ -4442,10 +4747,7 @@ pub fn parse_internal_with_user_info<'r, 't>(
     settings: &'r WikitextSettings,
     tokenization: &'r Tokenization<'t>,
     user_info: &'r dyn UserInfoResolver,
-) -> UnstructuredParseResult<'r, 't>
-where
-    'r: 't,
-{
+) -> UnstructuredParseResult<'r, 't> {
     parse_internal_with_recursion_limit_and_user_info(
         page_info,
         settings,
@@ -4463,10 +4765,7 @@ fn parse_internal_with_recursion_limit_and_user_info<'r, 't>(
     max_recursion_depth: usize,
     user_info: &'r dyn UserInfoResolver,
     wikidot_pre_iftags_source: Option<&'r str>,
-) -> UnstructuredParseResult<'r, 't>
-where
-    'r: 't,
-{
+) -> UnstructuredParseResult<'r, 't> {
     let mut parser = Parser::new_with_recursion_limit_and_user_info(
         tokenization,
         page_info,
@@ -5339,6 +5638,22 @@ pub struct UnstructuredParseResult<'r, 't> {
     pub bibliographies: BibliographyList<'t>,
 }
 
+impl<'r, 't> UnstructuredParseResult<'r, 't> {
+    pub(crate) fn into_static_ref_lifetime(self) -> UnstructuredParseResult<'static, 't> {
+        UnstructuredParseResult {
+            result: self.result.map(ParseSuccess::into_static_ref_lifetime),
+            html_blocks: self.html_blocks,
+            code_blocks: self.code_blocks,
+            table_of_contents_depths: self.table_of_contents_depths,
+            toc_label_elements: self.toc_label_elements,
+            footnotes: self.footnotes,
+            has_footnote_block: self.has_footnote_block,
+            wikidot_row_suffix: self.wikidot_row_suffix,
+            bibliographies: self.bibliographies,
+        }
+    }
+}
+
 fn strip_typography_boundaries(elements: &mut Vec<crate::tree::Element<'_>>) {
     elements.retain(
         |el| !matches!(el, crate::tree::Element::Delayed(d) if d.is_invisible_boundary()),
@@ -6003,9 +6318,9 @@ mod deflist_span_tests {
                 false,
             )),
             Element::Text(Cow::Borrowed(&span_source[19..20])),
-            Element::Partial(crate::tree::PartialElement::InlineSpanClose(
-                Box::new(Cow::Borrowed("[[/span]]")),
-            )),
+            Element::Partial(crate::tree::PartialElement::InlineSpanClose(Box::new(
+                Cow::Borrowed("[[/span]]"),
+            ))),
         ];
         assert_eq!(
             wikidot_crossed_item_split(span_source, &span_elements),
@@ -6249,13 +6564,12 @@ mod deflist_span_tests {
 
     #[test]
     fn crossed_element_offset_and_end_shapes() {
-        let size_open = Element::Partial(crate::tree::PartialElement::InlineSizeOpen(
-            Box::new((
+        let size_open =
+            Element::Partial(crate::tree::PartialElement::InlineSizeOpen(Box::new((
                 Box::new(Cow::Borrowed("[[size]]")),
                 Box::new(Cow::Borrowed("120%")),
                 None,
-            )),
-        ));
+            ))));
         assert_eq!(wikidot_crossed_text_source(&size_open), Some("[[size]]"));
         assert_eq!(wikidot_crossed_text_source(&Element::HorizontalRule), None);
         assert_eq!(
@@ -8408,5 +8722,82 @@ mod targeted_batch3d_tests {
             });
         }));
         assert!(panicked.is_err());
+    }
+
+    #[test]
+    fn finish_owned_worker_or_fallback_covers_spawn_err_and_worker_panic() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization_slot = std::sync::Mutex::new(Some(crate::tokenize("x")));
+        let outcome = finish_owned_worker_or_fallback(
+            Err(std::io::Error::other("simulated")),
+            &tokenization_slot,
+            &page_info,
+            &settings,
+            &SHARED_HANDLE,
+        );
+        assert!(outcome.errors().is_empty());
+
+        let normal_slot = std::sync::Mutex::new(Some(crate::tokenize("ok")));
+        let normal = std::thread::scope(|scope| {
+            let handle = scope.spawn(|| {
+                let tokenization = normal_slot.lock().unwrap().take().unwrap();
+                (
+                    parse_owned_on_current_stack(
+                        tokenization,
+                        &page_info,
+                        &settings,
+                        &SHARED_HANDLE,
+                        true,
+                    ),
+                    0,
+                )
+            });
+            finish_owned_worker_or_fallback(
+                Ok(handle),
+                &normal_slot,
+                &page_info,
+                &settings,
+                &SHARED_HANDLE,
+            )
+        });
+        assert!(normal.errors().is_empty());
+
+        let panic_slot = std::sync::Mutex::new(Some(crate::tokenize("x")));
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::thread::scope(|scope| {
+                let handle = scope.spawn(|| panic!("boom"));
+                let _ = finish_owned_worker_or_fallback(
+                    Ok(handle),
+                    &panic_slot,
+                    &page_info,
+                    &settings,
+                    &SHARED_HANDLE,
+                );
+            });
+        }));
+        assert!(panicked.is_err());
+    }
+
+    #[test]
+    fn result_has_recursion_depth_error_checks_ok_and_err_branches() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization = crate::tokenize("x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let depth_err = parser.make_err(ParseErrorKind::RecursionDepthExceeded);
+        let other_err = parser.make_err(ParseErrorKind::RuleFailed);
+
+        let ok_clean = Ok(ParseSuccess::new(Vec::new(), Vec::new(), true));
+        assert!(!result_has_recursion_depth_error(&ok_clean));
+
+        let ok_depth = Ok(ParseSuccess::new(Vec::new(), vec![depth_err.clone()], true));
+        assert!(result_has_recursion_depth_error(&ok_depth));
+
+        let err_other = Err(other_err);
+        assert!(!result_has_recursion_depth_error(&err_other));
+
+        let err_depth = Err(depth_err);
+        assert!(result_has_recursion_depth_error(&err_depth));
     }
 }

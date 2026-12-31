@@ -1447,9 +1447,9 @@ mod targeted_collapsible_placement_tests {
     #[test]
     fn collapsible_placement_vector_helpers_cover_shape_branches() {
         let mut elements = vec![list(vec![ListItem::Elements {
-            elements: Box::new(vec![collapsible(vec![paragraph(vec![Element::Text(cow!(
-                "tail"
-            ))])])]),
+            elements: Box::new(vec![collapsible(vec![paragraph(vec![Element::Text(
+                cow!("tail"),
+            )])])]),
             attributes: AttributeMap::new(),
         }])];
         relocate_empty_collapsible_list_tail(&mut elements);
@@ -1771,9 +1771,9 @@ mod targeted_collapsible_placement_tests {
         };
         let mut elements = vec![
             list(vec![ListItem::Elements {
-                elements: Box::new(vec![collapsible(vec![paragraph(vec![Element::Text(cow!(
-                    "tail"
-                ))])])]),
+                elements: Box::new(vec![collapsible(vec![paragraph(vec![
+                    Element::Text(cow!("tail")),
+                ])])]),
                 attributes: AttributeMap::new(),
             }]),
             paragraph(vec![Element::Text(cow!("a"))]),

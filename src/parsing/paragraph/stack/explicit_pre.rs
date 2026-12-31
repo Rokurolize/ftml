@@ -699,7 +699,11 @@ mod tests {
         ctype: ContainerType,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Box::new(Container::new(ctype, elements, AttributeMap::new())))
+        Element::Container(Box::new(Container::new(
+            ctype,
+            elements,
+            AttributeMap::new(),
+        )))
     }
 
     #[test]

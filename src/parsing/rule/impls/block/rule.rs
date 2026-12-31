@@ -140,10 +140,7 @@ fn wikidot_label_opens_attributed_block(
     })
 }
 
-fn wikidot_label_has_complete_footnote<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_label_has_complete_footnote<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if parser.in_footnote() {
         return false;
     }
@@ -219,10 +216,7 @@ pub(crate) fn wikidot_extra_bracket_block_opener(parser: &Parser<'_, '_>) -> boo
 
 pub(crate) fn wikidot_extra_bracket_single_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<Elements<'t>>
-where
-    'r: 't,
-{
+) -> Option<Elements<'t>> {
     let triple_open = match parser.current().token {
         Token::LeftBlock => false,
         Token::LeftLink => true,
@@ -413,10 +407,7 @@ where
 
 fn wikidot_double_bracket_interwiki<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<Elements<'t>>
-where
-    'r: 't,
-{
+) -> Option<Elements<'t>> {
     if parser.current().token != Token::LeftBlock {
         return None;
     }
@@ -502,10 +493,7 @@ fn block_for_head_word<'r, 't>(
     actionable.then_some(block)
 }
 
-pub(crate) fn head_word_names_known_block<'r, 't>(parser: &mut Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+pub(crate) fn head_word_names_known_block<'r, 't>(parser: &mut Parser<'r, 't>) -> bool {
     let Ok(crate::parsing::rule::impls::block::BlockHeadName {
         name,
         had_segment: segment,
@@ -540,10 +528,7 @@ where
 fn preserves_preceding_line_break<'r, 't>(
     parser: &Parser<'r, 't>,
     block_rule: &BlockRule,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     block_rule.kind == BlockKind::IfTags && iftags_head_keeps_inline_body(parser)
 }
 
@@ -774,10 +759,7 @@ fn wikidot_scored_span_residual_opener(parser: &Parser<'_, '_>) -> bool {
 #[inline(never)]
 fn parse_wikidot_scored_span_residual<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     let opener_start = parser.current().span_start();
     parser.set_rule(RULE_BLOCK);
     parser.get_optional_space()?;
@@ -843,10 +825,7 @@ fn wikidot_space_only_head_fails<'r, 't>(
     block_kind: BlockKind,
     opener_start: usize,
     flag_star: bool,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let single_separator = matches!(
         block_kind,
         BlockKind::Span
@@ -900,10 +879,7 @@ fn wikidot_note_head_with_arguments_fails<'r, 't>(
     opener_start: usize,
     flag_star: bool,
     flag_score: bool,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     if flag_star || flag_score {
         return false;
     }
@@ -939,10 +915,7 @@ fn wikidot_scored_div_body_suppresses_block(
 fn parse_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
     flag_star: bool,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     let parent_rule = parser.rule();
     let opener_start = parser.current().span_start();
     let block_opener_start = match parser.current().token {

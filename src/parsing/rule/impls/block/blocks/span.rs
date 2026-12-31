@@ -540,10 +540,7 @@ fn parse_fn<'r, 't>(
 fn wikidot_span_has_sufficient_closers<'r, 't>(
     parser: &Parser<'r, 't>,
     needed: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     const CACHE_LT2: &str = "wikidot-span-closers-lt2";
     let start_pos = parser.current().span_start();
     if needed >= 2
@@ -608,10 +605,7 @@ where
     }
 }
 
-fn wikidot_mark_scored_span_close<'r, 't>(parser: &Parser<'r, 't>)
-where
-    'r: 't,
-{
+fn wikidot_mark_scored_span_close<'r, 't>(parser: &Parser<'r, 't>) {
     let mut scan = parser.clone();
     loop {
         crate::work::record_work(1);
@@ -665,10 +659,7 @@ fn wikidot_span_close_then_simple_table_delimiter_on_same_line(
         .is_some_and(|suffix| suffix.starts_with("||"))
 }
 
-fn has_wikidot_composite_span_close_on_line<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn has_wikidot_composite_span_close_on_line<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut scan = parser.clone();
     let mut traversed_token_starts = Vec::new();
     loop {
@@ -884,10 +875,7 @@ fn parse_wikidot_scored_span_ends_list_into_size_line<'r, 't>(
     mut attributes: crate::tree::AttributeMap<'t>,
     head_source: Cow<'t, str>,
     close_start: usize,
-) -> Option<(Elements<'t>, Vec<ParseError>)>
-where
-    'r: 't,
-{
+) -> Option<(Elements<'t>, Vec<ParseError>)> {
     let mut probe = parser.clone();
     if probe.current().token == Token::Whitespace {
         probe.step().ok()?;
@@ -950,9 +938,9 @@ where
     probe.step().ok()?;
 
     let mut out = stack.into_elements();
-    out.push(Element::Partial(PartialElement::InlineSpanClose(
-        Box::new(Cow::Borrowed("[[/span]]")),
-    )));
+    out.push(Element::Partial(PartialElement::InlineSpanClose(Box::new(
+        Cow::Borrowed("[[/span]]"),
+    ))));
 
     let Ok(size_parsed) = super::super::RULE_BLOCK.try_consume(&mut probe) else {
         return None;

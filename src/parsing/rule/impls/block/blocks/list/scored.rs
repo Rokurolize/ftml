@@ -1000,10 +1000,7 @@ pub(super) fn restore_wikidot_scored_list_literal_pipe_breaks(
 pub(super) fn wikidot_li_head_paired_ignoring_scored<'r, 't>(
     parser: &Parser<'r, 't>,
     opener_start: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     if !parser.has_body_end_block(&BLOCK_LI) {
         return false;
     }

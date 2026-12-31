@@ -280,10 +280,7 @@ fn wikidot_center_line_followed_by_list_item_close(
 
 fn wikidot_center_line_enclosing_div_close<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Option<usize>
-where
-    'r: 't,
-{
+) -> Option<usize> {
     let line_start = parser.current().span_start();
     let source = parser.full_text().inner();
     let line_end = source[line_start..]
@@ -571,10 +568,7 @@ fn wikidot_center_backtracked_div_head<'r, 't>(
 
 fn try_consume_center_backtracked_div<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<(Element<'t>, Vec<ParseError>)>
-where
-    'r: 't,
-{
+) -> Option<(Element<'t>, Vec<ParseError>)> {
     let (body_byte, attributes, closer_start) = {
         let (body_byte, attributes) = wikidot_center_backtracked_div_head(parser)?;
         let closer_start =
@@ -613,7 +607,11 @@ where
     }
     parser.update(&probe);
     Some((
-        Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes))),
+        Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            elements,
+            attributes,
+        ))),
         errors,
     ))
 }
@@ -712,10 +710,7 @@ fn flush_center_aligned_image_tail<'t>(
 fn collect_legacy_center_paragraph_before<'r, 't>(
     parser: &mut Parser<'r, 't>,
     close_byte: usize,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     let conditions = [
         ParseCondition::current(Token::LineBreak),
         ParseCondition::current(Token::ParagraphBreak),
@@ -1223,7 +1218,9 @@ mod targeted_center_tests {
         assert_eq!(elements, vec![Element::Text(cow!("a"))]);
         let mut elements = vec![
             Element::Text(cow!("a")),
-            Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!("[[/size]]")))),
+            Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!(
+                "[[/size]]"
+            )))),
         ];
         trim_trailing_ascii_space_elements(&mut elements);
         assert_eq!(elements.len(), 2);
@@ -1262,21 +1259,29 @@ mod targeted_center_tests {
         assert_eq!(elements.len(), 2);
 
         let mut elements = vec![
-            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]")))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(
+                "[[/span]]"
+            )))),
             Element::Text(cow!("   x")),
         ];
         trim_leading_ascii_space_after_inline_closes(&mut elements);
         assert_eq!(elements.len(), 2);
         let mut elements = vec![
-            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]")))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(
+                "[[/span]]"
+            )))),
             Element::Text(cow!("   ")),
             Element::Text(cow!("keep")),
         ];
         trim_leading_ascii_space_after_inline_closes(&mut elements);
         assert_eq!(elements.len(), 2);
         let mut elements = vec![
-            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]")))),
-            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]")))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(
+                "[[/span]]"
+            )))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(
+                "[[/span]]"
+            )))),
             Element::Text(cow!("plain")),
         ];
         trim_leading_ascii_space_after_inline_closes(&mut elements);
@@ -1348,13 +1353,17 @@ mod targeted_center_extra_tests {
         trim_trailing_ascii_space_before_inline_opens(&mut elements);
         assert_eq!(elements.len(), 2);
         let mut elements = vec![
-            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]")))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(
+                "[[/span]]"
+            )))),
             Element::LineBreak,
         ];
         trim_leading_ascii_space_after_inline_closes(&mut elements);
         assert_eq!(elements.len(), 2);
         let mut elements = vec![
-            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]")))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(
+                "[[/span]]"
+            )))),
             Element::Text(cow!(" x")),
         ];
         trim_leading_ascii_space_after_inline_closes(&mut elements);

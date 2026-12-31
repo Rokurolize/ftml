@@ -229,10 +229,7 @@ struct WikidotIftagsInComment {
 
 fn match_wikidot_iftags_in_comment<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Option<WikidotIftagsInComment>
-where
-    'r: 't,
-{
+) -> Option<WikidotIftagsInComment> {
     if parser.wikidot_iftags_resolved() {
         return None;
     }

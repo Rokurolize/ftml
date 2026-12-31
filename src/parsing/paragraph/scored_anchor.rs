@@ -76,9 +76,9 @@ pub(super) fn lower_wikidot_unsplit_and_distant_scored_anchors<'t>(
                 };
                 p_elems.insert(
                     insert_at,
-                    Element::Partial(PartialElement::InlineAnchorClose(
-                        Box::new(std::borrow::Cow::Borrowed("[[/a]]")),
-                    )),
+                    Element::Partial(PartialElement::InlineAnchorClose(Box::new(
+                        std::borrow::Cow::Borrowed("[[/a]]"),
+                    ))),
                 );
                 if hoisted_space {
                     p_elems.insert(
@@ -113,9 +113,9 @@ pub(super) fn lower_wikidot_unsplit_and_distant_scored_anchors<'t>(
                 {
                     p_elems.insert(
                         open_pos,
-                        Element::Partial(PartialElement::InlineAnchorClose(
-                            Box::new(std::borrow::Cow::Borrowed("[[/a]]")),
-                        )),
+                        Element::Partial(PartialElement::InlineAnchorClose(Box::new(
+                            std::borrow::Cow::Borrowed("[[/a]]"),
+                        ))),
                     );
                     open_pos += 1;
                 }
@@ -2278,10 +2278,7 @@ pub(super) fn wikidot_crossed_numbered_quote(element: &Element<'_>) -> bool {
 /// opener is literal text and keeps its break.
 pub(super) fn wikidot_scored_alias_open_joins_previous_line<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Option<usize>
-where
-    'r: 't,
-{
+) -> Option<usize> {
     if !parser.settings().layout.legacy() {
         return None;
     }
@@ -2294,10 +2291,7 @@ where
 
 pub(crate) fn wikidot_scored_alias_open_after_break<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     parser.settings().layout.legacy()
         && matches!(
             parser.look_ahead(0).map(|token| token.token),
@@ -2306,10 +2300,7 @@ where
         && wikidot_scored_alias_open_in_run(parser, false).is_some()
 }
 
-pub(crate) fn wikidot_scored_alias_open_here<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+pub(crate) fn wikidot_scored_alias_open_here<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlock {
         return false;
     }
@@ -2339,10 +2330,7 @@ where
 pub(super) fn wikidot_scored_alias_open_in_run<'r, 't>(
     parser: &Parser<'r, 't>,
     start_at_current: bool,
-) -> Option<usize>
-where
-    'r: 't,
-{
+) -> Option<usize> {
     let source = parser.full_text().inner();
     let mut steps = 0usize;
     let mut saw_break = false;
@@ -2473,10 +2461,7 @@ pub(super) fn wikidot_scored_close_joins_late_line(
 /// Returns the byte one past the line's `]]` when the current line is one.
 pub(super) fn wikidot_tail_stray_closer_line<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Option<usize>
-where
-    'r: 't,
-{
+) -> Option<usize> {
     let source = parser.full_text().inner();
     let start = parser.current().span_start().min(source.len());
     let line_start = source[..start].rfind('\n').map_or(0, |offset| offset + 1);
@@ -2570,7 +2555,11 @@ mod tests {
         ctype: ContainerType,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Box::new(Container::new(ctype, elements, AttributeMap::new())))
+        Element::Container(Box::new(Container::new(
+            ctype,
+            elements,
+            AttributeMap::new(),
+        )))
     }
 
     fn scored_open() -> Element<'static> {
@@ -3767,7 +3756,9 @@ mod coverage_batch5_scored_anchor_tests {
     }
 
     fn anchor_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("\u{5b}\u{5b}/a]]"))))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
+            "\u{5b}\u{5b}/a]]"
+        ))))
     }
 
     fn scored_open() -> Element<'static> {
@@ -3837,7 +3828,9 @@ mod coverage_batch5_scored_anchor_tests {
                 elements: Box::new(vec![
                     Element::Partial(PartialElement::InlineAnchorOpen(attrs, None)),
                     text!("a"),
-                    Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("")))),
+                    Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
+                        ""
+                    )))),
                 ]),
                 attributes: AttributeMap::new(),
             }]),

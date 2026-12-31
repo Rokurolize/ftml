@@ -596,10 +596,7 @@ fn fold_crossed_break_at_residue<'t>(item: Elements<'t>) -> Elements<'t> {
 fn finish_double_at_raw<'r, 't>(
     parser: &mut Parser<'r, 't>,
     element: Element<'t>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     fn generated_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool {
         parser.current_generated().is_some()
             || matches!(

@@ -831,12 +831,10 @@ mod targeted_edge_tests {
         let mut empty_mut = empty.clone();
         assert_eq!(empty_mut.remove("id"), None);
         empty_mut.set_wikidot_ordered(false);
-        empty_mut.drop_wikidot_falsy_zero_attributes(
-            &WikitextSettings::from_mode(
-                crate::settings::WikitextMode::Page,
-                crate::layout::Layout::Wikidot,
-            ),
-        );
+        empty_mut.drop_wikidot_falsy_zero_attributes(&WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        ));
 
         let mut map = AttributeMap::new();
         map.set_wikidot_ordered(true);

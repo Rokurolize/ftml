@@ -117,9 +117,9 @@ impl<'t> ScopeWrapper<'t> {
 
     fn wrap(&self, elements: Vec<Element<'t>>) -> Element<'t> {
         match self {
-            ScopeWrapper::Container { ctype, attributes } => {
-                Element::Container(Box::new(Container::new(*ctype, elements, attributes.clone())))
-            }
+            ScopeWrapper::Container { ctype, attributes } => Element::Container(
+                Box::new(Container::new(*ctype, elements, attributes.clone())),
+            ),
             ScopeWrapper::Color { color, background } => {
                 Element::Color(Box::new(ColorElement {
                     color: color.clone(),
@@ -3535,11 +3535,13 @@ fn split_lists_out_of_paragraphs(elements: &mut Vec<Element<'_>>) {
                         }
                     ) {
                         if !run.is_empty() {
-                            replacement.push(Element::Container(Box::new(Container::new(
-                                ContainerType::Paragraph,
-                                mem::take(&mut run),
-                                AttributeMap::new(),
-                            ))));
+                            replacement.push(Element::Container(Box::new(
+                                Container::new(
+                                    ContainerType::Paragraph,
+                                    mem::take(&mut run),
+                                    AttributeMap::new(),
+                                ),
+                            )));
                         }
                         replacement.push(child);
                     } else {
@@ -4316,11 +4318,13 @@ fn lower_root_block_element<'t>(
         )
         && let Some(id_spans) = active_id_span_wrappers(active)
     {
-        state.output.push(Element::Container(Box::new(Container::new(
-            ContainerType::Paragraph,
-            wrap_scope_elements(&id_spans, Vec::new()),
-            AttributeMap::new(),
-        ))));
+        state
+            .output
+            .push(Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                wrap_scope_elements(&id_spans, Vec::new()),
+                AttributeMap::new(),
+            ))));
     }
     let is_bottom_hide_link = matches!(
         &element,
@@ -7987,11 +7991,13 @@ fn lower_block_or_container_in_sequence<'t, I>(
             && state.output.last().is_some_and(is_break_only_span)
             && let Some(id_spans) = active_id_span_wrappers(active)
         {
-            state.output.push(Element::Container(Box::new(Container::new(
-                ContainerType::Paragraph,
-                wrap_scope_elements(&id_spans, Vec::new()),
-                AttributeMap::new(),
-            ))));
+            state
+                .output
+                .push(Element::Container(Box::new(Container::new(
+                    ContainerType::Paragraph,
+                    wrap_scope_elements(&id_spans, Vec::new()),
+                    AttributeMap::new(),
+                ))));
         }
         let is_paragraph = matches!(
             &element,
@@ -8258,11 +8264,12 @@ fn lower_block_or_container_in_sequence<'t, I>(
             && let Element::Container(c) = &mut element
             && !c.elements().is_empty()
         {
-            c.elements_mut().push(Element::Container(Box::new(Container::new(
-                ContainerType::Paragraph,
-                wrap_scope_elements(&id_spans, Vec::new()),
-                AttributeMap::new(),
-            ))));
+            c.elements_mut()
+                .push(Element::Container(Box::new(Container::new(
+                    ContainerType::Paragraph,
+                    wrap_scope_elements(&id_spans, Vec::new()),
+                    AttributeMap::new(),
+                ))));
         }
         if matches!(&element, Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_)))
             && active
@@ -8364,11 +8371,13 @@ fn lower_block_or_container_in_sequence<'t, I>(
         let active_after = active.label_scope_count();
         if active_after == scopes.len() {
             let wrapped = wrap_scope_elements(&scopes, vec![Element::LineBreak]);
-            state.output.push(Element::Container(Box::new(Container::new(
-                ContainerType::Paragraph,
-                wrapped,
-                AttributeMap::new(),
-            ))));
+            state
+                .output
+                .push(Element::Container(Box::new(Container::new(
+                    ContainerType::Paragraph,
+                    wrapped,
+                    AttributeMap::new(),
+                ))));
             state.last_run_outer_scope.reset();
         } else if active_after == 0 {
             state
@@ -8957,11 +8966,13 @@ fn lower_sequence<'t>(
             {
                 let mut attrs = AttributeMap::new();
                 attrs.insert("style", Cow::Borrowed(clear_float.wd_html_style()));
-                state.output.push(Element::Container(Box::new(Container::new(
-                    ContainerType::Div,
-                    active.nested_empty_copies(),
-                    attrs,
-                ))));
+                state
+                    .output
+                    .push(Element::Container(Box::new(Container::new(
+                        ContainerType::Div,
+                        active.nested_empty_copies(),
+                        attrs,
+                    ))));
             } else {
                 state
                     .output
@@ -12924,11 +12935,13 @@ fn split_scored_span_blank_line_list_items<'t>(
                             let seg_count = segments.len();
                             for (idx, seg) in segments.into_iter().enumerate() {
                                 if idx + 1 < seg_count {
-                                    elements.push(Element::Container(Box::new(Container::new(
-                                        ContainerType::Paragraph,
-                                        seg,
-                                        AttributeMap::new(),
-                                    ))));
+                                    elements.push(Element::Container(Box::new(
+                                        Container::new(
+                                            ContainerType::Paragraph,
+                                            seg,
+                                            AttributeMap::new(),
+                                        ),
+                                    )));
                                 } else {
                                     elements.extend(seg);
                                 }
@@ -12964,13 +12977,13 @@ fn split_scored_span_blank_line_list_items<'t>(
                                 let seg_count = segments.len();
                                 for (idx, seg) in segments.into_iter().enumerate() {
                                     if idx + 1 < seg_count {
-                                        elements.push(Element::Container(
-                                            Box::new(Container::new(
+                                        elements.push(Element::Container(Box::new(
+                                            Container::new(
                                                 ContainerType::Paragraph,
                                                 seg,
                                                 AttributeMap::new(),
-                                            )),
-                                        ));
+                                            ),
+                                        )));
                                     } else {
                                         elements.extend(seg);
                                     }
@@ -12980,11 +12993,13 @@ fn split_scored_span_blank_line_list_items<'t>(
                                 if !already_double_break {
                                     elements.push(Element::LineBreak);
                                 }
-                                elements.push(Element::Container(Box::new(Container::new(
-                                    ContainerType::Paragraph,
-                                    tail,
-                                    AttributeMap::new(),
-                                ))));
+                                elements.push(Element::Container(Box::new(
+                                    Container::new(
+                                        ContainerType::Paragraph,
+                                        tail,
+                                        AttributeMap::new(),
+                                    ),
+                                )));
                             } else if !already_double_break {
                                 elements.insert(pos + 1, Element::LineBreak);
                             }
@@ -15604,7 +15619,11 @@ mod targeted_inline_scope_tests {
         attributes: AttributeMap<'static>,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Box::new(Container::new(ContainerType::Span, elements, attributes)))
+        Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            elements,
+            attributes,
+        )))
     }
 
     fn span_wrapper(attributes: AttributeMap<'static>) -> ScopeWrapper<'static> {
@@ -16096,8 +16115,9 @@ mod targeted_inline_scope_tests {
             Box::new(cow!("")),
             None,
         ))));
-        let size_close =
-            Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!("[[/size]]"))));
+        let size_close = Element::Partial(PartialElement::InlineSizeClose(Box::new(
+            cow!("[[/size]]"),
+        )));
         assert!(label_scope_straddles_list(&[
             size_open,
             list(vec![], true),
@@ -16220,7 +16240,9 @@ mod targeted_inline_scope_tests {
                 text("]] No such module, please "),
                 Element::Link {
                     ltype: LinkType::Direct,
-                    link: Box::new(LinkLocation::Url(cow!("https://www.wikidot.com/doc:modules"))),
+                    link: Box::new(LinkLocation::Url(cow!(
+                        "https://www.wikidot.com/doc:modules"
+                    ))),
                     label: Box::new(LinkLabel::Text(cow!("label"))),
                     target: None,
                 },
@@ -16267,10 +16289,11 @@ mod targeted_inline_scope_tests {
             wikidot_row_cut: None,
         })));
         visit_children(&partial_tab, &mut |children| seen += children.len());
-        let partial_ruby = Element::Partial(PartialElement::RubyText(Box::new(RubyText {
-            attributes: AttributeMap::new(),
-            elements: vec![text("ruby")],
-        })));
+        let partial_ruby =
+            Element::Partial(PartialElement::RubyText(Box::new(RubyText {
+                attributes: AttributeMap::new(),
+                elements: vec![text("ruby")],
+            })));
         visit_children(&partial_ruby, &mut |children| seen += children.len());
         assert!(seen >= 4);
 
@@ -16432,7 +16455,11 @@ mod targeted_inline_scope_more_tests {
         attributes: AttributeMap<'static>,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Box::new(Container::new(ContainerType::Span, elements, attributes)))
+        Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            elements,
+            attributes,
+        )))
     }
 
     fn heading(
@@ -16851,7 +16878,10 @@ mod targeted_inline_scope_more_tests {
         let mut wrapped_anchor = Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: Box::new(vec![span_container(AttributeMap::new(), vec![text("inside")])]),
+            elements: Box::new(vec![span_container(
+                AttributeMap::new(),
+                vec![text("inside")],
+            )]),
         };
         assert!(post_list_segment_elements_mut(&mut wrapped_anchor).is_some());
 
@@ -16881,7 +16911,12 @@ mod targeted_inline_scope_more_tests {
         marker_attributes.insert(WIKIDOT_LIST_ITEM_BLANK_LINE_MARKER, Cow::Borrowed(""));
         let mut items = vec![ListItem::Elements {
             attributes: marker_attributes.clone(),
-            elements: Box::new(vec![text("prefix"), Element::LineBreak, text("a"), text("b")]),
+            elements: Box::new(vec![
+                text("prefix"),
+                Element::LineBreak,
+                text("a"),
+                text("b"),
+            ]),
         }];
         split_scored_span_blank_line_list_items(&mut items, true, false);
         let elements = test_item_elements(&items[0]).unwrap();
@@ -16970,7 +17005,11 @@ mod targeted_inline_scope_edge_tests {
         attributes: AttributeMap<'static>,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Box::new(Container::new(ContainerType::Span, elements, attributes)))
+        Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            elements,
+            attributes,
+        )))
     }
 
     #[test]
@@ -17117,7 +17156,9 @@ mod targeted_inline_scope_edge_tests {
                 Box::new(cow!("")),
                 false,
             )),
-            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]")))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(
+                "[[/span]]"
+            )))),
         ];
         let valid = BTreeSet::new();
         let mut ordinal = 0;
@@ -17734,11 +17775,19 @@ mod targeted_inline_scope_helper_tests {
         attributes: AttributeMap<'static>,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Box::new(Container::new(ContainerType::Span, elements, attributes)))
+        Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            elements,
+            attributes,
+        )))
     }
 
     fn heading_container(ctype: ContainerType) -> Element<'static> {
-        Element::Container(Box::new(Container::new(ctype, Vec::new(), AttributeMap::new())))
+        Element::Container(Box::new(Container::new(
+            ctype,
+            Vec::new(),
+            AttributeMap::new(),
+        )))
     }
 
     #[test]
@@ -18021,9 +18070,9 @@ mod targeted_inline_scope_helper_tests {
         let stopped = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
-            elements: vec![Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
-                "[[/a]]"
-            ))))],
+            elements: vec![Element::Partial(PartialElement::InlineAnchorClose(
+                Box::new(cow!("[[/a]]")),
+            ))],
             attributes: stopped_attributes,
         }));
         let mut elements = vec![stopped, Element::LineBreak];
@@ -18174,7 +18223,10 @@ mod targeted_inline_scope_helper_tests {
                     AttributeMap::new(),
                     None,
                 )),
-                Element::Partial(PartialElement::InlineColorOpen(Box::new(cow!("blue")), false)),
+                Element::Partial(PartialElement::InlineColorOpen(
+                    Box::new(cow!("blue")),
+                    false,
+                )),
             ],
             attributes: AttributeMap::new(),
         }));
@@ -18432,7 +18484,11 @@ mod targeted_inline_scope_residual_tests {
         attributes: AttributeMap<'static>,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Box::new(Container::new(ContainerType::Span, elements, attributes)))
+        Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            elements,
+            attributes,
+        )))
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
@@ -18939,7 +18995,10 @@ mod targeted_inline_scope_residual_tests {
             vec![Element::Container(Box::new(Container::new(
                 ContainerType::HeadingLabel,
                 vec![Element::Anchor {
-                    elements: Box::new(vec![span_container(AttributeMap::new(), Vec::new())]),
+                    elements: Box::new(vec![span_container(
+                        AttributeMap::new(),
+                        Vec::new(),
+                    )]),
                     attributes: AttributeMap::new(),
                     target: None,
                 }],
@@ -19235,7 +19294,9 @@ mod targeted_inline_scope_residual_tests {
         active.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), false);
         let mut container = Container::new(
             ContainerType::Paragraph,
-            vec![Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(""))))],
+            vec![Element::Partial(PartialElement::InlineSpanClose(Box::new(
+                cow!(""),
+            )))],
             AttributeMap::new(),
         );
         let mut ordinal = 0;
@@ -19334,9 +19395,9 @@ mod targeted_inline_scope_residual_tests {
         attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
         let stopped = Element::Container(Box::new(Container::new(
             ContainerType::Bold,
-            vec![Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
-                ""
-            ))))],
+            vec![Element::Partial(PartialElement::InlineAnchorClose(
+                Box::new(cow!("")),
+            ))],
             attributes,
         )));
         let mut elements = vec![stopped, Element::LineBreak];
@@ -19461,7 +19522,9 @@ mod coverage_batch5_inline_scope_tests {
         };
         let mut container = Container::new(
             ContainerType::Paragraph,
-            vec![Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(""))))],
+            vec![Element::Partial(PartialElement::InlineSpanClose(Box::new(
+                cow!(""),
+            )))],
             AttributeMap::new(),
         );
         let valid = BTreeSet::from([0]);
@@ -19514,7 +19577,9 @@ mod coverage_batch5_inline_scope_tests {
         active.scopes[anchor].lifecycle.state = ScopeMaterialization::Pending;
         let mut container = Container::new(
             ContainerType::Paragraph,
-            vec![Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(""))))],
+            vec![Element::Partial(PartialElement::InlineSpanClose(Box::new(
+                cow!(""),
+            )))],
             AttributeMap::new(),
         );
         let valid = BTreeSet::from([0]);
@@ -19550,7 +19615,9 @@ mod coverage_batch5_inline_scope_tests {
         active.push(ScopeKind::Span, span_wrapper(id_attributes), false);
         let mut container = Container::new(
             ContainerType::Paragraph,
-            vec![Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!(""))))],
+            vec![Element::Partial(PartialElement::InlineSizeClose(Box::new(
+                cow!(""),
+            )))],
             AttributeMap::new(),
         );
         let valid = BTreeSet::from([0]);
@@ -19870,11 +19937,13 @@ mod coverage_batch5_inline_scope_tests {
                 Element::Anchor {
                     target: None,
                     attributes: AttributeMap::new(),
-                    elements: Box::new(vec![Element::Container(Box::new(Container::new(
-                        ContainerType::Span,
-                        Vec::new(),
-                        AttributeMap::new(),
-                    )))]),
+                    elements: Box::new(vec![Element::Container(Box::new(
+                        Container::new(
+                            ContainerType::Span,
+                            Vec::new(),
+                            AttributeMap::new(),
+                        ),
+                    ))]),
                 },
             ],
             AttributeMap::new(),

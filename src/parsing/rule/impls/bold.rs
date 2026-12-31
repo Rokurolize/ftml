@@ -625,7 +625,11 @@ fn hoist_wikidot_embed_error_blocks<'t>(elements: Elements<'t>) -> (Elements<'t>
         }
     }
     if !run.is_empty() {
-        out.push(Element::Container(Box::new(Container::new(ctype, run, outer_attrs))));
+        out.push(Element::Container(Box::new(Container::new(
+            ctype,
+            run,
+            outer_attrs,
+        ))));
     }
     (Elements::from(out), true)
 }
@@ -1603,12 +1607,15 @@ mod targeted_bold_tests {
 
     #[test]
     fn bold_embed_hoist_and_text_helpers() {
-        let error_div =
-            Element::Container(Box::new(Container::new(ContainerType::Div, vec![text!("err")], {
+        let error_div = Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            vec![text!("err")],
+            {
                 let mut attrs = AttributeMap::new();
                 attrs.insert("class", cow!("error-block"));
                 attrs
-            })));
+            },
+        )));
         let elements = Elements::Single(Element::Container(Box::new(Container::new(
             ContainerType::Bold,
             vec![text!("before"), error_div, text!("after")],
@@ -1621,16 +1628,17 @@ mod targeted_bold_tests {
         let mut text = String::new();
         body_text_into(&Elements::None, &mut text);
         assert!(text.is_empty());
-        let nested = Elements::Multiple(vec![Element::Container(Box::new(Container::new(
-            ContainerType::Paragraph,
-            vec![Element::Text(cow!("[[note]] x [[/note]]"))],
-            AttributeMap::new(),
-        )))]);
+        let nested =
+            Elements::Multiple(vec![Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                vec![Element::Text(cow!("[[note]] x [[/note]]"))],
+                AttributeMap::new(),
+            )))]);
         assert!(body_contains_literal_note_region(&nested));
         assert!(body_contains_literal_footnote_close(&Elements::Multiple(
-            vec![Element::Partial(PartialElement::WikidotFoster(Box::new(vec![
-                Element::Text(cow!("[[/footnote]]"))
-            ])))]
+            vec![Element::Partial(PartialElement::WikidotFoster(Box::new(
+                vec![Element::Text(cow!("[[/footnote]]"))]
+            )))]
         )));
         assert_eq!(literal_note_head_at("[[notex [[note]]"), Some(8));
         assert!(stampable_container_index(&Elements::None).is_none());
@@ -1744,18 +1752,24 @@ mod targeted_batch4_tests {
         }
         assert!(try_consume_split_delimiter(&mut parser).is_err());
 
-        let error_div =
-            Element::Container(Box::new(Container::new(ContainerType::Div, vec![text!("err")], {
+        let error_div = Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            vec![text!("err")],
+            {
                 let mut attrs = AttributeMap::new();
                 attrs.insert("class", cow!("error-block"));
                 attrs
-            })));
-        let plain_div =
-            Element::Container(Box::new(Container::new(ContainerType::Div, vec![text!("ok")], {
+            },
+        )));
+        let plain_div = Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            vec![text!("ok")],
+            {
                 let mut attrs = AttributeMap::new();
                 attrs.insert("class", cow!("plain"));
                 attrs
-            })));
+            },
+        )));
         let elements = Elements::Single(Element::Container(Box::new(Container::new(
             ContainerType::Bold,
             vec![plain_div, error_div, text!("after")],

@@ -142,10 +142,7 @@ pub(super) fn wikidot_in_borrowed_continuation(parser: &Parser<'_, '_>) -> bool 
 pub(super) fn wikidot_list_opener_survives_closer_accounting<'r, 't>(
     parser: &Parser<'r, 't>,
     opener_start: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     // Answered from the per-parse opener/closer position tables: an
     // opener counts towards the prefix only when its delimiter byte is
     // inside it, and a closer counts only when it lies fully on one side
@@ -161,10 +158,7 @@ where
 
 pub(super) fn wikidot_remaining_list_closers_ahead<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> usize
-where
-    'r: 't,
-{
+) -> usize {
     // Memoized with a suffix-fill trace in the shared closer-scan memo
     // under the (same_kind = false, ordered = false) key, mirroring
     // `same_kind_closers_ahead`: one completed scan answers every
@@ -219,10 +213,7 @@ where
 
 pub(super) fn wikidot_stopped_at_enclosing_collapsible_close<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     if parser.current().token != Token::LeftBlockEnd {
         return false;
     }
@@ -1984,7 +1975,7 @@ pub(super) struct NeverCloseTailOutcome {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
+pub(super) fn apply_wikidot_never_close_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
     block_rule: &BlockRule,
     opener_start: usize,
@@ -2342,7 +2333,7 @@ pub(super) struct CrossedTailFlags {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn apply_wikidot_crossed_tail_flags<'r: 't, 't>(
+pub(super) fn apply_wikidot_crossed_tail_flags<'r, 't>(
     parser: &mut Parser<'r, 't>,
     opener_start: usize,
     list_end: usize,
@@ -2522,7 +2513,7 @@ fn wikidot_paragraph_tail_has_list_marker(source: &str, pos: usize) -> bool {
     })
 }
 
-fn absorb_wikidot_paragraph_tail<'r: 't, 't>(
+fn absorb_wikidot_paragraph_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
     outcome: &mut NeverCloseTailOutcome,
     flag_score: bool,
@@ -2600,7 +2591,7 @@ fn absorb_wikidot_paragraph_tail<'r: 't, 't>(
     outcome.had_post_close_tail = true;
 }
 
-fn at_enclosing_block_end<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+fn at_enclosing_block_end<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     parser.current().token == Token::LeftBlockEnd
         && parser
             .clone()

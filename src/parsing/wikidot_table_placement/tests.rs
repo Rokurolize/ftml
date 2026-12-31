@@ -570,7 +570,9 @@ fn projcov_remove_donated_paragraph_recurses_through_containers() {
             vec![projcov_para(donated)],
             AttributeMap::new(),
         ))),
-        Element::Table(Box::new(table(vec![row(cell(vec![projcov_para(donated)]))]))),
+        Element::Table(Box::new(table(vec![row(cell(vec![projcov_para(
+            donated,
+        )]))]))),
         Element::TabView(vec![TabViewItem::Content(vec![projcov_para(donated)])]),
         Element::TabView(vec![TabViewItem::Tab(Tab {
             label: Cow::Borrowed("t"),
@@ -673,14 +675,18 @@ fn projcov_remove_donated_paragraph_recurses_through_containers() {
                 wikidot_marker_head_spawn: false,
             }),
         })),
-        Element::Partial(PartialElement::TableRow(Box::new(row(cell(vec![projcov_para(
-            donated,
-        )]))))),
-        Element::Partial(PartialElement::TableCell(Box::new(cell(vec![projcov_para(donated)])))),
-        Element::Partial(PartialElement::WikidotFoster(Box::new(vec![projcov_para(donated)]))),
-        Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(vec![projcov_para(
+        Element::Partial(PartialElement::TableRow(Box::new(row(cell(vec![
+            projcov_para(donated),
+        ]))))),
+        Element::Partial(PartialElement::TableCell(Box::new(cell(vec![
+            projcov_para(donated),
+        ])))),
+        Element::Partial(PartialElement::WikidotFoster(Box::new(vec![projcov_para(
             donated,
         )]))),
+        Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(vec![
+            projcov_para(donated),
+        ]))),
         Element::Partial(PartialElement::Tab(Box::new(Tab {
             label: Cow::Borrowed("t"),
             elements: vec![projcov_para(donated)],
@@ -713,7 +719,9 @@ fn projcov_finish_foster_donation_requires_a_table() {
     let mut not_table = projcov_para("x");
     assert!(!finish_foster_donation(&mut not_table, "donated"));
     let mut all_donated =
-        Element::Table(Box::new(table(vec![row(cell(vec![projcov_para("donated")]))])));
+        Element::Table(Box::new(table(vec![row(cell(vec![projcov_para(
+            "donated",
+        )]))])));
     assert!(!finish_foster_donation(&mut all_donated, "donated"));
     let mut one_missing = Element::Table(Box::new(Table {
         table_type: TableType::Advanced,
@@ -761,9 +769,9 @@ fn projcov_foster_donation_rejects_without_table_tail() {
         Element::Table(Box::new(table(vec![row(cell(vec![projcov_para("b")]))]))),
     ];
     assert_eq!(foster_donation(&mut foster_first, 1), None);
-    let mut at_zero = vec![Element::Table(Box::new(table(vec![row(cell(vec![projcov_para(
-        "b",
-    )]))])))];
+    let mut at_zero = vec![Element::Table(Box::new(table(vec![row(cell(vec![
+        projcov_para("b"),
+    ]))])))];
     assert_eq!(foster_donation(&mut at_zero, 0), None);
 }
 
@@ -781,7 +789,10 @@ fn projcov_repair_host_tables_foster_donation_drains_the_tail_run() {
     )));
     let mut elements = vec![
         projcov_text("[[/cell]][[/row]][[/table]] z"),
-        Element::Table(Box::new(table(vec![row(cell(vec![heading, projcov_para("b")]))]))),
+        Element::Table(Box::new(table(vec![row(cell(vec![
+            heading,
+            projcov_para("b"),
+        ]))]))),
     ];
     repair_host_tables(&mut elements, &page, &settings);
     assert_eq!(elements.len(), 1);

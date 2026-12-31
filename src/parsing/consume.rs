@@ -104,10 +104,7 @@ pub(crate) fn vertical_control_literal_span(
 fn try_consume_wikidot_block_anchor_or_star_fallback<'r, 't>(
     parser: &mut Parser<'r, 't>,
     current_token: Token,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     match current_token {
         Token::LeftBlockAnchor => {
             try_consume_wikidot_parser_function_anchor_fallback(parser)
@@ -119,10 +116,7 @@ where
 
 fn try_consume_wikidot_parser_function_anchor_fallback<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if !parser.settings().layout.legacy()
         || parser.current().token != Token::LeftBlockAnchor
     {
@@ -290,10 +284,7 @@ pub(crate) fn wikidot_divprefilter_bare_join(
 
 pub(crate) fn try_consume_wikidot_divprefilter_join<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlockEnd
     {
         return Ok(None);
@@ -333,10 +324,7 @@ fn wikidot_owner_opener_at(source: &str, start: usize) -> bool {
 
 fn try_consume_wikidot_first_close_fake_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if !parser.settings().layout.legacy()
         || parser.current().token != Token::LeftBlockEnd
         || parser.at_body_end_boundary()
@@ -504,10 +492,7 @@ where
 
 fn try_consume_wikidot_unmatched_inline_close_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlockEnd
     {
         return Ok(None);
@@ -657,10 +642,7 @@ fn wikidot_label_region_has_body_closer<'r, 't>(
     source: &str,
     region_start: usize,
     region_end: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let mut offset = region_start;
     while let Some(found) = source[offset..region_end].find("[[/") {
         let at = offset + found;
@@ -841,10 +823,7 @@ fn wikidot_pipe_suffix_spaced(source: &str, closer_byte: usize) -> bool {
 pub(crate) fn wikidot_flat_close_kind_at_byte<'r, 't>(
     parser: &Parser<'r, 't>,
     closer_byte: usize,
-) -> Option<WikidotBlockCloseKind<'t>>
-where
-    'r: 't,
-{
+) -> Option<WikidotBlockCloseKind<'t>> {
     if !parser.settings().layout.legacy() || parser.discarding_hidden_body() {
         return None;
     }
@@ -1003,10 +982,7 @@ fn wikidot_flat_align_crossed_blockquote(
 
 fn wikidot_plain_span_close_scored_span_sep<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Option<bool>
-where
-    'r: 't,
-{
+) -> Option<bool> {
     if !matches!(
         parser.current().token,
         Token::LineBreak | Token::ParagraphBreak
@@ -1047,10 +1023,7 @@ where
 fn wikidot_render_interior_close_kind_at<'r, 't>(
     parser: &Parser<'r, 't>,
     closer_byte: usize,
-) -> Option<(WikidotBlockCloseKind<'t>, bool)>
-where
-    'r: 't,
-{
+) -> Option<(WikidotBlockCloseKind<'t>, bool)> {
     let pair = parser.wikidot_block_pair_at_closer_byte(closer_byte)?;
     if !pair.kind.emits_flat() {
         return None;
@@ -1231,10 +1204,7 @@ fn render_interior_plain_line_ahead(parser: &Parser<'_, '_>) -> bool {
 fn consume_render_interior_chain<'r, 't>(
     parser: &mut Parser<'r, 't>,
     errors: &mut Vec<ParseError>,
-) -> Result<Vec<Element<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Vec<Element<'t>>, ParseError> {
     let mut elements = Vec::new();
     loop {
         if !render_interior_plain_line_ahead(parser) {
@@ -1294,10 +1264,7 @@ where
 
 fn try_consume_wikidot_fused_span_close_then_table_column<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlockEnd
     {
         return Ok(None);
@@ -1348,10 +1315,7 @@ where
 
 fn try_consume_wikidot_render_interior_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<ParseResult<'r, 't, Elements<'t>>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<ParseResult<'r, 't, Elements<'t>>>, ParseError> {
     if !parser.settings().layout.legacy()
         || parser.discarding_hidden_body()
         || parser.current().token != Token::LeftBlockEnd
@@ -1535,10 +1499,7 @@ fn wikidot_dangling_span_close_bridges_invalid_anchor(
 fn wikidot_dangling_span_close_take_end_block_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
     close_start: usize,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if line_has_unmatched_wikidot_owner_opener(
         parser.full_text().inner(),
         close_start,
@@ -1560,10 +1521,7 @@ where
 fn try_consume_structural_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
     deferred_end_block_link: &mut Option<Elements<'t>>,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if parser.settings().layout.legacy()
         && parser.pending_note_list_closer()
         && parser.current().token == Token::LeftBlockEnd
@@ -2111,10 +2069,7 @@ fn wikidot_absorb_adjacent_div_head(url_extra: &mut String, run: &str) {
 
 fn try_consume_wikidot_adjacent_unmatched_closes_as_link<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlockEnd
     {
         return Ok(None);
@@ -2579,10 +2534,7 @@ fn can_consume_as_text_token<'r, 't>(parser: &Parser<'r, 't>) -> bool {
 
 fn try_consume_text_token<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if parser.current().token == Token::Other
         && parser.current_slice() == "`"
         && backtick_starts_rawold(parser)
@@ -2787,10 +2739,7 @@ fn glued_comment_follower_offset(parser: &Parser<'_, '_>) -> Option<usize> {
 
 fn try_consume_line_break<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError> {
     if parser.current().token != Token::LineBreak {
         return Ok(None);
     }
@@ -3096,7 +3045,7 @@ where
     }
 }
 
-fn wikidot_upcoming_explicit_list<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+fn wikidot_upcoming_explicit_list<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     if probe.step().is_err() {
         return false;
@@ -3121,7 +3070,7 @@ fn wikidot_upcoming_explicit_list<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
     )
 }
 
-fn wikidot_divprefilter_vanished_scored_div_break<'r: 't, 't>(
+fn wikidot_divprefilter_vanished_scored_div_break<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> bool {
     let source = parser.full_text().inner();
@@ -3160,7 +3109,7 @@ fn wikidot_divprefilter_vanished_scored_div_break<'r: 't, 't>(
         && rest[..b"[[/div]]".len()].eq_ignore_ascii_case(b"[[/div]]")
 }
 
-pub(crate) fn wikidot_scored_explicit_list_at_current<'r: 't, 't>(
+pub(crate) fn wikidot_scored_explicit_list_at_current<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> bool {
     if parser.current().token != Token::LeftBlock {
@@ -3200,7 +3149,7 @@ pub(crate) fn wikidot_scored_explicit_list_at_current<'r: 't, 't>(
         .is_some_and(|rest| rest.contains(closer))
 }
 
-fn wikidot_upcoming_scored_explicit_list<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+fn wikidot_upcoming_scored_explicit_list<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     if probe.step().is_err() {
         return false;
@@ -3229,10 +3178,7 @@ fn upcoming_block_ends_with_single_bracket(parser: &Parser<'_, '_>) -> bool {
 
 fn try_consume_leaf_token<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Elements<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Elements<'t>>, ParseError> {
     if matches!(parser.current().token, Token::Url | Token::UrlStar) {
         let elements = url_elements(parser)?;
         return Ok(Some(elements));
@@ -3690,10 +3636,7 @@ pub(crate) fn wikidot_crossed_ol_tail_shell<'t>(
 
 fn wikidot_crossed_ol_tail_remainder<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<(Vec<Element<'t>>, Vec<ParseError>), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(Vec<Element<'t>>, Vec<ParseError>), ParseError> {
     let mut item: Vec<Element<'t>> = Vec::new();
     let mut errors: Vec<ParseError> = Vec::new();
     loop {
@@ -3803,10 +3746,7 @@ where
 fn wikidot_li_cross_tail_follows_crossed_div_or_collapsible<'r, 't>(
     parser: &Parser<'r, 't>,
     position: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let source = parser.full_text().inner();
     let Some(mut before) = source.get(..position) else {
         return false;

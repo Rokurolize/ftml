@@ -352,7 +352,7 @@ fn check_list_block_head_gates<'r, 't>(
     })
 }
 
-fn collect_explicit_list_body<'r: 't, 't>(
+fn collect_explicit_list_body<'r, 't>(
     parser: &mut ParserWrap<'_, 'r, 't>,
     ctx: &ExplicitListContext<'_>,
 ) -> Result<CollectBodyResult<'r, 't>, ParseError> {
@@ -2340,10 +2340,7 @@ fn try_splice_pipe_row_after_crossed_table<'r, 't>(
     opener_start: usize,
     list_end: usize,
     list_type: ListType,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     if !wikidot_crossed_table_tail_has_following_pipe_row(
         parser.full_text().inner(),
         opener_start,
@@ -2552,10 +2549,7 @@ fn try_splice_pipe_follower_list_closed_tail<'r, 't>(
     parser: &mut ParserWrap<'_, 'r, 't>,
     element: &mut Element<'t>,
     errors: &mut Vec<ParseError>,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let Element::List { items, .. } = element else {
         return false;
     };
@@ -2906,9 +2900,7 @@ fn try_rejoin_following_native_list<'r, 't>(
     closer_has_same_line_residual: bool,
     fused_close: bool,
     opener_on_list_item_line: bool,
-) where
-    'r: 't,
-{
+) {
     let rejoin_marker = if ctx.wikidot
         && !ctx.nested
         && !ctx.flag_score
@@ -5258,10 +5250,7 @@ pub(super) fn note_list_would_take_enclosing_closer<'r, 't>(
     parser: &Parser<'r, 't>,
     opener_start: usize,
     kind: &str,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let Some(depth_at_footnote) = parser.list_depth_at_footnote() else {
         return false;
     };
@@ -5361,10 +5350,7 @@ pub(super) fn same_kind_list_depth_before(
 pub(super) fn same_kind_closers_ahead<'r, 't>(
     parser: &Parser<'r, 't>,
     kind: &str,
-) -> usize
-where
-    'r: 't,
-{
+) -> usize {
     let stop_signature = parser.hard_body_end_stop_signature();
     let ordered = kind.eq_ignore_ascii_case("ol");
     if !parser.wikidot_list_closer_present(ordered) {
@@ -5872,7 +5858,7 @@ pub(super) fn trim_trailing_horizontal_ws(elements: &mut Vec<Element<'_>>) {
     }
 }
 
-pub(super) fn wikidot_single_nl_followed_by_tabview<'r: 't, 't>(
+pub(super) fn wikidot_single_nl_followed_by_tabview<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> bool {
     if parser.current().token != Token::LineBreak {
@@ -5910,7 +5896,7 @@ pub(super) fn wikidot_single_nl_followed_by_tabview<'r: 't, 't>(
     true
 }
 
-pub(super) fn wikidot_blank_separated_from_explicit_table_or_div<'r: 't, 't>(
+pub(super) fn wikidot_blank_separated_from_explicit_table_or_div<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> bool {
     let mut saw_blank = false;
@@ -6370,7 +6356,8 @@ pub(super) fn parse_list_item<'r, 't>(
             elements.push(text!("]"));
         }
         if post_yield_scope {
-            let element = Element::Partial(PartialElement::WikidotFoster(Box::new(elements)));
+            let element =
+                Element::Partial(PartialElement::WikidotFoster(Box::new(elements)));
             return success_elements_with_paragraph_safety(false, element, errors);
         }
         if elements.iter().any(|element| {
@@ -9351,10 +9338,7 @@ fn finish_empty_explicit_list<'r, 't>(
     fused_close: bool,
     closer_has_same_line_residual: bool,
     errors: Vec<ParseError>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     match b5_escaped {
         Some(escaped) => Ok(b5_escaped_parse_success(escaped, errors)),
         None => build_empty_explicit_list_result(
@@ -9373,10 +9357,7 @@ where
 fn b5_escaped_parse_success<'r, 't>(
     escaped: Vec<Element<'t>>,
     errors: Vec<ParseError>,
-) -> crate::parsing::ParseSuccess<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> crate::parsing::ParseSuccess<'r, 't, Elements<'t>> {
     let count = escaped.len();
     let mut success = crate::parsing::ParseSuccess::new(escaped.into(), errors, false);
     success.paragraph_split = Some(vec![(count, false, ParagraphSplitKind::Paragraph)]);
@@ -9634,8 +9615,9 @@ mod crossed_pipe_follower_tests {
             Box::new(Cow::Borrowed("[[span]]")),
             false,
         ));
-        let close =
-            Element::Partial(PartialElement::InlineSpanClose(Box::new(Cow::Borrowed("[[/span]]"))));
+        let close = Element::Partial(PartialElement::InlineSpanClose(Box::new(
+            Cow::Borrowed("[[/span]]"),
+        )));
         let segment = vec![
             open.clone(),
             close,
@@ -9709,7 +9691,10 @@ mod crossed_pipe_follower_tests {
 
         let deep_tail = Element::List {
             ltype: ListType::Bullet,
-            items: Box::new(vec![deep_none_item(vec![text!("**deep**"), Element::LineBreak])]),
+            items: Box::new(vec![deep_none_item(vec![
+                text!("**deep**"),
+                Element::LineBreak,
+            ])]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,

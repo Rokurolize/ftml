@@ -12,7 +12,9 @@ fn lowering_traverses_partial_list_items_without_paragraph_safety_checks() {
                     None,
                 )))),
                 text!("partial body"),
-                Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!("[[/size]]")))),
+                Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!(
+                    "[[/size]]"
+                )))),
             ]),
         },
     ))];
@@ -37,11 +39,13 @@ fn lowering_traverses_partial_list_items_without_paragraph_safety_checks() {
 fn lowering_caps_active_inline_scope_depth() {
     let mut elements = Vec::new();
     for _ in 0..(MAX_ACTIVE_INLINE_SCOPES + 1) {
-        elements.push(Element::Partial(PartialElement::InlineSizeOpen(Box::new((
-            Box::new(cow!("font-size: larger;")),
-            Box::new(cow!("")),
-            None,
-        )))));
+        elements.push(Element::Partial(PartialElement::InlineSizeOpen(Box::new(
+            (
+                Box::new(cow!("font-size: larger;")),
+                Box::new(cow!("")),
+                None,
+            ),
+        ))));
     }
     elements.push(text!("bounded"));
     for _ in 0..(MAX_ACTIVE_INLINE_SCOPES + 1) {
@@ -103,22 +107,20 @@ fn lowering_caps_mixed_inline_scope_depth() {
     let mut elements = Vec::new();
     for kind in &kinds {
         match kind {
-            ScopeKind::Size => {
-                elements.push(Element::Partial(PartialElement::InlineSizeOpen(
-                    Box::new((
-                        Box::new(cow!("font-size: larger;")),
-                        Box::new(cow!("")),
-                        None,
-                    )),
-                )))
-            }
-            ScopeKind::Span => elements.push(Element::Partial(
-                PartialElement::InlineSpanOpen(
+            ScopeKind::Size => elements.push(Element::Partial(
+                PartialElement::InlineSizeOpen(Box::new((
+                    Box::new(cow!("font-size: larger;")),
+                    Box::new(cow!("")),
+                    None,
+                ))),
+            )),
+            ScopeKind::Span => {
+                elements.push(Element::Partial(PartialElement::InlineSpanOpen(
                     AttributeMap::new(),
                     Box::new(cow!("")),
                     false,
-                ),
-            )),
+                )))
+            }
             ScopeKind::Format(_) | ScopeKind::Color | ScopeKind::Anchor => {
                 unreachable!()
             }
@@ -153,11 +155,13 @@ fn lowering_caps_mixed_inline_scope_depth() {
 fn unmatched_over_limit_inline_scopes_fail_closed() {
     let mut elements = Vec::new();
     for _ in 0..(MAX_ACTIVE_INLINE_SCOPES + 1) {
-        elements.push(Element::Partial(PartialElement::InlineSizeOpen(Box::new((
-            Box::new(cow!("font-size: larger;")),
-            Box::new(cow!("")),
-            None,
-        )))));
+        elements.push(Element::Partial(PartialElement::InlineSizeOpen(Box::new(
+            (
+                Box::new(cow!("font-size: larger;")),
+                Box::new(cow!("")),
+                None,
+            ),
+        ))));
     }
     elements.push(text!("unmatched"));
 
@@ -240,9 +244,7 @@ fn spaced_allocation_scan_skips_discarded_control_boundaries() {
             Box::new(cow!("")),
             None,
         )))),
-        Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!(
-            "[[/size]]"
-        )))),
+        Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!("[[/size]]")))),
     ];
     assert!(sequence_is_spaced_empty_inline_allocation(&elements));
 }

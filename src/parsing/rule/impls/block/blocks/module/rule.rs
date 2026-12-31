@@ -64,10 +64,7 @@ fn consume_module_same_line_close<'r, 't>(
     opener_start: usize,
     name: &str,
     subname: &str,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     let has_separator =
         parser.wikidot_module_head_has_separator(opener_start, name, subname);
     if has_separator && parser.consume_wikidot_module_same_line_close(&BLOCK_MODULE)? {
@@ -80,10 +77,7 @@ where
 fn resolve_inline_unknown_module_owner_end<'r, 't>(
     parser: &mut Parser<'r, 't>,
     has_body_end: bool,
-) -> Result<usize, ParseError>
-where
-    'r: 't,
-{
+) -> Result<usize, ParseError> {
     if has_body_end {
         let _ = parser.get_body_text(&BLOCK_MODULE)?;
     }
@@ -93,10 +87,7 @@ where
 fn consume_module_body_or_closer<'r, 't>(
     parser: &mut Parser<'r, 't>,
     closer: Option<WikidotModuleCloser>,
-) -> Result<Cow<'t, str>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Cow<'t, str>, ParseError> {
     match closer {
         Some(closer) => consume_wikidot_module_body_at(parser, closer),
         None => parser.get_body_text(&BLOCK_MODULE),
@@ -107,10 +98,7 @@ fn resolve_nested_module_body<'r, 't>(
     nested_kind: WikidotNestedModuleKind,
     probe: &mut Parser<'r, 't>,
     body: Cow<'t, str>,
-) -> Option<Cow<'t, str>>
-where
-    'r: 't,
-{
+) -> Option<Cow<'t, str>> {
     if should_emit_empty_nested_module(nested_kind, probe) {
         return None;
     }
@@ -711,10 +699,7 @@ pub(super) fn simple_inline_raw_ranges(
 fn consume_wikidot_module_body_at<'r, 't>(
     parser: &mut Parser<'r, 't>,
     closer: WikidotModuleCloser,
-) -> Result<Cow<'t, str>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Cow<'t, str>, ParseError> {
     let source = parser.full_text().inner();
     let body_start = parser.current().span_start();
     while parser.current().span_start() < closer.start {
@@ -769,10 +754,7 @@ fn wikidot_valid_module_name(name: &str) -> bool {
         })
 }
 
-fn wikidot_module_extra_closer_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_module_extra_closer_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     loop {
         match probe.current().token {
@@ -820,7 +802,9 @@ fn wikidot_unknown_module_error<'t>(name: &'t str) -> Element<'t> {
     )));
     let documentation_link = Element::Link {
         ltype: LinkType::Direct,
-        link: Box::new(LinkLocation::Url(cow!("https://www.wikidot.com/doc:modules"))),
+        link: Box::new(LinkLocation::Url(cow!(
+            "https://www.wikidot.com/doc:modules"
+        ))),
         label: Box::new(LinkLabel::Text(cow!("check available modules"))),
         target: Some(AnchorTarget::NewTab),
     };

@@ -30,10 +30,7 @@ pub(super) fn try_parse_wikidot_nested_empty_inline_div<'r, 't>(
     parser: &mut Parser<'r, 't>,
     arguments: &mut Arguments<'t>,
     opener_start: usize,
-) -> Option<Element<'t>>
-where
-    'r: 't,
-{
+) -> Option<Element<'t>> {
     if !parser
         .wikidot_block_pair_at_head_byte(opener_start)
         .is_some_and(|pair| {

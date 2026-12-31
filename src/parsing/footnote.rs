@@ -717,7 +717,9 @@ pub(crate) fn normalize_wikidot_blocks(
         let parent_frame = stack
             .last_mut()
             .expect("nested normalization frame has a parent");
-        parent_frame.output.push(Element::Container(Box::new(parent)));
+        parent_frame
+            .output
+            .push(Element::Container(Box::new(parent)));
         parent_frame.contains.push(frame_contains);
     }
 }
@@ -2296,7 +2298,11 @@ mod targeted_footnote_helpers_tests {
         ctype: ContainerType,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Box::new(Container::new(ctype, elements, AttributeMap::new())))
+        Element::Container(Box::new(Container::new(
+            ctype,
+            elements,
+            AttributeMap::new(),
+        )))
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
@@ -2455,7 +2461,11 @@ mod targeted_footnote_helpers_tests {
                 Vec::new(),
                 marker_attrs.clone(),
             ))),
-            Element::Container(Box::new(Container::new(ContainerType::Span, Vec::new(), id_attrs))),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Span,
+                Vec::new(),
+                id_attrs,
+            ))),
         ];
         let mut elements = vec![paragraph(std::mem::take(&mut paragraph_elements))];
         repair_wikidot_blank_footnote_spans(&mut elements);
@@ -2534,11 +2544,7 @@ mod targeted_footnote_helpers_tests {
         assert!(!element_contains_footnoteblock(&Element::LineBreak));
 
         let mut footnotes = vec![vec![Element::Partial(PartialElement::InlineSizeOpen(
-            Box::new((
-                Box::new(cow!("[[size]]")),
-                Box::new(cow!("120%")),
-                None,
-            )),
+            Box::new((Box::new(cow!("[[size]]")), Box::new(cow!("120%")), None)),
         ))]];
         let mut elements = vec![Element::Text(cow!("no footer"))];
         resolve_wikidot_footnote_trailing_inline_scopes(
@@ -2759,7 +2765,11 @@ mod targeted_footnote_helpers_tests {
                 Vec::new(),
                 id_attrs.clone(),
             ))),
-            Element::Container(Box::new(Container::new(ContainerType::Span, Vec::new(), id_attrs))),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Span,
+                Vec::new(),
+                id_attrs,
+            ))),
         ])];
         repair_wikidot_blank_footnote_spans(&mut elements);
 
@@ -2861,7 +2871,11 @@ mod targeted_footnote_core_tests {
             ctype: ContainerType,
             elements: Vec<Element<'static>>,
         ) -> Element<'static> {
-            Element::Container(Box::new(Container::new(ctype, elements, AttributeMap::new())))
+            Element::Container(Box::new(Container::new(
+                ctype,
+                elements,
+                AttributeMap::new(),
+            )))
         }
         fn header(elements: Vec<Element<'static>>) -> Element<'static> {
             container(

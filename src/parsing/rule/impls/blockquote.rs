@@ -251,10 +251,7 @@ fn build_flat_split_segments<'t>(
 
 fn consume_deeper_collapsible_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     if !parser.settings().layout.legacy()
         || !parser.in_wikidot_collapsible()
         || parser.native_blockquote_depth().is_none()
@@ -506,10 +503,7 @@ fn try_midline_lost_owner_list<'r, 't>(
     parser: &Parser<'r, 't>,
     absolute_depth: usize,
     physical_depth: usize,
-) -> Option<MidlineHoist<'r, 't>>
-where
-    'r: 't,
-{
+) -> Option<MidlineHoist<'r, 't>> {
     let source = parser.full_text().inner();
     let mut prefix_kinds: Vec<Token> = Vec::new();
     let mut head_index = None;
@@ -649,10 +643,7 @@ fn next_line_starts_block(parser: &Parser<'_, '_>) -> bool {
     })
 }
 
-fn following_quote_line_is_prose<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn following_quote_line_is_prose<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     while probe.current().token == Token::Quote {
         if probe.step().is_err() {
@@ -1108,10 +1099,7 @@ fn try_consume_step_down_quoted_explicit_list<'r, 't>(
     relative_depth: usize,
     depths: &mut Vec<(usize, (), NativeQuoteRow<'t>)>,
     first_row_depth: &mut Option<usize>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     let source = parser.full_text().inner();
     let head_start = parser.current().span_start();
     let first_line_end = source[head_start..]
@@ -1422,10 +1410,7 @@ fn handle_lost_owner_quote_row<'r, 't>(
     physical_depth: usize,
     depth: usize,
     row_indent: usize,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     if !parser.settings().layout.legacy() {
         return Ok(false);
     }
@@ -1470,10 +1455,7 @@ fn handle_midline_lost_owner_quote_row<'r, 't>(
     physical_depth: usize,
     depth: usize,
     row_indent: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     if !parser.settings().layout.legacy() {
         return false;
     }
@@ -1674,10 +1656,7 @@ fn absorb_unquoted_footnote_and_tail<'r, 't>(
     absolute_depth: usize,
     original_depth: Option<usize>,
     close: &[ParseCondition],
-) -> Result<(bool, bool), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(bool, bool), ParseError> {
     let mut absorbed_unquoted_footnote = false;
     if parser.settings().layout.legacy() && starts_footnote(parser) {
         let mut candidate = parser.clone_with_rule(RULE_BLOCKQUOTE);
@@ -1834,10 +1813,7 @@ fn collect_tail_row_content<'r, 't>(
     absolute_depth: usize,
     original_depth: Option<usize>,
     close: &[ParseCondition],
-) -> Result<(), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(), ParseError> {
     parser.set_native_blockquote_depth(Some(absolute_depth));
     let tail = collect_native_blockquote_line(parser, close, Some(depth));
     parser.set_native_blockquote_depth(original_depth);
@@ -2313,10 +2289,7 @@ fn apply_literal_close_merge<'t>(
 fn consume_quote_run_row<'r, 't>(
     parser: &mut Parser<'r, 't>,
     state: &mut QuoteRunState<'t>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     if consume_deeper_collapsible_close(parser)? {
         return Ok(false);
     }
@@ -3201,10 +3174,7 @@ fn try_consume_fn<'r, 't>(
     )
 }
 
-fn wikidot_footnote_close_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_footnote_close_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     parser.in_footnote() && wikidot_named_close_ahead(parser, "footnote")
 }
 
@@ -3262,17 +3232,11 @@ fn wikidot_unquoted_quote_footnote_tail(
     !tail.is_empty() && !tail.contains(['\n', '\r'])
 }
 
-fn wikidot_div_close_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_div_close_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     parser.in_wikidot_div_body() && wikidot_named_close_ahead(parser, "div")
 }
 
-fn wikidot_named_close_ahead<'r, 't>(parser: &Parser<'r, 't>, name: &str) -> bool
-where
-    'r: 't,
-{
+fn wikidot_named_close_ahead<'r, 't>(parser: &Parser<'r, 't>, name: &str) -> bool {
     if !parser.settings().layout.legacy() {
         return false;
     }
@@ -5296,13 +5260,9 @@ fn normalize_wikidot_scored_anchor_quote_rows<'t>(
                 && wikidot_elements_end_with_scored_anchor(container.elements())
             {
                 let inner = std::mem::take(container.elements_mut());
-                container
-                    .elements_mut()
-                    .push(Element::Container(Box::new(Container::new(
-                        ContainerType::Paragraph,
-                        inner,
-                        AttributeMap::new(),
-                    ))));
+                container.elements_mut().push(Element::Container(Box::new(
+                    Container::new(ContainerType::Paragraph, inner, AttributeMap::new()),
+                )));
             }
         }
 
@@ -6473,7 +6433,10 @@ mod coverage_tests {
             attributes: AttributeMap::new(),
             items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: Box::new(vec![bq_container(vec![text!("q")]), text!("[[/ul]]")]),
+                elements: Box::new(vec![
+                    bq_container(vec![text!("q")]),
+                    text!("[[/ul]]"),
+                ]),
             }]),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
@@ -6864,12 +6827,13 @@ mod helper_coverage_tests {
             &mut current
         ));
 
-        let mut previous =
-            quote_row(vec![def_list(vec![Element::Container(Box::new(Container::new(
+        let mut previous = quote_row(vec![def_list(vec![Element::Container(Box::new(
+            Container::new(
                 ContainerType::Div,
                 vec![text!("block")],
                 AttributeMap::new(),
-            )))])]);
+            ),
+        ))])]);
         let mut current = quote_row(vec![def_list(vec![text!("b")])]);
         assert!(!merge_native_definition_list_rows(
             &mut previous,
@@ -7043,7 +7007,11 @@ mod helper_coverage_tests {
                     ListType::Bullet,
                     vec![ListItem::Elements {
                         attributes: AttributeMap::new(),
-                        elements: Box::new(vec![scored_open(), text!("item"), scored_close()]),
+                        elements: Box::new(vec![
+                            scored_open(),
+                            text!("item"),
+                            scored_close(),
+                        ]),
                     }],
                 )]),
             ),
@@ -7294,7 +7262,9 @@ mod targeted_blockquote_batch4_tests {
     }
 
     fn scored_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("\u{5b}\u{5b}/a]]"))))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
+            "\u{5b}\u{5b}/a]]"
+        ))))
     }
 
     fn wiki(source: &str) -> String {
@@ -7506,9 +7476,9 @@ mod targeted_blockquote_batch4_tests {
             Box::new(cow!("\u{5b}\u{5b}span_]]")),
             false,
         ));
-        let span_close = Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(
-            "\u{5b}\u{5b}/span]]"
-        ))));
+        let span_close = Element::Partial(PartialElement::InlineSpanClose(Box::new(
+            cow!("\u{5b}\u{5b}/span]]"),
+        )));
         let mut depths = vec![
             (0, (), quote_row(vec![table_element(TableType::Simple)])),
             (0, (), quote_row(vec![span_open, span_close])),
@@ -8215,7 +8185,9 @@ mod targeted_blockquote_batch5_tests {
     }
 
     fn scored_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("\u{5b}\u{5b}/a]]"))))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
+            "\u{5b}\u{5b}/a]]"
+        ))))
     }
 
     #[test]
@@ -8458,7 +8430,10 @@ mod targeted_blockquote_batch5_tests {
                 ListType::Bullet,
                 vec![ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: Box::new(vec![simple_list(ListType::Bullet, vec![text!("nested")])]),
+                    elements: Box::new(vec![simple_list(
+                        ListType::Bullet,
+                        vec![text!("nested")],
+                    )]),
                 }],
             )],
             ..quote_row(Vec::new())

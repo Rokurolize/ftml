@@ -613,7 +613,12 @@ pub fn extract_blocks(
                     match item {
                         ListItem::Elements { elements, .. } => {
                             if has_block_descendant(elements.as_slice()) {
-                                extract_blocks(elements.as_slice(), depth, quote_depth, out);
+                                extract_blocks(
+                                    elements.as_slice(),
+                                    depth,
+                                    quote_depth,
+                                    out,
+                                );
                             } else {
                                 let text = render_prose(elements.as_slice());
                                 if !text.is_empty() {
@@ -626,7 +631,9 @@ pub fn extract_blocks(
                                         kind,
                                         depth: eff_depth,
                                         title_or_label: None,
-                                        leading_bold: extract_leading_bold(elements.iter()),
+                                        leading_bold: extract_leading_bold(
+                                            elements.iter(),
+                                        ),
                                         text,
                                     });
                                 }

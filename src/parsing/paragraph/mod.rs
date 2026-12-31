@@ -119,10 +119,7 @@ fn wikidot_plain_text_row(parser: &Parser<'_, '_>) -> bool {
 fn plain_rows_then_unquoted_close<'r, 't>(
     parser: &Parser<'r, 't>,
     want: UnquotedListKind,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let mut probe = parser.clone();
     loop {
         match probe.current().token {
@@ -180,7 +177,6 @@ pub fn gather_paragraphs<'r, 't, F>(
     mut close_condition_fn: Option<F>,
 ) -> ParseResult<'r, 't, Vec<Element<'t>>>
 where
-    'r: 't,
     F: FnMut(&mut Parser<'r, 't>) -> Result<bool, ParseError>,
 {
     parser.set_rule(rule);
@@ -1972,10 +1968,7 @@ fn finish_gather_paragraphs<'r, 't>(
     Ok(result)
 }
 
-fn wikidot_div_score<'r, 't>(parser: &Parser<'r, 't>) -> Option<bool>
-where
-    'r: 't,
-{
+fn wikidot_div_score<'r, 't>(parser: &Parser<'r, 't>) -> Option<bool> {
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlock {
         return None;
     }
@@ -1983,10 +1976,7 @@ where
     wikidot_div_score_at(parser, parser.current().span_start())
 }
 
-fn wikidot_div_after_line_break<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_div_after_line_break<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if !parser.settings().layout.legacy() || parser.current().token != Token::LineBreak {
         return false;
     }
@@ -1999,10 +1989,7 @@ where
     wikidot_div_score_at(parser, next.span_start()).is_some()
 }
 
-fn wikidot_div_score_at<'r, 't>(parser: &Parser<'r, 't>, start: usize) -> Option<bool>
-where
-    'r: 't,
-{
+fn wikidot_div_score_at<'r, 't>(parser: &Parser<'r, 't>, start: usize) -> Option<bool> {
     let source = parser.full_text().inner();
     let candidate = &source[start..];
     let after_open = candidate.strip_prefix("[[")?;
@@ -2017,10 +2004,7 @@ where
     name.eq_ignore_ascii_case("div").then_some(scored)
 }
 
-fn wikidot_block_opener_name<'r, 't>(parser: &Parser<'r, 't>) -> Option<&'t str>
-where
-    'r: 't,
-{
+fn wikidot_block_opener_name<'r, 't>(parser: &Parser<'r, 't>) -> Option<&'t str> {
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlock {
         return None;
     }
@@ -2046,18 +2030,12 @@ where
     Some(&after_open[..name_end])
 }
 
-fn wikidot_note_opener<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_note_opener<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     wikidot_block_opener_name(parser)
         .is_some_and(|name| name.eq_ignore_ascii_case("note"))
 }
 
-fn wikidot_embed_opener<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_embed_opener<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     wikidot_block_opener_name(parser).is_some_and(|name| {
         name.strip_suffix('_')
             .unwrap_or(name)
@@ -2618,10 +2596,7 @@ fn wikidot_footnote_opener_at(window: TokenWindow<'_, '_>, index: usize) -> bool
 
 fn wikidot_skip_comment_gap_before_paired_div<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Option<Parser<'r, 't>>
-where
-    'r: 't,
-{
+) -> Option<Parser<'r, 't>> {
     let mut probe = parser.clone();
     if probe.current().token != Token::LineBreak || probe.step().is_err() {
         return None;
@@ -3097,7 +3072,11 @@ mod targeted_tests {
         ctype: ContainerType,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Box::new(Container::new(ctype, elements, AttributeMap::new())))
+        Element::Container(Box::new(Container::new(
+            ctype,
+            elements,
+            AttributeMap::new(),
+        )))
     }
 
     fn explicit_list(items: Vec<ListItem<'static>>) -> Element<'static> {

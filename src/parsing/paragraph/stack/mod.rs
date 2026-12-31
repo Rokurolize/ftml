@@ -4555,7 +4555,11 @@ mod tests {
         ctype: ContainerType,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Box::new(Container::new(ctype, elements, AttributeMap::new())))
+        Element::Container(Box::new(Container::new(
+            ctype,
+            elements,
+            AttributeMap::new(),
+        )))
     }
 
     #[test]
@@ -4863,8 +4867,11 @@ mod tests {
 
         let mut attrs = AttributeMap::new();
         attrs.insert("class", cow!("wiki-note"));
-        let note =
-            Element::Container(Box::new(Container::new(ContainerType::Div, Vec::new(), attrs)));
+        let note = Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            Vec::new(),
+            attrs,
+        )));
         let mut stack = ParagraphStack::new_wikidot();
         stack.current = vec![text!("\\")];
         assert!(stack.wikidot_note_follows_escaped_prefix(&note));
@@ -4997,8 +5004,11 @@ mod tests {
         stack.current = vec![text!("\\")];
         let mut attrs = AttributeMap::new();
         attrs.insert("class", cow!("wiki-note"));
-        let note =
-            Element::Container(Box::new(Container::new(ContainerType::Div, Vec::new(), attrs)));
+        let note = Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            Vec::new(),
+            attrs,
+        )));
         stack.push_element(note, false);
         assert!(matches!(
             stack.finished.first(),

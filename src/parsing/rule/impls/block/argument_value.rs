@@ -33,10 +33,7 @@ fn ends_bare_value(token: Token) -> bool {
     )
 }
 
-impl<'r, 't> Parser<'r, 't>
-where
-    'r: 't,
-{
+impl<'r, 't> Parser<'r, 't> {
     pub(super) fn get_block_argument_value(
         &mut self,
         block_rule: &BlockRule,
@@ -162,10 +159,7 @@ where
     }
 }
 
-fn quote_ends_block_argument<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn quote_ends_block_argument<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let Some(next) = parser.look_ahead(0) else {
         return true;
     };

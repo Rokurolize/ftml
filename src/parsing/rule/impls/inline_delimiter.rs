@@ -1419,10 +1419,7 @@ impl OpenInlineScopes {
 pub(super) fn wikidot_tail_closes_open_inline<'r, 't>(
     parser: &Parser<'r, 't>,
     open: OpenInlineScopes,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let mut scan = parser.clone();
     loop {
         match scan.current().token {

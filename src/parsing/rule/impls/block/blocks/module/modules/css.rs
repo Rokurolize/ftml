@@ -195,10 +195,7 @@ fn parse_with_wikidot_boundary<'r, 't>(
 
 fn get_css_body_text<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<std::borrow::Cow<'t, str>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<std::borrow::Cow<'t, str>, ParseError> {
     if !parser.settings().layout.legacy() {
         return parser.get_body_text(&BLOCK_MODULE);
     }
@@ -211,10 +208,7 @@ where
 fn get_css_body_text_after_skipping_end_blocks<'r, 't>(
     parser: &mut Parser<'r, 't>,
     end_blocks_to_skip: usize,
-) -> Result<std::borrow::Cow<'t, str>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<std::borrow::Cow<'t, str>, ParseError> {
     if !parser.settings().layout.legacy() {
         return parser
             .get_body_text_after_skipping_end_blocks(&BLOCK_MODULE, end_blocks_to_skip);
@@ -228,10 +222,7 @@ where
 
 fn take_css_through_quoted_closer<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Element<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Element<'t>>, ParseError> {
     let body_start = parser.current().span_start();
     let source = parser.full_text().inner();
     let Some(closer) = wikidot_css_closer_after_quoted_module(source, body_start) else {
@@ -328,10 +319,7 @@ fn css_module_closer_at(bytes: &[u8], index: usize) -> Option<CssModuleCloser> {
     None
 }
 
-fn wikidot_css_body_probe<'r, 't>(parser: &Parser<'r, 't>) -> Parser<'r, 't>
-where
-    'r: 't,
-{
+fn wikidot_css_body_probe<'r, 't>(parser: &Parser<'r, 't>) -> Parser<'r, 't> {
     let mut probe = parser.clone();
     probe.module_line_start_closer = true;
     probe
@@ -378,10 +366,7 @@ enum CssModuleBoundary {
 
 fn wikidot_css_module_boundary<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Option<CssModuleBoundary>
-where
-    'r: 't,
-{
+) -> Option<CssModuleBoundary> {
     let mut body_probe = wikidot_css_body_probe(parser);
     let mut scan = CssModuleScan::new();
 
@@ -415,10 +400,7 @@ enum CssModuleStep {
 }
 
 impl CssModuleScan {
-    fn advance<'r, 't>(&mut self, body_probe: &mut Parser<'r, 't>) -> CssModuleStep
-    where
-        'r: 't,
-    {
+    fn advance<'r, 't>(&mut self, body_probe: &mut Parser<'r, 't>) -> CssModuleStep {
         if self.nested_end_blocks > 0
             && self.open_modules == 0
             && wikidot_parser_starts_module(body_probe, "css")
@@ -767,12 +749,10 @@ mod tests {
                 .iter()
                 .any(|element| matches!(element, Element::Style(_)))
         );
-        assert!(
-            tree.elements.iter().any(|element| matches!(
-                element,
-                Element::Module(module) if matches!(module.as_ref(), Module::ListPages { .. })
-            ))
-        );
+        assert!(tree.elements.iter().any(|element| matches!(
+            element,
+            Element::Module(module) if matches!(module.as_ref(), Module::ListPages { .. })
+        )));
         assert!(output.styles.is_empty());
     }
 

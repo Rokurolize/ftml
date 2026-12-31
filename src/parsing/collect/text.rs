@@ -58,25 +58,19 @@ pub fn collect_text<'p, 'r, 't>(
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> Result<&'t str, ParseError>
-where
-    'r: 't,
-{
+) -> Result<&'t str, ParseError> {
     let result = collect_text_keep(parser, rule, closes, invalids, kind)?;
     let (slice, _) = result;
     Ok(slice)
 }
 
-pub fn collect_text_keep<'p, 'r, 't>(
-    parser: &'p mut Parser<'r, 't>,
+pub fn collect_text_keep<'r, 't>(
+    parser: &mut Parser<'r, 't>,
     _rule: Rule,
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> Result<(&'t str, &'r ExtractedToken), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(&'t str, &'r ExtractedToken), ParseError> {
     let (start, mut end) = (parser.current(), None);
     let input_end_key = collect_input_end_key(parser, closes, invalids, 1);
     if let Some(key) = &input_end_key
@@ -125,16 +119,13 @@ where
     }
 }
 
-pub fn collect_text_resolved<'p, 'r, 't>(
-    parser: &'p mut Parser<'r, 't>,
+pub fn collect_text_resolved<'r, 't>(
+    parser: &mut Parser<'r, 't>,
     rule: Rule,
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> Result<(Cow<'t, str>, &'r ExtractedToken), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(Cow<'t, str>, &'r ExtractedToken), ParseError> {
     let ResolvedText { text, last, .. } = collect_text_resolved_impl(
         parser,
         rule,
@@ -161,10 +152,7 @@ pub fn collect_text_resolved_head<'p, 'r, 't>(
     parser: &'p mut Parser<'r, 't>,
     rule: Rule,
     closing_start: usize,
-) -> Option<Cow<'t, str>>
-where
-    'r: 't,
-{
+) -> Option<Cow<'t, str>> {
     let end_conditions = [ParseCondition::current(Token::RightBlock)];
     let reject_conditions = [
         ParseCondition::current(Token::ParagraphBreak),
@@ -182,17 +170,14 @@ where
     (last.span_start() == closing_start).then_some(text)
 }
 
-pub fn collect_text_resolved_fused<'p, 'r, 't>(
-    parser: &'p mut Parser<'r, 't>,
+pub fn collect_text_resolved_fused<'r, 't>(
+    parser: &mut Parser<'r, 't>,
     rule: Rule,
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
     allow_fused_name_close: bool,
-) -> Result<(Cow<'t, str>, &'r ExtractedToken), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(Cow<'t, str>, &'r ExtractedToken), ParseError> {
     let fused_name_close = if allow_fused_name_close {
         FusedNameClose::Asserted
     } else {
@@ -220,16 +205,13 @@ pub struct ResolvedText<'r, 't> {
     pub had_segment: bool,
 }
 
-pub fn collect_text_resolved_fused_tracked<'p, 'r, 't>(
-    parser: &'p mut Parser<'r, 't>,
+pub fn collect_text_resolved_fused_tracked<'r, 't>(
+    parser: &mut Parser<'r, 't>,
     rule: Rule,
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> Result<ResolvedText<'r, 't>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<ResolvedText<'r, 't>, ParseError> {
     collect_text_resolved_fused_tracked_with_mode(
         parser,
         rule,
@@ -240,16 +222,13 @@ where
     )
 }
 
-pub fn collect_text_resolved_fused_tracked_asserted<'p, 'r, 't>(
-    parser: &'p mut Parser<'r, 't>,
+pub fn collect_text_resolved_fused_tracked_asserted<'r, 't>(
+    parser: &mut Parser<'r, 't>,
     rule: Rule,
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> Result<ResolvedText<'r, 't>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<ResolvedText<'r, 't>, ParseError> {
     collect_text_resolved_fused_tracked_with_mode(
         parser,
         rule,
@@ -260,17 +239,14 @@ where
     )
 }
 
-fn collect_text_resolved_fused_tracked_with_mode<'p, 'r, 't>(
-    parser: &'p mut Parser<'r, 't>,
+fn collect_text_resolved_fused_tracked_with_mode<'r, 't>(
+    parser: &mut Parser<'r, 't>,
     rule: Rule,
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
     fused_name_close: FusedNameClose,
-) -> Result<ResolvedText<'r, 't>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<ResolvedText<'r, 't>, ParseError> {
     collect_text_resolved_impl(
         parser,
         rule,
@@ -285,16 +261,13 @@ where
     )
 }
 
-pub fn collect_text_resolved_fused_tracked_quoted<'p, 'r, 't>(
-    parser: &'p mut Parser<'r, 't>,
+pub fn collect_text_resolved_fused_tracked_quoted<'r, 't>(
+    parser: &mut Parser<'r, 't>,
     rule: Rule,
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> Result<ResolvedText<'r, 't>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<ResolvedText<'r, 't>, ParseError> {
     collect_text_resolved_impl(
         parser,
         rule,
@@ -323,17 +296,14 @@ struct ResolvedCollect {
     quote_terminator: bool,
 }
 
-fn collect_text_resolved_impl<'p, 'r, 't>(
-    parser: &'p mut Parser<'r, 't>,
+fn collect_text_resolved_impl<'r, 't>(
+    parser: &mut Parser<'r, 't>,
     _rule: Rule,
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
     collect: ResolvedCollect,
-) -> Result<ResolvedText<'r, 't>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<ResolvedText<'r, 't>, ParseError> {
     let source = parser.full_text().inner();
     let start = parser.current().span_start();
     let mut copied_until = start;
@@ -524,10 +494,7 @@ fn try_resolve_fused_straddle_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
     closes: &[ParseCondition],
     straddle: &'r ExtractedToken,
-) -> Option<&'r ExtractedToken>
-where
-    'r: 't,
-{
+) -> Option<&'r ExtractedToken> {
     let fused = closes.iter().find_map(|close| match close {
         ParseCondition::CurrentToken(token) => {
             let close_text = bracket_close_text(*token)?;

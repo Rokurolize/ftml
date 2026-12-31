@@ -828,7 +828,9 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                                 AttributeMap::new(),
                             );
                             container.elements_mut().push(Element::Anchor {
-                                elements: Box::new(vec![Element::Container(Box::new(label))]),
+                                elements: Box::new(vec![Element::Container(Box::new(
+                                    label,
+                                ))]),
                                 attributes: attributes.clone(),
                                 target,
                             });
@@ -928,10 +930,7 @@ fn finish_wikidot_scored_anchor_void_block_body<'r, 't>(
     attributes: AttributeMap<'t>,
     target: Option<AnchorTarget>,
     mut errors: Vec<ParseError>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     let mut out = Vec::with_capacity(body_elements.len() + 3);
     out.push(Element::Anchor {
         elements: Box::new(Vec::new()),

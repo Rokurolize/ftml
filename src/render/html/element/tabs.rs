@@ -2322,9 +2322,10 @@ mod tests {
         assert!(!wikidot_tabview_row_suffix_run(&[]));
         let mut attributes = AttributeMap::new();
         assert!(attributes.insert(crate::tree::WIKIDOT_TABVIEW_TAIL_MARKER, cow!("1")));
-        let wrapper_items = vec![TabViewItem::Content(vec![Element::Container(
-            Box::new(Container::new(ContainerType::Div, vec![text!("tail")], attributes)),
-        )])];
+        let wrapper_items =
+            vec![TabViewItem::Content(vec![Element::Container(Box::new(
+                Container::new(ContainerType::Div, vec![text!("tail")], attributes),
+            ))])];
         assert!(nested_tabview_lift(&wrapper_items).is_none());
 
         let elements = [text!("a")];

@@ -139,7 +139,9 @@ fn split_wikidot_list_aligned_images(elements: &mut [Element<'_>]) {
             let elements = match item {
                 ListItem::Elements { elements, .. } => elements,
                 ListItem::SubList { element } => {
-                    split_wikidot_list_aligned_images(std::slice::from_mut(element.as_mut()));
+                    split_wikidot_list_aligned_images(std::slice::from_mut(
+                        element.as_mut(),
+                    ));
                     continue;
                 }
             };
@@ -967,10 +969,7 @@ fn parse_next_list_item<'r, 't>(
     has_prior_items: bool,
     quote_base_indent: usize,
     unclosed_list: &mut bool,
-) -> Result<ListItemStep<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<ListItemStep<'t>, ParseError> {
     if at_lost_owner_close(parser) {
         return Ok(ListItemStep::End);
     }
@@ -1635,10 +1634,7 @@ fn absorb_scored_div_close_line<'r, 't>(
     parser: &mut Parser<'r, 't>,
     elements: &mut Vec<Element<'t>>,
     errors: &mut Vec<ParseError>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     let mut probe = parser.clone();
     if probe.current().token == Token::LineBreak && probe.step().is_err() {
         unreachable!();
@@ -1710,10 +1706,7 @@ where
 fn absorb_empty_span_close_line<'r, 't>(
     parser: &mut Parser<'r, 't>,
     elements: &mut Vec<Element<'t>>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     let mut probe = parser.clone();
     if matches!(
         probe.current().token,
@@ -1767,9 +1760,9 @@ where
         close.step()?;
     }
     let source = parser.full_text().inner();
-    elements.push(Element::Partial(PartialElement::InlineSpanClose(
-        Box::new(source[close_start..close_end].into()),
-    )));
+    elements.push(Element::Partial(PartialElement::InlineSpanClose(Box::new(
+        source[close_start..close_end].into(),
+    ))));
     parser.update(&close);
     Ok(true)
 }
@@ -1939,10 +1932,7 @@ fn wikidot_list_suppressed_by_scored_anchor_close(source: &str, start: usize) ->
 fn absorb_scored_anchor_close_line<'r, 't>(
     parser: &mut Parser<'r, 't>,
     elements: &mut Vec<Element<'t>>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     let mut probe = parser.clone();
     if matches!(
         probe.current().token,
@@ -2151,10 +2141,7 @@ fn next_line_is_orphan_closer(parser: &Parser) -> bool {
 fn skip_wikidot_list_comment_lines<'r, 't>(
     parser: &mut Parser<'r, 't>,
     depths: &[(usize, ListType, Vec<Element<'t>>)],
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     if !parser.settings().layout.legacy() {
         return Ok(false);
     }
@@ -2205,10 +2192,7 @@ where
     Ok(true)
 }
 
-fn at_lost_owner_close<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn at_lost_owner_close<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if !parser.quote_boundary_closes_body()
         || !matches!(
             parser.current().token,
@@ -2259,7 +2243,7 @@ fn parse_list_depth<'r, 't>(
     Ok(Some(depth))
 }
 
-fn quoted_item_closes_body<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+fn quoted_item_closes_body<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     parser.in_quote_body()
         && list_item_marker_here(parser).is_some()
         && parser
@@ -2606,10 +2590,7 @@ fn consume_matching_quote_prefix<'r, 't>(
     Ok(true)
 }
 
-fn wikidot_scored_alias_open_at_list_next_line<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_scored_alias_open_at_list_next_line<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if let Some(depth) = parser.native_blockquote_depth() {
         let mut probe = parser.clone();
         if !consume_matching_quote_prefix(&mut probe, depth).unwrap_or(false) {
@@ -2828,10 +2809,7 @@ fn absorb_wikidot_scored_prespan_block<'r, 't>(
     errors: &mut Vec<ParseError>,
     paragraph_safe: &mut bool,
     escaped_out: &mut Option<&mut Vec<Element<'t>>>,
-) -> Result<Option<bool>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<bool>, ParseError> {
     if !parser.settings().layout.legacy() {
         return Ok(None);
     }
@@ -2974,10 +2952,7 @@ fn maybe_absorb_wikidot_scored_alias_line<'r, 't>(
     absorb_after_anchor: bool,
     line_ends_scored_anchor_close: bool,
     absorbed_escaped: &mut Vec<Element<'t>>,
-) -> Result<(), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(), ParseError> {
     if absorb_lead || absorb_close || absorb_after_anchor {
         *ends_run |= absorb_wikidot_scored_alias_line(
             parser,
@@ -3000,10 +2975,7 @@ pub(crate) fn absorb_wikidot_scored_alias_line<'r, 't>(
     absorb_lead: bool,
     force_first: bool,
     mut escaped_out: Option<&mut Vec<Element<'t>>>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     let mut ends_run = false;
     let mut ends_at_break;
     let mut first = true;
@@ -3350,7 +3322,9 @@ fn collapse_wikidot_run_element_in<'t>(
                     elements: Box::new(
                         elements
                             .into_iter()
-                            .map(|element| collapse_wikidot_run_element_in(element, in_run))
+                            .map(|element| {
+                                collapse_wikidot_run_element_in(element, in_run)
+                            })
                             .collect(),
                     ),
                 },
@@ -5107,7 +5081,11 @@ mod tests {
             ltype: ListType::Bullet,
             items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: Box::new(vec![aligned_image_element(), inner_list, text!("tail")]),
+                elements: Box::new(vec![
+                    aligned_image_element(),
+                    inner_list,
+                    text!("tail"),
+                ]),
             }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,

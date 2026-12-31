@@ -380,9 +380,9 @@ fn bibliography_build_wrapper<'t>(
     children: Vec<Element<'t>>,
 ) -> Element<'t> {
     match wrapper {
-        BibliographyScopeWrapper::Container { ctype, attributes } => {
-            Element::Container(Box::new(Container::new(*ctype, children, attributes.clone())))
-        }
+        BibliographyScopeWrapper::Container { ctype, attributes } => Element::Container(
+            Box::new(Container::new(*ctype, children, attributes.clone())),
+        ),
         BibliographyScopeWrapper::Color { color, background } => {
             Element::Color(Box::new(ColorElement {
                 color: color.clone(),

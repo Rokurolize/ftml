@@ -468,10 +468,7 @@ enum WikidotDefinitionBlock<'t> {
 fn try_wikidot_definition_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
     errors: &mut Vec<ParseError>,
-) -> Result<Option<WikidotDefinitionBlock<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<WikidotDefinitionBlock<'t>>, ParseError> {
     let state = parser.get_mutable_state();
     let mut candidate = parser.clone();
     candidate.set_in_wikidot_definition_list_line(true);
@@ -598,10 +595,7 @@ where
 fn take_same_line_definition<'r, 't>(
     parser: &mut Parser<'r, 't>,
     errors: &mut Vec<ParseError>,
-) -> Result<Option<DefinitionListItem<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<DefinitionListItem<'t>>, ParseError> {
     if parser.current().token != Token::Whitespace {
         return Ok(None);
     }
@@ -637,10 +631,7 @@ fn scan_item<'r, 't>(
     residue_span_close: &mut Option<Element<'t>>,
     residue_collapsible_body: &mut Option<Vec<Element<'t>>>,
     trailing_after_dl: &mut Vec<Element<'t>>,
-) -> ParseResult<'r, 't, Option<(DefinitionListItem<'t>, bool)>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Option<(DefinitionListItem<'t>, bool)>> {
     trace!("Trying to parse a definition list item pair");
 
     let mut errors = Vec::new();
@@ -974,10 +965,7 @@ fn wikidot_scored_explicit_list_tail_follows(source: &str, pos: usize) -> bool {
     false
 }
 
-fn wikidot_followed_by_scored_explicit_list<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_followed_by_scored_explicit_list<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if !parser.settings().layout.legacy()
         || parser.current().token != Token::LeftBlock
         || parser.in_wikidot_advanced_table_cell_body()
@@ -1028,10 +1016,7 @@ fn starts_definition_item<'r, 't>(parser: &Parser<'r, 't>) -> bool {
 /// classification, so the list continues across it; a space after the
 /// comment keeps the follower literal. Probes on a clone, and the caller
 /// consumes the run for real when this holds.
-fn comment_glued_definition_item_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn comment_glued_definition_item_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if !parser.settings().layout.legacy()
         || parser.current().token != Token::LeftComment
         || !parser.start_of_line()
@@ -1204,10 +1189,7 @@ fn wikidot_bibliography_head(
 
 fn scan_wikidot_bibliography_item<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> ParseResult<'r, 't, Option<(DefinitionListItem<'t>, bool)>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Option<(DefinitionListItem<'t>, bool)>> {
     let mut errors = Vec::new();
     let mut paragraph_safe = false;
 
@@ -1266,10 +1248,7 @@ fn collect_wikidot_bibliography_value<'r, 't>(
     errors: &mut Vec<ParseError>,
     paragraph_safe: &mut bool,
     value_at_line_start: bool,
-) -> Result<Vec<Element<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Vec<Element<'t>>, ParseError> {
     let mut prefix = Vec::new();
     if value_at_line_start
         && matches!(
@@ -1324,10 +1303,7 @@ where
     Ok(prefix)
 }
 
-fn wikidot_end_block_is_bibliography<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_end_block_is_bibliography<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     match probe.get_wikidot_end_block_with_residual() {
         Ok((name, _)) => {
@@ -1569,10 +1545,7 @@ fn collect_forced_key<'r, 't>(
     separator_byte: usize,
     errors: &mut Vec<ParseError>,
     paragraph_safe: &mut bool,
-) -> Result<(Vec<Element<'t>>, ExtractedToken), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(Vec<Element<'t>>, ExtractedToken), ParseError> {
     let mut key_elements = Vec::new();
     loop {
         let current = parser.current();
@@ -1605,10 +1578,7 @@ fn collect_key_scanning<'r, 't>(
     prefix_ws_extra: bool,
     errors: &mut Vec<ParseError>,
     paragraph_safe: &mut bool,
-) -> Result<KeyScan<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<KeyScan<'t>, ParseError> {
     let start_token = parser.current();
     let mut key_elements = Vec::new();
     let mut skipped_breaks: Vec<(usize, usize)> = Vec::new();
@@ -1978,10 +1948,7 @@ fn try_swallow_deflist_post_anchor_block<'r, 't>(
     errors: &mut Vec<ParseError>,
     trailing_after_dl: &mut Vec<Element<'t>>,
     ends_with_scored_alias: bool,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let mut probe = parser.clone();
     while matches!(
         probe.current().token,
@@ -2041,10 +2008,7 @@ where
 fn step_if_same_pointer<'r, 't>(
     parser: &mut Parser<'r, 't>,
     old_remaining: &'r [ExtractedToken],
-) -> Result<(), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(), ParseError> {
     if parser.same_pointer(old_remaining) {
         parser.step()?;
     }
@@ -2326,10 +2290,7 @@ fn collect_value<'r, 't>(
         Option<crate::parsing::collect::CollectSplitEscape<'t>>,
     ),
     ParseError,
->
-where
-    'r: 't,
-{
+> {
     let close = [
         ParseCondition::current(Token::ParagraphBreak),
         ParseCondition::current(Token::LineBreak),
@@ -2547,10 +2508,7 @@ fn absorb_wikidot_scored_span_prose_continuation<'r, 't>(
     mut last: &'r ExtractedToken,
     errors: &mut Vec<ParseError>,
     paragraph_safe: &mut bool,
-) -> Result<&'r ExtractedToken, ParseError>
-where
-    'r: 't,
-{
+) -> Result<&'r ExtractedToken, ParseError> {
     let close = [
         ParseCondition::current(Token::ParagraphBreak),
         ParseCondition::current(Token::LineBreak),

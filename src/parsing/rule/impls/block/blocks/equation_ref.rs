@@ -91,10 +91,7 @@ fn wikidot_eref_has_horizontal_separator(
 
 fn wikidot_freelink_head_value<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<Cow<'t, str>>
-where
-    'r: 't,
-{
+) -> Option<Cow<'t, str>> {
     let source = parser.full_text().inner();
     let start = parser.current().span_start();
     let mut attempt = parser.clone();

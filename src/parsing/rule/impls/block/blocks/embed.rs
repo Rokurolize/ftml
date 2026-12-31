@@ -67,7 +67,7 @@ fn parse_fn<'r, 't>(
     ok!(Element::Embed(Box::new(embed)))
 }
 
-pub(crate) fn parse_wikidot_embed_body<'r: 't, 't>(
+pub(crate) fn parse_wikidot_embed_body<'r, 't>(
     parser: &mut Parser<'r, 't>,
     rule: &BlockRule,
     name: &str,
@@ -176,7 +176,7 @@ fn wikidot_embed_opener_matches(
     false
 }
 
-fn wikidot_embed_in_discarded_simple_table_suffix<'r: 't, 't>(
+fn wikidot_embed_in_discarded_simple_table_suffix<'r, 't>(
     parser: &Parser<'r, 't>,
     opener_start: usize,
 ) -> bool {
@@ -504,10 +504,7 @@ fn build_embed<'r, 't>(
     parser: &Parser<'r, 't>,
     name: &str,
     arguments: &mut Arguments<'t>,
-) -> Result<Embed<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Embed<'t>, ParseError> {
     const EMBED_BUILDERS: &[(&str, EmbedBuilderFn)] =
         &[("youtube", build_youtube), ("vimeo", build_vimeo)];
 

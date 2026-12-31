@@ -1465,10 +1465,7 @@ fn wikidot_token_space_precedes_footnote(source: &str, opener_start: usize) -> b
 
 fn wikidot_leave_enclosing_closer_for_parent<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<String>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<String>, ParseError> {
     if !parser.wikidot_footnote_at_enclosing_closer() {
         return Ok(None);
     }
@@ -1520,10 +1517,7 @@ where
 
 fn wikidot_consume_pending_footnote_ref_closer<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<(), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(), ParseError> {
     if parser.current().token != Token::LeftBlockEnd {
         return Ok(());
     }
@@ -1920,7 +1914,11 @@ fn merge_wikidot_footnote_literal_div_tail(elements: &mut Vec<Element<'_>>) {
             }
             elements.insert(
                 opener_index,
-                Element::Container(Box::new(Container::new(ctype, contents, AttributeMap::new()))),
+                Element::Container(Box::new(Container::new(
+                    ctype,
+                    contents,
+                    AttributeMap::new(),
+                ))),
             );
             for (offset, child) in children.into_iter().enumerate() {
                 elements.insert(opener_index + 1 + offset, child);
@@ -3536,7 +3534,9 @@ mod targeted_footnote_batch4_tests {
                 outer_close_eof: false,
             })),
             Element::Partial(PartialElement::WikidotFoster(Box::new(vec![span_open()]))),
-            Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(vec![span_open()]))),
+            Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(vec![
+                span_open(),
+            ]))),
         ];
         assert!(wikidot_scope_open_at(&elements));
         let elements = vec![

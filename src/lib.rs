@@ -143,7 +143,7 @@ pub use ftml_core::work::{
     work_within_quadratic_bound,
 };
 
-pub use self::parsing::parse;
+pub use self::parsing::{parse, parse_owned};
 pub use self::preproc::{
     WikidotParserFunctionOptions, WikidotZeroOperatorPolicy, preprocess,
     preprocess_for_layout, preprocess_for_layout_with_html_blocks,
@@ -157,7 +157,7 @@ pub mod prelude {
     pub use super::data::{PageInfo, ScoreValue};
     pub use super::includes::{Includer, include};
     pub use super::layout::Layout;
-    pub use super::parsing::{ParseError, ParseResult, parse};
+    pub use super::parsing::{ParseError, ParseResult, parse, parse_owned};
     pub use super::render::Render;
     pub use super::settings::{
         DEFAULT_INTERWIKI, EMPTY_INTERWIKI, InterwikiSettings, WIKIDOT_INTERWIKI,

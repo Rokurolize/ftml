@@ -108,12 +108,12 @@ fn wikidot_tabview_has_unclosed_table_cell_yield(
     table_depth > 0 && saw_cell_close_in_table
 }
 
-fn wikidot_at_table_cell_close<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+fn wikidot_at_table_cell_close<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     parser.current().token == Token::LeftBlockEnd
         && parser.wikidot_ancestor_boundary_accepts_table_cell_end()
 }
 
-fn wikidot_at_block_closer_named<'r: 't, 't>(
+fn wikidot_at_block_closer_named<'r, 't>(
     parser: &Parser<'r, 't>,
     names: &[&str],
 ) -> bool {
@@ -126,7 +126,7 @@ fn wikidot_at_block_closer_named<'r: 't, 't>(
         .is_ok_and(|name| names.iter().any(|n| name.eq_ignore_ascii_case(n)))
 }
 
-fn wikidot_at_tab_or_table_cell_close<'r: 't, 't>(
+fn wikidot_at_tab_or_table_cell_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Result<bool, ParseError> {
     Ok(wikidot_at_table_cell_close(parser)
@@ -421,10 +421,7 @@ fn wikidot_tabview_failed_content_gate(items: &[TabViewItem]) -> bool {
 /// first, even though an attached `[[/tabview]]` closer follows later. The
 /// probe predictions this rule was frozen against live in
 /// `co-parse/work/b19-predictions2.json` (q2, q6).
-fn wikidot_tabview_body_starts_with_tab_head<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_tabview_body_starts_with_tab_head<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     loop {
         match probe.current().token {
@@ -595,7 +592,11 @@ fn tabview_tail_element<'t>(mut tail: Vec<Element<'t>>) -> Element<'t> {
     }
     let mut attributes = AttributeMap::new();
     attributes.insert_raw(cow!(crate::tree::WIKIDOT_TABVIEW_TAIL_MARKER), cow!(""));
-    Element::Container(Box::new(Container::new(ContainerType::Div, tail, attributes)))
+    Element::Container(Box::new(Container::new(
+        ContainerType::Div,
+        tail,
+        attributes,
+    )))
 }
 
 fn wikidot_tab_starts_with_scored_anchor(source: &str, start: usize) -> bool {
@@ -720,10 +721,7 @@ fn eject_collapsible_row_suffix_paragraph<'t>(
     Some(tail)
 }
 
-fn div_closer_line<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn div_closer_line<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if parser.current().token != Token::LeftBlockEnd {
         return false;
     }
@@ -745,10 +743,7 @@ where
 
 fn absorb_yielded_div_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<Vec<Element<'t>>>
-where
-    'r: 't,
-{
+) -> Option<Vec<Element<'t>>> {
     let mut probe = parser.clone();
     let mut tail = Vec::new();
     let mut saw_text = false;
@@ -1183,10 +1178,9 @@ fn parse_tabview<'r, 't>(
     success_elements_with_paragraph_safety(false, tabview, errors)
 }
 
-fn classify_quote_line<'r, 't>(parser: &Parser<'r, 't>) -> Option<(usize, Parser<'r, 't>)>
-where
-    'r: 't,
-{
+fn classify_quote_line<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> Option<(usize, Parser<'r, 't>)> {
     let mut probe = parser.clone();
     let mut depth = 0usize;
     while probe.current().token == Token::Quote {
@@ -1200,10 +1194,7 @@ where
     Some((depth, probe))
 }
 
-fn take_bibliography_split_tail<'r, 't>(parser: &mut Parser<'r, 't>) -> Vec<Element<'t>>
-where
-    'r: 't,
-{
+fn take_bibliography_split_tail<'r, 't>(parser: &mut Parser<'r, 't>) -> Vec<Element<'t>> {
     let mut elements = Vec::new();
     let mut guard = 0_usize;
     while parser.bibliography_split_tail() && guard < 64 {
@@ -1234,10 +1225,7 @@ where
     elements
 }
 
-fn end_block_tag_at<'r, 't>(parser: &Parser<'r, 't>) -> Option<&'static str>
-where
-    'r: 't,
-{
+fn end_block_tag_at<'r, 't>(parser: &Parser<'r, 't>) -> Option<&'static str> {
     let mut probe = parser.clone();
     let name = probe.get_end_block().ok()?;
     let tag = if name.eq_ignore_ascii_case("tab") {
@@ -1258,10 +1246,7 @@ where
 fn consume_degraded_tabview_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
     errors: &mut Vec<ParseError>,
-) -> Result<(), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(), ParseError> {
     if parser.current().token == Token::LineBreak {
         let mut probe = parser.clone();
         probe.step()?;
@@ -1313,10 +1298,7 @@ where
 fn collect_quote_scan_line<'r, 't>(
     parser: &mut Parser<'r, 't>,
     errors: &mut Vec<ParseError>,
-) -> Result<(Vec<Element<'t>>, bool), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(Vec<Element<'t>>, bool), ParseError> {
     let line_end = std::iter::once(parser.current())
         .chain(parser.remaining().iter())
         .find(|token| {
@@ -1363,10 +1345,7 @@ where
 fn gather_quote_ejecta_run<'r, 't>(
     parser: &mut Parser<'r, 't>,
     errors: &mut Vec<ParseError>,
-) -> Result<(Vec<Element<'t>>, bool), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(Vec<Element<'t>>, bool), ParseError> {
     let saved_cursor = parser.quote_body_cursor();
     let saved_depth = parser.native_blockquote_depth();
     parser.set_quote_body_cursor(None);
@@ -1470,9 +1449,7 @@ fn append_blockquote_tail<'t>(elements: &mut Vec<Element<'t>>, nesting: usize) {
 fn restore_wikidot_tabview_split_state<'r, 't>(
     parser: &mut Parser<'r, 't>,
     state: Option<(bool, usize, Vec<usize>)>,
-) where
-    'r: 't,
-{
+) {
     if let Some((ejected, ordinal, remote)) = state {
         parser.set_wikidot_tabview_ejected(ejected);
         parser.set_wikidot_tabview_tab_ordinal(ordinal);
@@ -1501,7 +1478,11 @@ fn wikidot_split_tab_panel_element<'t>(
         cow!(crate::tree::WIKIDOT_TAB_PANEL_MARKER),
         std::borrow::Cow::Owned(index.to_string()),
     );
-    Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes)))
+    Element::Container(Box::new(Container::new(
+        ContainerType::Div,
+        elements,
+        attributes,
+    )))
 }
 
 fn quote_scan_segment_open_depth(segment: &[Element]) -> usize {
@@ -1569,10 +1550,7 @@ fn scan_tab_close_after_soft_end<'r, 't>(
     parser: &mut Parser<'r, 't>,
     required_depth: usize,
     errors: &mut Vec<ParseError>,
-) -> Result<(), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(), ParseError> {
     let mut units: Vec<QuoteEscapedUnit<'t>> = Vec::new();
     let mut pending_segment: Option<(usize, Vec<Element<'t>>)> = None;
     let mut saw_content = false;
@@ -1783,10 +1761,9 @@ fn tab_title_unit_fused_end<'r, 't>(
     matches!(last, Some(token) if token.token == Token::RightLink && token.span_end() == end)
 }
 
-fn tab_title_block_unit<'r, 't>(parser: &Parser<'r, 't>) -> Option<(Parser<'r, 't>, bool)>
-where
-    'r: 't,
-{
+fn tab_title_block_unit<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> Option<(Parser<'r, 't>, bool)> {
     let mut name_probe = parser.clone();
     let crate::parsing::rule::impls::block::BlockHeadName { name, .. } =
         name_probe.get_block_name(false).ok()?;
@@ -1830,10 +1807,7 @@ where
 fn tab_title_head_block_kind<'r, 't>(
     parser: &Parser<'r, 't>,
     layout: crate::layout::Layout,
-) -> Option<BlockKind>
-where
-    'r: 't,
-{
+) -> Option<BlockKind> {
     let remaining = parser.remaining();
     let mut cursor = 1_usize;
     if remaining.first().map(|token| token.token) == Some(Token::Whitespace) {
@@ -1862,10 +1836,7 @@ fn tab_title_token_block_kind(
 fn tab_title_scoped_block_unit<'r, 't>(
     parser: &Parser<'r, 't>,
     rule_kind: BlockKind,
-) -> Option<(Parser<'r, 't>, bool)>
-where
-    'r: 't,
-{
+) -> Option<(Parser<'r, 't>, bool)> {
     let layout = parser.settings().layout;
     if tab_title_head_block_kind(parser, layout) != Some(rule_kind) {
         return None;
@@ -1969,10 +1940,7 @@ fn tab_title_single_construct(elements: &[Element]) -> bool {
 
 fn tab_title_head_only_fused_unit<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Option<(Parser<'r, 't>, bool)>
-where
-    'r: 't,
-{
+) -> Option<(Parser<'r, 't>, bool)> {
     let start = parser.current().span_start();
     let mut close = None;
     for token in std::iter::once(parser.current()).chain(parser.remaining()) {
@@ -2004,10 +1972,9 @@ where
     Some((probe, fused_end))
 }
 
-fn tab_title_link_unit<'r, 't>(parser: &Parser<'r, 't>) -> Option<(Parser<'r, 't>, bool)>
-where
-    'r: 't,
-{
+fn tab_title_link_unit<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> Option<(Parser<'r, 't>, bool)> {
     let mut probe = parser.clone();
     let success = consume(&mut probe).ok()?;
     if matches!(success.item, Elements::None) {
@@ -2053,10 +2020,7 @@ enum TabTitleFootnote<'r, 't> {
 fn tab_title_footnote_construct<'r, 't>(
     parser: &Parser<'r, 't>,
     title_has_content: bool,
-) -> TabTitleFootnote<'r, 't>
-where
-    'r: 't,
-{
+) -> TabTitleFootnote<'r, 't> {
     let layout = parser.settings().layout;
     match tab_title_head_block_kind(parser, layout) {
         Some(BlockKind::Footnote | BlockKind::FootnoteBlock) => {}
@@ -2125,10 +2089,7 @@ where
 fn tab_title_footnoteblock_probe<'r, 't>(
     parser: &Parser<'r, 't>,
     tokens: &[&crate::parsing::ExtractedToken],
-) -> Option<Parser<'r, 't>>
-where
-    'r: 't,
-{
+) -> Option<Parser<'r, 't>> {
     let mut close = None;
     for token in tokens.iter().skip(1) {
         match token.token {
@@ -2175,10 +2136,7 @@ fn tab_title_single_footnoteblock(elements: &[Element]) -> bool {
     }
 }
 
-fn tab_title_remainder_empty<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn tab_title_remainder_empty<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     loop {
         match probe.current().token {
@@ -2237,10 +2195,7 @@ struct TabLabel<'t> {
 
 fn collect_tab_label<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<TabLabel<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<TabLabel<'t>, ParseError> {
     let source = parser.full_text().inner();
     let start = parser.wikidot_head_control_start();
     let mut copied_until = start;
@@ -4222,9 +4177,9 @@ body
             Element::Partial(PartialElement::InlineAnchorOpen(scored, None));
         let open_plain =
             Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None));
-        let close = Element::Partial(PartialElement::InlineAnchorClose(
-            Box::new(std::borrow::Cow::Borrowed("a")),
-        ));
+        let close = Element::Partial(PartialElement::InlineAnchorClose(Box::new(
+            std::borrow::Cow::Borrowed("a"),
+        )));
         let text = Element::Text(std::borrow::Cow::Borrowed("x"));
         assert!(is_single_scored_anchor_elements(&[
             open_scored.clone(),

@@ -1202,10 +1202,7 @@ pub(crate) fn try_consume_wikidot_earlier_construct<'r, 't>(
     parser: &mut Parser<'r, 't>,
     include_button: bool,
     keep_mutable_state: bool,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     if !parser.settings().layout.legacy() {
         return Ok(false);
     }
@@ -1301,10 +1298,7 @@ where
 
 pub(crate) fn wikidot_head_at_earlier_construct_for_image<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let mut probe = parser.clone();
     matches!(
         try_consume_wikidot_earlier_construct(&mut probe, true, false),
@@ -1314,10 +1308,7 @@ where
 
 pub(crate) fn wikidot_image_head_at_enclosing_inline_close<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     if parser.current().token != Token::LeftBlockEnd {
         return false;
     }
@@ -2200,10 +2191,7 @@ fn distribute_paragraph_split<'t>(
     }
 }
 
-impl<'r, 't> Parser<'r, 't>
-where
-    'r: 't,
-{
+impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn wikidot_lf_line_bounds(&self, position: usize) -> (usize, usize) {
         let source = self.full_text().inner();
         let mut cache = self.shared.store.memos.borrow_mut();
@@ -8782,7 +8770,10 @@ where
         if segments.len() == 1 {
             let elements = segments.into_iter().next().expect("single segment present");
             let container = Container::new(ctype, elements, attributes);
-            return (Elements::Single(Element::Container(Box::new(container))), None);
+            return (
+                Elements::Single(Element::Container(Box::new(container))),
+                None,
+            );
         }
 
         let last_index = segments.len() - 1;
@@ -8830,7 +8821,8 @@ where
         if self.settings().layout.legacy() {
             let body = self.get_body_elements(block_rule, false)?;
             let (elements, errors, paragraph_safe) = body.into();
-            let element = Element::Container(Box::new(Container::new(ctype, elements, attributes)));
+            let element =
+                Element::Container(Box::new(Container::new(ctype, elements, attributes)));
             return ok!(paragraph_safe; element, errors);
         }
 
@@ -13883,10 +13875,7 @@ fn record_math_iftags_gate(
 fn should_skip_blank_after_explicit_list<'r, 't>(
     parser: &Parser<'r, 't>,
     segments: &[Vec<Element<'_>>],
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     parser.settings().layout.legacy()
         && !parser.discarding_hidden_body()
         && matches!(

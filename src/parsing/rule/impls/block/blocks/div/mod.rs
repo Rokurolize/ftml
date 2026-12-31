@@ -247,10 +247,7 @@ pub const BLOCK_DIV: BlockRule = BlockRule {
 fn wikidot_div_head_started_physical_line<'r, 't>(
     parser: &Parser<'r, 't>,
     body_start: BlockBodyStart,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let source = parser.full_text().inner();
     let head_end = parser.current().span_start();
     let head_line_end = if body_start == BlockBodyStart::NextPhysicalLine {
@@ -737,10 +734,7 @@ fn try_recover_wikidot_div_literal<'r, 't>(
     parser: &mut Parser<'r, 't>,
     arguments: &mut Arguments<'t>,
     ctx: DivLiteralRecoveryContext,
-) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError> {
     let DivLiteralRecoveryContext {
         owner_start,
         body_start,
@@ -1408,10 +1402,7 @@ fn wrap_wikidot_bare_inner_div_literal_paragraph(elements: &mut Vec<Element<'_>>
     ))));
 }
 
-fn skip_wikidot_scored_div_leading_comments<'r, 't>(parser: &mut Parser<'r, 't>)
-where
-    'r: 't,
-{
+fn skip_wikidot_scored_div_leading_comments<'r, 't>(parser: &mut Parser<'r, 't>) {
     loop {
         let mut probe = parser.clone();
         while matches!(
@@ -1928,10 +1919,7 @@ fn try_consume_wikidot_div_scored_alias_head<'r, 't>(
     head_end: usize,
     body_start: BlockBodyStart,
     outer_in_head: bool,
-) -> Result<Option<ScoredAliasDivHead>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<ScoredAliasDivHead>, ParseError> {
     let Some((gap_end, mut scan, block)) =
         scan_wikidot_div_paired_scored_alias_head(parser, body_start)
     else {
@@ -2155,10 +2143,7 @@ where
 fn scan_wikidot_div_paired_scored_alias_head<'r, 't>(
     parser: &Parser<'r, 't>,
     body_start: BlockBodyStart,
-) -> Option<(Parser<'r, 't>, Parser<'r, 't>, &'static BlockRule)>
-where
-    'r: 't,
-{
+) -> Option<(Parser<'r, 't>, Parser<'r, 't>, &'static BlockRule)> {
     let mut scan = parser.clone();
     let mut saw_break = body_start != BlockBodyStart::Inline;
     let mut skipped_comment = false;
@@ -2235,10 +2220,7 @@ where
 fn wikidot_div_body_end_ahead<'r, 't>(
     parser: &Parser<'r, 't>,
     block_rule: &BlockRule,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     if parser.has_body_end_block(block_rule) {
         return true;
     }
@@ -2295,10 +2277,7 @@ where
 fn wikidot_div_head_follows_joined_div_close<'r, 't>(
     parser: &Parser<'r, 't>,
     opener_start: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let source = parser.full_text().inner();
     let (line_start, _) = parser.wikidot_lf_line_bounds(opener_start);
     let mut prefix = source[line_start..opener_start].trim_start_matches([' ', '\t']);
@@ -2320,10 +2299,7 @@ enum AbsorbedSiblingDiv {
 
 fn try_absorb_wikidot_inline_tail_sibling_div<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<AbsorbedSiblingDiv>
-where
-    'r: 't,
-{
+) -> Option<AbsorbedSiblingDiv> {
     let mut scan = parser.clone();
     while scan.current().token != Token::InputEnd {
         match scan.current().token {
@@ -2365,10 +2341,7 @@ where
 
 fn try_step_over_wikidot_sibling_div_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<AbsorbedSiblingDiv>
-where
-    'r: 't,
-{
+) -> Option<AbsorbedSiblingDiv> {
     if parser.current().token != Token::LeftBlock {
         return None;
     }
@@ -2534,10 +2507,7 @@ fn wikidot_div_head_has_unquoted_raw(source: &str, start: usize, end: usize) -> 
 fn wikidot_list_item_opens_with_block_head<'r, 't>(
     parser: &Parser<'r, 't>,
     opener_start: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let (line_start, _) = parser.wikidot_lf_line_bounds(opener_start);
     parser.wikidot_byte_on_list_item_line(opener_start)
         && !parser.full_text().inner()[line_start..opener_start].contains("[[")
@@ -2546,10 +2516,7 @@ where
 fn consume_wikidot_list_line_div_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
     flag_score: bool,
-) -> Result<Option<&'t str>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<&'t str>, ParseError> {
     if parser.current().token == Token::Whitespace {
         let mut lookahead = parser.clone();
         lookahead.step()?;
@@ -2855,8 +2822,11 @@ fn parse_fn<'r, 't>(
         if flag_score {
             attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
         }
-        let element =
-            Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes)));
+        let element = Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            elements,
+            attributes,
+        )));
         return ok!(element, errors);
     }
     if let Some(pair) = wikidot_flat_pair_for_head(parser, opener_start)
@@ -3106,8 +3076,11 @@ fn parse_fn<'r, 't>(
         if flag_score {
             attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
         }
-        let element =
-            Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes)));
+        let element = Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            elements,
+            attributes,
+        )));
         return ok!(element, errors);
     }
     if let Some(recovered) = try_recover_wikidot_div_literal(
@@ -3465,10 +3438,7 @@ fn finalize_wikidot_div_output<'r, 't>(
     hoisted: Option<Vec<Element<'t>>>,
     row_suffix: Vec<Element<'t>>,
     mut errors: Vec<ParseError>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     let fused_close = parser.wikidot_body_closed_with_fused_close(&BLOCK_DIV);
     if parser.settings().layout.legacy()
         && flag_score
@@ -3716,8 +3686,11 @@ where
     {
         attributes.insert(crate::tree::WIKIDOT_UNCLOSED_DIV_MARKER, Cow::Borrowed(""));
     }
-    let element =
-        Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes)));
+    let element = Element::Container(Box::new(Container::new(
+        ContainerType::Div,
+        elements,
+        attributes,
+    )));
     if parser.take_wikidot_crossed_ol_tail_sentinel()? {
         let mut output = vec![element];
         if let Some(rest) = hoisted {
@@ -3923,10 +3896,7 @@ where
     result
 }
 
-fn advance_flat_div_closer_gap<'r, 't>(sub: &mut Parser<'r, 't>, closer_byte: usize)
-where
-    'r: 't,
-{
+fn advance_flat_div_closer_gap<'r, 't>(sub: &mut Parser<'r, 't>, closer_byte: usize) {
     while sub.current().span_start() < closer_byte
         && matches!(
             sub.current().token,
@@ -3960,10 +3930,7 @@ fn try_parse_self_contained_wikidot_scored_flat_div<'r, 't>(
     body_start: BlockBodyStart,
     pair: crate::parsing::parser::block_pairs::WikidotBlockPair,
     arguments: &mut Arguments<'t>,
-) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError> {
     let source = parser.full_text().inner();
     let in_simple_table_cell = parser.in_wikidot_simple_table_cell();
     if in_simple_table_cell
@@ -4085,8 +4052,11 @@ where
     if in_simple_table_cell {
         attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
     }
-    let element =
-        Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes)));
+    let element = Element::Container(Box::new(Container::new(
+        ContainerType::Div,
+        elements,
+        attributes,
+    )));
     parser.update(&sub);
     Ok(Some(ParseSuccess::new(element.into(), errors, false)))
 }
@@ -4097,10 +4067,7 @@ fn try_parse_self_contained_wikidot_unscored_flat_div<'r, 't>(
     body_start: BlockBodyStart,
     pair: crate::parsing::parser::block_pairs::WikidotBlockPair,
     arguments: &mut Arguments<'t>,
-) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError> {
     let source = parser.full_text().inner();
     if body_start != BlockBodyStart::NextPhysicalLine
         || parser.in_wikidot_simple_table_cell()
@@ -4201,8 +4168,11 @@ where
     normalize_wikidot_div_elements(&mut elements, false, trailing_raw, false);
     let mut attributes = wikidot_div_head_attributes(&sub, arguments);
     arguments.insert_explicit_empty_marker(&mut attributes);
-    let element =
-        Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes)));
+    let element = Element::Container(Box::new(Container::new(
+        ContainerType::Div,
+        elements,
+        attributes,
+    )));
     parser.update(&sub);
     Ok(Some(ParseSuccess::new(element.into(), errors, false)))
 }
@@ -4382,10 +4352,12 @@ fn wikidot_hoist_scored_div_outer_anchor_space<'t>(
     let mut prefix: Vec<Element<'t>> = elements.drain(..first_anchor_idx).collect();
     let mut inserted_dup = false;
     if let Some(ws) = wikidot_pop_trailing_hws_past_nl(&mut prefix) {
-        let close_outer = Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(""))));
+        let close_outer =
+            Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(""))));
         let reopen_outer =
             Element::Partial(PartialElement::InlineAnchorOpen(outer_attrs, None));
-        let close_dup = Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(""))));
+        let close_dup =
+            Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(""))));
         prefix.push(close_outer);
         prefix.push(reopen_outer);
         prefix.push(close_dup);
@@ -4411,9 +4383,9 @@ fn wikidot_hoist_scored_div_outer_anchor_space<'t>(
                 if open_depth > 0
                     && let Some(ws) = wikidot_pop_trailing_hws_past_nl(&mut out)
                 {
-                    out.push(Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
-                        ""
-                    )))));
+                    out.push(Element::Partial(PartialElement::InlineAnchorClose(
+                        Box::new(cow!("")),
+                    )));
                     out.push(Element::Text(Cow::Owned(ws)));
                     promoted_closes += 1;
                 }
@@ -4524,7 +4496,11 @@ mod targeted_div_tests {
         ctype: ContainerType,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Box::new(Container::new(ctype, elements, AttributeMap::new())))
+        Element::Container(Box::new(Container::new(
+            ctype,
+            elements,
+            AttributeMap::new(),
+        )))
     }
 
     fn footnote_block() -> Element<'static> {

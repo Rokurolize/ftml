@@ -511,8 +511,11 @@ fn collect_wikidot_heading_with_barriers<'r, 't>(
             errors.extend(rest_errors);
             paragraph_safe &= rest_safe;
         }
-        let heading =
-            Element::Container(Box::new(Container::new(ctype, elements, AttributeMap::new())));
+        let heading = Element::Container(Box::new(Container::new(
+            ctype,
+            elements,
+            AttributeMap::new(),
+        )));
         return Ok(ParseSuccess::new(
             (heading.into(), None),
             errors,
@@ -650,10 +653,7 @@ fn apply_collapsible_heading_toc<'t>(
 fn collect_collapsible_toc<'r, 't>(
     parser: &Parser<'r, 't>,
     closer: Option<usize>,
-) -> Option<Vec<Element<'t>>>
-where
-    'r: 't,
-{
+) -> Option<Vec<Element<'t>>> {
     let mut scan = parser.clone();
     scan.step().ok()?;
     if scan.current().token != Token::Identifier
@@ -819,7 +819,8 @@ fn collect_split_wikidot_heading<'r, 't>(
     {
         let mut attributes = AttributeMap::new();
         attributes.insert(crate::tree::WIKIDOT_HEADING_EMPTIED_MARKER, cow!(""));
-        let element = Element::Container(Box::new(Container::new(ctype, label, attributes)));
+        let element =
+            Element::Container(Box::new(Container::new(ctype, label, attributes)));
         let mut success =
             ParseSuccess::new((Elements::Single(element), Some(toc)), errors, false);
         success.split_close_leftover = None;
@@ -836,7 +837,8 @@ fn collect_split_wikidot_heading<'r, 't>(
 
     let mut attributes = AttributeMap::new();
     attributes.insert(WIKIDOT_HEADING_BARRIER_MARKER, cow!(""));
-    let element = Element::Container(Box::new(Container::new(ctype, content, attributes)));
+    let element =
+        Element::Container(Box::new(Container::new(ctype, content, attributes)));
     let mut success =
         ParseSuccess::new((Elements::Single(element), Some(toc)), errors, false);
     success.split_close_leftover = None;

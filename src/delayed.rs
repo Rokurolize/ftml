@@ -444,7 +444,10 @@ impl<'t> DelayedElement<'t> {
 
     pub(crate) fn tag_external_label(id: SlotId, url: Cow<'t, str>) -> Self {
         Self {
-            node: DelayedNode::TagExternalLabel { id, url: Box::new(url) },
+            node: DelayedNode::TagExternalLabel {
+                id,
+                url: Box::new(url),
+            },
         }
     }
 
@@ -1514,9 +1517,9 @@ mod targeted_delayed_tests {
             }))),
             Element::Partial(PartialElement::TableCell(Box::new(cell))),
             Element::Partial(PartialElement::WikidotFoster(Box::new(Vec::new()))),
-            Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(
-                Vec::new(),
-            ))),
+            Element::Partial(PartialElement::WikidotCollapsibleTail(
+                Box::new(Vec::new()),
+            )),
             Element::Partial(PartialElement::WikidotCollapsibleHeadingEnd),
             Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: Cow::Borrowed("tab"),

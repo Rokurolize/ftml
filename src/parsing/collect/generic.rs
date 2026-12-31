@@ -264,10 +264,7 @@ fn simple_table_inline_closer(rule: Rule) -> Option<Token> {
 fn simple_table_inline_closer_follows<'r, 't>(
     parser: &Parser<'r, 't>,
     closer: Token,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let mut scan = parser.clone();
     if scan.step().is_err() {
         return false;
@@ -376,10 +373,7 @@ fn simple_table_split_delimiter(rule: Rule) -> Option<SplitDelimiter> {
 fn simple_table_split_closer_follows<'r, 't>(
     parser: &Parser<'r, 't>,
     delimiter: SplitDelimiter,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let ctx = SegmentCtx::from_parser(parser);
     let mut scan = parser.clone();
     if scan.step().is_err() {

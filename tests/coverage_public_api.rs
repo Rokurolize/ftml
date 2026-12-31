@@ -355,3 +355,79 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
     let include = IncludeRef::page_only(PageRef::parse("component:theme").unwrap());
     assert_eq!(include.page_ref().page(), "component:theme");
 }
+
+#[test]
+fn parse_tree_outlives_tokenization_storage() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    let source = "[[div]]\nhello **world**\n[[/div]]";
+    let tokens = ftml::tokenize(source);
+    let (tree, errors) = ftml::parse(&tokens, &page_info, &settings).into();
+    drop(tokens);
+    assert!(errors.is_empty(), "{errors:#?}");
+    let output = HtmlRender.render(&tree, &page_info, &settings);
+    assert!(output.body.contains("hello"));
+    assert!(output.body.contains("<strong>world</strong>"));
+}
+
+#[test]
+fn parse_owned_matches_borrowed_parse_across_layouts_and_repairs() {
+    let mut tagged_page_info = page_info();
+    tagged_page_info.tags = vec![Cow::Borrowed("a")];
+    for (layout, source) in [
+        (
+            Layout::Wikijump,
+            "[[div]]\n* alpha\n* beta\n[[/div]]\n\n[[span]]ok[[/span]]",
+        ),
+        (
+            Layout::Wikidot,
+            "[[div]]\n* alpha\n* beta\n[[/div]]\n\n[[span]]ok[[/span]]",
+        ),
+        (
+            Layout::Wikijump,
+            "[[[[iftags +a]]div[[/iftags]]]]\nbody\n[[/div]]",
+        ),
+        (
+            Layout::Wikidot,
+            "[[iftags +a]]yes[[/iftags]]\n\n[[iftags -a]]no[[/iftags]]",
+        ),
+        (Layout::Wikidot, "http://example.com[[footnoteblock]]x"),
+        (
+            Layout::Wikidot,
+            "[http://example.com[[footnoteblock]] label]",
+        ),
+    ] {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+        let tokens = ftml::tokenize(source);
+        let (borrowed_tree, borrowed_errors) =
+            ftml::parse(&tokens, &tagged_page_info, &settings).into();
+        let (owned_tree, owned_errors) =
+            ftml::parse_owned(tokens, &tagged_page_info, &settings).into();
+        assert_eq!(owned_tree, borrowed_tree, "{layout:?}: {source:?}");
+        assert_eq!(owned_errors, borrowed_errors, "{layout:?}: {source:?}");
+    }
+}
+
+#[test]
+fn parse_owned_matches_borrowed_parse_after_recursion_retry() {
+    let page_info = PageInfo::dummy();
+    for (layout, prefix) in [
+        (Layout::Wikijump, ""),
+        (Layout::Wikidot, ""),
+        (Layout::Wikidot, "http://example.com[[footnoteblock]]x"),
+    ] {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+        let source = format!(
+            "{prefix}{}leaf{}",
+            "[[div]]".repeat(180),
+            "[[/div]]".repeat(180)
+        );
+        let tokens = ftml::tokenize(&source);
+        let (borrowed_tree, borrowed_errors) =
+            ftml::parse(&tokens, &page_info, &settings).into();
+        let (owned_tree, owned_errors) =
+            ftml::parse_owned(tokens, &page_info, &settings).into();
+        assert_eq!(owned_tree, borrowed_tree, "{layout:?}: {prefix:?}");
+        assert_eq!(owned_errors, borrowed_errors, "{layout:?}: {prefix:?}");
+    }
+}

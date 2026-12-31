@@ -1749,9 +1749,7 @@ fn wikidot_div_head_is_not_demoted_by_scored_child(after_nl: &str) -> bool {
 pub(super) fn wikidot_skip_scored_anchor_blank_leading_ws<'r, 't>(
     parser: &mut Parser<'r, 't>,
     opener_start: usize,
-) where
-    'r: 't,
-{
+) {
     let before = &parser.full_text().inner()[..opener_start];
     if !(before.ends_with("\n\n") && !before.ends_with("\n\n\n")) {
         return;

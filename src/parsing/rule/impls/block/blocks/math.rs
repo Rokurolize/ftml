@@ -220,10 +220,7 @@ struct MathHead<'t> {
 fn get_math_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
     in_head: bool,
-) -> Result<MathHead<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<MathHead<'t>, ParseError> {
     if !parser.settings().layout.legacy() {
         return parser.get_head_value_resolved(&BLOCK_MATH, in_head, |_, value| {
             Ok(value.map_or(

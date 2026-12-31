@@ -113,10 +113,7 @@ pub(crate) fn backtick_starts_rawold(parser: &Parser<'_, '_>) -> bool {
 pub(crate) fn wikidot_rawold_tail_elements<'r, 't>(
     parser: &Parser<'r, 't>,
     tail: &'t str,
-) -> Vec<Element<'t>>
-where
-    'r: 't,
-{
+) -> Vec<Element<'t>> {
     let tokenization = crate::tokenize(tail);
     let (tree, _errors) =
         crate::parse(&tokenization, parser.page_info(), parser.settings()).into();

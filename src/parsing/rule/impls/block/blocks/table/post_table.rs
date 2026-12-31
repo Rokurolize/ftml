@@ -1413,10 +1413,7 @@ pub(super) fn consume_wikidot_post_table_crossed_explicit_list_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
     is_ol: bool,
     is_scored: bool,
-) -> Option<(Element<'t>, Vec<ParseError>)>
-where
-    'r: 't,
-{
+) -> Option<(Element<'t>, Vec<ParseError>)> {
     let full = parser.full_text().inner();
     let start = parser.current().span_start();
     let rest = full.get(start..)?;
@@ -1524,10 +1521,7 @@ where
 
 pub(super) fn consume_wikidot_post_table_spaced_paragraph<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<(Element<'t>, Vec<ParseError>)>
-where
-    'r: 't,
-{
+) -> Option<(Element<'t>, Vec<ParseError>)> {
     if parser.shared.store.cursor.borrow().in_spaced_tail.get() {
         return None;
     }

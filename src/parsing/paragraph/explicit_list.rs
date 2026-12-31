@@ -1061,10 +1061,9 @@ pub(super) fn wikidot_scored_explicit_list_has_internal_blank(list_source: &str)
     false
 }
 
-pub(super) fn wikidot_explicit_list_score<'r, 't>(parser: &Parser<'r, 't>) -> Option<bool>
-where
-    'r: 't,
-{
+pub(super) fn wikidot_explicit_list_score<'r, 't>(
+    parser: &Parser<'r, 't>,
+) -> Option<bool> {
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlock {
         return None;
     }

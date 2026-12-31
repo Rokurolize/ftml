@@ -55,10 +55,7 @@ fn try_consume_anchor_body<'r, 't>(
     parser: &mut Parser<'r, 't>,
     source_start: usize,
     surplus: &str,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     let close: &[ParseCondition] = if parser.settings().layout.legacy() {
         &[
             ParseCondition::current(Token::RightBracket),
@@ -133,7 +130,9 @@ where
         elements.push(Element::Link {
             ltype: LinkType::Anchor,
             link: Box::new(LinkLocation::Url(Cow::Borrowed("javascript:;"))),
-            label: Box::new(LinkLabel::Text(Cow::Owned(collapse_horizontal_spaces(&label)))),
+            label: Box::new(LinkLabel::Text(Cow::Owned(collapse_horizontal_spaces(
+                &label,
+            )))),
             target: None,
         });
         if has_trailing {

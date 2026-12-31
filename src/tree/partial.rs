@@ -680,7 +680,11 @@ mod tests {
                 None,
             ))),
             PartialElement::InlineSizeClose(Box::new(cow!("[[/SiZe]]"))),
-            PartialElement::InlineSpanOpen(AttributeMap::new(), Box::new(cow!("")), false),
+            PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                Box::new(cow!("")),
+                false,
+            ),
             PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]"))),
             PartialElement::InlineFormatOpen(InlineFormatKind::Bold),
             PartialElement::InlineFormatClose(InlineFormatKind::Monospace),

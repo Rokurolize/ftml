@@ -541,10 +541,7 @@ fn build_separate<'r, 't>(
 
 fn native_label_raw_forbids_link<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     use super::raw::RULE_RAW;
 
     let mut probe = parser.clone();
@@ -632,10 +629,7 @@ where
 
 fn collect_wikidot_separate_label<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Cow<'t, str>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Cow<'t, str>, ParseError> {
     use super::raw::RULE_RAW;
 
     const BRACKET_OWNERS: &[Token] = &[

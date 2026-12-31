@@ -31,10 +31,7 @@ pub(super) struct CellCrossingScript<'t> {
 pub(super) fn try_consume_cell_crossing_script<'r, 't>(
     parser: &mut Parser<'r, 't>,
     searched_until: &mut usize,
-) -> Result<Option<CellCrossingScript<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<CellCrossingScript<'t>>, ParseError> {
     let delimiter = match parser.current_slice().as_bytes() {
         [b',', b',', ..] => b',',
         [b'^', b'^', ..] => b'^',
@@ -71,7 +68,11 @@ where
         (ContainerType::Superscript, Token::Superscript)
     };
     Ok(Some(CellCrossingScript {
-        element: Element::Container(Box::new(Container::new(ctype, body, AttributeMap::new()))),
+        element: Element::Container(Box::new(Container::new(
+            ctype,
+            body,
+            AttributeMap::new(),
+        ))),
         closer,
         errors,
     }))

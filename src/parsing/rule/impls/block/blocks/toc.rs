@@ -134,7 +134,7 @@ fn wikidot_toc_head_has_space_after_name(
         .is_some_and(|byte| *byte == b' ')
 }
 
-fn wikidot_toc_tail_begins_bare_footnote<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+fn wikidot_toc_tail_begins_bare_footnote<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if parser.current().token != Token::LeftBlock {
         return false;
     }

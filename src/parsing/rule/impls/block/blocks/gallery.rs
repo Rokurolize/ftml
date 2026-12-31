@@ -612,7 +612,7 @@ struct ExplicitGallery<'t> {
     splices: Vec<GallerySplice>,
 }
 
-fn textless_iftags_end_after_gallery_head<'r: 't, 't>(
+fn textless_iftags_end_after_gallery_head<'r, 't>(
     parser: &Parser<'r, 't>,
     head_end: usize,
 ) -> Option<usize> {
@@ -627,7 +627,7 @@ fn textless_iftags_end_after_gallery_head<'r: 't, 't>(
     }
 }
 
-fn parse_resolved_gallery_entries<'r: 't, 't>(
+fn parse_resolved_gallery_entries<'r, 't>(
     parser: &Parser<'r, 't>,
     source: &'t str,
     head_end: usize,
@@ -764,7 +764,7 @@ fn gallery_entry_line_has_seam(line: &str) -> bool {
     span.contains("[!--") || span.contains("[[")
 }
 
-fn resolve_gallery_entry<'r: 't, 't>(
+fn resolve_gallery_entry<'r, 't>(
     parser: &Parser<'r, 't>,
     line: &'t str,
     line_start: usize,
@@ -848,7 +848,7 @@ fn gallery_body_has_seamed_entries(
     false
 }
 
-fn resolved_gallery_closer<'r: 't, 't>(
+fn resolved_gallery_closer<'r, 't>(
     parser: &Parser<'r, 't>,
     source: &str,
     line_start: usize,

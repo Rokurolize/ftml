@@ -55,7 +55,10 @@ fn parse_fn<'r, 't>(
         (file, label, false)
     };
 
-    let link = Element::FileLink { file: Box::new(file), label: Box::new(label) };
+    let link = Element::FileLink {
+        file: Box::new(file),
+        label: Box::new(label),
+    };
     if trailing_bracket {
         ok!(Elements::Multiple(vec![link, text!("]")]))
     } else {
@@ -68,10 +71,7 @@ fn parse_wikidot_file_head<'r, 't>(
     opener_start: usize,
     name: &str,
     in_head: bool,
-) -> Result<WikidotFileHead<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotFileHead<'t>, ParseError> {
     if !parser.settings().allow_local_paths {
         return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
     }

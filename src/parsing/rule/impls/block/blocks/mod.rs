@@ -80,10 +80,7 @@ pub(crate) fn clear_wikidot_space_only_fused_open<'r, 't>(
     parser: &mut Parser<'r, 't>,
     opener_start: usize,
     name: &str,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     let Some(position) = parser.fused_name_residual() else {
         return Ok(false);
     };
@@ -219,7 +216,7 @@ pub(super) struct ScannedSingleHead<'r, 't> {
     head_probe: Parser<'r, 't>,
 }
 
-impl<'r: 't, 't> ScannedSingleHead<'r, 't> {
+impl<'r, 't> ScannedSingleHead<'r, 't> {
     pub(super) fn resolve_text(
         mut self,
         parser: &Parser<'r, 't>,
@@ -238,7 +235,7 @@ impl<'r: 't, 't> ScannedSingleHead<'r, 't> {
     }
 }
 
-pub(super) fn scan_single_block_head<'r: 't, 't>(
+pub(super) fn scan_single_block_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
     allow_break: impl Fn(&Parser<'r, 't>, &str) -> bool,
 ) -> Result<ScannedSingleHead<'r, 't>, crate::parsing::ParseError> {
@@ -1010,10 +1007,7 @@ pub(crate) fn wikidot_flat_pair_for_head(
 pub(crate) fn wikidot_scored_div_close_compatible<'r, 't>(
     parser: &Parser<'r, 't>,
     head_byte: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     parser.wikidot_div_has_compatible_close(head_byte)
 }
 
@@ -1029,10 +1023,7 @@ pub(crate) fn wikidot_scan_pairs_head(
 pub(crate) fn consume_wikidot_flat_head_break<'r, 't>(
     parser: &mut Parser<'r, 't>,
     keep_break_after_spaces: bool,
-) -> Result<(), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(), ParseError> {
     if parser.in_wikidot_simple_table_cell()
         || (parser.in_wikidot_single_line_content()
             && parser.accepts_partial() != crate::tree::AcceptsPartial::ListItem)
@@ -1484,7 +1475,9 @@ mod targeted_block_helper_residual_tests {
         let list = Element::List {
             ltype: ListType::Bullet,
             items: Box::new(vec![ListItem::Elements {
-                elements: Box::new(vec![Element::Text(Cow::Borrowed(&source[tail_start..]))]),
+                elements: Box::new(vec![Element::Text(Cow::Borrowed(
+                    &source[tail_start..],
+                ))]),
                 attributes: AttributeMap::new(),
             }]),
             attributes: AttributeMap::new(),

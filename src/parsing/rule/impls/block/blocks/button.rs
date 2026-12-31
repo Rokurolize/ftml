@@ -89,7 +89,9 @@ fn parse_fn<'r, 't>(
     let element = match head {
         Cow::Borrowed(head) => {
             match parse_button_head(head, legacy, has_earlier_tokens) {
-                Some(ParsedButton::Active(button)) => Element::StandaloneButton(Box::new(button)),
+                Some(ParsedButton::Active(button)) => {
+                    Element::StandaloneButton(Box::new(button))
+                }
                 Some(ParsedButton::Unknown(action)) => {
                     unknown_button_error(action, legacy)
                 }
@@ -138,7 +140,7 @@ struct ScannedButtonHead<'r, 't> {
     head_probe: Parser<'r, 't>,
 }
 
-impl<'r: 't, 't> ScannedButtonHead<'r, 't> {
+impl<'r, 't> ScannedButtonHead<'r, 't> {
     fn resolve_text(mut self, parser: &Parser<'r, 't>) -> Cow<'t, str> {
         let source = parser.full_text().inner();
         if self.earlier_token_ranges.is_empty() {
@@ -201,7 +203,7 @@ impl<'r: 't, 't> ScannedButtonHead<'r, 't> {
     }
 }
 
-fn scan_button_head<'r: 't, 't>(
+fn scan_button_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
     legacy: bool,
 ) -> Result<ScannedButtonHead<'r, 't>, ParseError> {
@@ -600,9 +602,17 @@ fn error_block<'t>(elements: Vec<Element<'t>>, legacy: bool) -> Element<'t> {
     attributes.insert("class", cow!("error-block"));
     if legacy {
         attributes.insert(WIKIDOT_BUTTON_ERROR_MARKER, cow!("1"));
-        Element::Container(Box::new(Container::new(ContainerType::Hidden, elements, attributes)))
+        Element::Container(Box::new(Container::new(
+            ContainerType::Hidden,
+            elements,
+            attributes,
+        )))
     } else {
-        Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes)))
+        Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            elements,
+            attributes,
+        )))
     }
 }
 
@@ -671,9 +681,9 @@ enum InlineWrapper<'t> {
 impl<'t> InlineWrapper<'t> {
     fn wrap(&self, elements: Vec<Element<'t>>) -> Element<'t> {
         match self {
-            InlineWrapper::Container { ctype, attributes } => {
-                Element::Container(Box::new(Container::new(*ctype, elements, attributes.clone())))
-            }
+            InlineWrapper::Container { ctype, attributes } => Element::Container(
+                Box::new(Container::new(*ctype, elements, attributes.clone())),
+            ),
             InlineWrapper::Color {
                 color,
                 background,

@@ -124,19 +124,19 @@ pub(super) fn consume_after_math_opener<'r, 't>(
             out.push(text!(residual_closer));
         }
         if closed_outer_span {
-            out.push(Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(
-                "[[/span]]"
-            )))));
+            out.push(Element::Partial(PartialElement::InlineSpanClose(Box::new(
+                cow!("[[/span]]"),
+            ))));
         }
         if closed_outer_size {
-            out.push(Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!(
-                "[[/size]]"
-            )))));
+            out.push(Element::Partial(PartialElement::InlineSizeClose(Box::new(
+                cow!("[[/size]]"),
+            ))));
         }
         if closed_outer_anchor {
-            out.push(Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
-                "[[/a]]"
-            )))));
+            out.push(Element::Partial(PartialElement::InlineAnchorClose(
+                Box::new(cow!("[[/a]]")),
+            )));
         }
         success_elements(out)
     }
@@ -268,10 +268,7 @@ fn rewrite_math_iftags<'t>(
 
 fn collect_wikidot_math_source<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<WikidotMathSource<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotMathSource<'t>, ParseError> {
     let scan_start = parser.current_token_index();
     if !parser.discarding_hidden_body() && parser.math_close_absent(scan_start) {
         return Err(parser.make_end_of_input_err());
@@ -648,10 +645,7 @@ where
     }
 }
 
-fn wikidot_math_line_break_starts_block<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_math_line_break_starts_block<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let quote_aware = parser.quote_body_cursor().is_some();
     let native_bq_depth = parser.native_blockquote_depth();
     let snapshot = parser.snapshot_shared_registries();
@@ -781,10 +775,7 @@ fn is_wikidot_scored_div_head(parser: &Parser<'_, '_>) -> bool {
 
 fn wikidot_math_try_scored_div<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<Option<String>>
-where
-    'r: 't,
-{
+) -> Option<Option<String>> {
     if !is_wikidot_scored_div_head(parser) {
         return None;
     }
@@ -922,10 +913,7 @@ fn read_block_head_name(
     name
 }
 
-fn wikidot_math_multiline_container_block_opens<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_math_multiline_container_block_opens<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let Some(name) = parser.block_head_name_here() else {
         return false;
     };
@@ -972,9 +960,7 @@ fn register_swallowed_wikidot_footnotes<'r, 't>(
     source: &str,
     swallowed_footnotes: Vec<Parser<'r, 't>>,
     close_start: usize,
-) where
-    'r: 't,
-{
+) {
     let mut last_end = 0;
     for mut footnote_parser in swallowed_footnotes {
         let fn_start = footnote_parser.current().span_start();
@@ -995,10 +981,7 @@ fn register_swallowed_wikidot_footnotes<'r, 't>(
 
 fn wikidot_math_inline_block_open<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> Option<(String, bool)>
-where
-    'r: 't,
-{
+) -> Option<(String, bool)> {
     let mut opener = parser.clone();
     let crate::parsing::rule::impls::block::BlockHeadName {
         name,
@@ -1075,10 +1058,7 @@ struct WikidotMathBlockOpen {
     placeholder: bool,
 }
 
-fn wikidot_math_block_open<'r, 't>(parser: &Parser<'r, 't>) -> WikidotMathBlockOpen
-where
-    'r: 't,
-{
+fn wikidot_math_block_open<'r, 't>(parser: &Parser<'r, 't>) -> WikidotMathBlockOpen {
     let Some(name) = parser.block_head_name_here() else {
         return WikidotMathBlockOpen::default();
     };
@@ -1117,10 +1097,7 @@ where
 fn comment_joined_math_close<'r, 't>(
     parser: &Parser<'r, 't>,
     visible: &str,
-) -> Option<(usize, usize)>
-where
-    'r: 't,
-{
+) -> Option<(usize, usize)> {
     if parser.current_generated().is_some()
         || !matches!(
             parser.current().token,

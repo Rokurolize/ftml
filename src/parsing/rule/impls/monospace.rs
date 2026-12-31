@@ -64,11 +64,9 @@ fn try_consume_fn<'r, 't>(
                 {
                     let mut attributes = AttributeMap::new();
                     attributes.insert(WIKIDOT_WS_MONO_VANISH_MARKER, cow!(""));
-                    return success_elements(Element::Container(Box::new(Container::new(
-                        ContainerType::Monospace,
-                        Vec::new(),
-                        attributes,
-                    ))));
+                    return success_elements(Element::Container(Box::new(
+                        Container::new(ContainerType::Monospace, Vec::new(), attributes),
+                    )));
                 }
                 if parser.settings().layout.legacy() {
                     return ok!(Elements::Multiple(vec![
@@ -786,7 +784,9 @@ mod targeted_batch4_tests {
         let mut elements = vec![
             Element::Link {
                 ltype: crate::tree::LinkType::Direct,
-                link: Box::new(crate::tree::LinkLocation::Url(cow!("https://example.com"))),
+                link: Box::new(crate::tree::LinkLocation::Url(cow!(
+                    "https://example.com"
+                ))),
                 label: Box::new(crate::tree::LinkLabel::Url),
                 target: None,
             },

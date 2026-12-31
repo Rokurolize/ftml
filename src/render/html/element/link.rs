@@ -831,7 +831,9 @@ mod targeted_link_tests {
                 elements: vec![
                     Element::Link {
                         ltype: LinkType::Interwiki,
-                        link: Box::new(LinkLocation::Url(cow!("https://example.com/a\"b<c>d"))),
+                        link: Box::new(LinkLocation::Url(cow!(
+                            "https://example.com/a\"b<c>d"
+                        ))),
                         label: Box::new(LinkLabel::TextPreservingNul(cow!("a\0b"))),
                         target: Some(AnchorTarget::NewTab),
                     },
@@ -862,7 +864,9 @@ mod targeted_link_tests {
                     Element::Link {
                         ltype: LinkType::TableOfContents,
                         link: Box::new(LinkLocation::Url(cow!("#toc"))),
-                        label: Box::new(LinkLabel::Text(Cow::Owned(format!("a{marker}b")))),
+                        label: Box::new(LinkLabel::Text(Cow::Owned(format!(
+                            "a{marker}b"
+                        )))),
                         target: None,
                     },
                     Element::Anchor {

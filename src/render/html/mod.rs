@@ -593,7 +593,7 @@ mod targeted_tests {
         };
         use crate::tree::{
             AttributeMap, Bibliography, BibliographyList, Container, ContainerType,
-            Module,
+            LinkLabel, LinkLocation, LinkType, Module,
         };
         use std::sync::Mutex;
 
@@ -676,6 +676,16 @@ mod targeted_tests {
                     body: cow!(""),
                 })),
                 Element::Module(Box::new(Module::Backlinks { page: None })),
+                Element::Link {
+                    ltype: LinkType::Page,
+                    link: Box::new(LinkLocation::Page(PageRef::page_only("exists"))),
+                    label: Box::new(LinkLabel::Title(cow!("exists"))),
+                    target: None,
+                },
+                Element::User {
+                    name: Box::new(cow!("nobody")),
+                    show_avatar: false,
+                },
             ],
             footnotes: vec![vec![Element::Module(Box::new(Module::rate()))]],
             needs_footnote_block: true,
@@ -729,6 +739,7 @@ mod targeted_tests {
             output.backlinks.internal_links,
             vec![
                 PageRef::page_only("rate-target"),
+                PageRef::page_only("exists"),
                 PageRef::page_only("rate-target"),
             ]
         );

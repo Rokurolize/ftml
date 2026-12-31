@@ -851,24 +851,6 @@
       "Inside Element::List arm."
     ],
     [
-      13194,
-      "split_module_scope_paragraphs",
-      "220d4e162829be6f",
-      "Some(0) is set only for a paragraph container at the same index without mutation."
-    ],
-    [
-      13208,
-      "split_module_scope_paragraphs",
-      "e96f6054c4201e65",
-      "Some(1) is set only for a paragraph container at the same index without mutation."
-    ],
-    [
-      13219,
-      "split_module_scope_paragraphs",
-      "5c46f1017e3ab73c",
-      "Some(2) is set only for a paragraph container at the same index without mutation."
-    ],
-    [
       13447,
       "collapse_heading_scope_chain",
       "92cab4dd2e96fcad",

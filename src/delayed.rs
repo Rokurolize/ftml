@@ -1888,11 +1888,12 @@ mod targeted_delayed_core_tests {
     #[cfg(feature = "html")]
     #[test]
     fn bound_delayed_tree_renders_modules_through_render_handle() {
+        use crate::data::PageRef;
         use crate::render::{
             ModuleRenderContext, ModuleRenderOutcome, ModuleRenderer,
             ResourcePolicyResolver,
         };
-        use crate::tree::Module;
+        use crate::tree::{LinkLabel, LinkLocation, LinkType, Module};
 
         struct DelayedRateHandle;
 
@@ -1928,7 +1929,20 @@ mod targeted_delayed_core_tests {
 
         let bound = BoundDelayedSyntaxTree {
             tree: SyntaxTree {
-                elements: vec![Element::Module(Box::new(Module::rate()))],
+                elements: vec![
+                    Element::Module(Box::new(Module::rate())),
+                    Element::Module(Box::new(Module::Backlinks { page: None })),
+                    Element::Link {
+                        ltype: LinkType::Page,
+                        link: Box::new(LinkLocation::Page(PageRef::page_only("exists"))),
+                        label: Box::new(LinkLabel::Title(cow!("exists"))),
+                        target: None,
+                    },
+                    Element::User {
+                        name: Box::new(cow!("alice")),
+                        show_avatar: false,
+                    },
+                ],
                 ..SyntaxTree::default()
             },
             delayed_toc_entries: Vec::new(),
@@ -1940,9 +1954,11 @@ mod targeted_delayed_core_tests {
         );
         let fragment =
             bound.render_html_with_handle(&page_info, &settings, &DelayedRateHandle);
-        assert_eq!(
-            fragment.body(),
-            r#"<div class="delayed-rate" data-id="0"></div>"#,
+        assert!(
+            fragment
+                .body()
+                .contains(r#"<div class="delayed-rate" data-id="0"></div>"#),
         );
+        assert!(fragment.body().contains("TODO: module Backlinks"));
     }
 }

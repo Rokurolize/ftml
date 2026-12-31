@@ -1006,6 +1006,11 @@ mod targeted_tests {
                     title: None,
                     hide: false,
                 },
+                Element::BibliographyBlock {
+                    index: 7,
+                    title: None,
+                    hide: false,
+                },
                 Element::Container(Box::new(Container::new(
                     ContainerType::Div,
                     vec![Element::Module(Box::new(Module::Categories {

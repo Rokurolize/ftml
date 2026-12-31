@@ -13384,63 +13384,44 @@ pub(crate) fn split_module_scope_paragraphs(elements: &mut Vec<Element<'_>>) {
             _ => None,
         };
         match action {
-            Some(0) => {
-                let scope = if let Element::Container(container) = &mut elements[index] {
-                    let mut inner = std::mem::take(container.elements_mut());
-                    inner
-                        .drain(..)
-                        .find(|child| lone_module_scope(child))
-                        .expect("lone module scope checked")
-                } else {
-                    unreachable!()
-                };
+            Some(0) if let Element::Container(container) = &mut elements[index] => {
+                let mut inner = std::mem::take(container.elements_mut());
+                let scope = inner
+                    .drain(..)
+                    .find(|child| lone_module_scope(child))
+                    .expect("lone module scope checked");
                 elements[index] = scope;
                 index += 1;
             }
-            Some(1) => {
-                let scope = if let Element::Container(container) = &mut elements[index] {
-                    let scope = container
-                        .elements_mut()
-                        .pop()
-                        .expect("trailing module scope checked");
-                    container.elements_mut().pop();
-                    scope
-                } else {
-                    unreachable!()
-                };
+            Some(1) if let Element::Container(container) = &mut elements[index] => {
+                let scope = container
+                    .elements_mut()
+                    .pop()
+                    .expect("trailing module scope checked");
+                container.elements_mut().pop();
                 elements.insert(index + 1, scope);
                 index += 2;
             }
-            Some(2) => {
-                let scope = if let Element::Container(container) = &mut elements[index] {
-                    let scope = container.elements_mut().remove(0);
-                    container.elements_mut().remove(0);
-                    scope
-                } else {
-                    unreachable!()
-                };
+            Some(2) if let Element::Container(container) = &mut elements[index] => {
+                let scope = container.elements_mut().remove(0);
+                container.elements_mut().remove(0);
                 elements.insert(index, scope);
                 index += 2;
             }
-            Some(3) => {
-                let scope = if let Element::Container(container) = &mut elements[index] {
-                    let children = container.elements_mut();
-                    let scope = children.pop().expect("trailing module scope checked");
-                    while let Some(Element::Text(text)) = children.last_mut() {
-                        let trimmed_len = text.trim_end_matches([' ', '\t']).len();
-                        if trimmed_len == 0 {
-                            children.pop();
-                        } else {
-                            if trimmed_len < text.len() {
-                                *text = Cow::Owned(text[..trimmed_len].to_owned());
-                            }
-                            break;
+            Some(3) if let Element::Container(container) = &mut elements[index] => {
+                let children = container.elements_mut();
+                let scope = children.pop().expect("trailing module scope checked");
+                while let Some(Element::Text(text)) = children.last_mut() {
+                    let trimmed_len = text.trim_end_matches([' ', '\t']).len();
+                    if trimmed_len == 0 {
+                        children.pop();
+                    } else {
+                        if trimmed_len < text.len() {
+                            *text = Cow::Owned(text[..trimmed_len].to_owned());
                         }
+                        break;
                     }
-                    scope
-                } else {
-                    unreachable!()
-                };
+                }
                 elements.insert(index + 1, scope);
                 index += 2;
             }

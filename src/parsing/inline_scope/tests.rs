@@ -492,6 +492,22 @@ fn module_scope_paragraph_edges_split_out() {
     split_module_scope_paragraphs(&mut elements);
     assert_eq!(elements.len(), 2);
     assert!(is_span(&elements[1]));
+
+    let mut elements = vec![module_scope(), text!("suffix")];
+    split_module_scope_paragraphs(&mut elements);
+    assert_eq!(elements.len(), 2);
+    assert!(matches!(
+        &elements[1],
+        Element::Container(p) if p.ctype() == ContainerType::Paragraph && p.elements() == [text!("suffix")]
+    ));
+
+    let mut elements = vec![module_scope(), Element::Raw(cow!("RAW"))];
+    split_module_scope_paragraphs(&mut elements);
+    assert_eq!(elements.len(), 2);
+    assert!(matches!(
+        &elements[1],
+        Element::Container(p) if p.ctype() == ContainerType::Paragraph
+    ));
 }
 
 #[test]

@@ -343,6 +343,7 @@ struct ActiveScopes<'t> {
     drop_empty_inline_owner_paragraph: bool,
     breaks_after_bare_lead_list: Option<usize>,
     bare_lead_into_final_list: bool,
+    format_crosses_explicit_list: bool,
     hoist_trailing_space_at_end: bool,
     hoisted_trailing_space_out: bool,
     preserved_trailing_space_in_inline: bool,
@@ -1692,12 +1693,31 @@ fn breaks_after_final_list_with_bare_lead(elements: &[Element<'_>]) -> Option<us
     bare_lead.then_some(elements.len() - list - 1)
 }
 
+/// Whether inline formatting that opens before an explicit list closes in or
+/// after it.
+fn format_crosses_explicit_list(elements: &[Element<'_>]) -> bool {
+    elements.iter().any(|element| {
+        let formats = match element {
+            Element::Color(_) => true,
+            Element::Container(container) => {
+                container.ctype() == ContainerType::Paragraph
+                    || format_kind_of(container.ctype()).is_some()
+            }
+            _ => false,
+        };
+        formats
+            && scan_tree_features(std::slice::from_ref(element)) & TREE_FEAT_EXPLICIT_LIST
+                != 0
+    })
+}
+
 pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
     elements: &mut Vec<Element<'t>>,
     mut bibliographies: Option<&mut BibliographyList<'t>>,
     row_suffix: bool,
 ) -> Vec<bool> {
     let breaks_after_bare_lead_list = breaks_after_final_list_with_bare_lead(elements);
+    let format_crosses_explicit_list = format_crosses_explicit_list(elements);
     flatten_crossing_inline_containers(elements);
     if scan_tree_features(elements) & TREE_FEAT_ANCHOR_OPEN != 0 {
         collapse_empty_anchor_multiplicity(elements);
@@ -1725,6 +1745,7 @@ pub(crate) fn lower_wikidot_inline_size_scopes_with_bibliographies<'t>(
         close_pairs,
         drop_empty_inline_owner_paragraph: true,
         breaks_after_bare_lead_list,
+        format_crosses_explicit_list,
         ..Default::default()
     };
     let mut trim_next_break = false;
@@ -5755,6 +5776,7 @@ fn flush_root_pending<'t>(
         && sequence.iter().all(Element::paragraph_safe)
         && formed_chunk_wraps
         && !active.bare_lead_into_final_list
+        && (has_inline_scope || active.format_crosses_explicit_list)
     {
         if group_flushed
             && let Some(Element::Container(paragraph)) = output.last_mut()

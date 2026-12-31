@@ -553,6 +553,18 @@ mod tests {
             "{wrong}"
         );
         assert!(!wrong.contains("<mtd class=\"ftml-math-align\""), "{wrong}");
+
+        for invalid in [
+            r#"<mtable class="">x</mtable>"#,
+            r#"<mtable class="ftml-math-align extra">x</mtable>"#,
+        ] {
+            let escaped = sanitize_mathml(invalid);
+            assert!(
+                escaped.contains("&lt;mtable class=&quot;"),
+                "{invalid}: {escaped}"
+            );
+            assert!(!escaped.contains("<mtable class="), "{invalid}: {escaped}");
+        }
     }
 
     #[test]

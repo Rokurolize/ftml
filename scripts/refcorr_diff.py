@@ -268,7 +268,7 @@ def discover_modern_suites(
 
 
 def _parse_cases(cases_raw: str) -> list[dict]:
-    return [json.loads(line) for line in cases_raw.splitlines() if line.strip()]
+    return [json.loads(line) for line in cases_raw.split("\n") if line.strip()]
 
 
 def _parse_expected(expected_raw: str) -> dict[str, str]:

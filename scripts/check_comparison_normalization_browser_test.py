@@ -1,9 +1,14 @@
+import json
+import subprocess
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from scripts.check_comparison_normalization_browser import (
     browser_document,
     current_normalization_inputs,
     extract_browser_results,
+    render_ftml,
 )
 
 
@@ -36,6 +41,41 @@ class ComparisonNormalizationBrowserTest(unittest.TestCase):
         self.assertEqual(
             extract_browser_results(dumped),
             [{"case_id": "x", "equal": True}],
+        )
+
+    def test_render_ftml_keeps_unicode_line_separators_and_handles_crlf(self):
+        rows = [
+            {
+                "case_id": "line-separator",
+                "source": "A\u2028B",
+                "wikidot_html": "<p>A\u2028B</p>",
+                "difference_class": "example",
+            },
+            {
+                "case_id": "paragraph-separator",
+                "source": "A\u2029B",
+                "wikidot_html": "<p>A\u2029B</p>",
+                "difference_class": "example",
+            },
+        ]
+        results = [
+            {"status": "rendered", "case_id": row["case_id"], "html": f"<p>{row['source']}</p>"}
+            for row in rows
+        ]
+        stdout = (
+            "\r\n".join(json.dumps(result, ensure_ascii=False) for result in results) + "\r\n"
+        )
+        completed = subprocess.CompletedProcess(
+            args=["renderer"], returncode=0, stdout=stdout, stderr=""
+        )
+        with mock.patch(
+            "scripts.check_comparison_normalization_browser.subprocess.run",
+            return_value=completed,
+        ):
+            rendered = render_ftml(Path("renderer"), rows)
+        self.assertEqual(
+            rendered,
+            {row["case_id"]: f"<p>{row['source']}</p>" for row in rows},
         )
 
 

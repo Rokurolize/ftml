@@ -56,7 +56,7 @@ def run_renderer(renderer: Path, cases: list[dict], timeout: int = 120) -> list[
         raise RuntimeError(
             f"renderer failed with exit {completed.returncode}: {completed.stderr[-4000:]}"
         )
-    rows = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+    rows = [json.loads(line) for line in completed.stdout.split("\n") if line.strip()]
     if len(rows) != len(cases):
         raise RuntimeError(f"renderer returned {len(rows)} rows for {len(cases)} cases")
     errors = [row for row in rows if row.get("status") != "rendered"]
